@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use vidcut_core::effect_keys::Keyed;
 use vidcut_core::generators::{self, CENTER};
 use vidcut_core::keyframes::{
-    PictureValue, ease_of, eases, handle_point, value_mapped, value_paired,
+    PictureValue, ease_of, eases, handle_point, keep_repeats, value_mapped, value_paired,
 };
 use vidcut_core::model::{
     Clip, Ease, EffectValue, Generator, Handle, KeyRepeat, KeyStep, Keyframe, LowerThirdLine,
@@ -56,7 +56,6 @@ const LEAST_FRAMES: f64 = 4.0;
 const DETAIL: f64 = 4.0;
 const HIT: f32 = 8.0;
 const LINE_HIT: f32 = 6.0;
-const SHAPE_PAD: f32 = 8.0;
 const LEAST_SCALE: f64 = 0.01;
 const TICK_GAP: f32 = 96.0;
 const FIELD_W: f32 = 72.0;
@@ -1701,7 +1700,16 @@ fn shown_lane(lane: &Lane, shift: Option<&Shift>) -> Vec<Shown> {
         }
     }
     if let Some(s) = shift.scaled.as_ref().filter(|s| s.param == lane.param) {
-        for row in &mut rows {
+        let was: Vec<Keyframe> = (rows.iter())
+            .map(|r| Keyframe {
+                frame: r.from,
+                ..r.key
+            })
+            .collect();
+        let mut kept = was.clone();
+        keep_repeats(&was, &mut kept, |f| (!s.frames.contains(&f)).then_some(f));
+        for (row, k) in rows.iter_mut().zip(kept) {
+            row.key.repeat = k.repeat;
             if let Some((_, k)) = s.placed.iter().find(|(from, _)| *from == row.from) {
                 row.key = *k;
             }
@@ -3593,7 +3601,7 @@ impl Workspace {
         shift: Option<&Shift>,
     ) {
         let CurveArea { resp, clip, .. } = *area;
-        self.fit_shape(clip, lane, at);
+        self.keep_shape(clip, lane);
         let painter = ui.painter_at(area.rect);
         let accent = theme::colors().accent;
         let dragged = shift
@@ -3633,7 +3641,10 @@ impl Workspace {
                         frozen: Some((lane.param, at.values.lo, at.values.hi)),
                         shape: Some(ShapeFix {
                             param: lane.param,
-                            side,
+                            side: match at.values.span() < 0.0 {
+                                true => (side.0, -side.1),
+                                false => side,
+                            },
                             t: b.t,
                             v: b.v,
                             frames,
@@ -3686,11 +3697,12 @@ impl Workspace {
                 frame: *f,
             })
             .collect();
+        let (bottom, top) = (at.values.value(r.bottom()), at.values.value(r.top()));
         self.key_editor.shape_box = (!frames.is_empty()).then(|| ShapeBox {
             clip: clip.id.clone(),
             param: lane.param,
             t: (at.map.time(r.left()), at.map.time(r.right())),
-            v: (at.values.value(r.bottom()), at.values.value(r.top())),
+            v: (bottom.min(top), bottom.max(top)),
             keys: (lane.keys.iter())
                 .filter(|k| frames.contains(&k.frame))
                 .map(|k| (k.frame, k.value))
@@ -3698,7 +3710,7 @@ impl Workspace {
         });
     }
 
-    fn fit_shape(&mut self, clip: &Clip, lane: &Lane, at: &CurveSpots) {
+    fn keep_shape(&mut self, clip: &Clip, lane: &Lane) {
         let editor = &self.key_editor;
         let busy =
             editor.drag.is_some() || editor.pending.as_ref().is_some_and(|p| p.clip == clip.id);
@@ -3716,33 +3728,16 @@ impl Workspace {
             return;
         }
         let (t, v) = (b.t, b.v);
-        let inside: Vec<(i64, f64, f64)> = (lane.keys.iter())
-            .map(|k| (k.frame, clip.key_time(k.frame), k.value))
-            .filter(|(_, kt, kv)| (t.0..=t.1).contains(kt) && (v.0..=v.1).contains(kv))
+        let inside: Vec<(i64, f64)> = (lane.keys.iter())
+            .filter(|k| {
+                (t.0..=t.1).contains(&clip.key_time(k.frame)) && (v.0..=v.1).contains(&k.value)
+            })
+            .map(|k| (k.frame, k.value))
             .collect();
-        if inside.is_empty() {
-            self.key_editor.shape_box = None;
-            return;
+        match self.key_editor.shape_box.as_mut() {
+            Some(b) if !inside.is_empty() => b.keys = inside,
+            _ => self.key_editor.shape_box = None,
         }
-        let ends = |pick: fn(&(i64, f64, f64)) -> f64| {
-            inside
-                .iter()
-                .map(pick)
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), n| {
-                    (lo.min(n), hi.max(n))
-                })
-        };
-        let (t0, t1) = ends(|k| k.1);
-        let (v0, v1) = ends(|k| k.2);
-        let pad_t = f64::from(SHAPE_PAD / at.map.ppf().max(0.001));
-        let pad_v = f64::from(SHAPE_PAD / at.values.height) * at.values.span();
-        self.key_editor.shape_box = Some(ShapeBox {
-            clip: clip.id.clone(),
-            param: lane.param,
-            t: (t0 - pad_t, t1 + pad_t),
-            v: (v0 - pad_v, v1 + pad_v),
-            keys: inside.iter().map(|k| (k.0, k.2)).collect(),
-        });
     }
 
     fn commit_shape(&mut self, clip: &Clip, rev: u64, shift: &Shift, s: &Scaled) {
@@ -5201,7 +5196,8 @@ fn scaled_of(clip: &Clip, lanes: &[Lane], fix: &ShapeFix, dt: f64, dv: f64) -> S
                 value: value.map_or(k.value, |(a, s)| (a + (k.value - a) * s).clamp(lo, hi)),
                 in_handle: stretch(k.in_handle),
                 out_handle: stretch(k.out_handle),
-                ..*k
+                step: None,
+                repeat: None,
             };
             (k.frame, key)
         })

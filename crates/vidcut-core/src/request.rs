@@ -2831,13 +2831,14 @@ pub enum Request {
     /// Shape Box: stretch keyframes of `clip`. `time` moves each one away
     /// from the timeline frame `about` by the factor `by`, to the nearest
     /// frame. `value` moves each value away from `about` by `by`, within
-    /// the limits of the value. The handles stretch with them. Two
-    /// keyframes of a value cannot land on one frame. A keyframe takes the
-    /// place of a keyframe on its new frame. A value with two numbers takes
-    /// no `value`. A stretched keyframe loses its step, and a repeat that
-    /// starts or ends on one goes. `keys` picks as in `keyframes.copy`.
-    /// Without `keys`, every keyframe of the clip. Returns the `keyframes`
-    /// with their clip, value and source frame.
+    /// the limits of the value. The handles stretch with them. One of
+    /// them needs a `by` other than 1. Two keyframes of a value cannot land
+    /// on one frame. A keyframe takes the place of a keyframe on its new
+    /// frame. A value with two numbers takes no `value`. A stretched
+    /// keyframe loses its step, and a repeat that starts or ends on one
+    /// goes. `keys` picks as in `keyframes.copy`. Without `keys`, every
+    /// keyframe of the clip. Returns the `keyframes` with their clip, value
+    /// and source frame.
     #[serde(rename = "keyframes.scale")]
     KeyframesScale {
         clip: ClipRef,

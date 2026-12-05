@@ -1187,18 +1187,28 @@ pub fn scale(
             "a scale needs a number `about` and a `by` more than 0",
         ));
     }
+    if [time, value].into_iter().flatten().all(|s| s.by == 1.0) {
+        return Err(Error::usage(
+            "give `time` or `value` with a `by` other than 1",
+        ));
+    }
     let whole = holder(p, id)?;
     let Some(first) = first_time(&whole, picks) else {
         return Err(Error::invalid(format!("{id} has no keyframes")));
     };
     let copied = copy(p, id, picks)?;
-    let moved: Vec<i64> = copied
+    let far = (i64::MAX / 4) as f64;
+    let moved = copied
         .iter()
         .map(|k| {
             let t = (first + k.offset) as f64;
-            time.map_or(t, |s| s.about + (t - s.about) * s.by).round() as i64
+            let t = time.map_or(t, |s| s.about + (t - s.about) * s.by).round();
+            match t.abs() <= far {
+                true => Ok(t as i64),
+                false => Err(Error::invalid("the scale moves a keyframe too far")),
+            }
         })
-        .collect();
+        .collect::<Result<Vec<i64>>>()?;
     for (i, k) in copied.iter().enumerate() {
         if copied[..i]
             .iter()

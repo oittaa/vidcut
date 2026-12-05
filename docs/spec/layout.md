@@ -69,11 +69,13 @@
         - A drag on the top or the bottom edge scales their values about the opposite edge. The values are not rounded. The times do not change.
         - A drag on a corner does both, about the opposite corner.
         - The keyframes outside the box do not change.
+        - After an undo of a drag, the box keeps its dragged size.
         - The manual says that Alt (Option on the Mac) on a corner skews the keyframes (p. 1265).
         - vidcut: Alt does not skew ([todo](../todo/keyframes.md)).
         - vidcut: the box takes the keyframes of the active curve. A box with no keyframe goes away.
         - vidcut: a click in the graph removes the box and clears the selection. Another tool, curve or clip also removes the box.
-        - vidcut: when its keyframes change in another way, the box fits the keyframes inside it again.
+        - vidcut: when its keyframes change in another way, the box keeps its size and takes the keyframes inside it.
+        - vidcut: after an undo, the next drag scales only the keyframes inside the box ([gotchas](../gotchas.md#resolves-edits)).
         - vidcut: the handles of the keyframes stretch with them. A scaled keyframe loses its step, and a repeat that starts or ends on one goes.
         - vidcut: an edge stops before two keyframes share a frame. A keyframe takes the place of a keyframe on its new frame.
         - vidcut: on a value with X and Y, the box scales only the times.

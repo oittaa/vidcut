@@ -1011,7 +1011,7 @@ The bar and the Jobs button:
 - The Shape Box is a `ShapeBox`: its times, its values and its keyframes.
   - A drag on a handle is a `Drag` of `Kind::Shape`. `scaled_of` gives the new keyframes, and `shown_lane` shows them (`Shift::scaled`).
   - On release, `commit_shape` sends `keyframes.scale`. `ops::keyframes::scale` copies the keyframes, removes them and pastes them back at their new times and values.
-  - `fit_shape` fits the box to the keyframes inside it when they change in another way.
+  - `keep_shape` keeps the size of the box when its keyframes change in another way. The box takes the keyframes inside it.
 - `paint_curve` draws the handles of the selected keyframes, or of all with Show Handles (`Editor::handles_all`). `tip_text` gives the curve tooltip.
 - A Shift-click on a curve selects from `Editor::anchor` to the clicked keyframe (`ranged`).
 - The In and Out fields of the bar (`strength_field`) send `keyframes.set` with one handle.
