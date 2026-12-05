@@ -378,8 +378,11 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - Append clears them, though it does not use them.
     - One undo gives back the edit, the marks and the playhead together (20 cases).
     - Not measured: the other edit functions with a lone In or Out ([todo](../todo/edit-page.md)). vidcut clears the marks there too.
-  - vidcut clears them after Insert, Overwrite and Place On Top on both pages. On the Cut page, it also clears them after Smart Insert, Ripple Overwrite and Append.
-  - vidcut: on the Edit page, Append and Ripple Overwrite keep the timeline marks. This is not measured ([todo](../todo/edit-page.md)).
+  - Ripple Overwrite (Shift+F10) with marks past the end of Track 1 clears them on both pages (measured, 8 cases).
+    - The cases are 4 on the Cut page, with Ripple On and Off, and 4 on the Edit page. The page changes nothing.
+    - One undo gives the marks back.
+  - vidcut clears them after Insert, Overwrite, Place On Top and Ripple Overwrite on both pages. On the Cut page, it also clears them after Smart Insert and Append.
+  - vidcut: on the Edit page, Append keeps the timeline marks. So do Append at End and Ripple Overwrite of the Timeline Viewer overlay. This is not measured ([todo](../todo/edit-page.md)).
   - vidcut: the other edits keep the timeline marks until you clear them (Alt+X). Such edits are:
     - a drop, and Append to Timeline in the pool menu;
     - Append in the Transcription window;

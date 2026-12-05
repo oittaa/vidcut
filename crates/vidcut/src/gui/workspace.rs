@@ -1075,7 +1075,7 @@ impl Workspace {
         let multi = self.multi_on();
         let edit_page = self.effects_page.page == Page::Edit;
         let with_position = |mut s: Value| {
-            if edit_page && matches!(method, "edit.append" | "edit.ripple_overwrite") {
+            if edit_page && method == "edit.append" {
                 s["keep_marks"] = json!(true);
             }
             match method {
