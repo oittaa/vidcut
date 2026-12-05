@@ -903,7 +903,7 @@ Dynamic Zoom and keyframes (D75):
 - `Placed` also holds the keyframe frame of the piece (`source`). On a clip with a speed, it is a frame of the retimed source.
 - `Picture::sampled` reads each keyed value of the picture at that frame.
 - `Effect::sampled` reads each keyed value of an effect at that frame. `Working::of` then builds the work of the effect from plain values.
-- `layer_size` fits the layer for the closer Dynamic Zoom box (`DynamicZoom::closest`), the largest zoom key and the map (`place::detail`).
+- `layer_size` fits the layer for the closer Dynamic Zoom box (`DynamicZoom::closest`), the largest zoom key, the largest Input Sizing scale (`InputSizing::largest_scale`) and the map (`place::detail`).
 - The viewer and the export both take this `Placing`. Thus there is one draw path.
 - The composition of a `Placed` picture holds the motion paths of its patterns ([model](model.md#motion-paths)).
   - `place::Placing` takes the keyframe frame to the frame of the file with the clock of the piece (`Placed.clock`, `FileClock::frame`). `Pattern::area_at` then gives the box of the pattern there.

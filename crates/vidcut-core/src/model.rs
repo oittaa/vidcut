@@ -5380,6 +5380,10 @@ impl Sizing {
     pub fn is_usual(&self) -> bool {
         *self == Self::default()
     }
+
+    pub fn largest_scale(&self) -> f64 {
+        self.zoom * self.width.max(self.height)
+    }
 }
 
 /// A keyframe of the Input Sizing: every value on one frame.
@@ -5407,6 +5411,12 @@ impl InputSizing {
 
     pub fn changes(&self) -> bool {
         !self.values.is_usual() || self.keys.iter().any(|k| !k.values.is_usual())
+    }
+
+    pub fn largest_scale(&self) -> f64 {
+        (self.keys.iter().map(|k| &k.values))
+            .chain(std::iter::once(&self.values))
+            .fold(0.0_f64, |m, v| m.max(v.largest_scale()))
     }
 }
 

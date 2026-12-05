@@ -8,12 +8,12 @@ use crate::model::{
     CellShape, CircleShape, ColorSpaceTransform, ColorType, CompositeMode, Composition, Connect,
     DaySky, Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain,
     FilterMethod, Glow, GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat, GradientStop,
-    GradientType, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, MappingType, Mask,
-    MaskChannel, Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring,
-    NumberOutput, PaintMode, Pattern, Picture, PivotType, Plasma, PlasmaOperation, PointOutput,
-    ReferenceTime, Scaling, ShadingElement, Sharpen, Sizing, SortBy, TextPlus, Tool, Tracker,
-    TrackerMerge, TrackerOperation, TransformGamutMapping, TransformToneMapping, VideoInfo,
-    Vignette, VignetteMode, VignetteShape, WindowMethod,
+    GradientType, InputSizing, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient,
+    MappingType, Mask, MaskChannel, Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node,
+    NoiseColoring, NumberOutput, PaintMode, Pattern, Picture, PivotType, Plasma, PlasmaOperation,
+    PointOutput, ReferenceTime, Scaling, ShadingElement, Sharpen, Sizing, SortBy, TextPlus, Tool,
+    Tracker, TrackerMerge, TrackerOperation, TransformGamutMapping, TransformToneMapping,
+    VideoInfo, Vignette, VignetteMode, VignetteShape, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::{Moving, Placed};
@@ -3683,7 +3683,8 @@ pub fn detail(placed: &[Placed]) -> f64 {
     placed.first().map_or(1.0, |p| {
         let near = p.picture.dynamic_zoom.map_or(1.0, |z| z.closest());
         let [mx, my] = p.mapped.unwrap_or([1.0, 1.0]);
-        p.picture.largest_zoom() * mx.max(my) / near
+        let sizing = (p.picture.input_sizing.as_ref()).map_or(1.0, InputSizing::largest_scale);
+        p.picture.largest_zoom() * sizing * mx.max(my) / near
     })
 }
 
