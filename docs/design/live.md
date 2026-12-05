@@ -514,7 +514,7 @@ The bar and the Jobs button:
 - `Workspace::trim_ripple` gives the ripple of the trims (`edits::Ripple`) by the tool.
   - `Ripple::Off` with Selection and Blade, and `Ripple::Across` with Trim. On the other pages, `Ripple::Setting` lets Ripple On decide.
   - `Gesture::Trim`, `Ctx` and `Preview` carry it. On the other pages, Alt sets `Ripple::Off`.
-  - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` takes the trimmed frames out of each unlocked track, or opens the same room there.
+  - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` acts on the tracks of the trimmed clips and each unlocked track with Sync Lock on. It takes the trimmed frames out of them, or opens the same room there.
   - On a track with a trimmed clip or a clip linked to it, this occurs at the edge of that clip. A J-cut or an L-cut stays. The other tracks use the edge of the clip given.
 - A drag of the lower half of a clip with the Trim tool is `Gesture::Slide`. It sends `edit.slide` in the limits of `ops::slide_room`.
 - A click with Blade sends `edit.split` with the clip and the frame under the pointer. With Snap on, the cut snaps to the playhead within `SNAP_PX`, as the other timeline snaps do. The hover line shows the frame and its timecode.
@@ -538,7 +538,7 @@ The bar and the Jobs button:
 
 **Sound bands** ([spec §5](../spec/timeline.md#5-dual-timeline-pp-66-643646-689692-716718)).
 
-- With Linked Selection on, `Rows::layout` gives a row to each video track.
+- `Workspace::paired_rows` is true on the Cut page, and on the Effects, Color and Export pages with Linked Selection on. Then `Rows::layout` gives a row to each video track.
   - It gives a row to an audio track only when the track is above the label track of the main track (`own_rows`).
   - That track also holds a clip with no linked picture, and no clip linked to a picture.
 - `geometry::over` gives the audio track of the label of a video row: the lowest track in `geometry::heard_on`. `track_label` writes it under the name of the track.

@@ -359,7 +359,9 @@
     - vidcut: the window keeps its size and place.
     - `gui.show keyframe_window` opens the window. `gui.close keyframe_window` puts the editor back. On other pages, both give an error.
   - vidcut: at first, the Media Pool shows and the Inspector is hidden.
-  - vidcut: the edit buttons of the Cut page are under the Media Pool. They stay there until the Edit page has its own ([todo](../todo/edit-page.md)).
+  - The timeline toolbar of the Edit page has Insert Clip, Overwrite Clip and Replace Clip (p. 828).
+    - vidcut: they are in the row over the timeline, with Snap, Linked Selection and Position Lock. Replace Clip is gray ([todo](../todo/edit-page.md)).
+  - vidcut: the edit buttons of the Cut page also stay under the Media Pool ([todo](../todo/edit-page.md)).
   - A double-click on a transition opens the Inspector when it is closed (p. 822).
   - vidcut: a double-click on a title or a subtitle opens the Inspector too.
 - **Effects Library** (pp. 794, 802–804):

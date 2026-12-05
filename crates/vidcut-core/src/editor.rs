@@ -977,6 +977,7 @@ impl Editor {
         warnings: Vec<String>,
         dry_run: bool,
     ) -> Result<Response> {
+        ops::position_lock::check(&self.project, &working)?;
         let changes = diff(&self.project, &working);
         if dry_run {
             return Ok(Response {
@@ -1413,7 +1414,8 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
         | Request::EditDelete { .. }
         | Request::EditDeleteRange { .. }
         | Request::EditCut { .. }
-        | Request::EditCloseGap { .. } => result.get("playhead").is_some(),
+        | Request::EditCloseGap { .. }
+        | Request::EditDeleteGaps {} => result.get("playhead").is_some(),
         Request::EditAppend { .. }
         | Request::EditPlaceOnTop { .. }
         | Request::EditSmartInsert { .. }
@@ -4852,9 +4854,15 @@ fn edited(
         } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             let first = ops::first_start(p, &ids, *alone);
+            let held = *across && ops::position_held(p);
             let taken =
                 ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift, *across))?;
             match across {
+                true if held => moved(playhead, |t| {
+                    (taken.iter())
+                        .find(|&&(a, b)| a <= t && t < b)
+                        .map_or(t, |&(a, _)| a)
+                }),
                 true => past_cuts(playhead, &taken),
                 false => moved(playhead, |t| ops::back_by(t, &taken, first)),
             }
@@ -4880,6 +4888,10 @@ fn edited(
             let at = resolve(p, at, playhead)?;
             let gap = ops::close_gap(p, at)?;
             past_cuts(playhead, &[gap])
+        }
+        Request::EditDeleteGaps {} => {
+            let gaps = ops::delete_gaps(p)?;
+            past_cuts(playhead, &gaps)
         }
         Request::EditMove {
             clips,
@@ -5785,6 +5797,10 @@ fn edited(
             inserts: None,
             video_enabled: None,
             render_cache: None,
+            sync_lock: None,
+            auto_select: None,
+            color: None,
+            position_lock: None,
             ..
         } if track.starts_with('S') => {
             let style = match (style, look) {
@@ -5851,6 +5867,10 @@ fn edited(
             video_enabled,
             render_cache,
             name,
+            sync_lock,
+            auto_select,
+            color,
+            position_lock,
             ..
         } => {
             let voice_isolation = voice_isolation.map(ops::checked_isolation).transpose()?;
@@ -5889,6 +5909,10 @@ fn edited(
                 video_enabled: *video_enabled,
                 render_cache: *render_cache,
                 name: name.as_ref().map(|n| (!n.is_empty()).then(|| n.clone())),
+                sync_lock: *sync_lock,
+                auto_select: *auto_select,
+                color: color.as_ref().map(|c| (!c.is_empty()).then(|| c.clone())),
+                position_lock: *position_lock,
             };
             if let Some(o) = outputs {
                 ops::buses::set_outputs(p, track, o)?;
@@ -10175,6 +10199,10 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                     .filter(|v| ops::ISOLATION.contains(&v.amount));
                 track.video_enabled = s.video_enabled;
                 track.render_cache = s.render_cache;
+                track.sync_lock = s.sync_lock;
+                track.auto_select = s.auto_select;
+                track.color = s.color.clone();
+                track.position_lock = s.position_lock;
                 track.name = s.name.clone();
                 track.dialogue_leveler = s.dialogue_leveler;
                 track.duck = s.duck.clone();
@@ -12560,6 +12588,9 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
         }
         p.settings.channels = ch;
     }
+    if let Some(l) = set.position_lock {
+        p.settings.position_lock = l;
+    }
     if let Some(r) = set.ripple_on {
         p.settings.ripple_on = r;
     }
@@ -13020,8 +13051,15 @@ pub fn query(
                     let mut v = json!({
                         "id": t.id, "kind": t.kind, "clips": t.clips.len(),
                         "locked": t.locked, "muted": t.muted, "solo": t.solo,
-                        "volume_db": t.volume_db,
+                        "volume_db": t.volume_db, "sync_lock": t.sync_lock,
+                        "auto_select": t.auto_select,
                     });
+                    if let Some(c) = &t.color {
+                        v["color"] = json!(c);
+                    }
+                    if t.position_lock {
+                        v["position_lock"] = json!(true);
+                    }
                     if t.kind == crate::model::TrackKind::Video {
                         v["video_enabled"] = json!(t.video_enabled);
                         v["render_cache"] = json!(t.render_cache);

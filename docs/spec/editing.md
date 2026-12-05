@@ -213,7 +213,9 @@
     - The amount is the same when that clip is on a locked track and stays.
   - vidcut: Track 1 closes the last part of the gap that is empty on all tracks. Clips of other tracks from the end of that part move back with Track 1.
   - On the Cut page, a clip on another track over Track 1 goes, and nothing moves (D22).
-  - On the Edit page, Delete and Shift+Backspace ripple. They take the frames of the clip out of all tracks.
+  - On the Edit page, Delete and Shift+Backspace ripple. They take the frames of the clip out of the other tracks too.
+    - A track with Sync Lock and Auto Select both off keeps its clips and does not ripple. One of the two controls on is sufficient for the ripple.
+    - vidcut: the tracks of the deleted clips ripple, whatever their controls are.
     - A clip of another track inside these frames goes. A clip over their start or their end is cut short. A clip over all of them is cut in two.
   - On the Edit page, Backspace removes the clip and leaves a gap.
   - Alt+Delete does nothing on both pages. vidcut: it lifts (D9).
@@ -230,7 +232,7 @@
     - Delete moves the playhead the same way, but not before the start of the first removed clip in the timeline.
     - A clip of another track over the gap makes the closed range shorter. The playhead moves by the length of the closed range.
     - Where no frames go out, the playhead stays. An example is a clip over Track 1.
-  - vidcut: `edit.delete` with `across`, `edit.delete_range` and `edit.close_gap` move the playhead by the rule of the Edit page.
+  - vidcut: `edit.delete` with `across`, `edit.delete_range`, `edit.close_gap` and `edit.delete_gaps` move the playhead by the rule of the Edit page.
     - `edit.delete` without `across` and `edit.cut` move it by the rule of the Cut page, also on the other pages.
 - **With a locked track, two tracks, a gap or an edit:**
   - A ripple Delete does not move or cut a locked track.
@@ -245,7 +247,9 @@
     - A clip of another track over the gap loses those frames.
     - Backspace and Shift+Backspace on a selected gap close it, as Delete does (p. 912). A playhead after the gap moves left by the length of the gap.
     - A track with Sync Lock on loses the frames of the gap and ripples. A track with Sync Lock off keeps its clips and does not ripple (p. 912).
-    - vidcut: each unlocked track acts as a track with Sync Lock on. vidcut has no Sync Lock yet ([todo](../todo/edit-page.md)).
+    - vidcut: each unlocked track acts as a track with Sync Lock on, whatever its Sync Lock is ([todo](../todo/edit-page.md)).
+  - Edit > Delete Gaps closes the gaps that span all tracks. It ripples each track with Sync Lock on (p. 912). Auto Select does not change it.
+    - vidcut: the Edit menu of the Edit page has Delete Gaps. It sends `edit.delete_gaps`. A locked track does not move.
   - On the Cut page, a click selects only a gap on Track 1. Delete closes all of the gap, also under a clip of another track.
     - The clips of other tracks over the gap keep their place and their frames. The clips after the gap move back with Track 1.
     - This is not the rule for a deleted clip, which closes only the part that is empty on all tracks.
@@ -298,7 +302,8 @@
   - With Sync Lock on, a ripple trim cuts a clip on another track at the edit point, and trims it by the same amount (pp. 1075–1076).
   - An insert trim can cut the clips on other tracks (p. 1074).
   - vidcut: the toolbar of the Edit page has Selection, Trim, Dynamic Trim and Blade in the place of Ripple On and Split. `gui.edit_tool` sets the tool.
-  - vidcut: each unlocked track acts as a track with Sync Lock on. The Trim tool takes the trimmed frames out of each track, or opens the same room.
+  - The ripple of the Trim tool does not follow Auto Select.
+  - vidcut: the Trim tool ripples the tracks of the trimmed clips and each unlocked track with Sync Lock on. It takes the trimmed frames out, or opens the same room.
     - On a track with a clip linked to the trimmed clip, this occurs at the edge of the linked clip. The other tracks use the edge of the trimmed clip.
   - vidcut: with the Trim tool, the upper half of a clip slips it, and the lower half slides it.
 - **The pointer position selects the operation:**
@@ -616,7 +621,7 @@
     - On the Cut page, one side of an edit ripples: the later clips move.
     - On the Edit page in Selection mode, one side does not ripple. It cuts into the next clip, or it leaves a gap. The manual says the same (p. 945).
     - The nudge keys work differently with the Selection tool and the Trim tool (p. 1062).
-    - vidcut: on the Edit page, `,` and `.` trim with no ripple with Selection and Blade. With the Trim tool, they ripple each unlocked track.
+    - vidcut: on the Edit page, `,` and `.` trim with no ripple with Selection and Blade. With the Trim tool, they ripple as a drag of the Trim tool does.
   - With a clip selected and no edit, on both pages:
     - `,` moves the clip 1 frame earlier, and `.` 1 frame later. Shift+`.` moves it 5 frames.
     - Trim > Nudge > Multiframe Left moves it 5 frames earlier.

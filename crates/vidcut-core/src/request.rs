@@ -1169,10 +1169,12 @@ pub enum Request {
         /// clip at the end of V1.
         #[serde(default)]
         gap: bool,
-        /// Open every unlocked track, as Insert on the Edit page: a clip
+        /// Open the unlocked tracks, as Insert on the Edit page: a clip
         /// across the frame is cut, and the clips after it move right by
-        /// the length of the new clip. It goes in at its frame, also past
-        /// the end of V1. Not with `gap`.
+        /// the length of the new clip. A track with Sync Lock and Auto
+        /// Select both off stays as it is, unless it takes a part of the
+        /// new clip. The clip goes in at its frame, also past the end of V1.
+        /// Not with `gap`.
         #[serde(default)]
         across: bool,
     },
@@ -1434,10 +1436,11 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
-        /// Ripple every unlocked track, whatever Ripple On is: take the
-        /// frames of the clips out of all tracks, as Delete on the Edit
-        /// page does. A clip on a locked track stays. With `lift`, the
-        /// clips go and leave a gap.
+        /// Ripple the tracks, whatever Ripple On is: take the frames of the
+        /// clips out of each unlocked track that has one of the clips, Sync
+        /// Lock or Auto Select, as Delete on the Edit page does. A clip on
+        /// a locked track stays. With `lift`, or with Position Lock on a
+        /// track, the clips go and leave a gap.
         #[serde(default)]
         across: bool,
     },
@@ -1459,6 +1462,12 @@ pub enum Request {
     /// the gap move back with V1. A clip that starts in the gap stays.
     #[serde(rename = "edit.close_gap")]
     EditCloseGap { at: TimeSpec },
+    /// Delete Gaps: close each gap that is empty on every video and audio
+    /// track, from the first clip to the last. Each unlocked track with
+    /// Sync Lock on moves back. A track with Sync Lock off stays. When it
+    /// moves the playhead, returns the new `playhead`.
+    #[serde(rename = "edit.delete_gaps")]
+    EditDeleteGaps {},
     /// Move clips to an edit point (`insert`) or over whatever is there
     /// (`overwrite`). `to` is where the first clip starts, in the timeline as
     /// it is before the move; `track` moves them to another track (the next
@@ -1521,8 +1530,8 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
-        /// Ripple every unlocked track, whatever Ripple On is. Each track
-        /// loses the frames that the trim takes out, or gets the room that
+        /// Ripple each unlocked track that has a trimmed clip or Sync Lock,
+        /// whatever Ripple On is. Each track loses the frames that the trim takes out, or gets the room that
         /// it adds, at the edge of its own trimmed clip, else at the edge of
         /// `clip`. A clip across those frames is cut. Not with `ripple`
         /// false.
@@ -2027,8 +2036,8 @@ pub enum Request {
         #[serde(default)]
         force: bool,
     },
-    /// Track header toggles (lock, mute, video on or off, render cache), the track type and the mixer
-    /// (solo, volume in dB, Voice Isolation, Dialogue Leveler, ducking, Dynamics, equalizer, pan).
+    /// Track header toggles (lock, mute, video on or off, render cache, Sync Lock, Auto Select, Position Lock),
+    /// the color, the track type and the mixer (solo, volume in dB, Voice Isolation, Dialogue Leveler, ducking, Dynamics, equalizer, pan).
     /// Only an audio track takes the sound settings and a type. A subtitle track (`S1`) takes
     /// `locked`, `name`, `shown`, `destination`, `language`, and `style` or a `look`.
     #[serde(rename = "track.set")]
@@ -2153,6 +2162,27 @@ pub enum Request {
         /// Empty string clears the name.
         #[serde(default)]
         name: Option<String>,
+        /// Sync Lock: the track moves with the ripple of an edit on another
+        /// track.
+        #[serde(default)]
+        sync_lock: Option<bool>,
+        /// Auto Select: the edits of the timeline take the track in. An
+        /// insert or a delete with `across` leaves a track as it is when its
+        /// Sync Lock and its Auto Select are both off and the edit has no
+        /// clip on it.
+        #[serde(default)]
+        auto_select: Option<bool>,
+        /// The color of the track header: orange, apricot, yellow, lime,
+        /// olive, green, teal, navy, blue, purple, violet, pink, tan or
+        /// beige. Empty string gives the default color back: blue for a
+        /// video track, green for an audio track.
+        #[serde(default)]
+        color: Option<String>,
+        /// Position Lock of this track: an edit that moves its clips left,
+        /// right or to another track, or that ripples it, is refused. A
+        /// delete with `across` lifts.
+        #[serde(default)]
+        position_lock: Option<bool>,
         /// A subtitle track's cues show in the viewer. Showing one hides the
         /// others.
         #[serde(default)]
@@ -10101,6 +10131,12 @@ pub struct ProjectSet {
     pub channels: Option<u16>,
     #[serde(default)]
     pub ripple_on: Option<bool>,
+    /// Position Lock of all tracks: an edit that moves a clip left, right or
+    /// to another track, or that ripples, is refused. A delete with `across`
+    /// lifts. Replace, slip, roll, Overwrite, a lift and a trim that leaves
+    /// a gap still work.
+    #[serde(default)]
+    pub position_lock: Option<bool>,
     /// Automation Follows Edit: the automation of an audio track goes with
     /// the clips under it when they move, are copied or are deleted.
     #[serde(default)]

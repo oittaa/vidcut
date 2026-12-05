@@ -687,6 +687,10 @@ pub struct Settings {
     pub channels: u16,
     /// Track 1 ripples on insert, delete, move and trim (Ripple On).
     pub ripple_on: bool,
+    /// Position Lock of all tracks: no edit moves a clip left, right or to
+    /// another track, and nothing ripples. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub position_lock: bool,
     /// The automation of an audio track goes with the clips under it when
     /// they move, and goes away when they are deleted (Automation Follows
     /// Edit). Left out when it is on.
@@ -825,6 +829,7 @@ impl Default for Settings {
             sample_rate: 48_000,
             channels: 2,
             ripple_on: true,
+            position_lock: false,
             automation_follows_edit: true,
             drop_frame: false,
             auto_format: true,
@@ -2854,6 +2859,21 @@ pub struct Track {
     /// A name shown in the track header and the mixer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Sync Lock: the track moves with the ripple of an edit on another
+    /// track. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub sync_lock: bool,
+    /// Auto Select: the edits of the timeline take the track in. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub auto_select: bool,
+    /// The color of the track header. Left out for the default color: blue
+    /// for a video track, green for an audio track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Position Lock of this track: no edit moves its clips left, right or
+    /// to another track, and nothing ripples it. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub position_lock: bool,
     /// Transitions on its edit points, carried from another editor: picture
     /// transitions on a video track, sound transitions on an audio track.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -15187,6 +15207,10 @@ impl Track {
             vca: None,
             automation: crate::automation::Automation::default(),
             name: None,
+            sync_lock: true,
+            auto_select: true,
+            color: None,
+            position_lock: false,
             transitions: Vec::new(),
             render_cache: true,
         }
