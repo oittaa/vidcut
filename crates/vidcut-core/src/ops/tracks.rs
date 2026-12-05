@@ -1,8 +1,6 @@
 use crate::error::{Error, Result};
 use crate::model::{Project, Track, TrackKind};
 
-use super::MAIN;
-
 pub(super) fn prefix(kind: TrackKind) -> char {
     match kind {
         TrackKind::Video => 'V',
@@ -83,14 +81,24 @@ pub(super) fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
     p.tracks[at].id.clone()
 }
 
+pub fn last_of_kind(p: &Project, t: &Track) -> bool {
+    p.tracks_of(t.kind).len() < 2
+}
+
 pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
-    if id == MAIN {
-        return Err(Error::invalid("Track 1 (V1) can't be removed"));
-    }
     let ti = p
         .track_index(id)
         .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
     let t = &p.tracks[ti];
+    if last_of_kind(p, t) {
+        let kind = match t.kind {
+            TrackKind::Video => "video",
+            TrackKind::Audio => "audio",
+        };
+        return Err(Error::invalid(format!(
+            "the last {kind} track can't be removed"
+        )));
+    }
     if t.locked {
         return Err(Error::invalid(format!("track {id} is locked")));
     }

@@ -70,7 +70,7 @@
     - With Ripple On, the later clips move to make room (`insert` with `all_tracks`). With it off, Paste covers what is there.
       - With a clip from V1, V1 opens and the other tracks follow it, as Paste on the Cut page does. Else every unlocked track opens.
     - With words selected, only as many frames as the words are pasted (`duration`).
-  - On the timeline, each gap between clips shows as (...), whatever its length. Thus Delete can close it.
+  - On the timeline, each gap between clips shows as (...), whatever its length. Delete can close it.
   - Remove Silent Portions deletes every pause. Each cut is at the quiet points around the pause.
   - Delete Filler Words deletes the filler words of a language in one step.
     - The language is the one that the speech model reported, or the one selected beside the button.
@@ -98,8 +98,6 @@
 ## Decisions
 
 - **D63. Word times and cutting them** (§8.13; pp. 1004–1008).
-  - The manual does not say how the time of a word becomes frames.
-  - It does not say what a delete of words that touch cuts.
   - `analyze.words` answers with each word, its frames, and whether it joins the word before it without a space (`joined`).
   - The words come from one of these:
     - the words that the project takes from the transcripts of a media (§8.13), in source frames
@@ -107,7 +105,7 @@
     - speech heard from the same mix as Create Subtitles from Audio
   - Only a model that times words can give them:
     - Parakeet Ultra times words.
-    - Whisper large-v3 times phrases, and Qwen3-ASR gives no times. Thus they are refused.
+    - Whisper large-v3 times phrases, and Qwen3-ASR gives no times. They are refused.
     - The estimates used for their cues are never returned as word times.
   - `edit.ripple_delete_words` takes the named spans out of every unlocked track, and closes the gap, with ripple on or off. With `lift`, a gap is left.
   - Spans that touch are one cut.
@@ -118,7 +116,7 @@
     - When two boundaries are equally quiet, it takes the nearer one.
     - The limits that follow apply as far as the transcripts of the clips show the words.
     - Inward, it moves no further than a third into any word fully inside the cut, whichever track's transcript has the word.
-    - Thus each word that is cut loses its middle.
+    - Each word that is cut loses its middle.
     - Outward, it moves only into the pause beside it, up to the next word, within about a tenth of a second.
     - Without a transcript, the edges stay.
   - Filler words are marked from built-in lists, one for each of the 25 languages of Parakeet Ultra.
@@ -130,7 +128,6 @@
   - X takes the sentence around a word: from after the last word that ends with . ! ? or … up to the next such word.
 - **D73. Speakers** (§8.13; pp. 997–1001; deviation X9).
   - The manual's Speaker Detection numbers speakers, and remembers their voices across the clips of a project.
-  - It does not say how a word gets its speaker, or how many speakers there can be.
   - vidcut numbers the speakers for each run. It uses one of these:
     - On this computer: MOSS-Transcribe-Diarize for English and Chinese, else NVIDIA's Sortformer.
     - xAI's diarization, over every file of one request.

@@ -37,16 +37,22 @@
 - Measure what Home does on the Cut page. It is not Timeline Start: the viewer plays from an earlier frame to the frame where Home was pressed (4 cases).
 - Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page.
 - Measure Shift+`,` as a key and one side with a Ctrl+clicked edit on each page. Measure `,` and Shift+`.` with a clip selected on the Cut page, and `.` on the Edit page.
+- Select several tracks on the Audio page with Ctrl+click, and remove them with Delete Tracks.
+- Measure Delete Track on a locked track and on a pair with a locked track, on each page.
 - Measure Delete on each page with a locked track, with clips selected on two tracks, and with an edit or a gap selected.
 - Measure Trim > Roll > Start to Playhead with a clip selected and the playhead outside it. 1 case changed nothing.
 - Measure Paste with a clip selected, with several clips copied together, and into another timeline.
 - The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
-- A double-click on a clip on the Edit page opens the clip in the Source Viewer (1 case).
+- Measure a double-click on a clip on the Edit page, with the lined-up source frame after the end of the media.
+- Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
+- Trims through the Source Viewer (pp. 947–948). A new In or Out of an open timeline clip resizes the clip, or ripples with the Trim tool. Shift slips it.
 - Owner to decide: keep T for the Transform handles on the Cut page. T does nothing on the Cut page of Resolve.
 - Owner to decide: keep Open in Timeline, Decompose in Place and the double-click on a compound clip on the Cut page. Resolve has them only on the Edit page.
 - Owner to decide: keep Ctrl+click and Shift+click for several clips on the Cut page. There, Resolve selects only the clicked clip.
 - Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
 - Measure a Ctrl+click on a second edit on the Cut page again. 8 tries replaced the selection, and 1 case trimmed both edits.
 - Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
-- Measure the timeline marks after Insert, Overwrite and Place On Top on the Cut page.
+- Measure Smart Insert, Place On Top, Ripple Overwrite and Append with a lone timeline In or Out on the Cut page.
+- Measure the timeline marks after Ripple Overwrite of the Timeline Viewer overlay. vidcut keeps them.
+- Cut page ruler: an orange chevron at the timeline In, no mark at the Out, and the range bar at the top (spec §7.1).
 - Measure Insert and Place On Top with a lone timeline Out and more picture-only files.

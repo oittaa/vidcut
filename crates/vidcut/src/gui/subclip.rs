@@ -61,10 +61,13 @@ impl Workspace {
     }
 
     pub(super) fn marked_range(&self, media: &str) -> (i64, i64) {
-        let marks = self
-            .project()
-            .and_then(|p| p.media(media).map(|m| m.marks.clone()))
-            .unwrap_or_default();
+        let marks = match self.snap.open_timeline_clip() {
+            Some(t) if t.media == media => t.marks.clone(),
+            _ => self
+                .project()
+                .and_then(|p| p.media(media).map(|m| m.marks.clone()))
+                .unwrap_or_default(),
+        };
         (
             marks.mark_in.unwrap_or(0),
             marks.mark_out.unwrap_or(self.clip_frames(media)),
