@@ -1886,15 +1886,19 @@ fn gap_room(t: &Track, ci: usize, edge: Edge, delta: i64) -> i64 {
     }
 }
 
-fn roll_next_to_gap(p: &mut Project, ti: usize, ci: usize, edge: Edge, delta: i64) -> Result<()> {
-    let mut c = p.tracks[ti].clips[ci].clone();
-    let parts = linked::tied_to(p, &c.id);
-    let delta = parts
+fn gap_delta(p: &Project, ti: usize, ci: usize, edge: Edge, delta: i64) -> i64 {
+    linked::tied_to(p, &p.tracks[ti].clips[ci].id)
         .iter()
         .filter_map(|(id, _)| p.find_clip(id))
         .fold(gap_room(&p.tracks[ti], ci, edge, delta), |d, (pt, pc)| {
             gap_room(&p.tracks[pt], pc, edge, d)
-        });
+        })
+}
+
+fn roll_next_to_gap(p: &mut Project, ti: usize, ci: usize, edge: Edge, delta: i64) -> Result<()> {
+    let mut c = p.tracks[ti].clips[ci].clone();
+    let parts = linked::tied_to(p, &c.id);
+    let delta = gap_delta(p, ti, ci, edge, delta);
     let moved = |c: &mut Clip| match edge {
         Edge::Head => c.move_head(delta),
         Edge::Tail => c.duration += delta,
@@ -2066,20 +2070,67 @@ pub fn audio_roll(p: &mut Project, id: &str, edge: Edge, delta: i64) -> Result<(
     Ok(())
 }
 
+fn under_playhead(t: &Track, edge: Edge, at: i64) -> Option<usize> {
+    t.clip_at(at).or_else(|| {
+        (edge == Edge::Tail)
+            .then(|| t.clips.iter().position(|c| c.end() == at))
+            .flatten()
+    })
+}
+
 fn playhead_targets(p: &Project, edge: Edge, at: i64, ids: &[String]) -> Result<Vec<String>> {
     if !ids.is_empty() {
         return Ok(ids.to_vec());
     }
     let t = &p.tracks[main_index(p)];
-    let ci = t
-        .clip_at(at)
-        .or_else(|| {
-            (edge == Edge::Tail)
-                .then(|| t.clips.iter().position(|c| c.end() == at))
-                .flatten()
-        })
-        .ok_or_else(|| Error::invalid("no clip under the playhead"))?;
+    let ci =
+        under_playhead(t, edge, at).ok_or_else(|| Error::invalid("no clip under the playhead"))?;
     Ok(vec![t.clips[ci].id.clone()])
+}
+
+fn roll_targets(p: &Project, edge: Edge, at: i64, ids: &[String]) -> Result<Vec<String>> {
+    if !ids.is_empty() {
+        return Ok(ids.to_vec());
+    }
+    let found: Vec<String> = p
+        .tracks
+        .iter()
+        .filter(|t| !t.locked)
+        .filter_map(|t| under_playhead(t, edge, at).map(|ci| t.clips[ci].id.clone()))
+        .collect();
+    match found.is_empty() {
+        true => Err(Error::invalid("no clip under the playhead")),
+        false => Ok(found),
+    }
+}
+
+fn short_of_source(p: &Project, id: &str, edge: Edge, delta: i64) -> bool {
+    let Some((ti, ci)) = p.find_clip(id) else {
+        return false;
+    };
+    let t = &p.tracks[ti];
+    let (ends, delta) = match edit_pair(t, ci, edge) {
+        Some((a, b)) => (vec![(a, false), (b, true)], delta),
+        None => (
+            vec![(ci, edge == Edge::Head)],
+            gap_delta(p, ti, ci, edge, delta),
+        ),
+    };
+    ends.into_iter()
+        .flat_map(|(k, head)| {
+            let id = &t.clips[k].id;
+            std::iter::once(id.clone())
+                .chain(p.tied(id))
+                .map(move |x| (x, head))
+        })
+        .filter_map(|(x, head)| p.clip(&x).map(|c| (c.clone(), head)))
+        .any(|(mut c, head)| {
+            match head {
+                true => c.move_head(delta),
+                false => c.duration += delta,
+            }
+            c.duration >= 1 && check_source(p, &c).is_err()
+        })
 }
 
 fn frames_to_playhead(p: &Project, id: &str, edge: Edge, at: i64) -> Result<i64> {
@@ -2109,15 +2160,11 @@ pub fn trim_to(
 }
 
 pub fn roll_to(p: &mut Project, edge: Edge, at: i64, ids: &[String]) -> Result<()> {
-    let targets = playhead_targets(p, edge, at, ids)?;
+    let targets = roll_targets(p, edge, at, ids)?;
     for id in linked::leads(p, &targets) {
         let delta = frames_to_playhead(p, &id, edge, at)?;
-        if delta == 0 {
-            continue;
-        }
-        let mut rolled = p.clone();
-        if roll(&mut rolled, &id, edge, delta).is_ok() {
-            *p = rolled;
+        if delta != 0 && !short_of_source(p, &id, edge, delta) {
+            roll(p, &id, edge, delta)?;
         }
     }
     Ok(())

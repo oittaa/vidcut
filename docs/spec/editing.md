@@ -179,19 +179,25 @@
     - During the drag, a white overlay shows the available handle media (p. 727).
     - The Trim menu has Roll > Start to Playhead and End to Playhead (Edit page, p. 1088).
     - **Measured in Resolve Studio 21.2.1:**
-      - With nothing selected, Start to Playhead rolls the start of the Track 1 clip under the playhead to the playhead. End to Playhead rolls its end.
-        - 5 cases on the Cut page and 4 on the Edit page.
-      - The picture and the sound roll together, and the playhead stays.
+      - With nothing selected, Start to Playhead rolls the start of the clip under the playhead to the playhead. End to Playhead rolls its end.
+        - 5 cases on the Cut page and 4 on the Edit page with clips on V1 and A1 only.
+        - With a clip on V2 too, the item acts on the clip under the playhead on each track (3 cases on each page). A track with no clip there does not change (1 case).
+        - Where a gap is next to that clip, the edge of the clip moves and the gap changes (V2 in 6 cases).
+      - The picture and the sound roll together, and the playhead stays. Each undo gives back the timeline (13 cases).
       - Start to Playhead on the first clip moves its start and leaves a gap before it, on V1 and A1 (1 case on each page).
       - End to Playhead on the last clip moves its end, and the timeline gets shorter (1 case on each page).
       - With a clip selected, the item rolls the start or the end of that clip. The playhead can be outside it (4 cases on each page).
+        - The clip of another track under the playhead does not change (3 cases).
+        - Start to Playhead with the playhead after the end of the selected clip changes nothing (1 case).
       - On the Cut page, only the selected picture rolls, without its linked sound. The sound goes out of sync, and the link stays (7 cases).
       - Thus the roll acts on the selection: a click on the Cut page selects the picture alone.
       - On the Edit page, a click selects the picture and the sound, and both roll (6 cases).
       - A roll that needs more source frames than the clip has does nothing, and no message shows.
-        - 5 cases on the Edit page and 3 on the Cut page.
+        - 8 cases on the Edit page and 6 on the Cut page.
         - It does not stop at the last source frame. A roll that needs exactly the frames of the clip goes through (2 cases).
-    - vidcut: `edit.roll_to_playhead` rolls the given clips, or the Track 1 clip under the playhead. On the Cut page, the menu sends the selected clips with `alone`.
+    - vidcut: `edit.roll_to_playhead` rolls the given clips, or the clip under the playhead on each unlocked track. On the Cut page, the menu sends the selected clips with `alone`.
+      - Another roll that cannot go gives an error, for example a locked track or a clip that gets shorter than one frame. Whether Resolve shows a message there is not measured.
+      - Not measured: a locked track with nothing selected, and a roll into a gap up to the next clip. vidcut stops 1 frame short of that clip ([todo](../todo/edit-page.md)).
     - With `alone`, the clips at the edit roll without their linked sound, as in `edit.roll`.
   - **Slip handle at the clip center: slip.** Several selected clips slip together.
   - **The edge of a linked sound clip on an audio track: audio-only roll**, a J/L cut (§8.7).

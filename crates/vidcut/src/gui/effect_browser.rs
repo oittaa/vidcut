@@ -4,6 +4,7 @@ use eframe::egui::{
 };
 use serde_json::json;
 use vidcut_core::model::{Clip, EffectType};
+use vidcut_core::request::Page;
 
 use super::theme;
 use super::workspace::{Workspace, dim};
@@ -334,7 +335,7 @@ impl Workspace {
             self.send("edit.smart_insert", json!({ "adjustment": true }));
         }
         if adj_top {
-            let to_edit = self.effects_page.page == vidcut_core::request::Page::Cut;
+            let to_edit = self.effects_page.page == Page::Cut;
             self.send(
                 "edit.place_on_top",
                 json!({ "adjustment": true, "to_edit": to_edit }),

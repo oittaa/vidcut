@@ -389,6 +389,9 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
 - **D10. Overwrite past the end of Track 1.**
   - With Ripple On, it starts at the end of Track 1 instead.
   - Thus Track 1 stays without gaps.
+  - **Measured in Resolve Studio 21.2.1:** on the Edit page, a paste past the end of the timeline leaves a gap before it (1 case, [§8.3](editing.md#83-copy-cut-paste-p-723)).
+    - vidcut: the paste of the Edit page does the same. Thus D10 does not apply to it.
+  - Not measured: F10 past the end of Track 1 on the Edit page ([todo](../todo/edit-page.md)).
 - **D11. Hover time.**
   - After 0.8 s of hover, a drop or move onto a clip changes from replace to overwrite.
   - The manual gives no value.

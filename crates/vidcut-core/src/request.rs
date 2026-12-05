@@ -1435,9 +1435,9 @@ pub enum Request {
         #[serde(default)]
         alone: bool,
     },
-    /// Roll the edit at a clip's edge. With a gap at that edge, only the
-    /// picture edge moves and the sound stays. It stops one frame short of
-    /// the next clip.
+    /// Roll the edit at a clip's edge. With a gap at that edge, the edge of
+    /// the clip and of its linked clips moves, and the gap changes. It stops
+    /// one frame short of the next clip.
     #[serde(rename = "edit.roll")]
     EditRoll {
         clip: ClipRef,
@@ -1675,9 +1675,10 @@ pub enum Request {
         ripple: Option<bool>,
     },
     /// Roll clips' head or tail to `at` (Trim > Roll > Start or End to
-    /// Playhead), as `edit.roll` does. Without `clips`, the clip of Track 1
-    /// under `at`. With `clips`, those clips, also when `at` is outside them.
-    /// A roll that needs more source frames than a clip has does nothing.
+    /// Playhead), as `edit.roll` does. Without `clips`, the clip under `at`
+    /// on each unlocked track. With `clips`, those clips, also when `at` is
+    /// outside them. A roll that needs more source frames than a clip has
+    /// does nothing. Another roll that cannot go gives an error.
     #[serde(rename = "edit.roll_to_playhead")]
     EditRollToPlayhead {
         edge: Edge,
