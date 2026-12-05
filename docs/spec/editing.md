@@ -138,11 +138,15 @@
   - After a ripple, the playhead moves by one rule on both pages (21 more cases). Let the delete take out the frames from a to b − 1:
     - A playhead at b or after moves left by b − a. It stays on the same frame of the clip or the gap after the cut (8 cases).
     - A playhead from a to b − 1 goes to a, the first frame after the cut (13 cases).
+      - On the Cut page, this is 1 case (P49-7). In P49-23, 4 cases on 1 timeline gave another result.
+      - There, the playhead moved left by the length of each cut that starts before it. Thus it went to a frame before a.
+      - With the cut 90–96, 93 went to 87. With the cuts 0–48 and 96–144, 100 went to 4.
+      - Which rule the Cut page follows is not measured ([todo](../todo/edit-page.md)).
     - A playhead before a stays (3 cases). It can stay past the new end of the timeline.
     - Where no frames go out, the playhead stays. An example is a clip over Track 1 on the Cut page (2 cases).
     - The delete of a gap follows the same rule (2 cases).
-    - With several cuts, each cut moves it in turn (Edit page 3 cases, Cut page 2 cases).
-  - vidcut: `edit.delete`, `edit.delete_range`, `edit.close_gap` and `edit.cut` move the playhead by this rule.
+    - With several cuts, each cut moves it in turn (Edit page 6 cases, Cut page 4 cases). The Cut page cases had no playhead inside a cut.
+  - vidcut: `edit.delete`, `edit.delete_range`, `edit.close_gap` and `edit.cut` move the playhead by this rule, on each page.
     - Not measured: the playhead after a Delete of a timeline In/Out range ([todo](../todo/edit-page.md)).
   - The Sync Lock of the tracks in these cases is not recorded.
 - **Measured in Resolve Studio 21.2.1, with a locked track, two tracks, a gap or an edit (70 cases):**

@@ -34,6 +34,7 @@
 - Measure what Home does on the Cut page. It is not Timeline Start: the viewer plays from an earlier frame to the frame where Home was pressed (4 cases).
 - Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page.
 - Measure one side with a Ctrl+clicked edit on each page.
+- Measure the playhead after a Cut page delete with the playhead inside the cut, with no clip on V2. P49-7 and P49-23 differ.
 - Measure `,` and `.` with a clip selected next to a locked track, with several clips selected, and with a dissolve on the clip.
 - Measure `,` and `.` on the Cut page with a clip of another track over the moved clip. Link that clip to another Track 1 clip.
 - Measure Backspace and Shift+Backspace on an edit and on a gap, on each page.
