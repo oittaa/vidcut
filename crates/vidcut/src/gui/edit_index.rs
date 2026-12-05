@@ -262,7 +262,7 @@ pub fn cell_text(ui: &mut egui::Ui, text: &str) {
 
 const INDEX_ROWS_KEPT: usize = 4;
 
-type RowsKey = (usize, u64, IndexFilter, Vec<String>);
+type RowsKey = (usize, u64, usize, IndexFilter, Vec<String>);
 
 const EDIT_WIDTHS: [f32; 18] = [
     36.0, 34.0, 24.0, 36.0, 92.0, 92.0, 100.0, 92.0, 92.0, 160.0, 92.0, 92.0, 100.0, 64.0, 70.0,
@@ -532,11 +532,19 @@ impl Workspace {
 
     fn index_rows(&mut self, p: &Arc<Project>, tracks: &[String]) -> Arc<Vec<IndexRow>> {
         let filter = self.index_view.filter.clone();
-        let key = (Arc::as_ptr(p) as usize, p.rev, filter, tracks.to_vec());
+        let missing = self.snap.missing.clone();
+        let key = (
+            Arc::as_ptr(p) as usize,
+            p.rev,
+            Arc::as_ptr(&missing) as usize,
+            filter,
+            tracks.to_vec(),
+        );
         if let Some(rows) = self.index_view.kept.get(&key) {
             return rows.clone();
         }
-        let rows = Arc::new(vidcut_core::ops::index::rows(p, &key.2, tracks));
+        let present = |m: &vidcut_core::model::Media| !missing.contains(&m.id);
+        let rows = Arc::new(vidcut_core::ops::index::rows(p, &key.3, tracks, &present));
         self.index_view.kept.insert(key, rows.clone());
         rows
     }

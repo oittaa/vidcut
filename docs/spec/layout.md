@@ -327,7 +327,7 @@
   - A double-click on a transition opens the Inspector when it is closed (p. 822).
   - vidcut: a double-click on a title or a subtitle opens the Inspector too.
 - **Effects Library** (pp. 794, 802–804):
-  - The Effects Library has the transitions, the titles, the generators and the effects (p. 794).
+  - The Effects Library has the transitions, the generators, the OpenFX and the audio filters of the Edit page (p. 794).
   - A bin list is at its left. The contents of the selected bins are at its right (p. 802).
   - A button at the top left opens or closes the bin list. A menu to the right of it sorts the list into categories (p. 802).
   - The Toolbox shows all its transitions, titles, generators and effects at once (p. 803).
@@ -347,6 +347,7 @@
   - The Edit Index lists the events of the timeline as an EDL. Each clip and each transition is one event (pp. 804–805).
   - When the playhead is on a clip, the list shows only the clips of the video track of that clip. The event of the clip is highlighted (p. 805).
   - vidcut: the clip is the topmost enabled video clip at the playhead. With Show Audio Track Items, the list does not follow the playhead.
+  - vidcut: with each other filter, the list then shows only the rows of the filter on the track of that clip. The list can be empty.
   - vidcut: a click on a row moves the playhead to the Record In of the row.
   - The columns are #, Reel, Match, V, C, Dur, Source In, Source Out, Record Duration, Record In, Record Out and Name (pp. 805–806).
   - The other columns are Comments, Source Start, Source End, Source Duration, Codec, Source FPS, Resolution, Color, Notes, EDL Clip Name and Marker Keywords (p. 806).
@@ -355,6 +356,8 @@
   - vidcut: the other rows count on from the last of those numbers, in the order of their Record In. The rows are in the order of their numbers.
   - C is C for a cut and D for a transition. Dur is the length of a transition in frames (p. 805).
   - vidcut: a row of a transition has its Record In, Record Out, Record Duration and name. It has no source timecodes.
+  - Color has the colors of the flags and the markers of the clip (p. 806).
+  - vidcut: Color has the colors of the markers in the clip. vidcut has no flags.
   - vidcut: Notes has the notes of the markers in the clip: those of its media, then those of the timeline.
   - vidcut: a clip on an audio track shows the codec of its sound, and no resolution.
   - A right-click on a column header shows or hides a column. A drag of a header moves the column. A drag of the border between two columns changes their widths (p. 806).
@@ -364,9 +367,11 @@
   - The last filters are the clips with speed, composite or transform effects, with filters, stills and freeze frames, compound clips and VFX Connect clips (p. 807).
   - Show Markers, Show Flags and Show Clip Colors have a submenu with each color (p. 807).
   - vidcut: the menu has these filters, except Show Flags, Show Clip Conflicts and Show VFX Connect Clips. Show Compound Clips shows the compound clips.
-  - vidcut: Show Active Track Items shows the target track and the audio tracks of the source controls.
+  - vidcut: Show Active Track Items shows the target track and the audio tracks of the source controls. With the playhead on a clip, only the rows on the track of that clip stay.
+  - vidcut: Show Offline Clips shows the clips with no media, and the clips whose media file is missing or removed from the Media Pool.
   - Export Edit Index in the option menu writes the list to a .csv file or to a tab-delimited .txt file (p. 807).
-  - vidcut: the file has the shown columns, in their order. `timeline.index` gives the rows, and with `out` it writes the file.
+  - vidcut: the file has the shown columns, in their order. It has the rows of the filter, also when the playhead limits the list.
+  - vidcut: `timeline.index` gives the rows, and with `out` it writes the file.
 - **Tracks** (pp. 808–809):
   - The Tracks tab lists the tracks of the timeline. A click on a row selects the track (p. 808).
   - The columns are Color, #, Name, the track controls, Format, Monitor and ADC (p. 808).

@@ -1,6 +1,6 @@
 # Edit page
 
-- The Audio Transitions bin of the Effects Library: Cross Fade -3 dB, 0 dB and +3 dB (p. 803).
+- The Audio Transitions bin and the Audio FX bin of the Effects Library: the crossfades and the audio plugins (p. 803).
 - The sort menu of the bin list of the Effects Library (p. 802). Measure its categories.
 - Column layouts of the Edit Index: Create, call up and Delete Column Layout (p. 806).
 - Show Flags in the Edit Index, with the flags.

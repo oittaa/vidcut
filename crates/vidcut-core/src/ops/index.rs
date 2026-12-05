@@ -3,7 +3,9 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::model::{Clip, ClipFilter, PictureTool, Project, Track, TrackKind, Transition};
+use crate::model::{
+    Clip, ClipFilter, Marker, Media, PictureTool, Project, Track, TrackKind, Transition,
+};
 pub use crate::request::{IndexColumn, IndexFilter};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -71,7 +73,19 @@ pub fn check(p: &Project, f: &IndexFilter, tracks: &[String]) -> Result<()> {
     }
 }
 
-pub fn rows(p: &Project, f: &IndexFilter, tracks: &[String]) -> Vec<IndexRow> {
+pub fn rows(
+    p: &Project,
+    f: &IndexFilter,
+    tracks: &[String],
+    present: &dyn Fn(&Media) -> bool,
+) -> Vec<IndexRow> {
+    let gone: Vec<&str> = match f {
+        IndexFilter::Offline => (p.media.iter())
+            .filter(|m| m.removed || !present(m))
+            .map(|m| m.id.as_str())
+            .collect(),
+        _ => Vec::new(),
+    };
     let strip: Vec<&str> = (super::clip_filter::strip(p, None).into_iter())
         .map(|(_, c)| c.id.as_str())
         .collect();
@@ -106,7 +120,7 @@ pub fn rows(p: &Project, f: &IndexFilter, tracks: &[String]) -> Vec<IndexRow> {
             continue;
         }
         let row = match (c, x) {
-            (Some(c), _) if admits(p, t, c, f) => clip_row(p, t, c),
+            (Some(c), _) if admits(p, t, c, f, &gone) => clip_row(p, t, c),
             (_, Some(x)) if keeps_transitions(t, f) => transition_row(p, t, x),
             _ => continue,
         };
@@ -128,7 +142,7 @@ fn keeps_transitions(t: &Track, f: &IndexFilter) -> bool {
     }
 }
 
-fn admits(p: &Project, t: &Track, c: &Clip, f: &IndexFilter) -> bool {
+fn admits(p: &Project, t: &Track, c: &Clip, f: &IndexFilter, gone: &[&str]) -> bool {
     let picture = c.picture.as_ref();
     let media = p.media(&c.media);
     let filtered = |x: ClipFilter| super::clip_filter::admits(p, c, &x);
@@ -143,7 +157,7 @@ fn admits(p: &Project, t: &Track, c: &Clip, f: &IndexFilter) -> bool {
             color: color.clone(),
         }),
         IndexFilter::ThroughEdits => through(t, c),
-        IndexFilter::Offline => c.is_offline() || !p.offline_in(std::iter::once(c)).is_empty(),
+        IndexFilter::Offline => c.is_offline() || gone.iter().any(|id| p.clip_uses(c, id)),
         IndexFilter::Speed => {
             c.is_frozen()
                 || c.constant_speed()
@@ -223,20 +237,33 @@ fn clip_row(p: &Project, t: &Track, c: &Clip) -> IndexRow {
         resolution: video
             .map(|v| format!("{}x{}", v.width, v.height))
             .unwrap_or_default(),
-        color: c.shown_color(m).unwrap_or_default().to_string(),
+        color: colors(p, c),
         notes: notes(p, c),
         ..IndexRow::default()
     }
 }
 
-fn notes(p: &Project, c: &Clip) -> String {
+fn clip_markers<'a>(p: &'a Project, c: &Clip) -> impl Iterator<Item = &'a Marker> {
     let (lo, hi) = c.shown();
-    let of_media = (p.media(&c.media).into_iter())
+    (p.media(&c.media).into_iter())
         .flat_map(|m| m.markers.iter())
-        .filter(|k| k.at < hi && k.at + k.duration.max(1) > lo);
+        .filter(move |k| k.at < hi && k.at + k.duration.max(1) > lo)
+}
+
+fn colors(p: &Project, c: &Clip) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for k in clip_markers(p, c) {
+        if !out.contains(&k.color.as_str()) {
+            out.push(&k.color);
+        }
+    }
+    out.join(", ")
+}
+
+fn notes(p: &Project, c: &Clip) -> String {
     let of_timeline =
         (p.markers.iter()).filter(|k| k.at < c.end() && k.at + k.duration.max(1) > c.start);
-    (of_media.chain(of_timeline))
+    (clip_markers(p, c).chain(of_timeline))
         .map(|k| k.note.trim())
         .filter(|n| !n.is_empty())
         .collect::<Vec<_>>()

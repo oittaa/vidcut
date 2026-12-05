@@ -13280,7 +13280,7 @@ pub fn query(
             overwrite,
         } => {
             ops::index::check(p, filter, tracks)?;
-            let rows = ops::index::rows(p, filter, tracks);
+            let rows = ops::index::rows(p, filter, tracks, &|m| env.present(m));
             if let Some(out) = out {
                 let sep = ops::index::separator(out)?;
                 if !overwrite && env.exists(out) {

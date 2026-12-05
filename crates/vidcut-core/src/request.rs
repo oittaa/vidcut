@@ -9264,7 +9264,7 @@ pub enum IndexColumn {
     Codec,
     SourceFps,
     Resolution,
-    /// The clip color.
+    /// The colors of the markers in the clip.
     Color,
     /// The notes of the markers in the clip: those of its media, then
     /// those of the timeline.
@@ -12266,6 +12266,7 @@ impl Request {
             | Self::KeysImport { path, .. }
             | Self::SubtitlesExport { out: path, .. } => vec![path],
             Self::SubtitlesImport { path, .. } => path.iter_mut().collect(),
+            Self::TimelineIndex { out, .. } => out.iter_mut().collect(),
             Self::CacheClear { projects } => projects.iter_mut().collect(),
             Self::SubtitlesTranscribe {
                 model_file,
