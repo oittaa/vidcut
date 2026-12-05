@@ -404,7 +404,8 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - With Ripple Off, the clip goes to the drop point. The gaps stay (3 cases).
     - With Ripple On, the ghost clip shows at the end of Track 1 (8 cases).
     - With Ripple On, the clip goes to the end of Track 1, and Track 1 closes the gap (2 cases).
-    - A V2 clip moves with the Track 1 clip under its first frame (2 cases, p. 649).
+    - A V2 clip moves with the Track 1 clip under its first frame, and keeps its distance to that clip (2 cases, D21).
+    - Manual p. 649 says that the clips on the tracks above move to stay in sync with the clips under them.
     - With Ripple On, the last clip of Track 1 does not move (2 cases).
     - A V2 clip that starts over an earlier clip and runs over the moved clip stops the ripple (4 cases). This is a fault ([gotchas](../gotchas.md#resolves-edits)).
   - A title dropped on V1 of the Cut page (5 cases):

@@ -274,6 +274,8 @@
   - Reason: the manual calls it fixed (p. 689), but it also describes a toggle (pp. 645, 716).
 - **D21. Following Track 1** (pp. 649, 727).
   - A clip on another track is attached to the Track 1 picture under its first frame.
+    - Measured on the Cut page: a nudge of the Track 1 clip (5 cases) and a drag of it (2 cases, D10).
+    - Manual p. 649 says only that these clips move to stay in sync with the clips under them.
   - A clip that is linked to a Track 1 clip is attached to that clip instead. Thus the sound of a J/L cut moves with its picture.
   - It moves with that picture, split parts included.
   - When that Track 1 clip is deleted, the attached clip keeps its place and its frames. Track 1 closes up only to the end of the attached clip (4 cases, [§8.4](editing.md#84-delete-pp-721-724725)).
