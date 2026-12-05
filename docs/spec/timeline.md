@@ -234,6 +234,7 @@
     - On a picture with two or more sound clips, Slip into place and Move into place are off.
     - On a picture with one sound clip, the fix that moves a clip later is off. A later sound turns off Move into place. An earlier sound turns off Move others into place.
     - vidcut: the clip menu of a clip with an offset has the four fixes. `edit.resync` refuses a fix that is off.
+    - vidcut: on the Edit page, a move of a Track 1 clip leaves a gap where it was, whatever Ripple On is (`gap`). Resync Clip does the same.
   - **Resync Clip** (p. 646, Edit Actions on the Cut page) puts a clip that slipped from the rest of the program back in sync.
     - It does not change a linked clip that has an offset to its group. The four fixes change it.
     - With a clip selected that is off its source timecode, that clip moves. The playhead can be inside it or outside it.

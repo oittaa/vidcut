@@ -115,12 +115,13 @@ pub fn add(
     start: i64,
     duration: i64,
     generator: Generator,
+    gap: bool,
 ) -> Result<(String, String)> {
     add_block(
         p,
         "a generator",
         track,
-        (start, duration),
+        (start, duration, gap),
         None,
         Some(generator),
         false,

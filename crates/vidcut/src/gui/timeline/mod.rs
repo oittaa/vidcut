@@ -362,6 +362,7 @@ pub struct TimelineView {
     pub duration_dialog: Option<String>,
     pub delete_track: Option<String>,
     pub speed_dialog: Option<SpeedDialog>,
+    pub speed_ripple: bool,
     pub section_list: Option<SectionSpeed>,
     pub section_dialog: Option<SectionSpeed>,
     pub silence: Option<tools::SilenceDialog>,
@@ -438,6 +439,7 @@ impl Default for TimelineView {
             duration_dialog: None,
             delete_track: None,
             speed_dialog: None,
+            speed_ripple: false,
             section_list: None,
             section_dialog: None,
             enlarged: None,
@@ -2163,7 +2165,7 @@ impl Workspace {
 
     fn options_menu(&mut self, ui: &mut egui::Ui, p: &Project) {
         let mut ripple = p.settings.ripple_on;
-        if ui.checkbox(&mut ripple, "Ripple On").changed() {
+        if self.edit_tool().is_none() && ui.checkbox(&mut ripple, "Ripple On").changed() {
             self.send("project.set", json!({ "ripple_on": ripple }));
         }
         let snap = self.snap.bindings.named("Snap", Action::Snapping);
@@ -2324,10 +2326,12 @@ impl Workspace {
             ("Trim End to Playhead", "tail"),
         ] {
             if ui.button(label).clicked() {
-                self.send(
-                    "edit.trim_to_playhead",
-                    json!({ "edge": edge, "at": at, "clips": self.snap.selection.clips }),
-                );
+                let mut params =
+                    json!({ "edge": edge, "at": at, "clips": self.snap.selection.clips });
+                if let Some(tool) = self.edit_tool() {
+                    params["ripple"] = json!(tool == EditTool::Trim);
+                }
+                self.send("edit.trim_to_playhead", params);
                 ui.close();
             }
         }
@@ -2339,7 +2343,11 @@ impl Workspace {
             .clicked()
         {
             if let Some(id) = target {
-                self.send("edit.resync", json!({ "clip": id, "how": "timecode" }));
+                let gap = self.effects_page.page == Page::Edit;
+                self.send(
+                    "edit.resync",
+                    json!({ "clip": id, "how": "timecode", "gap": gap }),
+                );
             }
             ui.close();
         }
@@ -3009,7 +3017,7 @@ impl Workspace {
             snap: snap.filter(|_| self.snapping()),
             safe_edit: self.timeline.options.safe_edit,
             alone: !self.linked_selection(),
-            replace: self.effects_page.page != Page::Edit,
+            edit_page: self.effects_page.page == Page::Edit,
             ripple: self.trim_ripple(),
             selected,
         }
@@ -3976,13 +3984,14 @@ impl Workspace {
         let Some((_, a, b)) = self.selected_gap(p) else {
             return false;
         };
-        if lift || !p.settings.ripple_on {
+        let edit = self.effects_page.page == Page::Edit;
+        if lift || !(edit || p.settings.ripple_on) {
             return true;
         }
         match self.effects_page.page {
             Page::Edit => self.send(
                 "edit.delete_range",
-                json!({ "range": format!("{a}f..{b}f") }),
+                json!({ "range": format!("{a}f..{b}f"), "across": true }),
             ),
             _ => self.send("edit.close_gap", json!({ "at": format!("{a}f") })),
         }
@@ -4146,7 +4155,7 @@ impl Workspace {
             ui,
             &bindings.named("Delete", Action::Delete),
             "edit.delete",
-            json!({ "clips": clips, "across": self.effects_page.page == Page::Edit }),
+            json!({ "clips": clips, "lift": self.effects_page.page == Page::Edit }),
         );
         item(
             ui,
@@ -4178,7 +4187,11 @@ impl Workspace {
             ];
             for ((label, how), on) in names.into_iter().zip(on) {
                 if ui.add_enabled(on, egui::Button::new(label)).clicked() {
-                    self.send("edit.resync", json!({ "clip": c.id, "how": how }));
+                    let gap = self.effects_page.page == Page::Edit;
+                    self.send(
+                        "edit.resync",
+                        json!({ "clip": c.id, "how": how, "gap": gap }),
+                    );
                     ui.close();
                 }
             }
@@ -4937,12 +4950,14 @@ impl Workspace {
         let mut open = !clips.is_empty();
         let mut done = false;
         let mut extend = self.timeline.options.extend_beyond;
+        let tool = self.edit_tool();
         super::dialog::window(ctx, "Change Clip Duration", &mut open, |ui| {
             let set = |d: Value, extend: bool| {
-                self.send(
-                    "edit.change_duration",
-                    json!({ "clips": clips, "duration": d, "extend": extend }),
-                );
+                let mut params = json!({ "clips": clips, "duration": d, "extend": extend });
+                if let Some(tool) = tool {
+                    params["ripple"] = json!(tool == EditTool::Trim);
+                }
+                self.send("edit.change_duration", params);
             };
             let typed =
                 crate::gui::viewer::timecode_input(&text, "", self.dropped(), self.frame_digits());
@@ -5015,9 +5030,13 @@ impl Workspace {
             .first()
             .and_then(|id| p.clip(id))
             .map_or(ClipRetime::Project, |c| c.retime);
+        let ripple = match self.effects_page.page {
+            Page::Edit => self.timeline.speed_ripple,
+            _ => p.settings.ripple_on,
+        };
         self.timeline.speed_dialog = Some(SpeedDialog {
             retime,
-            ..SpeedDialog::of(speed, p.settings.ripple_on)
+            ..SpeedDialog::of(speed, ripple)
         });
     }
 
@@ -5058,8 +5077,17 @@ impl Workspace {
     }
 
     fn set_section(&mut self, s: &SectionSpeed, percent: f64) {
-        let params = json!({ "clips": [s.clip], "at": s.at, "speed": percent / 100.0 });
+        let mut params = json!({ "clips": [s.clip], "at": s.at, "speed": percent / 100.0 });
+        self.retime_fit(&mut params);
         self.send_asking("speed.set", params);
+    }
+
+    pub(crate) fn retime_fit(&self, params: &mut Value) {
+        match self.edit_tool() {
+            Some(EditTool::Trim) => params["ripple"] = json!(true),
+            Some(_) => params["overwrite"] = json!(true),
+            None => {}
+        }
     }
 
     fn section_window(&mut self, ctx: &egui::Context) {
@@ -5174,6 +5202,9 @@ impl Workspace {
                 let change = super::dialog::main_button(ui, "Change", true)
                     || (!asking && ui.input(|i| i.key_pressed(Key::Enter)));
                 if change {
+                    if self.effects_page.page == Page::Edit {
+                        self.timeline.speed_ripple = d.ripple;
+                    }
                     let retimed: Vec<String> = self.project().map_or(Vec::new(), |p| {
                         pictured
                             .iter()

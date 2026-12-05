@@ -7,7 +7,7 @@ use vidcut_core::model::{
     Clip, Ease, EffectValue, Keyframe, LowerThirdLine, Title, TitleAlign, TitleAnchor, TitleCase,
     TitleKind, TitleLine, TitlePart,
 };
-use vidcut_core::request::KeyParam;
+use vidcut_core::request::{KeyParam, Page};
 
 use super::export::Ask;
 use super::inspector::{KeyClick, key_buttons, link_toggle, mark, next_key};
@@ -647,7 +647,10 @@ impl Workspace {
     }
 
     pub(crate) fn add_title(&mut self, ctx: &egui::Context) {
-        let params = json!({ "text": "Basic Title", "at": self.snap.timeline.position });
+        let mut params = json!({ "text": "Basic Title", "at": self.snap.timeline.position });
+        if self.effects_page.page == Page::Edit {
+            params["gap"] = json!(true);
+        }
         self.timeline.adding_title = Some(Ask::send(&self.live, ctx, "titles.add", params));
     }
 

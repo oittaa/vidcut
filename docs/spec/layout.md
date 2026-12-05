@@ -272,6 +272,7 @@
     - Display Clip Names, Durations and Status.
     - Minimize Subtitle Track, Boring Detector.
     - vidcut also has Filmstrips and Waveforms.
+    - The toolbar of the Edit page has no Ripple On (pp. 827–828). vidcut: Timeline Options has no Ripple On on the Edit page.
   - **Timeline Actions**, in this order:
     - Create Subtitles from Audio, Detect Scene Cuts, Audio Assistant, Voice Convert.
     - Add Video/Audio/Subtitle Track, Split Clips, Join Match Edit Clips, Add Marker, Set Color and Add Marker.

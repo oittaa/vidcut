@@ -258,7 +258,13 @@ fn speeds(p: &mut Project, ids: &[String], speed: f64, ripple: bool) -> Result<(
         .collect();
     match takers.is_empty() {
         true => Ok(()),
-        false => super::change_speed(p, &takers, speed, (Some(ripple), None), KeyTiming::Maintain),
+        false => {
+            let fit = match ripple {
+                true => super::Refit::Ripple,
+                false => super::Refit::Keep,
+            };
+            super::change_speed(p, &takers, speed, (fit, None), KeyTiming::Maintain)
+        }
     }
 }
 

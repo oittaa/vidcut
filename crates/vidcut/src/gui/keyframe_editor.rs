@@ -3879,10 +3879,9 @@ impl Workspace {
         if let Some(value) = value {
             if fixed(mark.param) {
                 let at = clip.key_time(key.frame).round() as i64;
-                self.send_asking(
-                    "speed.set",
-                    json!({ "clips": [clip.id], "at": at, "speed": value }),
-                );
+                let mut params = json!({ "clips": [clip.id], "at": at, "speed": value });
+                self.retime_fit(&mut params);
+                self.send_asking("speed.set", params);
             } else {
                 self.send(
                     "keyframes.set",

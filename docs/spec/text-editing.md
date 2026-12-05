@@ -14,11 +14,14 @@
   - Remove Silent Portions deletes all (...).
   - Place on Top, Insert and Append edit the selection into the timeline. Create Subclip and Add Marker use it.
   - In Timeline Transcription mode, Cut, Paste and Delete on the text do the same to the timeline, from the transcripts of its clips.
-  - Ripple On changes how they act:
+  - On the Cut page, Ripple On changes how they act:
     - Cut leaves a gap, with Ripple On on or off.
     - With Ripple On, Paste inserts and Delete closes the gap at the word edges.
     - With Ripple On off, Paste overwrites and Delete leaves a gap.
     - Paste over selected words takes only as many frames as the words.
+  - On the Edit page, Cut leaves silence where the words were (p. 1007). Delete of that silence closes the gap (p. 1008).
+  - On the Edit page, Paste overwrites at the playhead with all of the copied part. The selected words do not set the place.
+    - After it, the playhead is at the end of the pasted part, and the timeline In and Out are clear.
 - **vidcut:**
   - Transcribe Audio, in the right-click menu of a pool item (`media.transcribe`), keeps its words.
   - Transcribed media show a speech mark, in the pool and on their clips with sound.
@@ -63,6 +66,7 @@
     - `markers.list` with `media` lists them. `markers.move`, `markers.set` and `markers.remove` take their ids.
   - On the timeline, Delete takes the words out of every unlocked track (`edit.ripple_delete_words`, D63).
     - With Ripple On, the gap closes. With it off, a gap is left (`lift`).
+    - On the Edit page, the gap closes whatever Ripple On is.
     - The edges move to the quiet points around the words (`quiet`, X14).
   - On the timeline, Cut takes the selected words out of every unlocked track and leaves a gap (`edit.cut` with `range`).
   - Copy on the timeline also keeps the selected words for Paste (`edit.copy` with `range`).
@@ -71,6 +75,7 @@
       - With a clip from V1, V1 opens and the other tracks follow it, as Paste on the Cut page does. Else every unlocked track opens.
       - V1 opens only to the end of the last V1 part. A part of another track after that end overwrites what is there.
     - With words selected, only as many frames as the words are pasted (`duration`).
+    - On the Edit page, Paste overwrites at the playhead with all of the copied part. It clears the timeline In and Out (`clear_marks`).
   - On the timeline, each gap between clips shows as (...), whatever its length. Delete can close it.
   - Remove Silent Portions deletes every pause. Each cut is at the quiet points around the pause.
   - Delete Filler Words deletes the filler words of a language in one step.

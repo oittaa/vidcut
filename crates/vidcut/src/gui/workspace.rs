@@ -1096,12 +1096,16 @@ impl Workspace {
         let playhead = self.snap.timeline.position;
         let multi = self.multi_on();
         let cut = self.effects_page.page == Page::Cut;
+        let edit = self.effects_page.page == Page::Edit;
         let with_position = |mut s: Value| {
             match method {
                 "edit.smart_insert" => s["playhead"] = json!(playhead),
                 "edit.insert" => {
                     s["at"] = json!(playhead);
                     s["use_marks"] = json!(true);
+                    if edit {
+                        s["gap"] = json!(true);
+                    }
                 }
                 "edit.overwrite" | "edit.ripple_overwrite" => s["at"] = json!(playhead),
                 "edit.place_on_top" => {
@@ -2565,7 +2569,7 @@ impl Workspace {
         {
             self.send(
                 "edit.delete_range",
-                json!({ "range": format!("{a}f..{b}f"), "lift": lift }),
+                json!({ "range": format!("{a}f..{b}f"), "lift": lift, "across": edit }),
             );
         } else {
             self.delete_selected(lift, edit);

@@ -683,11 +683,11 @@ pub fn smart_insert_block(
     lead: i64,
 ) -> Result<Vec<String>> {
     let at = nearest_edit(p, playhead);
-    insert_at_block(p, srcs, at, lead)
+    insert_at_block(p, srcs, at, lead, false)
 }
 
 pub fn insert_at(p: &mut Project, src: &Source, at: i64) -> Result<String> {
-    insert_at_block(p, std::slice::from_ref(src), at, 0).map(only)
+    insert_at_block(p, std::slice::from_ref(src), at, 0, false).map(only)
 }
 
 pub fn insert_at_block(
@@ -695,6 +695,7 @@ pub fn insert_at_block(
     srcs: &[Source],
     at: i64,
     lead: i64,
+    gap: bool,
 ) -> Result<Vec<String>> {
     if at < 0 {
         return Err(Error::invalid("insert position before 0"));
@@ -708,7 +709,7 @@ pub fn insert_at_block(
     }
     linked::split_main(p, at, &[]);
     let before = Before::of(p);
-    let at = if p.settings.ripple_on {
+    let at = if p.settings.ripple_on && !gap {
         at.min(p.tracks[ti].end())
     } else {
         at
@@ -1047,7 +1048,7 @@ pub fn delete(
     lift: bool,
     across: bool,
 ) -> Result<Vec<(i64, i64)>> {
-    let ripple = !lift && p.settings.ripple_on;
+    let ripple = !lift && (across || p.settings.ripple_on);
     let ids = linked::with_ties(p, ids);
     let mut on = Vec::new();
     for id in &ids {
@@ -1422,25 +1423,21 @@ pub fn cut_ranges(p: &mut Project, spans: &[(i64, i64)], lift: bool) -> Result<V
             merged.push((s, e));
         }
     }
-    let saved = p.settings.ripple_on;
-    p.settings.ripple_on = true;
-    let cut = merged
+    merged
         .iter()
         .rev()
-        .try_for_each(|&(s, e)| delete_range(p, s, e, lift));
-    p.settings.ripple_on = saved;
-    cut?;
+        .try_for_each(|&(s, e)| delete_range(p, s, e, !lift))?;
     Ok(merged)
 }
 
-pub fn delete_range(p: &mut Project, a: i64, b: i64, lift: bool) -> Result<()> {
+pub fn delete_range(p: &mut Project, a: i64, b: i64, ripple: bool) -> Result<()> {
     if a >= b {
         return Err(Error::usage(format!("empty range {a}..{b}")));
     }
     if p.tracks.iter().all(|t| t.locked) {
         unlocked(p, main_index(p))?;
     }
-    take_out(p, a, b, !lift && p.settings.ripple_on);
+    take_out(p, a, b, ripple);
     Ok(())
 }
 
@@ -1561,13 +1558,14 @@ pub fn move_clips(
     to: i64,
     mode: MoveMode,
     track: Option<&str>,
+    gap: bool,
 ) -> Result<()> {
     let parts = linked::parts(p, ids);
     if parts.rest.is_empty() {
         if mode == MoveMode::Insert && onto_main(p, track, &parts.leads) {
             linked::split_main(p, to, &parts.leads);
         }
-        return move_leads(p, ids, to, mode, track);
+        return move_leads(p, ids, to, mode, track, gap);
     }
     let shift = track.map(|t| track_shift(p, ids, t)).transpose()?;
     for id in &parts.leads {
@@ -1595,7 +1593,7 @@ pub fn move_clips(
         goes.push(target);
     }
     if rest.is_empty() {
-        return move_leads(p, &parts.leads, to, mode, lead_track.as_deref());
+        return move_leads(p, &parts.leads, to, mode, lead_track.as_deref(), gap);
     }
     let from: HashMap<String, i64> = parts
         .leads
@@ -1603,7 +1601,7 @@ pub fn move_clips(
         .filter_map(|id| Some((id.clone(), p.clip(id)?.start)))
         .collect();
     let taken = linked::take(p, &rest)?;
-    move_leads(p, &parts.leads, to, mode, lead_track.as_deref())?;
+    move_leads(p, &parts.leads, to, mode, lead_track.as_deref(), gap)?;
     for (part, target) in taken.into_iter().zip(goes) {
         let mut c = part.clip;
         if let (Some(l), Some(was)) = (p.clip(&part.lead), from.get(&part.lead)) {
@@ -1620,10 +1618,12 @@ fn move_leads(
     to: i64,
     mode: MoveMode,
     track: Option<&str>,
+    gap: bool,
 ) -> Result<()> {
     if ids.is_empty() {
         return Err(Error::usage("no clips to move"));
     }
+    let magnetic = p.settings.ripple_on && !gap;
     if to < 0 {
         return Err(Error::invalid("move target before 0"));
     }
@@ -1656,7 +1656,7 @@ fn move_leads(
         let before = Before::of(p);
         match mode {
             MoveMode::Insert => move_insert(p, main, &on_main, to)?,
-            MoveMode::Overwrite => move_overwrite(p, main, &on_main, to),
+            MoveMode::Overwrite => move_overwrite(p, main, &on_main, to, magnetic),
         }
         follow::follow(p, &before, &Edit::default());
         return Ok(());
@@ -1666,7 +1666,7 @@ fn move_leads(
         let to = to + (on_main[0].start - clips[0].1.start);
         match mode {
             MoveMode::Insert => move_insert(p, main, &on_main, to)?,
-            MoveMode::Overwrite => move_overwrite(p, main, &on_main, to),
+            MoveMode::Overwrite => move_overwrite(p, main, &on_main, to, magnetic),
         }
         follow::follow(p, &before, &Edit::default());
         return Ok(());
@@ -1687,7 +1687,7 @@ fn move_leads(
         match mode {
             MoveMode::Insert => {
                 let total: i64 = moved.iter().map(|c| c.duration).sum();
-                let at = if p.settings.ripple_on {
+                let at = if magnetic {
                     to.min(p.tracks[main].end())
                 } else {
                     to
@@ -1702,7 +1702,7 @@ fn move_leads(
                 }
             }
             MoveMode::Overwrite => {
-                let first = if p.settings.ripple_on {
+                let first = if magnetic {
                     to.min(p.tracks[main].end())
                 } else {
                     to
@@ -1723,7 +1723,7 @@ fn move_leads(
         clear_range(p, ti, c.start, c.end());
         place(p, ti, c);
     }
-    if from == main && p.settings.ripple_on {
+    if from == main && magnetic {
         let mut spans: Vec<(i64, i64)> = clips.iter().map(|(_, c)| (c.start, c.end())).collect();
         spans.sort_unstable();
         for (a, b) in spans.into_iter().rev() {
@@ -1758,12 +1758,11 @@ fn move_insert(p: &mut Project, ti: usize, clips: &[Clip], to: i64) -> Result<()
     Ok(())
 }
 
-fn move_overwrite(p: &mut Project, ti: usize, clips: &[Clip], to: i64) {
+fn move_overwrite(p: &mut Project, ti: usize, clips: &[Clip], to: i64, magnetic: bool) {
     p.tracks[ti]
         .clips
         .retain(|c| !clips.iter().any(|m| m.id == c.id));
     let total: i64 = clips.iter().map(|c| c.duration).sum();
-    let magnetic = p.settings.ripple_on;
     let to = if magnetic {
         to.min(p.tracks[ti].end())
     } else {
@@ -2496,11 +2495,27 @@ fn gap_after(p: &mut Project, id: &str, frames: i64, ripple: Option<bool>) -> Re
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refit {
+    Keep,
+    Ripple,
+    Overwrite,
+}
+
+impl Refit {
+    pub fn of(p: &Project, ripple: Option<bool>) -> Self {
+        match ripple.unwrap_or(p.settings.ripple_on) {
+            true => Self::Ripple,
+            false => Self::Keep,
+        }
+    }
+}
+
 pub fn change_speed(
     p: &mut Project,
     ids: &[String],
     speed: f64,
-    (ripple, at): (Option<bool>, Option<i64>),
+    (fit, at): (Refit, Option<i64>),
     timing: KeyTiming,
 ) -> Result<()> {
     if !speed.is_finite() || (speed != 0.0 && !Speed::RANGE.contains(&speed.abs())) {
@@ -2509,7 +2524,6 @@ pub fn change_speed(
              speed.set also makes a freeze frame from a forward speed under 0.01%"
         )));
     }
-    let ripple = ripple.unwrap_or(p.settings.ripple_on);
     for id in &linked::with_ties(p, ids) {
         let c = p
             .clip(id)
@@ -2551,14 +2565,14 @@ pub fn change_speed(
                 .map(|_| time_effect(c.speed.as_ref(), speed).into()),
             ..Speed::constant(speed)
         });
-        let want = if ripple && speed != 0.0 && !frozen {
+        let want = if fit != Refit::Keep && speed != 0.0 && !frozen {
             ((span / speed.abs()) + 1e-6).floor().max(1.0) as i64
         } else {
             c.duration
         };
         let at_speed = format!("at {}%", Speed::percent(speed));
         if lead {
-            retimed(p, &c, n, want, ripple, &at_speed)?;
+            retimed(p, &c, n, want, fit == Refit::Ripple, &at_speed)?;
         } else {
             repaced(p, &c, n, want, &at_speed)?;
         }

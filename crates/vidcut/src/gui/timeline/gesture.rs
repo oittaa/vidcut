@@ -277,7 +277,7 @@ pub struct Ctx<'a> {
     pub snap: Option<&'a Snap>,
     pub safe_edit: bool,
     pub alone: bool,
-    pub replace: bool,
+    pub edit_page: bool,
     pub ripple: Ripple,
     pub selected: &'a [String],
 }
@@ -702,7 +702,7 @@ fn move_preview(
     let Some(t) = ctx.v1() else {
         return Preview::default();
     };
-    if dest == MAIN {
+    if dest == MAIN && !ctx.edit_page {
         let own = |f: i64| from == MAIN && (f == start || f == start + len);
         let end = t.end();
         if let Some(e) = edit_near(t, &ctx.scale, pos.x, DROP_EDIT_PX).filter(|&e| !own(e)) {
@@ -734,7 +734,7 @@ fn move_preview(
                     ..Preview::default()
                 };
             }
-            return overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere);
+            return overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere, false);
         }
         if from == MAIN && ghost == start {
             return Preview {
@@ -763,7 +763,7 @@ fn move_preview(
                 ..Preview::default()
             };
         }
-        return overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere);
+        return overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere, false);
     }
     if elsewhere.is_none() && ghost == start {
         return Preview {
@@ -773,7 +773,7 @@ fn move_preview(
             ..Preview::default()
         };
     }
-    overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere)
+    overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere, ctx.edit_page)
 }
 
 fn overwrite_move(
@@ -783,10 +783,14 @@ fn overwrite_move(
     snapped: Option<i64>,
     dest: &str,
     track: &Option<String>,
+    gap: bool,
 ) -> Preview {
     let mut params = json!({ "clips": clips, "to": ghost, "mode": "overwrite" });
     if let Some(t) = track {
         params["track"] = json!(t);
+    }
+    if gap {
+        params["gap"] = json!(true);
     }
     Preview {
         request: request("edit.move", params),
@@ -841,6 +845,9 @@ fn block_preview(ctx: &Ctx, pos: Pos2, len: i64, method: &str, mut params: Value
     let at = at.max(0);
     params["at"] = json!(at);
     params["duration"] = json!(len);
+    if ctx.edit_page {
+        params["gap"] = json!(true);
+    }
     if ctx.project.track(&dest).is_some() {
         params["track"] = json!(dest);
     }
@@ -1092,7 +1099,7 @@ fn source_preview(
             .clip(id)
             .filter(|_| ctx.track_of(id).is_some_and(|t| t.id == MAIN))
     {
-        if ctx.replace && hovered(id) < HOVER {
+        if !ctx.edit_page && hovered(id) < HOVER {
             return Preview {
                 request: request(
                     "edit.ripple_overwrite",
@@ -1923,7 +1930,7 @@ mod tests {
                 snap: self.snapping.then_some(&self.snap),
                 safe_edit: self.safe_edit,
                 alone: false,
-                replace: true,
+                edit_page: false,
                 ripple: Ripple::Setting,
                 selected: &[],
             }
