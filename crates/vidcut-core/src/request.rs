@@ -2709,6 +2709,11 @@ pub enum Request {
         /// the old handles of that keyframe. A scroll's position takes none.
         #[serde(default)]
         ease: Option<Ease>,
+        /// With `ease`: `false` turns both handles of a keyframe between two
+        /// others parallel to the line through those two. A point value and
+        /// a title's position keep flat handles. Usual: `true`.
+        #[serde(default)]
+        flat: Option<bool>,
         /// The In handle: `frames` (at most 0) and `value` (dB) from the
         /// keyframe. Null takes it off.
         #[serde(

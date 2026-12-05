@@ -337,6 +337,17 @@ pub fn ease(keys: &mut [Keyframe], i: usize, ease: Ease) {
     (keys[i].in_handle, keys[i].out_handle) = handles(keys, i, ease);
 }
 
+pub fn tilt(keys: &mut [Keyframe], i: usize) {
+    let (Some(a), Some(b)) = (i.checked_sub(1).map(|j| keys[j]), keys.get(i + 1).copied()) else {
+        return;
+    };
+    let slope = (b.value - a.value) / (b.frame - a.frame) as f64;
+    let k = &mut keys[i];
+    for h in [&mut k.in_handle, &mut k.out_handle].into_iter().flatten() {
+        h.value = slope * h.frames;
+    }
+}
+
 pub fn ease_of(keys: &[Keyframe], i: usize) -> Option<Ease> {
     let near = |a: Option<Handle>, b: Option<Handle>| match (a, b) {
         (None, None) => true,
@@ -1216,6 +1227,14 @@ impl Picture {
     pub fn mark_ease(&mut self, v: PictureValue, frame: i64, ease: Ease) {
         for keys in lists_mut(self, v) {
             ease_mark(keys, frame, ease);
+        }
+    }
+
+    pub fn tilt_ease(&mut self, v: PictureValue, frame: i64) {
+        for keys in lists_mut(self, v) {
+            if let Some(i) = keys.iter().position(|k| k.frame == frame) {
+                tilt(keys, i);
+            }
         }
     }
 

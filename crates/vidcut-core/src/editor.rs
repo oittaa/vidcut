@@ -5338,6 +5338,7 @@ fn mutate(
             value,
             by,
             ease,
+            flat,
             in_handle,
             out_handle,
         } => {
@@ -5347,6 +5348,7 @@ fn mutate(
                 value: *value,
                 by: *by,
                 ease: *ease,
+                tilt: *flat == Some(false),
                 in_handle: *in_handle,
                 out_handle: *out_handle,
             };

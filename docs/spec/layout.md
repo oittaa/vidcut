@@ -199,6 +199,17 @@
     - The header has the buttons Linear, Ease In, Ease In and Out, and Ease Out (pp. 1262–1263). Each sets its ease on all the selected keyframes.
       - A button is off when no selected keyframe takes its ease.
       - The eases are the curves of the volume line ([gotchas](../gotchas.md#resolves-renders)). The anchor point's keyframes take no ease (D92).
+    - The Flat Handle button toggles the restraint of the Bezier handles (p. 1263). It is between Add Keyframe and Linear.
+      - On: Ease In and Out gives flat handles. A handle is a third of the gap to the neighbor keyframe.
+      - Off: Ease In and Out on a keyframe between two others gives handles parallel to the line through those two keyframes.
+      - Off: a first keyframe gets a flat handle.
+      - The mode does not change a handle drag.
+      - vidcut: the button is before the four eases in the header of the Keyframes tab. It is on when vidcut starts.
+      - vidcut: with it off, Ease In and Ease Out also turn the handle that they give.
+      - vidcut: with it off, a last keyframe gets a flat handle too.
+      - vidcut: the ease list of the bar and the ease of a right-click follow the button too.
+      - vidcut: a point value, such as the center of an effect, keeps flat handles. A title's text position keeps its own handles.
+      - `keyframes.set` with `ease` and `"flat": false` gives the turned handles.
     - A right-click on a keyframe of the editor opens no menu, on the Cut page and on the Edit page.
     - vidcut: a right-click on a keyframe also sets the ease. On a selected keyframe, it sets the ease of all the selected keyframes.
     - vidcut: with two or more keyframes selected, the bar under the tracks has an ease list. It shows `Mixed` when their eases are not the same.
