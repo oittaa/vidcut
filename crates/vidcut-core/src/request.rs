@@ -685,6 +685,33 @@ pub enum Request {
         #[serde(default)]
         duration: Option<DurationSpec>,
     },
+    /// Flag media, or the media of timeline clips. A flag marks the media
+    /// and each of its clips. Media have one flag of each color at most.
+    #[serde(rename = "media.flags.add")]
+    MediaFlagsAdd {
+        /// Media ids (`m1`).
+        #[serde(default)]
+        media: Option<OneOrMany<String>>,
+        /// Timeline clips: the media of each gets the flag.
+        #[serde(default)]
+        clips: Option<OneOrMany<ClipRef>>,
+        /// A marker color, such as `blue` or `cream`.
+        color: String,
+    },
+    /// Take flags off media, or off the media of timeline clips: all their
+    /// flags, or the flag of `color`.
+    #[serde(rename = "media.flags.clear")]
+    MediaFlagsClear {
+        /// Media ids (`m1`).
+        #[serde(default)]
+        media: Option<OneOrMany<String>>,
+        /// Timeline clips: the media of each loses the flags.
+        #[serde(default)]
+        clips: Option<OneOrMany<ClipRef>>,
+        /// Only the flag of this marker color.
+        #[serde(default)]
+        color: Option<String>,
+    },
     /// Clear a media item's source In and Out, or those of a compound clip
     /// of the Media tab.
     #[serde(rename = "media.marks.clear")]
@@ -9251,6 +9278,13 @@ pub struct TimelineOptions {
     /// playhead.
     #[serde(default)]
     pub multiview: Option<bool>,
+    /// The current flag color, which Mark > Add Flag > Current Selected adds.
+    #[serde(default)]
+    pub flag_color: Option<String>,
+    /// The flag colors that the Edit page timeline hides (View > Show
+    /// Flags). An empty list shows all.
+    #[serde(default)]
+    pub hidden_flags: Option<Vec<String>>,
 }
 
 /// What Dynamic Trim does with selected clips.
@@ -9601,7 +9635,7 @@ pub enum IndexColumn {
     Codec,
     SourceFps,
     Resolution,
-    /// The colors of the markers in the clip.
+    /// The colors of the flags of the clip, then those of the markers in it.
     Color,
     /// The notes of the markers in the clip: those of its media, then
     /// those of the timeline.

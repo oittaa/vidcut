@@ -3,7 +3,7 @@
 - The Audio Transitions bin and the Audio FX bin of the Effects Library: the crossfades and the audio plugins (p. 803).
 - The sort menu of the bin list of the Effects Library (p. 802). Measure its categories.
 - Column layouts of the Edit Index: Create, call up and Delete Column Layout (p. 806).
-- Show Flags in the Edit Index, with the flags.
+- The Show Flags filter of the Edit Index (pp. 807, 1012).
 - The Tracks tab of the Index: the Color column, Change Track Color, the drag of # and the Monitor and ADC columns (p. 808).
 - The Markers tab of the Index: the clip markers, the Thumbnail view and Export as PDF (pp. 809–810).
 - Measure the # of the audio clips, titles, generators and transitions in the Edit Index, and the order of the rows (p. 805).
@@ -45,7 +45,10 @@
 - Measure an Alt-drag on the volume overlay: whether it changes the level of the new keyframe, or only its time (p. 1113).
 - Measure which clip takes the volume keyframes that are copied on the timeline and pasted (p. 1113).
 - The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
-- Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1031–1033).
+- Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1031–1033).
+- Clear All in the Flag dropdown of the toolbar, to take the flags off the selected clips (p. 1012).
+- Measure the first current color of the Flag button.
+- Measure whether an OTIO file keeps the flags of a clip.
 - Option and a double-click on a clip open a match frame of the clip (p. 947).
 - Take selectors and nested timelines (pp. 1050–1058).
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).

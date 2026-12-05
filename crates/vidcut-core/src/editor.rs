@@ -2879,6 +2879,31 @@ fn resolve_clips(p: &Project, refs: &[ClipRef], playhead: Option<i64>) -> Result
     refs.iter().map(|r| resolve_clip(p, r, playhead)).collect()
 }
 
+fn flag_targets(
+    p: &Project,
+    media: Option<&OneOrMany<String>>,
+    clips: Option<&OneOrMany<ClipRef>>,
+    playhead: Option<i64>,
+) -> Result<Vec<String>> {
+    let mut ids = Vec::new();
+    for id in media.map(OneOrMany::to_vec).unwrap_or_default() {
+        ids.push(pool_item(p, &id)?.id.clone());
+    }
+    let refs = clips.map(OneOrMany::to_vec).unwrap_or_default();
+    for id in resolve_clips(p, &refs, playhead)? {
+        let c = p.clip(&id).expect("resolved");
+        let m = (p.pooled(&c.media))
+            .ok_or_else(|| Error::invalid(format!("{id} has no media to flag")))?;
+        ids.push(m.id.clone());
+    }
+    if ids.is_empty() {
+        return Err(Error::usage("give media or clips"));
+    }
+    let mut seen = HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    Ok(ids)
+}
+
 fn layer_of(timeline: bool, layer: Option<usize>) -> Result<usize> {
     match (timeline, layer) {
         (true, Some(_)) => Err(Error::usage(
@@ -4203,6 +4228,24 @@ fn edited(
                 None => ops::set_media_marks(p, media, Some(None), Some(None))?,
             }
             Value::Null
+        }
+        Request::MediaFlagsAdd {
+            media,
+            clips,
+            color,
+        } => {
+            let ids = flag_targets(p, media.as_ref(), clips.as_ref(), playhead)?;
+            ops::add_flag(p, &ids, color)?;
+            json!({ "media": ids })
+        }
+        Request::MediaFlagsClear {
+            media,
+            clips,
+            color,
+        } => {
+            let ids = flag_targets(p, media.as_ref(), clips.as_ref(), playhead)?;
+            ops::clear_flags(p, &ids, color.as_deref())?;
+            json!({ "media": ids })
         }
         Request::TapeMarksSet {
             mark_in,
@@ -8336,6 +8379,7 @@ fn add_media(
         sequence: probed.sequence,
         proxy: None,
         color: None,
+        flags: Vec::new(),
         camera: None,
         created: None,
         scene: None,
@@ -14662,6 +14706,9 @@ fn media_json(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) -> Value {
     }
     if let Some(c) = &m.color {
         v["color"] = json!(c);
+    }
+    if !m.flags.is_empty() {
+        v["flags"] = json!(m.flags);
     }
     if let Some(c) = &m.camera {
         v["camera"] = json!(c);

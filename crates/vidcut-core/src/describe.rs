@@ -60,6 +60,11 @@ pub fn describe_at(
         }
         "speakers.set" => d.speaker_set(),
         "media.marks.clear" => format!("Clear the source marks of {}", d.media("media")),
+        "media.flags.add" => format!("Flag {} {}", d.flagged(), d.text("color")),
+        "media.flags.clear" if d.params["color"].is_string() => {
+            format!("Clear the {} flag of {}", d.text("color"), d.flagged())
+        }
+        "media.flags.clear" => format!("Clear the flags of {}", d.flagged()),
         "tape.marks.set" => format!("Source Tape marks: {}", d.in_out()),
         "tape.marks.clear" => "Clear the Source Tape marks".into(),
         "media.move" => format!("Move {} to bin {}", d.media("media"), d.bin("bin")),
@@ -1241,6 +1246,13 @@ impl Words<'_> {
         match ids.len() {
             1..=3 => ids.iter().map(name).collect::<Vec<_>>().join(", "),
             n => format!("{} and {} more", name(&ids[0]), n - 1),
+        }
+    }
+
+    fn flagged(&self) -> String {
+        match self.list("media").is_empty() {
+            true => self.clips("clips"),
+            false => self.media("media"),
         }
     }
 

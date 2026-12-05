@@ -1198,6 +1198,11 @@ pub struct Media {
     /// their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Its flags (`media.flags.add`): marker colors, each one time at most,
+    /// in the order of the marker colors. Each of its clips shows them.
+    /// Left out when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<String>,
     /// The name of the camera that recorded it: text, such as a letter or a
     /// number. Left out until `media.set` gives one.
     #[serde(default, skip_serializing_if = "Option::is_none")]

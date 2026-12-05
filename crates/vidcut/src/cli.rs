@@ -45,6 +45,8 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("media.set", &["media"]),
     ("media.marks.set", &["media"]),
     ("media.marks.clear", &["media"]),
+    ("media.flags.add", &["color", "media"]),
+    ("media.flags.clear", &["media"]),
     ("media.transcripts.list", &["media"]),
     ("media.transcripts.main", &["media", "transcript"]),
     ("media.transcripts.remove", &["media", "transcripts"]),
@@ -421,6 +423,7 @@ const GROUPS: &[(&str, &str)] = &[
         "The In and Out marks of the Multi Source viewer",
     ),
     ("media", "The media of the project"),
+    ("media.flags", "Colored flags on media and on their clips"),
     ("media.marks", "A media item's source In and Out marks"),
     ("media.transcripts", "A media item's kept transcripts"),
     (

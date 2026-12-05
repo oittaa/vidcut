@@ -395,7 +395,7 @@
   - C is C for a cut and D for a transition. Dur is the length of a transition in frames (p. 805).
   - vidcut: a row of a transition has its Record In, Record Out, Record Duration and name. It has no source timecodes.
   - Color has the colors of the flags and the markers of the clip (p. 806).
-  - vidcut: Color has the colors of the markers in the clip. vidcut has no flags.
+  - vidcut: Color has the colors of the flags of the clip, then those of the markers in the clip. Each color shows once.
   - vidcut: Notes has the notes of the markers in the clip: those of its media, then those of the timeline.
   - vidcut: a clip on an audio track shows the codec of its sound, and no resolution.
   - A right-click on a column header shows or hides a column. A drag of a header moves the column. A drag of the border between two columns changes their widths (p. 806).

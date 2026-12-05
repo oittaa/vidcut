@@ -476,6 +476,22 @@
 - In the Source Clip viewer, M, Alt+M and Shift+Up/Down act on the markers of the clip in the viewer (p. 1013).
   - A second M on the same frame opens the marker dialog.
   - `markers.add`, `markers.list` and `markers.remove` with `media` do this. `player.seek` moves the playhead.
+- Flags mark whole clips (p. 1012):
+  - A flag marks each clip of the same Media Pool item.
+  - A clip can have more than one flag. The flag colors go from Blue to Cream, as the marker colors do (p. 900).
+  - Mark > Add Flag > Current Selected (G) flags the selected clips.
+  - With the Source Viewer in focus, G flags the clip in the Source Viewer.
+  - Mark > Add Flag has a command for each color. Each of these commands can have a key (p. 126).
+  - The Flag button of the toolbar flags the selected clips too. Its dropdown chooses other colors and clears all the flags of the selected clips (p. 828).
+  - A color from the dropdown is the color of the next click on the button. Clear All at the top of the dropdown removes the flags of the selected clips (p. 1012).
+  - On the Edit page, the flags show in the name bar of each clip.
+  - View > Show Flags hides or shows each color. View > Show Flags > All shows all the colors.
+  - Timeline > Select Clips By Flag Color selects the clips with a flag of that color (p. 900).
+  - The Edit Index has a Show Flags filter.
+  - vidcut: `media.flags.add` and `media.flags.clear` add and remove flags, on media or on the media of timeline clips.
+  - vidcut: `gui.timeline` sets `flag_color`, the current color, and `hidden_flags`, the colors that View > Show Flags hides.
+  - vidcut: G adds a flag of the current flag color. The current flag color is Blue at first.
+  - vidcut: the toolbar has no Flag button yet, and the Edit Index has no Show Flags filter ([todo](../todo/edit-page.md)).
 
 ### 8.10 Undo (pp. 651–652)
 - Ctrl+Z undoes, and Ctrl+Shift+Z redoes. The number of steps has no limit.
