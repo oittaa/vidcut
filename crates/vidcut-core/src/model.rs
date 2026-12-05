@@ -10292,7 +10292,7 @@ pub struct Glow {
     /// shine, from 0 to 1. Usual: 0.5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alpha_threshold: Option<f64>,
-    /// How wide the glow is, from 0 to 3. Usual: 0.5.
+    /// How wide the glow is, from 0 to 10. The Inspector goes to 3. Usual: 0.5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spread: Option<f64>,
     /// Multiplies the spread across by 1 + this and down by 1 − this, from
@@ -10947,6 +10947,7 @@ impl Glow {
     pub const UNIT: (f64, f64) = (0.0, 1.0);
     pub const SPREAD: f64 = 0.5;
     pub const SPREADS: (f64, f64) = (0.0, 3.0);
+    pub const MOST_SPREADS: (f64, f64) = (0.0, 10.0);
     pub const RATIOS: (f64, f64) = (-1.0, 1.0);
     pub const WHITE: [f64; 3] = [1.0; 3];
     pub const RELATIVES: (f64, f64) = (0.0, 2.0);
