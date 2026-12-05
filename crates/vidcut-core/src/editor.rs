@@ -4912,10 +4912,20 @@ fn mutate(
             ops::audio_roll(p, &id, *edge, delta)?;
             Value::Null
         }
-        Request::EditResync { clip, how } => {
-            let id = resolve_clip(p, clip, playhead)?;
+        Request::EditResync { clip, how, at } => {
+            let id = match clip {
+                Some(_) if at.is_some() => {
+                    return Err(Error::usage("edit.resync takes `clip` or `at`, not both"));
+                }
+                Some(c) => resolve_clip(p, c, playhead)?,
+                None if *how == crate::request::Resync::Timecode => {
+                    let at = speed_at(p, at.as_ref(), playhead, "edit.resync")?;
+                    ops::linked::timecode_target(p, &[], at)?
+                }
+                None => return Err(Error::usage("edit.resync needs `clip` for this `how`")),
+            };
             ops::linked::resync(p, &id, *how)?;
-            Value::Null
+            json!({ "clip": id })
         }
         Request::ClipLink { clips } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;

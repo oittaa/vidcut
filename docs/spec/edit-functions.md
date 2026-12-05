@@ -400,14 +400,28 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - The manual gives no value.
   - Measured on the Edit page of Resolve Studio 21.2.1: a drop from the Media Pool onto a clip is an overwrite (3 cases).
     - The clip starts at the frame under the pointer. A hover of 3 s or 6 s changes nothing.
-    - The video goes on the track under the pointer, and the sound on A1. During the hover, the timeline shows the overwrite.
+    - The video goes on the track under the pointer. During the hover, the timeline shows the overwrite.
+    - The sound goes on the audio track of the same number: A1 for V1 (3 cases), A2 for V2 (3 cases).
     - The drop does not move the playhead, and it selects nothing. One undo takes it away.
-    - Not measured: Ctrl or Shift held, a drop on V2, and a drop on the Timeline Viewer.
+    - Not measured: Ctrl or Shift held during the drag ([todo](../todo/edit-page.md)).
+  - A drag over the Timeline Viewer shows an edit overlay at its right side (pp. 819–820). Measured on the Edit page:
+    - The items are Insert, Overwrite, Replace, Fit to Fill, Place On Top, Append at End and Ripple Overwrite.
+    - A drop on the picture is an Overwrite (3 cases). The overlay then marks Overwrite, also right after a Place On Top.
+    - A drop on an item makes that edit: Insert (1 case) and Place On Top (1 case).
+    - Each edit takes the In and Out of the pool clip. It goes at the timeline playhead.
+    - Then the playhead goes to the frame after the new clip, unlike after a drop on the timeline (5 cases).
+    - Insert cut the clips of all tracks at the playhead and moved them (1 case).
+    - Place On Top made V3 and A3. One undo also removed them (1 case).
+    - The preference "Timeline overlay retains the last performed action" makes the last edit the default. It is off at first (p. 820).
   - vidcut: on the Edit page, a drop from the Media Pool onto a clip overwrites at once. A move of a clip keeps the rule above (not measured).
+  - vidcut: the Timeline Viewer of the Edit page shows the overlay during a drag of a pool item or a source clip.
+    - An item makes the edit of its button, at the playhead. A script sends the same request.
+    - Replace and Fit to Fill are gray, because vidcut does not have them ([todo](../todo/edit-page.md)).
+    - Insert moves only Track 1 (§6). vidcut does not have the preference for the last edit.
 - **D15. Playhead after an edit function.**
   - After Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top, Close Up or Paste, the playhead moves to the frame after the new clips.
   - The Viewer keeps its mode, so Q reviews the result (p. 696).
-  - A drop does not move the playhead.
+  - A drop on the timeline does not move the playhead. A drop on the Timeline Viewer moves it (D11).
   - On the Edit page, an overwrite edit moves the playhead to the end of the new clip (p. 898).
   - The Cut chapters do not say where the playhead goes. They name only Source Overwrite from the Sync Bin (p. 710).
     - Measured on the Cut page: Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top and Paste (3 cases each). The clip had picture and sound.
