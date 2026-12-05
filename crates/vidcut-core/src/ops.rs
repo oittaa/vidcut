@@ -1067,9 +1067,37 @@ pub fn join(p: &mut Project, at: Option<i64>, selected: &[String]) -> Result<Vec
     Ok(kept)
 }
 
-pub fn delete(p: &mut Project, ids: &[String], lift: bool) -> Result<()> {
+pub fn delete(p: &mut Project, ids: &[String], lift: bool, across: bool) -> Result<()> {
     let ripple = !lift && p.settings.ripple_on;
-    delete_clips(p, &linked::with_ties(p, ids), ripple)
+    let ids = linked::with_ties(p, ids);
+    if !(ripple && across) {
+        return delete_clips(p, &ids, ripple);
+    }
+    let mut spans = Vec::new();
+    for id in &ids {
+        let (ti, ci) = locate(p, id)?;
+        unlocked(p, ti)?;
+        let c = &p.tracks[ti].clips[ci];
+        spans.push((c.start, c.end()));
+    }
+    if spans.is_empty() {
+        return Err(Error::usage("no clips to delete"));
+    }
+    for (a, b) in merged(spans).into_iter().rev() {
+        take_out(p, a, b, true);
+    }
+    Ok(())
+}
+
+fn covered_until(p: &Project, main: usize, a: i64, b: i64) -> i64 {
+    p.tracks
+        .iter()
+        .enumerate()
+        .filter(|&(ti, _)| ti != main)
+        .flat_map(|(_, t)| &t.clips)
+        .filter(|c| c.start < b && c.end() > a)
+        .map(|c| c.end().min(b))
+        .fold(a, i64::max)
 }
 
 fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<()> {
@@ -1103,17 +1131,26 @@ fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<()> {
         return Ok(());
     }
     let before = Before::of(p);
-    main_spans.sort();
-    main_spans.dedup();
-    for (start, end, id) in main_spans.into_iter().rev() {
-        p.tracks[main].clips.retain(|c| c.id != id);
-        if ripple {
-            shift_from(p, main, end, -(end - start));
-        }
+    let gone: HashSet<&str> = main_spans.iter().map(|(_, _, id)| id.as_str()).collect();
+    p.tracks[main]
+        .clips
+        .retain(|c| !gone.contains(c.id.as_str()));
+    if !ripple {
+        return Ok(());
     }
-    if ripple {
-        follow::follow(p, &before, &Edit::default());
+    let kept = merged(main_spans.iter().map(|&(a, b, _)| (a, b)).collect());
+    for &(start, end) in kept.iter().rev() {
+        let from = covered_until(p, main, start, end);
+        shift_from(p, main, end, -(end - from));
     }
+    follow::follow(
+        p,
+        &before,
+        &Edit {
+            kept: &kept,
+            ..Edit::default()
+        },
+    );
     Ok(())
 }
 
@@ -2057,7 +2094,9 @@ pub fn trim_to(
 }
 
 pub fn roll_to(p: &mut Project, edge: Edge, at: i64, ids: &[String]) -> Result<()> {
-    for id in linked::leads(p, &playhead_targets(p, edge, at, ids)?) {
+    let mut targets = playhead_targets(p, edge, at, ids)?;
+    targets.retain(|id| p.clip(id).is_some_and(|c| c.start <= at && at <= c.end()));
+    for id in linked::leads(p, &targets) {
         let delta = frames_to_playhead(p, &id, edge, at)?;
         if delta != 0 {
             roll(p, &id, edge, delta)?;

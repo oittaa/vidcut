@@ -311,7 +311,9 @@ impl TranscriptionUi {
                     } if !modifiers.any() => Some(Pressed::Clear),
                     _ => match (owner(b, Panel::Transcription, e), owner(b, Panel::App, e)) {
                         (Some((Action::SelectSentence, false)), _) => Some(Pressed::Sentence),
-                        (_, Some((Action::Delete, false))) => Some(Pressed::Delete),
+                        (_, Some((Action::Delete | Action::DeleteSelected, false))) => {
+                            Some(Pressed::Delete)
+                        }
                         (_, Some((Action::SelectAll, _))) => Some(Pressed::All),
                         (_, Some((Action::Copy, _))) => Some(Pressed::Copy),
                         (_, Some((Action::Cut, _))) if timeline => Some(Pressed::Cut),

@@ -42,7 +42,51 @@ impl EditPage {
     }
 }
 
+#[derive(Debug, Default)]
+pub struct PageClips {
+    path: std::path::PathBuf,
+    cut: Vec<String>,
+    edit: Vec<String>,
+}
+
+impl PageClips {
+    fn slot(&mut self, page: Page) -> Option<&mut Vec<String>> {
+        match page {
+            Page::Cut => Some(&mut self.cut),
+            Page::Edit => Some(&mut self.edit),
+            _ => None,
+        }
+    }
+}
+
 impl Workspace {
+    pub(super) fn keep_page_clips(&mut self, from: Page, to: Page) {
+        let Some(open) = &self.snap.project else {
+            return;
+        };
+        let p = open.project.clone();
+        let kept = &mut self.page_clips;
+        if kept.path != open.path {
+            *kept = PageClips {
+                path: open.path.clone(),
+                ..Default::default()
+            };
+        }
+        if let Some(slot) = kept.slot(from) {
+            slot.clone_from(&self.snap.selection.clips);
+        }
+        let Some(slot) = kept.slot(to) else {
+            return;
+        };
+        let clips: Vec<String> = std::mem::take(slot)
+            .into_iter()
+            .filter(|id| p.clip(id).is_some())
+            .collect();
+        if clips != self.snap.selection.clips {
+            self.send("selection.set", json!({ "clips": clips }));
+        }
+    }
+
     pub(super) fn two_viewers(&self) -> bool {
         self.effects_page.page == Page::Edit
             && self.edit_page.source

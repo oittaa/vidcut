@@ -1356,8 +1356,11 @@ pub enum Request {
         #[serde(default)]
         all: bool,
     },
-    /// Delete clips. On V1 it ripples unless `lift`, and the other tracks
-    /// follow; elsewhere gaps close only where V1 has nothing.
+    /// Delete clips. On V1 it ripples unless `lift`: V1 closes the part
+    /// of the gap that is empty on every track, and the clips after it
+    /// follow. Elsewhere gaps close only where V1 has nothing. After a
+    /// ripple that removed the V1 clip under the playhead, returns the
+    /// new `playhead`: the start of that clip.
     #[serde(rename = "edit.delete")]
     EditDelete {
         clips: OneOrMany<ClipRef>,
@@ -1367,6 +1370,10 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
+        /// Ripple every unlocked track: take the frames of the clips out
+        /// of all tracks, as Delete on the Edit page does.
+        #[serde(default)]
+        across: bool,
     },
     /// Delete a range on every unlocked track; ripples unless `lift`.
     #[serde(rename = "edit.delete_range")]
@@ -1658,13 +1665,16 @@ pub enum Request {
     },
     /// Roll clips' head or tail to `at` (Trim > Roll > Start or End to
     /// Playhead), as `edit.roll` does. Without `clips`, the clip of Track 1
-    /// under `at`.
+    /// under `at`. With `clips`, only those that `at` is in.
     #[serde(rename = "edit.roll_to_playhead")]
     EditRollToPlayhead {
         edge: Edge,
         at: TimeSpec,
         #[serde(default)]
         clips: Vec<ClipRef>,
+        /// Act on these clips alone, not on the clips linked to them.
+        #[serde(default)]
+        alone: bool,
     },
     /// Change Clip Duration (Ctrl+D). `end` runs each clip to the end of its
     /// media, and a longer duration stops there. It ripples as a trim with
