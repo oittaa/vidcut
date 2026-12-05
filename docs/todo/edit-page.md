@@ -43,7 +43,10 @@
 - The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
 - Measure a double-click on a clip on the Edit page, with the lined-up source frame after the end of the media.
 - Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
-- Trims through the Source Viewer (pp. 947–948). A new In or Out of an open timeline clip resizes the clip, or ripples with the Trim tool. Shift slips it.
+- The Trim tool of the Edit page sends the ripple of a new In or Out in the Source Viewer (p. 948).
+- Measure the trims from the Source Viewer: the linked sound, a longer clip over the next clip, a locked track.
+- Measure a clear of the marks of a timeline clip in the Source Viewer, the undo steps, and the timeline playhead after a trim.
+- Measure a slip from the Source Viewer past the ends of the media, and the tracks that the Trim tool ripples.
 - Owner to decide: keep T for the Transform handles on the Cut page. T does nothing on the Cut page of Resolve.
 - Owner to decide: keep Open in Timeline, Decompose in Place and the double-click on a compound clip on the Cut page. Resolve has them only on the Edit page.
 - Owner to decide: keep Ctrl+click and Shift+click for several clips on the Cut page. There, Resolve selects only the clicked clip.

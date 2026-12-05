@@ -75,13 +75,24 @@
     - The timeline playhead stays. The clip and its linked clip are selected. The timeline does not change.
     - A sound clip opens with its waveform (1 case).
   - Measured on the Cut page: a double-click on a clip only selects the clip. The viewer stays on the timeline (3 cases).
-  - vidcut: the In and Out of the open clip are marks of the viewer, as for a generator. The marks of the file do not change.
-  - vidcut: a change of these marks does not trim the clip yet. Shift-V and Enter do not open the clip yet ([todo](../todo/edit-page.md)).
+  - vidcut: the In and Out of the open clip are its ends. A new In or Out trims the clip in the timeline, as the Selection tool does.
+    - The clip keeps its place. A shorter clip leaves a gap. A longer clip overwrites the clip next to it.
+    - Shift with a drag of the In or the Out slips the clip.
+    - Linked Selection decides whether the linked clips trim with it, as for a trim in the timeline.
+    - The marks follow the clip after each change, also after an undo. Each trim is one undo step.
+    - The marks of the file do not change.
+  - vidcut: the Edit page has no Trim tool yet. `viewer.marks.set` with `ripple` gives its ripple ([todo](../todo/edit-page.md)).
+  - vidcut: Shift-V and Enter do not open the clip yet ([todo](../todo/edit-page.md)).
+  - vidcut: a clear of the marks is refused. A clip at another speed takes no trim from the viewer.
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
   - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer is still to do ([todo](../todo/edit-page.md)).
   - Not measured: a lined-up frame after the end of the media ([todo](../todo/edit-page.md)).
   - Not measured: whether the marks of the file in the Media Pool change.
   - Not measured: a clip at another speed, a compound clip and a generator. vidcut opens no compound clip and no generator.
+  - Not measured: the trims from the Source Viewer past what the manual says ([todo](../todo/edit-page.md)).
+    - The linked sound, a longer clip over the clip next to it, and a clip on a locked track.
+    - A clear of the marks, the undo steps, and the timeline playhead after a trim.
+    - A slip past the ends of the media, and the tracks that the Trim tool ripples.
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
   - The pointer just left or right of the edit selects one side (a resize).

@@ -937,6 +937,20 @@ fn start_previews(
     Some(tx)
 }
 
+fn timeline_marks(
+    p: &Project,
+    c: &vidcut_core::model::Clip,
+    m: &vidcut_core::model::Media,
+) -> Marks {
+    let end = p.clip_frames(m).max(1);
+    let (lo, hi) = p.clip_span(m, c.shown());
+    let mark_in = lo.clamp(0, end - 1);
+    Marks {
+        mark_in: Some(mark_in),
+        mark_out: Some(hi.clamp(mark_in + 1, end)),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 enum SourceContent {
     Clip(String),
@@ -3569,9 +3583,22 @@ impl Live {
                 mark_in,
                 out,
                 duration,
+                ripple,
+                slip,
+                alone,
             } => {
-                Step::Now(self.viewer_marks_set(mark_in.as_ref(), out.as_ref(), duration.as_ref()))
+                let marks = (mark_in.as_ref(), out.as_ref(), duration.as_ref());
+                Step::Now(match self.open_timeline_clip().cloned() {
+                    Some(t) => self.trim_timeline_clip(&t, marks, (ripple, slip, alone)),
+                    None if ripple || slip || alone => Err(Error::usage(
+                        "ripple, slip and alone go with a timeline clip in the viewer",
+                    )),
+                    None => self.viewer_marks_set(marks.0, marks.1, marks.2),
+                })
             }
+            Request::ViewerMarksClear {} if self.open_timeline_clip().is_some() => Step::Now(Err(
+                Error::invalid("a timeline clip keeps its In and Out: set new ones to trim it"),
+            )),
             Request::ViewerMarksClear {} if self.open_compound().is_some() => {
                 let compound = self.open_compound().map(str::to_string);
                 let clear = Request::MediaMarksClear {
@@ -5026,6 +5053,13 @@ impl Live {
         self.selection.stills.retain(|s| p.still(s).is_some());
         self.selection.cues.retain(|c| p.cue(c).is_some());
         self.selection.keep_order();
+        if let Some(t) = self.source_timeline.as_mut()
+            && let Some(c) = p.clip(&t.clip)
+            && let Some(m) = p.media(&t.media)
+        {
+            t.marks = timeline_marks(p, c, m);
+            self.sync_loop();
+        }
         if self
             .source_media
             .as_ref()
@@ -5796,8 +5830,101 @@ impl Live {
             };
             return self.edit(Envelope::new(set), Origin::Session);
         }
-        let ctx = self.viewer_context()?;
         let held = self.viewer_marks_mut().clone();
+        let marks = self.wanted_marks(held, mark_in, out, duration)?;
+        *self.viewer_marks_mut() = marks.clone();
+        self.sync_loop();
+        self.dirty = true;
+        Ok(answer(json!(marks)))
+    }
+
+    fn trim_timeline_clip(
+        &mut self,
+        t: &snapshot::TimelineSource,
+        (mark_in, out, duration): (Option<&TimeSpec>, Option<&TimeSpec>, Option<&DurationSpec>),
+        (ripple, slip, alone): (bool, bool, bool),
+    ) -> Result<Response> {
+        let held = t.marks.clone();
+        let (head, tail) = if slip {
+            let ctx = self.viewer_context()?;
+            let (given, was) = match (mark_in, out, duration) {
+                (Some(i), None, None) => (ctx.resolve(i)?, held.mark_in),
+                (None, Some(o), None) => (ctx.resolve(o)?, held.mark_out),
+                _ => return Err(Error::usage("a slip takes `in` or `out`")),
+            };
+            let by = given - was.unwrap_or(given);
+            (held.mark_in.map(|i| i + by), None)
+        } else {
+            let marks = self.wanted_marks(held.clone(), mark_in, out, duration)?;
+            (
+                marks.mark_in.filter(|&i| Some(i) != held.mark_in),
+                marks.mark_out.filter(|&o| Some(o) != held.mark_out),
+            )
+        };
+        let p = self.project.as_ref().ok_or_else(no_project)?.project();
+        let c = p
+            .clip(&t.clip)
+            .ok_or_else(|| Error::not_found(format!("{} is no longer in the timeline", t.clip)))?;
+        if c.speed.is_some() {
+            return Err(Error::invalid(format!(
+                "{} plays at another speed: trim it in the timeline",
+                t.clip
+            )));
+        }
+        let m = p
+            .media(&t.media)
+            .ok_or_else(|| Error::not_found(format!("no media {}", t.media)))?;
+        let source = |f: i64| p.on_timeline(m, (f, f)).0.0;
+        let head = head.map(|i| source(i) - c.source_in).filter(|&n| n != 0);
+        let tail = tail
+            .map(|o| source(o) - c.source_in - c.duration)
+            .filter(|&n| n != 0);
+        let clip = t.clip.clone();
+        let mut commands: Vec<Request> = if slip {
+            head.map(|n| Request::EditSlip {
+                clip: clip.clone(),
+                by: TimeSpec::Frames(n),
+                alone,
+            })
+            .into_iter()
+            .collect()
+        } else {
+            [
+                (vidcut_core::ops::Edge::Head, head),
+                (vidcut_core::ops::Edge::Tail, tail),
+            ]
+            .into_iter()
+            .filter_map(|(edge, n)| {
+                n.map(|n| Request::EditTrim {
+                    clip: clip.clone(),
+                    edge,
+                    by: Some(TimeSpec::Frames(n)),
+                    to: None,
+                    ripple: Some(ripple),
+                    alone,
+                })
+            })
+            .collect()
+        };
+        let request = match commands.len() {
+            0 => return Ok(answer(json!(held))),
+            1 => commands.remove(0),
+            _ => Request::Apply {
+                commands,
+                label: None,
+            },
+        };
+        self.edit(Envelope::new(request), Origin::Session)
+    }
+
+    fn wanted_marks(
+        &self,
+        held: Marks,
+        mark_in: Option<&TimeSpec>,
+        out: Option<&TimeSpec>,
+        duration: Option<&DurationSpec>,
+    ) -> Result<Marks> {
+        let ctx = self.viewer_context()?;
         let mut i = mark_in.map(|t| ctx.resolve(t)).transpose()?;
         let mut o = out.map(|t| ctx.resolve(t)).transpose()?;
         if let Some(d) = duration {
@@ -5824,10 +5951,7 @@ impl Live {
                 "marks must be inside the viewer (0..{end} frames)"
             )));
         }
-        *self.viewer_marks_mut() = marks.clone();
-        self.sync_loop();
-        self.dirty = true;
-        Ok(answer(json!(marks)))
+        Ok(marks)
     }
 
     fn has_viewer_marks(&self) -> bool {
@@ -6043,14 +6167,8 @@ impl Live {
             .pooled(&c.media)
             .filter(|_| c.compound.is_none() && !c.is_generator() && c.title.is_none())
             .ok_or_else(|| Error::invalid(format!("{id} plays no file")))?;
-        let end = p.clip_frames(m).max(1);
-        let (lo, hi) = p.clip_span(m, c.shown());
-        let mark_in = lo.clamp(0, end - 1);
-        let mark_out = hi.clamp(mark_in + 1, end);
-        let marks = Marks {
-            mark_in: Some(mark_in),
-            mark_out: Some(mark_out),
-        };
+        let marks = timeline_marks(p, c, m);
+        let mark_in = marks.mark_in.unwrap_or(0);
         let lined = p.clip_frame_at(m, c.source_at(playhead) as f64);
         let position = match at {
             Some(t) => {

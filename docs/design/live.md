@@ -624,7 +624,10 @@ The bar and the Jobs button:
   - `SourceContent::TimelineClip` shows it. `Live::refresh_source` drops it when another source shows.
   - Its source playhead is not in `Live.source_positions`. Why: the file keeps the playhead that it had in the Media Pool.
   - `player.state` gives its clip, name and marks under `source`, with the content `timeline_clip`.
-  - The marks start as the source range of the clip (`Clip::shown`, `Project::clip_span`). Why: the clip is not the file, so a change of these marks must not change `Media.marks`.
+  - The marks are the ends of the clip: its source range (`Clip::shown`, `Project::clip_span`). `Live::project_changed` sets them again after each change, also after an undo.
+  - `Live::trim_timeline_clip` makes a new In or Out into `edit.trim`, or into `edit.slip` with `slip`. Two trims go as one `apply`.
+  - Why: in the manual, a new In or Out of a timeline clip in the Source Viewer trims the clip. The marks of the file do not change.
+  - `Workspace::set_viewer_marks` adds `alone` when Linked Selection is off.
   - `Snapshot::viewer_marks` also gives these marks, while the file of the clip is open. `Workspace::marked_range` gives them to an edit and to a drag from the viewer.
 
 **Pictures.**

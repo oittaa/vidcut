@@ -891,6 +891,13 @@ impl Workspace {
         self.snap.viewer == ViewerMode::MultiSource && !self.snap.multi_alone
     }
 
+    pub(super) fn set_viewer_marks(&self, mut params: Value) {
+        if self.snap.open_timeline_clip().is_some() && !self.timeline.options.linked_selection {
+            params["alone"] = json!(true);
+        }
+        self.send("viewer.marks.set", params);
+    }
+
     pub(super) fn viewer_span(&self) -> Option<(i64, i64)> {
         self.snap.viewer_marks().map(|marks| {
             (
@@ -2391,7 +2398,7 @@ impl Workspace {
             } else {
                 ("out", frame + 1)
             };
-            self.send("viewer.marks.set", json!({ key: value }));
+            self.set_viewer_marks(json!({ key: value }));
             return;
         }
         let (media, frame) = match (&self.hover, self.snap.source_at()) {

@@ -6131,10 +6131,13 @@ pub enum Request {
     /// timeline clip open as the source, or of a compound clip open in the
     /// Source viewer. `out` is exclusive. In the Multi Source viewer they are
     /// frames of its scroll area and hold for each camera. The files' own
-    /// source marks do not change. A change of bin clears them. The marks of
-    /// a generator or a timeline clip last until another source opens, and
-    /// they are not in the project. A compound clip's marks are in the
-    /// project, as `media.marks.set` sets them.
+    /// source marks do not change. A change of bin clears them. A
+    /// generator's marks last until another source opens, and they are not
+    /// in the project. A compound clip's marks are in the project, as
+    /// `media.marks.set` sets them. A timeline clip's marks are its ends: a
+    /// new In or Out trims the clip, as `edit.trim` does. Without `ripple`,
+    /// the clip keeps its place, so a gap opens or the next clip is
+    /// overwritten.
     #[serde(rename = "viewer.marks.set")]
     ViewerMarksSet {
         #[serde(rename = "in", default)]
@@ -6146,10 +6149,22 @@ pub enum Request {
         /// In. Not with `out`.
         #[serde(default)]
         duration: Option<DurationSpec>,
+        /// With a timeline clip: the trim ripples the clips after it, as the
+        /// Trim tool does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ripple: bool,
+        /// With a timeline clip: both marks move by the change of the one
+        /// given, and the clip slips, as `edit.slip` does. Give `in` or `out`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        slip: bool,
+        /// With a timeline clip: trim it alone, not the clips linked to it
+        /// (Linked Selection off).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        alone: bool,
     },
-    /// Clear the In and Out of the Multi Source viewer, of a generator or a
-    /// timeline clip open as the source, or of a compound clip open in the
-    /// Source viewer.
+    /// Clear the In and Out of the Multi Source viewer, of a generator open as
+    /// the source, or of a compound clip open in the Source viewer. A
+    /// timeline clip keeps its marks.
     #[serde(rename = "viewer.marks.clear")]
     ViewerMarksClear {},
     /// Viewer framing and safe-area guides (decision D90). Stored in
