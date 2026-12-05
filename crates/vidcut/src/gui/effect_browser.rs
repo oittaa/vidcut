@@ -4,6 +4,7 @@ use eframe::egui::{
 };
 use serde_json::json;
 use vidcut_core::model::{Clip, EffectType};
+use vidcut_core::request::Page;
 
 use super::theme;
 use super::workspace::{Workspace, dim};
@@ -335,7 +336,11 @@ impl Workspace {
             self.send("edit.smart_insert", insert);
         }
         if adj_top {
-            self.send("edit.place_on_top", json!({ "adjustment": true }));
+            let to_edit = self.effects_page.page == Page::Cut;
+            self.send(
+                "edit.place_on_top",
+                json!({ "adjustment": true, "to_edit": to_edit }),
+            );
         }
         if let Some((card, press)) = grabbed {
             self.start_effect_drag(card, press);

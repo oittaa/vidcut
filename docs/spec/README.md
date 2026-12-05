@@ -116,8 +116,8 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Track headers | one header for each video and sound pair: Enlarge, Lock, Solo, Mute, Disable (pp. 647, 678–679, 717) | color, Source Track Selector, Lock, Sync Lock, Solo, Enable or Mute, type, name (pp. 823–824, 849) | §5 | Cut page |
 | Solo in a track header | the Solo of the sound track of the pair | yes (p. 824) | §5 | both pages |
 | Track 1 as the main story | yes (pp. 647, 649, 716, 721, 727) | no; the Trim tool and Sync Lock ripple (pp. 1061, 1074–1076) | §6, D21–D25 | Cut page |
-| Track types | no; the header menu has only Add Video Track and Delete Track | yes (pp. 808, 848, 850, 954, 1099–1100) | §6 | Change Track Type on the Cut page; [owner decides](../todo/edit-page.md) |
-| Links, Link Clips, Linked Selection | no control; Linked Selection is on, and no out-of-sync box shows | yes (pp. 913–917) | §6 | Cut page, with the out-of-sync box; [owner decides](../todo/edit-page.md) |
+| Track types | no; the header menu has only Add Video Track, or Add Audio Track on a sound-only pair, and Delete Track | yes (pp. 808, 848, 850, 954, 1099–1100) | §6 | Edit page and Audio page |
+| Links, Link Clips, Linked Selection | no control; Linked Selection is on, and no out-of-sync box shows | yes (pp. 913–917) | §6 | Edit page and Audio page; the Cut page acts with Linked Selection on |
 | Resync Clip | yes (pp. 646, 711) | not named | §6 | Cut page; [open cases](../todo/gaps.md) |
 | Smart Indicator, Smart Insert | yes (pp. 696–697) | no; Insert edits at the playhead (pp. 889, 982) | §7.1, §7.2 | Cut page |
 | Append | a button (pp. 696–697) | Append at End, Shift+F12 (pp. 820, 890) | §7.2 | Cut page; the edit overlay of the Edit page |
@@ -134,7 +134,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Select clips, Alt+Shift+V | yes (p. 719) | yes (pp. 899–900) | §8.1 | Cut page |
 | Shift+V, Ctrl and the arrow keys | not named | yes (p. 900) | §8.1 | Cut page; [moves](../todo/edit-page.md) |
 | Select edits, V and U | yes (p. 720) | yes (pp. 900–902) | §8.1 | Cut page |
-| Several selected edits | Ctrl+click selects them (p. 720); a trim of several is not named | yes (pp. 1078–1082) | §8.1 | Cut page; the trim of several: [moves](../todo/edit-page.md) |
+| Several selected edits | Ctrl+click selects them (p. 720); a trim rolls them all | yes (pp. 1078–1082) | §8.1 | both pages, with the trim of several |
 | Move clips | the rules of Track 1 (pp. 720–723) | the Selection tool overwrites (pp. 943–945) | §8.2 | Cut page |
 | Copy, cut, paste | yes (p. 723) | yes, with other rules for the track (pp. 953–954) | §8.3 | Cut page |
 | Delete | ripples on Track 1, up to the clips over the gap (p. 725) | on a Mac, Delete lifts and Forward Delete ripples (p. 909); on Windows, Backspace lifts, and Delete and Shift+Backspace ripple | §8.4, D9 | both pages |
@@ -158,13 +158,13 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Subtitles | yes (p. 702) | yes (pp. 1227–1248) | §8.12 | Cut page |
 | Text-based editing | yes (p. 714) | yes (pp. 994–1009) | §8.13 | Cut page |
 | Titles, generators, effects | yes (pp. 762–766) | yes (pp. 1143–1156, 1175–1197) | §8.14, §8.16, §8.17 | Cut page |
-| Compound clips | New Compound Clip only; Open in Timeline and Decompose in Place are gray | yes (pp. 1051–1055) | §8.18 | both pages; [owner decides](../todo/edit-page.md) |
+| Compound clips | New Compound Clip only; Open in Timeline and Decompose in Place are gray | yes (pp. 1051–1055) | §8.18 | New Compound Clip: both pages; Open in Timeline and Decompose in Place: Edit page and Audio page |
 | The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | both pages |
 | The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | both pages |
 | The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2 | Cut page |
 | The keyframe tray | yes (p. 1259) | yes (pp. 827, 1259) | §2 | both pages |
 | Mark > Add Audio Keyframe | off | yes | §2 | both pages; [moves](../todo/edit-page.md) |
-| The volume line on clips, its keyframes | no | yes (pp. 1109, 1112–1113) | §9, D77, D81 | Cut page; the line: [keep asked](../todo/edit-page.md); the keyframes: [moves](../todo/edit-page.md) |
+| The volume line on clips, its keyframes | no | yes (pp. 1109, 1112–1113) | §9, D77, D81 | Edit page and Audio page |
 | Fade handles on clips | no | yes (pp. 1113–1114) | §9 | the Audio page |
 | The Mixer | yes (pp. 649–650) | yes (pp. 1125–1126) | §9 | both pages |
 | Ripple Delete Silence, Detect Scene Cuts | yes (pp. 690, 773) | yes (pp. 963, 1124) | §5, D29 | Cut page |

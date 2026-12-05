@@ -1158,8 +1158,8 @@ pub enum Request {
         use_marks: bool,
     },
     /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at
-    /// `at`. In and Out cut the clip to their length. The marks clear after
-    /// the edit.
+    /// `at`. In and Out cut the clip to their length. Past the end of V1, it
+    /// leaves a gap. The marks clear after the edit.
     #[serde(rename = "edit.overwrite")]
     EditOverwrite {
         #[serde(flatten)]
@@ -1172,7 +1172,8 @@ pub enum Request {
         use_marks: bool,
     },
     /// Ripple Overwrite (Shift+F10): replace the In–Out range or the clip at
-    /// `at`. The marks clear after the edit.
+    /// `at`. With In and Out, the clip starts at the In, also past the end of
+    /// V1. The marks clear after the edit.
     #[serde(rename = "edit.ripple_overwrite")]
     EditRippleOverwrite {
         #[serde(flatten)]
@@ -1187,11 +1188,12 @@ pub enum Request {
         keep_marks: bool,
     },
 
-    /// Place On Top (F12): on the first track above every clip in its span
-    /// (made if needed), never rippling. Sound alone goes on a new audio
+    /// Place On Top (F12): on the first track above every clip in its span,
+    /// and above V1 when V1 has clips (made if needed), never rippling.
+    /// Sound alone goes on a new audio
     /// track after the last one. Lines up with the timeline In, a lone Out,
-    /// the edit nearest `at` (within 5 frames), or `at`. The marks clear
-    /// after the edit. Returns the clip and its track.
+    /// with `to_edit` the edit nearest `at` (within 5 frames), or `at`. The
+    /// marks clear after the edit. Returns the clip and its track.
     #[serde(rename = "edit.place_on_top")]
     EditPlaceOnTop {
         #[serde(flatten)]
@@ -1201,6 +1203,10 @@ pub enum Request {
         /// `false` ignores the timeline In/Out.
         #[serde(default = "yes")]
         use_marks: bool,
+        /// With no marks, line up with the edit nearest `at` when it is
+        /// within 5 frames (Place On Top on the Cut page).
+        #[serde(default)]
+        to_edit: bool,
     },
 
     /// Close Up: a copy of the top enabled clip at a frame, in sync and
@@ -1474,9 +1480,9 @@ pub enum Request {
         #[serde(default)]
         alone: bool,
     },
-    /// Roll the edit at a clip's edge. With a gap at that edge, only the
-    /// picture edge moves and the sound stays. It stops one frame short of
-    /// the next clip.
+    /// Roll the edit at a clip's edge. With a gap at that edge, the edge of
+    /// the clip and of its linked clips moves, and the gap changes. It stops
+    /// one frame short of the next clip.
     #[serde(rename = "edit.roll")]
     EditRoll {
         clip: ClipRef,
@@ -1723,8 +1729,13 @@ pub enum Request {
         ripple: Option<bool>,
     },
     /// Roll clips' head or tail to `at` (Trim > Roll > Start or End to
-    /// Playhead), as `edit.roll` does. Without `clips`, the clip of Track 1
-    /// under `at`. With `clips`, only those that `at` is in.
+    /// Playhead), as `edit.roll` does. Without `clips`, the clip under `at`
+    /// on each unlocked track. For the tail, a clip that ends at `at` counts
+    /// and a clip that starts there does not. With `clips`, those clips, also
+    /// when `at` is outside them. A clip on a locked track does not roll, and
+    /// a linked part on a locked track stays. A roll that needs more source
+    /// frames than a clip has does nothing. Another roll that cannot go gives
+    /// an error.
     #[serde(rename = "edit.roll_to_playhead")]
     EditRollToPlayhead {
         edge: Edge,
@@ -1877,10 +1888,13 @@ pub enum Request {
     },
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
     /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`
-    /// and a clip from V1, V1 opens at `at` and the other tracks follow it,
-    /// so nothing is covered (Paste on the Cut page and in the
-    /// Transcription window). Clips from other tracks overwrite, unless
-    /// `all_tracks` is set.
+    /// and a clip from V1, V1 opens at `at` and the other tracks follow it
+    /// (Paste on the Cut page and in the Transcription window). It opens
+    /// from the start of the clips to the end of their last V1 clip. Clips
+    /// from other tracks overwrite, unless `all_tracks` is set. With
+    /// `insert`, a paste at or past the end of V1 opens nothing. It then
+    /// moves back as one group, so that its first V1 clip starts at that
+    /// end, with Ripple On or off.
     /// With `cues` instead of `clips`: each cue goes on its own subtitle
     /// track when its destination is on, else on the first subtitle track
     /// whose destination is on, else on a new subtitle track. A pasted cue
@@ -8548,7 +8562,8 @@ pub struct TimelineOptions {
     pub trim_to_audio: Option<bool>,
     /// Linked Selection: a click selects a clip and the clips linked to it,
     /// and an edit acts on them all. Off, the linked parts show apart, and
-    /// each acts alone.
+    /// each acts alone. The Cut page acts as if it is on; `gui.state` gives
+    /// the stored value.
     #[serde(default)]
     pub linked_selection: Option<bool>,
     /// Trim with Safe Edit: a trim stops at the neighboring clip.

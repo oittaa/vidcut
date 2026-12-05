@@ -24,8 +24,8 @@ The Audio page follows the Fairlight page of the manual.
   - A click in one lane selects the clip. A trim in one lane trims all its lanes.
   - vidcut: a sound clip that is linked to a picture shows on its own row.
   - vidcut: the rows keep their height. With more rows than room, the rows scroll.
-  - The edits of the Cut page act on the rows: select, move, trim, split, delete and the volume line.
-  - vidcut: a drag on the edge of a sound clip is a trim, not an audio-only roll. Linked Selection acts on it as on the Cut page (§6).
+  - The edits of the Cut page act on the rows: select, move, trim, split and delete. The volume line acts as on the Edit page (§9).
+  - vidcut: a drag on the edge of a sound clip is a trim, not an audio-only roll. The Linked Selection switch acts on it as on the Edit page (§6).
   - A drag below the last row puts the clip on a new audio track.
   - The Timeline Options, Timeline Actions and Edit Actions menus and the tools of the Cut page are at the left of the ruler.
 - **Track header** (pp. 3752–3753):

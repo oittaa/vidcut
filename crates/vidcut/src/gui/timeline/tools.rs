@@ -1117,8 +1117,7 @@ impl Workspace {
     }
 
     pub(crate) fn dynamic_way(&self) -> (DynamicMode, bool) {
-        let o = &self.timeline.options;
-        (o.dynamic_mode, !o.linked_selection)
+        (self.timeline.options.dynamic_mode, !self.linked_selection())
     }
 
     pub(crate) fn dynamic_target(&self) -> Option<DynamicTarget> {
@@ -1128,7 +1127,7 @@ impl Workspace {
         }
         let clips = &self.snap.selection.clips;
         let clips = match self.project() {
-            Some(p) if self.timeline.options.linked_selection => ops::linked::leads(p, clips),
+            Some(p) if self.linked_selection() => ops::linked::leads(p, clips),
             _ => clips.clone(),
         };
         (!clips.is_empty()).then_some(DynamicTarget::Clips(clips))
@@ -1437,12 +1436,11 @@ impl Workspace {
         let playing = self.snap.timeline.playing;
         let position = self.snap.timeline.position;
         let mut ended = None;
+        let mode = self.dynamic_way();
         if let (Some(target), Some(p)) = (self.dynamic_target(), self.shown_project())
             && let Some(d) = &mut self.timeline.dynamic
             && let Some((speed, t0, base)) = d.run
         {
-            let o = &self.timeline.options;
-            let mode = (o.dynamic_mode, !o.linked_selection);
             let tried = |by: i64| dynamic_preview(&mut Project::clone(&p), &target, mode, by);
             let want = base + (speed * fps * (now - t0)).round() as i64;
             if want != d.pending
