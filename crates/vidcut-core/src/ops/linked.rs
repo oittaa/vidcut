@@ -631,6 +631,33 @@ pub fn timecode_offset(p: &Project, c: &Clip) -> Option<i64> {
     (d != 0).then_some(d)
 }
 
+pub fn timecode_target(p: &Project, selected: &[String], at: i64) -> Result<String> {
+    let (clips, place): (Vec<&Clip>, String) = match selected.is_empty() {
+        false => (
+            selected.iter().filter_map(|id| p.clip(id)).collect(),
+            "in the selection".into(),
+        ),
+        true => (
+            (p.tracks.iter().filter(|t| !t.locked))
+                .filter_map(|t| t.clip_at(at).map(|i| &t.clips[i]))
+                .collect(),
+            format!("at frame {at} on unlocked tracks"),
+        ),
+    };
+    let off: Vec<&Clip> = (clips.into_iter())
+        .filter(|c| timecode_offset(p, c).is_some())
+        .collect();
+    let group = |c: &Clip| (c.link, c.link.is_none().then(|| c.id.clone()));
+    let first = (off.first())
+        .ok_or_else(|| Error::invalid(format!("no clip {place} is off its source timecode")))?;
+    match off.iter().all(|c| group(c) == group(first)) {
+        true => Ok(off.iter().find(|c| c.video).unwrap_or(first).id.clone()),
+        false => Err(Error::invalid(format!(
+            "clips of two or more link groups {place} are off their source timecode"
+        ))),
+    }
+}
+
 fn in_time(p: &mut Project, id: &str) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     let c = &p.tracks[ti].clips[ci];

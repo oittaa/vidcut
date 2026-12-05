@@ -985,6 +985,15 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - The clip is not in sync, also when a clip with the same timecode is under it.
   - vidcut does not copy this fault. The reference is the first clip before Out with shared timecode (`by_marks`).
   - The new clip goes in sync from where the file starts to Out.
+- **Resync Clip does nothing until the Sync Bin was shown.**
+  - In Resolve Studio 21.2.1, Resync Clip changes nothing on a timeline until the Sync Bin was shown while that timeline existed.
+    - A new timeline made by script: no change (6 timelines). The viewer in Source Tape does not turn it on (2 cases).
+    - After the Sync Bin was shown with the timeline current, it acts (4 cases). The Media Pool can be shown again.
+    - After the Sync Bin was shown with another timeline current, it acts on a timeline that existed then (3 cases).
+    - A timeline made after the last showing of the Sync Bin stays off (5 cases).
+  - When it does nothing, the menu item is not gray, and no message shows (2 cases).
+  - After a crash and a relaunch, a timeline stayed off until the Sync Bin was shown again (1 case). Whether a normal restart keeps the state is not measured.
+  - vidcut does not copy this fault. Resync Clip acts whenever a clip is off its source timecode ([spec §6](spec/timeline.md#6-track-model-pp-647-649-716-721-727)).
 - **Overwrite with a timeline Out alone and a picture-only source does not end on the Out.**
   - In Resolve Studio 21.2.1 on the Edit page, the clip starts at the frame after the Out minus the length of the whole file.
     - 10 cases with 5 files of 24, 30, 40, 96 and 240 frames.

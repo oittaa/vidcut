@@ -60,6 +60,29 @@
       - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks above decides.
       - With a video clip and an audio clip selected, Ctrl+Up starts from the video clip, and Ctrl+Down from the audio clip (not measured).
       - With Linked Selection on, the linked clips of the selection count as selected.
+- **A double-click on a clip** (p. 947):
+  - On the Edit page, a double-click opens the clip in the Source Viewer. The Source Viewer then has the focus (p. 947).
+  - The manual gives a second way: Shift-V selects the clip under the playhead, and Return or Enter opens it (p. 947).
+  - In the Source Viewer, a change of the In or the Out trims the clip in the timeline (pp. 947–948):
+    - With the Selection tool, the clip changes its length and leaves a gap.
+    - With the Trim tool, the clip changes its length and the timeline ripples.
+    - A Shift-drag of the In or the Out slips the clip.
+  - Measured on the Edit page of Resolve Studio 21.2.1: it opens the clip in the Source Viewer (6 cases).
+    - The name in the Source Viewer is "<clip> - <timeline>". The In and Out are the source range of the clip.
+    - The source playhead goes to the source frame in line with the timeline playhead (4 cases).
+      - That frame is the source start of the clip plus the distance from the clip start to the timeline playhead.
+      - It can be outside the In and Out (3 cases).
+    - When that frame is before the start of the media, the source playhead goes to the In, not to the media start (2 cases).
+    - The timeline playhead stays. The clip and its linked clip are selected. The timeline does not change.
+    - A sound clip opens with its waveform (1 case).
+  - Measured on the Cut page: a double-click on a clip only selects the clip. The viewer stays on the timeline (3 cases).
+  - vidcut: the In and Out of the open clip are marks of the viewer, as for a generator. The marks of the file do not change.
+  - vidcut: a change of these marks does not trim the clip yet. Shift-V and Enter do not open the clip yet ([todo](../todo/edit-page.md)).
+  - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
+  - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer is still to do ([todo](../todo/edit-page.md)).
+  - Not measured: a lined-up frame after the end of the media ([todo](../todo/edit-page.md)).
+  - Not measured: whether the marks of the file in the Media Pool change.
+  - Not measured: a clip at another speed, a compound clip and a generator. vidcut opens no compound clip and no generator.
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
   - The pointer just left or right of the edit selects one side (a resize).
@@ -187,7 +210,7 @@
   - Measured on the Edit page of Resolve Studio 21.2.1: only a double-click on an edit opens it (2 cases).
     - A click on an edit, V and a click in Trim mode do not open it (4 cases).
     - It takes the place of both viewers: one wide viewer with the outgoing and the incoming frame. A close button is at the top left, and trim buttons are under it.
-    - A double-click on a clip opens the clip in the Source Viewer (1 case).
+    - A double-click on a clip opens the clip in the Source Viewer ([§8.1](#81-selection-pp-719720)).
   - vidcut: on the Edit page, the Trim Editor shows only after a double-click on an edit. It shows in the Timeline Viewer ([todo](../todo/edit-page.md)).
   - It shows while an edit is selected and the player is stopped.
   - The Viewer shows the last frame of the outgoing clip beside the first frame of the incoming clip.
@@ -382,7 +405,9 @@
   - On the Edit page, the manual says that Split cuts the clips of each track with Auto Select on (p. 950).
   - Measured on the Edit page of Resolve Studio 21.2.1: the rule above holds (7 cases). Auto Select does not change it (3 cases).
   - After a cut of selected clips, the left halves are selected (2 cases). After a cut with nothing selected, nothing is selected (4 cases).
-  - A selected clip that the playhead is not in stays selected (1 case).
+  - Measured on both pages: a selected clip that the playhead is not in stays selected, and it is not cut (3 cases on each page).
+    - Split then cuts every clip under the playhead on every track, as with nothing selected (3 cases on each page).
+    - One undo gives back the timeline as it was (6 cases).
 - **D4. Trim Start/End to Playhead.**
   - It applies to the selected clips.
   - With no clip selected, it applies to the Track 1 clip under the playhead.
@@ -462,7 +487,9 @@
     - At an equal distance from two edits, V selects the earlier edit (6 cases on each page).
       - The timeline start counts as an edit, and it wins a tie (1 case on each page). The end does not win a tie (3 cases on each page).
       - This is not the rule of Smart Insert, which takes the later edit (§7.2).
-    - Not measured: Up and Down with a clip selected.
+    - With a clip selected, Up and Down also use the edits of all tracks (4 cases on each page).
+      - They do not stop at the ends of the selected clip. From outside the clip, they do not go to the clip.
+      - The clip stays selected, and the timeline does not change (8 cases).
   - An edit selected by a click stays on its track for `,`/`.`, U, the Trim Editor and Dynamic Trim.
 - **D48. Clips at another speed** (§1, §8.6; D40; [gotchas](../gotchas.md#resolves-edits)).
   - A clip's speed comes from Change Clip Speed, the Speed section of the Inspector, speed keyframes, or an OTIO file.
