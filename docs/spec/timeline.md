@@ -197,7 +197,8 @@
     - It shows no out-of-sync box (3 cases: the sound +5, the sound −3, the picture +8). The Edit page shows the offset on both parts.
     - A selected clip that moves with `.` moves its linked sound with it, and the offset stays (2 cases).
     - Clips that a script linked with an offset show no box on either page (1 case).
-  - vidcut: the Cut page keeps its Linked Selection switch, Link Clips and the out-of-sync box. The owner decides if they stay ([todo](../todo/edit-page.md)).
+  - vidcut does the same on the Cut page. It has no Linked Selection switch, no Link Clips, no out-of-sync box and no fixes. Ctrl+Shift+L and Ctrl+Alt+L do nothing.
+    - The Cut page acts as if Linked Selection is on. The switch keeps its value for the Edit page and the Audio page.
   - A picture clip and its sound clips are linked. They are one link group.
   - An edit of one clip of a group acts on each clip of the group (p. 3875): move, trim, roll, slip, slide, split, join, delete, speed and paste.
   - Each clip of a group moves and trims by the same amount. Thus a J/L cut stays (§8.7).
@@ -213,7 +214,7 @@
     - Off, a clip is selected and edited alone. The clips stay in their group.
     - The switch is the same for each timeline. It is not an undo step.
     - A split with the switch off cuts the clip alone. The part before the cut stays in the group. The part after the cut has no link.
-    - vidcut: the switch is in the timeline options. Off, the picture and the sound of an item show apart, each on its own track, as on the Edit page.
+    - vidcut: the switch is in the timeline options of the Edit page and the Audio page. Off, the picture and the sound of an item show apart, each on its own track, as on the Edit page.
     - vidcut: each edit request that acts on clips by id takes `alone`, the same switch for one request.
     - vidcut: the selection holds the clicked clip. With the switch on, the timeline draws its linked clips as selected too.
     - vidcut: off, the linked clips of an edited clip stay where they are. They do not follow Track 1 (D21).

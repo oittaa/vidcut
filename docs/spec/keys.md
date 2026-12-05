@@ -217,7 +217,8 @@
     - Shift with `,` or `.` moves by a fast nudge, 5 frames at first (pp. 945, 1069–1070). The Cut page does the same (D20).
 - **D85. Keyframe keys** (§11; pp. 1113, 1251).
   - In the manual, [ and ] go from keyframe to keyframe (p. 1251). Backspace deletes the selected keyframes (p. 1113).
-  - vidcut: [ and ] go to the previous and the next volume keyframe of the selected clips. Only keyframes inside the clips count.
+  - vidcut: on the Edit page and the Audio page, [ and ] go to the previous and the next volume keyframe of the selected clips. Only keyframes inside the clips count.
+  - The Cut page has no volume line (§9). There, [ and ] go to no volume keyframe.
   - While Ripple Delete Silence is open, [ and ] go to its stripes (§9).
   - Delete and Backspace remove the selected keyframes, and nothing else.
   - Reason: these are the keys of the manual. The window of Ripple Delete Silence needs [ and ] for its stripes while it is open.

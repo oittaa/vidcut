@@ -119,7 +119,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Solo in a track header | the Solo of the sound track of the pair (measured) | yes (p. 824; measured) | §5 | both pages |
 | Track 1 as the main story | yes (pp. 647, 649, 716, 721, 727) | no; the Trim tool and Sync Lock ripple (pp. 1061, 1074–1076) | §6, D21–D25 | Cut page |
 | Track types | no; the header menu has only Add Video Track and Delete Track (measured) | yes (pp. 808, 848, 850, 954, 1099–1100) | §6 | Edit page and Audio page |
-| Links, Link Clips, Linked Selection | no control; Linked Selection is on, and no out-of-sync box shows (measured) | yes (pp. 913–917) | §6 | Cut page, with the out-of-sync box; [owner decides](../todo/edit-page.md) |
+| Links, Link Clips, Linked Selection | no control; Linked Selection is on, and no out-of-sync box shows (measured) | yes (pp. 913–917) | §6 | Edit page and Audio page; the Cut page acts with Linked Selection on |
 | Resync Clip | yes (pp. 646, 711) | not named | §6 | Cut page; [open cases](../todo/gaps.md) |
 | Smart Indicator, Smart Insert | yes (pp. 696–697) | no; Insert edits at the playhead (pp. 889, 982) | §7.1, §7.2 | Cut page |
 | Append | a button (pp. 696–697) | Append at End, Shift+F12 (pp. 820, 890) | §7.2 | Cut page; the edit overlay of the Edit page |
@@ -166,7 +166,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2 | Cut page |
 | The keyframe tray | yes (p. 1259) | yes (pp. 827, 1259) | §2 | both pages |
 | Mark > Add Audio Keyframe | off (measured) | yes (measured) | §2 | both pages; [moves](../todo/edit-page.md) |
-| The volume line on clips, its keyframes | no; measured | yes (pp. 1109, 1112–1113) | §9, D77, D81 | Cut page; the line: [keep asked](../todo/edit-page.md); the keyframes: [moves](../todo/edit-page.md) |
+| The volume line on clips, its keyframes | no; measured | yes (pp. 1109, 1112–1113) | §9, D77, D81 | Edit page and Audio page |
 | Fade handles on clips | no; measured | yes (pp. 1113–1114) | §9 | the Audio page |
 | The Mixer | yes (pp. 649–650) | yes (pp. 1125–1126) | §9 | both pages |
 | Ripple Delete Silence, Detect Scene Cuts | yes (pp. 690, 773) | yes (pp. 963, 1124) | §5, D29 | Cut page |

@@ -807,7 +807,7 @@ impl Workspace {
     }
 
     fn linked(&self, method: &str, mut params: Value) -> Value {
-        if !self.timeline.options.linked_selection {
+        if !self.linked_selection() {
             alone(method, &mut params);
         }
         params
@@ -2267,7 +2267,7 @@ impl Workspace {
             }
             let at = self.snap.timeline.position;
             let picked = &self.snap.selection.clips;
-            let linked = self.timeline.options.linked_selection;
+            let linked = self.linked_selection();
             let across = self.effects_page.page != Page::Cut;
             let clip = self.project().and_then(|p| {
                 let chosen = match linked {
