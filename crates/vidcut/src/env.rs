@@ -55,24 +55,6 @@ impl AvEnv {
         Self::default()
     }
 
-    fn best_stream_match(&self, a: &Media, b: &Media) -> Result<Option<SoundMatch>> {
-        let theirs = (0..b.info.audio.len() as u32)
-            .map(|j| sound_envelope(b, j, None))
-            .collect::<Result<Vec<_>>>()?;
-        let mut found: Option<SoundMatch> = None;
-        for i in 0..a.info.audio.len() as u32 {
-            let x = sound_envelope(a, i, None)?;
-            for y in &theirs {
-                if let Some(m) = vidcut_av::analysis::sound_match(&x, y)
-                    && found.is_none_or(|f| m.score > f.score)
-                {
-                    found = Some(m);
-                }
-            }
-        }
-        Ok(found)
-    }
-
     pub fn for_project(project_file: &Path) -> Self {
         Self {
             project_dir: project_file.parent().map(Path::to_path_buf),
@@ -216,20 +198,37 @@ fn on_disk<T>((file, origin): &MeasureKey, from_bytes: impl Fn(&[u8]) -> Option<
     from_bytes(origin.check(&read)?)
 }
 
-fn sound_envelope(media: &Media, stream: u32, channel: Option<usize>) -> Result<SoundEnvelope> {
-    let what = match channel {
-        Some(c) => format!("envelope{stream}-channel{c}"),
-        None => format!("envelope{stream}"),
-    };
-    let key = analysis_file(media, &what);
-    if let Some(e) = on_disk(&key, SoundEnvelope::from_bytes) {
+fn sound_envelopes(media: &Media, stream: u32) -> Result<Vec<SoundEnvelope>> {
+    let key = analysis_file(media, &format!("envelopes{stream}"));
+    if let Some(e) = on_disk(&key, SoundEnvelope::list_from_bytes) {
         return Ok(e);
     }
-    let e = vidcut_av::analysis::sound_envelope(&media.path, stream, channel, LEVELS_PER_SECOND)
+    let e = vidcut_av::analysis::sound_envelopes(&media.path, stream, LEVELS_PER_SECOND)
         .map_err(av_error)?;
     let (file, origin) = &key;
-    let _ = disk_cache::write(file, &origin.stamp(&e.to_bytes()));
+    let _ = disk_cache::write(file, &origin.stamp(&SoundEnvelope::list_to_bytes(&e)));
     Ok(e)
+}
+
+fn every_channel(media: &Media) -> Result<Vec<SoundEnvelope>> {
+    let mut out = Vec::new();
+    for stream in 0..media.info.audio.len() as u32 {
+        out.extend(sound_envelopes(media, stream)?);
+    }
+    Ok(out)
+}
+
+fn every_channel_match(a: &Media, b: &Media) -> Result<Option<SoundMatch>> {
+    let (ours, theirs) = (every_channel(a)?, every_channel(b)?);
+    let found: Vec<SoundMatch> = ours
+        .iter()
+        .flat_map(|x| {
+            theirs
+                .iter()
+                .filter_map(move |y| vidcut_av::analysis::sound_match(x, y))
+        })
+        .collect();
+    Ok(vidcut_core::multicam::loudest_match(&found))
 }
 
 fn measured<T>(
@@ -465,7 +464,7 @@ impl Env for AvEnv {
         }
         let what = match listen {
             Listen::FirstChannel => "first-matches",
-            Listen::EveryStream => "matches",
+            Listen::EveryChannel => "matches",
         };
         let with = format!("{what}-{}", paths::media_origin(b).name);
         let key = analysis_file(a, &with);
@@ -474,13 +473,13 @@ impl Env for AvEnv {
         }
         let found = match listen {
             Listen::FirstChannel => {
-                let (x, y) = (
-                    sound_envelope(a, 0, Some(0))?,
-                    sound_envelope(b, 0, Some(0))?,
-                );
-                vidcut_av::analysis::sound_match(&x, &y)
+                let first = |m: &Media| sound_envelopes(m, 0).map(|e| e.into_iter().next());
+                match (first(a)?, first(b)?) {
+                    (Some(x), Some(y)) => vidcut_av::analysis::sound_match(&x, &y),
+                    _ => None,
+                }
             }
-            Listen::EveryStream => self.best_stream_match(a, b)?,
+            Listen::EveryChannel => every_channel_match(a, b)?,
         };
         let (file, origin) = &key;
         let _ = disk_cache::write(file, &origin.stamp(&SoundMatch::to_bytes(found)));

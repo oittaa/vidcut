@@ -12174,7 +12174,7 @@ pub fn query(
                 *sync,
                 *full_extents,
                 match group {
-                    true => crate::analysis::Listen::EveryStream,
+                    true => crate::analysis::Listen::EveryChannel,
                     false => crate::analysis::Listen::FirstChannel,
                 }
             )?)
