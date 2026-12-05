@@ -1,8 +1,11 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde_json::{Value, json};
 
-use crate::automation::{Param, Point};
+use crate::automation::{Automation, Param, Point};
 use crate::error::{Error, Result};
-use crate::model::{Project, Track, TrackKind};
+use crate::model::{Clip, Project, Track, TrackClip, TrackKind};
+use crate::shared::SharedVec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Clear {
@@ -169,6 +172,143 @@ pub fn clear(p: &mut Project, track: &str, how: Clear) -> Result<()> {
     }
     t.automation = crate::automation::Automation::default();
     Ok(())
+}
+
+pub struct Before {
+    timeline: Option<String>,
+    tracks: SharedVec<Track>,
+}
+
+impl Before {
+    pub fn of(p: &Project) -> Option<Self> {
+        let on = p.settings.automation_follows_edit && p.compound_path.is_empty();
+        on.then(|| Self {
+            timeline: p.timeline().map(|t| t.id.clone()),
+            tracks: p.tracks.clone(),
+        })
+    }
+}
+
+struct Move {
+    from: String,
+    was: (i64, i64),
+    to: String,
+    now: (i64, i64),
+}
+
+fn audio_clips(tracks: &[Track]) -> BTreeMap<&str, (&str, &Clip)> {
+    (tracks.iter())
+        .filter(|t| t.kind == TrackKind::Audio)
+        .flat_map(|t| (t.clips.iter()).map(move |c| (c.id.as_str(), (t.id.as_str(), c))))
+        .collect()
+}
+
+fn span(c: &Clip) -> (i64, i64) {
+    (c.start, c.end())
+}
+
+fn inside((a, b): (i64, i64), f: i64) -> bool {
+    a <= f && f < b
+}
+
+fn same_source(a: &Clip, b: &Clip) -> bool {
+    a.source_in == b.source_in
+        && a.duration == b.duration
+        && a.phase == b.phase
+        && a.speed == b.speed
+}
+
+pub fn of_clip(t: &Track, c: &Clip) -> Automation {
+    t.automation.cut((c.start, c.end() - 1))
+}
+
+pub fn follow(before: &Before, p: &mut Project) {
+    let open = p.timeline().map(|t| t.id.as_str());
+    if !p.settings.automation_follows_edit
+        || !p.compound_path.is_empty()
+        || open != before.timeline.as_deref()
+        || before.tracks.iter().all(|t| t.automation.is_empty())
+    {
+        return;
+    }
+    let old = audio_clips(&before.tracks);
+    let new = audio_clips(&p.tracks);
+    let mut moves = Vec::new();
+    let mut moved = BTreeSet::new();
+    let mut gone = Vec::new();
+    for (id, (track, c)) in &old {
+        match new.get(id) {
+            None => gone.push((track.to_string(), span(c))),
+            Some((to, n)) if (n.start != c.start || to != track) && same_source(c, n) => {
+                moved.insert(*id);
+                moves.push(Move {
+                    from: track.to_string(),
+                    was: span(c),
+                    to: to.to_string(),
+                    now: span(n),
+                });
+            }
+            Some(_) => {}
+        }
+    }
+    if moves.is_empty() && gone.is_empty() {
+        return;
+    }
+    let held: Vec<(String, (i64, i64))> = (new.iter())
+        .filter(|(id, _)| !moved.contains(*id))
+        .map(|(_, (track, c))| (track.to_string(), span(c)))
+        .collect();
+    let carried: Vec<(String, Automation)> = (moves.iter())
+        .filter_map(|m| {
+            let a = p.track(&m.from)?.automation.cut((m.was.0, m.was.1 - 1));
+            (!a.is_empty()).then(|| (m.to.clone(), a.moved(m.now.0)))
+        })
+        .collect();
+    let cleared = |track: &str, f: i64| {
+        let moving = (moves.iter())
+            .any(|m| (m.from == track && inside(m.was, f)) || (m.to == track && inside(m.now, f)));
+        let removed = (gone.iter()).any(|(t, r)| {
+            t == track && inside(*r, f) && !held.iter().any(|(h, s)| h == track && inside(*s, f))
+        });
+        moving || removed
+    };
+    for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
+        for param in Param::ALL {
+            t.automation
+                .points_mut(param)
+                .retain(|k| !cleared(&t.id, k.frame));
+        }
+        for (_, a) in carried.iter().filter(|(to, _)| *to == t.id) {
+            t.automation.put(a);
+        }
+    }
+}
+
+pub fn pasted(p: &mut Project, clips: &[TrackClip], ids: &[String]) {
+    if !p.settings.automation_follows_edit || !p.compound_path.is_empty() {
+        return;
+    }
+    let mut clips = clips.to_vec();
+    clips.sort_by_key(|c| c.clip.start);
+    for (tc, id) in clips.iter().zip(ids) {
+        if tc.automation.is_empty() {
+            continue;
+        }
+        let Some((ti, ci)) = p.find_clip(id) else {
+            continue;
+        };
+        let t = &mut p.tracks[ti];
+        if t.kind != TrackKind::Audio {
+            continue;
+        }
+        let at = span(&t.clips[ci]);
+        for param in Param::ALL {
+            t.automation
+                .points_mut(param)
+                .retain(|k| !inside(at, k.frame));
+        }
+        t.automation.put(&tc.automation.moved(at.0));
+    }
 }
 
 fn found(points: &[Point], param: Param, track: &str, frame: i64) -> Result<usize> {

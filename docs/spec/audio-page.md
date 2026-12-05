@@ -352,7 +352,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: an OTIO export keeps the VCAs in the vidcut metadata of the timeline, and the VCA of each track in its track metadata.
   - vidcut: a track on a VCA gives the note `vca_kept`.
 
-### 9.4 Automation (pp. 3973–3979, 3990–3991, 3994)
+### 9.4 Automation (pp. 3896, 3973–3979, 3989–3991, 3994)
 
 - **Toggle Automation** (pp. 3974, 3977):
   - The Toggle Automation button is at the right of the transport controls. It turns automation recording and playback on and off.
@@ -406,6 +406,16 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: the window has a switch for Reset and Hold, and Clear. While the Automation button is on, Hold keeps the values at the playhead.
   - vidcut: while the button is off, Hold keeps the values that the controls have.
   - vidcut: `automation.clear` does the same.
+- **Automation Follows Edit** (pp. 3896, 3989):
+  - Automation Follows Edit is on by default. Fairlight > Automation > Follows Edit turns it off.
+  - While automation is on, the toolbar shows the Automation Follows Edit button, at the left of the Flag button.
+  - While it is on, the automation over the range of a clip goes with the clip when the clip moves or changes. The automation for that range stays the same.
+  - A removed section takes away the automation inside its clips. A section that moves takes that automation to its new place.
+  - The line of a moved or pasted clip takes the place of the automation under it. The place that it left loses that automation.
+  - A copy of a clip through the timeline keeps the automation. A clip from the Media Pool comes with no automation (p. 3896).
+  - vidcut: the Follows Edit button is in the toolbar of the rows on the Audio page while the Automation button is on.
+  - vidcut: `project.set` with `automation_follows_edit` sets it.
+  - vidcut: `edit.copy` gives the automation of each clip. `edit.paste` puts it under the pasted clip.
 - **Playback** (p. 3994):
   - During playback, the controls with automation show in green. They move to the values of their automation.
   - vidcut: the fader, the pan and the mute of a track with points in the Mixer show their values at the playhead, in green.

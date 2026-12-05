@@ -687,6 +687,11 @@ pub struct Settings {
     pub channels: u16,
     /// Track 1 ripples on insert, delete, move and trim (Ripple On).
     pub ripple_on: bool,
+    /// The automation of an audio track goes with the clips under it when
+    /// they move, and goes away when they are deleted (Automation Follows
+    /// Edit). Left out when it is on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub automation_follows_edit: bool,
     /// Record timecode counts drop-frame (decision D47): at 29.97, 59.94 and
     /// 119.88, and nothing at other rates.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -812,6 +817,7 @@ impl Default for Settings {
             sample_rate: 48_000,
             channels: 2,
             ripple_on: true,
+            automation_follows_edit: true,
             drop_frame: false,
             auto_format: true,
             use_proxies: false,
@@ -12471,6 +12477,14 @@ pub struct TrackClip {
     pub track: String,
     #[serde(flatten)]
     pub clip: Clip,
+    /// The automation of its track over the clip, with frames from its
+    /// first frame. A paste puts it under the pasted clip while Automation
+    /// Follows Edit is on. Left out when there is none.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::automation::Automation::is_empty"
+    )]
+    pub automation: crate::automation::Automation,
 }
 
 /// The audio part of a clip.

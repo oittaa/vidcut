@@ -238,6 +238,15 @@ Timelines (spec §3):
   - An OTIO export of a range writes `Automation::cut`. It keeps the points in the range and moves them by its start.
     - An edge with points past it gets a point with the value there.
   - `render::sound_alone` clears the automation, as it clears the other controls of the track.
+  - `Settings::automation_follows_edit` is Automation Follows Edit, a setting of the project. While it is on, the points go with the clips of their track.
+    - `mutate` takes a `Before` of the tracks, and `ops::automation::follow` compares the audio clips by id after the edit.
+    - It acts for each edit on each page, also while the Automation button is off.
+    - A clip moves when its start or its track changes, and its source, length and speed stay. A trim, a slip and a change of speed move no points.
+    - A moved clip takes `Automation::cut` of its range to its new place, also on another track. So its range keeps the values of the line at its edges.
+    - The points under the old and the new place of a moved clip go.
+    - The points over a deleted clip go, also when a gap stays. A clip that holds the same place, as a compound clip, keeps them.
+    - A point on the cut between two clips goes with the clip that starts there. The points over no clip stay.
+    - `edit.copy` puts `ops::automation::of_clip` in each `TrackClip`. After `edit.paste` and its ripple, `ops::automation::pasted` puts it under each new clip.
   - `Project::fps`, `width`, `height`, `start_tc` and `counts_drop_frame` give the values of the open timeline. `Settings` holds the project's own values.
   - `Project::flat_settings` gives `Settings` with the format of the open timeline. The export, the render cache and ducking use it.
 - A timeline in the project locks the project's frame rate and drop-frame (`project_set`). A timeline with its own settings changes them only while it has no clips (`ops::timelines::set`).

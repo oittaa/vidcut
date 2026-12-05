@@ -1751,6 +1751,9 @@ impl Workspace {
             left: match page {
                 vidcut_core::request::Page::Export => &[T::Title, T::Render, T::Clips],
                 vidcut_core::request::Page::Color => &[T::Title, T::Clips, T::Filter],
+                vidcut_core::request::Page::Audio if p.automation_on() => {
+                    &[T::Title, T::Monitor, T::Automation, T::FollowsEdit]
+                }
                 vidcut_core::request::Page::Audio => &[T::Title, T::Monitor, T::Automation],
                 _ => &[T::Title],
             },
@@ -1758,7 +1761,13 @@ impl Workspace {
             right: &[T::Marks, T::ZoomOut, T::ZoomIn, T::Summary],
             leaving: &[T::Marks, T::Summary, T::ZoomOut, T::ZoomIn],
             group: |t| match t {
-                T::Title | T::Render | T::Clips | T::Filter | T::Monitor | T::Automation => 0,
+                T::Title
+                | T::Render
+                | T::Clips
+                | T::Filter
+                | T::Monitor
+                | T::Automation
+                | T::FollowsEdit => 0,
                 T::Marks | T::ZoomOut | T::ZoomIn => 1,
                 T::Summary => 2,
             },
@@ -1792,6 +1801,14 @@ impl Workspace {
                     let r = ui.selectable_label(p.automation_on(), "Automation");
                     if r.clicked() {
                         ws.toggle_automation();
+                    }
+                    r
+                }
+                T::FollowsEdit => {
+                    let on = p.settings.automation_follows_edit;
+                    let r = ui.selectable_label(on, "Follows Edit");
+                    if r.clicked() {
+                        ws.send("project.set", json!({ "automation_follows_edit": !on }));
                     }
                     r
                 }
@@ -5708,6 +5725,7 @@ enum Toolbar {
     Filter,
     Monitor,
     Automation,
+    FollowsEdit,
     Marks,
     ZoomOut,
     ZoomIn,

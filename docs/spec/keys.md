@@ -168,8 +168,8 @@
 | A / T / B (Edit page) | Selection / Trim / Blade tool (§8.6) |
 | Shift+T | Crop handles on the selected clip, on or off (§8.15) |
 | Shift+` | The handles of the viewer's tool, off or on (§8.16) |
-| F4 | Audio page: the Automation button on or off ([§9.4](audio-page.md#94-automation-pp-39733979-39903991-3994)) |
-| Alt+click / Ctrl+Alt+click on an automation line | Add a point / remove the point ([§9.4](audio-page.md#94-automation-pp-39733979-39903991-3994)) |
+| F4 | Audio page: the Automation button on or off ([§9.4](audio-page.md#94-automation-pp-3896-39733979-39893991-3994)) |
+| Alt+click / Ctrl+Alt+click on an automation line | Add a point / remove the point ([§9.4](audio-page.md#94-automation-pp-3896-39733979-39893991-3994)) |
 | Wheel / Alt+wheel over the picture, with the Transform handles | Zoom / turn it (§8.15) |
 | Enter | Edit the selected subtitle (§8.12) |
 | N | Snapping on/off |

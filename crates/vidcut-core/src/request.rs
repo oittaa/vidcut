@@ -9629,6 +9629,10 @@ pub struct ProjectSet {
     pub channels: Option<u16>,
     #[serde(default)]
     pub ripple_on: Option<bool>,
+    /// Automation Follows Edit: the automation of an audio track goes with
+    /// the clips under it when they move, are copied or are deleted.
+    #[serde(default)]
+    pub automation_follows_edit: Option<bool>,
     /// Count record timecode drop-frame: at 29.97, 59.94 and 119.88 (decision D47).
     /// It changes only while the project has no timelines.
     #[serde(default)]
