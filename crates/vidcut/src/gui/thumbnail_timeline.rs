@@ -7,7 +7,6 @@ use vidcut_core::model::{Clip, Media, Project, RenderRange};
 use vidcut_core::ops::clip_filter;
 use vidcut_core::render::VideoPiece;
 use vidcut_core::request::{ClipLabel, Page};
-use vidcut_core::time::format_timecode;
 
 use super::color_groups::group_items;
 use super::theme;
@@ -56,16 +55,7 @@ fn look(p: &Project, settings: &[u8], c: &Clip, m: Option<&Media>) -> String {
 }
 
 pub(super) fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
-    let Some(m) = p.media(&c.media) else {
-        return format_timecode(frame, p.fps(), 0, false);
-    };
-    let source_rate = p.settings.fps;
-    let rate = m.rate(source_rate);
-    let per = vidcut_core::render::per_frame(m, source_rate, p.fps());
-    let start = m.timecode_at(rate).round() as i64;
-    let first = vidcut_core::render::shown_frame(per, frame as f64 + c.phase);
-    let drop = m.info.timecode.as_ref().is_some_and(|tc| tc.drop_frame);
-    format_timecode(first, rate, start, drop)
+    vidcut_core::ops::index::source_timecode(p, c, frame)
 }
 
 fn thumbs(p: &Project, filtered: bool) -> Vec<Thumb> {
