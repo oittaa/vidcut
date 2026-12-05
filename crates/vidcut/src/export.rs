@@ -313,6 +313,9 @@ pub fn timeline(
     if let Some(message) = otio::unheard_track_dynamics(p, span) {
         notes.push(json!({ "code": "track_dynamics_kept", "message": message }));
     }
+    if let Some(message) = otio::unheard_track_inserts(p, span) {
+        notes.push(json!({ "code": "track_effects_kept", "message": message }));
+    }
     if let Some(message) = otio::unheard_track_equalizer(p, span) {
         notes.push(json!({ "code": "track_equalizer_kept", "message": message }));
     }
@@ -1173,7 +1176,7 @@ pub fn prepare(
     } else {
         let heard = |c: &&Clip| c.start < b && c.end() > a;
         offline = p.offline_in(p.tracks.iter().flat_map(|t| &t.clips).filter(heard));
-        let plan = render::flatten(&proj, a, b)?;
+        let plan = render::flatten_led(&proj, a, b)?;
         outputs.push(Output {
             range: plan.range,
             plan,

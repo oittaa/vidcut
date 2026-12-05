@@ -352,7 +352,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: an OTIO export keeps the VCAs in the vidcut metadata of the timeline, and the VCA of each track in its track metadata.
   - vidcut: a track on a VCA gives the note `vca_kept`.
 
-### 9.4 Automation (pp. 3973–3979, 3990–3991, 3994)
+### 9.4 Automation (pp. 3896, 3973–3979, 3989–3991, 3994)
 
 - **Toggle Automation** (pp. 3974, 3977):
   - The Toggle Automation button is at the right of the transport controls. It turns automation recording and playback on and off.
@@ -399,6 +399,22 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: Delete removes the selected points. A click on a row that shows no automation clears the selection.
   - vidcut: `automation.add`, `automation.set` and `automation.remove` do these edits. `automation.list` gives the points.
   - vidcut: each request is one undo step.
+- **A range** (pp. 3977–3978, 3990):
+  - The I-beam of Focus mode selects a range of the line. This selects the keyframes in the range (p. 3990).
+  - Near the line in the range, the pointer is an up and down arrow. A drag trims the line in the range up or down (p. 3978).
+  - During the trim, a tooltip shows the value and the change from the old value.
+  - At the edges of the range, bounding keyframes keep the level at each edge.
+  - A delete of a range removes its keyframes. The values at the two ends of the range stay (p. 3977).
+  - vidcut: a drag in the upper half of a row, away from the line, selects a range. A click clears it.
+  - vidcut: Delete removes the keyframes of the range. `automation.remove` with `range` does the same.
+  - vidcut: `automation.trim` trims a range. Without `range`, it trims between the In and Out marks.
+- **The Pencil** (pp. 3976, 3979, 3990):
+  - While the Automation button is on, the toolbar shows the Pencil (p. 3990).
+  - A drag with the Pencil draws keyframes, to the left or to the right (p. 3979).
+  - In Focus mode, Alt+Shift selects the Pencil while the keys are held.
+  - vidcut: the Pencil button is in the toolbar of the rows on the Audio page while the Automation button is on.
+  - vidcut: Alt+Shift+drag on a row draws, also with the Pencil button off.
+  - vidcut: `gui.automation` with `pencil` sets the Pencil, and `gui.state` gives it. `automation.draw` draws points.
 - **Clear Track Automation** (p. 3991):
   - The right-click menu of a track header has Clear Track Automation. Its window has Cancel, Reset and Hold.
   - Reset removes all automation of the track. The controls with automation go to their defaults.
@@ -406,6 +422,35 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: the window has a switch for Reset and Hold, and Clear. While the Automation button is on, Hold keeps the values at the playhead.
   - vidcut: while the button is off, Hold keeps the values that the controls have.
   - vidcut: `automation.clear` does the same.
+- **Automation Follows Edit** (pp. 3896, 3989):
+  - Automation Follows Edit is on by default. Fairlight > Automation > Follows Edit turns it off.
+  - While automation is on, the toolbar shows the Automation Follows Edit button, at the left of the Flag button.
+  - While it is on, the automation over the range of a clip goes with the clip when the clip moves or changes. The automation for that range stays the same.
+  - A removed section takes away the automation inside its clips. A section that moves takes that automation to its new place.
+  - A copy of a clip through the timeline keeps the automation. A clip from the Media Pool comes with no automation (p. 3896).
+  - vidcut: the Follows Edit button is in the toolbar of the rows on the Audio page while the Automation button is on.
+  - vidcut: `project.set` with `automation_follows_edit` sets it.
+  - vidcut: `edit.copy` gives the automation of each clip. `edit.paste` puts it under the pasted clip, in place of the points there.
+- **Automation Follows Edit in each edit:**
+  - While the Automation button is off, no point moves with a clip.
+  - While the Automation button is on, an edit on the Edit page or the Cut page moves the points as on the Fairlight page.
+  - A trim or an extend of a clip moves no point and removes no point. The points stay at their time.
+  - A point on a cut goes with the clip after the cut.
+  - A moved clip takes its values at its start and at its end as new points at its new edges. The points under its new place go.
+  - Outside a moved clip, the track that it goes to keeps its own line.
+  - A clip that goes to another track takes its points along. On its old track, the line steps at the start of its old place.
+    - From that step to the end of the old place, the line is flat at the old value at the end of the place.
+  - On its own track, the place that a moved clip leaves loses its points:
+    - When a gap is after the place, the line is flat at the old value at the end of the place.
+    - With the start of the timeline before the place and a clip after it, the line is flat at the old value at its start. It steps at that clip.
+    - Between two clips, the place gets no point. The line goes straight across it.
+  - In a Ripple Delete, the clips after the deleted clips take their points along. The points over a gap between two of those clips move too.
+  - The points over a gap directly after the deleted clips stay at their time. A clip that moves over them takes their place.
+  - In a Ripple Delete, a point at the start of the deleted part gets the old value at its end. The line stays flat at that value up to the next point, then steps.
+  - vidcut: a point is on a frame. So a step is a ramp over one frame.
+  - vidcut: each part of a split clip takes the points over its frames of the source. An insert in a clip moves the points of its second part.
+  - vidcut: when gaps are before and after the place that a clip leaves on its own track, the line is as on another track.
+  - vidcut: a gap before that place, with a clip after it, acts as the start of the timeline.
 - **Playback** (p. 3994):
   - During playback, the controls with automation show in green. They move to the values of their automation.
   - vidcut: the fader, the pan and the mute of a track with points in the Mixer show their values at the playhead, in green.

@@ -63,9 +63,25 @@
     - Off also gives all the curves one range. A slider in the header zooms the height. A slider at the right of the graph moves the view up and down (p. 1264).
     - With the graph, the header has the tools Pointer Mode, Shape Box, Hand Mode and Add Keyframes, in this order (pp. 1262–1263).
       - Pointer Mode: a click selects.
+      - Shape Box: a drag draws a box (p. 1265). The keyframes in the box are selected. The box keeps the size of the drag.
+        - The box has handles on its four corners and in the middle of its four edges.
+        - A drag on the left or the right edge scales the times of the keyframes in the box about the opposite edge. Each time goes to a whole frame. The values do not change.
+        - A drag on the top or the bottom edge scales their values about the opposite edge. The values are not rounded. The times do not change.
+        - A drag on a corner does both, about the opposite corner.
+        - The keyframes outside the box do not change.
+        - After an undo of a drag, the box keeps its dragged size.
+        - The manual says that Alt (Option on the Mac) on a corner skews the keyframes (p. 1265).
+        - vidcut: Alt does not skew ([todo](../todo/keyframes.md)).
+        - vidcut: the box takes the keyframes of the active curve. A box with no keyframe goes away.
+        - vidcut: a click in the graph removes the box and clears the selection. Another tool, curve or clip also removes the box.
+        - vidcut: when its keyframes change in another way, the box keeps its size and takes the keyframes inside it.
+        - vidcut: after an undo, the next drag scales only the keyframes inside the box ([gotchas](../gotchas.md#resolves-edits)).
+        - vidcut: the handles of the keyframes stretch with them. A scaled keyframe loses its step, and a repeat that starts or ends on one goes.
+        - vidcut: an edge stops before two keyframes share a frame. A keyframe takes the place of a keyframe on its new frame.
+        - vidcut: on a value with X and Y, the box scales only the times.
+        - `keyframes.scale` does this.
       - Hand Mode: a drag moves the view of the graph.
       - Add Keyframes: a click on a curve adds a keyframe there (p. 1261). A click inside the clip or before its start adds one.
-      - vidcut: the tools are before the eases. vidcut has no Shape Box ([todo](../todo/keyframes.md)).
       - vidcut: Hand Mode moves the time. With Auto Zoom Graph Height Off, it also moves the values.
       - vidcut: Add Keyframes on a dimmed curve makes that curve active. The new keyframe is selected. A click on a keyframe selects it.
     - The ⋯ menu has Show Curve Tooltips (p. 1264). With it on, the pointer over a curve shows the name of its value and the value at that point (p. 1261).
@@ -178,7 +194,7 @@
       - Step Out: from the frame after the earlier keyframe, the value is the later keyframe's value, up to and including the later keyframe.
       - A selection with an unselected keyframe between two selected ones changes nothing. One selected keyframe changes nothing.
       - `keyframes.step` does this. `none` gives the curve back.
-      - vidcut: the Keyframes tab has the two buttons after the four eases. The tray has none yet ([todo](../todo/keyframes.md)).
+      - vidcut: the Keyframes tab and the curve view of the tray have the two buttons after the four eases.
       - vidcut: a button is on when two selected keyframes of a value are next to each other.
       - vidcut: a button is lit when each segment between such keyframes has its step. A click on a lit button sends `none`.
       - vidcut: an ease does not take a step off.
@@ -196,7 +212,7 @@
       - A keyframe after l stops the repeat. That keyframe has its own value, and the curve from it on does not change.
       - The curve view draws the repeats with a broken line.
       - `keyframes.loop` does this, and `none` is No Loop.
-      - vidcut: Loop Type is in the ⋯ menu of the Keyframes tab, with No Loop, Loop, Ping Pong and Relative. The tray has none yet ([todo](../todo/keyframes.md)).
+      - vidcut: Loop Type is in the ⋯ menu of the Keyframes tab and of the tray's curve view.
       - vidcut: the curve view draws the repeats with a solid line ([todo](../todo/keyframes.md)).
       - vidcut: with a Relative repeat, the curve view fits the values up to the end of the clip.
       - vidcut: Loop Type is off when no selected keyframe takes a loop.
@@ -246,21 +262,30 @@
       - Each block draws its keyframes at the clip's time in the timeline. The time of the tray is the time of the lower timeline.
     - The tracks of the item selected first work as the tracks of the Keyframes tab, with Reset Keyframes and without the curve. They share the selection of the tab.
       - vidcut: the blocks of the other clips show their keyframes. A click on a keyframe there changes nothing ([todo](../todo/keyframes.md)).
-    - The ⋯ menu of the tray has Display Parameters with Keyframes, Display All Parameters, Expand All Parameters and Collapse All Parameters.
+    - The ⋯ menu of the tracks has Display Parameters with Keyframes, Display All Parameters, Expand All Parameters and Collapse All Parameters.
       - Display Parameters with Keyframes shows only the tracks that have keyframes. vidcut starts with it.
       - Display All Parameters shows all the tracks, also the groups of the effects.
       - The tray and the tab share the open and closed groups.
+    - The header of the tray has two mode buttons: the tracks and the curve view.
+    - The curve view shows the curves in a graph, with the controls of the graph of the Keyframes tab (p. 1260).
+      - Its tools are, from the left: pointer, Shape Box, hand, Add Keyframe, Flat Handle Mode, the four eases, Step In, Step Out and zoom.
+      - Its ⋯ menu has Show Curve Tooltips, Show Handles, Enable Snapping, Auto Zoom Graph Height, Reverse Keyframes, Loop Type and Legacy Speed Mode.
+      - Reverse Keyframes and the Loop Type items are off when no keyframe is selected.
+      - Each track has a curve button. A click on the name of a track makes its curve the active one, and the tools act on it.
+      - A keyframe selection made in the tracks stays in the curve view.
+      - vidcut: the curve view shows the curves of the item selected first. It does not show the blocks of the other clips.
+      - vidcut: the time of the curve view is the time of the lower timeline.
+      - vidcut: the zoom is the Graph Height Zoom slider. It shows with Auto Zoom Graph Height Off.
+      - vidcut: Hand Mode moves only the values, with Auto Zoom Graph Height Off.
+      - vidcut: the ⋯ menu has no Legacy Speed Mode ([todo](../todo/keyframes.md)).
+      - vidcut: the curve view has the greatest height of the tray.
+      - vidcut: the tray and the tab share the tool, the active curve and the curves that show.
+        - They also share Flat Handle Mode and the items of the ⋯ menu of the curve view.
     - `gui.show keyframe_tray` opens the tray. `gui.close keyframe_tray` closes it.
     - Resolve's tray has more. vidcut does not have these parts ([todo](../todo/keyframes.md)):
       - A divider that changes the height of the tray.
       - In the ⋯ menu: Display Selected Parameters and Reset Keyframe UI.
         - Display Selected Parameters has a Video submenu and a submenu for each effect. Each has a check item for each value.
-      - In the header: two mode buttons, the curve view and the tracks.
-      - The curve view. Its tools are, from the left: pointer, box select, hand, Add Keyframe, Flat Handle Mode, the four eases, Step In, Step Out and zoom.
-        - Its ⋯ menu has Show Curve Tooltips, Show Handles, Enable Snapping, Auto Zoom Graph Height, Reverse Keyframes, Loop Type and Legacy Speed Mode.
-        - Reverse Keyframes and the Loop Type items are off when no keyframe is selected.
-        - Each track has a curve button. A click on the name of a track makes its curve the active one, and the tools act on it.
-        - A keyframe selection made in the tracks stays in the curve view.
   - The Sync Bin tab ([§7.4](edit-functions.md#74-sync-bin-pp-708710)).
   - vidcut's bar also has Jobs and Help. Jobs shows the progress of each job, and can cancel it (§10).
   - vidcut: F1, or Help in the top bar, opens the Help window.

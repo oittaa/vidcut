@@ -174,6 +174,7 @@ pub struct Workspace {
     pub(super) sync_clips: super::sync_clips::SyncClips,
     pub(super) gallery: super::gallery::Gallery,
     pub(super) color_groups: super::color_groups::ColorGroups,
+    pub(super) versions: super::versions::Versions,
 }
 
 const ALONE: [&str; 10] = [
@@ -187,6 +188,13 @@ const ALONE: [&str; 10] = [
     "edit.slide",
     "edit.delete",
     "edit.split",
+];
+
+const LEVELS: [(&str, Action, f64); 4] = [
+    ("Increase Audio Level 1dB", Action::LouderBy1, 1.0),
+    ("Decrease Audio Level 1dB", Action::QuieterBy1, -1.0),
+    ("Increase Audio Level 3dB", Action::LouderBy3, 3.0),
+    ("Decrease Audio Level 3dB", Action::QuieterBy3, -3.0),
 ];
 
 fn alone(method: &str, params: &mut Value) {
@@ -326,6 +334,7 @@ impl Workspace {
             sync_clips: Default::default(),
             gallery: Default::default(),
             color_groups: Default::default(),
+            versions: Default::default(),
         }
     }
 
@@ -414,6 +423,7 @@ impl Workspace {
             | GuiPanel::Dynamics
             | GuiPanel::Pan
             | GuiPanel::DialogueLeveler
+            | GuiPanel::Insert
             | GuiPanel::Meters
             | GuiPanel::SourceViewer
             | GuiPanel::EffectsLibrary
@@ -481,9 +491,12 @@ impl Workspace {
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
+                live::GuiChange::Insert(track, n) => self.open_insert(&track, n)?,
                 live::GuiChange::Close(panel) => self.close_panel(panel),
                 live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
-                live::GuiChange::Automation(tracks) => self.set_automation(tracks)?,
+                live::GuiChange::Automation(tracks, pencil) => {
+                    self.set_automation(tracks, pencil)?
+                }
                 live::GuiChange::Page(
                     Page::Edit | Page::Effects | Page::Color | Page::Export | Page::Audio,
                 ) if self.project().is_none() => {
@@ -618,6 +631,7 @@ impl Workspace {
             GuiPanel::Dynamics => self.close_track_dynamics(),
             GuiPanel::Pan => self.close_track_pan(),
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
+            GuiPanel::Insert => self.close_insert(),
             GuiPanel::Meters
             | GuiPanel::SourceViewer
             | GuiPanel::EffectsLibrary
@@ -709,6 +723,7 @@ impl Workspace {
             (GuiPanel::Dynamics, self.track_dynamics_open()),
             (GuiPanel::Pan, self.track_pan_open()),
             (GuiPanel::DialogueLeveler, self.track_leveler_open()),
+            (GuiPanel::Insert, self.insert_open()),
             (GuiPanel::Meters, audio.is_some_and(|a| a.meters)),
             (GuiPanel::SourceViewer, edit.is_some_and(|e| e.source)),
             (
@@ -787,6 +802,7 @@ impl Workspace {
             clip_label: self.export.clip_label,
             edit_job: self.export.editing.clone(),
             automation_rows: self.automation_rows_state(),
+            automation_pencil: self.automation.pencil,
         }
     }
 
@@ -889,6 +905,23 @@ impl Workspace {
 
     pub(super) fn project(&self) -> Option<&Project> {
         self.snap.project()
+    }
+
+    fn audio_level_menu(&mut self, ui: &mut egui::Ui) {
+        let bindings = self.snap.bindings.clone();
+        let clips = self.snap.selection.clips.clone();
+        ui.add_enabled_ui(!clips.is_empty(), |ui| {
+            ui.menu_button("Audio", |ui| {
+                for (label, action, by) in LEVELS {
+                    let item = egui::Button::new(label)
+                        .shortcut_text(bindings.first(action).unwrap_or_default());
+                    if ui.add(item).clicked() {
+                        self.send("clip.set", json!({ "clips": clips, "gain_by": by }));
+                        ui.close();
+                    }
+                }
+            });
+        });
     }
 
     pub(super) fn project_shared(&self) -> Option<Arc<Project>> {
@@ -1542,7 +1575,11 @@ impl Workspace {
                     ui.menu_button("Roll", |ui| self.roll_menu(ui));
                 });
             });
-            ui.menu_button("Clip", |ui| self.multicam_clip_menu(ui));
+            ui.menu_button("Clip", |ui| {
+                self.audio_level_menu(ui);
+                ui.separator();
+                self.multicam_clip_menu(ui);
+            });
             ui.menu_button("Mark", |ui| {
                 let shared = self.key_menu_why();
                 for cmd in super::keyframe_editor::KeyCmd::ALL {
@@ -1977,7 +2014,7 @@ impl Workspace {
             (Action::Copy, false, "edit.copy"),
             (Action::Cut, true, "edit.cut"),
         ] {
-            if !fired.pressed(action) || self.copy_editor_keys(cut) {
+            if !fired.pressed(action) || self.copy_editor_keys(cut) || self.copy_line_keys(cut) {
                 continue;
             }
             if !self.snap.selection.clips.is_empty() {
@@ -2282,6 +2319,14 @@ impl Workspace {
                 self.send(
                     "clip.fade_to_playhead",
                     json!({ "clips": self.snap.selection.clips, "fade": fade }),
+                );
+            }
+        }
+        for (_, action, by) in LEVELS {
+            if fired.pressed(action) && !self.snap.selection.clips.is_empty() {
+                self.send(
+                    "clip.set",
+                    json!({ "clips": self.snap.selection.clips, "gain_by": by }),
                 );
             }
         }
@@ -2802,6 +2847,7 @@ impl Workspace {
         if color {
             self.keep_color_group();
             self.color_group_windows(&ctx);
+            self.version_name_window(&ctx);
         }
         let pool = match self.left {
             LeftTab::Hidden => 0.0,

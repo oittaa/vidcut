@@ -771,6 +771,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
     - Add into a New Group, Assign to Group, Remove from Group, Delete of a group and Collapse Group Grades.
   - Ctrl+Z took back the grade edit before the item, where there was one.
   - vidcut: each of these edits is an undo step, and Undo takes it back ([spec §8.31](spec/color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405), [spec §8.33](spec/color-grades.md#833-color-groups-pp-33763381-3400)).
+- **"Copy the first mark only" copies each keyframe.**
+  - A clip had keyframes on three frames. Create New Version with "Copy the first mark only" gave a version with each of them and its values.
+  - The manual says that this choice copies only the first keyframe (p. 3357).
+  - vidcut: "Copy First Mark Only" keeps the first keyframe of each node and each window ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
 - **A copy of a shared node in the timeline grade does not show a change from a clip.**
   - A copy in a clip was turned off. The node of the timeline grade did not turn grey.
   - Ctrl+D on that node then turned the copies in the clips on. Thus the node was off, and only its drawing was old.
@@ -1060,6 +1064,11 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Two reads agree: a clip at Zoom 0.5 and Position X 400, and a clip at Zoom 2 and Position X 300.
   - vidcut does not copy this fault. The handle is on the point of the grid on the frame (`OnFrame::point_of`).
   - A Vignette Center does not follow Zoom and Position. Its handle is thus at the same place in the two apps.
+- **After an undo, the next drag of the Shape Box brings back the undone keyframes.**
+  - A drag of the right edge of a box moved keyframes 60 and 120 to 63 and 137. Ctrl+Z put them back at 60 and 120.
+  - The box kept its dragged size. A drag of its left edge then gave keyframes at 0, 46, 60, 120, 134 and 180.
+  - The undone keyframes came back, scaled. The keyframes at 60 and 120 stayed.
+  - vidcut does not copy this fault. The next drag scales only the keyframes inside the box ([spec §2](spec/layout.md#2-layout-pp-636637)).
 
 ## Resolve's scopes
 

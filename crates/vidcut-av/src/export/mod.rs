@@ -1654,6 +1654,7 @@ fn encode(
             crate::isolate::check(&plan.audio)?;
             let mut mix = AudioMix::planned(plan, plan.sample_rate, heard[0].1, declick);
             mix.add_tracks(&heard[1..]);
+            mix.skip_lead(plan)?;
             let measured = match a.loudness {
                 Some(_) => crate::analysis::tracks_loudness(plan, &heard, declick, Some(cancel))?,
                 None => Vec::new(),

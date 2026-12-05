@@ -36,8 +36,13 @@
 - Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
 - Clip moves with the Selection tool: Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
 - Linked Selection on the toolbar, Position Lock and Sync Lock (pp. 828, 907–908, 913–917, 1074–1076).
-- The volume line, the fade handles and the audio keyframes on the clips of the timeline (pp. 1109–1114).
-- The curve view of the keyframe tray, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264).
+- Timeline > Selection Follows Playhead (p. 1110).
+- Measure Increase and Decrease Audio Level on a clip with volume keyframes, and on the Cut page (p. 1110).
+- Measure a Shift-click on a volume keyframe of another clip, and if the other selected keyframes stay (p. 1112).
+- Measure an Alt-drag on the volume overlay: whether it changes the level of the new keyframe, or only its time (p. 1113).
+- Measure which clip takes the volume keyframes that are copied on the timeline and pasted (p. 1113).
+- The Keyframe Editor in a window of its own (pp. 1258, 1260).
+- The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
 - Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1031–1033).
 - Option and a double-click on a clip open a match frame of the clip (p. 947).
 - Take selectors and nested timelines (pp. 1050–1058).

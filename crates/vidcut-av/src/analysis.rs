@@ -578,6 +578,7 @@ pub fn tracks_loudness(
         .map(|(t, &c)| (t.0, c))
         .collect();
     mix.add_tracks(&more);
+    mix.skip_lead(plan)?;
     let mut meters: Vec<Meter> = (channels.iter())
         .map(|&c| Meter::new(rate, loudness_weights(c)))
         .collect();

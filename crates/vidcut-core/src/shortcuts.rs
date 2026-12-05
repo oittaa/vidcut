@@ -218,6 +218,10 @@ actions! {
     BladeTool "blade_tool",
     FadeInToPlayhead "fade_in_to_playhead",
     FadeOutToPlayhead "fade_out_to_playhead",
+    LouderBy1 "increase_audio_level_1db",
+    QuieterBy1 "decrease_audio_level_1db",
+    LouderBy3 "increase_audio_level_3db",
+    QuieterBy3 "decrease_audio_level_3db",
     Snapping "snapping",
     LinkedSelection "linked_selection",
     LinkClips "link_clips",
@@ -256,6 +260,10 @@ actions! {
     GrabStill "grab_still",
     ApplyGradeOneClipPrior "apply_grade_one_clip_prior",
     ApplyGradeTwoClipsPrior "apply_grade_two_clips_prior",
+    GradeVersionPrevious "grade_version_previous",
+    GradeVersionNext "grade_version_next",
+    GradeVersionAdd "grade_version_add",
+    GradeVersionDefault "grade_version_default",
     SaveMemoryA "save_memory_a",
     SaveMemoryB "save_memory_b",
     SaveMemoryC "save_memory_c",
@@ -330,6 +338,10 @@ impl Action {
             | Action::GrabStill
             | Action::ApplyGradeOneClipPrior
             | Action::ApplyGradeTwoClipsPrior
+            | Action::GradeVersionPrevious
+            | Action::GradeVersionNext
+            | Action::GradeVersionAdd
+            | Action::GradeVersionDefault
             | Action::SaveMemoryA
             | Action::SaveMemoryB
             | Action::SaveMemoryC
@@ -1595,6 +1607,34 @@ pub const SHORTCUTS: &[Shortcut] = &[
     ),
     own(
         Clips,
+        Action::LouderBy1,
+        &["Ctrl+Alt+="],
+        "Increase Audio Level 1dB",
+        Some("Raises the volume of the selected clips by 1 dB."),
+    ),
+    own(
+        Clips,
+        Action::QuieterBy1,
+        &["Ctrl+Alt+-"],
+        "Decrease Audio Level 1dB",
+        Some("Lowers the volume of the selected clips by 1 dB."),
+    ),
+    own(
+        Clips,
+        Action::LouderBy3,
+        &["Alt+Shift+="],
+        "Increase Audio Level 3dB",
+        Some("Raises the volume of the selected clips by 3 dB."),
+    ),
+    own(
+        Clips,
+        Action::QuieterBy3,
+        &["Alt+Shift+-"],
+        "Decrease Audio Level 3dB",
+        Some("Lowers the volume of the selected clips by 3 dB."),
+    ),
+    own(
+        Clips,
         Action::Ducking,
         &["Alt+D"],
         "Ducking on or off",
@@ -2249,6 +2289,34 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["-"],
         "Apply grade from two clips prior",
         Some("The clip at the playhead takes the grade of the clip two places before it."),
+    ),
+    own(
+        Color,
+        Action::GradeVersionPrevious,
+        &["Ctrl+B"],
+        "Load the previous grade version",
+        Some("The selected clips load the version before the one in use."),
+    ),
+    own(
+        Color,
+        Action::GradeVersionNext,
+        &["Ctrl+N"],
+        "Load the next grade version",
+        Some("The selected clips load the version after the one in use."),
+    ),
+    own(
+        Color,
+        Action::GradeVersionAdd,
+        &["Ctrl+Y"],
+        "Add a grade version",
+        Some("A copy of the version in use, on the selected clips."),
+    ),
+    own(
+        Color,
+        Action::GradeVersionDefault,
+        &["Ctrl+U"],
+        "Load the default grade version",
+        Some("The selected clips use their version 1."),
     ),
     own(
         Color,

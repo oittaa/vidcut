@@ -189,6 +189,7 @@ fn plan(p: &Project, piece: &VideoPiece) -> Option<(RenderPlan, i64)> {
                 buses: Vec::new(),
                 bus: 0,
                 range: (0, 1),
+                lead: 0,
                 name: "still".into(),
                 colors: vidcut_core::render::timeline_colors(p),
             },

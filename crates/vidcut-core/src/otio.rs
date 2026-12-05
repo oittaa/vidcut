@@ -885,6 +885,9 @@ fn export_with(
                 if let Some(g) = &c.color_group {
                     meta["color_group"] = json!(g);
                 }
+                if let Some(v) = &c.versions {
+                    meta["versions"] = json!(v);
+                }
                 if m.is_some_and(Media::is_still) {
                     meta["source_in"] = json!(c.source_at(s));
                 }
@@ -1104,6 +1107,12 @@ fn export_with(
         }
         if let Some(d) = &t.duck {
             meta["duck"] = json!(d);
+        }
+        if t.kind == TrackKind::Audio && !t.inserts.is_empty() {
+            meta["inserts"] = json!(t.inserts);
+        }
+        if !t.effects_in {
+            meta["effects_in"] = json!(false);
         }
         if let Some(d) = &t.dynamics {
             meta["dynamics"] = json!(d);
@@ -1477,6 +1486,9 @@ fn compound_item(
     if let Some(g) = &c.color_group {
         v["metadata"][VIDCUT]["color_group"] = json!(g);
     }
+    if let Some(x) = &c.versions {
+        v["metadata"][VIDCUT]["versions"] = json!(x);
+    }
     if let Some(n) = c.angle {
         v["metadata"][VIDCUT]["angle"] = json!(n);
     }
@@ -1672,6 +1684,7 @@ pub struct ImportedClip {
     pub link: Option<i64>,
     pub linked_at: Option<i64>,
     pub color_group: Option<String>,
+    pub versions: Option<crate::model::GradeVersions>,
     pub effects: Vec<Value>,
     pub audio_effects: Vec<Value>,
     pub generator: Option<Value>,
@@ -1775,6 +1788,7 @@ impl ImportedClip {
             link: link_group(item),
             linked_at: item["metadata"][VIDCUT]["linked_at"].as_i64(),
             color_group: our_str(item, "color_group"),
+            versions: our_versions(item),
             effects: Vec::new(),
             audio_effects: Vec::new(),
             generator: None,
@@ -1813,6 +1827,8 @@ pub struct ImportedTrack {
     pub voice_isolation: Option<crate::model::VoiceIsolation>,
     pub dialogue_leveler: Option<crate::model::DialogueLeveler>,
     pub duck: Option<crate::model::Duck>,
+    pub inserts: Vec<crate::model::Insert>,
+    pub effects_in: bool,
     pub dynamics: Option<crate::model::TrackDynamics>,
     pub equalizer: Option<crate::model::TrackEqualizer>,
     pub pan: f64,
@@ -1856,6 +1872,17 @@ impl ImportedTrack {
                 .ok()
                 .filter(|_| audio)
                 .map(crate::model::Duck::clamped),
+            inserts: serde_json::from_value::<Vec<crate::model::Insert>>(meta["inserts"].clone())
+                .ok()
+                .filter(|_| audio)
+                .map(|list| {
+                    (list.into_iter())
+                        .filter(|i| i.problem().is_none())
+                        .take(crate::ops::inserts::INSERTS_MOST)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            effects_in: !audio || meta["effects_in"].as_bool().unwrap_or(true),
             dynamics: serde_json::from_value(meta["dynamics"].clone())
                 .ok()
                 .filter(|d| audio && crate::dynamics::problem(d).is_none()),
@@ -2439,6 +2466,17 @@ fn our_str(item: &Value, key: &str) -> Option<String> {
     item["metadata"][VIDCUT][key].as_str().map(String::from)
 }
 
+fn our_versions(item: &Value) -> Option<crate::model::GradeVersions> {
+    let v = item["metadata"][VIDCUT].get("versions")?.clone();
+    let mut v: crate::model::GradeVersions = serde_json::from_value(v).ok()?;
+    for x in &mut v.local {
+        x.grade.iter_mut().for_each(Grade::unshared);
+    }
+    crate::ops::grade_versions::problem(&v)
+        .is_none()
+        .then_some(v)
+}
+
 fn our_picture(item: &Value) -> Option<Picture> {
     let mut p: Picture =
         serde_json::from_value(item["metadata"][VIDCUT].get("picture")?.clone()).ok()?;
@@ -2982,6 +3020,12 @@ pub fn unheard_ducking(p: &Project, span: Option<(i64, i64)>) -> Option<String> 
 pub fn unheard_track_dynamics(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     track_kept(p, span, "The track Dynamics", |t| {
         t.dynamics.as_ref().is_some_and(|d| d.heard())
+    })
+}
+
+pub fn unheard_track_inserts(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
+    track_kept(p, span, "The track effects", |t| {
+        t.effects_in && t.inserts.iter().any(crate::model::Insert::heard)
     })
 }
 

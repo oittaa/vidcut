@@ -41,7 +41,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - [Color page nodes and keyframes](color-nodes.md): §8.21, §8.22
 - [Windows and Qualifier](color-windows.md): §8.23, §8.28
 - [Magic Mask](magic-mask.md): §8.29
-- [Adjustment clips and grades](color-grades.md): §8.24, §8.26, §8.31, §8.32, §8.33
+- [Adjustment clips and grades](color-grades.md): §8.24, §8.26, §8.31, §8.32, §8.33, §8.36
 - [Stabilization, Smart Reframe and Input Sizing](framing.md): §8.27, §8.30, §8.35
 - [Audio](audio.md): §9
 - [Audio page, buses and VCAs](audio-page.md): §9.1–9.3
@@ -165,7 +165,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | The keyframe tray | yes (p. 1259) | yes (pp. 827, 1259) | §2 | both pages |
 | Mark > Add Audio Keyframe | off | yes | §2 | both pages; [moves](../todo/edit-page.md) |
 | The volume line on clips, its keyframes | no | yes (pp. 1109, 1112–1113) | §9, D77, D81 | Edit page and Audio page |
-| Fade handles on clips | no | yes (pp. 1113–1114) | §9 | the Audio page |
+| Fade handles on clips | no | yes (pp. 1113–1114) | §9 | the Edit page and the Audio page |
 | The Mixer | yes (pp. 649–650) | yes (pp. 1125–1126) | §9 | both pages |
 | Ripple Delete Silence, Detect Scene Cuts | yes (pp. 690, 773) | yes (pp. 963, 1124) | §5, D29 | Cut page |
 | Boring Detector | yes (p. 690) | not named | §5 | Cut page |

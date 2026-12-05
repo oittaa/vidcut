@@ -577,12 +577,19 @@ The bar and the Jobs button:
   - On the Cut page, `step_keys` and `chosen_keys` take no volume keyframes. [ and ] and Delete do not act on them.
 - `geometry::volume_target` finds the handle, keyframe or line under the pointer (`OnVolume`).
 - The drags are `Gesture::Volume`, `Gesture::Key` and `Gesture::KeyHandle`. They send `keyframes.set` and `keyframes.move`, in one `apply`.
+- `Gesture::NewKey` is an Alt+drag on the line. It sends one `keyframes.add` with `at` and `value`.
+- `Workspace::click_key` picks keyframes. Ctrl adds or takes out one, and Shift takes the range on the clip of the keyframe clicked last.
+- `Workspace::copy_line_keys` and `Workspace::paste_line_keys` give Ctrl+C, Ctrl+X and Ctrl+V to the selected keyframes of the line.
+  - `TimelineView::keys_copied` holds the clip of the keyframes that the line copied or cut. A copy in the Keyframes tab clears it.
+  - With no keyframe of the line selected, Ctrl+V pastes on that clip.
+- `LEVELS` holds the four Increase and Decrease Audio Level commands. Their keys and the Clip > Audio menu send `clip.set` with `gain_by`.
 - `Preview::gains` draws the dragged gains. On release, `Workspace::trim_sent` shows them until the project has them.
 
 **Clip fades** ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 
-- On the Audio page, `paint::fade_ramps` shades each fade and draws its curve (`SoundFade::along`). `paint::fade_handles` draws the handles.
-- `Look::fades` and `Rows::audio_page` turn them on. The Cut page shows no fades.
+- On the Edit page and the Audio page, `paint::fade_ramps` shades each fade and draws its curve (`SoundFade::along`).
+- `paint::fade_handles` draws the handles of a clip whose sound part is near `Assets::pointer`, or of the clip of a fade drag (`Assets::fading`).
+- `Workspace::fades_shown` sets `Look::fades`. The Cut page shows no fades. A band of a main track shows no fades.
 - `geometry::fade_target` finds the length handle or the curve handle under the pointer (`OnFade`). It comes before `geometry::volume_target`.
 - The drags are `Gesture::FadeLength` and `Gesture::FadeCurve`. Each sends one `clip.set` with `fade_in` or `fade_out`.
 - `Preview::fades` draws the dragged fades. On release, `Workspace::trim_sent` shows them until the project has them.
@@ -687,7 +694,8 @@ The bar and the Jobs button:
   - With Transform, `Shown::path` gives the motion path (`MotionPath`): the anchor point of each frame between the first and the last Position keyframe.
   - A drag on a keyframe of the path (`Hold::Path`) changes that keyframe in the dragged picture. It ends in one `keyframes.set` (`Workspace::land_path`).
   - The dragged picture of a path goes to the core as it is, not through `Picture::preview` (`Workspace::path_wanted`). Thus the picture follows the changed curve.
-  - A right-click puts the keyframe under the pointer in `path_menu`. Then the menu of the viewer shows only Delete Keyframe (`Workspace::path_menu`).
+  - A right-click puts the keyframe under the pointer in `path_menu`. Then the menu of the viewer shows only Linear, Smooth and Delete Keyframe (`Workspace::path_menu`).
+  - Smooth sends `keyframes.set` with `smooth`. The core gives each keyframe its handles (`keyframes::smooth`, `Picture::smooth_mark`). `Picture::smoothed` puts the check mark.
 - A drag, or a run of wheel notches (`Wheeled`, `Workspace::settle_picture_wheel`), ends in one `picture.set`.
 - The dragged picture goes to the core with `Handle::preview_pictures`. After it, the sent picture goes there until the project has it (`tools::landing`).
 - The boxes of a Dynamic Zoom are the picture placed with the start box and with the end box (`Shown::ends`). Thus they stay in place while the clip plays.
@@ -1018,6 +1026,14 @@ The bar and the Jobs button:
   - `picked_loop` gives the repeat of the first selected keyframe of each value. It sets the check mark.
 - The Flat Handle button sets `Editor::flat_off`. Each ease of the editor goes through `send_eases`, which adds `"flat": false` while it is off.
   - The core turns the handles with `keyframes::tilt` after the ease (`Picture::tilt_ease` on a picture value). A turned key has no ease mark. `keyframes::reshape` keeps the handles of a key with no ease mark.
+- The tools of the graph are a `Tool` in `Editor::tool`. `hand_drag` moves the view. A click with Add Keyframes sends `keyframes.add`.
+- The Shape Box is a `ShapeBox`: its times, its values and its keyframes.
+  - A drag on a handle is a `Drag` of `Kind::Shape`. `scaled_of` gives the new keyframes, and `shown_lane` shows them (`Shift::scaled`).
+  - On release, `commit_shape` sends `keyframes.scale`. `ops::keyframes::scale` copies the keyframes, removes them and pastes them back at their new times and values.
+  - `keep_shape` keeps the size of the box when its keyframes change in another way. The box takes the keyframes inside it.
+- `paint_curve` draws the handles of the selected keyframes, or of all with Show Handles (`Editor::handles_all`). `tip_text` gives the curve tooltip.
+- A Shift-click on a curve selects from `Editor::anchor` to the clicked keyframe (`ranged`).
+- The In and Out fields of the bar (`strength_field`) send `keyframes.set` with one handle.
 - With the keys, Ctrl+V sends `keyframes.paste` with the selected clips while the clipboard holds keyframes (`Snapshot::key_clipboard`). It never pastes clips there.
 - Without the keys, Ctrl+V pastes no keyframes.
 - With the keys, Select All and Select Nothing change the selected marks, not the clips (`Workspace::select_editor_keys`).
@@ -1027,8 +1043,11 @@ The bar and the Jobs button:
 - The keyframe tray (`Workspace::keyframe_tray`) draws the same track rows under the lower timeline, on its `Scale`.
   - It draws a block for each selected clip (`Workspace::tray_clips`). The block of the clip selected first has the rows of the tab. The other blocks only draw their keys (`Workspace::passive_rows`).
   - `Editor::tray_all` keeps the choice of the tray's ⋯ menu (`Workspace::tray_header`).
-  - The tray and the tab share one `Editor`. Thus a selection in one shows in the other.
-  - `Editor::tray` tells which of the two draws. A box and the ease menu stay in the one where they started.
+  - `Editor::tray_graph` holds the mode of the tray. In the curve view, the tray draws the graph of the tab (`Workspace::curve_graph`) on its `Scale`.
+  - `Workspace::graphing` tells whether the tab or the tray that draws shows the graph.
+  - `curve_buttons`, `tool_buttons`, `height_zoom` and `curve_menu` draw the curve controls of the tab and of the tray. `Workspace::curve_acts` sends their requests.
+  - The tray and the tab share one `Editor`. A selection in one shows in the other.
+  - `Editor::tray` tells which of the two draws. A box, a new Shape Box (`Editor::shaping`) and the ease menu stay in the one where they started.
 
 **Silence stripes** ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 
@@ -1237,6 +1256,7 @@ From an event to an action (`crates/vidcut/src/gui/shortcuts.rs`):
 - A modifier that a sign needs on the layout does not count. Why: Shift+0 makes the equals sign on a Nordic layout, and the binding is that sign.
 - The two brackets, the comma, the period, the backslash, the semicolon and the quote also match by the place of the key. Why: on a Nordic layout these places make other signs, and the keys stay at the same place.
 - The other signs fire from `Event::Text`. Why: a dead key on a Nordic layout reports `Equals` and types nothing.
+- With Ctrl or Alt held, a sign that Shift changes also matches by the place of the key. Why: Alt+Shift+= reports `Plus`, and the binding is the equals sign.
 - Ctrl+C, Ctrl+X and Ctrl+V reach egui as `Event::Copy`, `Event::Cut` and `Event::Paste`. `owner` reads them as those three keys. On Windows, Ctrl+Insert, Shift+Delete and Shift+Insert make the same events.
 
 Order:
