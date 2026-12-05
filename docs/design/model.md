@@ -240,13 +240,18 @@ Timelines (spec §3):
   - `render::sound_alone` clears the automation, as it clears the other controls of the track.
   - `Settings::automation_follows_edit` is Automation Follows Edit, a setting of the project. While it is on, the points go with the clips of their track.
     - `mutate` takes a `Before` of the tracks, and `ops::automation::follow` compares the audio clips by id after the edit.
-    - It acts for each edit on each page, also while the Automation button is off.
+    - It acts for each edit on each page while the Automation button is on.
     - A clip moves when its start or its track changes, and its source, length and speed stay. A trim, a slip and a change of speed move no points.
-    - A moved clip takes `Automation::cut` of its range to its new place, also on another track. So its range keeps the values of the line at its edges.
+    - A moved clip takes the points of its range to its new place, also on another track. Points at its first and its last frame keep the values of the line there.
     - The points under the old and the new place of a moved clip go.
+    - Points one frame before and one frame after the new place keep the old line of the track that the clip goes to.
+      - A frame in the old place of a moved clip gets no such point. A point already on the frame stays.
+    - A clip that goes to another track leaves a step on its old track.
+      - A point one frame before its old place keeps the old line. Points at the start and the end of the old place get the old value at its end.
+    - A point is on a frame. So a step at an edge is a ramp over one frame.
     - The points over a deleted clip go, also when a gap stays. A clip that holds the same place, as a compound clip, keeps them.
     - A point on the cut between two clips goes with the clip that starts there. The points over no clip stay.
-    - `edit.copy` puts `ops::automation::of_clip` in each `TrackClip`. After `edit.paste` and its ripple, `ops::automation::pasted` puts it under each new clip.
+    - `edit.copy` puts `ops::automation::of_clip` in each `TrackClip`. After `edit.paste` and its ripple, `ops::automation::pasted` puts it under each new clip, while the Automation button is on.
   - `Project::fps`, `width`, `height`, `start_tc` and `counts_drop_frame` give the values of the open timeline. `Settings` holds the project's own values.
   - `Project::flat_settings` gives `Settings` with the format of the open timeline. The export, the render cache and ducking use it.
 - A timeline in the project locks the project's frame rate and drop-frame (`project_set`). A timeline with its own settings changes them only while it has no clips (`ops::timelines::set`).

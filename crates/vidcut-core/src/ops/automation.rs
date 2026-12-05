@@ -181,12 +181,15 @@ pub struct Before {
 
 impl Before {
     pub fn of(p: &Project) -> Option<Self> {
-        let on = p.settings.automation_follows_edit && p.compound_path.is_empty();
-        on.then(|| Self {
+        following(p).then(|| Self {
             timeline: p.timeline().map(|t| t.id.clone()),
             tracks: p.tracks.clone(),
         })
     }
+}
+
+fn following(p: &Project) -> bool {
+    p.settings.automation_follows_edit && p.compound_path.is_empty() && p.automation_on()
 }
 
 struct Move {
@@ -222,10 +225,38 @@ pub fn of_clip(t: &Track, c: &Clip) -> Automation {
     t.automation.cut((c.start, c.end() - 1))
 }
 
+fn line(t: &Track, param: Param, frame: i64) -> Point {
+    Point {
+        frame,
+        value: value_at(t, param, frame as f64),
+    }
+}
+
+fn keep_point(points: &mut Vec<Point>, k: Point) {
+    let i = points.partition_point(|x| x.frame < k.frame);
+    if points.get(i).is_none_or(|x| x.frame != k.frame) {
+        points.insert(i, k);
+    }
+}
+
+fn carried(t: &Track, (a, b): (i64, i64), to: i64) -> Automation {
+    let mut out = Automation::default();
+    for param in Param::ALL {
+        let points = t.automation.points(param);
+        if points.is_empty() {
+            continue;
+        }
+        let kept = out.points_mut(param);
+        kept.extend(points.iter().filter(|k| inside((a, b), k.frame)));
+        keep_point(kept, line(t, param, a));
+        keep_point(kept, line(t, param, b - 1));
+    }
+    out.moved(to - a)
+}
+
 pub fn follow(before: &Before, p: &mut Project) {
     let open = p.timeline().map(|t| t.id.as_str());
-    if !p.settings.automation_follows_edit
-        || !p.compound_path.is_empty()
+    if !following(p)
         || open != before.timeline.as_deref()
         || before.tracks.iter().all(|t| t.automation.is_empty())
     {
@@ -258,12 +289,46 @@ pub fn follow(before: &Before, p: &mut Project) {
         .filter(|(id, _)| !moved.contains(*id))
         .map(|(_, (track, c))| (track.to_string(), span(c)))
         .collect();
-    let carried: Vec<(String, Automation)> = (moves.iter())
-        .filter_map(|m| {
-            let a = p.track(&m.from)?.automation.cut((m.was.0, m.was.1 - 1));
-            (!a.is_empty()).then(|| (m.to.clone(), a.moved(m.now.0)))
+    let track_of = |id: &str| before.tracks.iter().find(|t| t.id == id);
+    let busy = |track: &str, f: i64, own: Option<usize>| {
+        (moves.iter().enumerate()).any(|(i, m)| {
+            (m.to == track && inside(m.now, f))
+                || (Some(i) != own && m.from == track && inside(m.was, f))
         })
-        .collect();
+    };
+    let mut put: Vec<(String, Automation)> = Vec::new();
+    let mut kept: Vec<(String, Param, Point)> = Vec::new();
+    for (i, m) in moves.iter().enumerate() {
+        let (Some(from), Some(to)) = (track_of(&m.from), track_of(&m.to)) else {
+            continue;
+        };
+        put.push((m.to.clone(), carried(from, m.was, m.now.0)));
+        for param in Param::ALL {
+            if from.automation.points(param).is_empty() {
+                continue;
+            }
+            let guards = [m.now.0 - 1, m.now.1];
+            for f in guards
+                .into_iter()
+                .filter(|f| *f >= 0 && !busy(&m.to, *f, None))
+            {
+                kept.push((m.to.clone(), param, line(to, param, f)));
+            }
+            if m.from == m.to {
+                continue;
+            }
+            let end = line(from, param, m.was.1).value;
+            let mut left = vec![(m.was.0, end), (m.was.1, end)];
+            if m.was.0 > 0 {
+                left.push((m.was.0 - 1, line(from, param, m.was.0 - 1).value));
+            }
+            for (frame, value) in left {
+                if !busy(&m.from, frame, Some(i)) {
+                    kept.push((m.from.clone(), param, Point { frame, value }));
+                }
+            }
+        }
+    }
     let cleared = |track: &str, f: i64| {
         let moving = (moves.iter())
             .any(|m| (m.from == track && inside(m.was, f)) || (m.to == track && inside(m.now, f)));
@@ -278,14 +343,17 @@ pub fn follow(before: &Before, p: &mut Project) {
                 .points_mut(param)
                 .retain(|k| !cleared(&t.id, k.frame));
         }
-        for (_, a) in carried.iter().filter(|(to, _)| *to == t.id) {
+        for (_, a) in put.iter().filter(|(to, _)| *to == t.id) {
             t.automation.put(a);
+        }
+        for (_, param, k) in kept.iter().filter(|(to, _, _)| *to == t.id) {
+            keep_point(t.automation.points_mut(*param), *k);
         }
     }
 }
 
 pub fn pasted(p: &mut Project, clips: &[TrackClip], ids: &[String]) {
-    if !p.settings.automation_follows_edit || !p.compound_path.is_empty() {
+    if !following(p) {
         return;
     }
     let mut clips = clips.to_vec();

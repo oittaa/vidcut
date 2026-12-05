@@ -413,6 +413,14 @@ The Audio page follows the Fairlight page of the manual.
   - A removed section takes away the automation inside its clips. A section that moves takes that automation to its new place.
   - The line of a moved or pasted clip takes the place of the automation under it. The place that it left loses that automation.
   - A copy of a clip through the timeline keeps the automation. A clip from the Media Pool comes with no automation (p. 3896).
+  - A trim or an extend of a clip moves no point and removes no point. The points stay at their time.
+  - A point on a cut goes with the clip after the cut.
+  - A moved clip takes its values at its start and at its end as new points at its new edges.
+  - Outside a moved clip, the track that it goes to keeps its own line.
+  - A clip that goes to another track takes its points along. On its old track, the line steps at the start of its old place.
+    - From that step to the end of the old place, the line is flat at the old value at the end of the place.
+  - While the Automation button is off, no point moves with a clip.
+  - While the Automation button is on, an edit on the Edit page or the Cut page moves the points as on the Fairlight page.
   - vidcut: the Follows Edit button is in the toolbar of the rows on the Audio page while the Automation button is on.
   - vidcut: `project.set` with `automation_follows_edit` sets it.
   - vidcut: `edit.copy` gives the automation of each clip. `edit.paste` puts it under the pasted clip.
