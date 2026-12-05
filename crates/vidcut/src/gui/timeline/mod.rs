@@ -3085,7 +3085,7 @@ impl Workspace {
                 geometry::OnVolume::Key(frame) => self.key_gesture(p, clip, frame),
                 geometry::OnVolume::Handle(frame, out) => Gesture::KeyHandle { clip, frame, out },
             }
-        } else if let Some(g) = self.edits_gesture(p, &what) {
+        } else if let Some(g) = self.edits_gesture(p, &what, mods.command) {
             g
         } else {
             let track = track.unwrap_or_else(|| MAIN.to_string());
@@ -3244,7 +3244,7 @@ impl Workspace {
         geometry::fade_target(t, scale, &r.rect, pos)
     }
 
-    fn edits_gesture(&mut self, p: &Project, what: &Hit) -> Option<Gesture> {
+    fn edits_gesture(&mut self, p: &Project, what: &Hit, command: bool) -> Option<Gesture> {
         let hit = hit_edit(p, what)?;
         let edits = self.timeline.selected_edits();
         if edits.len() < 2 {
@@ -3257,7 +3257,13 @@ impl Workspace {
         let alone = !self.linked_selection();
         let plan = edits::Plan::new(p, &edits, lead, alone);
         let clips = plan.map_or_else(|_| Vec::new(), |x| x.clips(p));
-        Some(Gesture::Edits { edits, lead, clips })
+        let each = command && self.edit_tool() == Some(EditTool::Trim);
+        Some(Gesture::Edits {
+            edits,
+            lead,
+            clips,
+            each,
+        })
     }
 
     fn run_drag(&mut self, ui: &egui::Ui, p: &Project, layout: &Layout, now: Instant) {
