@@ -5950,6 +5950,7 @@ impl Live {
                         ripple: Some(ripple),
                         alone,
                         across: false,
+                        with: Vec::new(),
                     })
                 }));
             }

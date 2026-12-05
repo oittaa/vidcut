@@ -4817,7 +4817,11 @@ fn mutate(
             ripple,
             alone,
             across,
+            with,
         } => {
+            if !*across && !with.is_empty() {
+                return Err(Error::usage("edit.trim takes `with` only with `across`"));
+            }
             if *across && *ripple == Some(false) {
                 return Err(Error::usage(
                     "edit.trim cannot take `across` with `ripple` false",
@@ -4834,9 +4838,17 @@ fn mutate(
                 (None, Some(to)) => ctx(p, playhead).resolve_from(to, edge_at)? - edge_at,
                 _ => return Err(Error::usage("edit.trim needs exactly one of `by` and `to`")),
             };
-            let one = [id.clone()];
-            ops::linked::apart(p, *alone, &one, |p| match across {
-                true => ops::trim_across(p, &id, *edge, delta),
+            let mut edges = vec![(id.clone(), *edge)];
+            for w in with {
+                edges.push((resolve_clip(p, &w.clip, playhead)?, w.edge));
+            }
+            let ids: Vec<String> = edges.iter().map(|(x, _)| x.clone()).collect();
+            let shift = match edge {
+                Edge::Head => -delta,
+                Edge::Tail => delta,
+            };
+            ops::linked::apart(p, *alone, &ids, |p| match across {
+                true => ops::trim_across(p, &edges, shift),
                 false => ops::trim(p, &id, *edge, delta, *ripple),
             })?;
             Value::Null

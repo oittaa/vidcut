@@ -636,7 +636,12 @@ impl Drag {
             "edge": if edge == Edge::Head { "head" } else { "tail" },
             "by": delta,
         });
-        how.param(&mut params);
+        match how {
+            Ripple::Setting if ctx.project.settings.ripple_on && !ripple => {
+                params["ripple"] = json!(false);
+            }
+            _ => how.param(&mut params),
+        }
         Preview {
             request: (delta != 0).then(|| request("edit.trim", params)).flatten(),
             ghost: Some(ghost),

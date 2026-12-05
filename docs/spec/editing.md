@@ -273,7 +273,8 @@
   - With Sync Lock on, a ripple trim cuts a clip on another track at the edit point, and trims it by the same amount (pp. 1075–1076).
   - An insert trim can cut the clips on other tracks (p. 1074).
   - vidcut: the toolbar of the Edit page has Selection, Trim, Dynamic Trim and Blade in the place of Ripple On and Split. `gui.edit_tool` sets the tool.
-  - vidcut: each unlocked track acts as a track with Sync Lock on. The Trim tool takes the trimmed frames out of each track, or opens the same room at the edit.
+  - vidcut: each unlocked track acts as a track with Sync Lock on. The Trim tool takes the trimmed frames out of each track, or opens the same room.
+    - On a track with a clip linked to the trimmed clip, this occurs at the edge of the linked clip. The other tracks use the edge of the trimmed clip.
   - vidcut: with the Trim tool, the upper half of a clip slips it, and the lower half slides it.
 - **The pointer position selects the operation:**
   - **Clip edge: resize.**

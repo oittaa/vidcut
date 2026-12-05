@@ -2013,27 +2013,60 @@ fn trim_one(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
     Ok(())
 }
 
-pub fn trim_across(p: &mut Project, id: &str, edge: Edge, delta: i64) -> Result<()> {
-    let parts = linked::parts(p, &[id.to_string()]);
-    let lead = parts.leads.first().map_or(id, String::as_str).to_string();
-    let (ti, ci) = locate(p, &lead)?;
-    let c = p.tracks[ti].clips.remove(ci);
-    let taken = linked::take(p, &parts.rest)?;
-    let (from, by) = match edge {
-        Edge::Tail => (c.end(), delta),
-        Edge::Head => (c.start + delta.max(0), -delta),
-    };
-    if by < 0 {
-        take_out(p, from + by, from, true);
-    } else {
-        open_all(p, from, by);
+pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result<()> {
+    if by == 0 {
+        return Ok(());
     }
-    let own = (p.tracks[ti].id.clone(), c);
-    for (track, mut x) in std::iter::once(own).chain(taken.into_iter().map(|t| (t.track, t.clip))) {
+    let mut taken: Vec<(String, Clip, Edge)> = Vec::new();
+    for (id, edge) in edges {
+        if taken.iter().any(|(_, c, _)| c.id == *id) {
+            continue;
+        }
+        let parts = linked::parts(p, std::slice::from_ref(id));
+        let lead = parts.leads.first().unwrap_or(id).clone();
+        let (ti, ci) = locate(p, &lead)?;
+        let c = p.tracks[ti].clips.remove(ci);
+        taken.push((p.tracks[ti].id.clone(), c, *edge));
+        for t in linked::take(p, &parts.rest)? {
+            taken.push((t.track, t.clip, *edge));
+        }
+    }
+    let from = |c: &Clip, edge: Edge| match edge {
+        Edge::Tail => c.end(),
+        Edge::Head => c.start + (-by).max(0),
+    };
+    let Some(first) = edges
+        .first()
+        .and_then(|(id, _)| taken.iter().find(|(_, c, _)| c.id == *id))
+        .map(|(_, c, e)| from(c, *e))
+    else {
+        return Ok(());
+    };
+    for ti in 0..p.tracks.len() {
+        if p.tracks[ti].locked {
+            continue;
+        }
+        let at = taken
+            .iter()
+            .find(|(t, ..)| *t == p.tracks[ti].id)
+            .map_or(first, |(_, c, e)| from(c, *e));
+        if by < 0 {
+            clear_range(p, ti, at + by, at);
+        } else {
+            split_at(p, ti, at);
+        }
+        shift_from(p, ti, at, by);
+    }
+    subtitles::remap(p, |x| match x {
+        x if x >= first => Some(x + by),
+        x if x >= first + by => None,
+        x => Some(x),
+    });
+    for (track, mut x, edge) in taken {
         let start = x.start;
         match edge {
-            Edge::Tail => x.duration += delta,
-            Edge::Head => x.move_head(delta),
+            Edge::Tail => x.duration += by,
+            Edge::Head => x.move_head(-by),
         }
         x.start = start;
         check_source(p, &x)?;
@@ -3793,11 +3826,6 @@ fn paste_room(p: &Project, clips: &[TrackClip], at: i64) -> Result<i64> {
 
 pub fn paste_open_all(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
     let len = paste_room(p, clips, at)?;
-    open_all(p, at, len);
-    paste(p, clips, at)
-}
-
-fn open_all(p: &mut Project, at: i64, len: i64) {
     for ti in 0..p.tracks.len() {
         if p.tracks[ti].locked {
             continue;
@@ -3806,6 +3834,7 @@ fn open_all(p: &mut Project, at: i64, len: i64) {
         shift_from(p, ti, at, len);
     }
     subtitles::remap(p, |x| Some(if x >= at { x + len } else { x }));
+    paste(p, clips, at)
 }
 
 pub fn paste_insert(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {

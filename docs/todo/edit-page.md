@@ -14,6 +14,7 @@
 - Three- and four-point edits, split marks and preview marks (pp. 973–977).
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
 - The 2-up and 4-up display of a ripple, a roll, a slip and a slide (pp. 1063–1066).
+- A slide of several selected clips with the Trim tool: contiguous clips slide as one (p. 1083).
 - A ripple of a gap with the Trim tool (p. 1062).
 - A marquee of the Trim tool selects edit points (p. 1061).
 - Retime, Extend, and Trim Start and End ripple with the Trim tool (p. 1062).

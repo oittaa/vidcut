@@ -1483,10 +1483,16 @@ pub enum Request {
         alone: bool,
         /// Ripple every unlocked track, whatever Ripple On is. Each track
         /// loses the frames that the trim takes out, or gets the room that
-        /// it adds at the edit. A clip across those frames is cut. Not with
-        /// `ripple` false.
+        /// it adds, at the edge of its own trimmed clip, else at the edge of
+        /// `clip`. A clip across those frames is cut. Not with `ripple`
+        /// false.
         #[serde(default)]
         across: bool,
+        /// With `across`: more clip edges at the same frame that trim in
+        /// the same ripple. The clips after each edge move as the clips
+        /// after `clip` do.
+        #[serde(default)]
+        with: Vec<TrimEdge>,
     },
     /// Roll the edit at a clip's edge. With a gap at that edge, the edge of
     /// the clip and of its linked clips moves, and the gap changes. It stops
@@ -8612,6 +8618,13 @@ pub enum DynamicTrimMode {
     Slip,
     /// The clip keeps its media and moves between its neighbors.
     Slide,
+}
+
+/// A clip edge that trims with `edit.trim`, in its `with`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TrimEdge {
+    pub clip: ClipRef,
+    pub edge: Edge,
 }
 
 /// The tool of the Edit page's timeline. A drag of the middle of an edit

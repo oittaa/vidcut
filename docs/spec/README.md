@@ -141,7 +141,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Split | the Split button, Ctrl+\ (pp. 646, 723) | the Blade tool, Ctrl+\ (p. 950) | §8.5, §8.6, D2 | both pages |
 | Join Match Edit Clips | yes (p. 646); Delete on a through edit | Delete on a through edit (p. 951) | D49 | both pages |
 | Resize, roll, slip with the pointer | yes (pp. 726–727) | yes (pp. 943–944, 1063–1066) | §8.6 | both pages |
-| Slide with the pointer | no; slide only in Dynamic Trim (p. 731) | the Trim tool (p. 1064) | §8.6 | both pages; the Trim tool on the Edit page |
+| Slide with the pointer | no; slide only in Dynamic Trim (p. 731) | the Trim tool (p. 1064) | §8.6 | the Trim tool on the Edit page; on the Cut page in Dynamic Trim only |
 | Trim Editor | in the viewer (pp. 729–730) | in the place of the Source Viewer (pp. 1067–1068) | §8.6, D52 | Cut page |
 | Safe Edit, Trim to Audio | yes (pp. 718, 732) | not named | §8.6 | Cut page |
 | Trim Start and End to Playhead | Edit Actions (p. 729) | the Trim menu (pp. 1086–1088) | §8.6, D4 | Cut page |

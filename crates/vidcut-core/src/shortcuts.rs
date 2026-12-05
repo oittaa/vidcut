@@ -1819,7 +1819,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["T"],
         "Trim Edit Mode",
         Some(
-            "On the Edit page, a drag of a clip's edge ripples. A drag of its upper half              slips it, and of its lower half slides it.",
+            "On the Edit page, a drag of a clip's edge ripples. A drag of its upper half slips it, and of its lower half slides it.",
         ),
     ),
     own(

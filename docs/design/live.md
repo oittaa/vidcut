@@ -498,7 +498,8 @@ The bar and the Jobs button:
 - `Workspace::trim_ripple` gives the ripple of the trims (`edits::Ripple`) by the tool.
   - `Ripple::Off` with Selection and Blade, and `Ripple::Across` with Trim. On the other pages, `Ripple::Setting` lets Ripple On decide.
   - `Gesture::Trim`, `Ctx` and `Preview` carry it. On the other pages, Alt sets `Ripple::Off`.
-  - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` takes the trimmed frames out of each unlocked track, as `edit.delete_range` does. A longer clip opens the same room at the edit, as a paste that keeps gaps does.
+  - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` takes the trimmed frames out of each unlocked track, or opens the same room there.
+  - On a track with a trimmed clip or a clip linked to it, this occurs at the edge of that clip. A J-cut or an L-cut stays. The other tracks use the edge of the clip given.
 - A drag of the lower half of a clip with the Trim tool is `Gesture::Slide`. It sends `edit.slide` in the limits of `ops::slide_room`.
 - A click with Blade sends `edit.split` with the clip and the frame under the pointer. With Snap on, the cut snaps to the playhead within `SNAP_PX`, as the other timeline snaps do. The hover line shows the frame and its timecode.
 
@@ -510,7 +511,8 @@ The bar and the Jobs button:
   - Shift with the comma and period keys trims `FAST_NUDGE` frames. The Sync Clips window uses the same length.
 - `edits::request`, `edits::applied` and `dynamic_preview` take the `edits::Ripple` of `Workspace::trim_ripple` for the trims of one side.
   - On the Edit page, each trim of the selected edits follows the tool.
-- `Plan::shared` is for a drag (`Gesture::Edits`). The ripple trims on one track share the amount, and the other trims get all of it. With `Ripple::Across`, all the ripple trims share it.
+- `Plan::shared` is for a drag (`Gesture::Edits`). The ripple trims on one track share the amount, and the other trims get all of it. With `Ripple::Across`, the frames of the ripple trims share it.
+- With `Ripple::Across`, the trims at one frame go as one `edit.trim`, with the other edges in `with`. Each frame ripples once. The frames go from the last to the first. A trim of 0 frames is left out.
 - Several trims go as one `apply`. Thus one undo step takes them back.
 
 **Track rows** ([deviation X8](../deviations.md#x8-the-lower-timeline-keeps-its-height-and-its-tracks-scroll)).
