@@ -35,7 +35,7 @@ The Audio page follows the Fairlight page of the manual.
   - Its Solo button acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9).
   - The fader value is the fader of the Mixer, in dB. A drag up or right raises it. A typed value sets it (not measured).
   - A click on the header makes the track the target of the edit functions (not measured).
-  - Its right-click menu has Add Audio Track, Remove Track and Change Track Type to (§6).
+  - Its right-click menu has Add Audio Track, Delete Track and Change Track Type to (§6).
 
 ### 9.2 Buses (pp. 3802, 3810, 3812, 3813, 3930, 3938, 3952, 3953, 3960, 4124)
 

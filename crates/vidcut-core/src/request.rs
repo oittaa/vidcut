@@ -1875,8 +1875,9 @@ pub enum Request {
         #[serde(default = "one")]
         count: u32,
     },
-    /// Remove a track; one with clips needs `force`. V1 stays. Tracks above
-    /// (or below) it are renumbered.
+    /// Remove a track; one with clips needs `force`. The last video track
+    /// and the last audio track stay. Tracks above (or below) it are
+    /// renumbered: without V1, V2 becomes V1.
     #[serde(rename = "track.remove")]
     TrackRemove {
         track: String,

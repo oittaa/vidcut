@@ -2373,20 +2373,38 @@ impl Workspace {
                     self.send("track.add", json!({ "kind": "subtitle" }));
                     ui.close();
                 }
-                if t.id != MAIN {
-                    let n = t.clips.len();
-                    let text = if n == 0 {
-                        "Delete Track".to_string()
-                    } else {
-                        format!("Delete Track and Its {n} Clip(s)")
-                    };
-                    if ui.button(text).clicked() {
-                        self.send("track.remove", json!({ "track": t.id, "force": true }));
-                        if self.target.as_deref() == Some(t.id.as_str()) {
-                            self.target = None;
-                        }
-                        ui.close();
+                let pair: Vec<&Track> = std::iter::once(t)
+                    .chain(
+                        geometry::over(p, t)
+                            .filter(|a| rows.rows.iter().all(|r| &r.track != a))
+                            .and_then(|a| p.track(&a))
+                            .filter(|a| a.number() == t.number()),
+                    )
+                    .collect();
+                let n: usize = pair.iter().map(|x| x.clips.len()).sum();
+                let text = if n == 0 {
+                    "Delete Track".to_string()
+                } else {
+                    format!("Delete Track and Its {n} Clip(s)")
+                };
+                let kept = pair.iter().any(|x| ops::last_of_kind(p, x));
+                if ui.add_enabled(!kept, egui::Button::new(text)).clicked() {
+                    let commands: Vec<Value> = pair
+                        .iter()
+                        .map(|x| {
+                            let params = json!({ "track": x.id, "force": true });
+                            json!({ "method": "track.remove", "params": params })
+                        })
+                        .collect();
+                    let label = format!("Delete Track {}", t.id);
+                    self.send("apply", json!({ "commands": commands, "label": label }));
+                    if pair
+                        .iter()
+                        .any(|x| self.target.as_deref() == Some(x.id.as_str()))
+                    {
+                        self.target = None;
                     }
+                    ui.close();
                 }
                 if t.has_sound() {
                     self.track_type_menu(ui, t);
@@ -2558,7 +2576,7 @@ impl Workspace {
             }
             let pick = self.track_label(&mut child, parts.label, &t.id, p, false);
             area.union(pick)
-                .context_menu(|ui| self.audio_header_menu(ui, t));
+                .context_menu(|ui| self.audio_header_menu(ui, p, t));
             if let Some(at) = parts.name {
                 format_label(&child, at, t);
             }
@@ -2698,19 +2716,26 @@ impl Workspace {
         }
     }
 
-    fn audio_header_menu(&mut self, ui: &mut egui::Ui, t: &Track) {
+    fn audio_header_menu(&mut self, ui: &mut egui::Ui, p: &Project, t: &Track) {
         if ui.button("Add Audio Track").clicked() {
             self.send("track.add", json!({ "kind": "audio" }));
             ui.close();
         }
         self.track_type_menu(ui, t);
         let text = match t.clips.len() {
-            0 => "Remove Track".to_string(),
-            n => format!("Remove Track and Its {n} Clip(s)"),
+            0 => "Delete Track".to_string(),
+            n => format!("Delete Track and Its {n} Clip(s)"),
         };
-        if ui.button(text).clicked() {
-            self.send("track.remove", json!({ "track": t.id, "force": true }));
-            if self.target.as_deref() == Some(t.id.as_str()) {
+        let kept = ops::last_of_kind(p, t);
+        let audio = self.effects_page.page == Page::Audio;
+        if ui
+            .add_enabled(!kept || audio, egui::Button::new(text))
+            .clicked()
+        {
+            if !kept {
+                self.send("track.remove", json!({ "track": t.id, "force": true }));
+            }
+            if !kept && self.target.as_deref() == Some(t.id.as_str()) {
                 self.target = None;
             }
             ui.close();
