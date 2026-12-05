@@ -24,6 +24,7 @@ pub mod export;
 mod export_page;
 mod file_manager;
 mod fillers;
+mod flags;
 mod folders;
 pub mod frame;
 mod gallery;

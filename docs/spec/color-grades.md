@@ -88,7 +88,7 @@
 - vidcut:
   - `clip.paste_attributes` and `clip.remove_attributes` do it, with the names of `ClipAttribute`.
   - The GUI sends the first copied clip. A script gives `from` or `copied`.
-  - The window has the same groups. vidcut has no clip Flags, clip Markers, Retain Image Position, Motion Estimation or Music Remixer.
+  - The window has the same groups, with no Flags box ([todo](../todo/gaps.md)). vidcut has no clip Markers, Retain Image Position, Motion Estimation or Music Remixer.
   - Plugins is Effects, and Fusion Effects is Effects Page. Retime Effects is Speed, with Ripple Timeline.
   - Effects of the audio are the compressor, Noise Reduction and the Reverb.
   - Each keyframe goes to the same distance, not one frame early.

@@ -1510,6 +1510,9 @@ impl Workspace {
                 match self.project_shared() {
                     Some(p) => {
                         ui.menu_button("AI Tools", |ui| self.speech_item(ui));
+                        ui.menu_button("Select Clips By Flag Color", |ui| {
+                            self.select_by_flag_menu(ui, &p);
+                        });
                         ui.separator();
                         self.timeline_actions_menu(ui, &p, false);
                     }
@@ -1562,11 +1565,14 @@ impl Workspace {
                 }
                 ui.separator();
                 self.create_subclip_button(ui);
+                ui.separator();
+                ui.menu_button("Add Flag", |ui| self.add_flag_menu(ui));
             });
             ui.menu_button("View", |ui| {
                 ui.menu_button("Viewer Overlay", |ui| self.viewer_overlay_menu(ui));
                 ui.menu_button("Safe Area", |ui| self.safe_area_menu(ui));
                 ui.menu_button("Scopes", |ui| self.scopes_menu(ui));
+                ui.menu_button("Show Flags", |ui| self.show_flags_menu(ui));
                 let mut on = self.snap.show_upscale;
                 if ui.checkbox(&mut on, "Show Upscale").clicked() {
                     self.send("preferences.set", json!({ "viewer": { "upscale": on } }));
@@ -2239,6 +2245,7 @@ impl Workspace {
                 (false, _, _) => self.send("markers.add", add),
             }
         }
+        self.flag_keys(&fired);
         if fired.pressed(Action::Ducking)
             && let Some(track) = self.project().and_then(|p| {
                 let id = self.snap.selection.clips.first()?;

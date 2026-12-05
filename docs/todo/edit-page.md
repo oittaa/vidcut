@@ -33,7 +33,10 @@
 - Measure an Alt-drag on the volume overlay: whether it changes the level of the new keyframe, or only its time (p. 1113).
 - Measure which clip takes the volume keyframes that are copied on the timeline and pasted (p. 1113).
 - The curve view of the keyframe tray, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264). The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
-- Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1031–1033).
+- Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1031–1033).
+- Measure the first current color of the Flag button.
+- The Show Flags filter of the Edit Index (p. 1012).
+- Measure whether an OTIO file keeps the flags of a clip.
 - Option and a double-click on a clip open a match frame of the clip (p. 947).
 - Take selectors and nested timelines (pp. 1050–1058).
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).
