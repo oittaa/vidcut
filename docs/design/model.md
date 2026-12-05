@@ -286,9 +286,12 @@ Timelines (spec §3):
     - In Latch, the moves of a control become one run, from the first move to the stop. Between two moves, the last value holds.
     - In Snap, each move is a run to its release, then a glide to the old line. The runs write one after the other.
     - A run without a release ends with On Stop. A run writes over the points from its first frame to its end. A point one frame before it keeps the old line.
-    - `Pass::trims` is true for the fader and the pan in Trim. Then a run is a trim curve, and the old line plus the trim gives the points.
+    - `Pass::trims` is true for the fader and the pan in Trim. Then a run is a trim curve.
+      - The old line plus the trim gives a value on each frame of the run.
+      - `fitted` keeps the old frames and the fewest points that follow these values on the scale of the ramp.
     - The glide is the Glide Time in frames (`glide_frames`), one frame at least. `Env::automation_glide_ms` reads the preference.
-    - The GUI keeps the pass in `Recorder`. `Workspace::follow_pass` sends it at the stop. During the pass, it plays the fader and the mute through `mixer.preview`.
+    - The GUI keeps the pass in `Recorder`. `Workspace::follow_pass` sends it at the stop, without the moves of controls that `latched` refuses.
+    - During the pass, `follow_pass` plays the fader and the mute through `mixer.preview`.
     - A pass belongs to the project, the timeline and the open compound clips where its first move was. When they change, `follow_pass` drops the moves.
     - `recording::written` gives the line of the pass at the playhead. The Mixer and the row of the track show it in red.
   - `Project::fps`, `width`, `height`, `start_tc` and `counts_drop_frame` give the values of the open timeline. `Settings` holds the project's own values.

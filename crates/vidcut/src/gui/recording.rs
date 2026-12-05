@@ -129,13 +129,18 @@ impl Workspace {
         self.recording.holding.clear();
         let moves = std::mem::take(&mut self.recording.moves);
         let heard = std::mem::take(&mut self.recording.heard);
+        let Some(p) = self.project_shared() else {
+            return;
+        };
+        let moves: Vec<Move> = (moves.into_iter())
+            .filter(|m| {
+                (p.track(&m.track)).is_some_and(|t| recording::latched(&p, t, m.param).is_ok())
+            })
+            .collect();
         if !moves.is_empty() {
             let stop = format!("{stop}f");
             self.send("automation.record", json!({ "stop": stop, "moves": moves }));
         }
-        let Some(p) = self.project_shared() else {
-            return;
-        };
         for (track, _) in heard {
             if let Some(t) = p.track(&track) {
                 let level = p.fader_db(t);

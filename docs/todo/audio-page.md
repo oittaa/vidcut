@@ -4,7 +4,6 @@
 - Convert to Linked Group for a stereo track.
 - Audio track layers, Range mode and sample editing.
 - Elastic Wave.
-- The arm button of the Mixer strip of a track.
 - Effect inserts: the Effects Order menu of a strip. Its orders: FX DY EQ (the default), FX EQ DY, DY EQ FX, DY FX EQ, EQ DY FX, EQ FX DY.
 - Effect inserts: Paste to Selected in the right-click menu of the name of a Mixer strip.
 - Effect inserts: the other effects of the "+" menu, the inserts of a bus and the Path Settings window.
@@ -55,7 +54,7 @@
 - Automation recording: measure the defaults of the Mode, Touch and On Stop, and whether the project or the user keeps them.
 - Automation recording: measure how many keyframes a pass writes on a slow move.
 - Automation recording: the arm button in the track header.
-- Automation recording: hear the pan, and an unmute over mute points, during a pass.
+- Automation recording: hear the pan, a fader move over a silent old line, and an unmute over mute points, during a pass.
 - Automation: Ctrl+A on the line, a move of the keyframes of a range, and cut, copy, paste and nudge.
 - Focus mode and Range mode on the Audio page. A range selection sets the In and Out marks.
 - Measure the range trim and the Pencil: where the bounding keyframes go, and which keyframes a drawn line makes and removes.

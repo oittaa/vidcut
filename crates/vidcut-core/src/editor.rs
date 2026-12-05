@@ -6054,7 +6054,11 @@ fn edited(
             Value::Null
         }
         Request::AutomationRecord { stop, moves } => {
-            let stop = speed_at(p, stop.as_ref(), playhead, "automation.record")?;
+            let stop = match stop {
+                Some(t) => resolve(p, t, playhead)?,
+                None => playhead
+                    .ok_or_else(|| Error::usage("automation.record needs `stop` (no playhead)"))?,
+            };
             ops::recording::record(p, moves, stop, env.automation_glide_ms())?
         }
         Request::AutomationClear { track, mode, at } => {

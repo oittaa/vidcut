@@ -2,7 +2,10 @@ use serde_json::{Value, json};
 
 use crate::automation::{Move, OnStop, Param, Point, Ramp, RecordMode, Touch, line_at};
 use crate::error::{Error, Result};
+use crate::fader::fader_px;
 use crate::model::{Project, Track};
+
+const FIT_ERROR: f64 = 1e-4;
 
 pub type Span = (i64, Option<i64>);
 
@@ -254,16 +257,17 @@ fn applied(
     let new = merged(new);
     let inside = |f: i64| f >= a && z.is_none_or(|z| f <= z);
     let new = match trim {
-        false => thinned(new, &[]),
+        false => thinned(new),
         true => {
             let fixed: Vec<i64> = (old.iter().map(|k| k.frame))
                 .filter(|&f| inside(f))
                 .collect();
             let range = param.range();
-            let mut frames: Vec<i64> = new.iter().map(|k| k.frame).chain(fixed.clone()).collect();
-            frames.sort_unstable();
-            frames.dedup();
-            let trimmed = (frames.into_iter())
+            let end = (new.iter().map(|k| k.frame))
+                .chain(fixed.iter().copied())
+                .max()
+                .unwrap_or(a);
+            let summed = (a..=end)
                 .map(|f| {
                     let by = line_at(&new, Ramp::Straight, f as f64).unwrap_or(0.0);
                     Point {
@@ -272,7 +276,7 @@ fn applied(
                     }
                 })
                 .collect();
-            thinned(trimmed, &fixed)
+            fitted(summed, &fixed, param)
         }
     };
     let mut points: Vec<Point> = old.iter().copied().filter(|k| k.frame < a).collect();
@@ -303,15 +307,52 @@ fn merged(mut points: Vec<Point>) -> Vec<Point> {
     out
 }
 
-fn thinned(points: Vec<Point>, fixed: &[i64]) -> Vec<Point> {
+fn thinned(points: Vec<Point>) -> Vec<Point> {
     let mut out: Vec<Point> = Vec::with_capacity(points.len());
     for (i, k) in points.iter().enumerate() {
         let flat = match (out.last(), points.get(i + 1)) {
             (Some(a), Some(b)) => a.value == k.value && b.value == k.value,
             _ => false,
         };
-        if !flat || fixed.contains(&k.frame) {
+        if !flat {
             out.push(*k);
+        }
+    }
+    out
+}
+
+fn fitted(points: Vec<Point>, fixed: &[i64], param: Param) -> Vec<Point> {
+    let scale = |v: f64| match param.ramp() {
+        Ramp::Fader => fader_px(v),
+        _ => v,
+    };
+    let range = param.range();
+    let error = (scale(*range.end()) - scale(*range.start())).abs() * FIT_ERROR;
+    let open = (f64::NEG_INFINITY, f64::INFINITY);
+    let mut out: Vec<Point> = Vec::new();
+    let Some(&first) = points.first() else {
+        return out;
+    };
+    out.push(first);
+    let mut anchor = first;
+    let mut cone = open;
+    for (i, &k) in points.iter().enumerate().skip(1) {
+        let slope = |from: Point, by: f64| {
+            (scale(k.value) + by - scale(from.value)) / (k.frame - from.frame) as f64
+        };
+        if !(cone.0..=cone.1).contains(&slope(anchor, 0.0)) {
+            anchor = points[i - 1];
+            out.push(anchor);
+            cone = open;
+        }
+        cone = (
+            cone.0.max(slope(anchor, -error)),
+            cone.1.min(slope(anchor, error)),
+        );
+        if i == points.len() - 1 || fixed.contains(&k.frame) {
+            out.push(k);
+            anchor = k;
+            cone = open;
         }
     }
     out
