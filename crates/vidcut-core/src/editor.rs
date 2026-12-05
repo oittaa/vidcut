@@ -3708,12 +3708,6 @@ fn past_cuts(playhead: Option<i64>, taken: &[(i64, i64)]) -> Value {
     }
 }
 
-fn clear_lone_in(p: &mut Project) {
-    if p.marks.mark_out.is_none() {
-        p.marks.mark_in = None;
-    }
-}
-
 fn without_marks<T>(
     p: &mut Project,
     hide: bool,
@@ -4443,13 +4437,18 @@ fn mutate(
         }
         Request::EditInsert {
             source: src,
-            at: spec,
+            at,
+            use_marks,
         } => {
-            let at = resolve(p, spec, playhead)?;
+            let at = resolve(p, at, playhead)?;
             let sources = resolve_sources(p, src, env)?;
+            let (at, sources) = match use_marks {
+                true => ops::marked_start(p, &sources, at, None),
+                false => (at, sources),
+            };
             let ids = ops::insert_at_block(p, &sources, at, 0)?;
-            if matches!(spec, TimeSpec::Keyword(crate::time::Keyword::In)) {
-                clear_lone_in(p);
+            if *use_marks {
+                p.marks = Default::default();
             }
             clip_ids(&ids)
         }
@@ -4471,7 +4470,7 @@ fn mutate(
             };
             let ids = without_marks(p, !use_marks, |p| ops::overwrite_block(p, &sources, at))?;
             if *use_marks {
-                clear_lone_in(p);
+                p.marks = Default::default();
             }
             clip_ids(&ids)
         }
@@ -4500,7 +4499,7 @@ fn mutate(
                 ops::place_on_top_block(p, &sources, at, src.lead)
             })?;
             if *use_marks {
-                clear_lone_in(p);
+                p.marks = Default::default();
             }
             let mut v = clip_ids(&ids);
             v["track"] = json!(track);

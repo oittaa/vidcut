@@ -44,4 +44,5 @@
 - Measure a Ctrl+click on a second edit on the Cut page again. 8 tries replaced the selection, and 1 case trimmed both edits.
 - Measure the compound clip commands on the Cut page: New Compound Clip, Open in Timeline and Decompose in Place.
 - Measure a drop from the Media Pool onto a clip on the Edit page, at once and after a hover.
-- Measure the timeline marks after Insert, Overwrite and Place On Top with In and Out, with a lone Out, and on the Cut page.
+- Measure the timeline marks after Insert, Overwrite and Place On Top on the Cut page.
+- Measure a lone timeline Out with more picture-only files. With one file, the clip started a whole file length before the Out.

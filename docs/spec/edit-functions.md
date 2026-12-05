@@ -355,11 +355,20 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - In Source Tape mode with no marks, an edit takes the whole clip under the playhead.
 - **D6. Marks after an edit.**
   - Source marks stay with each clip.
-  - A timeline In with no Out clears after Insert, Overwrite and Place On Top (measured on the Edit page, 3 cases).
-  - vidcut: the other timeline marks stay until you clear them (Alt+X). Resolve's rule for them is not measured ([todo](../todo/edit-page.md)).
-- **D7. Overwrite with timeline In and Out set.**
-  - It is a three-point edit: the range sets the duration, from the source In.
-  - Too little source media is an error.
+  - Insert, Overwrite and Place On Top clear the timeline In and Out (measured on the Edit page, 29 cases).
+    - This is so with In and Out (12 cases), with a lone Out (14 cases) and with a lone In (3 cases).
+    - One undo gives back the edit, the marks and the playhead together.
+    - Not measured: the Cut page ([todo](../todo/edit-page.md)). vidcut clears them on both pages.
+  - vidcut: the other edits keep the timeline marks until you clear them (Alt+X).
+- **D7. Insert, Overwrite and Place On Top with timeline marks** (measured on the Edit page).
+  - With In and Out, the clip starts at the In with the source In.
+    - Its length is the shorter of the timeline range and the source range (9 cases).
+    - With too little media for the range, the edit takes the frames up to the end of the clip. No message shows (3 cases).
+  - With a lone Out and a source with sound, the last frame of the clip is on the Out (4 cases).
+  - With a lone Out and one picture-only file, the clip did not end on the Out (10 cases).
+    - It started at the frame after the Out, minus 24 frames, the length of the whole file.
+    - The cause is not measured ([todo](../todo/edit-page.md)). vidcut ends the clip on the Out.
+  - The playhead goes to the frame after the new clip (26 cases).
 - **D8. Ripple Overwrite with timeline In and Out set.**
   - The source duration wins.
   - The program ripples by the difference (p. 698).

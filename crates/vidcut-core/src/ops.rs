@@ -725,18 +725,23 @@ pub fn insert_at_block(
     compound::landed(p, ids, &srcs[0])
 }
 
-fn marked_start(p: &Project, srcs: &[Source], at: i64, lead: Option<i64>) -> (i64, Vec<Source>) {
+pub fn marked_start(
+    p: &Project,
+    srcs: &[Source],
+    at: i64,
+    lead: Option<i64>,
+) -> (i64, Vec<Source>) {
     let len: i64 = srcs.iter().map(|s| s.range.1 - s.range.0).sum();
     let gap = lead.unwrap_or(0).max(0);
     match (p.marks.mark_in, p.marks.mark_out) {
-        (Some(i), Some(o)) if lead.is_none() => (i, fit_to(p, srcs, o - i)),
+        (Some(i), Some(o)) if lead.is_none() => (i, fit_to(srcs, o - i)),
         (Some(i), _) => (i + gap, srcs.to_vec()),
         (None, Some(o)) => (o - len, srcs.to_vec()),
         (None, None) => (at + gap, srcs.to_vec()),
     }
 }
 
-fn fit_to(p: &Project, srcs: &[Source], len: i64) -> Vec<Source> {
+fn fit_to(srcs: &[Source], len: i64) -> Vec<Source> {
     let mut out: Vec<Source> = Vec::new();
     let mut left = len;
     for s in srcs {
@@ -747,41 +752,6 @@ fn fit_to(p: &Project, srcs: &[Source], len: i64) -> Vec<Source> {
         s.range.1 = s.range.1.min(s.range.0 + left);
         left -= s.range.1 - s.range.0;
         out.push(s);
-    }
-    let Some(last) = out.last().cloned().filter(|_| left > 0) else {
-        return out;
-    };
-    let left_out = p
-        .media(&last.media)
-        .map(|m| p.left_out_frames(m, last.phase))
-        .unwrap_or_default();
-    let mut at = last.range.1;
-    let mut more: Vec<(i64, i64)> = Vec::new();
-    for &(a, b) in &left_out {
-        if left <= 0 {
-            break;
-        }
-        if b <= at {
-            continue;
-        }
-        if a > at {
-            let take = (a - at).min(left);
-            more.push((at, at + take));
-            left -= take;
-        }
-        at = at.max(b);
-    }
-    if left > 0 {
-        more.push((at, at + left));
-    }
-    for (a, b) in more {
-        match out.last_mut() {
-            Some(s) if s.range.1 == a => s.range.1 = b,
-            _ => out.push(Source {
-                range: (a, b),
-                ..last.clone()
-            }),
-        }
     }
     out
 }
