@@ -22,7 +22,7 @@
   - A Keyframes tab sits beside the Inspector. Both pages have it (pp. 636, 795, 1255).
   - The Timeline menu opens that tab.
   - `gui.show keyframes` opens that tab.
-  - Resolve opens the editor in a window of its own only on the Edit page (p. 1260).
+  - Resolve opens the editor in a window of its own only on the Edit page (p. 1260, [§2.1](#21-the-edit-page-pp-794795-810815-822823-1258-1260)).
   - The tab shows the item selected first, a clip or a subtitle.
   - When that item leaves the selection, the tab shows the next item selected, not the earliest on the timeline. Clips and subtitles share this order.
   - **Tracks** (pp. 1255–1256):
@@ -336,20 +336,100 @@
   - The two cannot both be on.
   - `gui.only` sets them. The choice lasts for this session.
 
-### 2.1 The Edit page (pp. 794–795, 810–815, 822–823)
+### 2.1 The Edit page (pp. 794–795, 810–815, 822–823, 1258, 1260)
 
 - `gui.page edit` shows the Edit page. Its button is between Cut and Effects in the page bar.
 - **Main areas** (p. 794):
   - The Edit page has three regions: the browsers at the left, the viewers at the top and the timeline at the bottom.
-  - With the browsers at half height, the Media Pool is at the top left, and the timeline has the full width.
-  - vidcut: the Media Pool is at half height.
+  - With the browsers at half height, one of the Media Pool, the Effects Library and the Index shows at the top left. The timeline has the full width (p. 794).
+  - vidcut: the browsers are at half height.
   - When the Inspector is open, the viewers move to the left of it (p. 822).
-  - Media, Inspector and Mixer in the top bar show or hide their panels (pp. 794–795). `gui.show` and `gui.close` with `media`, `inspector` and `mixer` do the same.
+  - Media, Effects, Index, Inspector and Mixer in the top bar show or hide their panels (pp. 794–795).
+  - vidcut: `gui.show` and `gui.close` with `media`, `effects_library`, `edit_index`, `inspector` and `mixer` do the same.
   - vidcut: the Mixer shows at the right, above the timeline.
+  - Keyframes in the top bar opens the Keyframes and Curves Editor (p. 795).
+    - From left to right, the top bar has Media Pool, Effects Library, Index, Sound Library, Keyframes and Quick Export (pp. 794–795).
+    - vidcut: the buttons are Media, Effects, Index, Keyframes and Quick Export, in this order.
+    - vidcut: the editor shows at the left of the viewers. When Media, Effects or Index shows its browser, the editor is at the right of it.
+    - On the Edit page, `gui.show keyframes` opens the editor. `gui.close keyframes` closes it, also when it is in its own window.
+    - Timeline > Keyframes opens the editor too.
+  - Expand in the header of the editor opens it in a window of its own (pp. 1258, 1260). The Cut page has no Expand.
+    - Expand is between the zoom slider and the ⋯ menu (p. 1258).
+    - vidcut: Expand in the window, or the close button of the window, puts the editor back in its panel.
+    - vidcut: the window keeps its size and place.
+    - `gui.show keyframe_window` opens the window. `gui.close keyframe_window` puts the editor back. On other pages, both give an error.
   - vidcut: at first, the Media Pool shows and the Inspector is hidden.
-  - vidcut: the edit buttons of the Cut page are under the Media Pool. They stay there until the Edit page has its own ([todo](../todo/edit-page.md)).
+  - The timeline toolbar of the Edit page has Insert Clip, Overwrite Clip and Replace Clip (p. 828).
+    - vidcut: they are in the row over the timeline, with Snap, Linked Selection and Position Lock. Replace Clip is gray ([todo](../todo/edit-page.md)).
+  - vidcut: the edit buttons of the Cut page also stay under the Media Pool ([todo](../todo/edit-page.md)).
   - A double-click on a transition opens the Inspector when it is closed (p. 822).
   - vidcut: a double-click on a title or a subtitle opens the Inspector too.
+- **Effects Library** (pp. 794, 802–804):
+  - The Effects Library has the transitions, the generators, the OpenFX and the audio filters of the Edit page (p. 794).
+  - A bin list is at its left. The contents of the selected bins are at its right (p. 802).
+  - A button at the top left opens or closes the bin list. A menu to the right of it sorts the list into categories (p. 802).
+  - The Toolbox shows all its transitions, titles, generators and effects at once (p. 803).
+  - The bins of the Toolbox are Video Transitions, Audio Transitions, Titles, Generators and Effects (p. 803).
+  - The Effects bin has the Adjustment Clip (p. 803).
+  - OpenFX shows all its filters, transitions and generators at once. Its Filters bin has the filters (p. 803).
+  - Audio FX has the audio plugins (p. 803).
+  - A click at the right of an effect marks it as a favorite. The favorites show in a Favorites area at the bottom of the bin list (p. 804).
+  - vidcut: the bin list has Toolbox, Video Transitions, Titles, Generators, Effects, OpenFX and Filters.
+  - vidcut: each bin shows the cards of the Cut page tab, with their drags, double-clicks and menus.
+  - vidcut: on the Edit page, `gui.show` with `transitions`, `titles`, `generators` or `effects` opens the library at the bin. `effects` opens Filters.
+  - vidcut: Audio Transitions, Audio FX, the sort menu and the favorites are still to do ([todo](../todo/edit-page.md), [favorites](../todo/effects-library.md)).
+- **Index** (pp. 794, 804–810):
+  - The Index has three tabs: Edit Index, Tracks and Markers (p. 804).
+  - vidcut: `gui.show` with `edit_index`, `track_index` or `marker_index` opens the Index at the tab.
+- **Edit Index** (pp. 804–807):
+  - The Edit Index lists the events of the timeline as an EDL. Each clip and each transition is one event (pp. 804–805).
+  - When the playhead is on a clip, the list shows only the clips of the video track of that clip. The event of the clip is highlighted (p. 805).
+  - vidcut: the clip is the topmost enabled video clip at the playhead. With Show Audio Track Items, the list does not follow the playhead.
+  - vidcut: with each other filter, the list then shows only the rows of the filter on the track of that clip. The list can be empty.
+  - vidcut: a click on a row moves the playhead to the Record In of the row.
+  - The columns are #, Reel, Match, V, C, Dur, Source In, Source Out, Record Duration, Record In, Record Out and Name (pp. 805–806).
+  - The other columns are Comments, Source Start, Source End, Source Duration, Codec, Source FPS, Resolution, Color, Notes, EDL Clip Name and Marker Keywords (p. 806).
+  - vidcut: the Edit Index has no Reel, Match, Comments, EDL Clip Name and Marker Keywords. vidcut has no reel names, clip conflicts, EDL comments or marker keywords.
+  - The # of an event is the number of the clip on the Thumbnail timeline of the Color page (p. 805).
+  - vidcut: the other rows count on from the last of those numbers, in the order of their Record In. The rows are in the order of their numbers.
+  - C is C for a cut and D for a transition. Dur is the length of a transition in frames (p. 805).
+  - vidcut: a row of a transition has its Record In, Record Out, Record Duration and name. It has no source timecodes.
+  - Color has the colors of the flags and the markers of the clip (p. 806).
+  - vidcut: Color has the colors of the markers in the clip. vidcut has no flags.
+  - vidcut: Notes has the notes of the markers in the clip: those of its media, then those of the timeline.
+  - vidcut: a clip on an audio track shows the codec of its sound, and no resolution.
+  - A right-click on a column header shows or hides a column. A drag of a header moves the column. A drag of the border between two columns changes their widths (p. 806).
+  - A layout of the columns can be saved, called up and deleted (p. 806). vidcut: still to do ([todo](../todo/edit-page.md)).
+  - The option menu has these filters (pp. 806–807): Show All, Show Active Track Items, Show Video Track Items and Show Audio Track Items.
+  - The other filters are Show Flags, Show Markers, Show Clip Colors, Show Through Edits, Show Offline Clips and Show Clip Conflicts (pp. 806–807).
+  - The last filters are the clips with speed, composite or transform effects, with filters, stills and freeze frames, compound clips and VFX Connect clips (p. 807).
+  - Show Markers, Show Flags and Show Clip Colors have a submenu with each color (p. 807).
+  - vidcut: the menu has these filters, except Show Flags, Show Clip Conflicts and Show VFX Connect Clips. Show Compound Clips shows the compound clips.
+  - vidcut: Show Active Track Items shows the target track and the audio tracks of the source controls. With the playhead on a clip, only the rows on the track of that clip stay.
+  - vidcut: Show Offline Clips shows the clips with no media, and the clips whose media file is missing or removed from the Media Pool.
+  - Export Edit Index in the option menu writes the list to a .csv file or to a tab-delimited .txt file (p. 807).
+  - vidcut: the file has the shown columns, in their order. It has the rows of the filter, also when the playhead limits the list.
+  - vidcut: `timeline.index` gives the rows, and with `out` it writes the file.
+- **Tracks** (pp. 808–809):
+  - The Tracks tab lists the tracks of the timeline. A click on a row selects the track (p. 808).
+  - The columns are Color, #, Name, the track controls, Format, Monitor and ADC (p. 808).
+  - The track controls are Lock, Enable, Solo and Mute (p. 808).
+  - A drag of the number in # moves the track. A click in Name renames the track (p. 808).
+  - A right-click on a row gives Change Track Color, Change Track Type to and Delete Tracks (pp. 808–809).
+  - The option menu includes or excludes the video, audio and subtitle tracks (p. 809).
+  - vidcut: the tab has #, Name, Lock, Enable, Solo, Mute and Format. Ctrl or Shift with a click adds a track to the selection.
+  - vidcut: Delete Tracks removes the selected tracks, with their clips, in one undo step.
+  - vidcut: the Color column, Change Track Color, the drag of #, Monitor and ADC are still to do ([todo](../todo/edit-page.md)).
+- **Markers** (pp. 809–810):
+  - The Markers tab lists the markers of the timeline and of the clips (p. 809).
+  - The option menu shows all the markers, or only the markers of one color (p. 809).
+  - A click on a column header sorts the list. A right-click on a header shows or hides a column (p. 809).
+  - A double-click on a marker moves the playhead to it (p. 809).
+  - A click in the Name, Notes or Keyword field changes its text (p. 809).
+  - The search finds markers by their name (p. 809).
+  - The tab has a Thumbnail view and a List view. Export as PDF writes a report of the markers (pp. 809–810).
+  - vidcut: the tab lists the markers of the timeline, with Color, Name, Record In, Duration and Notes. A change of the text sends `markers.set`.
+  - vidcut: the clip markers, the Thumbnail view and the PDF are still to do ([todo](../todo/edit-page.md)).
 - **Viewers** (pp. 810–815):
   - The Source Viewer shows the clips of the Media Pool. The Timeline Viewer shows the frame at the playhead of the timeline (p. 810).
   - vidcut: the Source Viewer is at the left, and the Timeline Viewer is at the right.
@@ -372,7 +452,7 @@
   - vidcut: the Timeline Options, Timeline Actions and Edit Actions menus and the tools of the Cut page are at the top left of the timeline.
 - **Timeline View Options** (pp. 824–827, 846–848):
   - The Timeline View Options menu is at the left end of the toolbar of the Edit page (pp. 827, 846).
-  - vidcut: it is the second menu at the top left of the timeline, after Timeline Options. On the Edit page, Timeline Options does not repeat its items.
+  - vidcut: on the Edit page, Timeline Options does not repeat its items.
   - Display Stacked Timelines shows the open timelines one over the other (p. 847). vidcut: still to do ([todo](../todo/edit-page.md)).
   - Display Subtitle Tracks shows or hides the subtitle tracks. A hidden subtitle track still shows its subtitles (p. 847).
   - Display Audio Waveforms shows or hides the waveforms. With the waveforms off, the audio tracks are minimized (p. 847).

@@ -1188,6 +1188,14 @@ impl Picture {
         }
     }
 
+    pub fn keeping_grade(&mut self, keep: bool, f: impl FnOnce(&mut Picture)) {
+        let held = keep.then(|| self.grade.take());
+        f(self);
+        if let Some(g) = held {
+            self.grade = g;
+        }
+    }
+
     pub fn retarget(&mut self, map: impl Fn(i64) -> i64) {
         for v in PictureValue::ALL {
             for keys in lists_mut(self, v) {

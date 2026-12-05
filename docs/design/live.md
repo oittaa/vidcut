@@ -319,13 +319,13 @@ The bar and the Jobs button:
 
 **Separate windows.**
 
-- The Transcription, Jobs, History, Keyboard Customization and Sync Clips windows are system windows of their own (`dialog::separate_window`). Thus they can go to another screen.
+- The Transcription, Jobs, History, Keyboard Customization, Sync Clips and Keyframe Editor windows are system windows of their own (`dialog::separate_window`). They can go to another screen.
 - They are immediate viewports of egui. Thus eframe draws them each time that it draws the main window.
   - Why: they use the state of the `Workspace`, which a deferred viewport cannot borrow.
 - A window opens without the keyboard focus. With no kept place, it opens at the center of the main window.
 - On Windows, `Tool::watch` finds the window by its title among the windows of the UI thread ([gotchas](../gotchas.md#wgpu-and-egui)).
 - The main window then owns it. Thus it stays above the main window and has no taskbar button.
-- `window-transcription.json`, `window-jobs.json`, `window-history.json`, `window-keys.json` and `window-sync-clips.json` keep the windows as `window.json` keeps the main window.
+- `window-transcription.json`, `window-jobs.json`, `window-history.json`, `window-keys.json`, `window-sync-clips.json` and `window-keyframes.json` keep the windows as `window.json` keeps the main window.
   - Windows keeps the placement.
   - macOS and Linux keep the size, the maximized state, and the position that egui reports. Wayland reports no position.
 - The keys that a separate window does not use go to the main window in the next frame (`dialog::take_forwarded_keys`). Thus the shortcuts work there too.
@@ -351,11 +351,22 @@ The bar and the Jobs button:
   - `viewer_meter` puts its mute button past the right edge of the meter. The button takes no space in the panel.
 - The Export page and the Audio page hold the viewer on the timeline (`hold_timeline_viewer`). A switch to another page sets the earlier mode again (`free_viewer`).
 
-**The Edit page** ([spec §2.1](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823)).
+**The Edit page** ([spec §2.1](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823-1258-1260)).
 
-- `edit_page_ui` draws the panels of the page. `EditPage` holds the switches of its Media tab, Inspector and Source Viewer.
-  - While the page shows, `gui.show` and `gui.close` set these switches (`EditPage::panel`).
+- `edit_page_ui` draws the panels of the page. `EditPage` holds the switches of its Inspector, Source Viewer and Keyframes tab.
+  - `EditPage::left` holds the one browser at the left: the Media Pool, the Effects Library or the Index (`EditLeft`). `EditPage::flip` gives the buttons of the top bar.
+  - While the page shows, `gui.show` and `gui.close` set these switches (`EditPage::show`, `EditPage::close`). `EditPage::open` gives `gui.state`.
   - `Workspace::open_inspector` opens the Inspector of the page that shows.
+- `Workspace::library_panel` draws the Effects Library. `EditPage::bin` holds the bin, and `EditPage::bins` shows or hides the bin list.
+  - Each `Bin` has its parts. A bin with one part shows the browser of the Cut page tab.
+  - The Toolbox shows its parts one under the other, in one scroll area. Each browser then draws with `flat` on, with no scroll area of its own (`cards_area`).
+  - `transitions_cards`, `titles_cards`, `generators_cards` and `effect_cards` are the bodies of the Cut page tabs.
+- `Workspace::index_panel` draws the Index, with the tab in `EditPage::index` (`IndexTab`). `IndexView` holds its state.
+  - `edit_index::table` draws each tab. `Columns` holds the order, the width and the switch of each column.
+  - The Edit Index gets its rows from `ops::index::rows`, as `timeline.index` does. `IndexView` keeps the rows of a revision in an `Lru` (`INDEX_ROWS_KEPT`).
+  - The Edit Index shows the rows of the track of `Project::shown_clip` at the playhead, and marks its row.
+  - Export Edit Index sends `timeline.index` with `out` and the shown columns.
+  - The Tracks tab sends `track.set` and `track.remove`. The Markers tab sends `markers.set` and `player.seek`.
 - `edit_viewers` draws the viewer with the focus as the Cut page draws its viewer (`viewer_panel`).
   - `idle_viewer` draws the other viewer from a copy of the `Snapshot` with the mode of that viewer. Thus its controls show its own position and marks.
   - With `idle`, `viewer_body` sends no request and changes no state of the viewer with the focus. The picture is `Workspace::other_picture`.
@@ -489,8 +500,13 @@ The bar and the Jobs button:
   - The tabs then are a row above the viewer (`Workspace::left_tick`). Thus the tab that hid the pool stays in reach.
 - The Trim Editor shows the selected edit while the player is stopped (`Workspace::trim_editor_edit`). A drag of its handles holds the trim (`TimelineView::strip_drag`), shows it (`Workspace::strip_drawn`), and sends it on release.
   - On the Edit page, it shows only after a double-click on an edit or a `gui.trim_editor` request (`TimelineView::trim_open`).
+  - On the Edit page, `Workspace::edit_trim_editor` draws it over both viewers. A drag on a frame or on the divide holds the trim the same way (`Workspace::trim_held`).
+- On the Edit page, `Workspace::multiview` gives the frames of the Multiview Edit Preview during a timeline drag.
+  - `vidcut_core::editor::trimmed` runs the request of the drag on a copy of the project. A drag of several edits uses `Preview::moved`.
+  - `Workspace::multiview_view` draws them with the cells of the two-up.
+  - A Selection tool drag of a clip end, and a drag of an audio edit, give one frame of the whole timeline. `Workspace::draw_whole` draws it.
 
-**Timeline view of the Edit page** ([spec](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823)).
+**Timeline view of the Edit page** ([spec](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823-1258-1260)).
 
 - `crates/vidcut/src/gui/timeline/view.rs` holds the Timeline View Options of the Edit page. `Options` keeps them in `timeline.json`.
 - `TimelineView::heights` holds a `TrackHeights` for each timeline and compound clip, by its id: the height of each kind and of single tracks.
@@ -512,7 +528,7 @@ The bar and the Jobs button:
 - `Workspace::trim_ripple` gives the ripple of the trims (`edits::Ripple`) by the tool.
   - `Ripple::Off` with Selection and Blade, and `Ripple::Across` with Trim. On the other pages, `Ripple::Setting` lets Ripple On decide.
   - `Gesture::Trim`, `Ctx` and `Preview` carry it. On the other pages, Alt sets `Ripple::Off`.
-  - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` takes the trimmed frames out of each unlocked track, or opens the same room there.
+  - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` acts on the tracks of the trimmed clips and each unlocked track with Sync Lock on. It takes the trimmed frames out of them, or opens the same room there.
   - On a track with a trimmed clip or a clip linked to it, this occurs at the edge of that clip. A J-cut or an L-cut stays. The other tracks use the edge of the clip given.
 - A drag of the lower half of a clip with the Trim tool is `Gesture::Slide`. It sends `edit.slide` in the limits of `ops::slide_room`.
 - A click with Blade sends `edit.split` with the clip and the frame under the pointer. With Snap on, the cut snaps to the playhead within `SNAP_PX`, as the other timeline snaps do. The hover line shows the frame and its timecode.
@@ -536,7 +552,7 @@ The bar and the Jobs button:
 
 **Sound bands** ([spec §5](../spec/timeline.md#5-dual-timeline-pp-66-643646-689692-716718)).
 
-- With Linked Selection on, `Rows::layout` gives a row to each video track.
+- `Workspace::paired_rows` is true on the Cut page, and on the Effects, Color and Export pages with Linked Selection on. Then `Rows::layout` gives a row to each video track.
   - It gives a row to an audio track only when the track is above the label track of the main track (`own_rows`).
   - That track also holds a clip with no linked picture, and no clip linked to a picture.
 - `geometry::over` gives the audio track of the label of a video row: the lowest track in `geometry::heard_on`. `track_label` writes it under the name of the track.
@@ -1051,6 +1067,10 @@ The bar and the Jobs button:
   - `curve_buttons`, `tool_buttons`, `height_zoom` and `curve_menu` draw the curve controls of the tab and of the tray. `Workspace::curve_acts` sends their requests.
   - The tray and the tab share one `Editor`. A selection in one shows in the other.
   - `Editor::tray` tells which of the two draws. A box, a new Shape Box (`Editor::shaping`) and the ease menu stay in the one where they started.
+- On the Edit page, `EditPage::keyframes` shows the Keyframes tab in a panel at the left of the viewers, to the right of the browser.
+  - `EditPage::key_window` moves the tab into the Keyframe Editor window (`Workspace::keyframe_window`).
+  - `Workspace::tab_shown` tells whether the tab shows. `Workspace::tab_docked` tells whether it is in its panel.
+  - A press in the window gives the keys to the tab. The `Tool` of the window is in the `Editor`.
 
 **Silence stripes** ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 

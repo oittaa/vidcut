@@ -12,7 +12,7 @@ use super::workspace::{Workspace, fit};
 
 const GAP: f32 = 18.0;
 const BAR: f32 = 5.0;
-const ROLL_GRAB: f32 = 24.0;
+pub(super) const ROLL_GRAB: f32 = 24.0;
 const FADE_GRAB: f32 = 8.0;
 
 pub(super) fn band_height(area: Rect) -> f32 {
@@ -92,25 +92,97 @@ fn beside_roll(cut: f32, at: f32, toward: f32) -> f32 {
     cut + toward * (toward * (at - cut)).max(clear)
 }
 
+pub(super) type Ends<'a> = (Option<&'a Clip>, Option<&'a Clip>);
+
+pub(super) type Held = Option<(Side, i64, bool)>;
+
+pub(super) fn ends(p: &Project, e: EditSel) -> Ends<'_> {
+    p.track(&e.track.id()).map_or((None, None), |t| {
+        (
+            t.clips.iter().find(|c| c.end() == e.at),
+            t.clips.iter().find(|c| c.start == e.at),
+        )
+    })
+}
+
+pub(super) fn reach(p: &Project, side: Side, (out, inc): Ends) -> Option<(i64, i64)> {
+    match (side, out, inc) {
+        (Side::Out, Some(o), _) => Some(filmstrip::out_reach(p, o)),
+        (Side::In, _, Some(i)) => Some(filmstrip::in_reach(p, i)),
+        (Side::Both, Some(o), Some(i)) => Some(filmstrip::roll_reach(p, o, i)),
+        _ => None,
+    }
+}
+
+pub(super) fn shift_of(held: Held, side: Side) -> i64 {
+    match held {
+        Some((s, by, _)) if s == side || s == Side::Both => by,
+        _ => 0,
+    }
+}
+
 impl Workspace {
-    pub(super) fn trim_strips(&mut self, ui: &mut egui::Ui, band: Rect, p: &Project, e: EditSel) {
-        ui.allocate_rect(band, Sense::hover());
-        let Some(t) = p.track(&e.track.id()) else {
-            return;
-        };
-        let out = t.clips.iter().find(|c| c.end() == e.at);
-        let inc = t.clips.iter().find(|c| c.start == e.at);
+    pub(super) fn anchored(&mut self, track: TrackRef, (out, inc): Ends) -> (i64, i64) {
         if !self
             .trim_anchor
             .as_ref()
-            .is_some_and(|a| a.holds(e.track, out, inc))
+            .is_some_and(|a| a.holds(track, out, inc))
         {
-            self.trim_anchor = Some(TrimAnchor::of(e.track, out, inc));
+            self.trim_anchor = Some(TrimAnchor::of(track, out, inc));
         }
-        let (out_moved, in_moved) = self
-            .trim_anchor
+        self.trim_anchor
             .as_ref()
-            .map_or((0, 0), |a| a.moved(out, inc));
+            .map_or((0, 0), |a| a.moved(out, inc))
+    }
+
+    pub(super) fn trim_held(
+        &mut self,
+        ui: &egui::Ui,
+        p: &Project,
+        e: EditSel,
+        handles: &[(Side, Option<egui::Response>)],
+    ) -> Held {
+        let ppf = self.timeline.options.ppf.max(0.01) as f32;
+        let held = handles.iter().find_map(|(side, r)| {
+            let r = r.as_ref().filter(|r| r.dragged() || r.drag_stopped())?;
+            let (lo, hi) = reach(p, *side, ends(p, e))?;
+            let by = match r.total_drag_delta() {
+                Some(d) => {
+                    let by = ((d.x / ppf).round() as i64).clamp(lo, hi.max(lo));
+                    ui.data_mut(|m| m.insert_temp(r.id, by));
+                    by
+                }
+                None => ui.data_mut(|m| m.remove_temp::<i64>(r.id)).unwrap_or(0),
+            };
+            Some((*side, by, r.drag_stopped()))
+        });
+        self.timeline.strip_drag = match held {
+            Some((side, by, false)) if by != 0 => Some((EditSel { side, ..e }, by)),
+            _ => None,
+        };
+        held
+    }
+
+    pub(super) fn trim_dropped(&mut self, e: EditSel, held: Held) {
+        if let Some((side, by, true)) = held
+            && by != 0
+        {
+            self.timeline.edit = Some(EditSel {
+                at: e.at,
+                side,
+                track: e.track,
+            });
+            self.nudge_edit(side, by);
+        }
+    }
+
+    pub(super) fn trim_strips(&mut self, ui: &mut egui::Ui, band: Rect, p: &Project, e: EditSel) {
+        ui.allocate_rect(band, Sense::hover());
+        let (out, inc) = ends(p, e);
+        if p.track(&e.track.id()).is_none() {
+            return;
+        }
+        let (out_moved, in_moved) = self.anchored(e.track, (out, inc));
         let row = (band.height() - GAP) / 2.0;
         let h = (row - BAR).max(8.0);
         let aspect = p.width() as f32 / p.height().max(1) as f32;
@@ -143,34 +215,9 @@ impl Workspace {
                 out.and(inc).map(|_| grab(gap, ROLL_GRAB, "Roll the edit")),
             ),
         ];
-        let reach = |side: Side| match (side, out, inc) {
-            (Side::Out, Some(o), _) => Some(filmstrip::out_reach(p, o)),
-            (Side::In, _, Some(i)) => Some(filmstrip::in_reach(p, i)),
-            (Side::Both, Some(o), Some(i)) => Some(filmstrip::roll_reach(p, o, i)),
-            _ => None,
-        };
-        let ppf = self.timeline.options.ppf.max(0.01) as f32;
-        let active = handles.iter().find_map(|(side, r)| {
-            let r = r.as_ref().filter(|r| r.dragged() || r.drag_stopped())?;
-            let (lo, hi) = reach(*side)?;
-            let by = match r.total_drag_delta() {
-                Some(d) => {
-                    let by = ((d.x / ppf).round() as i64).clamp(lo, hi.max(lo));
-                    ui.data_mut(|m| m.insert_temp(r.id, by));
-                    by
-                }
-                None => ui.data_mut(|m| m.remove_temp::<i64>(r.id)).unwrap_or(0),
-            };
-            Some((*side, by, r.drag_stopped()))
-        });
-        self.timeline.strip_drag = match active {
-            Some((side, by, false)) if by != 0 => Some((EditSel { side, ..e }, by)),
-            _ => None,
-        };
-        let shift = |side: Side| match active {
-            Some((s, by, _)) if s == side || s == Side::Both => by,
-            _ => 0,
-        };
+        let reach = |side: Side| reach(p, side, (out, inc));
+        let active = self.trim_held(ui, p, e, &handles);
+        let shift = |side: Side| shift_of(active, side);
         let painter = ui.painter_at(band);
         let ppp = ui.ctx().pixels_per_point();
         for strip in [
@@ -223,16 +270,7 @@ impl Workspace {
         if out.is_some() && inc.is_some() {
             mark(gap.shrink2(vec2(0.0, 4.0)), 3.0, Color32::WHITE);
         }
-        if let Some((side, by, true)) = active
-            && by != 0
-        {
-            self.timeline.edit = Some(EditSel {
-                at: e.at,
-                side,
-                track: e.track,
-            });
-            self.nudge_edit(side, by);
-        }
+        self.trim_dropped(e, active);
     }
 
     fn fade_bar(

@@ -1250,6 +1250,8 @@ pub fn source_strip(header: Rect) -> (Rect, Rect) {
 
 pub const SOURCE_ROW: f32 = HEADER_LINE + 2.0 * HEADER_GAP;
 
+pub const TWO_LINES: f32 = 2.0 * HEADER_LINE + 3.0 * HEADER_GAP;
+
 pub fn header_parts(header: Rect) -> HeaderParts {
     let h = HEADER_LINE.min(header.height() - 2.0).max(1.0);
     let top = (header.center().y - h / 2.0).round();

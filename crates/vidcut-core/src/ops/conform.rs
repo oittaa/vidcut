@@ -113,8 +113,9 @@ pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
     if let Some(e) = c.effects.as_mut() {
         effects(e, r);
     }
+    let shared = c.shares_grade();
     if let Some(picture) = c.picture.as_mut() {
-        picture.scale_times(&conv, &|_| ratio);
+        picture.keeping_grade(shared, |pic| pic.scale_times(&conv, &|_| ratio));
     }
     for g in c.kept_grades_mut() {
         g.map_key_frames(conv);

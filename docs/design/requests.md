@@ -123,6 +123,7 @@ sequenceDiagram
   - It resolves times and clip references, and calls the edit operations in `ops` (`ops::split` for `edit.split`).
   - Carried transitions that do not fit after the edit go (`otio::transitions::prune`).
   - `validate::violations` checks the result. A violation fails the edit as a vidcut bug.
+  - `ops::position_lock::check` compares the clone with the project. An edit that moves a clip of a track with Position Lock fails ([spec](../spec/timeline.md)).
 - A dry run stops here and reports the `Changes`.
 - An edit that changes nothing makes no revision and no undo step.
 - Else the clone becomes the project, and `rev` goes up by one. The history gets an `Entry`: a label (`describe`) and the `Change`.

@@ -211,6 +211,7 @@ pub struct TimelineState {
     pub jump_frames: i64,
     pub minimize_subtitles: bool,
     pub exclusive_solo: bool,
+    pub multiview: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
@@ -4955,6 +4956,7 @@ impl Live {
                     | Request::EditInsert { .. }
                     | Request::EditOverwrite { .. }
                     | Request::EditRippleOverwrite { .. }
+                    | Request::EditFitToFill { .. }
                     | Request::EditPlaceOnTop { .. }
                     | Request::EditSourceOverwrite { .. }
             )
