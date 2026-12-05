@@ -194,19 +194,29 @@
   - An item with one mark uses the frames from In to its end, or from its start to Out.
   - By `in`, an item with no In lines up at its first frame. By `out`, an item with no Out lines up at its end.
 - **Sync by sound** (pp. 706–707):
-  - `sync` `sound` lines up files by their sound. `multicam.layout` and `multicam.create` take it.
+  - `sync` `sound` lines up files by their sound. `multicam.layout`, `multicam.create` and `multicam.clip` take it.
   - A shift is in whole frames. Half a frame rounds up.
   - One shift holds for the whole file. vidcut does not follow drift. The shift falls between the error at the start and the error at the end.
   - The start timecode of the whole is 01:00:00:00.
   - A file that matches no other file stays at the start of the whole. `unmatched` names it. A file with no sound is such a file.
     - Thus with two files and no match, both are at the start and `unmatched` names both.
   - Two sets of files that do not match each other do not overlap. The later set starts one frame after the earlier one ends.
+  - Two files with 5 s of sound in common match in both windows (7 cases). vidcut needs at least 5 s in common. Not measured: less than 5 s.
+  - A match under steady noise louder than the shared sound is found (3 cases).
   - The whole files line up. An item with marks then uses only the frames between them, at the place of those frames.
     - The empty front stays. Thus marks at 100 to 400 on both files, 250 frames apart, give 650 frames.
-  - Each sound stream of a file counts, with all its channels.
-    - A match that is only in the second stream of a file was found. A match that is only in L, or only in R, of a stereo stream was found. Measured in 1 case each.
-    - Not measured: whether the streams and channels mix, or whether the best one counts.
-  - vidcut compares each sound stream of one file with each sound stream of the other file. The best match counts.
+  - The New Multicam Clip window hears only the first channel of the first sound stream of each file.
+    - Measured in Resolve Studio 21.2.1, in 20 multicam clips.
+    - When that channel matches, it decides the place (17 cases).
+    - A match at another place in stream 2 or in R plays no part, whatever its level or noise (9 cases).
+    - An inverted copy in stream 2 or in R does not stop the match (4 cases).
+    - A match that is only in stream 2 or in R is not found. Resolve shows "Auto Sync Failed", and both files stay at the start (2 cases).
+    - In 1 case Resolve put such a file at a wrong place ([gotchas](../gotchas.md#resolves-edits)). vidcut does not copy this fault.
+    - Not measured: a first file whose match is only in its R or in its stream 2.
+  - `multicam.clip` and `multicam.layout` use this rule. A file that does not match stays at the start, and `unmatched` names it.
+  - The Sync Clips window found a match that is only in stream 2, and one that is only in R (1 case each).
+    - `multicam.create` and `multicam.layout` with `group` compare each sound stream of one file with each sound stream of the other. The best match counts.
+    - Not measured enough: whether this window also hears only the first channel when two streams match at different places ([todo](../todo/sync-bin.md)).
   - Each file is placed by its own sound. The row rule then acts in the order of the places ([gotchas](../gotchas.md#resolves-edits)).
     - Thus of two files that overlap on a row, the earlier file stays whole. The later file loses its head.
     - A file that starts after the other file ends keeps all its frames.
@@ -255,6 +265,43 @@
     - While the GUI runs, `multicam.clip` by sound is a job.
     - An OTIO export writes a multicam clip as a `Stack` with the `Sequence Type` "Multicam Clip", and the angle of each clip. An import reads such a `Stack` back as a multicam clip.
     - A multicam `Stack` from Resolve has no angle of vidcut. It stays a clip with no media ([D40](interchange.md#decisions)).
+- **Cut and switch angles** (pp. 1041–1044):
+  - Measured in Resolve Studio 21.2.1 on Windows, on a timeline with a multicam clip of 3 angles on V1 and A1:
+    - Multicam mode is a "Multicam" button on the timeline viewer. With it on, the source viewer shows the angles. The manual puts the choice on the source viewer (p. 1041).
+    - Clip > Multicam Cut > Cut to Angle n, and a click on an angle, cut at the playhead (7 cases).
+      - The part from the playhead to the next cut shows the angle. The later parts keep their angles (4 cases).
+      - The cut is at the same frame on V1 and A1. The source time does not move, and neither does the playhead (7 cases).
+      - A playhead on a cut makes no new cut. The part that starts there shows the angle (1 case).
+      - The angle of the part itself also gives a cut, with that angle on both sides (1 case).
+    - Alt+click on an angle also cuts (2 cases). The manual says that Option-click switches with no cut (p. 1042).
+    - The items of Clip > Multicam Cut have no keys, and the key 3 does nothing (1 case). The manual gives the keys 1 to 9 (p. 1043).
+    - Clip > Multicam Switch > Switch to Angle n shows the angle in one part, with no cut (3 cases).
+      - The menu shows the key Alt+n, and Alt+1 works (1 case).
+      - It acts on the selected part (1 case). With no part selected, it acts on the part at the playhead (2 cases).
+    - Edit > Multicam > Next Angle shows the next angle in the part at the playhead, with no cut. After the last angle comes Angle 1 (2 cases).
+      - The menu shows the key Ctrl+Shift+Right.
+    - Edit > Multicam > Video Only cuts V1 only (1 case). Audio Only cuts A1 only (1 case).
+  - Previous Angle goes the other way, and comes back to the last angle (p. 1044).
+  - Video and Audio, Video Only and Audio Only set what a cut or a switch changes (pp. 1042, 1044).
+  - The manual names the keys of macOS:
+    - Option-1 to Option-9 for Switch to Angle 1 to 9 (p. 1044).
+    - Command-Shift-Left Arrow for Previous Angle, and Command-Shift-Right Arrow for Next Angle (pp. 1042, 1044).
+    - `Option-Shift-[` for Video and Audio, `Option-Shift-]` for Video Only, and `Option-Shift-\` for Audio Only (pp. 1042, 1044).
+  - Right-click a clip and choose an angle from Switch Multicam Clip Angle (p. 1044).
+  - **vidcut:**
+    - On the Cut page, Multicam in the viewer's top row shows the angles of the multicam clip at the playhead. They replace the timeline picture.
+    - On the Edit page, the timeline viewer shows the angles. Resolve shows them in the source viewer ([todo](../todo/edit-page.md)).
+    - `viewer.set` with `multicam` does the same. `tracks` sets Video and Audio, Video Only or Audio Only.
+    - `multicam.cut` cuts, and `multicam.switch` switches. A switch takes a number, `next` or `previous`.
+    - The grid shows the multicam clip on the highest video track at the playhead, else one on an audio track.
+    - The grid shows each angle, also an angle with no file at the playhead. A click on any of them cuts.
+    - A cut or a switch acts on the parts of multicam clips on unlocked tracks that the cut mode takes.
+    - Cut to Angle 1 to 9 has no keys, as in Resolve. The keyboard settings can give them keys.
+    - On Windows and Linux, the keys are Alt+1 to Alt+9, Ctrl+Shift+Left, Ctrl+Shift+Right, `Alt+Shift+[`, `Alt+Shift+]` and `Alt+Shift+\`.
+    - On macOS, vidcut uses Command for Ctrl and Option for Alt. Thus the keys are the keys of the manual.
+  - Not measured ([todo](../todo/sync-bin.md)):
+    - two multicam clips at the playhead, a switch of a selected part by Next Angle, and Previous Angle;
+    - Alt+click on macOS, the keys of the default keyboard layout, and cuts during play.
 - **Input Color Space** (pp. 228, 230):
   - The color tags of a file tell how to read the colors of its pictures.
   - For a file with wrong tags, right-click the media in the pool. Select BT.709, BT.601, BT.2100 PQ or BT.2100 HLG to read it that way.

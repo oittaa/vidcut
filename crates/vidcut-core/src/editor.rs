@@ -139,7 +139,12 @@ pub trait Env {
         self.audio_levels(media, stream)
     }
 
-    fn sound_match(&self, a: &Media, b: &Media) -> Result<Option<crate::analysis::SoundMatch>>;
+    fn sound_match(
+        &self,
+        a: &Media,
+        b: &Media,
+        listen: crate::analysis::Listen,
+    ) -> Result<Option<crate::analysis::SoundMatch>>;
 
     fn picture_stats(&self, media: &Media) -> Result<Arc<PictureStats>>;
 
@@ -4004,8 +4009,31 @@ fn mutate(
                 name: name.as_deref(),
                 bin: bin.as_deref().unwrap_or_default(),
             };
-            let id = crate::multicam::new_clip(p, env, &media.to_vec(), new)?;
-            json!({ "compound": id })
+            let made = crate::multicam::new_clip(p, env, &media.to_vec(), new)?;
+            let mut v = json!({ "compound": made.id });
+            if !made.unmatched.is_empty() {
+                v["unmatched"] = json!(made.unmatched);
+            }
+            v
+        }
+        Request::MulticamCut { angle, at, tracks } => {
+            let at = speed_at(p, at.as_ref(), playhead, "multicam.cut")?;
+            json!({ "clips": crate::multicam::cut(p, *angle, at, *tracks)? })
+        }
+        Request::MulticamSwitch {
+            angle,
+            clips,
+            at,
+            tracks,
+        } => {
+            let ids = match clips.is_empty() {
+                false => ops::linked::with_ties(p, &resolve_clips(p, clips, playhead)?),
+                true => {
+                    let at = speed_at(p, at.as_ref(), playhead, "multicam.switch")?;
+                    crate::multicam::parts_at(p, at, *tracks)
+                }
+            };
+            json!({ "clips": crate::multicam::switch(p, *angle, ids, *tracks)? })
         }
         Request::MulticamSet { group, rows } => {
             crate::multicam::set_rows(p, group, rows)?;
@@ -12171,13 +12199,18 @@ pub fn query(
             media,
             sync,
             full_extents,
+            group,
         } => {
             json!(crate::multicam::layout(
                 p,
                 env,
                 &media.to_vec(),
                 *sync,
-                *full_extents
+                *full_extents,
+                match group {
+                    true => crate::analysis::Listen::EveryStream,
+                    false => crate::analysis::Listen::FirstChannel,
+                }
             )?)
         }
         Request::MulticamList {} => {

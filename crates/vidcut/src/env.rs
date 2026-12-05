@@ -4,8 +4,8 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use vidcut_core::analysis::{
-    AudioLevels, Detections, Look, Loudness, PictureStats, Shake, Shaky, SoundMatch, Tracked,
-    VoiceActivity,
+    AudioLevels, Detections, Listen, Look, Loudness, PictureStats, Shake, Shaky, SoundEnvelope,
+    SoundMatch, Tracked, VoiceActivity,
 };
 use vidcut_core::auto_color::AutoResult;
 use vidcut_core::disk_cache::{self, Kind};
@@ -53,6 +53,24 @@ pub type Handed = Vec<(MeasureKey, Arc<Tracked>)>;
 impl AvEnv {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn best_stream_match(&self, a: &Media, b: &Media) -> Result<Option<SoundMatch>> {
+        let theirs = (0..b.info.audio.len() as u32)
+            .map(|j| sound_envelope(b, j, None))
+            .collect::<Result<Vec<_>>>()?;
+        let mut found: Option<SoundMatch> = None;
+        for i in 0..a.info.audio.len() as u32 {
+            let x = sound_envelope(a, i, None)?;
+            for y in &theirs {
+                if let Some(m) = vidcut_av::analysis::sound_match(&x, y)
+                    && found.is_none_or(|f| m.score > f.score)
+                {
+                    found = Some(m);
+                }
+            }
+        }
+        Ok(found)
     }
 
     pub fn for_project(project_file: &Path) -> Self {
@@ -196,6 +214,22 @@ pub type MeasureKey = (PathBuf, Origin);
 fn on_disk<T>((file, origin): &MeasureKey, from_bytes: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
     let read = disk_cache::read(file)?;
     from_bytes(origin.check(&read)?)
+}
+
+fn sound_envelope(media: &Media, stream: u32, channel: Option<usize>) -> Result<SoundEnvelope> {
+    let what = match channel {
+        Some(c) => format!("envelope{stream}-channel{c}"),
+        None => format!("envelope{stream}"),
+    };
+    let key = analysis_file(media, &what);
+    if let Some(e) = on_disk(&key, SoundEnvelope::from_bytes) {
+        return Ok(e);
+    }
+    let e = vidcut_av::analysis::sound_envelope(&media.path, stream, channel, LEVELS_PER_SECOND)
+        .map_err(av_error)?;
+    let (file, origin) = &key;
+    let _ = disk_cache::write(file, &origin.stamp(&e.to_bytes()));
+    Ok(e)
 }
 
 fn measured<T>(
@@ -425,27 +459,29 @@ impl Env for AvEnv {
         )
     }
 
-    fn sound_match(&self, a: &Media, b: &Media) -> Result<Option<SoundMatch>> {
+    fn sound_match(&self, a: &Media, b: &Media, listen: Listen) -> Result<Option<SoundMatch>> {
         if a.info.audio.is_empty() || b.info.audio.is_empty() {
             return Ok(None);
         }
-        let with = format!("matches-{}", paths::media_origin(b).name);
+        let what = match listen {
+            Listen::FirstChannel => "first-matches",
+            Listen::EveryStream => "matches",
+        };
+        let with = format!("{what}-{}", paths::media_origin(b).name);
         let key = analysis_file(a, &with);
         if let Some(found) = on_disk(&key, SoundMatch::from_bytes) {
             return Ok(found);
         }
-        let mut found: Option<SoundMatch> = None;
-        for i in 0..a.info.audio.len() as u32 {
-            let x = self.audio_levels(a, i)?;
-            for j in 0..b.info.audio.len() as u32 {
-                let y = self.audio_levels(b, j)?;
-                if let Some(m) = vidcut_av::analysis::sound_match(&x, &y)
-                    && found.is_none_or(|f| m.score > f.score)
-                {
-                    found = Some(m);
-                }
+        let found = match listen {
+            Listen::FirstChannel => {
+                let (x, y) = (
+                    sound_envelope(a, 0, Some(0))?,
+                    sound_envelope(b, 0, Some(0))?,
+                );
+                vidcut_av::analysis::sound_match(&x, &y)
             }
-        }
+            Listen::EveryStream => self.best_stream_match(a, b)?,
+        };
         let (file, origin) = &key;
         let _ = disk_cache::write(file, &origin.stamp(&SoundMatch::to_bytes(found)));
         Ok(found)

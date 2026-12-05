@@ -969,6 +969,11 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - vidcut does not copy this fault. Files on a row go by their place from the sound. A tie goes by bin order (`camera_row`).
   - A file keeps only the part after everything before it. A file with no such part is not on the row.
   - Thus c2 and c1 give the same result as c1 and c2: c1 at 0 whole, c2 at 500 with head 125.
+- **A multicam clip by sound puts a file at a wrong place when only its R matches.**
+  - In Resolve Studio 21.2.1, the New Multicam Clip window hears only the first channel of the first sound stream.
+  - A stereo file has noise in L, and in R the sound of the first file 3 s later. Resolve put it at 6.625 s (159 frames).
+  - Its first channel does not match the first file there. Two files whose match was only in stream 2 gave "Auto Sync Failed" at 0.
+  - vidcut does not copy this fault. A file whose first channel does not match stays at the start, and `unmatched` names it (`Listen::FirstChannel`).
 - **Source Overwrite with a timeline Out alone puts the clip out of sync.**
   - In Resolve Studio 21.1.2, the timeline has an Out mark and no In.
   - Then the clip starts at the first frame of the timeline with the first frame of the file.

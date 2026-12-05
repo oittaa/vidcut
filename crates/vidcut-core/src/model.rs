@@ -1599,6 +1599,58 @@ pub enum AngleSync {
     Marker,
 }
 
+/// Which parts of a multicam clip a cut or a switch of angle changes: the
+/// picture and the sound, the picture only, or the sound only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AngleTracks {
+    #[default]
+    Both,
+    Video,
+    Audio,
+}
+
+/// The angle to show: its number from 1, or `next` or `previous`. After the
+/// last angle, `next` gives Angle 1, and before Angle 1, `previous` gives
+/// the last angle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum AngleChoice {
+    Number(u32),
+    Step(AngleStep),
+}
+
+impl<'de> Deserialize<'de> for AngleChoice {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Given {
+            Number(u32),
+            Text(String),
+        }
+        match Given::deserialize(d)? {
+            Given::Number(n) => Ok(Self::Number(n)),
+            Given::Text(t) => match t.trim() {
+                "next" => Ok(Self::Step(AngleStep::Next)),
+                "previous" => Ok(Self::Step(AngleStep::Previous)),
+                n => n.parse().map(Self::Number).map_err(|_| {
+                    serde::de::Error::custom(format!(
+                        "angle {t:?}: give a number from 1, next or previous"
+                    ))
+                }),
+            },
+        }
+    }
+}
+
+/// The next or the previous angle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AngleStep {
+    Next,
+    Previous,
+}
+
 /// How a media item's pictures' colors are read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
