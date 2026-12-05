@@ -141,6 +141,7 @@
 | Backspace | Delete Selected: as Delete; on the Edit page, it leaves the gap (§8.4) |
 | [ / ] | Previous / next volume keyframe of the selected clips (D85) |
 | Alt+click on the volume line | Add a volume keyframe (§9) |
+| Alt+click on an angle of the multicam grid | Switch the part at the playhead to that angle, with no cut (§3) |
 | Alt+Delete | Lift the selection (D9) |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste; after a click in the Keyframes tab or the keyframe tray, the keyframes (§2) |
 | Alt+V | Paste Attributes (§8.26) |
