@@ -1586,7 +1586,8 @@ pub enum Sharpness {
 }
 
 /// How the angles of a multicam clip line up: by their start timecodes, so
-/// that the In or the Out marks of the items meet, or by their sound.
+/// that the In or the Out marks of the items meet, by their sound, or so
+/// that the first marker of each item meets.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AngleSync {
@@ -1595,6 +1596,7 @@ pub enum AngleSync {
     In,
     Out,
     Sound,
+    Marker,
 }
 
 /// How a media item's pictures' colors are read.
@@ -2107,11 +2109,10 @@ pub struct AudioInfo {
     pub codec: String,
     pub sample_rate: u32,
     pub channels: u16,
-    /// Each channel of this stream of 3 or 4 channels is a Mono sound track
-    /// of its own, as its header asks. Left out when the channels make one
-    /// sound track.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub split: bool,
+    /// The sound tracks that this stream gives. Left out when it gives one
+    /// Mono, Stereo or Adaptive track.
+    #[serde(default, skip_serializing_if = "StreamTracks::is_one")]
+    pub tracks: StreamTracks,
     /// Raw timestamp of the first sample in seconds.
     pub first_pts: f64,
     pub duration: f64,
@@ -2544,6 +2545,31 @@ impl JsonSchema for TrackFormat {
     }
 }
 
+/// How the channels of an audio stream make the sound tracks of its file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum StreamTracks {
+    /// One track: Mono for one channel, Stereo for two, else Adaptive.
+    #[default]
+    #[serde(rename = "one")]
+    One,
+    /// A Mono track for each channel.
+    #[serde(rename = "each")]
+    Each,
+    /// One 5.1 track, with the channels in the order of the stream.
+    #[serde(rename = "5.1")]
+    FiveOne,
+    /// One 5.1 Film track. The channels of the stream are L, R, C, LFE, Ls
+    /// and Rs, and the track takes them as L, C, R, Ls, Rs and LFE.
+    #[serde(rename = "5.1_film")]
+    FiveOneFilm,
+}
+
+impl StreamTracks {
+    fn is_one(&self) -> bool {
+        *self == Self::One
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SoundTrack {
     pub stream: u32,
@@ -2551,25 +2577,24 @@ pub struct SoundTrack {
     pub format: TrackFormat,
 }
 
-pub const SPLIT_FROM: u16 = 5;
-
 impl MediaInfo {
     pub fn sound_tracks(&self) -> Vec<SoundTrack> {
         let mut out = Vec::new();
         for (k, a) in self.audio.iter().enumerate() {
             let stream = k as u32;
-            if a.channels >= SPLIT_FROM || a.split {
-                out.extend((0..u32::from(a.channels)).map(|ch| SoundTrack {
-                    stream,
-                    channels: vec![ch],
-                    format: TrackFormat::Mono,
-                }));
-            } else {
-                out.push(SoundTrack {
-                    stream,
-                    channels: Vec::new(),
-                    format: TrackFormat::of_stream(a.channels),
-                });
+            let one = |format, channels| SoundTrack {
+                stream,
+                channels,
+                format,
+            };
+            match a.tracks {
+                StreamTracks::Each => out
+                    .extend((0..u32::from(a.channels)).map(|ch| one(TrackFormat::Mono, vec![ch]))),
+                StreamTracks::One => out.push(one(TrackFormat::of_stream(a.channels), Vec::new())),
+                StreamTracks::FiveOne => out.push(one(TrackFormat::FiveOne, Vec::new())),
+                StreamTracks::FiveOneFilm => {
+                    out.push(one(TrackFormat::FiveOneFilm, vec![0, 2, 1, 4, 5, 3]))
+                }
             }
         }
         out

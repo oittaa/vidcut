@@ -88,12 +88,22 @@ fn used(p: &Project, m: &Media, whole: bool) -> Range<i64> {
     a..b
 }
 
+fn first_marker(p: &Project, m: &Media, part: &Range<i64>) -> i64 {
+    m.markers
+        .iter()
+        .map(|k| p.on_rate(m, (k.at, k.at), p.settings.fps).0.0)
+        .filter(|at| part.contains(at))
+        .min()
+        .unwrap_or(part.start)
+}
+
 fn record_start(p: &Project, m: &Media, sync: AngleSync, part: &Range<i64>) -> i64 {
     let marks = p.marks_at(m, p.settings.fps);
     let mark = match sync {
         AngleSync::Timecode | AngleSync::Sound => return origin(p, m) + part.start,
         AngleSync::In => marks.0,
         AngleSync::Out => marks.1,
+        AngleSync::Marker => first_marker(p, m, part),
     };
     part.start - mark
 }
@@ -179,8 +189,10 @@ fn rows_with_no_name(
     mut members: Vec<usize>,
     sync: AngleSync,
 ) -> Vec<GroupRow> {
-    if sync == AngleSync::Timecode {
-        members.sort_by_key(|i| (placed[*i].1, *i));
+    match sync {
+        AngleSync::Timecode => members.sort_by_key(|i| (placed[*i].1, *i)),
+        AngleSync::Marker => members.sort_by_key(|i| (origin(p, placed[*i].0), *i)),
+        AngleSync::In | AngleSync::Out | AngleSync::Sound => {}
     }
     let alone = |clip: GroupClip| GroupRow {
         camera: None,
@@ -294,7 +306,7 @@ fn one_hour(p: &Project) -> i64 {
 fn group_start(p: &Project, sync: AngleSync, first: i64) -> i64 {
     match sync {
         AngleSync::Timecode => first,
-        AngleSync::In | AngleSync::Out | AngleSync::Sound => one_hour(p),
+        AngleSync::In | AngleSync::Out | AngleSync::Sound | AngleSync::Marker => one_hour(p),
     }
 }
 

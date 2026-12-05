@@ -148,22 +148,41 @@
   - A generator, a title and a compound clip have no media item. Thus they have no Input LUT.
 - **Multicam layout** (p. 1037):
   - `multicam.layout` tells where the files of a multicam clip lie. It changes nothing, and the project does not store the result.
-  - The answer has rows. A named row holds all files of one camera name. Named rows come first, in camera order.
+  - The answer has rows. A named row holds all files of one camera name. Named rows come first.
+    - Named rows go in the order of the camera names, not in timecode order (7 cases by `marker`).
   - Rows with no name follow. A file with no name never joins a named row.
-    - By `timecode`, files with no name go in timecode order. With one timecode, they go in the order of the request.
+    - By `timecode`, files with no name go in timecode order.
     - By `timecode`, each of these files goes on the first row with no name where it does not overlap. Touching is no overlap.
     - Example: tags 01:00:00:00, 01:00:05:00, 01:00:10:00 and 01:01:00:00 give three rows. Row 1 holds the first and the last file.
-    - By `in`, `out` or `sound`, each file with no name has its own row, although two of them may not overlap.
+    - By `in`, `out`, `sound` or `marker`, each file with no name has its own row, although two of them may not overlap.
     - A file with no name and no picture has its own row, after the other rows. It has sound only.
-  - `sync` is `timecode`, `in`, `out` or `sound`.
+  - Not measured: the rule for the order of files with one start timecode ([todo](../todo/sync-bin.md)).
+    - Resolve gives one fixed order in 20 clips, by `timecode` and by `marker`. It is not the order of the request.
+    - The file name, the length, the dates, the IDs, the size and the import order do not give it.
+    - vidcut keeps the order of the request. This is vidcut's rule.
+  - `sync` is `timecode`, `in`, `out`, `sound` or `marker`.
   - By `timecode`, each file starts at its start timecode. A file with no timecode starts at 00:00:00:00.
     - The length is the union of the files, with any gaps. A gap of hours is not an error.
     - The start timecode of the whole is the earliest file.
   - By `in` or `out`, the marks of the items line up. The start timecode of the whole is 01:00:00:00.
     - One mark counts for each row. By `in`, it is the In of the file with the earliest timecode. By `out`, it is the Out of the file with the latest timecode.
     - The other files of the row keep their timecode distance from that file. The order of the request plays no part.
+  - By `marker`, one marker lines up each row (measured in Resolve Studio 21.2.1, 34 multicam clips):
+    - A file with no name is a row of its own. Its first marker counts.
+    - In a named row, only the file with the earliest start timecode counts. Its first marker lines up the row (7 cases).
+    - The order of the request and the order of the names do not select that file (7 cases).
+    - The other files of the row keep their timecode distance from that file. Their markers play no part (7 cases).
+    - If that file has no marker, the row lines up at its first frame (1 case).
+    - The first marker is the earliest by place, not the first added (3 cases). Its color and its length play no part (2 cases).
+    - A marker before In does not count (2 cases). An item with no marker that counts lines up at its first used frame (5 cases).
+    - The start timecode of a file with no name plays no part (4 cases). The start timecode of the whole is 01:00:00:00.
+    - Files with no name go in the order of their start timecodes, not in the order of the request (5 cases).
+    - Not measured: a marker after Out. vidcut counts only the markers between the marks.
+    - Not measured: a named row whose files overlap, and a named row whose files have marks.
+    - vidcut takes the file whose first used frame has the earliest timecode.
+    - Resolve has this choice in the New Multicam Clip window only. The Sync Clips window does not have it (p. 707).
   - **The row rule:** files of one named row do not overlap.
-    - Files go in timecode order. With one timecode, they go in the order of the request.
+    - Files go in timecode order. With one timecode, vidcut keeps the order of the request. This is not measured.
     - By `sound`, files go by their places from the sound. A tie goes by the order of the request ([gotchas](../gotchas.md#resolves-edits)).
     - A file keeps only the part after everything before it. A file with no such part is not on the row, and `dropped` names it.
     - A file does not move. It loses frames at its start, and `head` gives those frames.
