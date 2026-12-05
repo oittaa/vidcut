@@ -126,7 +126,8 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Place On Top | a button (pp. 696, 699–700) | the edit overlay, F12 (pp. 819–820, 890) | §7.2 | Cut page; the edit overlay of the Edit page |
 | Close Up | yes (pp. 698–699) | not named | §7.2 | Cut page |
 | Source Overwrite | yes (pp. 700–701) | Insert Selected Clips Using Timecode (pp. 895, 991) | §7.2 | Cut page |
-| Replace, Fit to Fill | no | yes (pp. 820, 983–988) | — | no |
+| Replace | no | yes (pp. 820, 983–986) | — | no |
+| Fit to Fill | no | the edit overlay, Shift+F11 (pp. 820, 986–988) | §7.2 | Edit page |
 | Drag and drop from the pool | its own rules (pp. 694–695) | other rules (pp. 890–896) | §7.3 | Cut page |
 | Video Only, Audio Only | yes (p. 694) | Alt-drag, Shift-drag and the overlays of the Source Viewer (pp. 893–894) | §2 | Cut page |
 | Sync Bin, Sync Clips window | yes (pp. 706–711) | not named | §7.4, §7.5 | Cut page |
