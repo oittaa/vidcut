@@ -96,6 +96,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("keyframes.copy", &["clip"]),
     ("keyframes.cut", &["clip"]),
     ("keyframes.reverse", &["clip"]),
+    ("keyframes.scale", &["clip"]),
     ("keyframes.step", &["clip"]),
     ("keyframes.loop", &["clip"]),
     ("keyframes.paste", &["clips"]),

@@ -1712,25 +1712,30 @@ fn channel_problem(v: PictureValue, keys: &[Keyframe], ranged: bool) -> Option<S
     })
 }
 
-pub fn value_problem(v: PictureValue, value: [f64; 2]) -> Option<&'static str> {
-    let reach = |n: &f64| (n - 0.5).abs() <= Picture::REACH;
-    let ok = match v {
-        PictureValue::Position | PictureValue::Anchor => value.iter().all(reach),
-        PictureValue::PositionX | PictureValue::PositionY => reach(&value[0]),
-        PictureValue::Zoom => value
-            .iter()
-            .all(|n| (Picture::ZOOM.0..=Picture::ZOOM.1).contains(n)),
-        PictureValue::ZoomX | PictureValue::ZoomY => {
-            (Picture::ZOOM.0..=Picture::ZOOM.1).contains(&value[0])
-        }
-        PictureValue::Rotation => value[0].abs() <= Picture::TURNS,
-        PictureValue::Pitch | PictureValue::Yaw => value[0].abs() <= Picture::LEAN,
-        PictureValue::CropSoftness => value[0].abs() <= Picture::SOFT,
+pub fn value_limits(v: PictureValue) -> (f64, f64) {
+    match v {
+        PictureValue::Position
+        | PictureValue::Anchor
+        | PictureValue::PositionX
+        | PictureValue::PositionY => (0.5 - Picture::REACH, 0.5 + Picture::REACH),
+        PictureValue::Zoom | PictureValue::ZoomX | PictureValue::ZoomY => Picture::ZOOM,
+        PictureValue::Rotation => (-Picture::TURNS, Picture::TURNS),
+        PictureValue::Pitch | PictureValue::Yaw => (-Picture::LEAN, Picture::LEAN),
+        PictureValue::CropSoftness => (-Picture::SOFT, Picture::SOFT),
         PictureValue::CropLeft
         | PictureValue::CropRight
         | PictureValue::CropTop
         | PictureValue::CropBottom
-        | PictureValue::Opacity => (0.0..=1.0).contains(&value[0]),
+        | PictureValue::Opacity => (0.0, 1.0),
+    }
+}
+
+pub fn value_problem(v: PictureValue, value: [f64; 2]) -> Option<&'static str> {
+    let (low, high) = value_limits(v);
+    let within = |n: &f64| (low..=high).contains(n);
+    let ok = match v.pair() {
+        true => value.iter().all(within),
+        false => within(&value[0]),
     };
     (!ok).then_some(match v {
         PictureValue::Position => {
