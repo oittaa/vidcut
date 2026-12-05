@@ -7,7 +7,7 @@ use vidcut_core::model::{
     Clip, Ease, EffectValue, Keyframe, LowerThirdLine, Title, TitleAlign, TitleAnchor, TitleCase,
     TitleKind, TitleLine, TitlePart,
 };
-use vidcut_core::request::KeyParam;
+use vidcut_core::request::{KeyParam, Page};
 
 use super::export::Ask;
 use super::inspector::{KeyClick, key_buttons, link_toggle, mark, next_key};
@@ -269,6 +269,12 @@ fn sampled_at(c: &Clip, t: &Title, at: i64) -> Title {
     t.sampled(c.content_at(at) as f64)
 }
 
+fn key_times(c: &Clip, keys: &[Keyframe]) -> Vec<i64> {
+    keys.iter()
+        .map(|k| c.key_time(k.frame).round() as i64)
+        .collect()
+}
+
 fn key_at(c: &Clip, keys: &[Keyframe], at: i64) -> Option<usize> {
     keys.iter()
         .position(|k| c.key_time(k.frame).round() as i64 == at)
@@ -526,6 +532,89 @@ impl Workspace {
         self.key_click(times, body, click, at);
     }
 
+    fn title_group_key(
+        &mut self,
+        c: &Clip,
+        t: &Title,
+        (vs, line): (&[PictureValue], Option<LowerThirdLine>),
+        click: KeyClick,
+        at: i64,
+    ) {
+        let high = t.upper_view();
+        let view = if line == Some(LowerThirdLine::Upper) {
+            &high
+        } else {
+            t
+        };
+        let items = vs
+            .iter()
+            .filter_map(|v| {
+                let text = KeyParam::of_text(*v)?;
+                let param = line.map_or(text, |l| text.for_line(l));
+                Some((param, key_times(c, view.keys_of(*v))))
+            })
+            .collect();
+        self.group_click(c, items, click, at);
+    }
+
+    fn title_style_group(
+        &mut self,
+        c: &Clip,
+        t: &Title,
+        vs: &[EffectValue],
+        click: KeyClick,
+        at: i64,
+    ) {
+        let items = vs
+            .iter()
+            .filter_map(|v| Some((KeyParam::of_style(*v)?, key_times(c, Keyed::keys_of(t, *v)))))
+            .collect();
+        self.group_click(c, items, click, at);
+    }
+
+    fn group_click(
+        &mut self,
+        c: &Clip,
+        items: Vec<(KeyParam, Vec<i64>)>,
+        click: KeyClick,
+        at: i64,
+    ) {
+        let body = |p: &KeyParam| json!({ "clips": [c.id], "param": p, "at": at });
+        let keyed: Vec<&KeyParam> = items
+            .iter()
+            .filter(|(_, times)| times.contains(&at))
+            .map(|(p, _)| p)
+            .collect();
+        match click {
+            KeyClick::Step(dir) => {
+                let times = items.iter().flat_map(|(_, times)| times.iter().copied());
+                if let Some(to) = next_key(times, at, dir) {
+                    self.seek(PlayerId::Timeline, to, false);
+                }
+            }
+            KeyClick::Toggle if keyed.is_empty() => {
+                self.send_each(
+                    "keyframes.add",
+                    items.iter().map(|(p, _)| body(p)).collect(),
+                );
+            }
+            KeyClick::Toggle => {
+                self.send_each("keyframes.remove", keyed.into_iter().map(body).collect());
+            }
+            KeyClick::Ease(e) => {
+                let list = keyed
+                    .into_iter()
+                    .map(|p| {
+                        let mut b = body(p);
+                        b["ease"] = json!(e);
+                        b
+                    })
+                    .collect();
+                self.send_each("keyframes.set", list);
+            }
+        }
+    }
+
     fn key_click(
         &mut self,
         times: impl Iterator<Item = i64>,
@@ -558,7 +647,10 @@ impl Workspace {
     }
 
     pub(crate) fn add_title(&mut self, ctx: &egui::Context) {
-        let params = json!({ "text": "Basic Title", "at": self.snap.timeline.position });
+        let mut params = json!({ "text": "Basic Title", "at": self.snap.timeline.position });
+        if self.effects_page.page == Page::Edit {
+            params["gap"] = json!(true);
+        }
         self.timeline.adding_title = Some(Ask::send(&self.live, ctx, "titles.add", params));
     }
 
@@ -861,16 +953,24 @@ impl Workspace {
         let mut clicks = Vec::new();
         let mut style_clicks = Vec::new();
         egui::Grid::new("title-style-fields").show(ui, |ui| {
-            let mut style_keys = |ui: &mut egui::Ui, v: EffectValue| {
-                let Some((_, clip, t)) = found.filter(|(_, _, t)| t.takes(v)) else {
+            let mut style_keys = |ui: &mut egui::Ui, vs: &[EffectValue]| {
+                let Some((_, clip, t)) = found else {
                     return;
                 };
-                let keys = Keyed::keys_of(t, v);
-                let marks = mark(clip, keys, frame);
-                let (eases, now) = style_eases(clip, keys, frame);
+                let vs: Vec<EffectValue> = vs.iter().copied().filter(|v| t.takes(*v)).collect();
+                let all: Vec<Keyframe> = vs
+                    .iter()
+                    .flat_map(|v| Keyed::keys_of(t, *v).iter().cloned())
+                    .collect();
+                let (eases, now) = match vs.as_slice() {
+                    [] => return,
+                    [v] => style_eases(clip, Keyed::keys_of(t, *v), frame),
+                    _ => (Ease::ALL.to_vec(), None),
+                };
+                let marks = mark(clip, &all, frame);
                 ui.horizontal(|ui| {
                     if let Some(click) = key_buttons(ui, &marks, &eases, now) {
-                        style_clicks.push((v, click));
+                        style_clicks.push((vs.clone(), click));
                     }
                 });
             };
@@ -894,61 +994,80 @@ impl Workspace {
                 )
                 .changed()
             };
-            let mut keys = |ui: &mut egui::Ui, v: PictureValue, line: Option<LowerThirdLine>| {
-                let Some((_, clip, t)) = found else {
-                    return;
-                };
-                let high = t.upper_view();
-                let view = if line == Some(LowerThirdLine::Upper) {
-                    &high
-                } else {
-                    t
-                };
-                let marks = mark(clip, view.keys_of(v), frame);
-                let (eases, now) = key_eases(clip, view, v, frame);
-                ui.horizontal(|ui| {
-                    if let Some(click) = key_buttons(ui, &marks, &eases, now) {
-                        clicks.push(((v, line), click));
-                    }
-                });
-            };
-            let mut line_rows =
-                |ui: &mut egui::Ui, f: &mut LineFields, line: Option<LowerThirdLine>| {
-                    let part = if line == Some(LowerThirdLine::Upper) {
-                        TitlePart::Upper
-                    } else {
-                        TitlePart::Lower
+            let mut keys =
+                |ui: &mut egui::Ui, vs: &[PictureValue], line: Option<LowerThirdLine>| {
+                    let Some((_, clip, t)) = found else {
+                        return;
                     };
-                    let mut moved = anchor_row(ui, f, Title::usual_anchor(kind, align, part));
-                    moved |= row(ui, "X", &mut f.across, &across_hint);
-                    keys(ui, PictureValue::Position, line);
-                    ui.end_row();
-                    if !scroll {
-                        let hint = if line == Some(LowerThirdLine::Upper) {
-                            &upper_hint
-                        } else {
-                            &down_hint
-                        };
-                        moved |= row(ui, "Y", &mut f.down, hint);
-                        ui.end_row();
-                        moved |= f.zoom_row(ui);
-                        keys(ui, PictureValue::Zoom, line);
-                        ui.end_row();
-                        moved |= row(ui, "Rotation", &mut f.rotation, "0°");
-                        keys(ui, PictureValue::Rotation, line);
-                        ui.end_row();
-                    }
-                    moved
+                    let high = t.upper_view();
+                    let view = if line == Some(LowerThirdLine::Upper) {
+                        &high
+                    } else {
+                        t
+                    };
+                    let all: Vec<Keyframe> = vs
+                        .iter()
+                        .flat_map(|v| view.keys_of(*v).iter().cloned())
+                        .collect();
+                    let (eases, now) = match vs {
+                        [v] => key_eases(clip, view, *v, frame),
+                        _ => (Ease::ALL.to_vec(), None),
+                    };
+                    let marks = mark(clip, &all, frame);
+                    ui.horizontal(|ui| {
+                        if let Some(click) = key_buttons(ui, &marks, &eases, now) {
+                            clicks.push(((vs.to_vec(), line), click));
+                        }
+                    });
                 };
-            if d.kind == TitleKind::LowerThird {
-                ui.label(RichText::new("Upper Line").strong());
-                ui.end_row();
-                changed |= line_rows(ui, &mut d.upper, Some(LowerThirdLine::Upper));
-                ui.label(RichText::new("Lower Line").strong());
-                ui.end_row();
-                changed |= line_rows(ui, &mut d.line, Some(LowerThirdLine::Lower));
+            let placed: &[PictureValue] = if scroll {
+                &[PictureValue::Position]
             } else {
-                changed |= line_rows(ui, &mut d.line, None);
+                &[
+                    PictureValue::Position,
+                    PictureValue::Zoom,
+                    PictureValue::Rotation,
+                ]
+            };
+            let mut line_rows = |ui: &mut egui::Ui,
+                                 f: &mut LineFields,
+                                 line: Option<LowerThirdLine>,
+                                 name: &str| {
+                ui.label(RichText::new(name).strong());
+                ui.label("");
+                keys(ui, placed, line);
+                ui.end_row();
+                let part = if line == Some(LowerThirdLine::Upper) {
+                    TitlePart::Upper
+                } else {
+                    TitlePart::Lower
+                };
+                let mut moved = anchor_row(ui, f, Title::usual_anchor(kind, align, part));
+                moved |= row(ui, "X", &mut f.across, &across_hint);
+                keys(ui, &[PictureValue::Position], line);
+                ui.end_row();
+                if !scroll {
+                    let hint = if line == Some(LowerThirdLine::Upper) {
+                        &upper_hint
+                    } else {
+                        &down_hint
+                    };
+                    moved |= row(ui, "Y", &mut f.down, hint);
+                    ui.end_row();
+                    moved |= f.zoom_row(ui);
+                    keys(ui, &[PictureValue::Zoom], line);
+                    ui.end_row();
+                    moved |= row(ui, "Rotation", &mut f.rotation, "0°");
+                    keys(ui, &[PictureValue::Rotation], line);
+                    ui.end_row();
+                }
+                moved
+            };
+            if d.kind == TitleKind::LowerThird {
+                changed |= line_rows(ui, &mut d.upper, Some(LowerThirdLine::Upper), "Upper Line");
+                changed |= line_rows(ui, &mut d.line, Some(LowerThirdLine::Lower), "Lower Line");
+            } else {
+                changed |= line_rows(ui, &mut d.line, None, "Text");
             }
         });
         ui.label(dim(match d.kind {
@@ -986,11 +1105,17 @@ impl Workspace {
             d.shown = title_of(&d, s).ok().filter(|t| t != s);
         }
         if let Some((_, clip, t)) = found {
-            for (v, click) in clicks {
-                self.title_key(clip, t, v, click, frame);
+            for ((vs, line), click) in clicks {
+                match vs.as_slice() {
+                    [v] => self.title_key(clip, t, (*v, line), click, frame),
+                    _ => self.title_group_key(clip, t, (&vs, line), click, frame),
+                }
             }
-            for (v, click) in style_clicks {
-                self.title_style_key(clip, t, v, click, frame);
+            for (vs, click) in style_clicks {
+                match vs.as_slice() {
+                    [v] => self.title_style_key(clip, t, *v, click, frame),
+                    _ => self.title_style_group(clip, t, &vs, click, frame),
+                }
             }
         }
         self.timeline.title_dialog = Some(d);

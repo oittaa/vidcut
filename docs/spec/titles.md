@@ -123,10 +123,17 @@
   - A new key takes the point of the path at its frame. It has no handles, and its neighbors keep theirs.
   - A title that is copied and pasted keeps its keys and handles.
   - The Keyframes panel of a title has only the rows of the clip. A key on the Position of the Title tab has no row.
-  - The Inspector also has Keyframe buttons on these values of a title:
+  - The Title tab has a Keyframe button on these rows, and on the header of each of their groups:
+    - Rich Text: Position, Zoom and Rotation Angle
     - Drop Shadow: Offset, Blur and Opacity
     - Background: Outline Width, Width, Height, Corner Radius, Center and Opacity
-    - the Transform and Cropping of the clip
+  - The other rows of the Title tab have no Keyframe button. The Stroke header has none either.
+    - Rich Text: Font Family, Font Face, Color, Size, Tracking, Line Spacing, Font Style, Font Case, Alignment and Anchor
+    - Stroke: Color, Size and Outside Only
+    - Drop Shadow: Color. Background: Color and Outline Color.
+  - The button of a group header puts a keyframe on each row of the group that has a Keyframe button.
+  - A change of a row with no Keyframe button changes the whole clip and adds no keyframe. Keyframes on its group do not change this.
+  - The Transform and Cropping of the clip have Keyframe buttons too.
   - **The shadow and the background:**
     - Each of these values writes its keys in `Key Frames`, as `{"0": {"Value": v, "Variant Type": T}, "48": {…}}`:
       - Drop Shadow: Offset is `shadow offset` (`POINTF`), Blur is `shadow` (`Int`) and Opacity is `shadow opacity` (`Int`).
@@ -150,6 +157,9 @@
     - A lower third with its lines apart has the text rows Upper Position, Upper Zoom, Upper Rotation, Lower Position, Lower Zoom and Lower Rotation.
     - In that tab, Position has no curve button and no ease.
   - The Across, Zoom and Rotation rows of the Title section have the Keyframe button. A lower third has these buttons on each line. The Opacity row of the Composite section has it too.
+  - The Text header over these rows has the Keyframe button of the group: Across, Zoom and Rotation. A scroll's group has only Across.
+    - On a lower third, the Upper Line and Lower Line headers have it. Each keys the rows of its own line.
+    - The button works as the button of the Transform section ([transform](transform.md)): it adds a keyframe on each value, or removes the keyframes at the playhead.
   - The Across button holds the keyframes of Across and Down.
   - The right-click menu of these buttons has the items of the ease menu. It sends `keyframes.set`.
     - On Position, the check mark is on the item that the sides with a handle give.
@@ -178,6 +188,7 @@
       - the Opacity of the background
       - Box Width, Box Height, Box Center X, Box Corner Radius and Box Outline Width
       - Shadow opacity, Shadow across and Shadow blur
+    - The Background and Shadow headers have the Keyframe button of their group. It keys each of these rows that the title takes.
     - Box Center X holds the keyframes of the center, and Shadow across those of the offset.
     - The Keyframes tab lists them in the Generator group, as Shadow Offset, Background Center and the like.
     - A `style` in `titles.set` puts a new number on a keyframe at `at`, or at the playhead, as the position does.
@@ -188,7 +199,7 @@
       - The tracking and the line spacing go from −4096 to 4096. The outline size goes from 0 to 16 pixels.
       - A scroll takes no keyframes on the tracking and the line spacing.
       - The keys are on the whole title. A key on the size or the tracking of a lower third sets both lines, as the Size and Tracking rows do.
-      - These rows of the Title section have the Keyframe button: Size, Tracking, Line Spacing and Outline size.
+      - These rows of the Title section have the Keyframe button: Size, Tracking, Line Spacing and Outline size. No group button keys them.
       - The Keyframes tab lists them in the Generator group, as Text Size, Tracking, Line Spacing and Outline Size. It shows the size in percent, as the Title section does.
       - A `style` in `titles.set` puts a new number on a keyframe at `at`, or at the playhead, as for the shadow.
   - A switch to Scroll drops the zoom and rotation keyframes and the position handles.
@@ -426,7 +437,8 @@
   - Add Title and `titles.add` without a track put a 5 s title at the playhead, over what is there.
   - The title goes on the video track above the highest track with clips in its frames. If there is no such track, it is made.
   - This is the track of Place On Top (D24).
-  - With nothing in those frames, the title goes on Track 1. With Ripple On, it is no later than the end of Track 1 (D10).
+  - With nothing in those frames, the title goes on Track 1. On the Cut page with Ripple On, it is no later than the end of Track 1 (D10).
+  - vidcut: on the Edit page, it goes at the playhead, also past the end of Track 1 (`gap`).
   - The title of Add Title is a Text title that reads `Basic Title`.
   - A title dragged or double-clicked from the Titles tab reads as its card does. These are Resolve's own default texts:
     - `Basic Title`

@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Key};
+use eframe::egui::{self, Key, RichText};
 use serde_json::json;
 use vidcut_core::looks::{Look, LookKind, Styled, SubtitleLook};
 use vidcut_core::model::{
@@ -401,7 +401,22 @@ pub(super) struct TextFields {
     frame: Option<[f64; 2]>,
 }
 
-pub(super) type KeyRow<'a> = &'a mut dyn FnMut(&mut egui::Ui, EffectValue);
+pub(super) type KeyRow<'a> = &'a mut dyn FnMut(&mut egui::Ui, &[EffectValue]);
+
+const BACKGROUND_KEYS: [EffectValue; 6] = [
+    EffectValue::BackgroundOpacity,
+    EffectValue::BackgroundWidth,
+    EffectValue::BackgroundHeight,
+    EffectValue::BackgroundCenter,
+    EffectValue::BackgroundCornerRadius,
+    EffectValue::BackgroundOutlineWidth,
+];
+
+const SHADOW_KEYS: [EffectValue; 3] = [
+    EffectValue::ShadowOpacity,
+    EffectValue::ShadowOffset,
+    EffectValue::ShadowBlur,
+];
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct ShapeFields {
@@ -526,6 +541,18 @@ fn kept_whole(
 fn usual_font() -> &'static str {
     static NAME: OnceLock<String> = OnceLock::new();
     NAME.get_or_init(|| vidcut_av::burn::usual_family().unwrap_or_else(|| "Sans Serif".to_string()))
+}
+
+fn group_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    vs: &[EffectValue],
+    keys: &mut impl FnMut(&mut egui::Ui, &[EffectValue]),
+) {
+    ui.label(RichText::new(name).strong());
+    ui.label("");
+    keys(ui, vs);
+    ui.end_row();
 }
 
 fn switched(ui: &mut egui::Ui, label: &str, off: &mut bool) -> bool {
@@ -692,9 +719,10 @@ impl TextFields {
         let mut enter = false;
         let mut changed = false;
         let (shaped, mut keyed) = titled.unzip();
-        let mut keys = |ui: &mut egui::Ui, v: EffectValue| {
+        let grouped = keyed.is_some();
+        let mut keys = |ui: &mut egui::Ui, vs: &[EffectValue]| {
             if let Some(k) = keyed.as_mut() {
-                k(ui, v);
+                k(ui, vs);
             }
         };
         let mut row = |ui: &mut egui::Ui, on: bool, label: &str, text: &mut String, hint: &str| {
@@ -720,14 +748,14 @@ impl TextFields {
         changed |= font_list(ui, &format!("{salt}-font"), &mut self.font, families);
         ui.end_row();
         changed |= row(ui, true, "Size", &mut self.size, usual.size);
-        keys(ui, EffectValue::TextSize);
+        keys(ui, &[EffectValue::TextSize]);
         ui.end_row();
         if let Some((tracking, spacing)) = spaced {
             changed |= row(ui, true, "Tracking", tracking, "0");
-            keys(ui, EffectValue::TextTracking);
+            keys(ui, &[EffectValue::TextTracking]);
             ui.end_row();
             changed |= row(ui, true, "Line Spacing", spacing, "0");
-            keys(ui, EffectValue::TextLineSpacing);
+            keys(ui, &[EffectValue::TextLineSpacing]);
             ui.end_row();
         }
         changed |= row(ui, true, "Color", &mut self.color, "#ffffff");
@@ -743,11 +771,14 @@ impl TextFields {
             &mut self.outline_size,
             usual.outline_size,
         );
-        keys(ui, EffectValue::TextOutlineSize);
+        keys(ui, &[EffectValue::TextOutlineSize]);
         ui.end_row();
         ui.label("Outside Only");
         changed |= ui.checkbox(&mut self.outside, "").changed();
         ui.end_row();
+        if grouped {
+            group_row(ui, "Background", &BACKGROUND_KEYS, &mut keys);
+        }
         if usual.switches {
             changed |= switched(ui, "Show Background", &mut self.box_off);
         }
@@ -758,23 +789,23 @@ impl TextFields {
             .inner;
         ui.end_row();
         changed |= row(ui, on, "Opacity", &mut self.opacity, usual.opacity);
-        keys(ui, EffectValue::BackgroundOpacity);
+        keys(ui, &[EffectValue::BackgroundOpacity]);
         ui.end_row();
         if let Some(s) = shaped {
             let corner = plain(Some(Title::BOX_CORNER));
             changed |= row(ui, on, "Box Width", &mut s.width, "Fits Text");
-            keys(ui, EffectValue::BackgroundWidth);
+            keys(ui, &[EffectValue::BackgroundWidth]);
             ui.end_row();
             changed |= row(ui, on, "Box Height", &mut s.height, "Fits Text");
-            keys(ui, EffectValue::BackgroundHeight);
+            keys(ui, &[EffectValue::BackgroundHeight]);
             ui.end_row();
             changed |= row(ui, on, "Box Center X", &mut s.across, "0");
-            keys(ui, EffectValue::BackgroundCenter);
+            keys(ui, &[EffectValue::BackgroundCenter]);
             ui.end_row();
             changed |= row(ui, on, "Box Center Y", &mut s.down, "0");
             ui.end_row();
             changed |= row(ui, on, "Box Corner Radius", &mut s.corner, &corner);
-            keys(ui, EffectValue::BackgroundCornerRadius);
+            keys(ui, &[EffectValue::BackgroundCornerRadius]);
             ui.end_row();
             changed |= row(ui, on, "Box Outline", &mut s.outline, "#000000");
             changed |= ui
@@ -782,8 +813,11 @@ impl TextFields {
                 .inner;
             ui.end_row();
             changed |= row(ui, on, "Box Outline Width", &mut s.outline_width, "0");
-            keys(ui, EffectValue::BackgroundOutlineWidth);
+            keys(ui, &[EffectValue::BackgroundOutlineWidth]);
             ui.end_row();
+        }
+        if grouped {
+            group_row(ui, "Shadow", &SHADOW_KEYS, &mut keys);
         }
         if usual.switches {
             changed |= switched(ui, "Show Shadow", &mut self.shadow_off);
@@ -801,7 +835,7 @@ impl TextFields {
             &mut self.shadow_opacity,
             &shadow_opacity,
         );
-        keys(ui, EffectValue::ShadowOpacity);
+        keys(ui, &[EffectValue::ShadowOpacity]);
         ui.end_row();
         changed |= row(
             ui,
@@ -810,12 +844,12 @@ impl TextFields {
             &mut self.shadow_across,
             &shadow_across,
         );
-        keys(ui, EffectValue::ShadowOffset);
+        keys(ui, &[EffectValue::ShadowOffset]);
         ui.end_row();
         changed |= row(ui, on, "Shadow down", &mut self.shadow_down, &shadow_down);
         ui.end_row();
         changed |= row(ui, on, "Shadow blur", &mut self.shadow_blur, &shadow_blur);
-        keys(ui, EffectValue::ShadowBlur);
+        keys(ui, &[EffectValue::ShadowBlur]);
         ui.end_row();
         (changed, enter)
     }

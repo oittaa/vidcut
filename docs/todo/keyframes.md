@@ -8,11 +8,11 @@
 - The link icon on the Zoom X track.
 - The Speed group: Retime Frame and Retime Speed tracks, and no Speed group on a still.
 - Smooth points on the motion path.
-- Loop Type > Relative, and Loop and Ping Pong on a Transform value and an effect value: not measured.
+- Measure a loop on a part of the keyframes of a value, and Loop and Ping Pong on a Transform value and an effect value.
+- Draw the repeats of a loop with a broken line in the curve view.
 - Measure a removal, a move and Reverse Keyframes on keyframes with a step or a repeat.
 - The Shape Box and the track lock.
 - Display Speed Keyframes, and one group button for Volume and Pan.
 - Film Grain Freeze: the Keyframe button on the Cut page.
 - Film Grain Freeze: the grain before the first Freeze keyframe.
 - Measure Mark > Add Audio Keyframe during playback, on a locked track and with auto select off.
-- The OTIO export of the title text style keys in the `Key Frames` of Resolve's Text title, if that title keys them.

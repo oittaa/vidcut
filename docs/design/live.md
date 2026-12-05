@@ -615,7 +615,9 @@ The bar and the Jobs button:
   - When the edit ends, `Typing::passed` gives the text before each step. `commit_title_form` sends each as its own `titles.set`, then the last text.
   - Why: each step of the edit is then one undo step, as in Resolve.
 - `key_buttons` draws the Keyframe buttons of the Title section. Their ease menus offer `keyframes::eases` and send `keyframes.set`. The check mark comes from `Title::position_ease` on Position, else from `keyframes::ease_of`.
-  - `TextFields::rows` calls a `KeyRow` after each row of the shadow and the background. The Title section draws the buttons there, and the subtitle sections draw none.
+  - `TextFields::rows` calls a `KeyRow` with the values of each row with keyframes. On the Background and Shadow headers, it calls it with the values of the group. The Title section draws the buttons there, and the subtitle sections draw none.
+  - The Text, Upper Line and Lower Line headers call the same buttons with the place values of their line.
+  - A button with one value sends one request (`Workspace::title_key`, `Workspace::title_style_key`). A group button sends one request for each value (`Workspace::group_click`), as `Workspace::key_group` does.
 - `Workspace::title_wanted` gives the one title to preview: the dragged title, else the changed title of the Title section, else a title just sent (`tools::landing`).
 - `Workspace::sync_title_preview` hands the preview to the core (`Handle::preview_title`). The core puts it into a new plan of the timeline. Thus the viewer draws it as an export does.
 - The Titles tab (`title_browser::Browser`) draws its cards with `burn::title`. A dragged card (`Gesture::Title`) drops as `titles.add`.
@@ -1003,6 +1005,8 @@ The bar and the Jobs button:
 - Step In and Step Out send `keyframes.step`, and Loop Type sends `keyframes.loop`, with the selected keyframes of the values that take them (`ops::keyframes::takes_shape`).
   - `picked_steps` gives the step of each segment between two selected keyframes. It sets the state of the two buttons.
   - `picked_loop` gives the repeat of the first selected keyframe of each value. It sets the check mark.
+- The Flat Handle button sets `Editor::flat_off`. Each ease of the editor goes through `send_eases`, which adds `"flat": false` while it is off.
+  - The core turns the handles with `keyframes::tilt` after the ease (`Picture::tilt_ease` on a picture value). A turned key has no ease mark. `keyframes::reshape` keeps the handles of a key with no ease mark.
 - With the keys, Ctrl+V sends `keyframes.paste` with the selected clips while the clipboard holds keyframes (`Snapshot::key_clipboard`). It never pastes clips there.
 - Without the keys, Ctrl+V pastes no keyframes.
 - With the keys, Select All and Select Nothing change the selected marks, not the clips (`Workspace::select_editor_keys`).

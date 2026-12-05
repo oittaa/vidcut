@@ -185,14 +185,20 @@
       - vidcut: the anchor point, the position of a title's text and speed take no step and no loop.
         - A request without `keys` skips these values.
     - The ⋯ menu of the curve view has Loop Type: No Loop, Loop, Ping Pong and Relative.
+      - With no keyframe selected, the four items are off. With keyframes selected that have no repeat, No Loop has the check mark.
       - Loop: the first selected keyframe is at f, and the last is at l. The value at frame t is the curve at f + ((t − f) mod (l − f)).
       - The value of l is on no frame.
       - Ping Pong: the curve plays forward from f to l, then back from l to f, again and again. Each keyframe's value is on its frame.
+      - Relative: the curve from f to l plays again and again, as with Loop. Each repeat adds the value at l less the value at f.
+        - With n = ⌊(t − f) / (l − f)⌋, the value at frame t is the curve at t − n(l − f), plus n times that difference.
       - Before f, the curve does not change. A step in the span repeats with it.
       - With no keyframe after l, the repeat goes on to the end of the clip.
       - A keyframe after l stops the repeat. That keyframe has its own value, and the curve from it on does not change.
-      - `keyframes.loop` does this, and `none` is No Loop. vidcut has no Relative ([todo](../todo/keyframes.md)).
-      - vidcut: Loop Type is in the ⋯ menu of the Keyframes tab, with No Loop, Loop and Ping Pong. The tray has none yet ([todo](../todo/keyframes.md)).
+      - The curve view draws the repeats with a broken line.
+      - `keyframes.loop` does this, and `none` is No Loop.
+      - vidcut: Loop Type is in the ⋯ menu of the Keyframes tab, with No Loop, Loop, Ping Pong and Relative. The tray has none yet ([todo](../todo/keyframes.md)).
+      - vidcut: the curve view draws the repeats with a solid line ([todo](../todo/keyframes.md)).
+      - vidcut: with a Relative repeat, the curve view fits the values up to the end of the clip.
       - vidcut: Loop Type is off when no selected keyframe takes a loop.
       - vidcut: the check mark shows the repeat of the first selected keyframe of each value, when all of them are the same.
       - vidcut: one selected keyframe takes no repeat. No Loop takes off each repeat that has a selected keyframe.
@@ -200,12 +206,23 @@
         - So does a move that puts the first keyframe on or after the last.
         - Two repeats that come to overlap keep only the earlier one.
         - Reverse Keyframes takes off the steps of the reversed keyframes, and each repeat that starts or ends on one.
-      - vidcut plays Loop and Ping Pong in the same way on each value.
+      - vidcut plays Loop, Ping Pong and Relative in the same way on each value.
     - Resolve's OTIO export has no field for a step or a loop. It writes the keyframes as they are.
       - vidcut writes them as they are too. Its own metadata keeps the step and the repeat of each keyframe.
     - The header has the buttons Linear, Ease In, Ease In and Out, and Ease Out (pp. 1262–1263). Each sets its ease on all the selected keyframes.
       - A button is off when no selected keyframe takes its ease.
       - The eases are the curves of the volume line ([gotchas](../gotchas.md#resolves-renders)). The anchor point's keyframes take no ease (D92).
+    - The Flat Handle button toggles the restraint of the Bezier handles (p. 1263). It is between Add Keyframe and Linear.
+      - On: Ease In and Out gives flat handles. A handle is a third of the gap to the neighbor keyframe.
+      - Off: Ease In and Out on a keyframe between two others gives handles parallel to the line through those two keyframes.
+      - Off: a first keyframe gets a flat handle.
+      - The mode does not change a handle drag.
+      - vidcut: the button is before the four eases in the header of the Keyframes tab. It is on when vidcut starts.
+      - vidcut: with it off, Ease In and Ease Out also turn the handle that they give.
+      - vidcut: with it off, a last keyframe gets a flat handle too.
+      - vidcut: the ease list of the bar and the ease of a right-click follow the button too.
+      - vidcut: a point value, such as the center of an effect, keeps flat handles. A title's text position keeps its own handles.
+      - `keyframes.set` with `ease` and `"flat": false` gives the turned handles.
     - A right-click on a keyframe of the editor opens no menu, on the Cut page and on the Edit page.
     - vidcut: a right-click on a keyframe also sets the ease. On a selected keyframe, it sets the ease of all the selected keyframes.
     - vidcut: with two or more keyframes selected, the bar under the tracks has an ease list. It shows `Mixed` when their eases are not the same.
@@ -269,6 +286,7 @@
     - Display Clip Names, Durations and Status.
     - Minimize Subtitle Track, Boring Detector.
     - vidcut also has Filmstrips and Waveforms.
+    - The toolbar of the Edit page has no Ripple On (pp. 827–828). vidcut: Timeline Options has no Ripple On on the Edit page.
   - **Timeline Actions**, in this order:
     - Create Subtitles from Audio, Detect Scene Cuts, Audio Assistant, Voice Convert.
     - Add Video/Audio/Subtitle Track, Split Clips, Join Match Edit Clips, Add Marker, Set Color and Add Marker.

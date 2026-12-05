@@ -61,6 +61,9 @@ pub fn list(p: &Project) -> Value {
             if let Some(m) = &t.monitor {
                 v["monitor"] = json!(m);
             }
+            if t.automation {
+                v["automation"] = json!(true);
+            }
             v
         })
         .collect();

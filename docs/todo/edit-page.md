@@ -17,12 +17,15 @@
 - A slide of several selected clips with the Trim tool: contiguous clips slide as one (p. 1083).
 - A ripple of a gap with the Trim tool (p. 1062).
 - A marquee of the Trim tool selects edit points (p. 1061).
-- Retime, Extend, and Trim Start and End ripple with the Trim tool (p. 1062).
+- Extend ripples with the Trim tool (p. 1062).
+- With the Trim tool, Change Clip Duration, Trim Start/End and the Retime controls ripple each unlocked track, as a Trim tool drag does (pp. 910, 946, 1062, 1219).
+- Measure a title, a generator and an adjustment clip dropped past the end of Track 1 on the Edit page.
+- Measure the first state of Ripple Timeline in the Inspector of the Edit page.
+- Measure Move Into Place and Resync Clip of a Track 1 clip on the Edit page: whether Track 1 closes where the clip was.
 - A held A or T changes the tool until the key comes up (p. 1063).
 - The Trim Editor in the place of the Source Viewer (pp. 1067–1068).
 - Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
-- Delete that lifts, Forward Delete that ripples, and gaps that you can select and delete (pp. 909–913).
-- Clip moves with the Selection tool: overwrite, Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
+- Clip moves with the Selection tool: Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
 - Linked Selection on the toolbar, Position Lock and Sync Lock (pp. 828, 907–908, 913–917, 1074–1076).
 - The volume line, the fade handles and the audio keyframes on the clips of the timeline (pp. 1109–1114).
 - The curve view of the keyframe tray, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264).

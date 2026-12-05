@@ -99,6 +99,7 @@ pub enum GuiChange {
     Leveler(String),
     Close(GuiPanel),
     ViewerOverlay(Option<bool>),
+    Automation(std::collections::BTreeMap<String, vidcut_core::request::AutomationRow>),
     Page(Page),
     Grade(GradeLevel),
     Layer(usize),
@@ -241,6 +242,7 @@ pub struct GuiState {
     pub clips: bool,
     pub clip_label: vidcut_core::request::ClipLabel,
     pub edit_job: Option<String>,
+    pub automation_rows: std::collections::BTreeMap<String, vidcut_core::automation::Param>,
 }
 
 pub type GuiDone = Box<dyn FnOnce(std::result::Result<GuiState, String>) + Send>;
@@ -440,6 +442,7 @@ pub struct FreeTitle {
     title: Title,
     at: i64,
     fraction: f64,
+    gap: bool,
 }
 
 pub struct Audition {
@@ -515,14 +518,15 @@ impl Handle {
         let _ = self.tx.send(Msg::Subtitles(view));
     }
 
-    pub fn preview_free_title(&self, title: Option<(Title, i64, f64)>) {
+    pub fn preview_free_title(&self, title: Option<(Title, i64, f64, bool)>) {
         let _ = self
             .tx
-            .send(Msg::FreeTitle(title.map(|(title, at, fraction)| {
+            .send(Msg::FreeTitle(title.map(|(title, at, fraction, gap)| {
                 FreeTitle {
                     title,
                     at,
                     fraction,
+                    gap,
                 }
             })));
     }
@@ -4076,6 +4080,9 @@ impl Live {
             Request::GuiViewerOverlay { on } => {
                 self.gui_change(vec![GuiChange::ViewerOverlay(on)], |s| json!(s))
             }
+            Request::GuiAutomation { tracks } => {
+                self.gui_change(vec![GuiChange::Automation(tracks)], |s| json!(s))
+            }
             Request::GuiPage {
                 page,
                 grade,
@@ -5620,10 +5627,12 @@ impl Live {
             title,
             at,
             fraction,
+            gap,
         }) = &self.free_title
         {
             let len = vidcut_core::ops::titles::default_length(&p);
-            if let Ok((id, _)) = vidcut_core::ops::titles::add(&mut p, None, *at, len, title, None)
+            if let Ok((id, _)) =
+                vidcut_core::ops::titles::add(&mut p, None, *at, len, title, None, *gap)
                 && let Some(c) = p.clip(&id)
                 && let Some(shown) = c.title.as_ref().filter(|t| t.moves())
             {

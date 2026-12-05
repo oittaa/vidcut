@@ -1050,9 +1050,11 @@ pub enum Request {
     },
     /// The timelines of the project, in the order they were made: each
     /// one's `id`, `name`, `bin`, `start` timecode, frame rate, size and
-    /// length, `own` when it has its own settings, and `render` when the
-    /// Export page renders its In/Out range. `open` is the id of the open
-    /// one, and `recent` lists the ids, the last opened first.
+    /// length, `own` when it has its own settings, `render` when the
+    /// Export page renders its In/Out range, `monitor` when playback plays
+    /// a bus other than `B1`, and `automation` when its Automation button
+    /// is on. `open` is the id of the open one, and `recent` lists the
+    /// ids, the last opened first.
     #[serde(rename = "timeline.list")]
     TimelineList {},
     /// Make an empty timeline and open it. Returns its `id`.
@@ -1158,6 +1160,11 @@ pub enum Request {
         /// marks clear after the edit.
         #[serde(default)]
         use_marks: bool,
+        /// Past the end of V1, the clip goes in at `at`, and the gap before
+        /// it stays, as on the Edit page. Without it, Ripple On puts the
+        /// clip at the end of V1.
+        #[serde(default)]
+        gap: bool,
     },
     /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at
     /// `at`. In and Out cut the clip to their length. Past the end of V1, it
@@ -1406,9 +1413,10 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
-        /// Ripple every unlocked track: take the frames of the clips out
-        /// of all tracks, as Delete on the Edit page does. A clip on a
-        /// locked track stays.
+        /// Ripple every unlocked track, whatever Ripple On is: take the
+        /// frames of the clips out of all tracks, as Delete on the Edit
+        /// page does. A clip on a locked track stays. With `lift`, the
+        /// clips go and leave a gap.
         #[serde(default)]
         across: bool,
     },
@@ -1421,6 +1429,10 @@ pub enum Request {
         range: RangeSpec,
         #[serde(default)]
         lift: bool,
+        /// Ripple whatever Ripple On is, as Delete on the Edit page does.
+        /// With `lift`, a gap is left.
+        #[serde(default)]
+        across: bool,
     },
     /// Close the V1 gap containing `at`. The clips of other tracks after
     /// the gap move back with V1. A clip that starts in the gap stays.
@@ -1431,7 +1443,8 @@ pub enum Request {
     /// it is before the move; `track` moves them to another track (the next
     /// new track is made). Each linked clip moves by the same count of tracks
     /// of its own kind. A linked clip on a locked track stays. Only V1
-    /// inserts; elsewhere clips overwrite.
+    /// inserts; elsewhere clips overwrite. With Ripple On, V1 closes where
+    /// its clips were, and a move past the end of V1 goes to that end.
     #[serde(rename = "edit.move")]
     EditMove {
         clips: OneOrMany<ClipRef>,
@@ -1444,6 +1457,11 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
+        /// Only with the `overwrite` mode. Keep the gaps whatever Ripple On is,
+        /// as on the Edit page: V1 does not close where the clips were, and
+        /// they go to `to` also past the end of V1.
+        #[serde(default)]
+        gap: bool,
     },
     /// Nudge clips `by` frames (`.` and `,`). Each clip writes over what
     /// it moves into, and leaves a gap where it was. The other clips of
@@ -1733,6 +1751,11 @@ pub enum Request {
         /// Only without `clip`. Default: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
+        /// Keep the gaps whatever Ripple On is, as on the Edit page: V1 does
+        /// not close where a moved clip was, and a move past the end of V1
+        /// goes to its place.
+        #[serde(default)]
+        gap: bool,
     },
     /// Move clips' head or tail to `at` (Trim Start/End to Playhead).
     #[serde(rename = "edit.trim_to_playhead")]
@@ -1765,6 +1788,8 @@ pub enum Request {
     /// Change Clip Duration (Ctrl+D). `end` runs each clip to the end of its
     /// media, and a longer duration stops there. It ripples as a trim with
     /// Ripple On does, whatever Ripple On is, unless `ripple` is false.
+    /// Without ripple, a longer clip writes over the next clip, and a
+    /// shorter one leaves a gap.
     #[serde(rename = "edit.change_duration")]
     EditChangeDuration {
         clips: OneOrMany<ClipRef>,
@@ -1821,6 +1846,12 @@ pub enum Request {
         speed: f64,
         #[serde(default)]
         ripple: Option<bool>,
+        /// The clip's length follows the change, as with ripple, and the
+        /// later clips stay: a longer clip writes over the next clip, and a
+        /// shorter one leaves a gap (the Selection tool on the Edit page).
+        /// Not with `ripple` true.
+        #[serde(default)]
+        overwrite: bool,
         /// Download the model of the Retime Process that the clips then use,
         /// if this computer doesn't have it yet, checked against its SHA-256.
         /// Without it, an export asks for it.
@@ -1938,6 +1969,10 @@ pub enum Request {
         /// selected words in the Transcription window).
         #[serde(default)]
         duration: Option<TimeSpec>,
+        /// Clear the timeline In and Out in the same step, as Paste in the
+        /// Transcription window on the Edit page does.
+        #[serde(default)]
+        clear_marks: bool,
         /// The frame rate of the timeline they were copied from, as
         /// `edit.copy` gives it. At another rate than this timeline's, their
         /// frames are counted again by time. Default: this timeline's rate.
@@ -2238,6 +2273,97 @@ pub enum Request {
         track: String,
         /// The bus of the send (`B2`).
         bus: String,
+    },
+    /// The automation of the audio tracks of the open timeline: the points
+    /// of the fader, the pan and the mute of each track, with their frames
+    /// and values.
+    #[serde(rename = "automation.list")]
+    AutomationList {
+        /// The audio track (`A1`). Left out, each audio track.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        track: Option<String>,
+    },
+    /// The Automation button of the open timeline (F4). On, playback and
+    /// the export follow the points of the automation, and the points
+    /// take changes. Off, the points stay and have no effect, and each
+    /// control with points keeps its value at `at`.
+    #[serde(rename = "automation.button")]
+    AutomationButton {
+        /// Left out, the button changes to the other state.
+        #[serde(default)]
+        on: Option<bool>,
+        /// When the button goes off, the time of the values that the controls keep.
+        /// Left out, the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+    },
+    /// Add a point to the automation of an audio track, as Alt+click on
+    /// its line does. A point already on that frame takes the value. With
+    /// its first point, the control follows its points: in playback, in
+    /// the export and in the Mixer. Returns the point.
+    #[serde(rename = "automation.add")]
+    AutomationAdd {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The time of the point. Left out, the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// The value: dB for the fader, from -100 to 10, the pan from -100
+        /// to 100, and 1 (muted) or 0 for the mute. Left out, the value of
+        /// the control at that time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<f64>,
+    },
+    /// Change the points of automation of an audio track at the times
+    /// `at`: their value, or `by` an amount, or move one point `to` a time
+    /// between the points before and after it.
+    #[serde(rename = "automation.set")]
+    AutomationSet {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The times of the points.
+        at: OneOrMany<TimeSpec>,
+        /// The new value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<f64>,
+        /// Added to each value. The fader stops at -100 and 10 dB, and
+        /// the pan at -100 and 100.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<f64>,
+        /// The new time of the point.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<TimeSpec>,
+    },
+    /// Remove points of automation of an audio track: those at the times
+    /// `at`, or, without `at`, all points of the control. Without points,
+    /// the control has its own value again.
+    #[serde(rename = "automation.remove")]
+    AutomationRemove {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The times of the points.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<OneOrMany<TimeSpec>>,
+    },
+    /// Clear Track Automation: remove all points of automation of an audio
+    /// track.
+    #[serde(rename = "automation.clear")]
+    AutomationClear {
+        /// The audio track (`A1`).
+        track: String,
+        /// What the controls with points get.
+        mode: AutomationClear,
+        /// With `hold` and the Automation button on, the time of the
+        /// values that the controls keep. Left out, the playhead. With the
+        /// button off, `at` has no effect.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
     },
     /// The VCAs of the open timeline in the order of their numbers: each
     /// with its id, name, fader, mute, solo, the VCA it is on, and its
@@ -2616,6 +2742,11 @@ pub enum Request {
         /// the old handles of that keyframe. A scroll's position takes none.
         #[serde(default)]
         ease: Option<Ease>,
+        /// With `ease`: `false` turns both handles of a keyframe between two
+        /// others parallel to the line through those two. A point value and
+        /// a title's position keep flat handles. Usual: `true`.
+        #[serde(default)]
+        flat: Option<bool>,
         /// The In handle: `frames` (at most 0) and `value` (dB) from the
         /// keyframe. Null takes it off.
         #[serde(
@@ -3281,6 +3412,11 @@ pub enum Request {
         duration: Option<TimeSpec>,
         #[serde(default)]
         track: Option<String>,
+        /// On V1 past its end, the clip goes at `at`, and the gap before it
+        /// stays, as on the Edit page. Without it, Ripple On puts the clip at
+        /// the end of V1.
+        #[serde(default)]
+        gap: bool,
     },
     /// Change a title clip (`c3`, or `V2@15s` for the clip on V2 at 15 s):
     /// each field given replaces its own. A `style` replaces the whole
@@ -3375,6 +3511,11 @@ pub enum Request {
         duration: Option<TimeSpec>,
         #[serde(default)]
         track: Option<String>,
+        /// On V1 past its end, the clip goes at `at`, and the gap before it
+        /// stays, as on the Edit page. Without it, Ripple On puts the clip at
+        /// the end of V1.
+        #[serde(default)]
+        gap: bool,
     },
     /// Change a generator clip (`c3`, or `V2@15s` for the clip on V2 at 15
     /// s). Moves and trims are `edit.*`'s.
@@ -3404,6 +3545,11 @@ pub enum Request {
         /// there, or V1.
         #[serde(default)]
         track: Option<String>,
+        /// On V1 past its end, the clip goes at `at`, and the gap before it
+        /// stays, as on the Edit page. Without it, Ripple On puts the clip at
+        /// the end of V1.
+        #[serde(default)]
+        gap: bool,
     },
 
     /// Where a clip's picture goes over the frame (`c3`, or `V2@15s`): the
@@ -6929,6 +7075,16 @@ pub enum Request {
         #[serde(default)]
         rows: Option<BTreeMap<String, String>>,
     },
+    /// The automation rows of the timeline of the `audio` page: the
+    /// control that the row of each audio track shows while the Automation
+    /// button is on. Answers what `gui.state` does.
+    #[serde(rename = "gui.automation")]
+    GuiAutomation {
+        /// The control that the row of each audio track shows, as
+        /// `{"A1": "fader"}`. `none` shows the clips only. A track left
+        /// out keeps its control.
+        tracks: BTreeMap<String, AutomationRow>,
+    },
     /// The target track, as a click on a track header's name picks it:
     /// edit functions put clips there (spec D3). Answers what `gui.state`
     /// does.
@@ -7520,6 +7676,44 @@ pub enum PrinterColor {
     Yellow,
     /// Red, green and blue.
     Master,
+}
+
+/// What Clear Track Automation gives the controls that had points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationClear {
+    /// Their defaults: the fader at 0 dB, the pan at the middle, the mute
+    /// off.
+    Reset,
+    /// Their values at the time `at` while the Automation button is on.
+    /// While it is off, the values that they have.
+    Hold,
+}
+
+/// The control that the row of an audio track shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationRow {
+    /// The clips only.
+    None,
+    /// The fader.
+    Fader,
+    /// The pan.
+    Pan,
+    /// The mute.
+    Mute,
+}
+
+impl AutomationRow {
+    pub fn param(self) -> Option<crate::automation::Param> {
+        use crate::automation::Param;
+        match self {
+            AutomationRow::None => None,
+            AutomationRow::Fader => Some(Param::Fader),
+            AutomationRow::Pan => Some(Param::Pan),
+            AutomationRow::Mute => Some(Param::Mute),
+        }
+    }
 }
 
 /// The text under each picture of the Thumbnail timeline.
@@ -8359,6 +8553,9 @@ pub enum LoopType {
     /// The curve plays forward to the last keyframe, then back to the
     /// first.
     PingPong,
+    /// Each repeat starts again from the first keyframe, and it adds the
+    /// last keyframe's value less the first keyframe's value.
+    Relative,
 }
 
 impl LoopType {
@@ -8367,6 +8564,7 @@ impl LoopType {
             Self::None => None,
             Self::Loop => Some(crate::model::KeyRepeat::Loop),
             Self::PingPong => Some(crate::model::KeyRepeat::PingPong),
+            Self::Relative => Some(crate::model::KeyRepeat::Relative),
         }
     }
 }
@@ -11720,6 +11918,7 @@ impl Request {
                 | Self::GuiPageTime { .. }
                 | Self::GuiState {}
                 | Self::GuiOnly { .. }
+                | Self::GuiAutomation { .. }
                 | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)
@@ -11801,6 +12000,7 @@ impl Request {
                     | Self::TrackList {}
                     | Self::BusList {}
                     | Self::VcaList {}
+                    | Self::AutomationList { .. }
                     | Self::BinsList {}
                     | Self::MarksGet {}
                     | Self::KeyframesList { .. }

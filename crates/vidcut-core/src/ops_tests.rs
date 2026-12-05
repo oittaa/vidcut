@@ -125,7 +125,7 @@ fn trim_without_ripple_overwrites_neighbors() {
         f.v1(),
         vec![
             row("c1", 0, 110, 0),
-            row("c7", 110, 40, 20),
+            row("c3", 110, 40, 20),
             row("c5", 150, 50, 100)
         ]
     );

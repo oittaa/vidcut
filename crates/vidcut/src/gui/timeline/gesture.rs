@@ -68,6 +68,7 @@ pub enum Gesture {
         edits: Vec<EditSel>,
         lead: EditSel,
         clips: Vec<String>,
+        each: bool,
     },
     Slip {
         clips: Vec<String>,
@@ -277,7 +278,7 @@ pub struct Ctx<'a> {
     pub snap: Option<&'a Snap>,
     pub safe_edit: bool,
     pub alone: bool,
-    pub replace: bool,
+    pub edit_page: bool,
     pub ripple: Ripple,
     pub selected: &'a [String],
 }
@@ -479,8 +480,11 @@ impl Drag {
             Gesture::Roll { outgoing, from } => {
                 roll_preview(ctx, *from + moved(ctx, self.press, pos), outgoing, *from)
             }
-            Gesture::Edits { edits, lead, .. } => {
-                edits_preview(ctx, lead.at + moved(ctx, self.press, pos), edits, *lead)
+            Gesture::Edits {
+                edits, lead, each, ..
+            } => {
+                let target = lead.at + moved(ctx, self.press, pos);
+                edits_preview(ctx, target, (edits, *lead), *each)
             }
             Gesture::Slip { clips } => slip_preview(ctx, pos, self.press, clips),
             Gesture::Slide { clip } => slide_preview(ctx, pos, self.press, clip),
@@ -702,7 +706,7 @@ fn move_preview(
     let Some(t) = ctx.v1() else {
         return Preview::default();
     };
-    if dest == MAIN {
+    if dest == MAIN && !ctx.edit_page {
         let own = |f: i64| from == MAIN && (f == start || f == start + len);
         let end = t.end();
         if let Some(e) = edit_near(t, &ctx.scale, pos.x, DROP_EDIT_PX).filter(|&e| !own(e)) {
@@ -734,7 +738,7 @@ fn move_preview(
                     ..Preview::default()
                 };
             }
-            return overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere);
+            return overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere, false);
         }
         if from == MAIN && ghost == start {
             return Preview {
@@ -763,7 +767,7 @@ fn move_preview(
                 ..Preview::default()
             };
         }
-        return overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere);
+        return overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere, false);
     }
     if elsewhere.is_none() && ghost == start {
         return Preview {
@@ -773,7 +777,7 @@ fn move_preview(
             ..Preview::default()
         };
     }
-    overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere)
+    overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere, ctx.edit_page)
 }
 
 fn overwrite_move(
@@ -783,10 +787,14 @@ fn overwrite_move(
     snapped: Option<i64>,
     dest: &str,
     track: &Option<String>,
+    gap: bool,
 ) -> Preview {
     let mut params = json!({ "clips": clips, "to": ghost, "mode": "overwrite" });
     if let Some(t) = track {
         params["track"] = json!(t);
+    }
+    if gap {
+        params["gap"] = json!(true);
     }
     Preview {
         request: request("edit.move", params),
@@ -841,6 +849,9 @@ fn block_preview(ctx: &Ctx, pos: Pos2, len: i64, method: &str, mut params: Value
     let at = at.max(0);
     params["at"] = json!(at);
     params["duration"] = json!(len);
+    if ctx.edit_page {
+        params["gap"] = json!(true);
+    }
     if ctx.project.track(&dest).is_some() {
         params["track"] = json!(dest);
     }
@@ -1092,7 +1103,7 @@ fn source_preview(
             .clip(id)
             .filter(|_| ctx.track_of(id).is_some_and(|t| t.id == MAIN))
     {
-        if ctx.replace && hovered(id) < HOVER {
+        if !ctx.edit_page && hovered(id) < HOVER {
             return Preview {
                 request: request(
                     "edit.ripple_overwrite",
@@ -1504,21 +1515,23 @@ fn roll_preview(ctx: &Ctx, target: i64, outgoing: &str, from: i64) -> Preview {
     }
 }
 
-fn edits_preview(ctx: &Ctx, target: i64, edits: &[EditSel], lead: EditSel) -> Preview {
+fn edits_preview(
+    ctx: &Ctx,
+    target: i64,
+    (edits, lead): (&[EditSel], EditSel),
+    each: bool,
+) -> Preview {
     let Ok(plan) = Plan::new(ctx.project, edits, lead, ctx.alone) else {
         return Preview::default();
     };
     let (target, snapped) = ctx.snapped(target);
     let want = target - lead.at;
+    let share = |by: i64| match each {
+        true => plan.each(by),
+        false => plan.shared(ctx.project, by, ctx.ripple),
+    };
     let fits = |by: i64| {
-        by.abs() <= want.abs()
-            && applied(
-                ctx.project,
-                &plan.shared(ctx.project, by, ctx.ripple),
-                ctx.alone,
-                ctx.ripple,
-            )
-            .is_ok()
+        by.abs() <= want.abs() && applied(ctx.project, &share(by), ctx.alone, ctx.ripple).is_ok()
     };
     let by = match want {
         0 => 0,
@@ -1527,7 +1540,7 @@ fn edits_preview(ctx: &Ctx, target: i64, edits: &[EditSel], lead: EditSel) -> Pr
     };
     let trims = match by {
         0 => Vec::new(),
-        _ => plan.shared(ctx.project, by, ctx.ripple),
+        _ => share(by),
     };
     Preview {
         request: super::edits::request(&trims, ctx.ripple),
@@ -1923,7 +1936,7 @@ mod tests {
                 snap: self.snapping.then_some(&self.snap),
                 safe_edit: self.safe_edit,
                 alone: false,
-                replace: true,
+                edit_page: false,
                 ripple: Ripple::Setting,
                 selected: &[],
             }

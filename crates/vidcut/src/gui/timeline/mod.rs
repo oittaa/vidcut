@@ -1,3 +1,4 @@
+pub mod automation;
 pub mod cues;
 pub mod edits;
 pub mod fades;
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, RichText, Sense, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use vidcut_core::automation::Param;
 use vidcut_core::model::{
     ADAPTIVE_MOST, Clip, ClipCache, ClipRetime, Ease, PictureTool, PictureTransition, Project,
     Speed, Track, TrackFormat, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
@@ -360,6 +362,7 @@ pub struct TimelineView {
     pub duration_dialog: Option<String>,
     pub delete_track: Option<String>,
     pub speed_dialog: Option<SpeedDialog>,
+    pub speed_ripple: bool,
     pub section_list: Option<SectionSpeed>,
     pub section_dialog: Option<SectionSpeed>,
     pub silence: Option<tools::SilenceDialog>,
@@ -436,6 +439,7 @@ impl Default for TimelineView {
             duration_dialog: None,
             delete_track: None,
             speed_dialog: None,
+            speed_ripple: false,
             section_list: None,
             section_dialog: None,
             enlarged: None,
@@ -714,6 +718,13 @@ fn header_button(ui: &mut egui::Ui, at: Rect, icon: &str, name: &str, lit: bool)
     );
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, lit, name));
     r
+}
+
+fn held_header_button(ui: &mut egui::Ui, at: Rect, icon: &str, name: &str, lit: bool) {
+    let text = RichText::new(icon).size(13.0).color(theme::AUTOMATION);
+    let mut held = ui.new_child(egui::UiBuilder::new().max_rect(at).disabled());
+    let r = held.put(at, egui::Button::selectable(lit, text));
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, false, lit, name));
 }
 
 fn marker_field() -> f32 {
@@ -1310,6 +1321,9 @@ impl Workspace {
                     &layout.lower.bands,
                 );
             }
+            if audio_page {
+                self.paint_automation(&painter, &layout.lower, &lower_scale, drawn);
+            }
             if let Some(s) = &smart {
                 smart::flash(&painter, &layout.lower, &lower_scale, s);
             }
@@ -1611,11 +1625,13 @@ impl Workspace {
             }
             let striped =
                 !is_upper && self.stripe_press(ui, resp, &p, &layout.lower, &layout.lower_scale);
-            if resp.drag_started() && !striped {
+            let automated =
+                !is_upper && audio_page && self.automation_pointer(ui, resp, &p, &layout);
+            if resp.drag_started() && !striped && !automated {
                 self.start_drag(ui, &p, is_upper, &layout);
             }
             self.wheel(ui, resp, &p, is_upper, &layout, now);
-            if !striped {
+            if !striped && !automated {
                 self.clicks(ui, resp, &p, is_upper, &layout);
             }
         }
@@ -1648,6 +1664,7 @@ impl Workspace {
         self.compound_tc_window_tick(ui.ctx());
         self.duration_window(ui.ctx());
         self.delete_track_window(ui.ctx());
+        self.clear_automation_window(ui.ctx());
         self.fade_window(ui.ctx());
         self.speed_window(ui.ctx());
         self.section_list(ui);
@@ -1734,14 +1751,14 @@ impl Workspace {
             left: match page {
                 vidcut_core::request::Page::Export => &[T::Title, T::Render, T::Clips],
                 vidcut_core::request::Page::Color => &[T::Title, T::Clips, T::Filter],
-                vidcut_core::request::Page::Audio => &[T::Title, T::Monitor],
+                vidcut_core::request::Page::Audio => &[T::Title, T::Monitor, T::Automation],
                 _ => &[T::Title],
             },
             fill: None,
             right: &[T::Marks, T::ZoomOut, T::ZoomIn, T::Summary],
             leaving: &[T::Marks, T::Summary, T::ZoomOut, T::ZoomIn],
             group: |t| match t {
-                T::Title | T::Render | T::Clips | T::Filter | T::Monitor => 0,
+                T::Title | T::Render | T::Clips | T::Filter | T::Monitor | T::Automation => 0,
                 T::Marks | T::ZoomOut | T::ZoomIn => 1,
                 T::Summary => 2,
             },
@@ -1771,6 +1788,13 @@ impl Workspace {
                     r.response
                 }
                 T::Monitor => ws.monitor_menu(ui, p),
+                T::Automation => {
+                    let r = ui.selectable_label(p.automation_on(), "Automation");
+                    if r.clicked() {
+                        ws.toggle_automation();
+                    }
+                    r
+                }
                 T::Summary => ui.label(dim(format!(
                     "{} clips, {}",
                     p.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
@@ -2141,7 +2165,7 @@ impl Workspace {
 
     fn options_menu(&mut self, ui: &mut egui::Ui, p: &Project) {
         let mut ripple = p.settings.ripple_on;
-        if ui.checkbox(&mut ripple, "Ripple On").changed() {
+        if self.edit_tool().is_none() && ui.checkbox(&mut ripple, "Ripple On").changed() {
             self.send("project.set", json!({ "ripple_on": ripple }));
         }
         let snap = self.snap.bindings.named("Snap", Action::Snapping);
@@ -2302,10 +2326,12 @@ impl Workspace {
             ("Trim End to Playhead", "tail"),
         ] {
             if ui.button(label).clicked() {
-                self.send(
-                    "edit.trim_to_playhead",
-                    json!({ "edge": edge, "at": at, "clips": self.snap.selection.clips }),
-                );
+                let mut params =
+                    json!({ "edge": edge, "at": at, "clips": self.snap.selection.clips });
+                if let Some(tool) = self.edit_tool() {
+                    params["ripple"] = json!(tool == EditTool::Trim);
+                }
+                self.send("edit.trim_to_playhead", params);
                 ui.close();
             }
         }
@@ -2317,7 +2343,11 @@ impl Workspace {
             .clicked()
         {
             if let Some(id) = target {
-                self.send("edit.resync", json!({ "clip": id, "how": "timecode" }));
+                let gap = self.effects_page.page == Page::Edit;
+                self.send(
+                    "edit.resync",
+                    json!({ "clip": id, "how": "timecode", "gap": gap }),
+                );
             }
             ui.close();
         }
@@ -2766,6 +2796,12 @@ impl Workspace {
             };
             let [lock_at, solo_at, mute_at] = parts.buttons;
             let vca = p.vca_level(t.vca.as_deref());
+            let now = self.snap.player(PlayerId::Timeline).position as f64;
+            let auto = |param: Param| {
+                (!p.followed(t).points(param).is_empty())
+                    .then(|| ops::automation::value_at(t, param, now))
+            };
+            let muted = auto(Param::Mute).map_or(t.muted, |v| v == 1.0);
             let buttons = [
                 (
                     "Lock",
@@ -2780,7 +2816,7 @@ impl Workspace {
                     "Mute",
                     "Mute",
                     "M",
-                    t.muted || vca.muted,
+                    muted || vca.muted,
                     t.muted,
                     "muted",
                     mute_at,
@@ -2788,6 +2824,10 @@ impl Workspace {
             ];
             for (what, tip, glyph, lit, own, key, at) in buttons {
                 let name = format!("{what} {}", t.id);
+                if key == "muted" && auto(Param::Mute).is_some() {
+                    held_header_button(&mut child, at, glyph, &name, lit);
+                    continue;
+                }
                 if header_button(&mut child, at, glyph, &name, lit)
                     .on_hover_text(tip)
                     .clicked()
@@ -2796,7 +2836,22 @@ impl Workspace {
                 }
             }
             self.solo_button(&mut child, solo_at, t, p, "Solo");
-            self.fader_field(&mut child, parts.fader, t, vca.volume_db);
+            match auto(Param::Fader) {
+                Some(db) => self.automated_fader(&mut child, parts.fader, db, vca.volume_db),
+                None => {
+                    self.fader_field(&mut child, parts.fader, t, vca.volume_db);
+                }
+            }
+            if p.automation_on() {
+                let h = parts.fader.height();
+                let line = Rect::from_min_max(
+                    pos2(rect.left(), parts.fader.bottom() + 4.0),
+                    pos2(parts.fader.right(), parts.fader.bottom() + 4.0 + h),
+                );
+                if line.bottom() <= rect.bottom() {
+                    self.automation_menu(&mut child, line, t);
+                }
+            }
             self.track_meter(child.painter(), parts.meter, &t.id, &meters.of(&t.id));
         }
         self.keep_meters_live(ui.ctx(), &meters.mix);
@@ -2888,6 +2943,7 @@ impl Workspace {
             self.send("track.add", json!({ "kind": "audio" }));
             ui.close();
         }
+        self.clear_automation_item(ui, t);
         self.track_type_menu(ui, t);
         let text = match t.clips.len() {
             0 => "Delete Track".to_string(),
@@ -2961,7 +3017,7 @@ impl Workspace {
             snap: snap.filter(|_| self.snapping()),
             safe_edit: self.timeline.options.safe_edit,
             alone: !self.linked_selection(),
-            replace: self.effects_page.page != Page::Edit,
+            edit_page: self.effects_page.page == Page::Edit,
             ripple: self.trim_ripple(),
             selected,
         }
@@ -3029,7 +3085,7 @@ impl Workspace {
                 geometry::OnVolume::Key(frame) => self.key_gesture(p, clip, frame),
                 geometry::OnVolume::Handle(frame, out) => Gesture::KeyHandle { clip, frame, out },
             }
-        } else if let Some(g) = self.edits_gesture(p, &what) {
+        } else if let Some(g) = self.edits_gesture(p, &what, mods.command) {
             g
         } else {
             let track = track.unwrap_or_else(|| MAIN.to_string());
@@ -3188,7 +3244,7 @@ impl Workspace {
         geometry::fade_target(t, scale, &r.rect, pos)
     }
 
-    fn edits_gesture(&mut self, p: &Project, what: &Hit) -> Option<Gesture> {
+    fn edits_gesture(&mut self, p: &Project, what: &Hit, command: bool) -> Option<Gesture> {
         let hit = hit_edit(p, what)?;
         let edits = self.timeline.selected_edits();
         if edits.len() < 2 {
@@ -3201,7 +3257,13 @@ impl Workspace {
         let alone = !self.linked_selection();
         let plan = edits::Plan::new(p, &edits, lead, alone);
         let clips = plan.map_or_else(|_| Vec::new(), |x| x.clips(p));
-        Some(Gesture::Edits { edits, lead, clips })
+        let each = command && self.edit_tool() == Some(EditTool::Trim);
+        Some(Gesture::Edits {
+            edits,
+            lead,
+            clips,
+            each,
+        })
     }
 
     fn run_drag(&mut self, ui: &egui::Ui, p: &Project, layout: &Layout, now: Instant) {
@@ -3928,13 +3990,14 @@ impl Workspace {
         let Some((_, a, b)) = self.selected_gap(p) else {
             return false;
         };
-        if lift || !p.settings.ripple_on {
+        let edit = self.effects_page.page == Page::Edit;
+        if lift || !(edit || p.settings.ripple_on) {
             return true;
         }
         match self.effects_page.page {
             Page::Edit => self.send(
                 "edit.delete_range",
-                json!({ "range": format!("{a}f..{b}f") }),
+                json!({ "range": format!("{a}f..{b}f"), "across": true }),
             ),
             _ => self.send("edit.close_gap", json!({ "at": format!("{a}f") })),
         }
@@ -4098,7 +4161,7 @@ impl Workspace {
             ui,
             &bindings.named("Delete", Action::Delete),
             "edit.delete",
-            json!({ "clips": clips, "across": self.effects_page.page == Page::Edit }),
+            json!({ "clips": clips, "lift": self.effects_page.page == Page::Edit }),
         );
         item(
             ui,
@@ -4130,7 +4193,11 @@ impl Workspace {
             ];
             for ((label, how), on) in names.into_iter().zip(on) {
                 if ui.add_enabled(on, egui::Button::new(label)).clicked() {
-                    self.send("edit.resync", json!({ "clip": c.id, "how": how }));
+                    let gap = self.effects_page.page == Page::Edit;
+                    self.send(
+                        "edit.resync",
+                        json!({ "clip": c.id, "how": how, "gap": gap }),
+                    );
                     ui.close();
                 }
             }
@@ -4889,12 +4956,14 @@ impl Workspace {
         let mut open = !clips.is_empty();
         let mut done = false;
         let mut extend = self.timeline.options.extend_beyond;
+        let tool = self.edit_tool();
         super::dialog::window(ctx, "Change Clip Duration", &mut open, |ui| {
             let set = |d: Value, extend: bool| {
-                self.send(
-                    "edit.change_duration",
-                    json!({ "clips": clips, "duration": d, "extend": extend }),
-                );
+                let mut params = json!({ "clips": clips, "duration": d, "extend": extend });
+                if let Some(tool) = tool {
+                    params["ripple"] = json!(tool == EditTool::Trim);
+                }
+                self.send("edit.change_duration", params);
             };
             let typed =
                 crate::gui::viewer::timecode_input(&text, "", self.dropped(), self.frame_digits());
@@ -4967,9 +5036,13 @@ impl Workspace {
             .first()
             .and_then(|id| p.clip(id))
             .map_or(ClipRetime::Project, |c| c.retime);
+        let ripple = match self.effects_page.page {
+            Page::Edit => self.timeline.speed_ripple,
+            _ => p.settings.ripple_on,
+        };
         self.timeline.speed_dialog = Some(SpeedDialog {
             retime,
-            ..SpeedDialog::of(speed, p.settings.ripple_on)
+            ..SpeedDialog::of(speed, ripple)
         });
     }
 
@@ -5010,8 +5083,17 @@ impl Workspace {
     }
 
     fn set_section(&mut self, s: &SectionSpeed, percent: f64) {
-        let params = json!({ "clips": [s.clip], "at": s.at, "speed": percent / 100.0 });
+        let mut params = json!({ "clips": [s.clip], "at": s.at, "speed": percent / 100.0 });
+        self.retime_fit(&mut params);
         self.send_asking("speed.set", params);
+    }
+
+    pub(crate) fn retime_fit(&self, params: &mut Value) {
+        match self.edit_tool() {
+            Some(EditTool::Trim) => params["ripple"] = json!(true),
+            Some(_) => params["overwrite"] = json!(true),
+            None => {}
+        }
     }
 
     fn section_window(&mut self, ctx: &egui::Context) {
@@ -5126,6 +5208,9 @@ impl Workspace {
                 let change = super::dialog::main_button(ui, "Change", true)
                     || (!asking && ui.input(|i| i.key_pressed(Key::Enter)));
                 if change {
+                    if self.effects_page.page == Page::Edit {
+                        self.timeline.speed_ripple = d.ripple;
+                    }
                     let retimed: Vec<String> = self.project().map_or(Vec::new(), |p| {
                         pictured
                             .iter()
@@ -5622,6 +5707,7 @@ enum Toolbar {
     Clips,
     Filter,
     Monitor,
+    Automation,
     Marks,
     ZoomOut,
     ZoomIn,

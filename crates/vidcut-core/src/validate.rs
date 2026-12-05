@@ -28,7 +28,8 @@ fn sound_on_video(t: &Track, v: &mut Vec<String>) {
         || !t.pan_on
         || t.outputs != [crate::model::FIRST_BUS]
         || !t.sends.is_empty()
-        || t.vca.is_some();
+        || t.vca.is_some()
+        || !t.automation.is_empty();
     if set {
         v.push(format!("video track {} has a sound setting", t.id));
     }
@@ -194,6 +195,9 @@ pub fn violations(p: &Project) -> Vec<String> {
         }
         if !PAN.contains(&t.pan) {
             v.push(format!("track {} pan {} outside -100..100", t.id, t.pan));
+        }
+        if let Some(why) = t.automation.problem() {
+            v.push(format!("track {}: {why}", t.id));
         }
         if let Some(d) = &t.duck
             && let Err(e) = crate::duck::checked(p, &t.id, d)

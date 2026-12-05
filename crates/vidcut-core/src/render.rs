@@ -161,6 +161,21 @@ pub struct Strip {
     /// sends with `pre` get its sound. Left out when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub muted: bool,
+    /// The fader of its track over time, in dB, from its automation. The
+    /// fader of its VCA, in `gain_db`, adds to it. Left out when its track
+    /// has no fader points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fader: Option<crate::automation::Curve>,
+    /// The pan of its track over time, from its automation, in place of
+    /// `pan`. Left out when its track has no pan points, and when its pan
+    /// is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan_curve: Option<crate::automation::Curve>,
+    /// Where the automation of its track mutes it: at 1. Only its sends
+    /// with `pre` get its sound there. Left out when its track has no mute
+    /// points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mute: Option<crate::automation::Curve>,
 }
 
 /// A Bus Send of a strip: its sound to one more bus, at the level of the
@@ -266,6 +281,9 @@ impl SidechainMix {
                 outputs: Vec::new(),
                 sends: Vec::new(),
                 muted: false,
+                fader: None,
+                pan_curve: None,
+                mute: None,
             }],
             ducking: Vec::new(),
         }
@@ -3278,7 +3296,9 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                     if let Some(d) = v.dynamics.as_mut() {
                         d.sidechain.on = false;
                     }
-                    v.muted |= t.muted || host.muted || !n.in_mix(VcaLevel::default(), inner_solo);
+                    v.muted |= out.held_muted(t)
+                        || host.muted
+                        || !n.in_mix(n.muted, VcaLevel::default(), inner_solo);
                     v.solo = t.solo || host.solo;
                     v.solo_safe = t.solo_safe;
                     v.video_enabled &= t.video_enabled;
@@ -3318,7 +3338,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                             shown,
                             fades,
                             host: Some(at),
-                            quiet: !n.in_mix(VcaLevel::default(), inner_solo),
+                            quiet: !n.in_mix(n.muted, VcaLevel::default(), inner_solo),
                         },
                     ));
                 }
@@ -4486,9 +4506,7 @@ fn track_lanes(
     let sample = |t: i64| s.fps.frame_to_sample(t - a, s.sample_rate);
     let track = &p.tracks[ti];
     let held = within.and_then(|w| w.get(ti));
-    let silent_fader = faders
-        .iter()
-        .any(|&i| crate::validate::fader_silent(p.fader_db(&p.tracks[i])));
+    let silent_fader = faders.iter().any(|&i| p.fader_silent(&p.tracks[i]));
     let window = held.map_or(EVERY_FRAME, |i| i.shown);
     let around = held.map_or(&[][..], |i| i.fades.as_slice());
     let fades = transitions::playing(p, track, |t| transitions::cross_fade(t).is_some());
@@ -4669,6 +4687,7 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
             let t = &p.tracks[ti];
             let live = p.in_mix(t, any_solo);
             strips[b].muted = !live;
+            automated(p, t, &mut strips[b], span.0);
             strips[b].outputs = match routed {
                 true => (t.outputs.iter())
                     .filter(|_| live)
@@ -4690,6 +4709,20 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
         }
     }
     Ok((audio, lanes, strips))
+}
+
+fn automated(p: &Project, t: &Track, strip: &mut Strip, from: i64) {
+    let s = p.flat_settings();
+    let sample = |f: i64| s.fps.frame_to_sample(f - from, s.sample_rate);
+    use crate::automation::{Curve, Param};
+    let auto = p.followed(t);
+    let curve = |param: Param| Curve::of(auto.points(param), param.ramp(), sample);
+    if !auto.fader.is_empty() {
+        strip.gain_db = p.vca_level(t.vca.as_deref()).volume_db;
+        strip.fader = curve(Param::Fader);
+    }
+    strip.pan_curve = curve(Param::Pan).filter(|_| t.pan_on);
+    strip.mute = curve(Param::Mute);
 }
 
 fn planned_buses(p: &Project) -> Vec<BusMix> {
@@ -4801,6 +4834,9 @@ fn strip_for(
         outputs: Vec::new(),
         sends: Vec::new(),
         muted: false,
+        fader: None,
+        pan_curve: None,
+        mute: None,
     });
     strip_of[ti] = Some(strips.len() - 1);
     strips.len() - 1
@@ -5160,6 +5196,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
         t.outputs = vec![crate::model::FIRST_BUS.to_string()];
         t.sends.clear();
         t.vca = None;
+        t.automation = Default::default();
         for x in &mut t.clips {
             x.enabled = true;
             if let Some(s) = x.audio.as_mut() {

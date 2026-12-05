@@ -337,6 +337,7 @@ pub fn add(
     duration: i64,
     title: &Title,
     opacity: Option<f64>,
+    gap: bool,
 ) -> Result<(String, String)> {
     let title = checked(title)?;
     let picture = faded(opacity)?;
@@ -344,7 +345,7 @@ pub fn add(
         p,
         "a title",
         track,
-        (start, duration),
+        (start, duration, gap),
         Some(title),
         None,
         false,
@@ -359,12 +360,13 @@ pub fn add_adjustment(
     track: Option<&str>,
     start: i64,
     duration: i64,
+    gap: bool,
 ) -> Result<(String, String)> {
     add_block(
         p,
         "an adjustment clip",
         track,
-        (start, duration),
+        (start, duration, gap),
         None,
         None,
         true,
@@ -375,7 +377,7 @@ pub(super) fn add_block(
     p: &mut Project,
     what: &str,
     track: Option<&str>,
-    (start, duration): (i64, i64),
+    (start, duration, gap): (i64, i64, bool),
     title: Option<Title>,
     generator: Option<Generator>,
     adjustment: bool,
@@ -405,7 +407,7 @@ pub(super) fn add_block(
         }
     };
     unlocked(p, ti)?;
-    let start = if is_main(p, ti) && p.settings.ripple_on {
+    let start = if is_main(p, ti) && p.settings.ripple_on && !gap {
         start.min(p.tracks[ti].end())
     } else {
         start

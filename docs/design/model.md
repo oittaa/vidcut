@@ -220,6 +220,24 @@ Timelines (spec §3):
   - `Track::in_mix` takes the `VcaLevel` of the track. Thus the mute and the solo of a VCA act as the mute and the solo of each member.
   - While a compound clip is open, `Project::vcas` is empty, and `Project::vcas_mut` refuses. A track inside a compound clip has no VCA.
   - An OTIO file carries the VCAs in the `vidcut` metadata of its timeline, and `Track::vca` in the metadata of each track.
+- `Track::automation` holds the automation of an audio track (`Automation`): a list of points (`Point`) for each `Param`.
+  - A point has a timeline frame and a value. Each list is in the order of the frames, with one point on a frame at most.
+  - `Automation::at` gives the value at a frame, by the `Ramp` of its `Param`. The mute steps, and the pan goes in a straight line.
+  - The fader goes in a straight line on the scale of the Mixer fader (`fader_px`), and then back to dB (`fader_db`).
+  - Before the first point, a control has the value of the first point. After the last point, it has the value of the last.
+  - `ops::automation` adds, changes, moves and removes points. A point moves only between its neighbors.
+  - `Timeline::automation` is the Automation button of the timeline. `Project::followed` gives the points of a track while the button is on, and no points while it is off.
+  - The render, the mix and the meters read the points through `Project::followed`.
+  - `ops::automation::button` sets the button. Off, each control with points keeps its value at a frame, as Hold of Clear Track Automation does. The points stay.
+  - While the button is off, `automation.add`, `automation.set` and `automation.remove` refuse. `automation.clear` works, and Hold keeps the values that the controls have.
+  - With mute points, `Project::in_mix` leaves out `Track::muted` (`Project::held_muted`). The tracks of a compound clip take the mute of their host by the same rule.
+  - With fader points, `Project::fader_silent` takes only the VCA. `Project::fader_db_at` and `Project::audible_at` give the fader and the mute at a frame, for the meters.
+  - `Automation::problem` refuses points out of order and values out of range. `validate::violations` uses it.
+  - While a compound clip is open, the edits of `ops::automation` refuse.
+  - An OTIO file carries `Track::automation` in the metadata of the track, and `Timeline::automation` in the metadata of the timeline.
+  - An OTIO export of a range writes `Automation::cut`. It keeps the points in the range and moves them by its start.
+    - An edge with points past it gets a point with the value there.
+  - `render::sound_alone` clears the automation, as it clears the other controls of the track.
   - `Project::fps`, `width`, `height`, `start_tc` and `counts_drop_frame` give the values of the open timeline. `Settings` holds the project's own values.
   - `Project::flat_settings` gives `Settings` with the format of the open timeline. The export, the render cache and ducking use it.
 - A timeline in the project locks the project's frame rate and drop-frame (`project_set`). A timeline with its own settings changes them only while it has no clips (`ops::timelines::set`).
@@ -244,7 +262,7 @@ Volume and Pan keyframes ([spec D81](../spec/audio.md#decisions)):
 - With volume keyframes, the volume is their curve (`keyframes::value_at`), and `gain_db` is not heard.
 - With pan keyframes and `pan_on`, the pan is their curve (`ClipAudio::pan_at`), and `pan` is not heard.
 - `keyframes::reshape` makes each change. It keeps the order, one keyframe on a frame, and the ease of each keyframe.
-- A `Keyframe` can hold a `KeyStep` for the segment after it. It can also hold a `KeyRepeat`: `loop` or `ping_pong` on the first keyframe of a repeat, and `end` on its last.
+- A `Keyframe` can hold a `KeyStep` for the segment after it. It can also hold a `KeyRepeat`: `loop`, `ping_pong` or `relative` on the first keyframe of a repeat, and `end` on its last.
   - `keyframes::value_at` and `keyframes::value_mapped` play them for each kind of value.
   - Why marks on the keyframes: they move with their keyframes, and each list of keyframes takes them.
   - `keyframes::step_keys` and `keyframes::repeat_keys` set them. `ops::keyframes::shape` finds the lists of each kind of value.

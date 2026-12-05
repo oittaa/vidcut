@@ -76,6 +76,12 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("send.add", &["track", "bus"]),
     ("send.set", &["track", "bus"]),
     ("send.remove", &["track", "bus"]),
+    ("automation.list", &["track"]),
+    ("automation.button", &["on"]),
+    ("automation.add", &["track", "param"]),
+    ("automation.set", &["track", "param"]),
+    ("automation.remove", &["track", "param"]),
+    ("automation.clear", &["track", "mode"]),
     ("vca.assign", &["strip", "vca"]),
     ("vca.set", &["vca"]),
     ("clip.set", &["clips"]),
@@ -272,6 +278,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("gui.show", &["panel"]),
     ("gui.close", &["panel"]),
     ("gui.viewer_overlay", &["on"]),
+    ("gui.automation", &[]),
     ("gui.page", &["page"]),
     ("gui.nodes", &["nodes"]),
     ("gui.grade_nodes", &["nodes"]),
@@ -467,6 +474,10 @@ const GROUPS: &[(&str, &str)] = &[
         "VCAs: one fader, mute and solo for many tracks, buses and VCAs",
     ),
     (
+        "automation",
+        "Automation: the fader, pan and mute of an audio track over time",
+    ),
+    (
         "viewer",
         "What the viewer shows. Framing guides and scopes are preferences; the mode needs a running GUI",
     ),
@@ -613,6 +624,17 @@ const EXAMPLES: &[(&str, &str)] = &[
         "send.set",
         "vidcut send add A1 B2 --level-db -6\n  vidcut send set A1 B2 --pre true --pan -50\n  \
          vidcut send set A1 B2 --mute true\n  vidcut send remove A1 B2",
+    ),
+    (
+        "automation.add",
+        "vidcut automation button true\n  \
+         vidcut automation add A1 fader --at 2s --value -12\n  \
+         vidcut automation add A1 pan --at 4s --value -100\n  \
+         vidcut automation add A2 mute --at 6s --value 1\n  \
+         vidcut automation set A1 fader --at 2s --to 3s\n  \
+         vidcut automation remove A1 fader --at 3s\n  \
+         vidcut automation clear A1 hold --at 5s\n  \
+         vidcut automation button false --at 5s",
     ),
     (
         "vca.set",

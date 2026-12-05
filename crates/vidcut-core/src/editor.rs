@@ -24,8 +24,9 @@ use crate::ops::{self, ClipProps, Edge, Source};
 use crate::otio;
 use crate::render::RenderPlan;
 use crate::request::{
-    Changes, Client, ClientKind, ClipPart, ClipRef, Detect, Envelope, FindSpeech, HearFrom,
-    ImportMode, NewTrack, OneOrMany, ProjectSet, Request, Response, SourceParams, SpeechModel,
+    AutomationClear, Changes, Client, ClientKind, ClipPart, ClipRef, Detect, Envelope, FindSpeech,
+    HearFrom, ImportMode, NewTrack, OneOrMany, ProjectSet, Request, Response, SourceParams,
+    SpeechModel,
 };
 use crate::retime;
 use crate::shared::{Shared, SharedVec};
@@ -4457,7 +4458,10 @@ fn mutate(
             let marked = *use_marks && (p.marks.mark_in.is_some() || p.marks.mark_out.is_some());
             let (start, ids) = if marked {
                 let (start, sources) = ops::marked_start(p, &sources, at, None);
-                (start, ops::insert_at_block(p, &sources, start, lead)?)
+                (
+                    start,
+                    ops::insert_at_block(p, &sources, start, lead, false)?,
+                )
             } else {
                 let edit = ops::nearest_edit(p, at);
                 (edit, ops::smart_insert_block(p, &sources, at, lead)?)
@@ -4479,6 +4483,7 @@ fn mutate(
             source: src,
             at,
             use_marks,
+            gap,
         } => {
             let at = resolve(p, at, playhead)?;
             let sources = resolve_sources(p, src, env)?;
@@ -4486,7 +4491,7 @@ fn mutate(
                 true => ops::marked_start(p, &sources, at, None),
                 false => (at, sources),
             };
-            let ids = ops::insert_at_block(p, &sources, at, 0)?;
+            let ids = ops::insert_at_block(p, &sources, at, 0, *gap)?;
             if *use_marks {
                 p.marks = Default::default();
             }
@@ -4782,10 +4787,14 @@ fn mutate(
                 false => moved(playhead, |t| ops::back_by(t, &taken, first)),
             }
         }
-        Request::EditDeleteRange { range, lift } => {
+        Request::EditDeleteRange {
+            range,
+            lift,
+            across,
+        } => {
             let (a, b) = ctx(p, playhead).range(range)?;
-            let ripple = !*lift && p.settings.ripple_on;
-            ops::delete_range(p, a, b, *lift)?;
+            let ripple = !*lift && (*across || p.settings.ripple_on);
+            ops::delete_range(p, a, b, ripple)?;
             if (p.marks.mark_in, p.marks.mark_out) == (Some(a), Some(b)) {
                 p.marks.mark_in = None;
                 p.marks.mark_out = None;
@@ -4806,11 +4815,17 @@ fn mutate(
             mode,
             track,
             alone,
+            gap,
         } => {
+            if *gap && *mode == ops::MoveMode::Insert {
+                return Err(Error::usage(
+                    "edit.move takes `gap` only with the overwrite mode",
+                ));
+            }
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             let to = resolve(p, to, playhead)?;
             ops::linked::apart(p, *alone, &ids, |p| {
-                ops::move_clips(p, &ids, to, *mode, track.as_deref())
+                ops::move_clips(p, &ids, to, *mode, track.as_deref(), *gap)
             })?;
             Value::Null
         }
@@ -4998,7 +5013,7 @@ fn mutate(
             ops::audio_roll(p, &id, *edge, delta)?;
             Value::Null
         }
-        Request::EditResync { clip, how, at } => {
+        Request::EditResync { clip, how, at, gap } => {
             let id = match clip {
                 Some(_) if at.is_some() => {
                     return Err(Error::usage("edit.resync takes `clip` or `at`, not both"));
@@ -5010,7 +5025,7 @@ fn mutate(
                 }
                 None => return Err(Error::usage("edit.resync needs `clip` for this `how`")),
             };
-            ops::linked::resync(p, &id, *how)?;
+            ops::linked::resync(p, &id, *how, *gap)?;
             json!({ "clip": id })
         }
         Request::ClipLink { clips } => {
@@ -5079,7 +5094,13 @@ fn mutate(
                 Some(t) => Some(resolve(p, t, playhead)?),
                 None => playhead,
             };
-            ops::change_speed(p, &ids, *speed, (*ripple, at), *keyframes)?;
+            ops::change_speed(
+                p,
+                &ids,
+                *speed,
+                (ops::Refit::of(p, *ripple), at),
+                *keyframes,
+            )?;
             if *download && !dry_run {
                 ready_retimes(env, p, &ids)?;
             }
@@ -5090,11 +5111,21 @@ fn mutate(
             at,
             speed,
             ripple,
+            overwrite,
             download,
         } => {
+            if *overwrite && *ripple == Some(true) {
+                return Err(Error::usage(
+                    "speed.set cannot take `overwrite` with `ripple` true",
+                ));
+            }
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             let at = speed_at(p, at.as_ref(), playhead, "speed.set")?;
-            ops::speed::set(p, &ids, at, *speed, *ripple)?;
+            let fit = match overwrite {
+                true => ops::Refit::Overwrite,
+                false => ops::Refit::of(p, *ripple),
+            };
+            ops::speed::set(p, &ids, at, *speed, fit)?;
             if *download && !dry_run {
                 ready_retimes(env, p, &ids)?;
             }
@@ -5337,6 +5368,7 @@ fn mutate(
             value,
             by,
             ease,
+            flat,
             in_handle,
             out_handle,
         } => {
@@ -5346,6 +5378,7 @@ fn mutate(
                 value: *value,
                 by: *by,
                 ease: *ease,
+                tilt: *flat == Some(false),
                 in_handle: *in_handle,
                 out_handle: *out_handle,
             };
@@ -5462,7 +5495,7 @@ fn mutate(
                 let (a, b) = ctx(p, playhead).range(range)?;
                 let copied = ops::copy_range(p, a, b)?;
                 let compounds = ops::compound::copied_compounds(p, &copied);
-                ops::delete_range(p, a, b, true)?;
+                ops::delete_range(p, a, b, false)?;
                 copied_json(p, copied, compounds)
             }
             (None, None, Some(cues)) => {
@@ -5481,12 +5514,17 @@ fn mutate(
             insert,
             all_tracks,
             duration,
+            clear_marks,
             fps,
         } => {
             let at = match at {
                 Some(t) => resolve(p, t, playhead)?,
                 None => need(playhead, "at")?,
             };
+            if *clear_marks {
+                p.marks.mark_in = None;
+                p.marks.mark_out = None;
+            }
             let rates = fps.and_then(|f| ops::conform::Rates::new(f, p.fps()));
             if let Some(cues) = cues {
                 if clips.is_some() || !compounds.is_empty() || *insert || duration.is_some() {
@@ -5824,6 +5862,70 @@ fn mutate(
             ops::buses::remove_send(p, track, bus)?;
             Value::Null
         }
+        Request::AutomationButton { on, at } => {
+            let on = on.unwrap_or(!p.automation_on());
+            let held =
+                !on && p.automation_on() && p.tracks.iter().any(|t| !t.automation.is_empty());
+            let at = match held {
+                true => speed_at(p, at.as_ref(), playhead, "automation.button")?,
+                false => 0,
+            };
+            ops::automation::button(p, on, at)?;
+            Value::Null
+        }
+        Request::AutomationAdd {
+            track,
+            param,
+            at,
+            value,
+        } => {
+            let at = speed_at(p, at.as_ref(), playhead, "automation.add")?;
+            let point = ops::automation::add(p, track, *param, at, *value)?;
+            json!({ "frame": point.frame, "value": point.value })
+        }
+        Request::AutomationSet {
+            track,
+            param,
+            at,
+            value,
+            by,
+            to,
+        } => {
+            let at = (at.to_vec().iter())
+                .map(|t| resolve(p, t, playhead))
+                .collect::<Result<Vec<_>>>()?;
+            let change = ops::automation::Change {
+                value: *value,
+                by: *by,
+                to: to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?,
+            };
+            ops::automation::set(p, track, *param, &at, &change)?;
+            Value::Null
+        }
+        Request::AutomationRemove { track, param, at } => {
+            let at = (at.as_ref())
+                .map(|a| {
+                    (a.to_vec().iter())
+                        .map(|t| resolve(p, t, playhead))
+                        .collect::<Result<Vec<_>>>()
+                })
+                .transpose()?;
+            ops::automation::remove(p, track, *param, at.as_deref())?;
+            Value::Null
+        }
+        Request::AutomationClear { track, mode, at } => {
+            let how = match mode {
+                AutomationClear::Reset => ops::automation::Clear::Reset,
+                AutomationClear::Hold => ops::automation::Clear::Hold(speed_at(
+                    p,
+                    at.as_ref(),
+                    playhead,
+                    "automation.clear",
+                )?),
+            };
+            ops::automation::clear(p, track, how)?;
+            Value::Null
+        }
         Request::VcaAssign { strip, vca } => {
             ops::vcas::assign(p, strip, vca.as_deref())?;
             Value::Null
@@ -5932,6 +6034,7 @@ fn mutate(
             at,
             duration,
             track,
+            gap,
         } => {
             let start = match at {
                 Some(t) => resolve(p, t, playhead)?,
@@ -5969,7 +6072,8 @@ fn mutate(
                     line: None,
                 },
             );
-            let (id, track) = ops::titles::add(p, track.as_deref(), start, frames, &title, faded)?;
+            let (id, track) =
+                ops::titles::add(p, track.as_deref(), start, frames, &title, faded, *gap)?;
             json!({ "clip": id, "track": track })
         }
         Request::TitlesSet {
@@ -6020,6 +6124,7 @@ fn mutate(
             at,
             duration,
             track,
+            gap,
         } => {
             let start = match at {
                 Some(t) => resolve(p, t, playhead)?,
@@ -6030,7 +6135,7 @@ fn mutate(
                 None => ops::titles::default_length(p),
             };
             let made = ops::generators::made(*kind, settings)?;
-            let (id, track) = ops::generators::add(p, track.as_deref(), start, frames, made)?;
+            let (id, track) = ops::generators::add(p, track.as_deref(), start, frames, made, *gap)?;
             json!({ "clip": id, "track": track })
         }
         Request::GeneratorsSet { clip, settings, at } => {
@@ -6046,6 +6151,7 @@ fn mutate(
             at,
             duration,
             track,
+            gap,
         } => {
             let start = match at {
                 Some(t) => resolve(p, t, playhead)?,
@@ -6055,7 +6161,8 @@ fn mutate(
                 Some(d) => length(p, d)?,
                 None => ops::titles::default_length(p),
             };
-            let (id, track) = ops::titles::add_adjustment(p, track.as_deref(), start, frames)?;
+            let (id, track) =
+                ops::titles::add_adjustment(p, track.as_deref(), start, frames, *gap)?;
             json!({ "clip": id, "track": track })
         }
         Request::PictureSet {
@@ -9181,6 +9288,9 @@ fn unpack_compound(
     inner.compounds = std::mem::take(&mut p.compounds);
     inner.next_id = p.next_id.clone();
     at_project_rate(&inner, &mut t, &ids);
+    for s in &mut t.tracks {
+        s.automation = Default::default();
+    }
     let empty_tracks = HashMap::new();
     let ready = add_tracks(&mut inner, &t, true).and_then(|()| {
         place_imported(
@@ -9585,6 +9695,11 @@ fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -> Result<Va
                     x.vca = None;
                 }
             }
+            if t.automation
+                && let Some(open) = p.timeline_mut()
+            {
+                open.automation = true;
+            }
             p.settings.auto_format = false;
         }
     }
@@ -9812,6 +9927,7 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.equalizer = s.equalizer.clone();
                 track.pan = s.pan;
                 track.pan_on = s.pan_on;
+                track.automation = s.automation.clone();
             }
         }
         let buses = p.buses().into_owned();
@@ -12659,6 +12775,7 @@ pub fn query(
         ),
         Request::BusList {} => ops::buses::list(p),
         Request::VcaList {} => ops::vcas::list(p),
+        Request::AutomationList { track } => ops::automation::list(p, track.as_deref())?,
         Request::BinsList {} => json!(p.bins),
         Request::TimelineList {} => ops::timelines::list(p),
         Request::RenderList {} => ops::render::list(p),

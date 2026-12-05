@@ -8,7 +8,7 @@ use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::generators::{Axis, CENTER, checked_center};
 use crate::keyframes::{
-    PictureValue, checked, checked_handle, clamped_pan, ease_mark, ease_of, put_pair, reshape,
+    PictureValue, checked, checked_handle, clamped_pan, ease_mark, ease_of, put_pair, reshape, tilt,
 };
 use crate::model::{
     Clip, ClipAudio, Ease, Effect, EffectValue, Generator, Gradient, Handle, KeyRepeat, KeyStep,
@@ -34,6 +34,7 @@ pub struct KeyChange {
     pub value: Option<KeyValue>,
     pub by: Option<KeyValue>,
     pub ease: Option<Ease>,
+    pub tilt: bool,
     pub in_handle: Option<Option<Handle>>,
     pub out_handle: Option<Option<Handle>>,
 }
@@ -535,6 +536,7 @@ pub fn set(
     for id in ids {
         let ((keys, y), c) = keyed_number(p, id, number)?;
         let chosen = picked_as(&c, keys, pick, &number.name())?;
+        let tilted = change.tilt && y.is_none() && change.ease.is_some_and(|e| !e.is_linear());
         if let Some(y) = y {
             for (_, n) in keys
                 .iter()
@@ -568,6 +570,13 @@ pub fn set(
                 }
             }
         });
+        if tilted {
+            for i in 0..keys.len() {
+                if chosen.contains(&keys[i].frame) {
+                    tilt(keys, i);
+                }
+            }
+        }
     }
     settled(p, ids, number)
 }
@@ -1490,6 +1499,9 @@ fn set_picture(
             }
             if let Some(e) = change.ease.filter(|_| !path) {
                 picture.mark_ease(v, *frame, e);
+                if change.tilt && !e.is_linear() {
+                    picture.tilt_ease(v, *frame);
+                }
             }
             if let Some(h) = in_handle {
                 picture.set_handle(v, *frame, true, h);
