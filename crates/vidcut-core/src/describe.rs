@@ -325,6 +325,7 @@ pub fn describe_at(
             "slip" => format!("Slip {} into place", d.clips("clip")),
             "move" => format!("Move {} into place", d.clips("clip")),
             "slip_others" => format!("Slip the clips linked to {} into place", d.clips("clip")),
+            "timecode" if d.ids("clip").is_empty() => "Resync Clip".to_string(),
             "timecode" => format!("Resync {}", d.clips("clip")),
             _ => format!("Move the clips linked to {} into place", d.clips("clip")),
         },

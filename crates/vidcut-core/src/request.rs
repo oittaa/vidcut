@@ -1119,15 +1119,28 @@ pub enum Request {
     /// clip: with a clip at its first frame, it starts at the end of that
     /// clip, in sync, and stops at the next clip. The append fails and
     /// changes nothing when a clip starts inside a sound whose first frame
-    /// is free, or when no frame of the sound is left.
+    /// is free, or when no frame of the sound is left. The timeline marks
+    /// clear after the edit.
     #[serde(rename = "edit.append")]
-    EditAppend(SourceParams),
-    /// Insert at the edit point nearest `playhead` (Smart Insert, F9).
+    EditAppend {
+        #[serde(flatten)]
+        source: SourceParams,
+        /// `true` keeps the timeline In and Out.
+        #[serde(default)]
+        keep_marks: bool,
+    },
+    /// Smart Insert (F9): at the edit point nearest `playhead`. With timeline
+    /// marks, at the timeline In, or backtimed to a lone Out; In and Out cut
+    /// the clip to their length. The marks clear after the edit. Returns
+    /// the frame where the clip went in as `at`.
     #[serde(rename = "edit.smart_insert")]
     EditSmartInsert {
         #[serde(flatten)]
         source: SourceParams,
         playhead: TimeSpec,
+        /// `false` ignores the timeline In/Out and keeps them.
+        #[serde(default = "yes")]
+        use_marks: bool,
     },
     /// Insert at an exact frame, splitting a clip there.
     #[serde(rename = "edit.insert")]
@@ -1155,7 +1168,8 @@ pub enum Request {
         #[serde(default = "yes")]
         use_marks: bool,
     },
-    /// Ripple Overwrite (Shift+F10): replace the In–Out range or the clip at `at`.
+    /// Ripple Overwrite (Shift+F10): replace the In–Out range or the clip at
+    /// `at`. The marks clear after the edit.
     #[serde(rename = "edit.ripple_overwrite")]
     EditRippleOverwrite {
         #[serde(flatten)]
@@ -1165,6 +1179,9 @@ pub enum Request {
         /// `false` ignores the timeline In/Out and replaces the clip at `at`.
         #[serde(default = "yes")]
         use_marks: bool,
+        /// `true` keeps the timeline In and Out after the edit.
+        #[serde(default)]
+        keep_marks: bool,
     },
 
     /// Place On Top (F12): on the first track above every clip in its span
@@ -1680,9 +1697,18 @@ pub enum Request {
     /// A picture with one sound clip takes no fix that moves a clip later.
     /// `timecode` (Resync Clip) lines the clip up with the timeline
     /// timecode instead, whether it is out of sync with its links or not.
-    /// One undo step.
+    /// One undo step. Returns the `clip`.
     #[serde(rename = "edit.resync")]
-    EditResync { clip: ClipRef, how: Resync },
+    EditResync {
+        /// Only `timecode` can leave it out: then the clip at `at` that is off
+        /// its source timecode moves. Clips on locked tracks do not count.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        how: Resync,
+        /// Only without `clip`. Default: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+    },
     /// Move clips' head or tail to `at` (Trim Start/End to Playhead).
     #[serde(rename = "edit.trim_to_playhead")]
     EditTrimToPlayhead {
@@ -1903,8 +1929,9 @@ pub enum Request {
         #[serde(default = "one")]
         count: u32,
     },
-    /// Remove a track; one with clips needs `force`. V1 stays. Tracks above
-    /// (or below) it are renumbered.
+    /// Remove a track; one with clips needs `force`. The last video track
+    /// and the last audio track stay. Tracks above (or below) it are
+    /// renumbered: without V1, V2 becomes V1.
     #[serde(rename = "track.remove")]
     TrackRemove {
         track: String,
@@ -6146,13 +6173,14 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tracks: Option<crate::model::AngleTracks>,
     },
-    /// Set the In and/or Out of the Multi Source viewer, of a generator open
-    /// as the source, or of a compound clip open in the Source viewer. `out`
-    /// is exclusive. In the Multi Source viewer they are frames of its scroll
-    /// area and hold for each camera. The files' own source marks do not
-    /// change. A change of bin clears them. A generator's marks last until
-    /// another source opens, and they are not in the project. A compound
-    /// clip's marks are in the project, as `media.marks.set` sets them.
+    /// Set the In and/or Out of the Multi Source viewer, of a generator or a
+    /// timeline clip open as the source, or of a compound clip open in the
+    /// Source viewer. `out` is exclusive. In the Multi Source viewer they are
+    /// frames of its scroll area and hold for each camera. The files' own
+    /// source marks do not change. A change of bin clears them. The marks of
+    /// a generator or a timeline clip last until another source opens, and
+    /// they are not in the project. A compound clip's marks are in the
+    /// project, as `media.marks.set` sets them.
     #[serde(rename = "viewer.marks.set")]
     ViewerMarksSet {
         #[serde(rename = "in", default)]
@@ -6165,8 +6193,9 @@ pub enum Request {
         #[serde(default)]
         duration: Option<DurationSpec>,
     },
-    /// Clear the In and Out of the Multi Source viewer, of a generator open as
-    /// the source, or of a compound clip open in the Source viewer.
+    /// Clear the In and Out of the Multi Source viewer, of a generator or a
+    /// timeline clip open as the source, or of a compound clip open in the
+    /// Source viewer.
     #[serde(rename = "viewer.marks.clear")]
     ViewerMarksClear {},
     /// Viewer framing and safe-area guides (decision D90). Stored in
@@ -6245,13 +6274,21 @@ pub enum Request {
     ViewerFrame { mode: ViewerFrame },
     /// Open a media item in the viewer as Source Clip, optionally at a source
     /// time. With `generator`, open that generator as a source of 5 s. With
-    /// `compound`, open a compound clip of the Media tab. The timeline does
-    /// not change.
+    /// `compound`, open a compound clip of the Media tab. With `clip`, open
+    /// the file of a timeline clip. The timeline does not change.
     #[serde(rename = "viewer.load")]
     ViewerLoad {
-        /// Media id (`m1`). Omitted when `generator` or `compound` is set.
+        /// Media id (`m1`). Omitted when `generator`, `compound` or `clip` is set.
         #[serde(default)]
         media: String,
+        /// A timeline clip: an id (`c3`), or the clip under a frame of a track
+        /// (`V1@1m`). Its file opens with the source range of the clip as In
+        /// and Out. These marks are the viewer's: the file's own
+        /// marks do not change. Without `at`, the playhead goes to the source
+        /// frame in line with the timeline playhead. When that frame is before
+        /// the start of the file, it goes to the In.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<String>,
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,

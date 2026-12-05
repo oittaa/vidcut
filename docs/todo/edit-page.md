@@ -7,7 +7,10 @@
 - Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
 - Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849–850, 903–908).
 - The tools Selection (A), Trim (T), Dynamic Trim (W) and Blade (B) (pp. 827–828, 950, 1061–1063, 1085–1086).
-- The edit overlay of the Timeline Viewer, and the edit buttons of the toolbar (pp. 819–820, 828).
+- The edit buttons of the toolbar (p. 828).
+- The preference "Timeline overlay retains the last performed action" (p. 820).
+- Insert on the Edit page cuts and moves the clips of all tracks (1 case). vidcut moves only Track 1.
+- Measure a drop from the Media Pool with Ctrl or Shift held.
 - Insert, Overwrite, Replace, Fit to Fill, Place On Top, Ripple Overwrite and Append at End, with F9 to F12 (pp. 889–890, 981–992).
 - Three- and four-point edits, split marks and preview marks (pp. 973–977).
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
@@ -45,15 +48,21 @@
 - Measure Delete on a through edit whose linked parts do not join, for example with the picture of one part off.
 - Measure the playhead after a Delete of a timeline In/Out range, on each page.
 - Measure a lift and a delete with Ripple On off of a clip with a part on a locked track.
+- Select several tracks on the Audio page with Ctrl+click, and remove them with Delete Tracks.
+- Measure Delete Track on a locked track and on a pair with a locked track, on each page.
 - Measure Trim > Roll > Start to Playhead with a clip selected and the playhead outside it. 1 case changed nothing.
 - Measure Paste with a clip selected, with several clips copied together, and into another timeline.
 - The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
-- A double-click on a clip on the Edit page opens the clip in the Source Viewer (1 case).
+- Measure a double-click on a clip on the Edit page, with the lined-up source frame after the end of the media.
+- Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
+- Trims through the Source Viewer (pp. 947–948). A new In or Out of an open timeline clip resizes the clip, or ripples with the Trim tool. Shift slips it.
 - Owner to decide: keep T for the Transform handles on the Cut page. T does nothing on the Cut page of Resolve.
 - Owner to decide: keep Open in Timeline, Decompose in Place and the double-click on a compound clip on the Cut page. Resolve has them only on the Edit page.
 - Owner to decide: keep Ctrl+click and Shift+click for several clips on the Cut page. There, Resolve selects only the clicked clip.
 - Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
 - Measure a Ctrl+click on a second edit on the Cut page again. 8 tries replaced the selection, and 1 case trimmed both edits.
 - Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
-- Measure the timeline marks after Insert, Overwrite and Place On Top on the Cut page.
+- Measure Smart Insert, Place On Top, Ripple Overwrite and Append with a lone timeline In or Out on the Cut page.
+- Measure the timeline marks after Ripple Overwrite of the Timeline Viewer overlay. vidcut keeps them.
+- Cut page ruler: an orange chevron at the timeline In, no mark at the Out, and the range bar at the top (spec §7.1).
 - Measure Insert and Place On Top with a lone timeline Out and more picture-only files.

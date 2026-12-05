@@ -1397,7 +1397,7 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
         | Request::EditDeleteRange { .. }
         | Request::EditCut { .. }
         | Request::EditCloseGap { .. } => result.get("playhead").is_some(),
-        Request::EditAppend(_)
+        Request::EditAppend { .. }
         | Request::EditPlaceOnTop { .. }
         | Request::EditSmartInsert { .. }
         | Request::EditInsert { .. }
@@ -4421,19 +4421,43 @@ fn mutate(
             transcripts::forget_empty(m);
             json!({ "media": media, "stream": stream, "changes": changes })
         }
-        Request::EditAppend(src) => {
+        Request::EditAppend {
+            source: src,
+            keep_marks,
+        } => {
             let sources = resolve_sources(p, src, env)?;
-            clip_ids(&ops::append_block(p, &sources, src.lead.unwrap_or(0))?)
+            let ids = ops::append_block(p, &sources, src.lead.unwrap_or(0))?;
+            if !keep_marks {
+                p.marks = Default::default();
+            }
+            clip_ids(&ids)
         }
         Request::EditSmartInsert {
             source: src,
             playhead: at,
+            use_marks,
         } => {
             let at = resolve(p, at, playhead)?;
             let sources = resolve_sources(p, src, env)?;
-            let edit = ops::nearest_edit(p, at);
             let lead = src.lead.unwrap_or(0);
-            let mut v = clip_ids(&ops::smart_insert_block(p, &sources, at, lead)?);
+            let marked = *use_marks && (p.marks.mark_in.is_some() || p.marks.mark_out.is_some());
+            let (start, ids) = if marked {
+                let (start, sources) = ops::marked_start(p, &sources, at, None);
+                (start, ops::insert_at_block(p, &sources, start, lead)?)
+            } else {
+                let edit = ops::nearest_edit(p, at);
+                (edit, ops::smart_insert_block(p, &sources, at, lead)?)
+            };
+            if *use_marks {
+                p.marks = Default::default();
+            }
+            let edit = ids
+                .iter()
+                .filter_map(|id| p.clip(id))
+                .map(|c| c.start - lead.max(0))
+                .min()
+                .unwrap_or(start);
+            let mut v = clip_ids(&ids);
             v["at"] = json!(edit);
             v
         }
@@ -4593,6 +4617,7 @@ fn mutate(
             source: src,
             at,
             use_marks,
+            keep_marks,
         } => {
             let at = match at {
                 Some(t) => Some(resolve(p, t, playhead)?),
@@ -4609,6 +4634,9 @@ fn mutate(
             let ids = without_marks(p, !use_marks, |p| {
                 ops::ripple_overwrite_block(p, &sources, at, lead)
             })?;
+            if *use_marks && !keep_marks {
+                p.marks = Default::default();
+            }
             clip_ids(&ids)
         }
         Request::EditSplit { at, clips, alone } => {
@@ -4928,10 +4956,20 @@ fn mutate(
             ops::audio_roll(p, &id, *edge, delta)?;
             Value::Null
         }
-        Request::EditResync { clip, how } => {
-            let id = resolve_clip(p, clip, playhead)?;
+        Request::EditResync { clip, how, at } => {
+            let id = match clip {
+                Some(_) if at.is_some() => {
+                    return Err(Error::usage("edit.resync takes `clip` or `at`, not both"));
+                }
+                Some(c) => resolve_clip(p, c, playhead)?,
+                None if *how == crate::request::Resync::Timecode => {
+                    let at = speed_at(p, at.as_ref(), playhead, "edit.resync")?;
+                    ops::linked::timecode_target(p, &[], at)?
+                }
+                None => return Err(Error::usage("edit.resync needs `clip` for this `how`")),
+            };
             ops::linked::resync(p, &id, *how)?;
-            Value::Null
+            json!({ "clip": id })
         }
         Request::ClipLink { clips } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;

@@ -348,6 +348,7 @@ pub struct TimelineView {
     pub smart: smart::Idle,
     pub marker_dialog: Option<MarkerDialog>,
     pub duration_dialog: Option<String>,
+    pub delete_track: Option<String>,
     pub speed_dialog: Option<SpeedDialog>,
     pub section_list: Option<SectionSpeed>,
     pub section_dialog: Option<SectionSpeed>,
@@ -421,6 +422,7 @@ impl Default for TimelineView {
             smart: smart::Idle::default(),
             marker_dialog: None,
             duration_dialog: None,
+            delete_track: None,
             speed_dialog: None,
             section_list: None,
             section_dialog: None,
@@ -1546,6 +1548,7 @@ impl Workspace {
         self.multicam_window_tick(ui.ctx());
         self.compound_tc_window_tick(ui.ctx());
         self.duration_window(ui.ctx());
+        self.delete_track_window(ui.ctx());
         self.fade_window(ui.ctx());
         self.speed_window(ui.ctx());
         self.section_list(ui);
@@ -2159,10 +2162,11 @@ impl Workspace {
                 ui.close();
             }
         }
-        let target = (self.project()).and_then(|p| resync_target(p, &self.snap.selection.clips));
+        let target = (self.project())
+            .and_then(|p| ops::linked::timecode_target(p, &self.snap.selection.clips, at).ok());
         if ui
             .add_enabled(target.is_some(), egui::Button::new("Resync Clip"))
-            .on_disabled_hover_text("Select a clip that is off its source timecode")
+            .on_disabled_hover_text("Select or put the playhead on a clip off its timecode")
             .clicked()
         {
             if let Some(id) = target {
@@ -2388,20 +2392,37 @@ impl Workspace {
                     self.send("track.add", json!({ "kind": "subtitle" }));
                     ui.close();
                 }
-                if t.id != MAIN {
-                    let n = t.clips.len();
-                    let text = if n == 0 {
-                        "Delete Track".to_string()
-                    } else {
-                        format!("Delete Track and Its {n} Clip(s)")
-                    };
-                    if ui.button(text).clicked() {
-                        self.send("track.remove", json!({ "track": t.id, "force": true }));
-                        if self.target.as_deref() == Some(t.id.as_str()) {
-                            self.target = None;
+                let pair: Vec<&Track> = std::iter::once(t)
+                    .chain(
+                        geometry::over(p, t)
+                            .filter(|a| rows.rows.iter().all(|r| &r.track != a))
+                            .and_then(|a| p.track(&a))
+                            .filter(|a| a.number() == t.number()),
+                    )
+                    .collect();
+                let n: usize = pair.iter().map(|x| x.clips.len()).sum();
+                let text = if n == 0 {
+                    "Delete Track".to_string()
+                } else {
+                    format!("Delete Track and Its {n} Clip(s)")
+                };
+                let kept = pair.iter().any(|x| ops::last_of_kind(p, x));
+                if ui.add_enabled(!kept, egui::Button::new(text)).clicked() {
+                    let commands: Vec<Value> = pair
+                        .iter()
+                        .map(|x| {
+                            let params = json!({ "track": x.id, "force": true });
+                            json!({ "method": "track.remove", "params": params })
+                        })
+                        .collect();
+                    let label = format!("Delete Track {}", t.id);
+                    self.send("apply", json!({ "commands": commands, "label": label }));
+                    if pair.iter().all(|x| !x.locked) {
+                        for x in &pair {
+                            self.renumber_after(&x.id);
                         }
-                        ui.close();
                     }
+                    ui.close();
                 }
                 if t.has_sound() {
                     self.track_type_menu(ui, t);
@@ -2573,7 +2594,7 @@ impl Workspace {
             }
             let pick = self.track_label(&mut child, parts.label, &t.id, p, false);
             area.union(pick)
-                .context_menu(|ui| self.audio_header_menu(ui, t));
+                .context_menu(|ui| self.audio_header_menu(ui, p, t));
             if let Some(at) = parts.name {
                 format_label(&child, at, t);
             }
@@ -2713,22 +2734,62 @@ impl Workspace {
         }
     }
 
-    fn audio_header_menu(&mut self, ui: &mut egui::Ui, t: &Track) {
+    fn audio_header_menu(&mut self, ui: &mut egui::Ui, p: &Project, t: &Track) {
         if ui.button("Add Audio Track").clicked() {
             self.send("track.add", json!({ "kind": "audio" }));
             ui.close();
         }
         self.track_type_menu(ui, t);
         let text = match t.clips.len() {
-            0 => "Remove Track".to_string(),
-            n => format!("Remove Track and Its {n} Clip(s)"),
+            0 => "Delete Track".to_string(),
+            n => format!("Delete Track and Its {n} Clip(s)"),
         };
         if ui.button(text).clicked() {
-            self.send("track.remove", json!({ "track": t.id, "force": true }));
-            if self.target.as_deref() == Some(t.id.as_str()) {
-                self.target = None;
+            match (ops::last_of_kind(p, t), t.clips.is_empty()) {
+                (true, _) => {}
+                (false, false) => self.timeline.delete_track = Some(t.id.clone()),
+                (false, true) => self.remove_track(&t.id),
             }
             ui.close();
+        }
+    }
+
+    fn remove_track(&mut self, id: &str) {
+        self.send("track.remove", json!({ "track": id, "force": true }));
+        let locked = self
+            .project()
+            .and_then(|p| p.track(id))
+            .is_some_and(|t| t.locked);
+        if !locked {
+            self.renumber_after(id);
+        }
+    }
+
+    fn renumber_after(&mut self, removed: &str) {
+        self.target = self.target.as_deref().and_then(|x| renumbered(x, removed));
+        self.timeline.enlarged = self
+            .timeline
+            .enlarged
+            .as_deref()
+            .and_then(|x| renumbered(x, removed));
+    }
+
+    fn delete_track_window(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.timeline.delete_track.take() else {
+            return;
+        };
+        let (mut open, mut delete, mut cancel) = (true, false, false);
+        super::dialog::window(ctx, "Delete Track?", &mut open, |ui| {
+            ui.label("The selection has active data.");
+            super::dialog::footer(ui, |ui| {
+                delete = super::dialog::main_button(ui, "Delete", true);
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if delete {
+            self.remove_track(&id);
+        } else if open && !cancel {
+            self.timeline.delete_track = Some(id);
         }
     }
 
@@ -3042,6 +3103,17 @@ impl Workspace {
         {
             self.new_subclip = Some(NewSubclip::new(media, *range));
             self.timeline.snap_flipped = false;
+            return;
+        }
+        if let Some(item) = self.overlay_item(pos, &d.drag.gesture) {
+            if released {
+                self.overlay_drop(item, &d.drag.gesture);
+                self.timeline.snap_flipped = false;
+                return;
+            }
+            d.preview = Preview::default();
+            self.timeline.drag = Some(d);
+            repaint_in(ui.ctx(), HELD_FRAME);
             return;
         }
         if matches!(
@@ -3397,6 +3469,13 @@ impl Workspace {
                 && let Some(track) = TrackRef::of_clip(p, outgoing)
             {
                 self.open_trim_editor(c.end(), track);
+            } else if let Hit::Clip(id) | Hit::Slip(id) = &what
+                && self.effects_page.page == Page::Edit
+                && p.clip(id).is_some_and(|c| {
+                    c.compound.is_none() && !c.is_generator() && p.pooled(&c.media).is_some()
+                })
+            {
+                self.send("viewer.load", json!({ "clip": id }));
             }
             return;
         }
@@ -4392,7 +4471,7 @@ impl Workspace {
             theme::colors().clip,
         );
         painter.galley(at, galley, Color32::WHITE);
-        if d.preview.request.is_none() {
+        if d.preview.request.is_none() && self.overlay_item(pos, &d.drag.gesture).is_none() {
             painter.text(
                 at + vec2(0.0, 20.0),
                 Align2::LEFT_TOP,
@@ -5367,16 +5446,19 @@ enum Toolbar {
     Summary,
 }
 
-fn resync_target(p: &Project, ids: &[String]) -> Option<String> {
-    let off: Vec<&Clip> = (ids.iter())
-        .filter_map(|id| p.clip(id))
-        .filter(|c| ops::linked::timecode_offset(p, c).is_some())
-        .collect();
-    let group = |c: &Clip| (c.link, c.link.is_none().then(|| c.id.clone()));
-    let first = off.first()?;
-    off.iter()
-        .all(|c| group(c) == group(first))
-        .then(|| off.iter().find(|c| c.video).unwrap_or(first).id.clone())
+fn renumbered(id: &str, removed: &str) -> Option<String> {
+    let split = |x: &str| {
+        let n: usize = x.get(1..)?.parse().ok()?;
+        Some((x.get(..1)?.to_string(), n))
+    };
+    let (Some((k, n)), Some((rk, rn))) = (split(id), split(removed)) else {
+        return Some(id.to_string());
+    };
+    match (k == rk, n.cmp(&rn)) {
+        (true, std::cmp::Ordering::Equal) => None,
+        (true, std::cmp::Ordering::Greater) => Some(format!("{k}{}", n - 1)),
+        _ => Some(id.to_string()),
+    }
 }
 
 #[cfg(test)]

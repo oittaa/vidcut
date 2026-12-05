@@ -122,10 +122,10 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Links, Link Clips, Linked Selection | no control; Linked Selection is on, and no out-of-sync box shows (measured) | yes (pp. 913–917) | §6 | Cut page, with the out-of-sync box; [owner decides](../todo/edit-page.md) |
 | Resync Clip | yes (pp. 646, 711) | not named | §6 | Cut page; [open cases](../todo/gaps.md) |
 | Smart Indicator, Smart Insert | yes (pp. 696–697) | no; Insert edits at the playhead (pp. 889, 982) | §7.1, §7.2 | Cut page |
-| Append | a button (pp. 696–697) | Append at End, Shift+F12 (pp. 820, 890) | §7.2 | Cut page |
-| Ripple Overwrite | a button (pp. 696, 698) | the edit overlay, Shift+F10 (pp. 819–820, 890) | §7.2 | Cut page |
-| Overwrite | F10 (p. 701) | the edit overlay, F10 (pp. 819–820, 889) | §7.2 | Cut page |
-| Place On Top | a button (pp. 696, 699–700) | the edit overlay, F12 (pp. 819–820, 890) | §7.2 | Cut page |
+| Append | a button (pp. 696–697) | Append at End, Shift+F12 (pp. 820, 890) | §7.2 | Cut page; the edit overlay of the Edit page |
+| Ripple Overwrite | a button (pp. 696, 698) | the edit overlay, Shift+F10 (pp. 819–820, 890) | §7.2 | Cut page; the edit overlay of the Edit page |
+| Overwrite | F10 (p. 701) | the edit overlay, F10 (pp. 819–820, 889) | §7.2 | Cut page; the edit overlay of the Edit page |
+| Place On Top | a button (pp. 696, 699–700) | the edit overlay, F12 (pp. 819–820, 890) | §7.2 | Cut page; the edit overlay of the Edit page |
 | Close Up | yes (pp. 698–699) | not named | §7.2 | Cut page |
 | Source Overwrite | yes (pp. 700–701) | Insert Selected Clips Using Timecode (pp. 895, 991) | §7.2 | Cut page |
 | Replace, Fit to Fill | no | yes (pp. 820, 983–988) | — | no |
