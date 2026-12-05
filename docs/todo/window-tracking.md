@@ -1,10 +1,7 @@
 # Window tracking
 
 - Show Track, Copy Track Data and Paste Track Data in the Options menu of the Tracker palette.
-- Measure what the Perspective 3D curve of the Tracker graph plots, and its number. Then draw it.
-- Measure if a Frame mode change moves the curves of the Tracker graph.
 - Track a window on under a transition, to the end of the video of the clip under it.
-- Measure which changes of the shape of a window make a Frame mode keyframe. Then make those keyframes.
 - Measure if Input Sizing or a grade before the clip grade changes the picture that the window tracker reads.
 - A row for the keyframe track of each window in the Keyframes panel, under the row of its node.
 - The Point Tracker and the FX mode of the palette.

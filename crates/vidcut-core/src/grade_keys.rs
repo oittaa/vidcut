@@ -521,6 +521,174 @@ fn each_moves(
     moves.filter(|m| m.len() == count)
 }
 
+fn softs(s: &WindowShape) -> Vec<f64> {
+    match s {
+        WindowShape::Linear { soft, .. } => soft.to_vec(),
+        WindowShape::Circle { soft }
+        | WindowShape::Curve { soft, .. }
+        | WindowShape::Gradient { soft } => vec![*soft],
+        WindowShape::Polygon { .. } => Vec::new(),
+    }
+}
+
+fn edges(s: &WindowShape) -> [f64; 2] {
+    match s {
+        WindowShape::Polygon {
+            inside, outside, ..
+        }
+        | WindowShape::Curve {
+            inside, outside, ..
+        } => [*inside, *outside],
+        _ => [0.0; 2],
+    }
+}
+
+pub(crate) fn corners(s: &WindowShape) -> Vec<[f64; 2]> {
+    match s {
+        WindowShape::Linear { points, .. } => points.to_vec(),
+        WindowShape::Polygon { points, .. } => points.clone(),
+        WindowShape::Curve { points, .. } => points.iter().flatten().copied().collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn shape_moved(shape: &WindowShape, by: &WindowMove, sign: f64) -> WindowShape {
+    let mut out = shape.clone();
+    let soft_by = (by.soft.len() == softs(shape).len()).then_some(by.soft.as_slice());
+    let points_by = (by.points.len() == corners(shape).len()).then_some(by.points.as_slice());
+    let add = |v: &mut f64, d: f64| *v = (*v + sign * d).max(0.0);
+    let go = |q: &mut [f64; 2], d: &[f64; 2]| *q = [q[0] + sign * d[0], q[1] + sign * d[1]];
+    match &mut out {
+        WindowShape::Linear { soft, points } => {
+            for (v, d) in soft.iter_mut().zip(soft_by.unwrap_or_default()) {
+                add(v, *d);
+            }
+            for (q, d) in points.iter_mut().zip(points_by.unwrap_or_default()) {
+                go(q, d);
+            }
+        }
+        WindowShape::Circle { soft } | WindowShape::Gradient { soft } => {
+            if let Some([d]) = soft_by {
+                add(soft, *d);
+            }
+        }
+        WindowShape::Polygon {
+            points,
+            inside,
+            outside,
+        } => {
+            add(inside, by.inside);
+            add(outside, by.outside);
+            for (q, d) in points.iter_mut().zip(points_by.unwrap_or_default()) {
+                go(q, d);
+            }
+        }
+        WindowShape::Curve {
+            points,
+            soft,
+            inside,
+            outside,
+            ..
+        } => {
+            if let Some([d]) = soft_by {
+                add(soft, *d);
+            }
+            add(inside, by.inside);
+            add(outside, by.outside);
+            let all = points.iter_mut().flatten();
+            for (q, d) in all.zip(points_by.unwrap_or_default()) {
+                go(q, d);
+            }
+        }
+    }
+    out
+}
+
+fn joined<T: Copy + Default>(a: &[T], b: &[T], f: impl Fn(T, T) -> T) -> Vec<T> {
+    match (a.is_empty(), b.is_empty()) {
+        (true, true) => Vec::new(),
+        (true, false) => b.iter().map(|y| f(T::default(), *y)).collect(),
+        (false, true) => a.iter().map(|x| f(*x, T::default())).collect(),
+        _ if a.len() == b.len() => a.iter().zip(b).map(|(x, y)| f(*x, *y)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn apart<T: Copy + Default + PartialEq>(a: Vec<T>, b: Vec<T>, f: impl Fn(T, T) -> T) -> Vec<T> {
+    let all: Vec<T> = match a.len() == b.len() {
+        true => a.iter().zip(&b).map(|(x, y)| f(*x, *y)).collect(),
+        false => Vec::new(),
+    };
+    match all.iter().all(|v| *v == T::default()) {
+        true => Vec::new(),
+        false => all,
+    }
+}
+
+impl WindowMove {
+    pub fn between(frame: i64, from: &GradeWindow, to: &GradeWindow) -> WindowMove {
+        let ([ai, ao], [bi, bo]) = (edges(&from.shape), edges(&to.shape));
+        WindowMove {
+            frame,
+            size: to.size - from.size,
+            aspect: to.aspect - from.aspect,
+            pan: to.pan - from.pan,
+            tilt: to.tilt - from.tilt,
+            rotate: to.rotate - from.rotate,
+            opacity: to.opacity - from.opacity,
+            soft: apart(softs(&from.shape), softs(&to.shape), |x, y| y - x),
+            inside: bi - ai,
+            outside: bo - ao,
+            points: apart(corners(&from.shape), corners(&to.shape), |x, y| {
+                [y[0] - x[0], y[1] - x[1]]
+            }),
+        }
+    }
+
+    pub fn added(&self, more: &WindowMove) -> WindowMove {
+        fn summed<T: Copy + Default>(a: &[T], b: &[T], f: impl Fn(T, T) -> T) -> Vec<T> {
+            match a.is_empty() || b.is_empty() || a.len() == b.len() {
+                true => joined(a, b, f),
+                false => b.to_vec(),
+            }
+        }
+        WindowMove {
+            frame: self.frame,
+            size: self.size + more.size,
+            aspect: self.aspect + more.aspect,
+            pan: self.pan + more.pan,
+            tilt: self.tilt + more.tilt,
+            rotate: self.rotate + more.rotate,
+            opacity: self.opacity + more.opacity,
+            soft: summed(&self.soft, &more.soft, |x, y| x + y),
+            inside: self.inside + more.inside,
+            outside: self.outside + more.outside,
+            points: summed(&self.points, &more.points, |x, y| {
+                [x[0] + y[0], x[1] + y[1]]
+            }),
+        }
+    }
+
+    fn blended(&self, to: &WindowMove, (t, frame): (f64, i64)) -> WindowMove {
+        let one = |x: f64, y: f64| x + (y - x) * t;
+        WindowMove {
+            frame,
+            size: one(self.size, to.size),
+            aspect: one(self.aspect, to.aspect),
+            pan: one(self.pan, to.pan),
+            tilt: one(self.tilt, to.tilt),
+            rotate: one(self.rotate, to.rotate),
+            opacity: one(self.opacity, to.opacity),
+            soft: joined(&self.soft, &to.soft, one),
+            inside: one(self.inside, to.inside),
+            outside: one(self.outside, to.outside),
+            points: joined(&self.points, &to.points, |x, y| {
+                [one(x[0], y[0]), one(x[1], y[1])]
+            }),
+        }
+    }
+}
+
 impl GradeWindow {
     pub fn untracked(&self) -> GradeWindow {
         GradeWindow {
@@ -610,17 +778,10 @@ impl GradeWindow {
             Some(i) => (&self.moves[i - 1], Some(&self.moves[i])),
         };
         let Some(b) = b else {
-            return Some(*a);
+            return Some(a.clone());
         };
         let t = (frame - a.frame as f64) / (b.frame - a.frame) as f64;
-        let one = |x: f64, y: f64| x + (y - x) * t;
-        Some(WindowMove {
-            frame: frame.floor() as i64,
-            size: one(a.size, b.size),
-            pan: one(a.pan, b.pan),
-            tilt: one(a.tilt, b.tilt),
-            rotate: one(a.rotate, b.rotate),
-        })
+        Some(a.blended(b, (t, frame.floor() as i64)))
     }
 
     pub fn placed_at(&self, frame: f64) -> GradeWindow {
@@ -661,11 +822,23 @@ impl GradeWindow {
     }
 
     pub fn moved(&self, by: &WindowMove) -> GradeWindow {
+        self.shifted(by, 1.0)
+    }
+
+    pub fn unmoved(&self, by: &WindowMove) -> GradeWindow {
+        self.shifted(by, -1.0)
+    }
+
+    fn shifted(&self, by: &WindowMove, sign: f64) -> GradeWindow {
+        let share = |v: f64, d: f64| (v + sign * d).clamp(0.0, 100.0);
         GradeWindow {
-            size: (self.size + by.size).max(0.0),
-            pan: self.pan + by.pan,
-            tilt: self.tilt + by.tilt,
-            rotate: self.rotate + by.rotate,
+            size: (self.size + sign * by.size).max(0.0),
+            aspect: share(self.aspect, by.aspect),
+            pan: self.pan + sign * by.pan,
+            tilt: self.tilt + sign * by.tilt,
+            rotate: self.rotate + sign * by.rotate,
+            opacity: share(self.opacity, by.opacity),
+            shape: shape_moved(&self.shape, by, sign),
             ..self.clone()
         }
     }

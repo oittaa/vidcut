@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::error::{Error, Result};
+use crate::grade_keys::corners;
 use crate::model::{
     CurvePoint, DynamicsProfile, Grade, GradeKeyKind, GradeNode, GradeWindow, Project, WindowKey,
     WindowKind, WindowMove, WindowShape, WindowTrack,
@@ -360,10 +361,7 @@ fn started(w: &mut GradeWindow, head: i64) {
     if w.moves.is_empty() {
         w.moves.push(WindowMove {
             frame: head,
-            size: 0.0,
-            pan: 0.0,
-            tilt: 0.0,
-            rotate: 0.0,
+            ..WindowMove::default()
         });
     }
 }
@@ -380,16 +378,7 @@ fn keyed_move(w: &mut GradeWindow, frame: i64) -> Result<&mut WindowMove> {
             true => w.move_at(frame as f64).ok_or_else(|| {
                 Error::invalid("a window with no Frame mode keyframe has no blend")
             })?,
-            false => {
-                let shown = w.placed_at(frame as f64);
-                WindowMove {
-                    frame,
-                    size: shown.size - w.size,
-                    pan: shown.pan - w.pan,
-                    tilt: shown.tilt - w.tilt,
-                    rotate: shown.rotate - w.rotate,
-                }
-            }
+            false => WindowMove::between(frame, w, &w.placed_at(frame as f64)),
         };
         w.moves.insert(i, WindowMove { frame, ..now });
     }
@@ -506,31 +495,55 @@ pub fn set_frame(
 ) -> Result<()> {
     let moved = WindowChange {
         size: c.size,
+        aspect: c.aspect,
         pan: c.pan,
         tilt: c.tilt,
         rotate: c.rotate,
+        opacity: c.opacity,
+        soft: c.soft.clone(),
+        inside: c.inside,
+        outside: c.outside,
+        points: c.points.clone(),
         ..WindowChange::default()
     };
     if moved == WindowChange::default() || *c != moved {
         return Err(Error::usage(
-            "Frame mode takes `size`, `pan`, `tilt` and `rotate` only, and one of them at least",
+            "Frame mode takes the numbers of a window only: `size`, `aspect`, `pan`, `tilt`, `rotate`, `opacity`, `soft`, `inside`, `outside` and `points`",
         ));
     }
     let frame = framed(p, of, at)?;
     let head = head(p, of)?;
+    let profile = p.settings.dynamics_profile;
     edited(p, of, |g| {
-        let d = corrector(g, n)?;
-        window(d, n, i)?;
-        let w = &mut d.windows[i];
+        let shape = window(corrector(g, n)?, n, i)?
+            .placed_at(frame as f64)
+            .shape;
+        let count = corners(&shape).len();
+        let (recounted, kept) = match &moved.points {
+            Some(q) if q.len() != count => (Some(q.clone()), None),
+            q => (None, q.clone()),
+        };
+        if let Some(q) = recounted {
+            let points = WindowChange {
+                points: Some(q),
+                ..WindowChange::default()
+            };
+            keyed(g, (n, i), (Some(frame), profile), |w| changed(w, &points))?;
+        }
+        let rest = WindowChange {
+            points: kept,
+            ..moved.clone()
+        };
+        if rest == WindowChange::default() {
+            return Ok(());
+        }
+        let w = window(corrector(g, n)?, n, i)?;
         let now = w.placed_at(frame as f64);
         let mut next = now.clone();
-        changed(&mut next, &moved)?;
+        changed(&mut next, &rest)?;
         started(w, head);
         let m = keyed_move(w, frame)?;
-        m.size += next.size - now.size;
-        m.pan += next.pan - now.pan;
-        m.tilt += next.tilt - now.tilt;
-        m.rotate += next.rotate - now.rotate;
+        *m = m.added(&WindowMove::between(frame, &now, &next));
         Ok(())
     })
 }
