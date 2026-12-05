@@ -22,6 +22,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - **Smart Insert** (p. 697):
   - The Cut chapters give it no key. On the Edit page, F9 is Insert at the playhead (pp. 889, 982). vidcut gives F9 to Smart Insert (D13).
   - It inserts at the edit point of the Smart Indicator on the target track, never at any other frame.
+    - Measured on the Cut page: it inserts at the edit nearest the playhead (3 cases).
+    - At an equal distance, Resolve took the earlier edit (1 case). vidcut takes the earlier edit.
   - On Track 1, everything after it moves right by the incoming duration.
 - **Append** (Shift+F12; p. 697): it ignores the playhead, and puts the clip after the last clip.
   - Sound alone goes to the audio track after the tracks with the sound of V1. When V1 has no sound, A1 is the track of V1. Thus on an empty timeline, the clip goes to A2.
@@ -33,7 +35,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The append also fails when no frame of the sound is left.
     - The picture always keeps its full length.
 - **Ripple Overwrite** (Shift+F10; p. 698):
-  - With no timeline marks, it replaces the whole clip under the playhead.
+  - With no timeline marks, it replaces the whole clip under the playhead (measured on the Cut page, 3 cases).
   - With a timeline In/Out, it replaces exactly that range, possibly across clips.
   - In both cases, everything after it moves by (incoming − replaced) duration. The source duration always wins.
   - The button, the key and a drop treat the other tracks in the same way (D21).
@@ -43,7 +45,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - **Place On Top** (F12; pp. 699–700):
   - It goes to the first track above all clips at that position, whatever the target track.
   - It makes this track if necessary (D24).
-  - Sound alone goes to a new audio track after the last audio track. An empty track does not take it. Then the playhead is at the end of the new clip (D15).
+  - Sound alone goes to a new audio track after the last audio track. An empty track does not take it.
+  - After the edit, the playhead is at the end of the new clip (D15).
   - It never ripples.
   - It aligns by the first of these rules that applies:
     1. a timeline In with the source In;
@@ -367,14 +370,13 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - After 0.8 s of hover, a drop or move onto a clip changes from replace to overwrite.
   - The manual gives no value.
 - **D15. Playhead after an edit function.**
-  - After Smart Insert, Append, Overwrite, Ripple Overwrite, Close Up or Paste, the playhead moves to the frame after the new clips.
-  - After Place On Top of sound alone, the playhead moves to the frame after the new clip. After Place On Top of a picture, the playhead stays.
+  - After Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top, Close Up or Paste, the playhead moves to the frame after the new clips.
   - The Viewer keeps its mode, so Q reviews the result (p. 696).
   - A drop does not move the playhead.
   - On the Edit page, an overwrite edit moves the playhead to the end of the new clip (p. 898).
   - The Cut chapters do not say where the playhead goes. They name only Source Overwrite from the Sync Bin (p. 710).
-    - Measured on the Cut page: Place On Top of sound alone, Close Up and Source Overwrite.
-    - Not measured on the Cut page: Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top of a picture and Paste ([todo](../todo/edit-page.md)).
+    - Measured on the Cut page: Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top and Paste (3 cases each). The clip had picture and sound.
+    - Also measured on the Cut page: Place On Top of sound alone, Close Up and Source Overwrite.
 - **D18. Drop and move targets.**
   - Within 6 px of an edit point, a drop inserts there.
   - Several clips always overwrite.

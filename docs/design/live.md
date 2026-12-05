@@ -1089,6 +1089,14 @@ The bar and the Jobs button:
 - `SourceLining::Grid` is the reference rule of Source Overwrite in the grid. Why: it is not the rule of the Media tab.
 - `Workspace::multi_view` gives each cell the frame of its file. `Workspace::camera_grid` draws the grid.
 
+**The Multicam view** ([spec §3](../spec/media-pool.md#3-media-pool-ch-34-pp-653675)).
+
+- `Live.multicam` and `Live.angle_tracks` are states of the viewer, for this session. `viewer.set` sets them.
+- The grid runs on `ViewerMode::Timeline`. Thus the transport and the sound stay the timeline's.
+- `multicam_at` picks the multicam clip at the playhead. `angle_cells` gives each cell the file and the frame of its angle.
+- `camera_grid` gives the number of the clicked cell. Thus an angle with no file at the playhead takes a click too.
+- `Workspace::multicam_view` then sends `multicam.cut` with the playhead as `at`.
+
 **The Sync Bin** ([spec §7.4](../spec/edit-functions.md#74-sync-bin-pp-708710)).
 
 - `LeftTab::SyncBin` is only a state of the GUI. Live has no Sync Bin mode. Thus the grid runs on `ViewerMode::Timeline`, and the transport and the sound stay the timeline's.

@@ -3,6 +3,7 @@
 - The Effects Library and the Edit Index at the left of the Edit page (pp. 794, 802–810).
 - Subtitles in the Timeline Viewer while the Source Viewer has the focus.
 - The Offline and Audio Track modes of the Source Viewer (p. 815).
+- The Multicam grid in the Source Viewer, while the Timeline Viewer shows the timeline (p. 1041).
 - Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
 - Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849–850, 903–908).
 - The tools Selection (A), Trim (T), Dynamic Trim (W) and Blade (B) (pp. 827–828, 950, 1061–1063, 1085–1086).
@@ -35,7 +36,6 @@
 - Owner to decide: keep F9, Shift+F10, F12 and Shift+F12 for the edit buttons of the Cut page. Reason: a key is faster than a click.
 - Owner to decide: keep the transport keys with † on the Cut page: Home, End, the arrows, Shift+I and Shift+O. Reason: fast cuts move by key.
 - Owner to decide: keep the volume line on the Cut page, with a drag that sets the clip gain. Reason: it sets levels faster than the Inspector.
-- Measure the playhead on the Cut page after Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top of a picture and Paste.
 - Measure which keys with † in spec §11 the Cut page takes: F9 to F12, Shift+V, Ctrl and the arrows, R, Home, End, Shift+I and Shift+O.
 - Measure `,` and `.` with an edit selected on the Cut page, and Shift with them on each page.
 - Measure Delete, Backspace, Shift+Backspace and Alt+Delete on the Cut page and on the Edit page.

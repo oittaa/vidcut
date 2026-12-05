@@ -650,6 +650,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         source_grid: Default::default(),
         multi_marks: Default::default(),
         multi_alone: false,
+        multicam: false,
+        angle_tracks: Default::default(),
         tape: Arc::new(Vec::new()),
         selection: Selection::default(),
         pool: PoolView::default(),
@@ -750,6 +752,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         source_grid: Default::default(),
         multi_marks: Default::default(),
         multi_alone: false,
+        multicam: false,
+        angle_tracks: Default::default(),
         multi_bin: None,
         multi_position: 0,
         multi_media: None,
@@ -1079,6 +1083,8 @@ struct Live {
     source_grid: Arc<vidcut_core::multicam::SourceGrid>,
     multi_marks: vidcut_core::model::Marks,
     multi_alone: bool,
+    multicam: bool,
+    angle_tracks: vidcut_core::model::AngleTracks,
     multi_bin: Option<String>,
     multi_position: i64,
     multi_media: Option<String>,
@@ -1844,6 +1850,8 @@ impl Live {
             source_grid: self.source_grid.clone(),
             multi_marks: self.multi_marks.clone(),
             multi_alone: self.multi_alone,
+            multicam: self.multicam,
+            angle_tracks: self.angle_tracks,
             tape: self.tape.clone(),
             selection: self.selection.clone(),
             pool: self.pool.clone(),
@@ -3522,13 +3530,36 @@ impl Live {
                 )
             }
             Request::ViewerSet {
-                mode,
+                mut mode,
                 display,
                 reset_timer1,
                 paste,
                 angle,
                 alone,
-            } => self.viewer_set(mode, display, reset_timer1, paste, angle, alone),
+                multicam,
+                tracks,
+            } => {
+                if let Some(t) = tracks {
+                    self.angle_tracks = t;
+                }
+                if let Some(on) = multicam {
+                    self.multicam = on;
+                    mode = mode.or(on.then_some(ViewerMode::Timeline));
+                }
+                let rest = mode.is_some()
+                    || display.is_some()
+                    || reset_timer1
+                    || paste.is_some()
+                    || angle.is_some()
+                    || alone.is_some();
+                match rest || (multicam.is_none() && tracks.is_none()) {
+                    true => self.viewer_set(mode, display, reset_timer1, paste, angle, alone),
+                    false => {
+                        self.dirty = true;
+                        Step::Now(Ok(self.state_response()))
+                    }
+                }
+            }
             Request::ViewerMarksSet {
                 mark_in,
                 out,
@@ -5799,7 +5830,7 @@ impl Live {
             && alone.is_none()
         {
             return Step::Now(Err(Error::usage(
-                "viewer.set needs mode, display, reset_timer1, paste, angle, or alone",
+                "viewer.set needs mode, display, reset_timer1, paste, angle, alone, multicam or tracks",
             )));
         }
         let viewer = mode.unwrap_or(self.viewer);

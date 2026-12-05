@@ -588,6 +588,7 @@ impl Workspace {
         }
         let speed = if s.playing { 1.0 } else { 0.0 };
         let picked = self.camera_cells(ui, &pictures, p, &cells, speed);
+        let picked = picked.map(|i| cells[i].media.clone());
         let s = &mut self.sync_clips;
         if let Some(i) = picked.and_then(|m| {
             s.rows

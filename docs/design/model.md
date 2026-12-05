@@ -381,6 +381,10 @@ Multicam clips:
   - `played_tracks`, `render::expanded`, the pictures and dissolves inside, and `spread` use it.
   - `render::compound_tape` plays V1 and A1 of a multicam clip in the Source viewer.
 - `Project::clip_name` adds the name of the angle's track to the name of the multicam clip.
+- `multicam::cut` cuts each part at a frame with `ops::split_clip`, and gives the new part the angle. `multicam::switch` changes only `Clip::angle`.
+  - `multicam::parts_at` gives the parts of multicam clips at a frame, on the unlocked tracks that `AngleTracks` takes.
+  - `multicam::switch` skips a given part on a locked track, or on a track that `AngleTracks` does not take.
+  - `angle_count` gives the number of angles: the most video or audio tracks of the multicam clip.
 - The OTIO export writes the `Sequence Type` "Multicam Clip" and the angle of each clip (`compound_item`).
   - The import reads such a `Stack` with an angle as a multicam clip (`angle_of`). `multicam_name` takes the angle's name off the name of the clip.
 
@@ -1133,7 +1137,7 @@ Import:
     - `ops::append_block` calls `linked::with_sound_around`. It does not write over a clip ([spec §7.2](../spec/edit-functions.md#72-edit-functions)).
     - `fit_around` starts the sound after a clip at its first frame, and stops it at the next clip. `Clip::move_head` keeps it in sync. When no part fits, the edit fails.
     - `above_main_row` gives the track of sound alone in an append: the audio track after the last one with sound linked to V1.
-  - Place On Top of sound alone gives the `playhead` at the end of the new clips. `editor::moved_to` gives it, and the GUI seeks there. Place On Top of a picture gives none, so the playhead stays.
+  - After an edit function, `editor::moved_to` gives the end of the new clips, and the GUI seeks there.
   - `linked::sounds` gives the linked sound clips of a picture clip. The sound requests, the Inspector and the clip menu use it. Why: a picture clip has no sound of its own.
   - `follow::follow` moves a clip that is linked to a V1 clip by the change of the start of that clip. Thus a J/L cut keeps its offset.
   - `linked::link` gives the clips one new link number. It writes `linked_at` on each clip: `start` less `source_in`. `linked::unlink` takes the link and `linked_at` of each clip away.

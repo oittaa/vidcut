@@ -1392,10 +1392,9 @@ impl Editor {
 
 pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     let moves = match request {
-        Request::EditPlaceOnTop { .. } | Request::SubtitlesImport { .. } => {
-            result.get("playhead").is_some()
-        }
+        Request::SubtitlesImport { .. } => result.get("playhead").is_some(),
         Request::EditAppend(_)
+        | Request::EditPlaceOnTop { .. }
         | Request::EditSmartInsert { .. }
         | Request::EditInsert { .. }
         | Request::EditOverwrite { .. }
@@ -4015,6 +4014,25 @@ fn mutate(
             }
             v
         }
+        Request::MulticamCut { angle, at, tracks } => {
+            let at = speed_at(p, at.as_ref(), playhead, "multicam.cut")?;
+            json!({ "clips": crate::multicam::cut(p, *angle, at, *tracks)? })
+        }
+        Request::MulticamSwitch {
+            angle,
+            clips,
+            at,
+            tracks,
+        } => {
+            let ids = match clips.is_empty() {
+                false => ops::linked::with_ties(p, &resolve_clips(p, clips, playhead)?),
+                true => {
+                    let at = speed_at(p, at.as_ref(), playhead, "multicam.switch")?;
+                    crate::multicam::parts_at(p, at, *tracks)
+                }
+            };
+            json!({ "clips": crate::multicam::switch(p, *angle, ids, *tracks)? })
+        }
         Request::MulticamSet { group, rows } => {
             crate::multicam::set_rows(p, group, rows)?;
             let g = p.group(group).expect("just set");
@@ -4457,11 +4475,6 @@ fn mutate(
                 ops::place_on_top_block(p, &sources, at, src.lead)
             })?;
             let mut v = clip_ids(&ids);
-            if p.track(&track).is_some_and(|t| t.kind == TrackKind::Audio)
-                && let Some(end) = ids.iter().filter_map(|id| p.clip(id)).map(Clip::end).max()
-            {
-                v["playhead"] = json!(end);
-            }
             v["track"] = json!(track);
             v
         }
