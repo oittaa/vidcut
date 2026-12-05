@@ -4,7 +4,9 @@
 
 ### 8.1 Selection (pp. 719–720)
 - **Clips:**
-  - A click selects. Ctrl+click adds a clip anywhere on the timeline, and takes a selected clip out. Shift+click selects a range (p. 719).
+  - A click selects (p. 719).
+  - Command-click (Ctrl+click on Windows and Linux) adds a clip anywhere on the timeline, and takes a selected clip out (p. 719).
+  - Shift-click (Shift+click on each system) selects a range (p. 719).
   - A marquee from empty space selects what it touches.
   - A click on empty space, or Ctrl+Shift+A, deselects.
   - Each page keeps its own clip selection. A clip selected on the Cut page was not selected on the Edit page, and the reverse (2 cases).
@@ -86,7 +88,7 @@
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
   - The pointer just left or right of the edit selects one side (a resize).
-  - Ctrl+click on an edit adds it to the selection. Ctrl+click on a selected edit takes it out (p. 720).
+  - Command-click (Ctrl+click on Windows and Linux) on an edit adds it to the selection. On a selected edit, it takes it out (p. 720).
   - V selects the edit nearest the playhead. U cycles through both, incoming and outgoing.
   - In both timelines, each selected side of an edit has a bracket on the cut: ] on the outgoing side, [ on the incoming side.
   - A glow is behind each bracket. The glow pulses about once a second.
@@ -437,7 +439,7 @@
     - On the Edit page, two rolls selected with Ctrl+click trim together (1 timeline).
     - On the Cut page, a Ctrl+click or a Shift+click on a second edit replaced the selection (8 tries on 2 timelines). `.` then rolled only that edit (5 cases).
       - 1 other case trimmed both rolls.
-      - The manual says that Ctrl+click selects several edit points (p. 720). Thus this is a fault of Resolve ([gotchas](../gotchas.md#resolves-edits)).
+      - The manual says that Command-click (Ctrl+click on Windows and Linux) selects several edit points (p. 720). Thus this is a fault of Resolve ([gotchas](../gotchas.md#resolves-edits)).
       - vidcut follows the manual. On each page, Ctrl+click adds an edit to the selection, and `,` and `.` trim all the selected edits.
     - On the Cut page, one side of an edit ripples: the later clips move (3 cases).
     - On the Edit page in Selection mode, one side does not ripple. It cuts into the next clip, or it leaves a gap (3 cases). The manual says the same (p. 945).
