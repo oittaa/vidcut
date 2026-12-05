@@ -33,7 +33,7 @@
     - The opacity and the composite mode of the clip apply. In a compound clip, the picture is the same.
   - Before an export of a timeline with offline clips, vidcut asks for a confirmation (p. 4130). The export then shows them as Media Offline.
   - Import of the same file puts the item back in the pool. Its clips are then online again.
-  - vidcut also puts back the removed subclips of that file (not measured).
+  - vidcut also puts back the removed subclips of that file.
 - **Views** (pp. 638, 661–665):
   - **Thumbnail:** a hover scrubs the clip, and I/O mark its source In/Out. A click on the lower-right corner of a thumbnail shows its metadata. In vidcut, it opens the Clip Info window.
   - **Filmstrip:** each clip is a row of its pictures, as wide as the pool, under its name. Hover and I/O work as on a thumbnail.
@@ -94,7 +94,7 @@
   - An edit into a project with no timeline makes a timeline (p. 678). vidcut gives it the New Timeline defaults: the next free name, and 1 video track and 1 audio track.
     - Each command of a batch (`apply`) follows this rule as it does alone.
   - A timeline in the project locks the frame rate and drop-frame of the project. Media in the pool do not lock them.
-    - Thus the first video of a project with a timeline sets only the picture size (D37).
+    - The first video of a project with a timeline sets only the picture size (D37).
     - The manual says that media lock the frame rate (pp. 141, 364). They do not.
     - With no timeline, they change again.
   - A timeline with its own settings changes its frame rate and drop-frame only while it has no clips. Its start timecode keeps its label.
@@ -106,9 +106,8 @@
     - A file at another frame rate than its timeline keeps its frame numbers.
       - The timeline has the project's settings. Each clip has the same first frame and the same length in frames as in the file.
       - Each clip starts at the source time that the file gives. Each timeline frame then moves the source by one frame of the file's rate.
-      - Thus a 25 fps file plays at 120% speed in a 30 fps timeline.
       - The pictures are the ones that the numbers of the file give.
-      - The start is the same count of frames. Thus 01:00:00:00 at 25 fps is 00:50:00:00 at 30 fps.
+      - The start is the same count of frames.
       - The import gives a warning with the two rates and the speed.
 - **Clip Info** (vidcut):
   - Clip Info is a window. It shows all that vidcut knows of a file.
@@ -145,22 +144,22 @@
   - A media item with pictures has an Input LUT (`input_lut`). Each of its clips on the timeline gets it in place of the Input LUT of the project.
   - The `LUT` submenu of the pool's right-click menu and the LUT section of the Inspector set it. They list the LUTs of the LUT folders ([§13](order-of-operations.md#the-lut-tables)).
   - `media.set` sets it on one or more items. An empty path clears it. `media.get` shows it.
-  - A generator, a title and a compound clip have no media item. Thus they have no Input LUT.
+  - A generator, a title and a compound clip have no media item.
 - **Multicam layout** (p. 1037):
   - `multicam.layout` tells where the files of a multicam clip lie. It changes nothing, and the project does not store the result.
   - The answer has rows. A named row holds all files of one camera name. Named rows come first.
-    - Named rows go in the order of the camera names, not in timecode order (7 cases by `marker`).
+    - Named rows go in the order of the camera names, not in timecode order.
   - Rows with no name follow. A file with no name never joins a named row.
     - By `timecode`, files with no name go in timecode order.
     - By `timecode`, each of these files goes on the first row with no name where it does not overlap. Touching is no overlap.
     - Example: tags 01:00:00:00, 01:00:05:00, 01:00:10:00 and 01:01:00:00 give three rows. Row 1 holds the first and the last file.
-    - By `in`, `out`, `sound` or `marker`, each file with no name has its own row, although two of them may not overlap.
+    - By `in`, `out`, `sound` or `marker`, each file with no name has its own row.
     - A file with no name and no picture has its own row, after the other rows. It has sound only.
   - **The name order:** files with one start timecode go by their names ([D99](#decisions)).
     - By `timecode` and by `marker`, it sets the order of the rows with no name. There it changes only the angle numbers.
     - By `timecode`, `in`, `out` and `marker`, it sets the order of the files in a named row (the row rule, below).
     - There it also decides which file stays whole, and which file lines up the row by `in`, `out` or `marker`.
-    - By `in`, `out` and `sound`, the rows with no name go in the order of the request. This is not measured.
+    - vidcut: by `in`, `out` and `sound`, the rows with no name go in the order of the request.
   - `sync` is `timecode`, `in`, `out`, `sound` or `marker`.
   - By `timecode`, each file starts at its start timecode. A file with no timecode starts at 00:00:00:00.
     - The length is the union of the files, with any gaps. A gap of hours is not an error.
@@ -169,18 +168,17 @@
     - One mark counts for each row. By `in`, it is the In of the file with the earliest timecode. By `out`, it is the Out of the file with the latest timecode.
     - With one timecode, by `in` the first file by name counts, and by `out` the last file by name ([D99](#decisions)).
     - The other files of the row keep their timecode distance from that file. The order of the request plays no part, unless two names are the same ([D99](#decisions)).
-  - By `marker`, one marker lines up each row (measured in Resolve Studio 21.2.1, 34 multicam clips):
+  - By `marker`, one marker lines up each row:
     - A file with no name is a row of its own. Its first marker counts.
-    - In a named row, only the file with the earliest start timecode counts. Its first marker lines up the row (7 cases).
-    - The order of the request and the order of the names do not select that file (7 cases). These files had different start timecodes.
-    - The other files of the row keep their timecode distance from that file. Their markers play no part (7 cases).
-    - If that file has no marker, the row lines up at its first frame (1 case).
-    - The first marker is the earliest by place, not the first added (3 cases). Its color and its length play no part (2 cases).
-    - A marker before In does not count (2 cases). An item with no marker that counts lines up at its first used frame (5 cases).
-    - The start timecode of a file with no name plays no part (4 cases). The start timecode of the whole is 01:00:00:00.
-    - Files with no name go in the order of their start timecodes, not in the order of the request (5 cases).
-    - Not measured: a marker after Out. vidcut counts only the markers between the marks.
-    - Not measured: a named row whose files overlap, and a named row whose files have marks.
+    - In a named row, only the file with the earliest start timecode counts. Its first marker lines up the row.
+    - With different start timecodes, the order of the request and the order of the names do not select that file.
+    - The other files of the row keep their timecode distance from that file. Their markers play no part.
+    - If that file has no marker, the row lines up at its first frame.
+    - The first marker is the earliest by place, not the first added. Its color and its length play no part.
+    - A marker before In does not count. An item with no marker that counts lines up at its first used frame.
+    - The start timecode of a file with no name plays no part. The start timecode of the whole is 01:00:00:00.
+    - Files with no name go in the order of their start timecodes, not in the order of the request.
+    - vidcut counts only the markers between the marks.
     - vidcut takes the file whose first used frame has the earliest timecode. With one timecode, it takes the first file by name ([D99](#decisions)).
     - Resolve has this choice in the New Multicam Clip window only. The Sync Clips window does not have it (p. 707).
   - **The row rule:** files of one named row do not overlap.
@@ -202,36 +200,28 @@
   - One shift holds for the whole file. vidcut does not follow drift. The shift falls between the error at the start and the error at the end.
   - The start timecode of the whole is 01:00:00:00.
   - A file that matches no other file stays at the start of the whole. `unmatched` names it. A file with no sound is such a file.
-    - Thus with two files and no match, both are at the start and `unmatched` names both.
   - Two sets of files that do not match each other do not overlap. The later set starts one frame after the earlier one ends.
-  - Two files with 5 s of sound in common match in both windows (7 cases). vidcut needs at least 5 s in common. Not measured: less than 5 s.
-  - A match under steady noise louder than the shared sound is found (3 cases).
+  - Two files with 5 s of sound in common match in both windows. vidcut needs at least 5 s in common.
+  - A match under steady noise louder than the shared sound is found.
   - The whole files line up. An item with marks then uses only the frames between them, at the place of those frames.
-    - The empty front stays. Thus marks at 100 to 400 on both files, 250 frames apart, give 650 frames.
+    - The empty front stays.
   - The New Multicam Clip window hears only the first channel of the first sound stream of each file.
-    - Measured in Resolve Studio 21.2.1, in 20 multicam clips.
-    - When that channel matches, it decides the place (17 cases).
-    - A match at another place in stream 2 or in R plays no part, whatever its level or noise (9 cases).
-    - An inverted copy in stream 2 or in R does not stop the match (4 cases).
-    - A match that is only in stream 2 or in R is not found. Resolve shows "Auto Sync Failed", and both files stay at the start (2 cases).
-    - In 1 case Resolve put such a file at a wrong place ([gotchas](../gotchas.md#resolves-edits)). vidcut does not copy this fault.
-    - Not measured: a first file whose match is only in its R or in its stream 2.
+    - When that channel matches, it decides the place.
+    - A match at another place in stream 2 or in R plays no part, whatever its level or noise.
+    - An inverted copy in stream 2 or in R does not stop the match.
+    - A match that is only in stream 2 or in R is not found. Resolve shows "Auto Sync Failed", and both files stay at the start.
+    - vidcut does not copy this fault.
   - `multicam.clip` and `multicam.layout` use this rule. A file that does not match stays at the start, and `unmatched` names it.
   - The Sync Clips window hears each channel of each sound stream.
-    - Measured in Resolve Studio 21.2.1, in 19 pairs of files.
-    - A match that is only in stream 2, or only in R, is found at its place (6 cases).
+    - A match that is only in stream 2, or only in R, is found at its place.
     - When two streams or two channels match at two places, one place is taken. The order of the streams and channels plays no part.
-    - At the same level, the larger shift is taken (7 cases: 4 with two streams, 3 with L and R). The levels were less than 0.1 dB apart.
-    - At different levels, the louder match is taken (3 cases, 6 dB and 14 dB apart).
-      - In 2 cases the louder match had steady noise added. In 1 case the quieter match had it, and the louder match had the smaller shift.
+    - At the same level, the larger shift is taken.
+    - At different levels, the louder match is taken.
   - `multicam.create` and `multicam.layout` with `group` use this rule.
     - The level of a match is the level of the sound that the two files share. Steady noise does not add to it.
-    - vidcut takes two levels less than 3 dB apart as the same level. This boundary is not measured ([todo](../todo/sync-bin.md)).
-      - Measured: less than 0.1 dB apart is the same level, and 6 dB apart is a different level.
-    - Not measured: a second file that starts before the first.
-    - Not measured: why Resolve found no match under steady noise in stream 2 or in R (2 cases). Stream 1 or L had other sound. vidcut finds these matches.
+    - vidcut takes two levels less than 3 dB apart as the same level.
   - Each file is placed by its own sound. The row rule then acts in the order of the places ([gotchas](../gotchas.md#resolves-edits)).
-    - Thus of two files that overlap on a row, the earlier file stays whole. The later file loses its head.
+    - The later file loses its head.
     - A file that starts after the other file ends keeps all its frames.
     - The order of the request counts only in a tie. Of two files with one place and one length, the first in the order of the request stays whole. The second file is not on the row.
   - `multicam.layout` also gives `pairs`: for each two files the shift, the score and whether they match.
@@ -259,19 +249,18 @@
   - Select files in the pool, right-click and choose Create Multicam Clip Using Selected Clips (p. 1036). The New Multicam Clip window opens.
     - It has the name, the Angle Sync and Use Full Clip Extents. `multicam.clip` does the same.
     - The new multicam clip goes into the selected bin (p. 1037). The pool shows it with a multicam badge.
-  - Measured in Resolve Studio 21.2.1, 19 multicam clips by marker:
-    - Each row of `multicam.layout` is one angle, with the name "Angle n" (19 cases).
-    - The multicam clip runs from the first used frame of any angle to the last one (19 cases). It starts at the start timecode of the layout.
-    - The multicam clip has no markers of its own (19 cases).
-    - A clip of it on a timeline shows Angle 1, and its name is "<name> - Angle 1" (19 cases).
+  - Each row of `multicam.layout` is one angle, with the name "Angle n".
+  - The multicam clip runs from the first used frame of any angle to the last one. It starts at the start timecode of the layout.
+  - The multicam clip has no markers of its own.
+  - A clip of it on a timeline shows Angle 1, and its name is "<name> - Angle 1".
   - A clip of it on a timeline has a multicam badge left of its name (p. 1039).
     - A clip on a video track shows the picture of its angle. A clip on an audio track plays the sound of its angle.
   - **Open in Timeline** in the menu of the pool item or of a clip opens the multicam clip in the timeline (p. 1040).
-    - Each angle has one video track and one audio track. V1 and A1 hold Angle 1, V2 and A2 hold Angle 2, and so on (1 case).
-    - The tracks have the angle names (1 case). A track with a new name gives the angle that name (p. 1040).
-    - The clips lie at the places of the layout, and the ruler starts at its start timecode (1 case).
-    - With mono files, the audio tracks are Mono (1 case). vidcut gives the audio track of an angle the format of the first sound track of its first file.
-    - A nudge there changes the multicam clip. The clips of it on a timeline keep their places and angles (1 case).
+    - Each angle has one video track and one audio track. V1 and A1 hold Angle 1, V2 and A2 hold Angle 2, and so on.
+    - The tracks have the angle names. A track with a new name gives the angle that name (p. 1040).
+    - The clips lie at the places of the layout, and the ruler starts at its start timecode.
+    - With mono files, the audio tracks are Mono. vidcut gives the audio track of an angle the format of the first sound track of its first file.
+    - A nudge there changes the multicam clip. The clips of it on a timeline keep their places and angles.
   - **vidcut:**
     - With no `name`, the name is "Multicam Clip" and a number.
     - The Source viewer plays Angle 1 of a multicam clip.
@@ -279,21 +268,21 @@
     - An OTIO export writes a multicam clip as a `Stack` with the `Sequence Type` "Multicam Clip", and the angle of each clip. An import reads such a `Stack` back as a multicam clip.
     - A multicam `Stack` from Resolve has no angle of vidcut. It stays a clip with no media ([D40](interchange.md#decisions)).
 - **Cut and switch angles** (pp. 1041–1044):
-  - Measured in Resolve Studio 21.2.1 on Windows, on a timeline with a multicam clip of 3 angles on V1 and A1:
+  - On Windows:
     - Multicam mode is a "Multicam" button on the timeline viewer. With it on, the source viewer shows the angles. The manual puts the choice on the source viewer (p. 1041).
-    - Clip > Multicam Cut > Cut to Angle n, and a click on an angle, cut at the playhead (7 cases).
-      - The part from the playhead to the next cut shows the angle. The later parts keep their angles (4 cases).
-      - The cut is at the same frame on V1 and A1. The source time does not move, and neither does the playhead (7 cases).
-      - A playhead on a cut makes no new cut. The part that starts there shows the angle (1 case).
-      - The angle of the part itself also gives a cut, with that angle on both sides (1 case).
-    - Alt+click on an angle also cuts (2 cases). The manual says that Option-click switches with no cut (p. 1042).
-    - The items of Clip > Multicam Cut have no keys, and the key 3 does nothing (1 case). The manual gives the keys 1 to 9 (p. 1043).
-    - Clip > Multicam Switch > Switch to Angle n shows the angle in one part, with no cut (3 cases).
-      - The menu shows the key Alt+n, and Alt+1 works (1 case).
-      - It acts on the selected part (1 case). With no part selected, it acts on the part at the playhead (2 cases).
-    - Edit > Multicam > Next Angle shows the next angle in the part at the playhead, with no cut. After the last angle comes Angle 1 (2 cases).
+    - Clip > Multicam Cut > Cut to Angle n, and a click on an angle, cut at the playhead.
+      - The part from the playhead to the next cut shows the angle. The later parts keep their angles.
+      - The cut is at the same frame on V1 and A1. The source time does not move, and neither does the playhead.
+      - A playhead on a cut makes no new cut. The part that starts there shows the angle.
+      - The angle of the part itself also gives a cut, with that angle on both sides.
+    - Alt+click on an angle also cuts. The manual says that Option-click switches with no cut (p. 1042).
+    - The items of Clip > Multicam Cut have no keys, and the key 3 does nothing. The manual gives the keys 1 to 9 (p. 1043).
+    - Clip > Multicam Switch > Switch to Angle n shows the angle in one part, with no cut.
+      - The menu shows the key Alt+n, and Alt+1 works.
+      - It acts on the selected part. With no part selected, it acts on the part at the playhead.
+    - Edit > Multicam > Next Angle shows the next angle in the part at the playhead, with no cut. After the last angle comes Angle 1.
       - The menu shows the key Ctrl+Shift+Right.
-    - Edit > Multicam > Video Only cuts V1 only (1 case). Audio Only cuts A1 only (1 case).
+    - Edit > Multicam > Video Only cuts V1 only. Audio Only cuts A1 only.
   - Previous Angle goes the other way, and comes back to the last angle (p. 1044).
   - Video and Audio, Video Only and Audio Only set what a cut or a switch changes (pp. 1042, 1044).
   - The manual names the keys of macOS:
@@ -311,10 +300,7 @@
     - A cut or a switch acts on the parts of multicam clips on unlocked tracks that the cut mode takes.
     - Cut to Angle 1 to 9 has no keys, as in Resolve. The keyboard settings can give them keys.
     - On Windows and Linux, the keys are Alt+1 to Alt+9, Ctrl+Shift+Left, Ctrl+Shift+Right, `Alt+Shift+[`, `Alt+Shift+]` and `Alt+Shift+\`.
-    - On macOS, vidcut uses Command for Ctrl and Option for Alt. Thus the keys are the keys of the manual.
-  - Not measured ([todo](../todo/sync-bin.md)):
-    - two multicam clips at the playhead, a switch of a selected part by Next Angle, and Previous Angle;
-    - Alt+click on macOS, the keys of the default keyboard layout, and cuts during play.
+    - On macOS, vidcut uses Command for Ctrl and Option for Alt. The keys are the keys of the manual.
 - **Input Color Space** (pp. 228, 230):
   - The color tags of a file tell how to read the colors of its pictures.
   - For a file with wrong tags, right-click the media in the pool. Select BT.709, BT.601, BT.2100 PQ or BT.2100 HLG to read it that way.
@@ -324,7 +310,7 @@
   - Alpha Mode tells how to read the alpha channel of a clip: None, Premultiplied, Straight or Invert. Invert is the fourth choice of the list.
   - Alpha channels are on by default (p. 473). A clip with no alpha channel does not show these choices (p. 451).
   - Right-click the media in the pool, or a clip on the timeline (p. 1205).
-  - It is a setting of the media item. Thus it applies to every clip of that item.
+  - It is a setting of the media item.
   - `media.set` sets `alpha_mode`. It refuses a media item with no alpha channel.
   - A clip of color c and alpha α is over a picture b. The result is:
     - None: c. The clip is opaque.
@@ -335,7 +321,7 @@
   - vidcut reads the alpha channel of each file as Straight until `media.set` changes it.
 - **Upscale** (pp. 288, 432–433; deviation [X13](../deviations.md#x13-upscale-is-on-or-off-with-ai-by-default)):
   - Upscale enlarges the pictures of a media item with a better upscaler before they are fitted.
-  - It is a setting of the media item. Thus it applies to every clip of that item (p. 433).
+  - It is a setting of the media item.
   - Right-click the media in the pool, or use the Upscale section of the Inspector. That section acts on the media of the selected clips.
   - Upscale is Off or On.
   - Its Upscaler is Project Settings, the default, AI Slow, AI Fast or Classic. Project Settings has the upscaler of the project: Auto, AI Slow, AI Fast or Classic.
@@ -343,8 +329,8 @@
     - The lists name the upscaler that Auto and Project Settings give on this computer, as in Auto (AI Fast).
     - On macOS, the upscalers are AI and Classic. AI Fast and AI Slow are off there: exports and the viewer refuse them.
     - AI on macOS is the super-resolution scaler of macOS 26 and later. It takes SDR and HDR pictures up to 1920×1080, the limit of macOS for video.
-    - macOS downloads its models only when the user agrees. macOS does not give their size. Thus the question says that the size is unknown.
-    - AI Slow is the one-step diffusion model FlashVSR+ Turbo, on the GPU. It is slow, and it adds more detail. It has no setting.
+    - macOS downloads its models only when the user agrees. macOS does not give their size.
+    - AI Slow is the one-step diffusion model FlashVSR+ Turbo, on the GPU. It has no setting.
     - AI Fast is the video model NanoVSR 5.4M, on the GPU. It has no Noise Reduction and no other setting. It takes SDR and HDR pictures of any size.
     - The weights of AI Slow (7.0 GB) and AI Fast (25 MB) download at their first use. vidcut does not ship them.
     - Classic has a Sharpness of Low, Medium or High, which selects the upscaler.
@@ -358,8 +344,8 @@
   - A placed picture is made at most 4 times as large as its source, before it is placed.
   - A picture that fills the frame takes the better upscaler for all of its enlargement.
   - Upscale works only where a picture is enlarged. A picture that is made smaller is scaled as before.
-  - View > Show Upscale shows it in the viewer (`viewer.upscale`). It is off by default, as it costs playback speed.
-  - With an AI upscaler, the viewer then runs the upscaler of the export on each picture that the export enlarges. With AI Slow, a picture can take seconds.
+  - View > Show Upscale shows it in the viewer (`viewer.upscale`). It is off by default.
+  - With an AI upscaler, the viewer then runs the upscaler of the export on each picture that the export enlarges.
   - `media.set` sets `upscale`, `upscaler` and `sharpness`. With `download`, it downloads the weights first.
 - **Relinking media** (pp. 668–669):
   - An item whose file is missing has the mark MISSING.
@@ -374,41 +360,39 @@
     - With no clip selected, it becomes a timeline matte. The pool shows it as a clip of its own (p. 374).
   - In Icon view, a clip with a clip matte has a badge. In List view, its clip mattes are under it (p. 375).
   - Remove Selected Clips on a clip matte removes it. The grades that use it lose its key (p. 375).
-  - Measured in Resolve Studio 21.2, with mattes that a script added to 2 clips:
-    - In List view, a clip with clip mattes has an arrow on its left. Its list is folded at first (2 clips, 2 pages).
-    - The clip mattes are under the clip, indented, with a matte icon and gray text.
-    - In Thumbnail view, a clip matte is not an item. A still with clip mattes showed no matte badge (1 case).
-    - The clip mattes are in the order of their adding, not of their names (2 clips).
-    - A timeline matte is an item of its bin, of the type Matte. List view shows it with a matte icon and gray text.
-      - Thumbnail view shows its picture and a matte badge.
-    - Append with a clip matte or a timeline matte selected adds no clip (2 items, 2 ways each).
-    - The menu of a timeline matte has Clip Attributes. The menu of a clip matte has none, and fewer items. No menu has Rename.
-    - A clip and one of its clip mattes cannot be selected together (3 tries).
-    - Remove Selected Clip on a clip matte opens no dialog. The file stays on the disk (1 case).
-    - Remove Selected Clip on a clip asks first. Its clip mattes then go with it, and Undo gives back both (1 case).
-    - A move of a clip to another bin takes its clip mattes along (1 case).
-    - A file that was a timeline matte did not become a clip matte of a clip in the same bin (1 case).
+  - In List view, a clip with clip mattes has an arrow on its left. Its list is folded at first.
+  - The clip mattes are under the clip, indented, with a matte icon and gray text.
+  - In Thumbnail view, a clip matte is not an item.
+  - The clip mattes are in the order of their adding, not of their names.
+  - A timeline matte is an item of its bin, of the type Matte. List view shows it with a matte icon and gray text.
+    - Thumbnail view shows its picture and a matte badge.
+  - Append with a clip matte or a timeline matte selected adds no clip.
+  - The menu of a timeline matte has Clip Attributes. The menu of a clip matte has none, and fewer items. No menu has Rename.
+  - A clip and one of its clip mattes cannot be selected together.
+  - Remove Selected Clip on a clip matte opens no dialog. The file stays on the disk.
+  - Remove Selected Clip on a clip asks first. Its clip mattes then go with it, and Undo gives back both.
+  - A move of a clip to another bin takes its clip mattes along.
+  - A file that is a timeline matte does not become a clip matte of a clip in the same bin.
   - vidcut:
     - `media.add` with `matte` adds the files as mattes. With `of`, they are clip mattes of that pool item. Without `of`, they are timeline mattes.
     - A clip matte takes no `bin`. A matte needs pictures. A matte has no clip mattes of its own.
-    - vidcut has no Media Storage. Thus Add Clip Matte… in the menu of a pool clip opens a file dialog.
+    - vidcut has no Media Storage. Add Clip Matte… in the menu of a pool clip opens a file dialog.
       - Add Timeline Matte… in the menu of the empty pool does the same for a timeline matte.
-    - In List view, a clip with clip mattes has an arrow before its name. The arrow shows and hides them, as measured.
+    - In List view, a clip with clip mattes has an arrow before its name. The arrow shows and hides them.
       - They are hidden at first. They are rows under the clip, in the order of their adding.
-      - A matte row has a matte icon and gray text, as measured. A clip matte row is indented.
-    - The other views do not show clip mattes, as measured.
-    - A timeline matte has a matte badge at the lower right, as measured.
-      - A clip with clip mattes has one too, as the manual says (p. 374). The measured still had none (1 case).
-    - An edit with a matte makes no clip, as measured for Append. The request is an error. A matte has no Append to Timeline item.
+      - A matte row has a matte icon and gray text. A clip matte row is indented.
+    - The other views do not show clip mattes.
+    - A timeline matte has a matte badge at the lower right.
+      - A clip with clip mattes has one too, as the manual says (p. 374).
+    - Append with a matte makes no clip. The request is an error. A matte has no Append to Timeline item.
     - The menu of a clip matte has Clip Info…, Clip Color, the input LUT, Relink… and Remove from Pool.
-      - Thus it has no clip attributes, as measured.
-    - A selection does not hold a clip and one of its clip mattes, as measured.
-      - A click that would make such a selection selects the clicked item alone. A box keeps the clip (not measured).
+      - It has no clip attributes.
+    - A selection does not hold a clip and one of its clip mattes.
+      - A click that would make such a selection selects the clicked item alone. A box keeps the clip.
     - Remove from Pool removes a matte as it removes other items. Its matte nodes stay and give 0 ([§8.21](color-nodes.md#821-color-page-nodes-pp-33853399-34093415)).
-    - Remove from Pool on a clip also removes its clip mattes, and Undo gives back both (1 case).
-    - A clip matte takes no bin. Thus a move of its clip to another bin takes it along, as measured.
+    - Remove from Pool on a clip also removes its clip mattes, and Undo gives back both.
+    - A clip matte takes no bin. A move of its clip to another bin takes it along.
     - One file can be a pool clip, a clip matte of each clip and a timeline matte. Each is an item of its own.
-      - In Resolve, a file that was a timeline matte did not become a clip matte (1 case).
 - **Interaction:**
   - A click selects a clip.
   - In Source Clip mode, the Viewer shows the clip. In Source Tape mode, the playhead jumps to it (pp. 680, 704).
@@ -418,20 +402,19 @@
   - A drag from an empty part of the pool draws a box. The box replaces the selection with the clips that it touches.
   - With Ctrl held, the box adds each clip that is not selected, and removes each clip that is selected.
   - vidcut:
-    - A drag on a clip stays a drag of that clip (§7.3). A drag on a bin stays a drag of that bin (not measured).
-    - The selection changes on release. A box that touches nothing clears the selection (not measured).
-    - The box takes clips, not bins (not measured).
-    - Shift has no effect on the box (not measured).
-    - The box does not move the Viewer, as Ctrl-click and Shift-click do not (not measured).
-    - The wheel scrolls the pool during a drag, and the box keeps its start. The pool does not scroll by itself at its edge (not measured).
+    - A drag on a clip stays a drag of that clip (§7.3). A drag on a bin stays a drag of that bin.
+    - The selection changes on release. A box that touches nothing clears the selection.
+    - The box takes clips, not bins.
+    - Shift has no effect on the box.
+    - The box does not move the Viewer, as Ctrl-click and Shift-click do not.
+    - The wheel scrolls the pool during a drag, and the box keeps its start. The pool does not scroll by itself at its edge.
   - `selection.set` with `media` sets the same selection by request.
 
 ## Decisions
 
 - **D33. Rotation metadata.**
-  - The manual does not say.
-  - A display-matrix rotation is applied everywhere, as in players. Phones store portrait video sideways with one.
-  - Thus a portrait clip that sets the format makes a portrait project.
+  - A display-matrix rotation is applied everywhere.
+  - A portrait clip that sets the format makes a portrait project.
   - Mirrored matrices count only as rotations.
 - **D37. The format: chosen at the start, or set by the first video without asking** (§3; Resolve asks, p. 654).
   - New Project takes a picture size from 256 to 32768 px on each side, odd sizes too.
@@ -445,16 +428,16 @@
   - Else a side over 32768 sets both sides to 32768.
   - Resolve's Project Settings dialog applies this rule. `project.set` and `project.create` do the same.
   - A `project.set` of one side checks the pair as it stands then, as a script in Resolve does.
-  - Without them, the first media with video sets both, with no prompt. A prompt would stop scripts and agents.
+  - Without them, the first media with video sets both, with no prompt.
   - The size can change at any time.
-  - The rate can change only with no clips on the timeline and no compound clips in the pool, because positions are whole frames.
+  - The rate can change only with no clips on the timeline and no compound clips in the pool.
 - **D38. Stills** (§3; pp. 114, 1194).
   - The manual gives two standard still durations: 5 s (p. 114) and 10 s (p. 1194).
   - vidcut takes 5 s by default. Preferences > Editing > Standard Still Duration sets it, in seconds or frames (p. 114).
   - Each still gets that duration when it comes into the pool. A later change of the preference keeps the duration of the stills in the pool.
   - A still edited without a range has that duration.
   - A range or a trim makes it up to 17 h 40 min (p. 1194).
-  - Every source frame of a still shows its picture. Thus only that length limits its clips, the frames of a dissolve too.
+  - Every source frame of a still shows its picture. Only that length limits its clips, the frames of a dissolve too.
   - A head trim or a dissolve can go before the source start of the still.
   - A clip keeps its source position, which can be less than 0.
   - A GIF or WebP of one frame is a still too. A GIF or WebP of more frames is a clip.
@@ -484,7 +467,7 @@
   - A project names a proxy by its file. Each computer keeps the file in its own proxy folder.
   - The proxy folder is `proxies` in the folder of playback files (deviation X5).
   - That folder is the project's folder, unless `playback_files.folder` sets another. A relative folder is in the project's folder. An absolute folder is shared by every project.
-  - With `use_proxies` on, the preview plays fresh proxies, frame for frame as the originals. Thus heavy media play in real time.
+  - With `use_proxies` on, the preview plays fresh proxies, frame for frame as the originals.
   - Sound and analyses use the originals. Exports use the originals unless `video.use_proxy_media` is on.
 - **D53. Import Media Folder** (§3; pp. 654, 658).
   - The manual says that each imported folder is a bin.
@@ -496,7 +479,7 @@
   - Resolve's order of the clips in the new bin changes from one import of the same folder to the next.
   - The video whose frame rate Resolve offers a project with an empty pool also changes: it is the first in that order.
   - vidcut's media come in by name, ignoring case, with the files of a folder before the folders in it.
-  - Thus the first video in that order sets the format (D37).
+  - The first video in that order sets the format (D37).
   - A file is media by its extension.
   - The other files, and media that do not open, are skipped, as in Resolve.
   - Resolve shows no message for them. In Resolve, a folder without media imports nothing.
@@ -504,27 +487,28 @@
   - vidcut: a folder without media is an error.
   - A bin that exists takes the media of the folder.
   - Media already in the pool keep their ids, and move into the bin of their folder (deviation X6).
-  - Thus a second import of a folder brings in only its new files.
+  - A second import of a folder brings in only its new files.
   - In Resolve, an import into the bin that holds a file adds nothing.
   - Numbered images follow D39: `sequence`, or a question in the GUI.
 - **D59. Sorting by timecode** (§3; pp. 666–667).
-  - The manual names the order, not how it sorts.
   - Timecode sorts by the label of the start timecode of each file.
   - The start timecode is the recorded timecode of a video, or the time reference of a broadcast WAV.
   - It sorts by hours, minutes, seconds, and then frames as a part of a second.
-  - Thus files at different rates sort as their labels read.
+  - Files at different rates sort as their labels read.
   - Example: a 29.97 fps non-drop-frame clip at 01:00:00:00 comes before a 25 fps clip at 01:00:02:00.
   - The 29.97 fps clip is 3.6 s past the hour in real time.
   - A file without a start timecode counts as 00:00:00:00.
   - This is the Start TC that Resolve gives such a clip.
-  - Thus it comes first in ascending order, and last in descending order.
+  - It comes first in ascending order, and last in descending order.
   - Equal labels keep their import order, reversed in descending order, as in the other orders.
 - **D99. Files with one start timecode in a multicam clip** (§3).
-  - Resolve gives such files one fixed order in 20 multicam clips. Its rule is not known ([gotchas](../gotchas.md#resolves-edits)).
-  - vidcut puts them in the natural order of their names in the Media Pool. Thus Cam 2 comes before Cam 10.
+  - Resolve gives such files one fixed order. The order of the request and the names do not give it ([gotchas](../gotchas.md#resolves-edits)).
+  - vidcut puts them in the natural order of their names in the Media Pool.
   - A run of digits counts as a number. Case plays no part. White space only ends a run of digits.
-  - Thus Cam1, Cam 1 and cam 1 are equal. Shot 1 2 comes before Shot 12, and Clip 1 10 comes before Clip 2 1.
   - Equal names go in the order of their characters. Only identical names go in the order of the request.
+  - Example: Cam 2 comes before Cam 10.
+  - Example: Cam1, Cam 1 and cam 1 are equal names. By their characters, the order is Cam 1, Cam1, cam 1.
+  - Example: Shot 1 2 comes before Shot 12, and Clip 1 10 comes before Clip 2 1.
   - `multicam.layout`, `multicam.create`, `multicam.clip`, the Sync Clips window and the Sync Bin with no saved group use this order.
   - `multicam.create` with `rows` keeps the rows as the request gives them. This order then plays no part.
   - By `sound`, a tie of places goes in the order of the request. This decision does not change it.

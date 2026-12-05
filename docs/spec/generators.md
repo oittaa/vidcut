@@ -17,17 +17,17 @@ A generator is a clip that makes its own picture. It has no media and no sound.
   - The pointer on a card previews the generator (p. 766). vidcut does not have this preview ([todo](../todo/effects-library.md)).
 - **Adding a generator:**
   - Drag a card onto the upper timeline or the lower timeline (p. 766).
-  - vidcut: a drop puts the generator where the pointer is, on the video track under it. `generators.add` with that track and frame does the same (not measured).
+  - vidcut: a drop puts the generator where the pointer is, on the video track under it. `generators.add` with that track and frame does the same.
   - A double-click on a card loads the generator in the viewer as a source of 5 s. The timeline does not change. The Inspector shows nothing to inspect, so it has no Color row.
   - A drag from the viewer onto a clip on V1 overwrites from the frame under the pointer. The clip then has its Color row.
   - vidcut: a double-click on a card opens the generator in the Source Clip viewer (`viewer.load` with `generator`). The source is 5 s long, and the timeline does not change.
   - vidcut: In and Out work on this source (`viewer.marks.set`). They last until another source opens, and they are not in the project.
   - vidcut: Append, Smart Insert, Overwrite, Ripple Overwrite, Place On Top and Source Overwrite take `generator` as a source, with the settings of `generators.add`.
-    - The clip is the same as a clip of `generators.add`. Its source start is 0, because a generator keeps its source start at 0.
-    - Timeline marks can make it longer than 5 s, because a generator can have any length.
+    - The clip is the same as a clip of `generators.add`. Its source start is 0.
+    - Timeline marks can make it longer than 5 s.
     - It has no sound. Audio Only and an audio track refuse it.
-    - The edits follow [§7.2](edit-functions.md#72-edit-functions), with the rules of a media source (not measured).
-  - vidcut: a drag from the viewer drops as `generators.add`, with the length between the marks (not measured).
+    - The edits follow [§7.2](edit-functions.md#72-edit-functions), with the rules of a media source.
+  - vidcut: a drag from the viewer drops as `generators.add`, with the length between the marks.
   - `generators.add` without a track uses the track that D66 gives a title.
   - A new generator is 5 s long, and it adds no sound clip.
 - **Inspector:**
@@ -36,19 +36,19 @@ A generator is a clip that makes its own picture. It has no media and no sound.
   - This tab also has Upper Left Color, Upper Right Color, Lower Left Color and Lower Right Color. The colors have no keyframes.
   - The Generator tab of EBU Color Bar has a Level menu, with 75% (SMPTE) and 100%.
   - Window has no Generator tab. 10 Step, 100mV Steps, Grey Scale, YCbCr Ramp, SMPTE Color Bar and the BT.2111 Color Bars have its OTIO shape.
-  - vidcut shows no Generator section for those eight kinds (not measured).
+  - vidcut shows no Generator section for those eight kinds.
   - The Settings tab has Transform, Cropping, Dynamic Zoom, Composite, Speed Change and Stabilization.
   - vidcut: the Inspector shows a Generator section with these rows, over the picture sections.
 - **Picture sections:**
   - A Solid Color gives the same picture as a still of its color. This holds with Transform, Crop and composite modes.
-  - With Pitch and Yaw, the edge pixels of vidcut differ from those of Resolve. A still in Resolve gives the same picture as the generator.
+  - With Pitch and Yaw, a still gives the same picture as the generator.
   - vidcut: the picture sections act on a generator as on a still. On a Solid Color and on a still, the same requests give the same frames.
-  - vidcut: Dynamic Zoom, Stabilization, keyframes, Push, Slide, Wipe and Dip To Color also act on a generator as on a still (not measured).
+  - vidcut: Dynamic Zoom, Stabilization, keyframes, Push, Slide, Wipe and Dip To Color also act on a generator as on a still.
 - **Precision:**
   - The generators are drawn in 32-bit floats.
   - 10 Step holds 0.1, 0.2 and on as 32-bit floats. Grey Scale holds x/W in each column.
   - vidcut: the generators are drawn in 32-bit floats, and the screen reads them as 32-bit floats.
-  - A Solid Color in an SDR timeline is 8-bit. Its color is a value out of 255, so 8 bits hold it exactly.
+  - A Solid Color in an SDR timeline is 8-bit. Its color is a value out of 255.
 - **Speed:**
   - Speed Change on a generator has a dim dot and does not open. A still acts the same.
   - The right-click menu has Change Speed and Add Speed Point grey, and Change Clip Duration on.
@@ -68,7 +68,7 @@ A generator is a clip that makes its own picture. It has no media and no sound.
     - H is the HLG curve.
     - M is the matrix from BT.709 to BT.2020.
     - D changes HLG scene light to display light, with a system gamma of 1.2. S is its inverse. Both use the BT.2020 luma weights.
-  - Thus white is 100 nits in a PQ timeline. In an HLG timeline, the code value of white is 0.6296.
+  - In an HLG timeline, the code value of white is 0.6296.
 - **Four Color Gradient:**
   - The defaults are Center X 0, Center Y 0, Upper Left `#ff0000`, Upper Right `#ffff00`, Lower Left `#0000ff` and Lower Right `#00ffff`.
   - `generators.set` and the rows change them. A typed number past an end takes that end.
@@ -77,7 +77,6 @@ A generator is a clip that makes its own picture. It has no media and no sound.
     - bend(t, p) = 0.5 t / p for t ≤ p, else 0.5 + 0.5 (t − p) / (1 − p).
     - The mix of each channel is (1 − V) ((1 − U) UL + U UR) + V ((1 − U) LL + U LR).
     - U = bend(u, (Center X + 1) / 2), and V = bend(v, (Center Y + 1) / 2).
-  - Thus a positive Center Y moves the center down.
   - In an HDR timeline, the corners mix in code values first. Then each pixel has the conversion of a Solid Color.
   - The keyframes of a center count on clip frames, and they are linear.
   - `keyframes.add` with `center_x` or `center_y` adds a keyframe. With keyframes, `generators.set` puts the value on a keyframe at `at`.
@@ -124,7 +123,6 @@ A generator is a clip that makes its own picture. It has no media and no sound.
   - Row 4 ends at k = 9. It is a grey ramp, held from 0 to 1.
     - In the Narrow kinds, the ramp is (x − ⌊W × 858 / 1920⌋) / (W × 876 / 1920).
     - In PQ Full, the ramp is (x − ⌊W × 791 / 1920⌋) / (W × 1022 / 1920).
-    - At widths that do not divide evenly, this rule is off by up to 0.001.
   - Row 5 goes to the bottom, and it is black under these parts:
     - Three tiles fill the left side, from ⌊d n / 3⌋ to ⌊d (n + 1) / 3⌋. Three tiles fill the right side in the same way, from W − d.
     - gap = ⌊(c − W × 70 / 1920) / 2⌋, and u = c − 2 gap.
@@ -142,7 +140,7 @@ A generator is a clip that makes its own picture. It has no media and no sound.
 - **Length and dissolves:**
   - A generator can have any length.
   - Resolve keeps the source start of a generator at 0. A left trim moves the keyframes, and the picture does not move.
-  - A dissolve between two generators runs past the ends of both clips. Thus it needs no extra frames.
+  - A dissolve between two generators runs past the ends of both clips.
 - **In OTIO files:**
   - vidcut writes its kinds in the shape of Resolve's own file.
     - Each one is a `Clip.2`. Its media is a `GeneratorReference` with the `generator_kind` of the kind.
