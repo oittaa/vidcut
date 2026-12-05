@@ -18,8 +18,11 @@ pub mod grade;
 pub mod grade_keys;
 pub mod grade_masks;
 pub mod grade_mattes;
+pub mod grade_versions;
 pub mod grade_windows;
+pub mod index;
 pub mod input_sizing;
+pub mod inserts;
 pub mod keyframes;
 pub mod linked;
 pub mod motion;
@@ -319,6 +322,7 @@ pub(crate) fn block_clip(
         linked_at: None,
         color_group: None,
         angle: None,
+        versions: None,
     }
 }
 
@@ -397,7 +401,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
     }
     let sound = (audio && !video).then(|| lead_sound(media, src.lead_sound));
     let id = p.alloc_clip_id();
-    Ok(Clip {
+    let mut c = Clip {
         id,
         media: src.media.clone(),
         start: 0,
@@ -422,7 +426,10 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         linked_at: None,
         color_group: None,
         angle: None,
-    })
+        versions: None,
+    };
+    grade_versions::for_new_clip(p, &mut c);
+    Ok(c)
 }
 
 fn lead_sound(m: &Media, k: usize) -> ClipAudio {
@@ -1067,7 +1074,7 @@ pub fn split(p: &mut Project, at: &[i64], selected: &[String]) -> Result<Vec<Str
     Ok(created)
 }
 
-fn joined(t: &Track, a: &Clip, b: &Clip) -> Option<Clip> {
+pub(crate) fn joined(t: &Track, a: &Clip, b: &Clip) -> Option<Clip> {
     let between = |x: &crate::model::Transition| {
         x.from.as_deref() == Some(a.id.as_str()) && x.to.as_deref() == Some(b.id.as_str())
     };
@@ -2940,9 +2947,16 @@ fn repaced(p: &mut Project, c: &Clip, mut n: Clip, want: i64, how: &str) -> Resu
         a.pan_keys = pan;
     }
     if n.picture.as_ref().is_some_and(|pic| pic.is_keyed()) {
+        let shared = n.shares_grade();
         let mut pic = n.picture.take().expect("keyed");
-        pic.retimed_to(c, &n);
+        pic.keeping_grade(shared, |pic| pic.retimed_to(c, &n));
         n.picture = Some(pic);
+    }
+    if let Some(mut v) = n.versions.take() {
+        for g in v.grades_mut() {
+            g.map_key_frames(|f| n.key_at(c.key_time(f)).round() as i64);
+        }
+        n.versions = Some(v);
     }
     let (ti, ci) = locate(p, &c.id)?;
     p.tracks[ti].clips[ci] = n;
@@ -2975,6 +2989,7 @@ pub struct ClipProps {
     pub enabled: Option<bool>,
     pub muted: Option<bool>,
     pub gain_db: Option<f64>,
+    pub gain_by: Option<f64>,
     pub pan: Option<f64>,
     pub pan_on: Option<bool>,
     pub equalizer: Option<Option<crate::request::EqualizerSet>>,
@@ -3085,6 +3100,9 @@ pub fn isolation_runs(on: Option<bool>, amount: Option<f64>) -> bool {
 pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<()> {
     if let Some(g) = props.gain_db {
         crate::keyframes::checked(g)?;
+    }
+    if props.gain_by.is_some() && props.gain_db.is_some() {
+        return Err(Error::usage("give `gain_db` or `gain_by`, not both"));
     }
     let pan = props.pan.map(crate::keyframes::clamped_pan).transpose()?;
     if let Some(Some(set)) = &props.equalizer {
@@ -3245,6 +3263,19 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
             if props.fade_in.is_some() || props.fade_out.is_some() {
                 crate::fades::fitted(id, a, duration)?;
             }
+        }
+    }
+    if let Some(by) = props.gain_by {
+        let mut raised = false;
+        for id in linked::sounds(p, ids) {
+            let (ti, ci) = locate(p, &id)?;
+            if let Some(a) = p.tracks[ti].clips[ci].audio.as_mut() {
+                a.raise(by);
+                raised = true;
+            }
+        }
+        if !raised {
+            return Err(Error::invalid("none of these clips has sound"));
         }
     }
     Ok(())
@@ -3812,8 +3843,12 @@ fn shift_source(c: &mut Clip, (per, file_by): (crate::time::Rational, i64)) {
     if c.speed.is_some() {
         return;
     }
+    let shared = c.shares_grade();
     if let Some(picture) = c.picture.as_mut() {
-        picture.retarget(|f| f + by);
+        picture.keeping_grade(shared, |pic| pic.retarget(|f| f + by));
+    }
+    for g in c.kept_grades_mut() {
+        g.map_key_frames(|f| f + by);
     }
     if let Some(e) = c.effects.as_mut() {
         e.from += by;
@@ -3924,6 +3959,14 @@ pub fn set_subclip_limits(p: &mut Project, media: &str, (a, b): (i64, i64)) -> R
         .filter(|f| (1..=len).contains(f));
     for k in &mut m.markers {
         k.at += by;
+    }
+    let moved = (by * open.num()).div_euclid(open.den());
+    for g in m
+        .remote_versions
+        .iter_mut()
+        .filter_map(|v| v.grade.as_mut())
+    {
+        g.map_key_frames(|f| f + moved);
     }
     for (x, y) in &mut m.left_out {
         *x += by;
@@ -4123,6 +4166,7 @@ pub fn copy_clips(p: &Project, ids: &[String]) -> Result<Vec<TrackClip>> {
                 .map(|(ti, ci)| TrackClip {
                     track: p.tracks[ti].id.clone(),
                     clip: p.tracks[ti].clips[ci].clone(),
+                    automation: automation::of_clip(&p.tracks[ti], &p.tracks[ti].clips[ci]),
                 })
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))
         })
@@ -4152,6 +4196,7 @@ pub fn copy_range(p: &Project, a: i64, b: i64) -> Result<Vec<TrackClip>> {
                 .map(|c| TrackClip {
                     track: t.id.clone(),
                     clip: c.clone(),
+                    automation: automation::of_clip(t, c),
                 }),
         );
     }
@@ -4174,6 +4219,7 @@ pub fn cut_to(clips: &[TrackClip], len: i64) -> Vec<TrackClip> {
         .map(|mut c| {
             if c.clip.end() > end {
                 c.clip.duration = end - c.clip.start;
+                c.automation = c.automation.cut((0, c.clip.duration - 1));
                 if let Some(a) = c.clip.audio.as_mut() {
                     a.cut(false, true);
                 }
@@ -4241,7 +4287,7 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
     let first = clips[0].clip.start;
     let mut ids = Vec::new();
     let mut links = linked::Relink::new(p);
-    for TrackClip { track, clip: c } in clips {
+    for TrackClip { track, clip: c, .. } in clips {
         let has_video = if c.is_block() {
             let (lo, hi) = c.shown();
             let outside = c.compound.as_deref().is_some_and(|cid| {

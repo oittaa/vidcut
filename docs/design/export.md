@@ -558,14 +558,14 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
 - A piece has the `equalizer` of its clip when it changes the sound.
   - `Filter` runs the bands one after the other on each channel, before the gain and the Pan.
   - Each band is one biquad filter. The player and the export use the same `AudioMix`, so they give the same sound.
-- Each audio track gets a `Strip` in the plan (`render::flatten_lanes`). It names the lanes of the track, its Dialogue Leveler, its Dynamics, its equalizer, its pan and its fader.
+- Each audio track gets a `Strip` in the plan (`render::flatten_lanes`). It names the lanes of the track, its Dialogue Leveler, its inserts, its Dynamics, its equalizer, its pan and its fader.
   - A piece carries only the gain of its clip. The fader of its track is the `gain_db` of the strip.
   - That fader is `Project::fader_db`: the fader of the track with the faders of its VCAs added. -100 in the sum is silent.
   - The mute and the solo of the VCAs act through `Track::in_mix`, as the mute and the solo of the track do.
   - The inner tracks of a compound clip get the track that holds it as their `host` (`Inner`).
   - The strip of an inner track goes `into` the strip of its host. `render::strip_for` makes the strip of a host before the strips that go into it.
   - A piece is `silent` when a fader in its chain of hosts is at the bottom (`fader_silent`).
-  - `AudioMix::planned` mixes the lanes of each strip apart. The `Leveler` of the strip runs first.
+  - `AudioMix::planned` mixes the lanes of each strip apart. The `Leveler` of the strip runs first (`Feed::levelled`), then its inserts (`Feed::inserted`).
   - Then `Mixed::process` runs the `Dynamics`, the `Filter` and the pan on that mix.
   - `Feed::pull` gives that mix before the fader, with the gain of the fader. `Feed::gather` and `AudioMix::mix` apply the gain.
   - A strip whose Compressor has a `Sidechain` gets a `SidechainMix` as its `key` (`render::sidechain_of`).
@@ -640,9 +640,25 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - Two `Detector` values find the speech, one for the lift and one for Reduce Background.
   - Its `Leveler` reads ahead through `Feed::gather`, so the look ahead adds no delay.
   - It runs on across clip edges and gaps. A frame of digital silence does not change its measure.
-  - A seek and a new plan start it again (`Mixed::restart_leveler`, `Leveler::restart`).
+  - A seek and a new plan start it again (`Mixed::restart_look_ahead`, `Leveler::restart`).
   - At its start, Reduce Background is already at its full depth.
   - Why: the `Leveler` holds the sound that it read ahead, and the lanes go back to the sample of the plan.
+- A strip has the `inserts` of its track that are heard, while `Track::effects_in` is on.
+  - `Mixed` keeps an `Inserted` for each one, with its `Denoiser` or its `Reverberator`.
+  - `Feed::inserted` runs them in their order. Each one gets the sound of the inserts before it.
+  - A `Denoiser` reads ahead through the inserts before it, as the `Leveler` reads ahead through `Feed::gather`.
+  - A `Reverberator` runs in place on each block.
+  - They run on across clip edges and gaps. So a Reverb keeps its tail after a clip.
+  - A new plan starts each `Denoiser` again (`Mixed::restart_look_ahead`). A seek starts each insert again (`Mixed::clear`).
+  - A strip of more than `MOST_CHANNELS` channels gets no `Reverberator`. `unheard_reverbs` gives the media of its lanes for the note of the export.
+  - So the effects of a strip act on the whole track, also between its clips.
+- An export of a range starts the sound of the plan before the range (`render::flatten_led`). `RenderPlan::lead` gives the frames before it.
+  - The lead is the longest `ops::inserts::memory_secs` of the heard inserts, and the range start at most.
+  - `memory_secs` is the time that a Reverb takes to fall by `FORGOTTEN_DB`, or that the noise measure of a `Denoiser` takes to rise by it.
+  - The lanes, the strips and the ducking cover the lead. The picture does not.
+  - `AudioMix::skip_lead` mixes the lead and drops it. The export and `tracks_loudness` call it.
+  - So the inserts at the range start hold the sound before it, as in an export of the whole timeline.
+  - The other plans have no lead (`render::flatten_lanes`).
 - `Curve` gives the biquad stages of a clip equalizer and of a track equalizer (`equalizer::track`). `Filter` and `response_db` take either.
 - A track at the bottom of its fader (`fader_silent`) keeps its lanes, and its pieces are `silent`. `AudioMix` gives such a piece no sound.
   - Each lane names the timeline track at the top of its chain of hosts (`LaneTrack`). A fader preview of that track goes to all its lanes.
@@ -1393,7 +1409,10 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - `Grade::at` also keeps only the maps of a Magic Mask on its frame (`Grade::is_masked`).
   - `Grade::at` also keeps only the matrix of each window track on its frame (`WindowTrack::held`, `Grade::is_tracked`).
   - `Grade::at` gives each window with its Frame mode keyframes on its frame (`GradeWindow::placed_at`). The result has no `moves`.
-    - A Frame mode keyframe holds a change, not the values (`GradeWindow::moved`). Why: a change in Clip mode then moves the window on all keyframes, as the measurements show.
+    - A Frame mode keyframe holds a change of each number of the window, not the values (`GradeWindow::moved`).
+    - A change in Clip mode then moves the window on all keyframes. Resolve does this for Size and Pan.
+    - `GradeWindow::moved` and `GradeWindow::unmoved` add and take off the change with no limit, so each undoes the other. `GradeWindow::bounded` puts each number in its range where the window is drawn or keyed.
+    - A change of the points counts only on a shape with the same number of points (`WindowMove::points`).
     - The keyframes of a window and its Frame mode keyframes make one list (`listed_around`). On a tie, the keyframe of the window comes first.
     - Next to a Frame mode keyframe, the window blends linearly. Between two keyframes of the window, `GradeWindow::at` gives it.
     - Between two Frame mode keyframes, `GradeWindow::move_at` gives the change. Before the first entry of the list, the change of `GradeWindow::move_at` goes on `GradeWindow::at`.
@@ -1560,6 +1579,37 @@ Clips that share a Pre-Clip and a Post-Clip grade ([spec §8.33](../spec/color-g
   - `Workspace::keep_color_group` makes the group of a new clip at the playhead current. `gui.page` with `group` sets it, as Load does.
   - `group_items` draws the group items in the menu of the thumbnail at the playhead. `Workspace::group_act` sends their requests.
   - Collapse Group Grades and Remove from Group send each target clip that is in a group.
+
+## Grade versions
+
+The versions of the grade of a clip ([spec §8.36](../spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)):
+
+- `Clip::versions` holds `GradeVersions`: the local versions (`GradeVersion`), the number of the version in use, and `remote`.
+  - The grade of the version in use is `Picture::grade`. A local version in use holds no grade.
+  - The render, the stills, the copies and each grade request read and write `Picture::grade`. A version adds no case to them.
+  - `Clip::grades` and `Clip::grades_mut` give the grade of the clip and the grades of its other local versions.
+  - A speed change, a new frame rate and a source move map the keyframes of the stored versions as those of `Picture::grade` (`Clip::kept_grades_mut`).
+  - A speed change, a paste at another rate and a source move leave the grade of a clip on a remote version as it is. `Clip::shares_grade` and `Picture::keeping_grade` do this.
+  - New subclip limits and an OTIO import at another frame rate map the keyframes of the remote versions too.
+- `Media::remote_versions` holds the remote versions of a media item, each with its grade. The clips that use one share it.
+  - `ops::grade_versions::linked` runs after each request, after the shared nodes and the masks. It compares each clip that uses a remote version with the clip before the request.
+  - A clip whose grade changed and whose version did not change gives its grade to the remote version. Then each clip that uses a remote version gets its grade.
+  - A new clip and a clip that changed its version get the grade of the remote version.
+  - `ops::grade::count_layers` and `ops::shared::each_node` walk the remote versions too. A stored version then keeps its layers and its shared nodes current.
+- `ops::grade_versions` holds the edits.
+  - `switched` puts the grade of the clip into the version that it leaves (`stash`). It then puts the grade of the new version into `Picture::grade` (`enter`, `ops::grade::put_whole`).
+  - `fresh_name` gives the name of a new version.
+  - A delete or a move of versions first gives each version with no name its shown name (`fix_names`). The numbers of the remote versions that clips use then change with the list (`renumbered`).
+  - `for_new_clip` gives a new clip remote version 1 while the project setting `remote_versions` is on. `make_clip` calls it, and the import does not.
+  - The import keeps the versions of each clip (`ops::grade_versions::imported`). A remote version with another grade in the project becomes a new local version.
+  - `stores_filled` gives a first remote version to each media item that a remote clip uses and that has none. `linked` runs it, and a batch runs it before each command.
+  - `validate` refuses a wrong `current` and a grade in the local version in use (`ops::grade_versions::problem`). It also refuses a remote clip with a grade that is not its remote grade.
+- OTIO keeps `Clip::versions`, and the remote versions of the media of the clip, in the metadata of vidcut. The import unlinks the shared nodes in each version (`Grade::unshared`).
+- The GUI:
+  - `version_items` draws the version items in the menu of each thumbnail. `Workspace::version_act` sends their requests.
+  - `Versions` holds the New Version and the Version Name dialogs (`version_name_window`).
+  - `Workspace::grade_version_menu` is Color > Grade Version. `strip_targets` gives the selected thumbnails and the clip at the playhead.
+  - While two clips or more use the remote version of the clip at the playhead, their thumbnails show a link badge (`theme::REMOTE_LINK`).
 
 ## Compositions
 

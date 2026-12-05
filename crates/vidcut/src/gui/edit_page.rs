@@ -4,6 +4,8 @@ use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_core::request::{GuiPanel, Page, ViewerFrame, ViewerMode};
 
+use super::edit_index::IndexTab;
+use super::library::Bin;
 use super::theme::{self, Deco};
 use super::timeline::gesture::Gesture;
 use super::title_browser::LeftTab;
@@ -11,6 +13,7 @@ use super::workspace::{BOTTOM_SHARE, Workspace};
 
 const SIDE_WIDTH: f32 = 380.0;
 const SIDE_LEAST: f32 = 260.0;
+const KEYS_WIDTH: f32 = 560.0;
 const MIXER_WIDTH: f32 = 320.0;
 const VIEWERS_LEAST: f32 = 220.0;
 const VIEWER_GAP: f32 = 6.0;
@@ -54,29 +57,119 @@ fn overlay_source(g: &Gesture) -> Option<Value> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditLeft {
+    Media,
+    Effects,
+    Index,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EditPage {
-    pub media: bool,
+    pub left: Option<EditLeft>,
     pub inspector: bool,
     pub source: bool,
+    pub keyframes: bool,
+    pub key_window: bool,
+    pub bin: Bin,
+    pub bins: bool,
+    pub index: IndexTab,
 }
 
 impl Default for EditPage {
     fn default() -> Self {
         Self {
-            media: true,
+            left: Some(EditLeft::Media),
             inspector: false,
             source: true,
+            keyframes: false,
+            key_window: false,
+            bin: Bin::Toolbox,
+            bins: true,
+            index: IndexTab::Edits,
         }
     }
 }
 
 impl EditPage {
-    pub fn panel(&mut self, panel: GuiPanel) -> Option<&mut bool> {
+    pub fn shows(&self, left: EditLeft) -> bool {
+        self.left == Some(left)
+    }
+
+    pub fn flip(&mut self, left: EditLeft) {
+        self.left = match self.left == Some(left) {
+            true => None,
+            false => Some(left),
+        };
+    }
+
+    fn place(panel: GuiPanel) -> Option<(EditLeft, Option<Bin>, Option<IndexTab>)> {
+        Some(match panel {
+            GuiPanel::Media => (EditLeft::Media, None, None),
+            GuiPanel::EffectsLibrary => (EditLeft::Effects, None, None),
+            GuiPanel::Transitions => (EditLeft::Effects, Some(Bin::VideoTransitions), None),
+            GuiPanel::Titles => (EditLeft::Effects, Some(Bin::Titles), None),
+            GuiPanel::Generators => (EditLeft::Effects, Some(Bin::Generators), None),
+            GuiPanel::Effects => (EditLeft::Effects, Some(Bin::Filters), None),
+            GuiPanel::EditIndex => (EditLeft::Index, None, Some(IndexTab::Edits)),
+            GuiPanel::TrackIndex => (EditLeft::Index, None, Some(IndexTab::Tracks)),
+            GuiPanel::MarkerIndex => (EditLeft::Index, None, Some(IndexTab::Markers)),
+            _ => return None,
+        })
+    }
+
+    pub fn show(&mut self, panel: GuiPanel) -> bool {
         match panel {
-            GuiPanel::Media => Some(&mut self.media),
-            GuiPanel::Inspector => Some(&mut self.inspector),
-            GuiPanel::SourceViewer => Some(&mut self.source),
-            _ => None,
+            GuiPanel::Inspector => self.inspector = true,
+            GuiPanel::SourceViewer => self.source = true,
+            GuiPanel::Keyframes => self.keyframes = true,
+            _ => {
+                let Some((left, bin, index)) = Self::place(panel) else {
+                    return false;
+                };
+                self.left = Some(left);
+                if let Some(b) = bin {
+                    self.bin = b;
+                }
+                if let Some(t) = index {
+                    self.index = t;
+                }
+            }
+        }
+        true
+    }
+
+    pub fn close(&mut self, panel: GuiPanel) -> bool {
+        match panel {
+            GuiPanel::Inspector => self.inspector = false,
+            GuiPanel::SourceViewer => self.source = false,
+            GuiPanel::Keyframes => {
+                self.keyframes = false;
+                self.key_window = false;
+            }
+            _ => {
+                let Some(place) = Self::place(panel) else {
+                    return false;
+                };
+                if self.is_open(place) {
+                    self.left = None;
+                }
+            }
+        }
+        true
+    }
+
+    fn is_open(&self, (left, bin, index): (EditLeft, Option<Bin>, Option<IndexTab>)) -> bool {
+        self.shows(left)
+            && bin.is_none_or(|b| b == self.bin)
+            && index.is_none_or(|t| t == self.index)
+    }
+
+    pub fn open(&self, panel: GuiPanel) -> Option<bool> {
+        match panel {
+            GuiPanel::Inspector => Some(self.inspector),
+            GuiPanel::SourceViewer => Some(self.source),
+            GuiPanel::Keyframes => Some(self.keyframes),
+            _ => Self::place(panel).map(|place| self.is_open(place)),
         }
     }
 }
@@ -139,6 +232,13 @@ impl Workspace {
         }
     }
 
+    pub(super) fn open_keyframes(&mut self) {
+        match self.effects_page.page {
+            Page::Edit => self.edit_page.keyframes = true,
+            _ => self.left = LeftTab::Keyframes,
+        }
+    }
+
     pub(super) fn edit_page_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let panel = theme::colors().panel;
@@ -182,23 +282,40 @@ impl Workspace {
             self.watch_inspector();
             self.settle_transition_drafts(None, &ctx);
         }
-        let media = page.media.then(|| {
+        let media = page.left.map(|left| {
             egui::Panel::left("edit-media")
                 .resizable(true)
                 .default_size(SIDE_WIDTH)
                 .min_size(SIDE_LEAST)
                 .frame(theme::card(panel))
                 .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.pool_panel(ui))
+                    theme::decorated(ui, Deco::Card, |ui| match left {
+                        EditLeft::Media => self.pool_panel(ui),
+                        EditLeft::Effects => self.library_panel(ui),
+                        EditLeft::Index => self.index_panel(ui),
+                    })
                 })
                 .response
                 .rect
         });
-        if media.is_none() {
+        if !page.shows(EditLeft::Media) {
             self.pool_gone();
         }
-        self.end_title_hover();
-        if !self.key_tray {
+        let docked = page.keyframes && !page.key_window;
+        if docked {
+            egui::Panel::left("edit-keyframes")
+                .resizable(true)
+                .default_size(KEYS_WIDTH)
+                .min_size(SIDE_LEAST)
+                .frame(theme::card(panel))
+                .show(ui, |ui| {
+                    theme::decorated(ui, Deco::Card, |ui| self.keyframe_panel(ui))
+                });
+        }
+        if !self.library_titles_shown() {
+            self.end_title_hover();
+        }
+        if !self.key_tray && !page.keyframes {
             self.key_editor.leave();
         }
         self.sync_tick();
@@ -276,7 +393,7 @@ impl Workspace {
 
     fn edit_viewers(&mut self, ui: &mut egui::Ui) {
         self.overlay_area = None;
-        if !self.two_viewers() {
+        if !self.two_viewers() || self.trim_editor_edit().is_some() {
             self.viewer_panel(ui);
             return;
         }

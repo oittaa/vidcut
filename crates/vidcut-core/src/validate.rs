@@ -22,6 +22,8 @@ fn sound_on_video(t: &Track, v: &mut Vec<String>) {
         || t.volume_db != 0.0
         || t.voice_isolation.is_some()
         || t.duck.is_some()
+        || !t.inserts.is_empty()
+        || !t.effects_in
         || t.equalizer.is_some()
         || t.dynamics.is_some()
         || t.pan != 0.0
@@ -143,11 +145,21 @@ pub fn violations(p: &Project) -> Vec<String> {
     if p.settings.preserve_nodes > preserved {
         v.push(format!("preserve_nodes is from 0 to {preserved}"));
     }
+    let names = &p.settings.version_names;
+    if names.len() > crate::ops::grade_versions::VERSION_NAMES {
+        v.push(format!("{} version names", names.len()));
+    }
+    if names.iter().any(|n| n.is_empty() || n.trim() != n) {
+        v.push("a version name is empty or has spaces at its ends".into());
+    }
     let pool = p.pool();
     let mut ids = HashSet::new();
     for m in &p.media {
         if !ids.insert(m.id.as_str()) {
             v.push(format!("duplicate id {}", m.id));
+        }
+        if let Some(why) = crate::ops::grade_versions::store_problem(&m.remote_versions) {
+            v.push(format!("{}: {why}", m.id));
         }
     }
     let mut seen_tracks = HashSet::new();
@@ -205,6 +217,9 @@ pub fn violations(p: &Project) -> Vec<String> {
             v.push(format!("track {}: {}", t.id, e.message));
         }
         if let Some(why) = t.dynamics.as_ref().and_then(crate::dynamics::problem) {
+            v.push(format!("track {}: {why}", t.id));
+        }
+        if let Some(why) = crate::ops::inserts::problem(t) {
             v.push(format!("track {}: {why}", t.id));
         }
         if let Some(d) = &t.dynamics
@@ -587,6 +602,10 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
         {
             v.push(format!("{} has a Pre-Clip grade of its own", c.id));
         }
+        let versions = c.versions.as_ref();
+        if let Some(why) = versions.and_then(|x| crate::ops::grade_versions::problem(p, c, x)) {
+            v.push(format!("{}: {why}", c.id));
+        }
     }
 }
 
@@ -717,10 +736,9 @@ fn shared(p: &Project, v: &mut Vec<String>) {
         }
     }
     let part = |n: u64| (p.shared_nodes.iter()).find(|s| s.number == n);
-    let clips = (p.tracks.iter()).flat_map(|t| &t.clips).filter_map(|c| {
-        let g = c.picture.as_ref()?.grade.as_ref()?;
-        Some(("clip", c.id.as_str(), g))
-    });
+    let clips = (p.tracks.iter())
+        .flat_map(|t| &t.clips)
+        .flat_map(|c| c.grades().map(|g| ("clip", c.id.as_str(), g)));
     let groups = (p.color_groups.iter()).flat_map(|g| {
         [g.pre.as_ref(), g.post.as_ref()]
             .into_iter()
@@ -729,7 +747,11 @@ fn shared(p: &Project, v: &mut Vec<String>) {
     });
     let timelines =
         (p.timelines.iter()).filter_map(|t| Some(("timeline", t.id.as_str(), t.grade.as_ref()?)));
-    for (kind, id, g) in clips.chain(groups).chain(timelines) {
+    let media = (p.media.iter()).flat_map(|m| {
+        (m.remote_versions.iter())
+            .filter_map(move |x| Some(("media", m.id.as_str(), x.grade.as_ref()?)))
+    });
+    for (kind, id, g) in clips.chain(groups).chain(timelines).chain(media) {
         for d in g.every_node() {
             let Some(n) = d.shared else { continue };
             match part(n) {

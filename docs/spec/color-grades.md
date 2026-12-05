@@ -405,3 +405,90 @@
   - An OTIO file keeps the groups, their grades and the group of each clip in the metadata of vidcut.
   - Each group edit is one undo step. vidcut has one undo history for all clips and modes ([todo](../todo/color-gallery.md)).
   - Group versions, the Grouped filter, a mode for each timeline and Ripple Node Changes to Current Group come later ([todo](../todo/color-gallery.md)).
+
+### 8.36 Grade versions (pp. 157–158, 3054, 3110–3111, 3351–3360)
+
+- **The manual**:
+  - Each grade of a clip is a version. A clip can have more than one version. It uses one of them at a time (p. 3351).
+  - A clip has local versions and remote versions (pp. 3351, 3356).
+    - A local version is of the clip in its timeline. A change of it does not change another clip (p. 3351).
+    - Clips that use remote versions and have the same source clip in the Media Pool share their remote versions, in all timelines (pp. 3351, 3353).
+  - By default, the first version of a clip is a local version, Version 1. It is the default version, the first version in the list (pp. 3351, 3359).
+  - In the Color section of the General Options of the Project Settings, "Use local version for new clips in timeline" is on by default (pp. 157, 3352).
+    - Off, the clips that are added to a timeline after the change use remote versions.
+  - Color > Grade Version > Add (Ctrl+Y) adds a version to each selected clip (p. 3357):
+    - The new version is of the kind in use. Its name is "Version" and a number.
+    - It gets the keyframes and the motion tracking of the version that was in use.
+  - Create New Version in the Local Versions or the Remote Versions submenu opens a dialog (pp. 3357–3358):
+    - The dialog has a name, "Copy all marks" or "Copy the first mark only", and a list of the names of the project settings.
+    - With both choices, the new version gets the motion tracking.
+  - The submenu of a version has Load, Rename and Delete. Delete is not for the version in use (p. 3358).
+  - Rename opens the Version Name dialog. The name then shows under the thumbnail (p. 3358).
+  - The Versions section of the General Options of the Project Settings has ten names for the list of the Version Name dialog (pp. 157–158, 3358).
+  - Delete All Versions deletes each version but the version in use. Local Versions and Remote Versions each have one for their kind (p. 3358).
+  - Delete Unused Versions deletes the unused versions of the kind in use. The version in use then becomes the default version (p. 3360).
+  - Color > Grade Version > Default (Ctrl+U) goes to the default version (p. 3359).
+  - A double-click on the text under a thumbnail shows the codec, the clip name, or the version name or number in turn (pp. 3110–3111).
+    - A local version shows (L). A version with no name shows "Version" and its number (p. 3111).
+  - The outline around the number of a graded clip is double when the clip has more versions (p. 3054).
+  - The Deliver page renders the version in use of each clip (p. 3360).
+- **Resolve:**
+  - The name of a new version is "Version" and a number. The number is the count of the versions of its kind and 1.
+    - When a version of that kind already has that name, the number goes up until no version has it.
+    - Local versions and remote versions count apart.
+  - A version keeps its name when a version before it goes.
+  - The new version is the version in use. A new remote version that is made while a local version is in use gets that local grade.
+  - Add (Ctrl+Y) on clips of one source with remote versions in use gives them one new remote version. They all use it. Each other source gets its own.
+  - "Copy the first mark only" also copies each keyframe ([gotcha](../gotchas.md#resolves-edits)).
+  - The text under a thumbnail shows the name of a local version with no (L), against p. 3111. It shows (R) after the name of a remote version.
+  - A pink link icon at the right end of that text marks each clip with the remote version of the selected clip, that clip too.
+    - It does not show when no other clip uses that remote version.
+  - Copy to Local copies the remote version into the last local version. That version keeps its name and becomes the version in use. It adds no version.
+  - Copy Remote Grades to Local copies the remote grade in use of each clip into its last local version. That version becomes the version in use.
+  - Copy Local Grades to Remote copies the local grade in use of each clip into the last remote version of its source.
+    - That version keeps its name, and the clip then uses it. It adds no version.
+  - The submenu of a local version has Load, Rename, Delete, Render Disabled and Enable Flat Pass. The submenu of a remote version also has Copy to Local.
+  - In the menu of a thumbnail, Local Versions has Create New Version and Delete All Versions. Each local version follows it, with its submenu.
+    - Remote Versions and the remote versions follow in the same way.
+    - The version in use has a tick.
+    - The menu also has Delete All Versions, Delete Unused Versions, the two copy items, Use Local Grades and Use Remote Grades.
+    - The menu of each thumbnail has these items, also when its clip is not at the playhead.
+  - Color > Grade Version has Previous Version (Ctrl+B), Next Version (Ctrl+N), Add Version (Ctrl+Y) and Default Version (Ctrl+U).
+  - Default Version on a clip with a remote version in use goes to remote Version 1.
+  - Previous Version on the first version goes to the last version. Next Version on the last version goes to the first version.
+    - The order is the order of the versions of the kind in use in the menu.
+  - Delete Unused Versions on a clip with a local version in use keeps that version, with its name.
+    - It deletes the other local versions of the clip. The remote versions stay, and the other clips do not change.
+    - No dialog opens.
+- vidcut:
+  - The `versions` of a clip list its local versions, the default version first. `current` is the number of the version in use, from 1.
+    - With `remote`, the version in use is a remote version of the media of the clip.
+    - The grade of the version in use is the grade of the clip. The other versions hold their own grades.
+    - A clip leaves `versions` out while it has one local version, named "Version 1" or with no name, and uses it.
+  - The `remote_versions` of a media item hold its remote versions and their grades.
+    - After each request, a change of the grade of a clip goes into the remote version that the clip uses.
+    - Each clip in each timeline that uses that remote version then gets the grade.
+    - The keyframes of a remote grade stay on the source frames of the media. A speed change of one clip does not move them.
+    - A paste at another frame rate and a source move of one clip do not move them either. New subclip limits move them with the source frames.
+  - `grade.version.add` adds a version of `kind` to each clip, and the clip then uses it. Its name is `name`, or "Version" and a number as above.
+    - `first_mark_only` keeps the first keyframe of each node and each window, as p. 3357 says.
+  - `grade.version.load`, `grade.version.rename` and `grade.version.remove` act on a version of `kind`. Without `kind`, they act on the kind in use.
+  - `grade.version.next` and `grade.version.previous` are Next Version and Previous Version, on the versions of the kind in use.
+  - `grade.version.remove` with no `version` deletes each version but the versions in use.
+    - It refuses a remote version that another clip uses. Delete All Versions keeps those versions ([gotcha](../gotchas.md#resolves-edits)).
+  - `grade.version.remove_unused` is Delete Unused Versions.
+    - On a clip with a remote version in use, it deletes the remote versions that no clip uses, as p. 3360 says ([gotcha](../gotchas.md#resolves-edits)).
+  - `grade.version.to_local` is Copy to Local.
+  - `grade.version.use` is Use Local Grades and Use Remote Grades. `grade.version.copy` is Copy Remote Grades to Local and Copy Local Grades to Remote.
+  - Color > Grade Version and the menu of each thumbnail have the items above, but Render Disabled and Enable Flat Pass ([todo](../todo/versions.md)).
+    - Each key acts on the selected thumbnails and the clip at the playhead.
+    - An item in the menu of one of these thumbnails acts on all of them. In the menu of another thumbnail, it acts on that clip.
+  - The New Version dialog has Name, Preset with the names of the project settings, and Options. Rename opens the Version Name dialog.
+  - Project Settings > Versions has New Clips, Local Versions or Remote Versions, and the ten names.
+    - `project.set` sets them as `remote_versions` and `version_names`.
+  - The text under a thumbnail goes from the codec to the clip name, and then to the version. `clip_label` `version` sets it.
+  - Each version request is one undo step, also `grade.version.use` and `grade.version.copy` ([gotcha](../gotchas.md#resolves-edits)).
+  - An OTIO file keeps the versions of each clip and the remote versions of its media in the metadata of vidcut.
+    - An import keeps the versions and the grade of each clip. New Clips does not act on an imported clip.
+    - An imported clip on a remote version keeps it when the project has that remote version with the same grade.
+    - Otherwise, the clip goes to a new local version with its grade.

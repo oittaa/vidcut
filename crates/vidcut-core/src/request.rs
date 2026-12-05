@@ -20,8 +20,8 @@ use crate::model::{
     RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode, Stabilizing, SubPixel,
     Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType,
     TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping,
-    TransformSpace, TransformToneMapping, VignetteMode, VignetteShape, WindowFind, WindowKind,
-    WindowMethod, WindowTrack, ZoomBox,
+    TransformSpace, TransformToneMapping, VersionKind, VignetteMode, VignetteShape, WindowFind,
+    WindowKind, WindowMethod, WindowTrack, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -2159,6 +2159,14 @@ pub enum Request {
         /// and the track is heard only through its sends.
         #[serde(default)]
         outputs: Option<Vec<String>>,
+        /// Effects In: the inserts of an audio track are heard. Off, each
+        /// one keeps its settings, and the sound passes as it is.
+        #[serde(default)]
+        effects_in: Option<bool>,
+        /// The effects on the inserts of an audio track, in place of the
+        /// ones it has: at most 6, in the order that they run.
+        #[serde(default)]
+        inserts: Option<Vec<crate::model::Insert>>,
         /// Download what this computer doesn't have yet: Voice Isolation's
         /// model, or the speech detector of ducking by speech, each checked
         /// against its SHA-256. Without it, a missing file is an error that
@@ -2346,6 +2354,74 @@ pub enum Request {
         /// The bus of the send (`B2`).
         bus: String,
     },
+    /// Add an effect to the inserts of the Mixer strip of an audio track,
+    /// with its usual values and its switch on. A track has 6 inserts at
+    /// most. They run in their order, after the Dialogue Leveler of the
+    /// track and before its Dynamics.
+    #[serde(rename = "insert.add")]
+    InsertAdd {
+        /// The audio track (`A1`).
+        track: String,
+        /// The effect.
+        effect: crate::model::InsertEffect,
+        /// The number of the new insert, from 1. The inserts from there on
+        /// move down by one. Left out, after the last.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<usize>,
+    },
+    /// Change an insert of an audio track: its switch, its settings, or
+    /// its effect.
+    #[serde(rename = "insert.set")]
+    InsertSet {
+        /// The audio track (`A1`).
+        track: String,
+        /// The number of the insert, from 1.
+        insert: usize,
+        /// The switch. Off keeps the settings, and the sound passes as it
+        /// is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
+        /// Replace the effect with this one, with its usual values.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effect: Option<crate::model::InsertEffect>,
+        /// The settings of a Noise Reduction insert: each field given
+        /// replaces its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        noise_reduction: Option<NoiseReductionSet>,
+        /// The settings of a Reverb insert: each field given replaces its
+        /// own. A track of more than 2 channels takes no Reverb.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reverb: Option<ReverbSet>,
+    },
+    /// Remove an insert of an audio track. The inserts after it move up by
+    /// one.
+    #[serde(rename = "insert.remove")]
+    InsertRemove {
+        /// The audio track (`A1`).
+        track: String,
+        /// The number of the insert, from 1.
+        insert: usize,
+    },
+    /// Move an insert to another place on its track, or to another audio
+    /// track, with its settings. The inserts after each place move up or
+    /// down by one.
+    #[serde(rename = "insert.move")]
+    InsertMove {
+        /// The audio track (`A1`).
+        track: String,
+        /// The number of the insert, from 1.
+        insert: usize,
+        /// The track that it goes to (`A2`). Left out, its own track.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_track: Option<String>,
+        /// The number that it takes there, from 1. Left out, after the
+        /// last.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<usize>,
+        /// Keep the insert where it is, and put a copy at the new place.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        copy: bool,
+    },
     /// The automation of the audio tracks of the open timeline: the points
     /// of the fader, the pan and the mute of each track, with their frames
     /// and values.
@@ -2411,8 +2487,8 @@ pub enum Request {
         to: Option<TimeSpec>,
     },
     /// Remove points of automation of an audio track: those at the times
-    /// `at`, or, without `at`, all points of the control. Without points,
-    /// the control has its own value again.
+    /// `at`, those in `range`, or all points of the control. Without
+    /// points, the control has its own value again.
     #[serde(rename = "automation.remove")]
     AutomationRemove {
         /// The audio track (`A1`).
@@ -2422,6 +2498,41 @@ pub enum Request {
         /// The times of the points.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<OneOrMany<TimeSpec>>,
+        /// A range, as Delete of a range selection removes it. Points at
+        /// its start and its end keep the values of the line there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<RangeSpec>,
+    },
+    /// Trim the line of the fader or the pan of an audio track over a
+    /// range, as a drag of the line in a range selection does. The points
+    /// in the range take `by`. Points at its start and its end keep the
+    /// values of the line there, and points one frame inside them take
+    /// the change.
+    #[serde(rename = "automation.trim")]
+    AutomationTrim {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control: `fader` or `pan`.
+        param: crate::automation::Param,
+        /// The range. Left out, the In and Out marks.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<RangeSpec>,
+        /// Added to the values in the range: dB for the fader. The fader
+        /// stops at -100 and 10 dB, and the pan at -100 and 100.
+        by: f64,
+    },
+    /// Draw points of automation of an audio track, as the Pencil does.
+    /// The points from the first to the last drawn frame go, and the
+    /// drawn points take their place.
+    #[serde(rename = "automation.draw")]
+    AutomationDraw {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The drawn points, in any order. Of two points on one frame, the
+        /// later one stays.
+        points: Vec<crate::automation::Point>,
     },
     /// Clear Track Automation: remove all points of automation of an audio
     /// track.
@@ -2488,6 +2599,12 @@ pub enum Request {
         /// at `at`, also outside the clip (decision D82).
         #[serde(default)]
         gain_db: Option<f64>,
+        /// Added to the volume, in dB (Increase and Decrease Audio Level).
+        /// The volume stops at -100 and +30 dB. On a clip with volume
+        /// keyframes, each keyframe goes up or down by it. A clip with no
+        /// sound is left as it is. Not with `gain_db`.
+        #[serde(default)]
+        gain_by: Option<f64>,
         /// The pan, from -100 (all the way left) to 100 (all the way right).
         /// 0 is the middle. A value past an end is set to that end. A clip
         /// with pan keyframes gets it as a keyframe at `at`, also outside
@@ -2819,6 +2936,16 @@ pub enum Request {
         /// a title's position keep flat handles. Usual: `true`.
         #[serde(default)]
         flat: Option<bool>,
+        /// Smooth handles on a position keyframe of a clip, on X and on Y,
+        /// as on a motion path. Each reaches a quarter of the shorter gap
+        /// to a keyframe beside it. Between two keyframes, Out changes the
+        /// value by an eighth of the change from the one before to the one
+        /// after, and In the opposite. A first keyframe takes only Out, a
+        /// quarter of the change to the next. A last keyframe takes only
+        /// In, a quarter of the change from the one before. `ease: linear`
+        /// takes them off.
+        #[serde(default)]
+        smooth: bool,
         /// The In handle: `frames` (at most 0) and `value` (dB) from the
         /// keyframe. Null takes it off.
         #[serde(
@@ -2900,6 +3027,27 @@ pub enum Request {
         #[serde(default)]
         keys: Option<Vec<KeyPicks>>,
     },
+    /// Shape Box: stretch keyframes of `clip`. `time` moves each one away
+    /// from the timeline frame `about` by the factor `by`, to the nearest
+    /// frame. `value` moves each value away from `about` by `by`, within
+    /// the limits of the value. The handles stretch with them. One of
+    /// them needs a `by` other than 1. Two keyframes of a value cannot land
+    /// on one frame. A keyframe takes the place of a keyframe on its new
+    /// frame. A value with two numbers takes no `value`. A stretched
+    /// keyframe loses its step, and a repeat that starts or ends on one
+    /// goes. `keys` picks as in `keyframes.copy`. Without `keys`, every
+    /// keyframe of the clip. Returns the `keyframes` with their clip, value
+    /// and source frame.
+    #[serde(rename = "keyframes.scale")]
+    KeyframesScale {
+        clip: ClipRef,
+        #[serde(default)]
+        keys: Option<Vec<KeyPicks>>,
+        #[serde(default)]
+        time: Option<KeyScale>,
+        #[serde(default)]
+        value: Option<KeyScale>,
+    },
     /// Step In or Step Out: each change between two keyframes of `clip`
     /// that are next to each other and both picked becomes a step. The
     /// other changes stay as they are. `keys` picks as in `keyframes.copy`.
@@ -2962,6 +3110,29 @@ pub enum Request {
     /// Clear timeline In and Out (Alt+X).
     #[serde(rename = "marks.clear")]
     MarksClear {},
+    /// The Edit Index: a row for each clip and each transition of the
+    /// timeline, in the order of their numbers. A clip of the Thumbnail
+    /// timeline has its number there. The other rows count on from the last
+    /// of those numbers, in the order of their Record In. With `out`, the
+    /// rows also go to a .csv file, or to a .txt file with tabs.
+    #[serde(rename = "timeline.index")]
+    TimelineIndex {
+        /// The rows to give. Left out: all.
+        #[serde(default)]
+        filter: IndexFilter,
+        /// Only the rows of these tracks. Left out: all tracks.
+        #[serde(default)]
+        tracks: Vec<String>,
+        /// The file to write: .csv or .txt.
+        #[serde(default)]
+        out: Option<PathBuf>,
+        /// The columns of the file, in their order. Left out: all.
+        #[serde(default)]
+        columns: Vec<IndexColumn>,
+        /// Replace `out` when it exists.
+        #[serde(default)]
+        overwrite: bool,
+    },
     /// The timeline's markers, or with `media` that source clip's.
     #[serde(rename = "markers.list")]
     MarkersList {
@@ -4696,9 +4867,11 @@ pub enum Request {
         /// The time whose keyframe changes. Left out: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
-        /// Frame mode: change the window on `at` only. It takes `size`,
-        /// `pan`, `tilt` and `rotate`. Off: the change acts on all frames, as
-        /// in Clip mode.
+        /// Frame mode: change the window on `at` only. It takes the numbers
+        /// of a window: `size`, `aspect`, `pan`, `tilt`, `rotate`,
+        /// `opacity`, `soft`, `inside`, `outside` and `points`. A new number
+        /// of `points` acts as with Frame mode off. Off: the change acts on
+        /// all frames, as in Clip mode.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         frame_mode: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5415,6 +5588,108 @@ pub enum Request {
     /// the Post-Clip grade after them. Each clip then leaves its group.
     #[serde(rename = "color_group.collapse")]
     ColorGroupCollapse { clips: OneOrMany<ClipRef> },
+    /// Add a version of the grade of each clip: a copy of the version in
+    /// use, with its keyframes and its tracks. Each clip then uses the new
+    /// version, the last in its list. Clips of one media item get one new
+    /// remote version.
+    #[serde(rename = "grade.version.add")]
+    GradeVersionAdd {
+        clips: OneOrMany<ClipRef>,
+        /// Left out: `Version` and the number of versions of its kind with
+        /// the new one, or the next number that no version of that kind
+        /// has as its name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Copy the first mark only: each node and each window of the new
+        /// version keeps only its first keyframe.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        first_mark_only: bool,
+        /// The kind of the version. Left out: the kind of the version in
+        /// use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<VersionKind>,
+    },
+    /// Load a version: each clip uses that version of its grade. The
+    /// version that it leaves keeps its grade.
+    #[serde(rename = "grade.version.load")]
+    GradeVersionLoad {
+        clips: OneOrMany<ClipRef>,
+        /// The number of the version, from 1. Version 1 is the default
+        /// version.
+        version: usize,
+        /// The kind of the version. Left out: the kind of the version in
+        /// use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<VersionKind>,
+    },
+    /// Rename a version of the grade of each clip. A remote version gets
+    /// the name for each clip of its media.
+    #[serde(rename = "grade.version.rename")]
+    GradeVersionRename {
+        clips: OneOrMany<ClipRef>,
+        /// The number of the version, from 1.
+        version: usize,
+        name: String,
+        /// The kind of the version. Left out: the kind of the version in
+        /// use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<VersionKind>,
+    },
+    /// Delete versions of the grade of each clip. The version in use stays,
+    /// and so does a remote version that another clip uses.
+    #[serde(rename = "grade.version.remove")]
+    GradeVersionRemove {
+        clips: OneOrMany<ClipRef>,
+        /// The number of the version, from 1: not a version in use. Left
+        /// out: each version but the versions in use. The version in use
+        /// then becomes version 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<usize>,
+        /// The kind of the versions. Left out: with `version`, the kind of
+        /// the version in use; without it, both kinds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<VersionKind>,
+    },
+    /// Next Version: each clip loads the version after the version in use, of
+    /// the same kind. A clip on its last version loads its first version.
+    #[serde(rename = "grade.version.next")]
+    GradeVersionNext { clips: OneOrMany<ClipRef> },
+    /// Previous Version: each clip loads the version before the version in
+    /// use, of the same kind. A clip on its first version loads its last
+    /// version.
+    #[serde(rename = "grade.version.previous")]
+    GradeVersionPrevious { clips: OneOrMany<ClipRef> },
+    /// Delete Unused Versions: delete the versions of the kind in use that
+    /// no clip uses. The version in use then becomes version 1.
+    #[serde(rename = "grade.version.remove_unused")]
+    GradeVersionRemoveUnused { clips: OneOrMany<ClipRef> },
+    /// Copy to Local: copy a remote version of each clip into its last
+    /// local version, which keeps its name. Each clip then uses that local
+    /// version.
+    #[serde(rename = "grade.version.to_local")]
+    GradeVersionToLocal {
+        clips: OneOrMany<ClipRef>,
+        /// The number of the remote version, from 1. Left out: the version
+        /// in use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<usize>,
+    },
+    /// Use Local Grades or Use Remote Grades: each clip of the timeline
+    /// uses version 1 of that kind. A clip with no version of that kind
+    /// gets an ungraded version 1.
+    #[serde(rename = "grade.version.use")]
+    GradeVersionUse { kind: VersionKind },
+    /// Copy Remote Grades to Local, or Copy Local Grades to Remote: each
+    /// clip of the timeline copies its grade into a version of the other
+    /// kind, and then uses it. A remote grade goes into the last local
+    /// version. A local grade goes into the last remote version of the
+    /// media, and for clips of one media item, the last clip of the
+    /// timeline gives it.
+    #[serde(rename = "grade.version.copy")]
+    GradeVersionCopy {
+        /// The kind that gets the grades.
+        to: VersionKind,
+    },
     /// Change Label: give a still a label. The label shows under its still
     /// ID. An empty label takes the label away.
     #[serde(rename = "gallery.label")]
@@ -6905,10 +7180,14 @@ pub enum Request {
     #[serde(rename = "gui.show")]
     GuiShow {
         panel: GuiPanel,
-        /// The track of the `equalizer`, `dynamics`, `pan` or
-        /// `dialogue_leveler` window. The `pan` window also takes a bus.
+        /// The track of the `equalizer`, `dynamics`, `pan`,
+        /// `dialogue_leveler` or `insert` window. The `pan` window also
+        /// takes a bus.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
+        /// The number of the insert of the `insert` window, from 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        insert: Option<usize>,
     },
     /// Close a window `gui.show` opens. Answers what `gui.state` does.
     #[serde(rename = "gui.close")]
@@ -7157,13 +7436,18 @@ pub enum Request {
     },
     /// The automation rows of the timeline of the `audio` page: the
     /// control that the row of each audio track shows while the Automation
-    /// button is on. Answers what `gui.state` does.
+    /// button is on, and the Pencil. Answers what `gui.state` does.
     #[serde(rename = "gui.automation")]
     GuiAutomation {
         /// The control that the row of each audio track shows, as
         /// `{"A1": "fader"}`. `none` shows the clips only. A track left
         /// out keeps its control.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         tracks: BTreeMap<String, AutomationRow>,
+        /// The Pencil: on, a drag on a row draws points. Left out, it
+        /// keeps its state.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pencil: Option<bool>,
     },
     /// The target track, as a click on a track header's name picks it:
     /// edit functions put clips there (spec D3). Answers what `gui.state`
@@ -7805,6 +8089,8 @@ pub enum ClipLabel {
     Codec,
     /// The name of the clip.
     Name,
+    /// The version of its grade in use, with `(L)` for a local version.
+    Version,
 }
 
 /// What to export and how.
@@ -8649,6 +8935,16 @@ impl LoopType {
     }
 }
 
+/// A stretch of keyframes: `about` stays, and each distance from it
+/// grows by the factor `by`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct KeyScale {
+    /// A timeline frame for `time`, a value for `value`.
+    pub about: f64,
+    /// More than 0.
+    pub by: f64,
+}
+
 /// The keyframes of one value to copy or cut.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct KeyPicks {
@@ -8970,6 +9266,12 @@ pub struct TimelineOptions {
     /// each other track that is not Solo Safe.
     #[serde(default)]
     pub exclusive_solo: Option<bool>,
+    /// Enable Multiview Edit Preview: on the Edit page, the Timeline Viewer
+    /// shows two frames during a ripple or a roll, and four during a slip
+    /// or a slide. Shift held during the drag shows the frame at the
+    /// playhead.
+    #[serde(default)]
+    pub multiview: Option<bool>,
 }
 
 /// What Dynamic Trim does with selected clips.
@@ -9161,12 +9463,16 @@ pub enum GuiPanel {
     /// The Inspector tab, in the Media tab's place: the transform, crop
     /// and Dynamic Zoom of the selected clips, as numbers to type or drag.
     Inspector,
-    /// The Keyframes tab, in the Media tab's place: the keyed values of
-    /// the first selected clip.
+    /// The Keyframes tab: the keyed values of the first selected clip. On
+    /// the Edit page it is a panel of its own at the left of the viewers.
+    /// On the other pages it takes the Media tab's place.
     Keyframes,
     /// The keyframe tray under the timeline's tracks: the keyed values of
     /// the first selected clip, on the timeline's time.
     KeyframeTray,
+    /// The Keyframes tab in a window of its own, on the Edit page. Closing
+    /// it puts the tab back in its panel.
+    KeyframeWindow,
     /// The viewer's Transform handles on the selected clip: move, zoom,
     /// stretch and turn its picture.
     Transform,
@@ -9220,6 +9526,9 @@ pub enum GuiPanel {
     /// The Dialogue Leveler window of a track with sound: the switch,
     /// Mode, the three processes and Output Gain.
     DialogueLeveler,
+    /// The window of an insert of a track with sound: the controls of its
+    /// effect.
+    Insert,
     /// The meter panel at the top of the Audio page: a meter for each audio
     /// track and for the mix, and the viewer.
     Meters,
@@ -9227,6 +9536,143 @@ pub enum GuiPanel {
     /// `gui.close` gives Single Viewer Mode: one viewer, which shows the
     /// source or the timeline, as Q or `viewer.set` picks.
     SourceViewer,
+    /// The Effects Library of the Edit page, in the place of the Media
+    /// Pool: a bin list, and the transitions, titles, generators and
+    /// effects of the chosen bin. On the Edit page, `transitions`, `titles`,
+    /// `generators` and `effects` open it at their bin.
+    EffectsLibrary,
+    /// The Edit Index of the Edit page, in the place of the Media Pool: a
+    /// row for each clip and transition of the timeline, as
+    /// `timeline.index` gives them.
+    EditIndex,
+    /// The Tracks tab of the Index of the Edit page: a row for each track,
+    /// with its name and its switches.
+    TrackIndex,
+    /// The Markers tab of the Index of the Edit page: a row for each marker
+    /// of the timeline.
+    MarkerIndex,
+}
+
+/// The rows that the Edit Index shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum IndexFilter {
+    /// Each clip and each transition.
+    #[default]
+    All,
+    /// The clips and the transitions of the video tracks.
+    Video,
+    /// The clips and the transitions of the audio tracks.
+    Audio,
+    /// The clips with a marker of this color in the part of their media
+    /// that they show. Left out: a marker of any color.
+    Markers {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+    },
+    /// The clips with this clip color. Left out: any clip color.
+    ClipColors {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+    },
+    /// The two clips of each through edit: a cut that `edit.join` removes.
+    ThroughEdits,
+    /// The clips whose media is offline.
+    Offline,
+    /// The clips with a speed other than 100%, a speed ramp or a freeze
+    /// frame.
+    Speed,
+    /// The clips with a composite mode other than Normal, or an opacity
+    /// other than 100.
+    Composite,
+    /// The clips with a changed transform.
+    Transform,
+    /// The clips with effects on their picture.
+    Filters,
+    /// The stills, and the clips with a freeze frame.
+    Stills,
+    /// The compound clips.
+    Compounds,
+}
+
+/// A column of the Edit Index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IndexColumn {
+    /// `#`: the number of the event.
+    Number,
+    /// `V`: the track.
+    Track,
+    /// `C`: C for a clip, D for a transition.
+    Kind,
+    /// `Dur`: the frames of a transition.
+    Frames,
+    SourceIn,
+    SourceOut,
+    RecordDuration,
+    RecordIn,
+    RecordOut,
+    Name,
+    /// The first frame of the media of the clip.
+    SourceStart,
+    /// The end of the media of the clip.
+    SourceEnd,
+    /// The length of the media of the clip.
+    SourceDuration,
+    Codec,
+    SourceFps,
+    Resolution,
+    /// The colors of the markers in the clip.
+    Color,
+    /// The notes of the markers in the clip: those of its media, then
+    /// those of the timeline.
+    Notes,
+}
+
+impl IndexColumn {
+    pub const ALL: [IndexColumn; 18] = [
+        IndexColumn::Number,
+        IndexColumn::Track,
+        IndexColumn::Kind,
+        IndexColumn::Frames,
+        IndexColumn::SourceIn,
+        IndexColumn::SourceOut,
+        IndexColumn::RecordDuration,
+        IndexColumn::RecordIn,
+        IndexColumn::RecordOut,
+        IndexColumn::Name,
+        IndexColumn::SourceStart,
+        IndexColumn::SourceEnd,
+        IndexColumn::SourceDuration,
+        IndexColumn::Codec,
+        IndexColumn::SourceFps,
+        IndexColumn::Resolution,
+        IndexColumn::Color,
+        IndexColumn::Notes,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            IndexColumn::Number => "#",
+            IndexColumn::Track => "V",
+            IndexColumn::Kind => "C",
+            IndexColumn::Frames => "Dur",
+            IndexColumn::SourceIn => "Source In",
+            IndexColumn::SourceOut => "Source Out",
+            IndexColumn::RecordDuration => "Record Duration",
+            IndexColumn::RecordIn => "Record In",
+            IndexColumn::RecordOut => "Record Out",
+            IndexColumn::Name => "Name",
+            IndexColumn::SourceStart => "Source Start",
+            IndexColumn::SourceEnd => "Source End",
+            IndexColumn::SourceDuration => "Source Duration",
+            IndexColumn::Codec => "Codec",
+            IndexColumn::SourceFps => "Source FPS",
+            IndexColumn::Resolution => "Resolution",
+            IndexColumn::Color => "Color",
+            IndexColumn::Notes => "Notes",
+        }
+    }
 }
 
 /// Media tab sort orders.
@@ -9712,6 +10158,10 @@ pub struct ProjectSet {
     /// a gap still work.
     #[serde(default)]
     pub position_lock: Option<bool>,
+    /// Automation Follows Edit: the automation of an audio track goes with
+    /// the clips under it when they move, are copied or are deleted.
+    #[serde(default)]
+    pub automation_follows_edit: Option<bool>,
     /// Count record timecode drop-frame: at 29.97, 59.94 and 119.88 (decision D47).
     /// It changes only while the project has no timelines.
     #[serde(default)]
@@ -9812,6 +10262,14 @@ pub struct ProjectSet {
     /// nodes 1 to this number of each clip. Usual: 0.
     #[serde(default)]
     pub preserve_nodes: Option<u8>,
+    /// The names that the Version Name dialog offers, ten at most. Each
+    /// name loses its spaces at its ends, and an empty name drops out.
+    #[serde(default)]
+    pub version_names: Option<Vec<String>>,
+    /// The clips that come onto a timeline from now on use remote versions
+    /// of their grades, not local versions.
+    #[serde(default)]
+    pub remote_versions: Option<bool>,
     /// Download the models of the Retime Process and the upscaler that the
     /// timeline then uses, if this computer doesn't have them yet.
     #[serde(default)]
@@ -12103,6 +12561,7 @@ impl Request {
                     | Self::ColorGroupGet {}
                     | Self::GalleryMemoryList {}
                     | Self::MarkersList { .. }
+                    | Self::TimelineIndex { .. }
                     | Self::SubtitlesList { .. }
                     | Self::TitlesList { .. }
                     | Self::GeneratorsList { .. }
@@ -12188,6 +12647,7 @@ impl Request {
             | Self::KeysImport { path, .. }
             | Self::SubtitlesExport { out: path, .. } => vec![path],
             Self::SubtitlesImport { path, .. } => path.iter_mut().collect(),
+            Self::TimelineIndex { out, .. } => out.iter_mut().collect(),
             Self::CacheClear { projects } => projects.iter_mut().collect(),
             Self::SubtitlesTranscribe {
                 model_file,
@@ -12438,6 +12898,7 @@ mod tests {
             Request::GuiShow {
                 panel: GuiPanel::Keyframes,
                 track: None,
+                insert: None,
             }
         );
     }

@@ -7,7 +7,7 @@ use vidcut_av::screen::{ShotsOf, ShotsWanted};
 use vidcut_core::model::{
     BlendMode, Corrector, Grade, GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix,
     KeyOutput, MATTE_KEYS, Picture, Project, Qualifier, QualifierMode, Settings, SharedNode,
-    Sizing, WindowKind,
+    Sizing, WindowKind, WindowMove,
 };
 use vidcut_core::ops::color_groups;
 use vidcut_core::ops::grade::{GradeOf, checked, corrector_checked, printed, taken_out};
@@ -909,11 +909,13 @@ fn mixer_sets((from, to): (&Grade, &Grade), n: u32, frame: i64) -> Vec<Map<Strin
     out
 }
 
-fn window_sets(
-    (from, to): (&Grade, &Grade),
-    n: u32,
-    frame: i64,
-) -> Vec<(usize, Map<String, Value>)> {
+const FRAMED: [&str; 10] = [
+    "size", "aspect", "pan", "tilt", "rotate", "opacity", "soft", "inside", "outside", "points",
+];
+
+type WindowSet = (usize, Map<String, Value>, WindowMove);
+
+fn window_sets((from, to): (&Grade, &Grade), n: u32, frame: i64) -> Vec<WindowSet> {
     let (Some(a), Some(b)) = (from.node(n), to.node(n)) else {
         return Vec::new();
     };
@@ -922,34 +924,28 @@ fn window_sets(
         return Vec::new();
     }
     let pairs = a.iter().zip(&b).enumerate();
-    pairs
-        .map(|(i, (a, b))| (i, grade_windows::window_changes(a, b)))
-        .filter(|(_, m)| !m.is_empty())
-        .collect()
+    let set = |(i, (a, b)): (usize, (&GradeWindow, &GradeWindow))| {
+        let by = WindowMove::between(frame, a, b);
+        (i, grade_windows::window_changes(a, b), by)
+    };
+    pairs.map(set).filter(|(_, m, _)| !m.is_empty()).collect()
 }
 
 fn frame_split(
     mut set: Map<String, Value>,
     (stored, n, i, frame): (&Grade, u32, usize, i64),
+    by: &WindowMove,
 ) -> Vec<(Map<String, Value>, bool)> {
-    let full = stored.node(n).and_then(|d| d.windows.get(i));
-    let held = stored
-        .node(n)
-        .and_then(|d| d.windows_changed_at(frame).into_iter().nth(i));
-    let (Some(full), Some(held)) = (full, held) else {
+    let Some(full) = stored.node(n).and_then(|d| d.windows.get(i)) else {
         return vec![(set, false)];
     };
     let placed = full.placed_at(frame as f64);
-    let mut moved = Map::new();
-    for (field, was, now) in [
-        ("size", held.size, placed.size),
-        ("pan", held.pan, placed.pan),
-        ("tilt", held.tilt, placed.tilt),
-        ("rotate", held.rotate, placed.rotate),
-    ] {
-        if let Some(v) = set.remove(field).and_then(|v| v.as_f64()) {
-            moved.insert(field.into(), json!(now + v - was));
-        }
+    let moved: Map<String, Value> = grade_windows::window_changes(&placed, &placed.moved(by))
+        .into_iter()
+        .filter(|(k, _)| FRAMED.contains(&k.as_str()) && set.contains_key(k))
+        .collect();
+    for k in moved.keys() {
+        set.remove(k);
     }
     [(set, false), (moved, true)]
         .into_iter()
@@ -2814,9 +2810,9 @@ impl Workspace {
                 let clip = window_target(&of);
                 let frame_mode =
                     self.effects_page.tracker.frame_mode && !matches!(of, GradeOf::Group(..));
-                for (i, set) in sets {
+                for (i, set, by) in sets {
                     let split = match frame_mode {
-                        true => frame_split(set, (&stored, n, i, frame)),
+                        true => frame_split(set, (&stored, n, i, frame), &by),
                         false => vec![(set, false)],
                     };
                     for (mut set, framed) in split {
@@ -3154,6 +3150,7 @@ impl Workspace {
         }
         ui.add_enabled_ui(page, |ui| {
             ui.menu_button("Memories", |ui| self.memories_menu(ui));
+            ui.menu_button("Grade Version", |ui| self.grade_version_menu(ui));
             ui.menu_button("Tracker", |ui| self.tracker_menu(ui));
         });
         ui.separator();
@@ -3521,6 +3518,16 @@ impl Workspace {
         for (action, go, _) in super::window_tracker::TRACK_KEYS {
             if struck(action) {
                 self.window_track_go(go);
+            }
+        }
+        for action in [
+            Action::GradeVersionPrevious,
+            Action::GradeVersionNext,
+            Action::GradeVersionAdd,
+            Action::GradeVersionDefault,
+        ] {
+            if struck(action) {
+                self.grade_version_key(action);
             }
         }
         let whole = self.strip_grades();

@@ -170,6 +170,10 @@ pub enum Gesture {
         keys: Vec<(String, i64)>,
         across: Option<bool>,
     },
+    NewKey {
+        clip: String,
+        across: Option<bool>,
+    },
     KeyHandle {
         clip: String,
         frame: i64,
@@ -384,6 +388,13 @@ impl Drag {
                 }
                 return key_preview(ctx, (self.press, pos), *across, clip, *frame, keys);
             }
+            Gesture::NewKey { clip, across } => {
+                let d = pos - self.press;
+                if self.fine && across.is_none() && d.length() >= AXIS_PX {
+                    *across = Some(d.x.abs() >= d.y.abs());
+                }
+                return new_key_preview(ctx, (self.press, pos), *across, clip);
+            }
             Gesture::KeyHandle { clip, frame, out } => {
                 return handle_preview(ctx, pos, clip, *frame, *out);
             }
@@ -452,6 +463,7 @@ impl Drag {
             Gesture::Bin { .. }
             | Gesture::Volume { .. }
             | Gesture::Key { .. }
+            | Gesture::NewKey { .. }
             | Gesture::KeyHandle { .. }
             | Gesture::FadeLength { .. }
             | Gesture::FadeCurve { .. } => Preview::default(),
@@ -1373,6 +1385,63 @@ fn key_preview(
     }
 }
 
+fn new_key_preview(
+    ctx: &Ctx,
+    (press, pos): (Pos2, Pos2),
+    across: Option<bool>,
+    clip: &str,
+) -> Preview {
+    let (Some(c), Some(band)) = (ctx.clip(clip), band_of(ctx, clip)) else {
+        return Preview::default();
+    };
+    let Some(a) = c.audio.as_ref() else {
+        return Preview::default();
+    };
+    let first = ctx.scale.under(press.x).clamp(c.start, c.end() - 1);
+    let Some(base) = c.gain_at(first as f64) else {
+        return Preview::default();
+    };
+    let (mut dx, mut dy) = (pos.x - press.x, pos.y - press.y);
+    match across {
+        Some(true) => dy = 0.0,
+        Some(false) => dx = 0.0,
+        None => {}
+    }
+    let at = (first + (f64::from(dx) / ctx.scale.ppf).round() as i64).clamp(c.start, c.end() - 1);
+    let level = (volume_level(base) - f64::from(dy) / f64::from(volume_span(band))).clamp(0.0, 1.0);
+    let to = tenth(volume_gain(level));
+    let frame = c.content_at(at);
+    let mut next: Vec<Keyframe> = a
+        .gain_keys
+        .iter()
+        .filter(|k| k.frame != frame)
+        .copied()
+        .collect();
+    next.push(Keyframe {
+        frame,
+        value: to,
+        in_handle: None,
+        out_handle: None,
+        step: None,
+        repeat: None,
+    });
+    next.sort_by_key(|k| k.frame);
+    Preview {
+        request: request(
+            "keyframes.add",
+            json!({ "clips": [clip], "at": at, "value": kept(to) }),
+        ),
+        gains: Some(Gains {
+            clips: Vec::new(),
+            keys: vec![(c.id.clone(), next)],
+            picked: vec![(c.id.clone(), frame)],
+            shown: to,
+            y: volume_y(band, to),
+        }),
+        ..Preview::default()
+    }
+}
+
 fn fade_set(c: &Clip, falling: bool, fade: Option<SoundFade>, set: Value) -> Preview {
     let Some(a) = c.audio.as_ref() else {
         return Preview::default();
@@ -1881,6 +1950,7 @@ mod tests {
             still_secs: None,
             removed: false,
             matte: None,
+            remote_versions: Vec::new(),
         }
     }
 
@@ -1910,6 +1980,7 @@ mod tests {
             linked_at: None,
             color_group: None,
             angle: None,
+            versions: None,
         }
     }
 

@@ -140,6 +140,8 @@ pub struct TrackProps {
     pub pan: Option<f64>,
     pub pan_on: Option<bool>,
     pub format: Option<crate::model::TrackFormat>,
+    pub effects_in: Option<bool>,
+    pub inserts: Option<Vec<crate::model::Insert>>,
     pub video_enabled: Option<bool>,
     pub render_cache: Option<bool>,
     pub name: Option<Option<String>>,
@@ -181,6 +183,12 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
             .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
         crate::leveler::on_track(props.format.unwrap_or(t.format))?;
     }
+    if let Some(list) = &props.inserts {
+        let t = p
+            .track(id)
+            .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
+        super::inserts::checked(t, props.format.unwrap_or(t.format), list)?;
+    }
     let t = p
         .track_mut(id)
         .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
@@ -201,7 +209,9 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         || props.equalizer.is_some()
         || props.pan.is_some()
         || props.pan_on.is_some()
-        || props.format.is_some();
+        || props.format.is_some()
+        || props.effects_in.is_some()
+        || props.inserts.is_some();
     if sound && t.kind == TrackKind::Video {
         return Err(Error::invalid(format!(
             "{id} is a video track: it has no sound"
@@ -256,6 +266,12 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
     }
     if let Some(f) = props.format {
         t.format = f;
+    }
+    if let Some(on) = props.effects_in {
+        t.effects_in = on;
+    }
+    if let Some(list) = &props.inserts {
+        t.inserts.clone_from(list);
     }
     if let Some(v) = props.video_enabled {
         t.video_enabled = v;

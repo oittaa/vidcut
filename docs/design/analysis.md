@@ -411,7 +411,8 @@ flowchart TD
   - `tracker_options` is the Options menu in the header of the palette.
 - `Workspace::window_track_go` sends the run for the current window. Then it sends a `player.seek` to the last frame that the run can reach.
   - Track Stop and Pause cancel the jobs of kind `window_track`.
-- In Frame mode, `frame_split` sends the Size, Pan, Tilt and Rotate of a change with `frame_mode`. The other fields go as in Clip mode.
+- In Frame mode, `frame_split` sends the numbers of a change with `frame_mode`. The other fields go as in Clip mode.
+  - `WindowMove::between` gives the change of the numbers from the held window to the edited one. `GradeWindow::moved` adds it to the window on the frame.
   - A group grade has no frame. Its changes go as in Clip mode.
 - `Workspace::window_controls` draws each window at its place on the frame, with the Window palette and with the Tracker palette.
   - `placed_windows` adds the Frame mode keyframes. `Framing::tracked` adds the matrix of the track.
@@ -489,7 +490,8 @@ The Magic Mask of a corrector ([spec](../spec/magic-mask.md#829-magic-mask-pp-32
     - The nodes before the node: those that its RGB input reaches, numbered in that order, with no place or label.
     - For a compound clip, each compound clip inside it, at each depth: its frame rate and its tracks (`compounds_seen`).
     - Also the media of their clips, and the Pre-Clip and Post-Clip grades of their color groups.
-    - The name, the bin, the marks, the markers, the words, the proxy and the metadata of a media file stay out (`media_seen`).
+    - The name, the bin, the marks, the markers, the words, the proxy, the remote versions and the metadata of a media file stay out (`media_seen`).
+    - The grade versions that a clip keeps stay out, also in a compound clip.
     - The project setting `use_proxies` stays out.
   - Why: a move of the clip or a change after the node keeps the names. Any change before the node gives new names.
   - Why: the model reads the original media, not a proxy. Thus a new proxy and a change of `use_proxies` keep the names.
