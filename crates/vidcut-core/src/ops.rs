@@ -1094,15 +1094,22 @@ pub fn past_cuts(at: i64, spans: &[(i64, i64)]) -> i64 {
         })
 }
 
-fn covered_until(p: &Project, main: usize, a: i64, b: i64) -> i64 {
-    p.tracks
-        .iter()
-        .enumerate()
-        .filter(|&(ti, _)| ti != main)
-        .flat_map(|(_, t)| &t.clips)
-        .filter(|c| c.start < b && c.end() > a)
-        .map(|c| c.end().min(b))
-        .fold(a, i64::max)
+fn empty_run(p: &Project, main: usize, a: i64, b: i64) -> (i64, i64) {
+    let covered = merged(
+        p.tracks
+            .iter()
+            .enumerate()
+            .filter(|&(ti, _)| ti != main)
+            .flat_map(|(_, t)| &t.clips)
+            .filter(|c| c.start < b && c.end() > a)
+            .map(|c| (c.start.max(a), c.end().min(b)))
+            .collect(),
+    );
+    let (to, before) = match covered.split_last() {
+        Some((&(s, e), rest)) if e == b => (s, rest),
+        _ => (b, &covered[..]),
+    };
+    (before.last().map_or(a, |&(_, e)| e), to)
 }
 
 fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<Vec<(i64, i64)>> {
@@ -1148,17 +1155,36 @@ fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<Vec<(i6
         return Ok(taken);
     }
     let kept = merged(main_spans.iter().map(|&(a, b, _)| (a, b)).collect());
+    let mut placed: Vec<String> = Vec::new();
     for &(start, end) in kept.iter().rev() {
-        let from = covered_until(p, main, start, end);
-        shift_from(p, main, end, -(end - from));
-        if from < end {
-            taken.push((from, end));
+        let (from, to) = empty_run(p, main, start, end);
+        if from == to {
+            continue;
         }
+        shift_from(p, main, end, -(to - from));
+        for (_, t) in p
+            .tracks
+            .iter_mut()
+            .enumerate()
+            .filter(|(ti, t)| *ti != main && !t.locked)
+        {
+            for c in &mut t.clips {
+                let over = (to..end).contains(&c.start);
+                if over || (c.start >= end && placed.contains(&c.id)) {
+                    c.start -= to - from;
+                    if over {
+                        placed.push(c.id.clone());
+                    }
+                }
+            }
+        }
+        taken.push((from, to));
     }
     follow::follow(
         p,
         &before,
         &Edit {
+            placed: &placed,
             kept: &kept,
             ..Edit::default()
         },

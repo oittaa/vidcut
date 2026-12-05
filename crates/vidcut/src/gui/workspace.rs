@@ -1910,7 +1910,11 @@ impl Workspace {
                 {
                     ctx.copy_text(json!(data).to_string());
                 }
-                self.send(method, json!({ "clips": clips }));
+                let mut params = json!({ "clips": clips });
+                if cut {
+                    params["lift"] = json!(self.effects_page.page == Page::Edit);
+                }
+                self.send(method, params);
             } else if !self.snap.selection.cues.is_empty() {
                 let cues = self.snap.selection.cues.clone();
                 if let Some(p) = self.project()

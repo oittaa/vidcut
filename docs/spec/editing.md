@@ -99,6 +99,10 @@
 ### 8.3 Copy, cut, paste (p. 723)
 - Ctrl+C copies.
 - Ctrl+X cuts, and closes the gap with a ripple.
+  - **Measured in Resolve Studio 21.2.1:** on the Edit page, Ctrl+X lifts. The clip goes, a gap stays, and the playhead stays (3 cases).
+  - On the Cut page, Ctrl+X ripples as Delete does (§8.4), also for the playhead (3 cases). In 1 case, Delete gave the same result frame for frame.
+  - Not measured: Ctrl+X of the last clip with the playhead in it. The playhead went to the new end of the timeline, not to the cut start (1 case).
+  - vidcut: `edit.cut` takes `lift`, which the Edit page sends. The other pages use the rule of the Cut page (not measured).
 - Ctrl+V pastes at the playhead on the tracks that the clips came from.
   - The manual says that the paste overwrites (p. 723).
   - **Measured in Resolve Studio 21.2.1:**
@@ -120,8 +124,12 @@
 - **Measured in Resolve Studio 21.2.1, with one clip selected:**
   - On the Cut page, Delete, Backspace and Shift+Backspace do the same thing (3 cases each).
   - On the Cut page, a delete on Track 1 closes only the part of the gap that is empty on all tracks. It closed 41, 81, 96 and 0 frames (4 cases).
-    - The clips on other tracks over the gap keep their place and their frames.
+    - The clips on other tracks over the start of the gap or inside it keep their place and their frames.
     - The clips after the gap move back with Track 1.
+    - A clip of another track over the end of the gap moves back with the clips after the gap. Track 1 then closes only the part before that clip (2 cases).
+    - The amount is the same when that clip is on a locked track and stays (1 case). Why Track 1 closes this amount is not measured.
+  - vidcut: Track 1 closes the last part of the gap that is empty on all tracks. Clips of other tracks from the end of that part move back with Track 1.
+    - Not measured: clips over both ends of the gap, and a clip over all of it.
   - On the Cut page, a clip on another track over Track 1 goes, and nothing moves (1 case, D22).
   - On the Edit page, Delete and Shift+Backspace ripple. They take the frames of the clip out of all tracks (3 cases).
     - A clip of another track inside these frames goes. A clip over their start or their end is cut short. A clip over all of them is cut in two.
@@ -133,26 +141,29 @@
     - A playhead before a stays (3 cases). It can stay past the new end of the timeline.
     - Where no frames go out, the playhead stays. An example is a clip over Track 1 on the Cut page (2 cases).
     - The delete of a gap follows the same rule (2 cases).
-  - vidcut: `edit.delete`, `edit.delete_range` and `edit.close_gap` move the playhead by this rule. With several cuts, each cut moves it in turn (not measured).
+    - With several cuts, each cut moves it in turn (Edit page 3 cases, Cut page 2 cases).
+  - vidcut: `edit.delete`, `edit.delete_range`, `edit.close_gap` and `edit.cut` move the playhead by this rule.
   - The Sync Lock of the tracks in these cases is not recorded.
-- **Measured in Resolve Studio 21.2.1, with a locked track, two tracks, a gap or an edit (41 cases):**
-  - A ripple Delete does not move or cut a locked track (Edit page 4 cases, Cut page 2 cases).
+- **Measured in Resolve Studio 21.2.1, with a locked track, two tracks, a gap or an edit (70 cases):**
+  - A ripple Delete does not move or cut a locked track (Edit page 7 cases, Cut page 5 cases).
+    - The other tracks do what they do with no lock.
     - On the Edit page, the part of a selected clip on a locked track stays (1 case).
     - On the Cut page, the sound of the selected clip on a locked A1 goes, and A1 does not move (1 case).
     - Thus a lock can put the picture and the sound out of sync.
-  - On the Edit page, Delete with clips selected on two tracks takes the frames of all of them out of all tracks (3 cases).
-  - On the Cut page, Delete with clips selected on two tracks removes all of them, and Track 1 closes (3 cases).
+  - On the Edit page, Delete with clips selected on two tracks takes the frames of all of them out of all tracks (6 cases).
+  - On the Cut page, Delete with clips selected on two tracks removes all of them, and Track 1 closes (5 cases).
     - A selected clip over the gap does not keep the gap open.
-  - On the Edit page, a click selects a gap on any track. Delete takes the frames of the gap out of all tracks (4 cases).
+    - For a selected clip on another track, nothing moves (2 cases).
+  - On the Edit page, a click selects a gap on any track. Delete takes the frames of the gap out of all tracks (8 cases).
     - A clip of another track over the gap loses those frames.
-  - On the Cut page, a click selects only a gap on Track 1. Delete closes all of the gap (3 cases).
+  - On the Cut page, a click selects only a gap on Track 1. Delete closes all of the gap, also under a clip of another track (7 cases).
     - The clips of other tracks over the gap keep their place and their frames. The clips after the gap move back with Track 1.
     - This is not the rule for a deleted clip, which closes only the part that is empty on all tracks.
-    - A click on a gap of another track selects nothing, and Delete changes nothing (3 cases).
-  - On both pages, Delete with both sides of an edit selected joins the two clips (6 cases).
+    - A click on a gap of another track selects nothing, and Delete changes nothing (5 cases).
+  - On both pages, Delete with both sides of an edit selected joins the two clips (9 cases).
     - This occurs when the second clip starts at the source frame after the last frame of the first, in the same file.
-    - Otherwise an error dialog says that the frames are not adjacent source frames. Nothing changes (6 cases).
-  - With one side of an edit selected, Delete does nothing and shows no message (6 cases).
+    - Otherwise an error dialog says that the frames are not adjacent source frames. Nothing changes (10 cases).
+  - With one side of an edit selected, Delete does nothing and shows no message (7 cases).
   - One undo gives back each change. The joins were not undone in these cases.
   - Not measured: Backspace and Shift+Backspace on an edit or a gap, edits on two tracks, and a gap next to a locked track ([todo](../todo/edit-page.md)).
   - Not measured: a join of parts with another speed, other settings or a dissolve.
@@ -163,7 +174,7 @@
 - vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page.
   - The Edit page sends `across` for Delete and Shift+Backspace. Its Backspace sends `lift`.
   - With `across`, a clip on a locked track stays, also in a lift (not measured).
-  - Ctrl+X and the other pages use the rule of the Cut page (not measured).
+  - The other pages use the rule of the Cut page (not measured). For Ctrl+X, see §8.3.
 - With a timeline In/Out set, it removes that range (D68).
 - D disables or enables the video of a clip.
 - Right-click > Mute silences the audio of a clip.

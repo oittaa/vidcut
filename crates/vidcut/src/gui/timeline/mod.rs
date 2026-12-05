@@ -3827,7 +3827,7 @@ impl Workspace {
             ui,
             &bindings.named("Cut", Action::Cut),
             "edit.cut",
-            json!({ "clips": clips }),
+            json!({ "clips": clips, "lift": self.effects_page.page == Page::Edit }),
         );
         let pasted = self.snap.copied_clip.is_some();
         let paste = bindings.named("Paste Attributes…", Action::PasteAttributes);

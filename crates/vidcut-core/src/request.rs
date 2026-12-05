@@ -1823,7 +1823,8 @@ pub enum Request {
         #[serde(default)]
         cues: Option<OneOrMany<String>>,
     },
-    /// Cut clips (Ctrl+X): copy, then delete with ripple on Track 1. With
+    /// Cut clips (Ctrl+X): copy, then delete them as `edit.delete` does. When
+    /// the ripple moves the playhead, returns the new `playhead`. With
     /// `range` instead of `clips`: copy the parts in that range, then take
     /// them out of every unlocked track and leave a gap (Cut in the
     /// Transcription window). With `cues` instead (`q3`, or `S1@15s`): copy
@@ -1837,6 +1838,10 @@ pub enum Request {
         range: Option<RangeSpec>,
         #[serde(default)]
         cues: Option<OneOrMany<String>>,
+        /// With `clips`: leave a gap, with no ripple (Ctrl+X on the Edit
+        /// page).
+        #[serde(default)]
+        lift: bool,
     },
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
     /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`

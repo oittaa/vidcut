@@ -37,6 +37,8 @@
 - Measure `,` and `.` with a clip selected next to a locked track, and with several clips selected.
 - Measure Backspace and Shift+Backspace on an edit and on a gap, on each page.
 - Measure Delete with edits selected on two tracks, and with a gap next to a locked track.
+- Measure Delete on the Cut page with clips of other tracks over both ends of the gap, and over all of it.
+- Measure Ctrl+X of the last clip on the Cut page with the playhead in it, again.
 - Measure Delete on a through edit whose parts have another speed, other settings or a dissolve.
 - Measure Trim > Roll > Start to Playhead with a clip selected and the playhead outside it. 1 case changed nothing.
 - Measure Paste with a clip selected, with several clips copied together, and into another timeline.

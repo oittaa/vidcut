@@ -1395,6 +1395,7 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
         Request::SubtitlesImport { .. }
         | Request::EditDelete { .. }
         | Request::EditDeleteRange { .. }
+        | Request::EditCut { .. }
         | Request::EditCloseGap { .. } => result.get("playhead").is_some(),
         Request::EditAppend(_)
         | Request::EditPlaceOnTop { .. }
@@ -5353,13 +5354,22 @@ fn mutate(
             };
             json!({ "at": at, "keyframes": ops::keyframes::paste(p, &ids, at, keys)? })
         }
-        Request::EditCut { clips, range, cues } => match (clips, range, cues) {
+        Request::EditCut {
+            clips,
+            range,
+            cues,
+            lift,
+        } => match (clips, range, cues) {
             (Some(clips), None, None) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let copied = ops::copy_clips(p, &ids)?;
                 let compounds = ops::compound::copied_compounds(p, &copied);
-                ops::delete(p, &ids, false, false)?;
-                copied_json(p, copied, compounds)
+                let taken = ops::delete(p, &ids, *lift, false)?;
+                let mut out = copied_json(p, copied, compounds);
+                if let Some(to) = past_cuts(playhead, &taken).get("playhead") {
+                    out["playhead"] = to.clone();
+                }
+                out
             }
             (None, Some(range), None) => {
                 let (a, b) = ctx(p, playhead).range(range)?;
