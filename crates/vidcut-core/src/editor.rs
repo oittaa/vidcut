@@ -4478,6 +4478,7 @@ fn mutate(
             source: src,
             at,
             use_marks,
+            to_edit,
         } => {
             if src.track.is_some() {
                 return Err(Error::usage(
@@ -4496,7 +4497,7 @@ fn mutate(
                 need(at, "at")?
             };
             let (ids, track) = without_marks(p, !use_marks, |p| {
-                ops::place_on_top_block(p, &sources, at, src.lead)
+                ops::place_on_top_block(p, &sources, at, src.lead, *to_edit)
             })?;
             if *use_marks {
                 p.marks = Default::default();

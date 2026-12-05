@@ -843,8 +843,13 @@ fn track_above(p: &mut Project, start: i64, end: i64) -> usize {
     tracks::nth(p, TrackKind::Video, top.map_or(0, |k| k + 1))
 }
 
-pub fn place_on_top(p: &mut Project, src: &Source, playhead: i64) -> Result<(String, String)> {
-    let (ids, track) = place_on_top_block(p, std::slice::from_ref(src), playhead, None)?;
+pub fn place_on_top(
+    p: &mut Project,
+    src: &Source,
+    playhead: i64,
+    to_edit: bool,
+) -> Result<(String, String)> {
+    let (ids, track) = place_on_top_block(p, std::slice::from_ref(src), playhead, None, to_edit)?;
     Ok((only(ids), track))
 }
 
@@ -853,17 +858,14 @@ pub fn place_on_top_block(
     srcs: &[Source],
     playhead: i64,
     lead: Option<i64>,
+    to_edit: bool,
 ) -> Result<(Vec<String>, String)> {
     let marked = p.marks.mark_in.is_some() || p.marks.mark_out.is_some();
-    let at = if marked {
-        playhead
+    let edit = nearest_edit(p, playhead);
+    let at = if to_edit && !marked && (edit - playhead).abs() <= 5 {
+        edit
     } else {
-        let edit = nearest_edit(p, playhead);
-        if (edit - playhead).abs() <= 5 {
-            edit
-        } else {
-            playhead
-        }
+        playhead
     };
     let (start, srcs) = marked_start(p, srcs, at, lead);
     if start < 0 {

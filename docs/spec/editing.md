@@ -464,7 +464,7 @@
   - `,`/`.` trim as usual (D20).
   - While no run occurs, Space plays from 2 s before the playhead to 2 s after it. Then it puts the playhead back.
 - **D36. Which track an edit point is on** (pp. 696, 720, 729–732).
-  - The Smart Indicator, Smart Insert and the alignment of Place On Top use the edits of Track 1, the main story.
+  - The Smart Indicator, Smart Insert and the alignment of Place On Top on the Cut page use the edits of Track 1, the main story.
   - V, Up and Down use the edits of all tracks. Measured in Resolve Studio 21.2.1 on both pages:
     - V selects the edit nearest the playhead, and moves the playhead to it (3 cases on each page).
     - Up and Down move the playhead to the previous or the next edit (9 presses).

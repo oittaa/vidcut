@@ -334,7 +334,11 @@ impl Workspace {
             self.send("edit.smart_insert", json!({ "adjustment": true }));
         }
         if adj_top {
-            self.send("edit.place_on_top", json!({ "adjustment": true }));
+            let to_edit = self.effects_page.page == vidcut_core::request::Page::Cut;
+            self.send(
+                "edit.place_on_top",
+                json!({ "adjustment": true, "to_edit": to_edit }),
+            );
         }
         if let Some((card, press)) = grabbed {
             self.start_effect_drag(card, press);

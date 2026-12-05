@@ -1170,8 +1170,8 @@ pub enum Request {
     /// Place On Top (F12): on the first track above every clip in its span
     /// (made if needed), never rippling. Sound alone goes on a new audio
     /// track after the last one. Lines up with the timeline In, a lone Out,
-    /// the edit nearest `at` (within 5 frames), or `at`. The marks clear
-    /// after the edit. Returns the clip and its track.
+    /// with `to_edit` the edit nearest `at` (within 5 frames), or `at`. The
+    /// marks clear after the edit. Returns the clip and its track.
     #[serde(rename = "edit.place_on_top")]
     EditPlaceOnTop {
         #[serde(flatten)]
@@ -1181,6 +1181,10 @@ pub enum Request {
         /// `false` ignores the timeline In/Out.
         #[serde(default = "yes")]
         use_marks: bool,
+        /// With no marks, line up with the edit nearest `at` when it is
+        /// within 5 frames (Place On Top on the Cut page).
+        #[serde(default)]
+        to_edit: bool,
     },
 
     /// Close Up: a copy of the top enabled clip at a frame, in sync and

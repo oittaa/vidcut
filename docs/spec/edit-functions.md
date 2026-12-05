@@ -57,10 +57,15 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - It aligns by the first of these rules that applies:
     1. a timeline In with the source In;
     2. a lone timeline Out with the source Out (backtimed);
-    3. with no marks, within 5 frames of an edit, with that edit;
+    3. on the Cut page with no marks, within 5 frames of an edit, with that edit;
     4. otherwise with the playhead.
-  - Measured on both pages with no marks: 15 frames or more from an edit, the source In goes at the playhead (3 cases each).
-    - The clip goes on a new track above. The playhead goes to the frame after the clip. One undo removes the clip and the new tracks.
+  - **Measured in Resolve Studio 21.2.1, with no marks:**
+    - On the Cut page, with the playhead 1 to 5 frames before or after an edit, the clip goes at the edit (8 cases).
+    - On the Cut page, 6 frames from an edit, the clip goes at the playhead (2 cases). From 15 to 33 frames too (3 cases).
+    - On the Edit page, the clip goes at the playhead, also 1 to 5 frames from an edit (6 cases). From 15 frames up too (3 cases).
+    - The clip goes on a new track above. The playhead goes to the frame after the clip. One undo removes the clip and the new tracks (16 cases).
+    - Not measured: another zoom of the Cut page timeline, and two edits within 5 frames of the playhead ([todo](../todo/edit-page.md)).
+  - vidcut: the Cut page sends `edit.place_on_top` with `to_edit`. Only then does the clip go at an edit.
 - **Source Overwrite** (pp. 700–701):
   - It puts a file in sync by timecode with a reference clip on the timeline.
     - The clip's position is the reference's start, plus the file's timecode, minus the timecode of the reference at its start.

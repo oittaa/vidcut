@@ -1073,6 +1073,7 @@ impl Workspace {
     pub(super) fn edit_from(&mut self, method: &str, sources: Vec<Value>) {
         let playhead = self.snap.timeline.position;
         let multi = self.multi_on();
+        let cut = self.effects_page.page == Page::Cut;
         let with_position = |mut s: Value| {
             match method {
                 "edit.smart_insert" => s["playhead"] = json!(playhead),
@@ -1080,8 +1081,10 @@ impl Workspace {
                     s["at"] = json!(playhead);
                     s["use_marks"] = json!(true);
                 }
-                "edit.overwrite" | "edit.ripple_overwrite" | "edit.place_on_top" => {
-                    s["at"] = json!(playhead)
+                "edit.overwrite" | "edit.ripple_overwrite" => s["at"] = json!(playhead),
+                "edit.place_on_top" => {
+                    s["at"] = json!(playhead);
+                    s["to_edit"] = json!(cut);
                 }
                 "edit.source_overwrite" => {
                     s["at"] = json!(playhead);
