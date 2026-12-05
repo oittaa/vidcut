@@ -2606,18 +2606,6 @@ impl Workspace {
                 if !cut && t.has_sound() {
                     self.track_type_menu(ui, t);
                 }
-                if self.effects_page.page == Page::Audio && t.has_sound() {
-                    ui.separator();
-                    if ui.button("Copy").clicked() {
-                        self.copy_inserts(t);
-                        ui.close();
-                    }
-                    let can = self.copied_inserts();
-                    if ui.add_enabled(can, egui::Button::new("Paste")).clicked() {
-                        self.paste_inserts(&t.id);
-                        ui.close();
-                    }
-                }
                 if t.kind == TrackKind::Video {
                     ui.separator();
                     let mut excluded = !t.render_cache;

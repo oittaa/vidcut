@@ -635,13 +635,13 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "insert.add",
-        "vidcut insert add A1 reverb
-  vidcut insert add A1 noise_reduction --at 1
-           vidcut insert set A1 2 --reverb '{\"dry_wet\":40}'
-  vidcut insert set A1 1 --on false
-           vidcut insert move A1 2 --to-track A2 --copy
-  vidcut insert remove A1 1
-           vidcut track set A1 --effects-in false",
+        "vidcut insert add A1 reverb\n  \
+         vidcut insert add A1 noise_reduction --at 1\n  \
+         vidcut insert set A1 2 --reverb '{\"dry_wet\":40}'\n  \
+         vidcut insert set A1 1 --on false\n  \
+         vidcut insert move A1 2 --to-track A2 --copy\n  \
+         vidcut insert remove A1 1\n  \
+         vidcut track set A1 --effects-in false",
     ),
     (
         "automation.add",

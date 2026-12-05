@@ -77,18 +77,25 @@
   - Effects In does not act on the Track FX, the Dynamics or the EQ (p. 3943).
   - The Insert switch of the Path Settings window and the Effects In button are one switch (p. 3940).
   - The Effects Order menu changes the order of the effects, the Dynamics and the EQ. The default order is the effects, the Dynamics, the EQ (p. 3942).
+  - A drag to an insert that holds an effect puts the dragged effect there. The effect of that insert and the effects after it move down by one.
+  - A drag to another strip takes the effect off its own strip.
+  - Paste puts the copied effects in the place of the effects of the track. The track keeps its name.
+  - A render of In to Out starts with the reverb of the sound before In, at the level of a render of the whole timeline.
   - vidcut: an insert takes Noise Reduction or the Reverb, with the controls of the clip effect.
   - vidcut: `insert.add`, `insert.set`, `insert.remove` and `insert.move` change the inserts of a track. Each change is one undo step.
   - vidcut: `track.set` sets `effects_in`, and `inserts` in the place of all the inserts of the track. `track.list` gives both.
   - vidcut: the Effects row of a Mixer strip has the In button, a slot for each insert and a "+" menu.
     - A slot shows the name of its effect. The name is orange while the effect is heard, and gray and italic while it is not.
     - On hover, a slot shows a dot (Enable or Disable), Controls, Replace and Delete.
-    - A drop on a slot puts the insert at the number of that slot, and the other inserts move by one. A drop on "+" puts it after the last.
+    - A drop on "+" puts the insert after the last.
     - Alt during the drop puts a copy there.
-  - vidcut: the right-click menu of an audio track header on the Audio page has Copy and Paste. Paste puts the copied inserts in the place of the inserts of the track.
+  - vidcut: Copy and Paste are in the right-click menu of the name of a Mixer strip.
+    - Paste also gives the track the fader, the pan, the EQ and the Dynamics of the copied track.
+    - Effects In stays as it was.
   - vidcut: a track of more than 2 channels takes no Reverb insert that is on. A track that changes to more channels keeps its Reverb insert, but it is not heard.
     - An export with such a Reverb tells that it is not heard. It names the media of the track.
   - vidcut: the inserts run on the mix of the clips of the track, across clip edges and gaps. A Reverb keeps its tail after the end of a clip.
+  - vidcut: a render of In to Out starts the inserts before In, for the time that they keep the sound.
   - vidcut: the order is the inserts, the Dynamics, the EQ. The Effects Order menu is not in vidcut ([todo](../todo/audio-page.md)).
   - vidcut: an OTIO file keeps the inserts and Effects In in the metadata of vidcut. Its export tells that other editors do not hear them.
 - **Track Dynamics** (pp. 3938, 3944–3948):

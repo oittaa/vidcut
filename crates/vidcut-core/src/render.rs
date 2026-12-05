@@ -50,6 +50,11 @@ pub struct RenderPlan {
     pub bus: usize,
     /// Timeline range this plan renders, `[start, end)`.
     pub range: (i64, i64),
+    /// The frames before the range that the sound of the plan also covers:
+    /// the track inserts hear them, and an export leaves them out. Left out
+    /// at 0.
+    #[serde(default, skip_serializing_if = "no_lead")]
+    pub lead: i64,
     /// A name for the output (per-clip exports: the clip's name).
     pub name: String,
     /// The timeline color space, resolved: its HDR transfer, or none for
@@ -82,7 +87,7 @@ pub fn timeline_colors(p: &Project) -> Option<Hdr> {
 }
 
 pub fn auto_colors(p: &Project) -> Option<Hdr> {
-    let (plan, _) = plan_lanes(p, 0, p.end()).ok()?;
+    let (plan, _) = plan_lanes(p, 0, p.end(), false).ok()?;
     colors_in(p, &plan)
 }
 
@@ -229,6 +234,10 @@ pub struct BusMix {
 
 fn is_first(bus: &usize) -> bool {
     *bus == 0
+}
+
+fn no_lead(lead: &i64) -> bool {
+    *lead == 0
 }
 
 pub fn bus_order(targets: &[Vec<usize>]) -> Option<Vec<usize>> {
@@ -3563,7 +3572,7 @@ fn flat_pieces(
     track.transitions.clear();
     let mut alone = p.clone();
     alone.tracks = vec![track].into();
-    let (plan, _) = plan_lanes(&alone, frames.0, frames.1)?;
+    let (plan, _) = plan_lanes(&alone, frames.0, frames.1, false)?;
     Ok(plan.video.into())
 }
 
@@ -3929,7 +3938,15 @@ pub struct LaneTrack {
 }
 
 pub fn flatten_lanes(p: &Project, a: i64, b: i64) -> Result<(RenderPlan, Vec<LaneTrack>)> {
-    let (mut plan, lanes) = plan_lanes(p, a, b)?;
+    colored(p, a, b, false)
+}
+
+pub fn flatten_led(p: &Project, a: i64, b: i64) -> Result<RenderPlan> {
+    colored(p, a, b, true).map(|(plan, _)| plan)
+}
+
+fn colored(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec<LaneTrack>)> {
+    let (mut plan, lanes) = plan_lanes(p, a, b, led)?;
     plan.colors = match p.timeline_colors() {
         TimelineColors::Auto if (a, b) == (0, p.end()) => colors_in(p, &plan),
         _ => timeline_colors(p),
@@ -3937,7 +3954,14 @@ pub fn flatten_lanes(p: &Project, a: i64, b: i64) -> Result<(RenderPlan, Vec<Lan
     Ok((plan, lanes))
 }
 
-fn plan_lanes(p: &Project, a: i64, b: i64) -> Result<(RenderPlan, Vec<LaneTrack>)> {
+fn lead_of(strips: &[Strip], fps: Rational) -> i64 {
+    let secs = (strips.iter().flat_map(|s| &s.inserts))
+        .map(crate::ops::inserts::memory_secs)
+        .fold(0.0, f64::max);
+    (secs * fps.as_f64()).ceil() as i64
+}
+
+fn plan_lanes(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec<LaneTrack>)> {
     if a < 0 || b <= a {
         return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
     }
@@ -3952,9 +3976,16 @@ fn plan_lanes(p: &Project, a: i64, b: i64) -> Result<(RenderPlan, Vec<LaneTrack>
     };
     let s = &p.flat_settings();
     let video = planned_video(p, within, (a, b))?;
-    let (audio, lanes, strips) = planned_audio(p, within, (a, b))?;
+    let (mut audio, mut lanes, mut strips) = planned_audio(p, within, (a, b))?;
+    let lead = match led {
+        true => lead_of(&strips, s.fps).min(a),
+        false => 0,
+    };
+    if lead > 0 {
+        (audio, lanes, strips) = planned_audio(p, within, (a - lead, b))?;
+    }
     let buses = planned_buses(p);
-    let ducking = crate::duck::planned(p, &lanes, a, b);
+    let ducking = crate::duck::planned(p, &lanes, a - lead, b);
     let plan = RenderPlan {
         fps: s.fps,
         width: s.width,
@@ -3969,6 +4000,7 @@ fn plan_lanes(p: &Project, a: i64, b: i64) -> Result<(RenderPlan, Vec<LaneTrack>
         buses,
         bus: p.monitor(),
         range: (a, b),
+        lead,
         name: "timeline".into(),
         colors: None,
         output_lut: s.output_lut.clone(),
@@ -5419,6 +5451,7 @@ fn tape_plan(
         buses: Vec::new(),
         bus: 0,
         range: (0, frames),
+        lead: 0,
         name: "tape".into(),
         colors: None,
         output_lut: None,
@@ -5475,6 +5508,7 @@ pub fn places_sound(p: &Project, rows: &[crate::model::GroupRow]) -> Result<Rend
         buses: Vec::new(),
         bus: 0,
         range: (0, end),
+        lead: 0,
         name: "places".into(),
         colors: None,
         output_lut: None,

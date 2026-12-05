@@ -33,7 +33,7 @@ impl NoiseDialog {
     }
 
     pub(super) fn on_insert(&self) -> bool {
-        matches!(self.applies, Applies::Insert(..))
+        matches!(self.applies, Applies::Insert { .. })
     }
 }
 
@@ -76,6 +76,9 @@ impl Workspace {
         let Some(mut d) = self.timeline.noise.take() else {
             return;
         };
+        if d.applies.gone(self.project_shared().as_deref()) {
+            return;
+        }
         let (mut open, mut done, mut apply) = (true, false, false);
         dialog::window(ctx, "Noise Reduction", &mut open, |ui| {
             let n = &mut d.settings;

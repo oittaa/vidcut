@@ -5,9 +5,8 @@
 - Audio track layers, Range mode and sample editing.
 - Elastic Wave.
 - The arm button of the Mixer strip of a track.
-- Effect inserts: the Effects Order menu of a strip. Find the orders that it lists.
-- Effect inserts: find if a drop on an insert with an effect swaps the two effects.
-- Effect inserts: find what Copy and Paste of a track header copy, other than the effects.
+- Effect inserts: the Effects Order menu of a strip. Its orders: FX DY EQ (the default), FX EQ DY, DY EQ FX, DY FX EQ, EQ DY FX, EQ FX DY.
+- Effect inserts: Paste to Selected in the right-click menu of the name of a Mixer strip.
 - Effect inserts: the other effects of the "+" menu, the inserts of a bus and the Path Settings window.
 - Effect inserts: Copy and Paste in the Options menu of an effect window.
 - The Inspector of an audio track, with the Dialogue Leveler of the track.

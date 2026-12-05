@@ -652,6 +652,13 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - A new plan starts each `Denoiser` again (`Mixed::restart_look_ahead`). A seek starts each insert again (`Mixed::clear`).
   - A strip of more than `MOST_CHANNELS` channels gets no `Reverberator`. `unheard_reverbs` gives the media of its lanes for the note of the export.
   - So the effects of a strip act on the whole track, also between its clips.
+- An export of a range starts the sound of the plan before the range (`render::flatten_led`). `RenderPlan::lead` gives the frames before it.
+  - The lead is the longest `ops::inserts::memory_secs` of the heard inserts, and the range start at most.
+  - `memory_secs` is the time that a Reverb takes to fall by `FORGOTTEN_DB`, or that the noise measure of a `Denoiser` takes to rise by it.
+  - The lanes, the strips and the ducking cover the lead. The picture does not.
+  - `AudioMix::skip_lead` mixes the lead and drops it. The export and `tracks_loudness` call it.
+  - So the inserts at the range start hold the sound before it, as in an export of the whole timeline.
+  - The other plans have no lead (`render::flatten_lanes`).
 - `Curve` gives the biquad stages of a clip equalizer and of a track equalizer (`equalizer::track`). `Filter` and `response_db` take either.
 - A track at the bottom of its fader (`fader_silent`) keeps its lanes, and its pieces are `silent`. `AudioMix` gives such a piece no sound.
   - Each lane names the timeline track at the top of its chain of hosts (`LaneTrack`). A fader preview of that track goes to all its lanes.

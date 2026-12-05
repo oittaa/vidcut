@@ -1176,7 +1176,7 @@ pub fn prepare(
     } else {
         let heard = |c: &&Clip| c.start < b && c.end() > a;
         offline = p.offline_in(p.tracks.iter().flat_map(|t| &t.clips).filter(heard));
-        let plan = render::flatten(&proj, a, b)?;
+        let plan = render::flatten_led(&proj, a, b)?;
         outputs.push(Output {
             range: plan.range,
             plan,

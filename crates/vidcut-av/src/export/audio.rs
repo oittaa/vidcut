@@ -942,6 +942,8 @@ pub(crate) fn discard_others(input: &format::context::Input, keep: usize) {
 
 const PREROLL_SECS: f64 = 0.02;
 
+const LEAD_READ: i64 = 4096;
+
 const BACK_SECS: f64 = 0.5;
 
 struct Paced {
@@ -2094,6 +2096,16 @@ impl AudioMix {
         mix.duck(&plan.ducking);
         mix.arrange(&plan.strips, &plan.buses, plan.bus);
         mix
+    }
+
+    pub fn skip_lead(&mut self, plan: &RenderPlan) -> Result<()> {
+        let mut left = plan.fps.frame_to_sample(plan.lead, self.rate);
+        while left > 0 {
+            let n = left.min(LEAD_READ);
+            self.read_tracks(n as usize)?;
+            left -= n;
+        }
+        Ok(())
     }
 
     pub fn bused(mut self, strips: &[Strip]) -> Self {

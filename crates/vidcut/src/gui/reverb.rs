@@ -20,7 +20,7 @@ pub struct ReverbDialog {
 
 impl ReverbDialog {
     pub(super) fn on_insert(&self) -> bool {
-        matches!(self.applies, Applies::Insert(..))
+        matches!(self.applies, Applies::Insert { .. })
     }
 }
 
@@ -93,6 +93,9 @@ impl Workspace {
         let Some(mut d) = self.timeline.reverb.take() else {
             return;
         };
+        if d.applies.gone(self.project_shared().as_deref()) {
+            return;
+        }
         let (mut open, mut done, mut apply) = (true, false, false);
         dialog::window(ctx, "Reverb", &mut open, |ui| {
             let r = &mut d.settings;

@@ -1,7 +1,8 @@
 use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke, StrokeKind, UiBuilder, vec2};
 use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, PLUS, X};
 use serde_json::{Value, json};
-use vidcut_core::model::{Insert, InsertEffect, Track};
+use vidcut_core::equalizer::track as equalizer;
+use vidcut_core::model::{Insert, InsertEffect, Project, Track, TrackDynamics, TrackEqualizer};
 use vidcut_core::ops::inserts::INSERTS_MOST;
 
 use super::theme;
@@ -10,21 +11,83 @@ use super::workspace::{Workspace, dim};
 
 const EFFECTS: [InsertEffect; 2] = [InsertEffect::NoiseReduction, InsertEffect::Reverb];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Applies {
     Clips(Vec<String>),
-    Insert(String, usize),
+    Insert {
+        track: String,
+        n: usize,
+        was: Vec<Insert>,
+    },
 }
 
 impl Applies {
     pub(super) fn request(&self, key: &str, settings: Value) -> (&'static str, Value) {
         match self {
             Self::Clips(clips) => ("clip.set", json!({ "clips": clips, key: settings })),
-            Self::Insert(track, n) => (
+            Self::Insert { track, n, .. } => (
                 "insert.set",
                 json!({ "track": track, "insert": n, key: settings }),
             ),
         }
+    }
+
+    pub(super) fn gone(&self, p: Option<&Project>) -> bool {
+        let Self::Insert { track, n, was } = self else {
+            return false;
+        };
+        let Some(now) = p.and_then(|p| p.track(track)).map(|t| &t.inserts) else {
+            return true;
+        };
+        let kinds = |l: &[Insert]| l.iter().map(Insert::effect).collect::<Vec<_>>();
+        kinds(now) != kinds(was) || now.get(n - 1) != was.get(n - 1)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Copied {
+    inserts: Vec<Insert>,
+    volume_db: f64,
+    pan: f64,
+    pan_on: bool,
+    dynamics: Option<TrackDynamics>,
+    equalizer: Option<TrackEqualizer>,
+}
+
+impl Copied {
+    fn of(t: &Track) -> Self {
+        Self {
+            inserts: t.inserts.clone(),
+            volume_db: t.volume_db,
+            pan: t.pan,
+            pan_on: t.pan_on,
+            dynamics: t.dynamics.clone(),
+            equalizer: t.equalizer.clone(),
+        }
+    }
+
+    fn request(&self, t: &Track) -> Value {
+        let mut v = json!({
+            "track": t.id,
+            "inserts": self.inserts,
+            "volume_db": self.volume_db,
+            "pan": self.pan,
+            "pan_on": self.pan_on,
+            "dynamics": self.dynamics,
+        });
+        match (&self.equalizer, &t.equalizer) {
+            (None, None) => {}
+            (None, Some(_)) => v["equalizer"] = Value::Null,
+            (Some(to), from) => {
+                let base = from.clone().unwrap_or_else(equalizer::first);
+                match (super::track_equalizer::change(&base, to), from) {
+                    (Some(set), _) => v["equalizer"] = set,
+                    (None, None) => v["equalizer"] = json!({}),
+                    (None, Some(_)) => {}
+                }
+            }
+        }
+        v
     }
 }
 
@@ -139,10 +202,11 @@ impl Workspace {
         );
         slot.spacing_mut().item_spacing.x = 2.0;
         let effect = i.effect();
-        if carrying || !slot.rect_contains_pointer(rect) {
+        let menu = (self.mixer.menu.as_ref()).is_some_and(|(id, k)| *id == t.id && *k == n);
+        if carrying || !(menu || slot.rect_contains_pointer(rect)) {
             let text = RichText::new(title(effect)).small();
             slot.add(
-                egui::Label::new(match t.effects_in && i.on() {
+                egui::Label::new(match t.effects_in && i.heard() && takes(t, effect) {
                     true => text.color(ON),
                     false => text.italics().color(theme::colors().text_dim),
                 })
@@ -165,7 +229,7 @@ impl Workspace {
         if slot.small_button("Controls").clicked() {
             let _ = self.open_insert(&t.id, n);
         }
-        slot.menu_button(RichText::new(ARROWS_LEFT_RIGHT).small(), |ui| {
+        let r = slot.menu_button(RichText::new(ARROWS_LEFT_RIGHT).small(), |ui| {
             for e in EFFECTS.into_iter().filter(|&e| e != effect) {
                 if ui
                     .add_enabled(takes(t, e), egui::Button::new(title(e)))
@@ -178,9 +242,13 @@ impl Workspace {
                     ui.close();
                 }
             }
-        })
-        .response
-        .on_hover_text("Replace");
+        });
+        r.response.on_hover_text("Replace");
+        match r.inner.is_some() {
+            true => self.mixer.menu = Some((t.id.clone(), n)),
+            false if menu => self.mixer.menu = None,
+            false => {}
+        }
         if slot
             .small_button(RichText::new(X).small())
             .on_hover_text("Delete")
@@ -198,7 +266,11 @@ impl Workspace {
             .checked_sub(1)
             .and_then(|k| t.inserts.get(k))
             .ok_or_else(|| format!("{track} has no insert {n}"))?;
-        let applies = Applies::Insert(track.to_string(), n);
+        let applies = Applies::Insert {
+            track: track.to_string(),
+            n,
+            was: t.inserts.clone(),
+        };
         match *i {
             Insert::NoiseReduction(settings) => self.open_noise_with(applies, settings),
             Insert::Reverb(settings) => self.open_reverb_with(applies, settings),
@@ -220,17 +292,20 @@ impl Workspace {
             || self.timeline.noise.as_ref().is_some_and(|d| d.on_insert())
     }
 
-    pub(super) fn copy_inserts(&mut self, t: &Track) {
-        self.mixer.copied = Some(t.inserts.clone());
-    }
-
-    pub(super) fn copied_inserts(&self) -> bool {
-        self.mixer.copied.is_some()
-    }
-
-    pub(super) fn paste_inserts(&mut self, track: &str) {
-        if let Some(list) = &self.mixer.copied {
-            self.send("track.set", json!({ "track": track, "inserts": list }));
+    pub(super) fn strip_menu(&mut self, ui: &mut egui::Ui, t: &Track) {
+        if ui.button("Copy").clicked() {
+            self.mixer.copied = Some(Copied::of(t));
+            ui.close();
+        }
+        let pasted = self.mixer.copied.as_ref().map(|c| c.request(t));
+        if ui
+            .add_enabled(pasted.is_some(), egui::Button::new("Paste"))
+            .clicked()
+        {
+            if let Some(params) = pasted {
+                self.send("track.set", params);
+            }
+            ui.close();
         }
     }
 }

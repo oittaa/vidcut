@@ -3,6 +3,14 @@ use crate::model::{Insert, InsertEffect, Project, Track, TrackKind};
 use crate::request::{NoiseReductionSet, ReverbSet};
 
 pub const INSERTS_MOST: usize = 6;
+pub const FORGOTTEN_DB: f64 = 120.0;
+
+pub fn memory_secs(i: &Insert) -> f64 {
+    match i {
+        Insert::NoiseReduction(n) => crate::noise_reduction::memory_secs(n, FORGOTTEN_DB),
+        Insert::Reverb(r) => crate::reverb::memory_secs(r, FORGOTTEN_DB),
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InsertChange {
@@ -158,7 +166,10 @@ pub fn moved(
     let dest = to_track.unwrap_or(track);
     if dest == track {
         match copy {
-            true => room(from)?,
+            true => {
+                room(from)?;
+                fits(from, from.format, &insert)?;
+            }
             false => {
                 from.inserts.remove(k);
             }

@@ -604,7 +604,7 @@ pub fn hear(plan: &mut RenderPlan, p: &Project, measured: &mut Measure) -> Resul
     let clock = Clock {
         fps: plan.fps,
         rate: f64::from(plan.sample_rate),
-        first: plan.range.0,
+        first: plan.range.0 - plan.lead,
     };
     let mut missing: Vec<Unmeasured> = Vec::new();
     let keys = (plan.strips.iter_mut())
