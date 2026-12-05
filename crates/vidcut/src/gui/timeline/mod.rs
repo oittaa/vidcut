@@ -56,6 +56,15 @@ impl EditSel {
     }
 }
 
+pub(crate) fn gap_at(t: &Track, f: i64) -> Option<(i64, i64)> {
+    if t.clips.iter().any(|c| c.start <= f && f < c.end()) {
+        return None;
+    }
+    let next = t.clips.iter().map(|c| c.start).filter(|&s| s > f).min()?;
+    let prev = t.clips.iter().map(Clip::end).filter(|&e| e <= f).max();
+    Some((prev.unwrap_or(0), next))
+}
+
 pub(crate) fn ripples(p: &Project, clip: &str) -> bool {
     p.find_clip(clip).is_some_and(|(ti, ci)| {
         let start = p.tracks[ti].clips[ci].start;
@@ -288,6 +297,7 @@ pub struct TimelineView {
     pub drag: Option<ActiveDrag>,
     pub edit: Option<EditSel>,
     pub edits: Vec<EditSel>,
+    pub gap: Option<(TrackRef, i64, i64)>,
     pub transition: Option<(TrackRef, i64)>,
     pub transition_menu: Option<bool>,
     pub ruler_menu: Option<bool>,
@@ -358,6 +368,7 @@ impl Default for TimelineView {
             drag: None,
             edit: None,
             edits: Vec::new(),
+            gap: None,
             transition: None,
             transition_menu: None,
             ruler_menu: None,
@@ -434,6 +445,7 @@ impl TimelineView {
     }
 
     pub fn set_edit(&mut self, e: Option<EditSel>) {
+        self.gap = None;
         self.edit = e;
         self.edits.clear();
     }
@@ -1200,6 +1212,7 @@ impl Workspace {
             if let Some(s) = &smart {
                 smart::flash(&painter, &layout.lower, &lower_scale, s);
             }
+            self.paint_gap(&painter, &layout.lower, &lower_scale, drawn);
             self.paint_edit_selection(
                 ui.ctx(),
                 &painter,
@@ -3390,6 +3403,9 @@ impl Workspace {
                     if !mods.command {
                         self.timeline.set_edit(None);
                         self.send("selection.set", json!({ "clips": [], "cues": [] }));
+                        if !upper {
+                            self.timeline.gap = self.gap_under(p, rows, &scale, pos);
+                        }
                     }
                     if upper {
                         self.seek(
@@ -3553,7 +3569,90 @@ impl Workspace {
         }
     }
 
+    fn gap_under(
+        &self,
+        p: &Project,
+        rows: &Rows,
+        scale: &Scale,
+        pos: Pos2,
+    ) -> Option<(TrackRef, i64, i64)> {
+        let r = rows.at(pos.y)?;
+        let track = TrackRef::of(&r.track)?;
+        if self.effects_page.page != Page::Edit && track != TrackRef::MAIN {
+            return None;
+        }
+        let (a, b) = gap_at(p.track(&r.track)?, scale.under(pos.x))?;
+        Some((track, a, b))
+    }
+
+    pub(crate) fn selected_gap(&self, p: &Project) -> Option<(TrackRef, i64, i64)> {
+        let (track, a, b) = self.timeline.gap?;
+        let alone = self.snap.selection.clips.is_empty() && self.timeline.lead_edit().is_none();
+        let t = p.track(&track.id())?;
+        (alone && gap_at(t, a) == Some((a, b))).then_some((track, a, b))
+    }
+
+    fn paint_gap(&self, painter: &egui::Painter, rows: &Rows, scale: &Scale, p: &Project) {
+        let Some((track, a, b)) = self.selected_gap(p) else {
+            return;
+        };
+        let Some(row) = rows.get(&track.id()) else {
+            return;
+        };
+        let rect = Rect::from_x_y_ranges(scale.xf(a)..=scale.xf(b), row.rect.rect.y_range());
+        match self.effects_page.page {
+            Page::Edit => painter.rect_filled(rect, 0.0, Color32::from_white_alpha(40)),
+            _ => painter.rect_stroke(
+                rect.shrink(1.0),
+                0.0,
+                egui::Stroke::new(2.0, Color32::from_rgb(240, 70, 70)),
+                egui::StrokeKind::Inside,
+            ),
+        };
+    }
+
+    pub(crate) fn delete_edit(&self, lift: bool) -> bool {
+        let Some(e) = self.timeline.lead_edit() else {
+            return false;
+        };
+        if e.side == Side::Both
+            && !lift
+            && let Some(p) = self.project()
+            && let Some(t) = p.track(&e.track.id())
+        {
+            let clips: Vec<&str> = t
+                .clips
+                .iter()
+                .filter(|c| c.end() == e.at || c.start == e.at)
+                .map(|c| c.id.as_str())
+                .collect();
+            self.send("edit.join", json!({ "at": e.at, "clips": clips }));
+        }
+        true
+    }
+
+    pub(crate) fn delete_gap(&self, lift: bool) -> bool {
+        let Some(p) = self.project() else {
+            return false;
+        };
+        let Some((_, a, b)) = self.selected_gap(p) else {
+            return false;
+        };
+        if lift || !p.settings.ripple_on {
+            return true;
+        }
+        match self.effects_page.page {
+            Page::Edit => self.send(
+                "edit.delete_range",
+                json!({ "range": format!("{a}f..{b}f") }),
+            ),
+            _ => self.send("edit.close_gap", json!({ "at": format!("{a}f") })),
+        }
+        true
+    }
+
     fn click_clip(&mut self, id: &str, mods: egui::Modifiers, p: &Project) {
+        self.timeline.gap = None;
         let mut sel = self.snap.selection.clips.clone();
         if mods.command {
             match sel.iter().position(|c| c == id) {

@@ -141,7 +141,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Copy, cut, paste | yes (p. 723) | yes, with other rules for the track (pp. 953–954) | §8.3 | Cut page |
 | Delete | ripples on Track 1, up to the clips over the gap (p. 725; measured) | on a Mac, Delete lifts and Forward Delete ripples (p. 909); measured on Windows, Backspace lifts, and Delete and Shift+Backspace ripple | §8.4, D9 | both pages |
 | Split | the Split button, Ctrl+\ (pp. 646, 723) | the Blade tool, Ctrl+\ (p. 950) | §8.5, D2 | Cut page |
-| Join Match Edit Clips | yes (p. 646) | Delete on a through edit (p. 951) | D49 | Cut page |
+| Join Match Edit Clips | yes (p. 646); Delete on a through edit (measured) | Delete on a through edit (p. 951; measured) | D49 | both pages |
 | Resize, roll, slip with the pointer | yes (pp. 726–727) | yes (pp. 943–944, 1063–1066) | §8.6 | Cut page |
 | Slide with the pointer | no; slide only in Dynamic Trim (p. 731) | the Trim tool (p. 1064) | §8.6 | Cut page, in Dynamic Trim only |
 | Trim Editor | in the viewer (pp. 729–730) | in the place of the Source Viewer (pp. 1067–1068) | §8.6, D52 | Cut page |

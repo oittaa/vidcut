@@ -1365,9 +1365,8 @@ pub enum Request {
     },
     /// Delete clips. On V1 it ripples unless `lift`: V1 closes the part
     /// of the gap that is empty on every track, and the clips after it
-    /// follow. Elsewhere gaps close only where V1 has nothing. After a
-    /// ripple that removed the V1 clip under the playhead, returns the
-    /// new `playhead`: the start of that clip.
+    /// follow. Elsewhere gaps close only where V1 has nothing. When a
+    /// ripple moves the playhead, returns the new `playhead`.
     #[serde(rename = "edit.delete")]
     EditDelete {
         clips: OneOrMany<ClipRef>,
@@ -1378,7 +1377,8 @@ pub enum Request {
         #[serde(default)]
         alone: bool,
         /// Ripple every unlocked track: take the frames of the clips out
-        /// of all tracks, as Delete on the Edit page does.
+        /// of all tracks, as Delete on the Edit page does. A clip on a
+        /// locked track stays.
         #[serde(default)]
         across: bool,
     },
@@ -1389,7 +1389,8 @@ pub enum Request {
         #[serde(default)]
         lift: bool,
     },
-    /// Close the gap containing `at`.
+    /// Close the V1 gap containing `at`. The clips of other tracks after
+    /// the gap move back with V1. A clip that starts in the gap stays.
     #[serde(rename = "edit.close_gap")]
     EditCloseGap { at: TimeSpec },
     /// Move clips to an edit point (`insert`) or over whatever is there
