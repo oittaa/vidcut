@@ -58,6 +58,7 @@
 - **A double-click on a clip** (p. 947):
   - On the Edit page, a double-click opens the clip in the Source Viewer. The Source Viewer then has the focus (p. 947).
   - The manual gives a second way: Shift-V selects the clip under the playhead, and Return or Enter opens it (p. 947).
+  - With Option held, a double-click opens a match frame of the clip instead (p. 947).
   - In the Source Viewer, a change of the In or the Out trims the clip in the timeline (pp. 947–948):
     - With the Selection tool, the clip changes its length and leaves a gap.
     - With the Trim tool, the clip changes its length and the timeline ripples.
@@ -71,8 +72,36 @@
     - The timeline playhead stays. The clip and its linked clip are selected. The timeline does not change.
     - A sound clip opens with its waveform.
   - On the Cut page: a double-click on a clip only selects the clip. The viewer stays on the timeline.
-  - vidcut: the In and Out of the open clip are marks of the viewer, as for a generator. The marks of the file do not change.
-  - vidcut: a change of these marks does not trim the clip yet. Shift-V and Enter do not open the clip yet ([todo](../todo/edit-page.md)).
+  - On the Edit page, with the Selection tool, a new In of the open clip moves the start of the clip. A new Out moves the end. The other end stays.
+    - A longer clip overwrites the clip next to it, at the head or at the tail. It also fills a gap.
+    - A shorter clip leaves a gap, also on Track 1. Nothing ripples.
+    - With Linked Selection on, the linked sound trims with the picture.
+  - With the Trim tool, a new In or Out of a clip on V1 ripples all tracks.
+  - Each new mark is one undo step. The undo also gives back the marks in the Source Viewer.
+  - The timeline playhead does not move.
+  - A clear of the marks (Alt+X, or Mark > Clear In and Out) changes neither the clip nor the marks.
+  - With a locked track, the double-click still opens the clip.
+    - With the picture and the sound locked, a new In or Out changes nothing.
+    - With one of them locked, the other trims alone. The picture and the sound go out of sync.
+  - The source playhead stops at the first and the last frame of the media.
+    - An Out on the last frame of the media trims the clip.
+    - An In that would start the clip 50 frames before the start of the timeline changes nothing.
+  - With a clip at 50 % speed:
+    - The source frame in line with the timeline playhead counts the speed.
+    - One press of Left or Right in the Source Viewer is one timeline frame. That is half a source frame.
+    - The new length counts timeline frames from the In to the Out.
+  - vidcut: the In and Out of the open clip are its ends. A new In or Out trims the clip in the timeline, as above.
+    - Shift with a drag of the In or the Out slips the clip.
+    - Linked Selection decides whether the linked clips trim with it, as for a trim in the timeline.
+    - A linked clip on a locked track stays as it is. The other clips trim alone. A ripple with a locked linked clip is refused.
+    - An In that would start the clip or a linked clip before the start of the timeline changes nothing.
+    - A still clip that is longer than the viewer of the still takes no trim from the viewer.
+    - The marks follow the clip after each change, also after an undo.
+    - The marks of the file do not change.
+    - A clear of the marks in the GUI changes nothing. `viewer.marks.clear` answers with an error.
+  - vidcut: the Edit page has no Trim tool yet. `viewer.marks.set` with `ripple` ripples as `edit.trim` with `ripple` does ([todo](../todo/edit-page.md)).
+  - vidcut: the viewer of a clip at another speed steps by frames of the file. A new In or Out of such a clip is refused ([todo](../todo/edit-page.md)).
+  - vidcut: Shift-V and Enter do not open the clip yet. Option and a double-click do not open a match frame yet ([todo](../todo/edit-page.md)).
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
   - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer is still to do ([todo](../todo/edit-page.md)).
   - vidcut opens no compound clip and no generator.
