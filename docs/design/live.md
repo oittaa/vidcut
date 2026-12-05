@@ -1032,8 +1032,11 @@ The bar and the Jobs button:
 - The keyframe tray (`Workspace::keyframe_tray`) draws the same track rows under the lower timeline, on its `Scale`.
   - It draws a block for each selected clip (`Workspace::tray_clips`). The block of the clip selected first has the rows of the tab. The other blocks only draw their keys (`Workspace::passive_rows`).
   - `Editor::tray_all` keeps the choice of the tray's ⋯ menu (`Workspace::tray_header`).
-  - The tray and the tab share one `Editor`. Thus a selection in one shows in the other.
-  - `Editor::tray` tells which of the two draws. A box and the ease menu stay in the one where they started.
+  - `Editor::tray_graph` holds the mode of the tray. In the curve view, the tray draws the graph of the tab (`Workspace::curve_graph`) on its `Scale`.
+  - `Workspace::graphing` tells whether the tab or the tray that draws shows the graph.
+  - `curve_buttons`, `tool_buttons`, `height_zoom` and `curve_menu` draw the curve controls of the tab and of the tray. `Workspace::curve_acts` sends their requests.
+  - The tray and the tab share one `Editor`. A selection in one shows in the other.
+  - `Editor::tray` tells which of the two draws. A box, a new Shape Box (`Editor::shaping`) and the ease menu stay in the one where they started.
 
 **Silence stripes** ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 
