@@ -624,7 +624,12 @@ The bar and the Jobs button:
   - `SourceContent::TimelineClip` shows it. `Live::refresh_source` drops it when another source shows.
   - Its source playhead is not in `Live.source_positions`. Why: the file keeps the playhead that it had in the Media Pool.
   - `player.state` gives its clip, name and marks under `source`, with the content `timeline_clip`.
-  - The marks start as the source range of the clip (`Clip::shown`, `Project::clip_span`). Why: the clip is not the file, so a change of these marks must not change `Media.marks`.
+  - The marks are the ends of the clip: its source range (`Clip::shown`, `Project::clip_span`). `Live::project_changed` sets them again after each change, also after an undo. `Media.marks` does not change.
+  - `Live::trim_timeline_clip` makes a new In or Out into `edit.trim`, or into `edit.slip` with `slip`. Two trims go as one `apply`.
+  - A linked clip on a locked track gets no request. The other clips get one each, with `alone`.
+  - A new mark goes to the first timeline frame that shows it or a later frame of the file (`Project::clip_frame_at`). With a mixed frame rate, the clip then shows no frame before the In and no frame after the Out.
+  - The answer gives the marks after the trim, also when nothing changes.
+  - `Workspace::set_viewer_marks` adds `alone` when Linked Selection is off.
   - `Snapshot::viewer_marks` also gives these marks, while the file of the clip is open. `Workspace::marked_range` gives them to an edit and to a drag from the viewer.
 
 **Pictures.**
@@ -1203,6 +1208,8 @@ Order:
 - Then `Workspace::color_keys` takes the keys of `Panel::Color` on the Color page. Thus a key can act on the nodes there and do another action on the other pages.
 - Delete, Delete Selected, Lift, Select all and Select nothing act on the Media Pool when `Workspace::pool_takes_keys` is true. A press in the Media tab sets `Workspace::pool_focus`, and the page must show the Media tab.
 - On the Edit page, `Workspace::delete_key` sends `edit.delete` with `across`. Delete Selected (`Action::DeleteSelected`) sends `lift` there. On the other pages, it acts as Delete.
+  - With an edit selected, `Workspace::delete_edit` sends `edit.join`. With a gap selected (`TimelineView::gap`), `Workspace::delete_gap` removes it.
+  - A click on an empty part of a track selects the gap there (`gap_at`). On pages other than the Edit page, only a gap of Track 1 selects.
 - `Workspace::viewer_keys` takes the viewer frame keys with `take`, after the windows that ask for an answer. Why: Esc closes the question first.
 - `Shuttle` and the skim use `held`, because they need a key that stays down.
 - `Workspace::ui` keeps `Workspace::asking` in `Workspace::asked` before `Workspace::keys`. Normalize Audio Levels, Set Speed Change and Change Clip Speed apply at Enter only while `Workspace::asked` is false.

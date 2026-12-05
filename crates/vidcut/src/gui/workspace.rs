@@ -172,9 +172,10 @@ pub struct Workspace {
     pub(super) color_groups: super::color_groups::ColorGroups,
 }
 
-const ALONE: [&str; 9] = [
+const ALONE: [&str; 10] = [
     "edit.compound",
     "edit.move",
+    "edit.nudge",
     "edit.trim",
     "edit.roll",
     "edit.roll_to_playhead",
@@ -889,6 +890,13 @@ impl Workspace {
 
     pub(super) fn multi_on(&self) -> bool {
         self.snap.viewer == ViewerMode::MultiSource && !self.snap.multi_alone
+    }
+
+    pub(super) fn set_viewer_marks(&self, mut params: Value) {
+        if self.snap.open_timeline_clip().is_some() && !self.timeline.options.linked_selection {
+            params["alone"] = json!(true);
+        }
+        self.send("viewer.marks.set", params);
     }
 
     pub(super) fn viewer_span(&self) -> Option<(i64, i64)> {
@@ -1909,7 +1917,11 @@ impl Workspace {
                 {
                     ctx.copy_text(json!(data).to_string());
                 }
-                self.send(method, json!({ "clips": clips }));
+                let mut params = json!({ "clips": clips });
+                if cut {
+                    params["lift"] = json!(self.effects_page.page == Page::Edit);
+                }
+                self.send(method, params);
             } else if !self.snap.selection.cues.is_empty() {
                 let cues = self.snap.selection.cues.clone();
                 if let Some(p) = self.project()
@@ -2391,7 +2403,7 @@ impl Workspace {
             } else {
                 ("out", frame + 1)
             };
-            self.send("viewer.marks.set", json!({ key: value }));
+            self.set_viewer_marks(json!({ key: value }));
             return;
         }
         let (media, frame) = match (&self.hover, self.snap.source_at()) {
@@ -2486,6 +2498,9 @@ impl Workspace {
             self.send("tape.marks.clear", json!({ "media": media }));
             return;
         }
+        if self.snap.open_timeline_clip().is_some() {
+            return;
+        }
         if self.snap.viewer_marks().is_some() {
             self.send("viewer.marks.clear", json!({}));
             return;
@@ -2503,9 +2518,12 @@ impl Workspace {
         if self.delete_transition() {
             return;
         }
-        let Some(p) = self.project() else { return };
         let edit = self.effects_page.page == Page::Edit;
         let lift = lift || (gap && edit);
+        if self.delete_edit(lift) || self.delete_gap(lift) {
+            return;
+        }
+        let Some(p) = self.project() else { return };
         if let (Some(a), Some(b)) = (p.marks.mark_in, p.marks.mark_out)
             && a < p.end()
         {
@@ -2545,6 +2563,13 @@ impl Workspace {
             self.effects_page.switch_project();
             self.export.switch_project();
         }
+        let sel = &self.snap.selection;
+        if sel.clips != self.timeline.chosen.0 || sel.cues != self.timeline.chosen.1 {
+            if !sel.clips.is_empty() || !sel.cues.is_empty() {
+                self.timeline.set_edit(None);
+            }
+            self.timeline.chosen = (sel.clips.clone(), sel.cues.clone());
+        }
         let tracks = self.project().map_or(0, |p| p.tracks.len());
         if tracks < self.timeline.tracks {
             self.timeline.set_edit(None);
@@ -2564,6 +2589,10 @@ impl Workspace {
                     tv.edits.retain(exists);
                     tv.dynamic = None;
                 }
+                tv.gap = tv.gap.filter(|&(track, a, b)| {
+                    p.track(&track.id())
+                        .is_some_and(|t| crate::gui::timeline::gap_at(t, a) == Some((a, b)))
+                });
             }
         }
         let title = match &self.snap.project {
