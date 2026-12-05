@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 
 use crate::editor::Env;
 use crate::error::{Error, Result};
-use crate::model::{AngleSync, GroupClip, GroupRow, Marks, Media, Project, SyncGroup};
+use crate::model::{
+    AngleSync, ClipAudio, Compound, GroupClip, GroupRow, Marks, Media, Project, SyncGroup, Track,
+    TrackKind,
+};
 use crate::ops::{self, has_bin};
 use crate::time::{Rational, format_timecode, rescale, timecode_frames};
 
@@ -584,6 +587,121 @@ pub fn create(
         dropped,
     });
     Ok(Created { id, unmatched })
+}
+
+pub struct NewClip<'a> {
+    pub sync: AngleSync,
+    pub full_extents: bool,
+    pub name: Option<&'a str>,
+    pub bin: &'a str,
+}
+
+pub fn angle_name(n: usize) -> String {
+    format!("Angle {n}")
+}
+
+fn clip_name(p: &Project, name: Option<&str>) -> String {
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => n.to_string(),
+        None => {
+            let made = p.compounds.iter().filter(|k| k.multicam).count();
+            format!("Multicam Clip {}", made + 1)
+        }
+    }
+}
+
+fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [Track; 2] {
+    let mut picture = Track::new(format!("V{n}"), TrackKind::Video);
+    let mut sound = Track::new(format!("A{n}"), TrackKind::Audio);
+    picture.name = Some(angle_name(n));
+    sound.name = Some(angle_name(n));
+    let mut formats = Vec::new();
+    for c in &row.clips {
+        let Some(m) = p.media(&c.media) else {
+            continue;
+        };
+        let heard = m.info.sound_tracks().into_iter().next();
+        let seen = m.info.video.is_some();
+        let shared = (seen && heard.is_some()).then(|| {
+            *link += 1;
+            *link
+        });
+        let span = (c.at, visible(p, c));
+        if seen {
+            let mut clip = ops::block_clip(p.alloc_clip_id(), span, None, None, false);
+            clip.media = c.media.clone();
+            clip.source_in = c.head;
+            clip.link = shared;
+            picture.clips.push(clip);
+        }
+        if let Some(t) = heard {
+            formats.push(t.format);
+            let mut clip = ops::block_clip(p.alloc_clip_id(), span, None, None, false);
+            clip.media = c.media.clone();
+            clip.source_in = c.head;
+            clip.video = false;
+            clip.audio = Some(ClipAudio::of_track(&t));
+            clip.link = shared;
+            sound.clips.push(clip);
+        }
+    }
+    if let Some(format) = formats.first() {
+        sound.format = *format;
+    }
+    picture.sort();
+    sound.sort();
+    [picture, sound]
+}
+
+pub fn new_clip(
+    p: &mut Project,
+    env: &dyn Env,
+    ids: &[String],
+    new: NewClip<'_>,
+) -> Result<String> {
+    if !has_bin(p, new.bin) {
+        return Err(Error::not_found(format!(
+            "no bin {:?}; add it with bins.add",
+            new.bin
+        )));
+    }
+    let lined_up = layout(p, env, ids, new.sync, new.full_extents)?;
+    if lined_up.frames < 1 {
+        return Err(Error::invalid("the angles have no frames"));
+    }
+    let name = clip_name(p, new.name);
+    let mut link = 0;
+    let (mut pictures, mut sounds) = (Vec::new(), Vec::new());
+    for (i, row) in lined_up.rows.iter().enumerate() {
+        let [picture, sound] = angle_tracks(p, i + 1, row, &mut link);
+        pictures.push(picture);
+        sounds.push(sound);
+    }
+    pictures.extend(sounds);
+    let id = p.alloc_compound_id();
+    let sequence_id = crate::otio::stack_id(&json!({
+        "id": id,
+        "name": name,
+        "frames": lined_up.frames,
+        "tracks": pictures,
+    }));
+    p.compounds.push(Compound {
+        id: id.clone(),
+        name,
+        bin: new.bin.to_string(),
+        removed: false,
+        sequence_id,
+        fps: p.settings.fps,
+        drop_frame: p.settings.drop_frame,
+        start_tc: lined_up.start,
+        frames: lined_up.frames,
+        tracks: pictures.into(),
+        marks: Marks::default(),
+        markers: Vec::new(),
+        kept_otio: None,
+        multicam: true,
+    });
+    Ok(id)
 }
 
 fn holds(rows: &[GroupRow], media: &str) -> bool {

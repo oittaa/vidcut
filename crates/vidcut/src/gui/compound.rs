@@ -1,6 +1,6 @@
 use eframe::egui::{self, Key, RichText};
 use serde_json::json;
-use vidcut_core::model::Settings;
+use vidcut_core::model::{AngleSync, Settings};
 use vidcut_core::time::{Rational, TimeSpec, format_timecode};
 
 use super::workspace::Workspace;
@@ -84,6 +84,35 @@ impl CompoundStartTc {
     }
 }
 
+#[derive(Debug)]
+pub(super) struct NewMulticam {
+    media: Vec<String>,
+    name: String,
+    sync: AngleSync,
+    full_extents: bool,
+    focus: bool,
+}
+
+impl NewMulticam {
+    pub(super) fn new(media: Vec<String>) -> Self {
+        Self {
+            media,
+            name: String::new(),
+            sync: AngleSync::Timecode,
+            full_extents: false,
+            focus: true,
+        }
+    }
+}
+
+const ANGLE_SYNCS: [(AngleSync, &str); 5] = [
+    (AngleSync::Timecode, "Timecode"),
+    (AngleSync::Sound, "Sound"),
+    (AngleSync::In, "In"),
+    (AngleSync::Out, "Out"),
+    (AngleSync::Marker, "Marker"),
+];
+
 pub(super) fn parse_start_tc(text: &str, fps: Rational, drop_frame: bool) -> Option<i64> {
     let spec = TimeSpec::parse(text.trim()).ok()?;
     matches!(spec, TimeSpec::Timecode(..)).then_some(())?;
@@ -159,6 +188,62 @@ impl Workspace {
             self.send(method, params);
         } else if open && !cancel {
             self.new_compound = Some(d);
+        }
+    }
+
+    pub(super) fn multicam_window_tick(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.new_multicam.take() else {
+            return;
+        };
+        let mut open = true;
+        let (mut create, mut cancel) = (false, false);
+        super::dialog::window(ctx, "New Multicam Clip", &mut open, |ui| {
+            let mut enter = false;
+            super::dialog::form(ui, "multicam-form", |ui| {
+                super::dialog::row(ui, "Name", |ui| {
+                    let field = ui.text_edit_singleline(&mut d.name);
+                    if d.focus {
+                        field.request_focus();
+                        d.focus = false;
+                    }
+                    enter |= enter_pressed(&field, ui);
+                });
+                super::dialog::row(ui, "Angle Sync", |ui| {
+                    let shown = ANGLE_SYNCS
+                        .iter()
+                        .find(|(s, _)| *s == d.sync)
+                        .map_or("", |(_, label)| label);
+                    egui::ComboBox::from_id_salt("multicam-sync")
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            for (sync, label) in ANGLE_SYNCS {
+                                ui.selectable_value(&mut d.sync, sync, label);
+                            }
+                        });
+                });
+                super::dialog::row(ui, "", |ui| {
+                    ui.checkbox(&mut d.full_extents, "Use Full Clip Extents")
+                });
+            });
+            super::dialog::footer(ui, |ui| {
+                create = super::dialog::main_button(ui, "Create", true) || enter;
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if create {
+            let mut params = json!({
+                "media": d.media,
+                "sync": d.sync,
+                "full_extents": d.full_extents,
+                "bin": self.snap.pool.bin,
+            });
+            let name = d.name.trim();
+            if !name.is_empty() {
+                params["name"] = json!(name);
+            }
+            self.send("multicam.clip", params);
+        } else if open && !cancel {
+            self.new_multicam = Some(d);
         }
     }
 

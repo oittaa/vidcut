@@ -3990,6 +3990,22 @@ fn mutate(
             }
             v
         }
+        Request::MulticamClip {
+            media,
+            sync,
+            full_extents,
+            name,
+            bin,
+        } => {
+            let new = crate::multicam::NewClip {
+                sync: *sync,
+                full_extents: *full_extents,
+                name: name.as_deref(),
+                bin: bin.as_deref().unwrap_or_default(),
+            };
+            let id = crate::multicam::new_clip(p, env, &media.to_vec(), new)?;
+            json!({ "compound": id })
+        }
         Request::MulticamSet { group, rows } => {
             crate::multicam::set_rows(p, group, rows)?;
             let g = p.group(group).expect("just set");
@@ -8480,6 +8496,7 @@ fn register_imported_compound(
         marks: Marks::default(),
         markers: ic.markers.clone(),
         kept_otio: Some(ic.stack.clone()),
+        multicam: ic.angle.is_some(),
     });
     seen.insert(key.clone(), id.clone());
     id
@@ -8631,6 +8648,7 @@ fn place_imported(
                     .map(|l| links.of(l)),
                 linked_at: None,
                 color_group: c.color_group.clone().filter(|_| keep_ids),
+                angle: c.compound.as_ref().and_then(|ic| ic.angle),
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -8786,6 +8804,7 @@ fn place_imported(
             link: c.link.map(|l| links.of(l)),
             linked_at: c.link.and(c.linked_at),
             color_group: c.color_group.clone().filter(|_| keep_ids),
+            angle: None,
         });
         placed.insert(track_of(&c.track));
     }
@@ -13943,6 +13962,9 @@ pub fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &str) -> V
     }
     if let Some(k) = p.clip_compound(c) {
         v["compound"] = json!(otio::compound_kind(k));
+    }
+    if let Some(n) = c.angle {
+        v["angle"] = json!(n);
     }
     if let Some(speed) = &c.speed {
         v["speed"] = speed
