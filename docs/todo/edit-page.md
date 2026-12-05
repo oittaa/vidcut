@@ -18,14 +18,16 @@
 - The keys of Auto Select and Lock: Option-F1 to F9, Option-Shift-1 to 9 and Option-Shift-F1 to F9 (pp. 905–907).
 - Auto Select in the gap delete, Mark Clip, Match Frame, Paste, the gap keys and the selection of edits (p. 906).
 - The track color in the Mixer and the audio meters (p. 823).
-- Replace Clip on the toolbar, with the Replace edit (p. 828).
 - Decide on the edit buttons of the Cut page under the Media Pool of the Edit page.
 - The preference "Timeline overlay retains the last performed action" (p. 820).
 - Measure a drop from the Media Pool with Ctrl or Shift held.
 - Split marks and preview marks (pp. 973–974, 977).
 - The gap delete of the Edit page ripples only the tracks with Sync Lock on (p. 912).
 - Insert of the Edit page: with both controls off on the destination tracks, V2 and A2 stay, also with their own controls on.
-- Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
+- Measure a drop on the Edit page of a clip with picture and sound: on an audio track, and above the top video track.
+- Measure a Ctrl+Shift drop: which tracks open. Measure Alt or Shift with the Video/Audio switch on the other kind.
+- Measure Replace with source marks, with too few source frames, before frame 0, and the playhead after it.
+- The Video Only and Audio Only overlays at the bottom of the Source Viewer picture, to drag from (p. 893).
 - Measure a slide past the room of a clip beside a block. A clip can go to no frames and leave the timeline.
 - In Trim mode, a click on the gap side of an edit selects the gap edge for `,` and `.`.
 - Measure the playhead after a gap ripple. It moved with the edge in one try.

@@ -925,6 +925,40 @@ pub fn overwrite_block(p: &mut Project, srcs: &[Source], at: i64) -> Result<Vec<
     put_over(p, ti, clips, start, &srcs[0])
 }
 
+pub fn replace_clip(p: &mut Project, src: &Source, at: i64, aligned: i64) -> Result<Vec<String>> {
+    let (lo, hi) = src.range;
+    let mut probe = make_clips(p, std::slice::from_ref(src))?;
+    let ti = home(p, &mut probe, src)?;
+    let t = &p.tracks[ti];
+    let (a, b) = match (p.marks.mark_in, p.marks.mark_out) {
+        (Some(i), Some(o)) => (i, o),
+        _ => match t.clip_at(at) {
+            Some(ci) => (t.clips[ci].start, t.clips[ci].end()),
+            None => (at - (aligned - lo), at + (hi - aligned)),
+        },
+    };
+    let range = (aligned - (at - a), aligned + (b - at));
+    if range.0 < lo {
+        return Err(Error::invalid(
+            "the media has too few frames before source_at",
+        ));
+    }
+    if range.1 > hi {
+        return Err(Error::invalid(
+            "the media has too few frames after source_at",
+        ));
+    }
+    p.marks = Default::default();
+    overwrite_block(
+        p,
+        &[Source {
+            range,
+            ..src.clone()
+        }],
+        a,
+    )
+}
+
 pub fn ripple_overwrite(p: &mut Project, src: &Source, at: i64) -> Result<String> {
     ripple_overwrite_block(p, std::slice::from_ref(src), at, 0).map(only)
 }

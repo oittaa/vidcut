@@ -672,6 +672,11 @@ The bar and the Jobs button:
   - `Snapshot::viewer_marks` also gives the marks of the open compound clip. `viewer.marks.set` sends them to the project as `media.marks.set` with `compound`.
   - Why: the marks of a compound clip are the In and Out of its own timeline, so they are in the project.
   - `Gesture::Compound` drops by the same rules as a file (`source_preview`).
+- On the Edit page, `page_drop` makes the drop of a media item or a compound clip. It sends `edit.overwrite` at the frame under the pointer, on the track under it.
+  - `Drag::keys` holds the keys of the drag. With Alt, the source has `video_only`, and with Shift, `audio_only` (`kinds`).
+  - With Ctrl+Shift, it sends `edit.insert` with `across`.
+  - `Gesture::Media` holds the other selected media in `rest`, in the order of `shown_media`. `page_drop` sends one `apply` with one edit for each, one after another.
+- F11, the Replace Clip button and the Replace item of the overlay call `Workspace::replace_clip`. It sends `edit.replace_clip` with the frame of the Source Viewer (`Snapshot::source_at`).
 - On the Edit page, a double-click on a timeline clip sends `viewer.load` with `clip`. `Live::load_timeline_clip` opens its file.
   - `TimelineSource` holds the clip, its file, the name, the marks and the source playhead, in `Live.source_timeline`.
   - `SourceContent::TimelineClip` shows it. `Live::refresh_source` drops it when another source shows.
