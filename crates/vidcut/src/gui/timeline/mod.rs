@@ -3382,6 +3382,13 @@ impl Workspace {
                 && let Some(track) = TrackRef::of_clip(p, outgoing)
             {
                 self.open_trim_editor(c.end(), track);
+            } else if let Hit::Clip(id) | Hit::Slip(id) = &what
+                && self.effects_page.page == Page::Edit
+                && p.clip(id).is_some_and(|c| {
+                    c.compound.is_none() && !c.is_generator() && p.pooled(&c.media).is_some()
+                })
+            {
+                self.send("viewer.load", json!({ "clip": id }));
             }
             return;
         }

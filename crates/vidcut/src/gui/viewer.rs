@@ -1110,7 +1110,10 @@ impl Workspace {
                 self.snap.open_generator(),
                 self.snap.open_compound(),
             ) {
-                (Some((m, _)), _, _) => elide(&name(m), 60),
+                (Some((m, _)), _, _) => {
+                    let shown = self.snap.open_timeline_clip();
+                    elide(&shown.map_or_else(|| name(m), |t| t.name.clone()), 60)
+                }
                 (None, Some(g), _) => g.name().to_string(),
                 (None, None, Some(k)) => elide(&k.name, 60),
                 (None, None, None) => String::new(),

@@ -38,7 +38,7 @@
 - Measure Trim > Roll > Start to Playhead with a clip selected and the playhead outside it. 1 case changed nothing.
 - Measure Paste with a clip selected, with several clips copied together, and into another timeline.
 - The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
-- A double-click on a clip on the Edit page opens the clip in the Source Viewer (1 case).
+- Measure a double-click on a clip on the Edit page, with the lined-up source frame after the end of the media.
 - Owner to decide: keep T for the Transform handles on the Cut page. T does nothing on the Cut page of Resolve.
 - Owner to decide: keep Open in Timeline, Decompose in Place and the double-click on a compound clip on the Cut page. Resolve has them only on the Edit page.
 - Owner to decide: keep Ctrl+click and Shift+click for several clips on the Cut page. There, Resolve selects only the clicked clip.

@@ -921,10 +921,8 @@ impl Workspace {
             return Vec::new();
         };
         let range = |media: &str| -> Option<Value> {
-            let m = p.media(media)?;
-            let frames = p.clip_frames(m);
-            let a = m.marks.mark_in.unwrap_or(0);
-            let b = m.marks.mark_out.unwrap_or(frames);
+            p.media(media)?;
+            let (a, b) = self.marked_range(media);
             (b > a).then(|| json!({ "media": media, "range": format!("{a}f..{b}f") }))
         };
         if self.multi_on() {
