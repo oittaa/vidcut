@@ -528,7 +528,7 @@ The bar and the Jobs button:
 
 **Sound bands** ([spec §5](../spec/timeline.md#5-dual-timeline-pp-66-643646-689692-716718)).
 
-- With Linked Selection on, `Rows::layout` gives a row to each video track.
+- `Workspace::paired_rows` is true on the Cut page, and on the Effects, Color and Export pages with Linked Selection on. Then `Rows::layout` gives a row to each video track.
   - It gives a row to an audio track only when the track is above the label track of the main track (`own_rows`).
   - That track also holds a clip with no linked picture, and no clip linked to a picture.
 - `geometry::over` gives the audio track of the label of a video row: the lowest track in `geometry::heard_on`. `track_label` writes it under the name of the track.

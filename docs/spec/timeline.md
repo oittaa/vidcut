@@ -79,7 +79,6 @@
     - Sync Lock is on at first also on a new track.
     - vidcut: `track.set` with `sync_lock` sets it. Each Shift-click is one undo step.
   - A Shift-click on Auto Select or Sync Lock gives all tracks of that type the opposite state of the clicked control. The tracks of the other type do not change.
-  - vidcut: with Linked Selection on, a video row also stands for the audio tracks under it. Its Lock, Sync Lock and Auto Select set those audio tracks too, also with Shift or Alt.
   - The name is "Video 1" or "Audio 1" at first. A click on it edits it, and Return keeps the new name (pp. 824, 849).
     - vidcut: Esc keeps the old name. An empty name gives the first name back.
   - The number of clips shows only when the track is tall enough (p. 824).
@@ -243,7 +242,9 @@
     - Off, a clip is selected and edited alone. The clips stay in their group.
     - The switch is the same for each timeline. It is not an undo step.
     - A split with the switch off cuts the clip alone. The part before the cut stays in the group. The part after the cut has no link.
-    - vidcut: the switch is in the timeline options of the Edit page and the Audio page. The toolbar of the Edit page has it after Snap (p. 828). Off, the picture and the sound of an item show apart, each on its own track, as on the Edit page.
+    - vidcut: the switch is in the timeline options of the Edit page and the Audio page. The toolbar of the Edit page has it after Snap (p. 828).
+    - On the Edit page, each video track and each audio track has its own row and header, with the switch on or off (pp. 823–824).
+    - vidcut: on the Effects, Color and Export pages, the switch off shows the picture and the sound of an item apart, on their own tracks.
     - vidcut: each edit request that acts on clips by id takes `alone`, the same switch for one request.
   - **Position Lock** (pp. 828, 907–908): a button on the timeline toolbar of the Edit page. With it on, the Lock of each track is red.
     - No edit moves a clip left or right, and nothing ripples. Replace, slip, roll and effects still work (p. 907).
