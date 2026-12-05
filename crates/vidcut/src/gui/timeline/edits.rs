@@ -4,6 +4,40 @@ use vidcut_core::ops::{self, Edge};
 
 use super::{EditSel, Side, audio_edge, audio_edit_at, ripples};
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Ripple {
+    #[default]
+    Setting,
+    Off,
+    Across,
+}
+
+impl Ripple {
+    pub fn rippling(self, p: &Project, clip: &str) -> bool {
+        match self {
+            Self::Setting => p.settings.ripple_on && ripples(p, clip),
+            Self::Off => false,
+            Self::Across => true,
+        }
+    }
+
+    pub fn param(self, params: &mut Value) {
+        match self {
+            Self::Setting => {}
+            Self::Off => params["ripple"] = json!(false),
+            Self::Across => params["across"] = json!(true),
+        }
+    }
+
+    fn trim(self, p: &mut Project, id: &str, edge: Edge, by: i64) -> vidcut_core::Result<()> {
+        match self {
+            Self::Setting => ops::trim(p, id, edge, by, None),
+            Self::Off => ops::trim(p, id, edge, by, Some(false)),
+            Self::Across => ops::trim_across(p, id, edge, by),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cut {
     Roll(String),
@@ -51,7 +85,7 @@ impl Cut {
         p: &mut Project,
         by: i64,
         alone: bool,
-        ripple: Option<bool>,
+        ripple: Ripple,
     ) -> vidcut_core::Result<()> {
         let freed = match self {
             Self::Roll(id) => ops::linked::touching(p, id),
@@ -62,12 +96,12 @@ impl Cut {
             Self::Roll(id) => ops::roll(p, id, Edge::Tail, by),
             Self::Audio(id) => ops::audio_roll(p, id, Edge::Tail, by),
             Self::AudioHead(id) => ops::audio_roll(p, id, Edge::Head, by),
-            Self::Tail(id) => ops::trim(p, id, Edge::Tail, by, ripple),
-            Self::Head(id) => ops::trim(p, id, Edge::Head, by, ripple),
+            Self::Tail(id) => ripple.trim(p, id, Edge::Tail, by),
+            Self::Head(id) => ripple.trim(p, id, Edge::Head, by),
         })
     }
 
-    pub fn command(&self, by: i64, ripple: Option<bool>) -> Value {
+    pub fn command(&self, by: i64, ripple: Ripple) -> Value {
         let (method, edge) = match self {
             Self::Roll(_) => ("edit.roll", "tail"),
             Self::Audio(_) => ("edit.audio_roll", "tail"),
@@ -76,8 +110,8 @@ impl Cut {
             Self::Head(_) => ("edit.trim", "head"),
         };
         let mut params = json!({ "clip": self.clip(), "edge": edge, "by": by });
-        if let (Some(r), false) = (ripple, self.rolls()) {
-            params["ripple"] = json!(r);
+        if !self.rolls() {
+            ripple.param(&mut params);
         }
         json!({ "method": method, "params": params })
     }
@@ -92,8 +126,8 @@ impl Cut {
         })
     }
 
-    fn ripples(&self, p: &Project) -> bool {
-        !self.rolls() && p.settings.ripple_on && ripples(p, self.clip())
+    fn ripples(&self, p: &Project, ripple: Ripple) -> bool {
+        !self.rolls() && ripple.rippling(p, self.clip())
     }
 }
 
@@ -144,8 +178,13 @@ impl Plan {
             .collect()
     }
 
-    pub fn shared(&self, p: &Project, by: i64) -> Vec<Trim> {
-        let rippling: Vec<bool> = self.cuts.iter().map(|(_, c, _)| c.ripples(p)).collect();
+    pub fn shared(&self, p: &Project, by: i64, ripple: Ripple) -> Vec<Trim> {
+        let rippling: Vec<bool> = self
+            .cuts
+            .iter()
+            .map(|(_, c, _)| c.ripples(p, ripple))
+            .collect();
+        let across = ripple == Ripple::Across;
         self.cuts
             .iter()
             .enumerate()
@@ -153,8 +192,9 @@ impl Plan {
                 if !rippling[i] {
                     return (*e, c.clone(), sign * by);
                 }
-                let mates =
-                    |(j, (x, ..)): (usize, &(EditSel, Cut, i64))| rippling[j] && x.track == e.track;
+                let mates = |(j, (x, ..)): (usize, &(EditSel, Cut, i64))| {
+                    rippling[j] && (across || x.track == e.track)
+                };
                 let n = self.cuts.iter().enumerate().filter(|&m| mates(m)).count() as i64;
                 let k = self.cuts[..i]
                     .iter()
@@ -193,7 +233,7 @@ pub fn applied(
     p: &Project,
     trims: &[Trim],
     alone: bool,
-    ripple: Option<bool>,
+    ripple: Ripple,
 ) -> vidcut_core::Result<Project> {
     let mut q = p.clone();
     for (_, c, by) in trims {
@@ -202,7 +242,7 @@ pub fn applied(
     Ok(q)
 }
 
-pub fn request(trims: &[Trim], ripple: Option<bool>) -> Option<Value> {
+pub fn request(trims: &[Trim], ripple: Ripple) -> Option<Value> {
     let command = |(_, c, by): &Trim| c.command(*by, ripple);
     match trims {
         [] => None,

@@ -858,6 +858,14 @@ impl Workspace {
         (self.effects_page.page == Page::Edit).then_some(self.timeline.tool)
     }
 
+    pub(crate) fn trim_ripple(&self) -> edits::Ripple {
+        match self.edit_tool() {
+            None => edits::Ripple::Setting,
+            Some(EditTool::Trim) => edits::Ripple::Across,
+            Some(_) => edits::Ripple::Off,
+        }
+    }
+
     fn tool_hit(&self, rows: &Rows, pos: Pos2, what: Hit) -> Hit {
         let upper_half = || {
             rows.at(pos.y)
@@ -2932,6 +2940,7 @@ impl Workspace {
             safe_edit: self.timeline.options.safe_edit,
             alone: !self.linked_selection(),
             replace: self.effects_page.page != Page::Edit,
+            ripple: self.trim_ripple(),
             selected,
         }
     }
@@ -3003,16 +3012,16 @@ impl Workspace {
         } else {
             let track = track.unwrap_or_else(|| MAIN.to_string());
             let tool = self.edit_tool();
-            let rippling = match tool {
-                None => p.settings.ripple_on,
-                Some(t) => t == EditTool::Trim,
+            let ripple = match self.trim_ripple() {
+                edits::Ripple::Setting if mods.alt && p.settings.ripple_on => edits::Ripple::Off,
+                r => r,
             };
             match self.tool_hit(rows, press, what) {
                 Hit::Edge(clip, edge) => Gesture::Trim {
                     from: p
                         .clip(&clip)
                         .map_or(0, |c| if edge == Edge::Head { c.start } else { c.end() }),
-                    ripple: rippling && !mods.alt && ripples(p, &clip),
+                    ripple,
                     clip,
                     edge,
                 },
@@ -4705,9 +4714,8 @@ impl Workspace {
             {
                 self.dynamic_stop();
             }
-            let ripple = (self.effects_page.page == Page::Edit).then_some(false);
             let all = self.timeline.selected_edits();
-            self.trim_edits(&all, nudge, ripple);
+            self.trim_edits(&all, nudge);
         } else if nudge != 0 && matches!(self.effects_page.page, Page::Cut | Page::Edit) {
             self.nudge_clips(nudge);
         }
@@ -4749,19 +4757,20 @@ impl Workspace {
 
     pub(crate) fn nudge_edit(&mut self, side: Side, by: i64) {
         if let Some(e) = self.timeline.edit {
-            self.trim_edits(&[EditSel { side, ..e }], by, None);
+            self.trim_edits(&[EditSel { side, ..e }], by);
         }
     }
 
     pub(crate) fn nudge_edits(&mut self, by: i64) {
         let all = self.timeline.selected_edits();
-        self.trim_edits(&all, by, None);
+        self.trim_edits(&all, by);
     }
 
-    fn trim_edits(&mut self, all: &[EditSel], by: i64, ripple: Option<bool>) {
+    fn trim_edits(&mut self, all: &[EditSel], by: i64) {
         let (Some(&lead), Some(p)) = (all.last(), self.shown_project()) else {
             return;
         };
+        let ripple = self.trim_ripple();
         let alone = !self.linked_selection();
         let Ok(plan) = edits::Plan::new(&p, all, lead, alone) else {
             return;

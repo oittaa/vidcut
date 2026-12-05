@@ -4816,7 +4816,13 @@ fn mutate(
             to,
             ripple,
             alone,
+            across,
         } => {
+            if *across && *ripple == Some(false) {
+                return Err(Error::usage(
+                    "edit.trim cannot take `across` with `ripple` false",
+                ));
+            }
             let id = resolve_clip(p, clip, playhead)?;
             let c = p.clip(&id).expect("resolved").clone();
             let edge_at = match edge {
@@ -4829,8 +4835,9 @@ fn mutate(
                 _ => return Err(Error::usage("edit.trim needs exactly one of `by` and `to`")),
             };
             let one = [id.clone()];
-            ops::linked::apart(p, *alone, &one, |p| {
-                ops::trim(p, &id, *edge, delta, *ripple)
+            ops::linked::apart(p, *alone, &one, |p| match across {
+                true => ops::trim_across(p, &id, *edge, delta),
+                false => ops::trim(p, &id, *edge, delta, *ripple),
             })?;
             Value::Null
         }

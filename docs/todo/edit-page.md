@@ -16,7 +16,8 @@
 - The 2-up and 4-up display of a ripple, a roll, a slip and a slide (pp. 1063–1066).
 - A ripple of a gap with the Trim tool (p. 1062).
 - A marquee of the Trim tool selects edit points (p. 1061).
-- Retime, Extend, Trim Start and End, and the nudge keys ripple with the Trim tool (p. 1062).
+- Retime, Extend, and Trim Start and End ripple with the Trim tool (p. 1062).
+- Measure where a Blade click cuts: at the pointer or at the playhead. p. 828 says the playhead, p. 950 the clicked point.
 - A held A or T changes the tool until the key comes up (p. 1063).
 - The Trim Editor in the place of the Source Viewer (pp. 1067–1068).
 - Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).

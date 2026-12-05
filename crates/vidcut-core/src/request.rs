@@ -1481,6 +1481,12 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
+        /// Ripple every unlocked track, whatever Ripple On is. The clips
+        /// that start at or after the frames that the trim adds or takes
+        /// out move with them. A clip that runs into another clip gives an
+        /// error. Not with `ripple` false.
+        #[serde(default)]
+        across: bool,
     },
     /// Roll the edit at a clip's edge. With a gap at that edge, the edge of
     /// the clip and of its linked clips moves, and the gap changes. It stops
@@ -8617,10 +8623,8 @@ pub enum EditTool {
     /// moves it.
     #[default]
     Selection,
-    /// A drag of a clip's edge ripples, or with Alt trims with no ripple.
-    /// Above Track 1, it ripples only past the end of Track 1's clips. A
-    /// drag of a clip's upper half slips it, and of its lower half slides
-    /// it.
+    /// A trim of a clip's edge ripples each unlocked track. A drag of a
+    /// clip's upper half slips it, and of its lower half slides it.
     Trim,
     /// A click on a clip cuts it at the frame under the pointer. With
     /// Linked Selection on, the clips linked to it are cut too.

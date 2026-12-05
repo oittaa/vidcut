@@ -495,7 +495,11 @@ The bar and the Jobs button:
 - `TimelineView::tool` holds the tool of the Edit page (`EditTool`). The toolbar, the A, T and B keys and `gui.edit_tool` set it. It is not kept between runs.
 - `Workspace::edit_tool` gives the tool on the Edit page only. `Workspace::tool_hit` changes the hit under the pointer by the tool.
   - With the Trim tool, the upper half of a clip gives `Hit::Slip`. With Blade, an edge or the slip handle of a clip gives `Hit::Clip`.
-- `start_drag` sets the `ripple` of `Gesture::Trim` by the tool: off with Selection, on with Trim. On the other pages, Ripple On sets it.
+- `Workspace::trim_ripple` gives the ripple of the trims (`edits::Ripple`) by the tool.
+  - `Ripple::Off` with Selection and Blade, and `Ripple::Across` with Trim. On the other pages, `Ripple::Setting` lets Ripple On decide.
+  - `Gesture::Trim`, `Ctx` and `Preview` carry it. On the other pages, Alt sets `Ripple::Off`.
+  - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` moves the clips on each unlocked track, and refuses a clip that runs into another one.
+  - The drag preview tries `ops::trim_across` on a copy of the project. `ops::furthest` finds the last frame where it fits.
 - A drag of the lower half of a clip with the Trim tool is `Gesture::Slide`. It sends `edit.slide` in the limits of `ops::slide_room`.
 - A click with Blade sends `edit.split` with the clip and the frame under the pointer.
 
@@ -505,9 +509,9 @@ The bar and the Jobs button:
 - A side that faces the side of the edit clicked last gets the opposite amount.
 - `Plan::each` gives each edit the same amount, for the comma and period keys and Dynamic Trim (`DynamicTarget::Edits`).
   - Shift with the comma and period keys trims `FAST_NUDGE` frames. The Sync Clips window uses the same length.
-- `edits::request` and `edits::applied` take a `ripple` for the trims of one side.
-  - On the Edit page, the comma and period keys set it off, as the Selection mode of the page does. The other trims leave it out, and Ripple On decides.
-- `Plan::shared` is for a drag (`Gesture::Edits`). The ripple trims on one track share the amount, and the other trims get all of it.
+- `edits::request`, `edits::applied` and `dynamic_preview` take the `edits::Ripple` of `Workspace::trim_ripple` for the trims of one side.
+  - On the Edit page, each trim of the selected edits follows the tool.
+- `Plan::shared` is for a drag (`Gesture::Edits`). The ripple trims on one track share the amount, and the other trims get all of it. With `Ripple::Across`, all the ripple trims share it.
 - Several trims go as one `apply`. Thus one undo step takes them back.
 
 **Track rows** ([deviation X8](../deviations.md#x8-the-lower-timeline-keeps-its-height-and-its-tracks-scroll)).

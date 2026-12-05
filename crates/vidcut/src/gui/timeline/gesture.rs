@@ -13,7 +13,7 @@ use vidcut_core::request::GeneratorSettings;
 use vidcut_core::validate::GAIN;
 
 use super::EditSel;
-use super::edits::{Plan, Trim, applied};
+use super::edits::{Plan, Ripple, Trim, applied};
 use super::geometry::{
     Hit, Rows, SNAP_PX, Scale, Snap, clip_edge_near, clips_in, edit_near, fade_gain, fade_span,
     hit_rows, is_subtitle, level_at, sound_band, transition_over, transition_span, volume_gain,
@@ -58,7 +58,7 @@ pub enum Gesture {
         clip: String,
         edge: Edge,
         from: i64,
-        ripple: bool,
+        ripple: Ripple,
     },
     Roll {
         outgoing: String,
@@ -204,6 +204,7 @@ pub struct Preview {
     pub gains: Option<Gains>,
     pub trims: Vec<Trim>,
     pub alone: bool,
+    pub ripple: Ripple,
     pub fades: Option<Fades>,
 }
 
@@ -226,7 +227,7 @@ pub struct Gains {
 impl Preview {
     pub fn moved(&self, p: &Project) -> Option<Project> {
         if !self.trims.is_empty() {
-            return applied(p, &self.trims, self.alone, None).ok();
+            return applied(p, &self.trims, self.alone, self.ripple).ok();
         }
         if self.marks.is_none()
             && self.marker.is_none()
@@ -277,6 +278,7 @@ pub struct Ctx<'a> {
     pub safe_edit: bool,
     pub alone: bool,
     pub replace: bool,
+    pub ripple: Ripple,
     pub selected: &'a [String],
 }
 
@@ -577,11 +579,12 @@ impl Drag {
         id: &str,
         edge: Edge,
         from: i64,
-        ripple: bool,
+        how: Ripple,
     ) -> Preview {
         let (Some(c), Some(t)) = (ctx.clip(id), ctx.track_of(id)) else {
             return Preview::default();
         };
+        let ripple = how.rippling(ctx.project, id);
         let row = Some(t.id.clone());
         let (target, snapped) = ctx.snapped(from + moved(ctx, self.press, pos));
         let mut delta = target - from;
@@ -593,6 +596,23 @@ impl Drag {
         delta = delta.clamp(lo, hi);
         if edge == Edge::Head && !ripple {
             delta = delta.max(-c.start);
+        }
+        if how == Ripple::Across {
+            let one = [id.to_string()];
+            let want = delta;
+            let fits = |k: i64| {
+                k.abs() <= want.abs()
+                    && vidcut_core::ops::linked::apart(
+                        &mut ctx.project.clone(),
+                        ctx.alone,
+                        &one,
+                        |q| vidcut_core::ops::trim_across(q, id, edge, k),
+                    )
+                    .is_ok()
+            };
+            if want != 0 && !fits(want) {
+                delta = vidcut_core::ops::furthest(0, want.signum(), fits);
+            }
         }
         let mut blocked = false;
         if !ripple && ctx.safe_edit {
@@ -633,9 +653,7 @@ impl Drag {
             "edge": if edge == Edge::Head { "head" } else { "tail" },
             "by": delta,
         });
-        if ripple != ctx.project.settings.ripple_on {
-            params["ripple"] = json!(ripple);
-        }
+        how.param(&mut params);
         Preview {
             request: (delta != 0).then(|| request("edit.trim", params)).flatten(),
             ghost: Some(ghost),
@@ -1506,7 +1524,13 @@ fn edits_preview(ctx: &Ctx, target: i64, edits: &[EditSel], lead: EditSel) -> Pr
     let want = target - lead.at;
     let fits = |by: i64| {
         by.abs() <= want.abs()
-            && applied(ctx.project, &plan.shared(ctx.project, by), ctx.alone, None).is_ok()
+            && applied(
+                ctx.project,
+                &plan.shared(ctx.project, by, ctx.ripple),
+                ctx.alone,
+                ctx.ripple,
+            )
+            .is_ok()
     };
     let by = match want {
         0 => 0,
@@ -1515,15 +1539,16 @@ fn edits_preview(ctx: &Ctx, target: i64, edits: &[EditSel], lead: EditSel) -> Pr
     };
     let trims = match by {
         0 => Vec::new(),
-        _ => plan.shared(ctx.project, by),
+        _ => plan.shared(ctx.project, by, ctx.ripple),
     };
     Preview {
-        request: super::edits::request(&trims, None),
+        request: super::edits::request(&trims, ctx.ripple),
         snapped,
         delta: Some((by, None)),
         row: Some(lead.track.id()),
         trims,
         alone: ctx.alone,
+        ripple: ctx.ripple,
         ..Preview::default()
     }
 }
@@ -1911,6 +1936,7 @@ mod tests {
                 safe_edit: self.safe_edit,
                 alone: false,
                 replace: true,
+                ripple: Ripple::Setting,
                 selected: &[],
             }
         }
@@ -2121,7 +2147,7 @@ mod tests {
             clip: "c2".into(),
             edge: Edge::Tail,
             from: 150,
-            ripple: false,
+            ripple: Ripple::Off,
         };
         let ctx = w.ctx();
         let t0 = Instant::now();

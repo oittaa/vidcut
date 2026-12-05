@@ -2013,6 +2013,54 @@ fn trim_one(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
     Ok(())
 }
 
+pub fn trim_across(p: &mut Project, id: &str, edge: Edge, delta: i64) -> Result<()> {
+    let parts = linked::parts(p, &[id.to_string()]);
+    let lead = parts.leads.first().map_or(id, String::as_str).to_string();
+    let (ti, ci) = locate(p, &lead)?;
+    let c = p.tracks[ti].clips.remove(ci);
+    let taken = linked::take(p, &parts.rest)?;
+    let (from, by) = match edge {
+        Edge::Tail => (c.end(), delta),
+        Edge::Head => (c.start + delta.max(0), -delta),
+    };
+    for t in p.tracks.iter_mut().filter(|t| !t.locked) {
+        for x in &mut t.clips {
+            if x.start >= from {
+                x.start += by;
+            }
+        }
+        t.sort();
+    }
+    let own = (p.tracks[ti].id.clone(), c);
+    for (track, mut x) in std::iter::once(own).chain(taken.into_iter().map(|t| (t.track, t.clip))) {
+        let start = x.start;
+        match edge {
+            Edge::Tail => x.duration += delta,
+            Edge::Head => x.move_head(delta),
+        }
+        x.start = start;
+        check_source(p, &x)?;
+        linked::put(p, &track, x);
+    }
+    if let Some(w) = p
+        .tracks
+        .iter()
+        .flat_map(|t| t.clips.windows(2))
+        .find(|w| w[0].end() > w[1].start)
+    {
+        return Err(Error::invalid(format!(
+            "{} would run into {}",
+            w[1].id, w[0].id
+        )));
+    }
+    subtitles::remap(p, |x| match x {
+        x if x >= from => Some(x + by),
+        x if x >= from + by => None,
+        x => Some(x),
+    });
+    Ok(())
+}
+
 fn edit_pair(t: &Track, ci: usize, edge: Edge) -> Option<(usize, usize)> {
     let (a, b) = match edge {
         Edge::Tail => (ci, ci + 1),

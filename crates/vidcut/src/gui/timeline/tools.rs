@@ -441,7 +441,7 @@ pub fn nearer_end(at: i64, start: i64, end: i64) -> bool {
 pub fn heard(
     p: &Project,
     target: &DynamicTarget,
-    mode: (DynamicMode, bool),
+    mode: (DynamicMode, bool, super::edits::Ripple),
     end_edge: bool,
     pending: i64,
     speed: f64,
@@ -574,7 +574,7 @@ fn slip_heard(
 pub fn dynamic_preview(
     p: &mut Project,
     target: &DynamicTarget,
-    (mode, alone): (DynamicMode, bool),
+    (mode, alone, ripple): (DynamicMode, bool, super::edits::Ripple),
     by: i64,
 ) -> vidcut_core::Result<i64> {
     match target {
@@ -584,7 +584,7 @@ pub fn dynamic_preview(
                 .ok_or_else(|| vidcut_core::Error::not_found("no edit"))?;
             let trims = super::edits::Plan::new(p, all, lead, alone)?.each(by);
             for (_, c, b) in &trims {
-                c.apply(p, *b, alone, None)?;
+                c.apply(p, *b, alone, ripple)?;
             }
             Ok(trims
                 .iter()
@@ -1116,8 +1116,12 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn dynamic_way(&self) -> (DynamicMode, bool) {
-        (self.timeline.options.dynamic_mode, !self.linked_selection())
+    pub(crate) fn dynamic_way(&self) -> (DynamicMode, bool, super::edits::Ripple) {
+        (
+            self.timeline.options.dynamic_mode,
+            !self.linked_selection(),
+            self.trim_ripple(),
+        )
     }
 
     pub(crate) fn dynamic_target(&self) -> Option<DynamicTarget> {
