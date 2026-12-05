@@ -4,6 +4,7 @@ use std::ops::Range;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::analysis::Listen;
 use crate::editor::Env;
 use crate::error::{Error, Result};
 use crate::model::{
@@ -36,7 +37,7 @@ pub struct Layout {
     pub pairs: Vec<SoundPair>,
 }
 
-pub const SOUND_MATCH_SCORE: f32 = 25.0;
+pub const SOUND_MATCH_SCORE: f32 = 12.0;
 
 const PICK_SECONDS: f64 = 5.0;
 
@@ -260,6 +261,7 @@ pub fn layout(
     ids: &[String],
     sync: AngleSync,
     full_extents: bool,
+    listen: Listen,
 ) -> Result<Layout> {
     if ids.is_empty() {
         return Err(Error::usage("name the media of the angles"));
@@ -276,7 +278,7 @@ pub fn layout(
         placed.push((m, record_start(p, m, sync, &part), part));
     }
     let (unmatched, pairs) = match sync {
-        AngleSync::Sound => by_sound(p, env, &mut placed)?,
+        AngleSync::Sound => by_sound(p, env, &mut placed, listen)?,
         _ => Default::default(),
     };
     let (mut rows, dropped) = ruled_rows(p, &placed, sync);
@@ -413,12 +415,13 @@ fn by_sound(
     p: &Project,
     env: &dyn Env,
     placed: &mut [Placed<'_>],
+    listen: Listen,
 ) -> Result<(Vec<String>, Vec<SoundPair>)> {
     let n = placed.len();
     let mut found = Vec::new();
     for i in 0..n {
         for j in i + 1..n {
-            if let Some(s) = env.sound_match(placed[i].0, placed[j].0)? {
+            if let Some(s) = env.sound_match(placed[i].0, placed[j].0, listen)? {
                 found.push((i, j, s));
             }
         }
@@ -566,11 +569,11 @@ pub fn create(
     }
     let (start, rows, unmatched) = match rows {
         Some(rows) => {
-            layout(p, env, ids, AngleSync::Timecode, true)?;
+            layout(p, env, ids, AngleSync::Timecode, true, Listen::EveryStream)?;
             (one_hour(p), by_hand(p, ids, rows)?, Vec::new())
         }
         None => {
-            let lined_up = layout(p, env, ids, sync, true)?;
+            let lined_up = layout(p, env, ids, sync, true, Listen::EveryStream)?;
             let mut rows = lined_up.rows;
             lock_lined_up(&mut rows, &lined_up.unmatched);
             (lined_up.start, rows, lined_up.unmatched)
@@ -658,14 +661,21 @@ pub fn new_clip(
     env: &dyn Env,
     ids: &[String],
     new: NewClip<'_>,
-) -> Result<String> {
+) -> Result<Created> {
     if !has_bin(p, new.bin) {
         return Err(Error::not_found(format!(
             "no bin {:?}; add it with bins.add",
             new.bin
         )));
     }
-    let lined_up = layout(p, env, ids, new.sync, new.full_extents)?;
+    let lined_up = layout(
+        p,
+        env,
+        ids,
+        new.sync,
+        new.full_extents,
+        Listen::FirstChannel,
+    )?;
     if lined_up.frames < 1 {
         return Err(Error::invalid("the angles have no frames"));
     }
@@ -701,7 +711,10 @@ pub fn new_clip(
         kept_otio: None,
         multicam: true,
     });
-    Ok(id)
+    Ok(Created {
+        id,
+        unmatched: lined_up.unmatched,
+    })
 }
 
 fn holds(rows: &[GroupRow], media: &str) -> bool {
