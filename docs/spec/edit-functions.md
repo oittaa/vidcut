@@ -23,6 +23,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - **Smart Insert** (p. 697):
   - The Cut chapters give it no key. On the Edit page, F9 is Insert at the playhead (pp. 889, 982). vidcut gives F9 to Smart Insert (D13).
   - With no timeline marks, it inserts at the edit point of the Smart Indicator on the target track, never at any other frame.
+    - The manual describes only this case, with no timeline marks (p. 697).
     - Measured on the Cut page: it inserts at the edit nearest the playhead (3 cases).
     - At an equal distance from two edits, it took the later edit (4 cases). In 2 of them, the earlier edit was at frame 0.
     - At an equal distance from an edit and the end of the timeline, it took the edit (3 cases).
@@ -32,6 +33,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The rule that gives both tie results is not measured. vidcut does as measured.
     - The manual says that Place On Top aligns with the edit of the Smart Indicator (p. 699). V has another rule for a tie (D36).
   - With a timeline In and Out, it inserts at the In, not at the nearest edit (measured on the Cut page, 3 cases). D7 gives the length.
+    - Close Up and Place On Top have the same rule: a timeline In or a lone Out wins over the Smart Indicator (p. 699).
     - vidcut: with a lone In, it inserts at the In. With a lone Out, the clip ends on the Out. This is not measured ([todo](../todo/edit-page.md)).
     - vidcut: a part of the Multi Source viewer with empty frames before it (`lead`) starts that many frames after the In. Its end can then pass the Out. This is not measured.
   - On Track 1, everything after it moves right by the incoming duration.
