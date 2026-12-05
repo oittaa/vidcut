@@ -4377,7 +4377,11 @@ impl Workspace {
     fn nudge_clips(&self, by: i64) {
         let Some(p) = self.project() else { return };
         let clips = &self.snap.selection.clips;
-        let Some(start) = ops::linked::leads(p, clips)
+        let leads = match self.timeline.options.linked_selection {
+            true => ops::linked::leads(p, clips),
+            false => clips.clone(),
+        };
+        let Some(start) = leads
             .iter()
             .filter_map(|id| p.clip(id))
             .map(|c| c.start)
