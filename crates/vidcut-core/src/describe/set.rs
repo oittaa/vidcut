@@ -219,6 +219,16 @@ fn cleared(v: &Value) -> bool {
     }
 }
 
+fn effect_names(v: &Value) -> String {
+    let names: Vec<&str> = (v.as_array().into_iter().flatten())
+        .map(|i| super::effect_title(&i["effect"]))
+        .collect();
+    match names.is_empty() {
+        true => "none".into(),
+        false => names.join(", "),
+    }
+}
+
 fn trim(n: f64) -> String {
     let s = format!("{n:.2}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
@@ -772,6 +782,8 @@ impl Words<'_> {
                     "pan_on": t.pan_on,
                     "format": t.format,
                     "outputs": t.outputs,
+                    "effects_in": t.effects_in,
+                    "inserts": t.inserts,
                 })),
                 (None, Some(t)) => Some(json!({
                     "locked": t.locked,
@@ -807,6 +819,12 @@ impl Words<'_> {
         s.put("pan_on", "Pan On", &raw, |t| t["pan_on"].clone());
         s.put("format", "Track Type", &raw, |t| t["format"].clone());
         s.put("outputs", "Bus Outputs", &raw, |t| t["outputs"].clone());
+        s.put("effects_in", "Effects In", &raw, |t| {
+            t["effects_in"].clone()
+        });
+        s.put("inserts", "Effects", &effect_names, |t| {
+            t["inserts"].clone()
+        });
         s.put("shown", "Show", &raw, |t| t["shown"].clone());
         s.put("destination", "Destination", &raw, |t| {
             t["destination"].clone()

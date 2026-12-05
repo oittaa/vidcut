@@ -24,7 +24,7 @@ pub struct TrackEqualizerUi {
     draft: Option<Draft<TrackEqualizer>>,
 }
 
-fn change(from: &TrackEqualizer, to: &TrackEqualizer) -> Option<Value> {
+pub(super) fn change(from: &TrackEqualizer, to: &TrackEqualizer) -> Option<Value> {
     let bands = band_changes(&from.bands, &to.bands);
     let mut set = json!({ "on": to.on });
     if from.r#type != to.r#type {

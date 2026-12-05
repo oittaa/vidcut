@@ -312,6 +312,29 @@ pub fn describe_at(
         "send.add" => format!("Add Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.set" => format!("Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.remove" => format!("Delete Bus Send {} to {}", d.text("track"), d.text("bus")),
+        "insert.add" => format!(
+            "Add {} to {}",
+            effect_title(&params["effect"]),
+            d.text("track")
+        ),
+        "insert.set" => {
+            let (n, track) = (d.text("insert"), d.text("track"));
+            match (params["on"].as_bool(), params.get("effect")) {
+                (_, Some(e)) => format!("Replace Effect {n} on {track} with {}", effect_title(e)),
+                (Some(true), None) => format!("Enable Effect {n} on {track}"),
+                (Some(false), None) => format!("Disable Effect {n} on {track}"),
+                (None, None) => format!("Effect {n} on {track}"),
+            }
+        }
+        "insert.remove" => format!("Delete Effect {} on {}", d.text("insert"), d.text("track")),
+        "insert.move" => {
+            let (n, track) = (d.text("insert"), d.text("track"));
+            let verb = if d.flag("copy") { "Copy" } else { "Move" };
+            match params["to_track"].as_str().filter(|to| *to != track) {
+                Some(to) => format!("{verb} Effect {n} of {track} to {to}"),
+                None => format!("{verb} Effect {n} on {track}"),
+            }
+        }
         "automation.button" => match params["on"].as_bool() {
             Some(true) => "Automation On".into(),
             Some(false) => "Automation Off".into(),
@@ -1644,6 +1667,14 @@ impl Words<'_> {
             [one] => one.clone(),
             _ => parts.join(", "),
         }
+    }
+}
+
+fn effect_title(effect: &Value) -> &'static str {
+    match effect.as_str() {
+        Some("noise_reduction") => "Noise Reduction",
+        Some("reverb") => "Reverb",
+        _ => "Effect",
     }
 }
 

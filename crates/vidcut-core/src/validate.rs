@@ -22,6 +22,8 @@ fn sound_on_video(t: &Track, v: &mut Vec<String>) {
         || t.volume_db != 0.0
         || t.voice_isolation.is_some()
         || t.duck.is_some()
+        || !t.inserts.is_empty()
+        || !t.effects_in
         || t.equalizer.is_some()
         || t.dynamics.is_some()
         || t.pan != 0.0
@@ -212,6 +214,9 @@ pub fn violations(p: &Project) -> Vec<String> {
             v.push(format!("track {}: {}", t.id, e.message));
         }
         if let Some(why) = t.dynamics.as_ref().and_then(crate::dynamics::problem) {
+            v.push(format!("track {}: {why}", t.id));
+        }
+        if let Some(why) = crate::ops::inserts::problem(t) {
             v.push(format!("track {}: {why}", t.id));
         }
         if let Some(d) = &t.dynamics

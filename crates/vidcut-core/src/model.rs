@@ -2780,6 +2780,16 @@ pub struct Track {
     /// D76). Left out when the track has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duck: Option<Duck>,
+    /// The effects on the inserts of the Mixer strip of an audio track, in
+    /// the order that they run: at most 6. They run on the mix of its
+    /// clips, after its Dialogue Leveler and before its Dynamics. Left out
+    /// when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inserts: Vec<Insert>,
+    /// Effects In: the inserts of an audio track are heard. Off, each one
+    /// keeps its settings, and the sound passes as it is. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub effects_in: bool,
     /// The equalizer of an audio track, after its Dynamics and before its
     /// fader. Left out when the track has none, as a new track: then it is
     /// off, with the usual bands.
@@ -2847,6 +2857,72 @@ pub struct Track {
 
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
+}
+
+/// The effect on an insert of the Mixer strip of an audio track, with its
+/// settings. Its own switch turns it on and off.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "effect", rename_all = "snake_case")]
+pub enum Insert {
+    /// Noise Reduction.
+    NoiseReduction(NoiseReduction),
+    /// The Reverb. It runs on a track of 1 or 2 channels.
+    Reverb(Reverb),
+}
+
+/// An effect that an insert can hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InsertEffect {
+    /// Noise Reduction.
+    NoiseReduction,
+    /// The Reverb.
+    Reverb,
+}
+
+impl Insert {
+    pub fn first(effect: InsertEffect) -> Self {
+        match effect {
+            InsertEffect::NoiseReduction => Self::NoiseReduction(crate::noise_reduction::first()),
+            InsertEffect::Reverb => Self::Reverb(crate::reverb::first()),
+        }
+    }
+
+    pub fn effect(&self) -> InsertEffect {
+        match self {
+            Self::NoiseReduction(_) => InsertEffect::NoiseReduction,
+            Self::Reverb(_) => InsertEffect::Reverb,
+        }
+    }
+
+    pub fn on(&self) -> bool {
+        match self {
+            Self::NoiseReduction(n) => n.on,
+            Self::Reverb(r) => r.on,
+        }
+    }
+
+    pub fn switched(mut self, on: bool) -> Self {
+        match &mut self {
+            Self::NoiseReduction(n) => n.on = on,
+            Self::Reverb(r) => r.on = on,
+        }
+        self
+    }
+
+    pub fn heard(&self) -> bool {
+        match self {
+            Self::NoiseReduction(n) => n.heard(),
+            Self::Reverb(r) => r.heard(),
+        }
+    }
+
+    pub fn problem(&self) -> Option<String> {
+        match self {
+            Self::NoiseReduction(n) => crate::noise_reduction::problem(n),
+            Self::Reverb(r) => crate::reverb::problem(r),
+        }
+    }
 }
 
 /// A track's ducking (decision D76): its sound dips by the Duck Amount
@@ -15067,6 +15143,8 @@ impl Track {
             voice_isolation: None,
             dialogue_leveler: None,
             duck: None,
+            inserts: Vec::new(),
+            effects_in: true,
             dynamics: None,
             equalizer: None,
             pan: 0.0,

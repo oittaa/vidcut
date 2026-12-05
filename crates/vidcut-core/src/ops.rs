@@ -21,6 +21,7 @@ pub mod grade_mattes;
 pub mod grade_versions;
 pub mod grade_windows;
 pub mod input_sizing;
+pub mod inserts;
 pub mod keyframes;
 pub mod linked;
 pub mod motion;

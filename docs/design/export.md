@@ -558,14 +558,14 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
 - A piece has the `equalizer` of its clip when it changes the sound.
   - `Filter` runs the bands one after the other on each channel, before the gain and the Pan.
   - Each band is one biquad filter. The player and the export use the same `AudioMix`, so they give the same sound.
-- Each audio track gets a `Strip` in the plan (`render::flatten_lanes`). It names the lanes of the track, its Dialogue Leveler, its Dynamics, its equalizer, its pan and its fader.
+- Each audio track gets a `Strip` in the plan (`render::flatten_lanes`). It names the lanes of the track, its Dialogue Leveler, its inserts, its Dynamics, its equalizer, its pan and its fader.
   - A piece carries only the gain of its clip. The fader of its track is the `gain_db` of the strip.
   - That fader is `Project::fader_db`: the fader of the track with the faders of its VCAs added. -100 in the sum is silent.
   - The mute and the solo of the VCAs act through `Track::in_mix`, as the mute and the solo of the track do.
   - The inner tracks of a compound clip get the track that holds it as their `host` (`Inner`).
   - The strip of an inner track goes `into` the strip of its host. `render::strip_for` makes the strip of a host before the strips that go into it.
   - A piece is `silent` when a fader in its chain of hosts is at the bottom (`fader_silent`).
-  - `AudioMix::planned` mixes the lanes of each strip apart. The `Leveler` of the strip runs first.
+  - `AudioMix::planned` mixes the lanes of each strip apart. The `Leveler` of the strip runs first (`Feed::levelled`), then its inserts (`Feed::inserted`).
   - Then `Mixed::process` runs the `Dynamics`, the `Filter` and the pan on that mix.
   - `Feed::pull` gives that mix before the fader, with the gain of the fader. `Feed::gather` and `AudioMix::mix` apply the gain.
   - A strip whose Compressor has a `Sidechain` gets a `SidechainMix` as its `key` (`render::sidechain_of`).
@@ -640,9 +640,25 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - Two `Detector` values find the speech, one for the lift and one for Reduce Background.
   - Its `Leveler` reads ahead through `Feed::gather`, so the look ahead adds no delay.
   - It runs on across clip edges and gaps. A frame of digital silence does not change its measure.
-  - A seek and a new plan start it again (`Mixed::restart_leveler`, `Leveler::restart`).
+  - A seek and a new plan start it again (`Mixed::restart_look_ahead`, `Leveler::restart`).
   - At its start, Reduce Background is already at its full depth.
   - Why: the `Leveler` holds the sound that it read ahead, and the lanes go back to the sample of the plan.
+- A strip has the `inserts` of its track that are heard, while `Track::effects_in` is on.
+  - `Mixed` keeps an `Inserted` for each one, with its `Denoiser` or its `Reverberator`.
+  - `Feed::inserted` runs them in their order. Each one gets the sound of the inserts before it.
+  - A `Denoiser` reads ahead through the inserts before it, as the `Leveler` reads ahead through `Feed::gather`.
+  - A `Reverberator` runs in place on each block.
+  - They run on across clip edges and gaps. So a Reverb keeps its tail after a clip.
+  - A new plan starts each `Denoiser` again (`Mixed::restart_look_ahead`). A seek starts each insert again (`Mixed::clear`).
+  - A strip of more than `MOST_CHANNELS` channels gets no `Reverberator`. `unheard_reverbs` gives the media of its lanes for the note of the export.
+  - So the effects of a strip act on the whole track, also between its clips.
+- An export of a range starts the sound of the plan before the range (`render::flatten_led`). `RenderPlan::lead` gives the frames before it.
+  - The lead is the longest `ops::inserts::memory_secs` of the heard inserts, and the range start at most.
+  - `memory_secs` is the time that a Reverb takes to fall by `FORGOTTEN_DB`, or that the noise measure of a `Denoiser` takes to rise by it.
+  - The lanes, the strips and the ducking cover the lead. The picture does not.
+  - `AudioMix::skip_lead` mixes the lead and drops it. The export and `tracks_loudness` call it.
+  - So the inserts at the range start hold the sound before it, as in an export of the whole timeline.
+  - The other plans have no lead (`render::flatten_lanes`).
 - `Curve` gives the biquad stages of a clip equalizer and of a track equalizer (`equalizer::track`). `Filter` and `response_db` take either.
 - A track at the bottom of its fader (`fader_silent`) keeps its lanes, and its pieces are `silent`. `AudioMix` gives such a piece no sound.
   - Each lane names the timeline track at the top of its chain of hosts (`LaneTrack`). A fader preview of that track goes to all its lanes.

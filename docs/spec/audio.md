@@ -27,7 +27,7 @@
   - vidcut: an OTIO export keeps Solo Safe in vidcut's own track metadata. While a track is soloed, the export gives the note `solo_safe_kept`.
   - An OTIO export of Resolve has no track fader. An OTIO import into Resolve sets each track fader to 0 dB.
   - vidcut: an OTIO export keeps the fader in vidcut's own track metadata. A fader that is not at 0 dB gives the note `track_fader_kept`.
-  - FX other than the Ducker and the Dialogue Leveler: out.
+  - FX other than the Ducker, the Dialogue Leveler and the effect inserts: out.
 - **Voice Isolation** (p. 774):
   - It has a switch and an Amount from 0 to 100.
   - The first switch-on of a clip gives Amount 100.
@@ -64,6 +64,40 @@
     - The line is what the ducking takes from the track.
     - Both use one dB scale, from 0 dB at the top.
     - With Detect at Sound level, a second line shows the threshold.
+- **Track effect inserts** (pp. 3938, 3940–3943):
+  - Each effect on a channel strip of the Mixer is an insert. The sound goes from each insert to the next (p. 3938).
+  - A strip has six inserts, and also the Dynamics and the EQ (p. 3938).
+  - The effects of a strip act on the whole track, not only on its clips (p. 3941).
+  - The "+" button opens a menu of the effects, in groups by the type of processing (p. 3941).
+  - On hover, an insert shows its controls: enable or disable, replace, delete, and open the controls of the effect (p. 3942).
+  - A drag moves an insert to another insert on its strip, or to another strip (p. 3942).
+  - An Option-drag of an insert puts a copy at the new place and keeps the insert (p. 3943).
+  - Copy in the right-click menu of a track header, then Paste on another track header, copies the effect chain with its settings (p. 3943).
+  - The Effects In button of a strip bypasses all its effects. It is orange while the effects are on (p. 3943).
+  - Effects In does not act on the Track FX, the Dynamics or the EQ (p. 3943).
+  - The Insert switch of the Path Settings window and the Effects In button are one switch (p. 3940).
+  - The Effects Order menu changes the order of the effects, the Dynamics and the EQ. The default order is the effects, the Dynamics, the EQ (p. 3942).
+  - A drag to an insert that holds an effect puts the dragged effect there. The effect of that insert and the effects after it move down by one.
+  - A drag to another strip takes the effect off its own strip.
+  - Paste puts the copied effects in the place of the effects of the track. The track keeps its name.
+  - A render of In to Out starts with the reverb of the sound before In, at the level of a render of the whole timeline.
+  - vidcut: an insert takes Noise Reduction or the Reverb, with the controls of the clip effect.
+  - vidcut: `insert.add`, `insert.set`, `insert.remove` and `insert.move` change the inserts of a track. Each change is one undo step.
+  - vidcut: `track.set` sets `effects_in`, and `inserts` in the place of all the inserts of the track. `track.list` gives both.
+  - vidcut: the Effects row of a Mixer strip has the In button, a slot for each insert and a "+" menu.
+    - A slot shows the name of its effect. The name is orange while the effect is heard, and gray and italic while it is not.
+    - On hover, a slot shows a dot (Enable or Disable), Controls, Replace and Delete.
+    - A drop on "+" puts the insert after the last.
+    - Alt during the drop puts a copy there.
+  - vidcut: Copy and Paste are in the right-click menu of the name of a Mixer strip.
+    - Paste also gives the track the fader, the pan, the EQ and the Dynamics of the copied track.
+    - Effects In stays as it was.
+  - vidcut: a track of more than 2 channels takes no Reverb insert that is on. A track that changes to more channels keeps its Reverb insert, but it is not heard.
+    - An export with such a Reverb tells that it is not heard. It names the media of the track.
+  - vidcut: the inserts run on the mix of the clips of the track, across clip edges and gaps. A Reverb keeps its tail after the end of a clip.
+  - vidcut: a render of In to Out starts the inserts before In, for the time that they keep the sound.
+  - vidcut: the order is the inserts, the Dynamics, the EQ. The Effects Order menu is not in vidcut ([todo](../todo/audio-page.md)).
+  - vidcut: an OTIO file keeps the inserts and Effects In in the metadata of vidcut. Its export tells that other editors do not hear them.
 - **Track Dynamics** (pp. 3938, 3944–3948):
   - Each channel strip of the Mixer has a Dynamics processor. A small graph on the strip shows its curve (p. 3944).
   - A double click on the small graph opens the Dynamics window. A single click turns the Dynamics on or off (pp. 3944–3945).

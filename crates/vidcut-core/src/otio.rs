@@ -1108,6 +1108,12 @@ fn export_with(
         if let Some(d) = &t.duck {
             meta["duck"] = json!(d);
         }
+        if t.kind == TrackKind::Audio && !t.inserts.is_empty() {
+            meta["inserts"] = json!(t.inserts);
+        }
+        if !t.effects_in {
+            meta["effects_in"] = json!(false);
+        }
         if let Some(d) = &t.dynamics {
             meta["dynamics"] = json!(d);
         }
@@ -1821,6 +1827,8 @@ pub struct ImportedTrack {
     pub voice_isolation: Option<crate::model::VoiceIsolation>,
     pub dialogue_leveler: Option<crate::model::DialogueLeveler>,
     pub duck: Option<crate::model::Duck>,
+    pub inserts: Vec<crate::model::Insert>,
+    pub effects_in: bool,
     pub dynamics: Option<crate::model::TrackDynamics>,
     pub equalizer: Option<crate::model::TrackEqualizer>,
     pub pan: f64,
@@ -1864,6 +1872,17 @@ impl ImportedTrack {
                 .ok()
                 .filter(|_| audio)
                 .map(crate::model::Duck::clamped),
+            inserts: serde_json::from_value::<Vec<crate::model::Insert>>(meta["inserts"].clone())
+                .ok()
+                .filter(|_| audio)
+                .map(|list| {
+                    (list.into_iter())
+                        .filter(|i| i.problem().is_none())
+                        .take(crate::ops::inserts::INSERTS_MOST)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            effects_in: !audio || meta["effects_in"].as_bool().unwrap_or(true),
             dynamics: serde_json::from_value(meta["dynamics"].clone())
                 .ok()
                 .filter(|d| audio && crate::dynamics::problem(d).is_none()),
@@ -3001,6 +3020,12 @@ pub fn unheard_ducking(p: &Project, span: Option<(i64, i64)>) -> Option<String> 
 pub fn unheard_track_dynamics(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     track_kept(p, span, "The track Dynamics", |t| {
         t.dynamics.as_ref().is_some_and(|d| d.heard())
+    })
+}
+
+pub fn unheard_track_inserts(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
+    track_kept(p, span, "The track effects", |t| {
+        t.effects_in && t.inserts.iter().any(crate::model::Insert::heard)
     })
 }
 
