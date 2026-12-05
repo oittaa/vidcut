@@ -46,7 +46,10 @@
       - The playhead has no effect, and the keys do not move it.
       - With two clips selected, Ctrl+Up starts from the upper clip on the screen, and Ctrl+Down from the lower clip (3 timelines).
         - On the audio tracks, the lower clip is on the track with the higher number.
-        - Not measured: a selection of a video clip and an audio clip.
+      - With a video clip and an audio clip selected, both keys start from the video clip (6 cases each).
+        - When the video clip has no clip in that direction, they start from the audio clip (9 cases). With none from either, the selection stays (1 case).
+        - The order of the clicks, the starts of the clips and the track numbers have no effect.
+        - Not measured: two video clips and one audio clip, linked clips, and the Cut page.
     - Clips of the same start go in the order V1, A1, V2, A2, V3. Ctrl+Left goes in the reverse order (5 timelines).
       - The track number comes first. For one number, the video track comes before the audio track. Thus A1 comes before V2.
       - The order in which the tracks were made has no effect.
@@ -57,7 +60,7 @@
       - Of clips at the same distance, it took the earlier clip (7 cases), then the track of that order (1 case: A1 before V2).
     - vidcut does the same. After the key, only the new clip is selected.
       - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks above decides.
-      - With a video clip and an audio clip selected, Ctrl+Up starts from the video clip, and Ctrl+Down from the audio clip (not measured).
+      - With a video clip and an audio clip selected, Ctrl+Up and Ctrl+Down start from the video clip, and then from the audio clip.
       - With Linked Selection on, the linked clips of the selection count as selected.
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
