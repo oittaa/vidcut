@@ -1412,6 +1412,23 @@ pub enum Request {
         #[serde(default)]
         alone: bool,
     },
+    /// Nudge clips `by` frames (`.` and `,`). Each clip writes over what
+    /// it moves into, and leaves a gap where it was. The other clips of
+    /// its track do not move. No clip moves before frame 0. With
+    /// `attached`, a clip of another track whose first frame is over a
+    /// moved V1 clip moves with it (the Cut page).
+    #[serde(rename = "edit.nudge")]
+    EditNudge {
+        clips: OneOrMany<ClipRef>,
+        /// Frames to move: positive is later.
+        by: TimeSpec,
+        #[serde(default)]
+        attached: bool,
+        /// Act on these clips alone, not on the clips linked to them
+        /// (Linked Selection off). The clips stay in their link groups.
+        #[serde(default)]
+        alone: bool,
+    },
     /// Move a clip onto another, replacing it (rippling the difference).
     #[serde(rename = "edit.replace")]
     EditReplace { clip: ClipRef, onto: ClipRef },

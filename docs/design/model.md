@@ -636,6 +636,7 @@ Relinking:
   - `follow::Edit::kept` holds the spans of the deleted clips. Thus the clips of other tracks that start there stay where they are.
   - With `across`, `ops::delete` takes each span of the clips out of every unlocked track (`take_out`).
   - `ops::delete` and `ops::close_gap` return the spans that they take out. `ops::past_cuts` moves the playhead by them, and `edit.delete` and `edit.close_gap` return the new `playhead`. `editor::moved_to` gives it to the GUI.
+  - `ops::nudge` moves clips with no ripple. With `attached`, `follow::follow` moves the clips over a moved V1 clip, and skips the moved clips (`placed`).
 - `remap` maps each frame of a cue. A frame survives when it has a place, and the next frame does not land on the same place.
 - The surviving frames, in runs, are the new spans of the cue. The first span keeps the id of the cue, and the other spans get new ids.
 - The frame of each word goes through the same mapping. A word on a removed frame starts on the next kept frame. Each span counts its words from its own start.

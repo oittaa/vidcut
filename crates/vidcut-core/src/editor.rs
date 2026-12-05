@@ -4757,6 +4757,17 @@ fn mutate(
             })?;
             Value::Null
         }
+        Request::EditNudge {
+            clips,
+            by,
+            attached,
+            alone,
+        } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            let by = length(p, by)?;
+            ops::linked::apart(p, *alone, &ids, |p| ops::nudge(p, &ids, by, *attached))?;
+            Value::Null
+        }
         Request::EditReplace { clip, onto } => {
             let id = resolve_clip(p, clip, playhead)?;
             let onto = resolve_clip(p, onto, playhead)?;

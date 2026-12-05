@@ -4432,7 +4432,7 @@ impl Workspace {
             let ripple = (self.effects_page.page == Page::Edit).then_some(false);
             let all = self.timeline.selected_edits();
             self.trim_edits(&all, nudge, ripple);
-        } else if nudge != 0 && self.effects_page.page == Page::Cut {
+        } else if nudge != 0 && matches!(self.effects_page.page, Page::Cut | Page::Edit) {
             self.nudge_clips(nudge);
         }
         if fired.pressed(Action::ChangeDuration) {
@@ -4460,23 +4460,14 @@ impl Workspace {
     }
 
     fn nudge_clips(&self, by: i64) {
-        let Some(p) = self.project() else { return };
         let clips = &self.snap.selection.clips;
-        let leads = match self.timeline.options.linked_selection {
-            true => ops::linked::leads(p, clips),
-            false => clips.clone(),
-        };
-        let Some(start) = leads
-            .iter()
-            .filter_map(|id| p.clip(id))
-            .map(|c| c.start)
-            .min()
-        else {
+        if clips.is_empty() {
             return;
-        };
+        }
+        let attached = self.effects_page.page == Page::Cut;
         self.send(
-            "edit.move",
-            json!({ "clips": clips, "to": (start + by).max(0), "mode": "overwrite" }),
+            "edit.nudge",
+            json!({ "clips": clips, "by": by, "attached": attached }),
         );
     }
 

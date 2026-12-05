@@ -171,9 +171,10 @@ pub struct Workspace {
     pub(super) color_groups: super::color_groups::ColorGroups,
 }
 
-const ALONE: [&str; 9] = [
+const ALONE: [&str; 10] = [
     "edit.compound",
     "edit.move",
+    "edit.nudge",
     "edit.trim",
     "edit.roll",
     "edit.roll_to_playhead",

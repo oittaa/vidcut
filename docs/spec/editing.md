@@ -424,9 +424,17 @@
     - On the Cut page, one side of an edit ripples: the later clips move (3 cases).
     - On the Edit page in Selection mode, one side does not ripple. It cuts into the next clip, or it leaves a gap (3 cases). The manual says the same (p. 945).
     - vidcut: on the Edit page, `,` and `.` send `edit.trim` with `ripple` off. vidcut has no Trim mode yet ([todo](../todo/edit-page.md)).
-    - On the Cut page, `.` with a clip selected moves the clip and its linked sound 1 frame later (2 cases). On Track 1, it writes over the next clip and leaves a 1-frame gap.
-    - vidcut: on the Cut page, `,` and `.` with clips and no edit selected send `edit.move` with `overwrite`. `,` moves 1 frame earlier, and Shift moves 5 frames (not measured).
-    - Not measured: Shift+`,` as a key, one side with a Ctrl+clicked edit, and `,` with a clip selected. On the Edit page, `.` with a clip selected ([todo](../todo/edit-page.md)).
+    - Not measured: Shift+`,` as a key, and one side with a Ctrl+clicked edit ([todo](../todo/edit-page.md)).
+  - Measured in Resolve Studio 21.2.1 with a clip selected and no edit, on both pages (14 cases):
+    - `.` and `,` move the clip 1 frame, and Shift+`.` moves it 5 frames (Edit page 5 cases, Cut page 7 cases).
+    - The clip writes over the clip that it moves into, and leaves a gap where it was. The other clips of its track do not move.
+    - Its picture and its sound move together. The clip stays selected, and the playhead does not move.
+    - A clip at the timeline start does not move earlier, and nothing shows (1 case on each page). A clip at the end makes the timeline longer (1 case on each page).
+    - On the Cut page, a clip of another track whose first frame is over the moved Track 1 clip moves with it (4 cases).
+      - A clip whose first frame is over another Track 1 clip stays (1 case). This is the attach rule of [timeline.md](timeline.md).
+    - On the Edit page, the clips of other tracks do not move (3 cases).
+    - Not measured: Shift+`,`, a move into a locked track, and several clips selected ([todo](../todo/edit-page.md)).
+    - vidcut: on both pages, the keys send `edit.nudge`. The Cut page sends `attached`.
   - On a J/L handle, they move the audio edit, and leave the picture cut (D36).
 - **D25. Moving clips between tracks.**
   - A move gives positions as they are before the move.

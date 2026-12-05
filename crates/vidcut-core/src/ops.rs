@@ -1706,6 +1706,43 @@ fn move_overwrite(p: &mut Project, ti: usize, clips: &[Clip], to: i64) {
     }
 }
 
+pub fn nudge(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result<()> {
+    let ids = linked::with_ties(p, ids);
+    let mut moving = Vec::new();
+    for id in &ids {
+        let (ti, ci) = locate(p, id)?;
+        moving.push((ti, p.tracks[ti].clips[ci].clone()));
+    }
+    let first = moving.iter().map(|(_, c)| c.start).min();
+    let first = first.ok_or_else(|| Error::usage("no clips to nudge"))?;
+    let by = by.max(-first);
+    if by == 0 {
+        return Ok(());
+    }
+    let before = Before::of(p);
+    for (ti, c) in &moving {
+        p.tracks[*ti].clips.retain(|x| x.id != c.id);
+    }
+    for (ti, c) in &moving {
+        let mut c = c.clone();
+        c.start += by;
+        clear_range(p, *ti, c.start, c.end());
+        place(p, *ti, c);
+    }
+    let main = main_index(p);
+    if attached && moving.iter().any(|(ti, _)| *ti == main) {
+        follow::follow(
+            p,
+            &before,
+            &Edit {
+                placed: &ids,
+                ..Edit::default()
+            },
+        );
+    }
+    Ok(())
+}
+
 pub fn move_replace(p: &mut Project, id: &str, onto: &str) -> Result<()> {
     let main = main_index(p);
     if id == onto {
