@@ -1129,14 +1129,21 @@ pub enum Request {
         source: SourceParams,
         playhead: TimeSpec,
     },
-    /// Insert at an exact frame, splitting a clip there (API-only).
+    /// Insert at an exact frame, splitting a clip there.
     #[serde(rename = "edit.insert")]
     EditInsert {
         #[serde(flatten)]
         source: SourceParams,
         at: TimeSpec,
+        /// Insert (F9): at the timeline In, or backtimed to a lone Out,
+        /// instead of at `at`. In and Out cut the clip to their length. The
+        /// marks clear after the edit.
+        #[serde(default)]
+        use_marks: bool,
     },
-    /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at `at`.
+    /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at
+    /// `at`. In and Out cut the clip to their length. The marks clear after
+    /// the edit.
     #[serde(rename = "edit.overwrite")]
     EditOverwrite {
         #[serde(flatten)]
@@ -1163,8 +1170,8 @@ pub enum Request {
     /// Place On Top (F12): on the first track above every clip in its span
     /// (made if needed), never rippling. Sound alone goes on a new audio
     /// track after the last one. Lines up with the timeline In, a lone Out,
-    /// the edit nearest `at` (within 5 frames), or `at`. Returns the clip
-    /// and its track.
+    /// the edit nearest `at` (within 5 frames), or `at`. The marks clear
+    /// after the edit. Returns the clip and its track.
     #[serde(rename = "edit.place_on_top")]
     EditPlaceOnTop {
         #[serde(flatten)]
@@ -2838,8 +2845,9 @@ pub enum Request {
         /// A subtitle item in the pool, instead of `path`.
         #[serde(default)]
         media: Option<String>,
-        /// The subtitle track to add them to. They overwrite the cues there.
-        /// Default: a new one, in the file's language when it names one, and
+        /// The subtitle track to add them to, or the next new one. They
+        /// overwrite the cues there. Default: the shown track, else a new one.
+        /// A new track takes the file's language when it names one, and is
         /// shown. With no cue to put, no track is made.
         #[serde(default)]
         track: Option<String>,

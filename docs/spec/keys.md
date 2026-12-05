@@ -199,9 +199,10 @@
     - In the Keyboard Customization window of Resolve, only Ctrl with the arrows, Delete, Backspace and Shift+Backspace have a command of the Cut Timeline level.
     - Delete, Backspace and Shift+Backspace do the same thing (3 cases each, [§8.4](editing.md#84-delete-pp-721-724725)).
     - Alt+Delete has no command at any level, and it does nothing on both pages (3 cases each). vidcut gives it its own Lift (D9).
-    - Q switches the viewer between the timeline and the source clip that opened last (5 presses).
-      - The manual says that Q goes back to the Source Clip or Source Tape, whichever was last used (p. 696).
-      - Not measured: Q after Source Tape was used last ([todo](../todo/edit-page.md)). vidcut goes back to the mode used last.
+    - Q goes from the timeline to the source mode used last, as the manual says (p. 696).
+      - After Source Tape, Q goes to Source Tape (4 cases). After Source Clip, Q goes to Source Clip (2 cases, and 5 earlier presses).
+      - A double-click on a clip in the Media Pool changes the viewer to Source Clip.
+      - Not measured: which clip Source Clip shows after Source Tape ([todo](../todo/edit-page.md)).
     - T and A do nothing on the Cut page. They do not change the tool of the Edit page (1 case each).
       - vidcut: A has no key. T shows the Transform handles ([todo](../todo/edit-page.md)).
     - In the Trim menu, Normal Edit Mode, Trim Mode, Range Selection Mode, Focus Mode and Blade Edit Mode are gray (1 look).

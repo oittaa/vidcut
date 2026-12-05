@@ -67,7 +67,7 @@ fn smart_insert_uses_the_nearest_edit() {
         "edit.smart_insert",
         json!({"media": "m3", "range": "0f..5f", "playhead": "145f"}),
     ));
-    assert_eq!(r.result["at"], 120);
+    assert_eq!(r.result["at"], 170);
 }
 
 #[test]

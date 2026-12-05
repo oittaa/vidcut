@@ -4884,9 +4884,9 @@ impl Live {
                 _ => {}
             }
             let to = match &request {
-                Request::HistoryUndo { .. } | Request::HistoryRedo { .. } => {
-                    r.result["playhead"].as_i64()
-                }
+                Request::HistoryUndo { .. }
+                | Request::HistoryRedo { .. }
+                | Request::HistoryGo { .. } => r.result["playhead"].as_i64(),
                 _ if origin == (Origin::Gui { drag: true }) => None,
                 _ => self
                     .project

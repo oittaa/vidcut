@@ -26,19 +26,11 @@ fn rows(p: &Project) -> Vec<usize> {
 }
 
 fn numbered(p: &Project) -> Vec<usize> {
-    of(p, TrackKind::Video)
-        .chain(of(p, TrackKind::Audio))
+    let video: Vec<usize> = of(p, TrackKind::Video).collect();
+    let audio: Vec<usize> = of(p, TrackKind::Audio).collect();
+    (0..video.len().max(audio.len()))
+        .flat_map(|k| video.get(k).into_iter().chain(audio.get(k)).copied())
         .collect()
-}
-
-fn distance(c: &Clip, at: i64) -> i64 {
-    if at < c.start {
-        c.start - at
-    } else if at >= c.end() {
-        at - c.end() + 1
-    } else {
-        0
-    }
 }
 
 fn gap(c: &Clip, at: i64) -> i64 {
@@ -110,9 +102,14 @@ pub fn clip_beside(
                 Toward::Above => kin[..at_row].iter().rev().copied().collect(),
                 _ => kin[at_row + 1..].to_vec(),
             };
-            order
-                .into_iter()
-                .find_map(|r| p.tracks[r].clips.iter().min_by_key(|c| distance(c, start)))
+            let end = from.end();
+            order.into_iter().find_map(|r| {
+                p.tracks[r]
+                    .clips
+                    .iter()
+                    .filter(|c| c.start < end && c.end() > start)
+                    .min_by_key(|c| c.start)
+            })
         }
     };
     found.map(|c| c.id.clone())

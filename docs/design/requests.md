@@ -168,7 +168,7 @@ Steps:
 - The CLI and `mcp` put the `Client` on the `Envelope` (the `client` key of a JSON-RPC request). A GUI gives its own `Client`, and the `Client` of its IPC callers, in `Live::request`.
 - The editor keeps those frames only when `Env::follows_edits` is on. `Live::edit_at` turns it on, except for a drag.
   - Why: a drag does not move the playhead, and the CLI has no playhead.
-- `history.undo` and `history.redo` give the `playhead` of the steps that they move. `Live::edit_at` seeks there ([spec §8.10](../spec/editing.md#810-undo-pp-651652)).
+- `history.undo`, `history.redo` and `history.go` give the `playhead` of the steps that they move. `Live::edit_at` seeks there ([spec §8.10](../spec/editing.md#810-undo-pp-651652)).
 - `Editor::history_steps` reads step metadata without `Change` deltas (`HistoryDb::steps_now`).
 - `StepsCache` tracks `generation` and the last sequence number. Thus a GUI reads only new events until compaction.
 - `history.get` lists the steps, with the runs that one client made in a row (`steps::listing`, `steps::groups`). `history.go` undoes or redoes to a step, as one revision.

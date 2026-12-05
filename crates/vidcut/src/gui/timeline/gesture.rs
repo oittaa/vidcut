@@ -782,10 +782,13 @@ fn overwrite_move(
 }
 
 fn subtitles_preview(ctx: &Ctx, pos: Pos2, media: &str, cues: &[(i64, i64)]) -> Preview {
-    if !ctx.rows.reaches(pos) {
+    let Some(dest) = ctx
+        .rows
+        .subtitle_target(ctx.project, pos.y)
+        .filter(|_| ctx.rows.reaches(pos))
+    else {
         return Preview::default();
-    }
-    let dest = ctx.rows.subtitle_target(ctx.project, pos.y);
+    };
     let len = cues.iter().map(|c| c.1).max().unwrap_or(1).max(1);
     let raw = ctx.scale.boundary(pos.x).max(0);
     let (at, snapped) = match ctx.snap {
@@ -793,10 +796,7 @@ fn subtitles_preview(ctx: &Ctx, pos: Pos2, media: &str, cues: &[(i64, i64)]) -> 
         None => (raw, None),
     };
     let at = at.max(0);
-    let mut params = json!({ "media": media, "at": format!("{at}f") });
-    if ctx.project.subtitle_index(&dest).is_some() {
-        params["track"] = json!(dest);
-    }
+    let params = json!({ "media": media, "at": format!("{at}f"), "track": dest });
     Preview {
         request: request("subtitles.import", params),
         ghost: Some((at, at + len)),

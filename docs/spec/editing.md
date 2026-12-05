@@ -24,7 +24,7 @@
       - Before the first clip of a track, Ctrl+Left selects the clip with the previous start on another track.
         - Of three clips with the same start, it took the clip on A2, then A1, then V1.
       - Ctrl+Up and Ctrl+Down stay among the video tracks, or among the audio tracks. They also select a clip on a locked track.
-      - On the next track, they select the clip that holds the start of the selected clip. With no such clip, they select the nearest clip.
+      - On the next track, they select a clip that overlaps the selected clip in time. Of these clips, they take the clip with the earliest start.
       - With no track in that direction, or no clip after or before, the selection does not change.
       - With two clips selected, Ctrl+Right starts from the later clip, and Ctrl+Left from the earlier clip. The order of the clicks has no effect.
       - With no clip selected, each key selects the clip under the playhead on the highest track that has one. Shift+V takes the lowest track.
@@ -34,18 +34,30 @@
     - On the Cut page, Ctrl+Left and Ctrl+Right stay on the track of the selected clip.
       - From the only clip of V2, the selection did not change (3 cases). On the Edit page, the same keys selected the clip with the previous or the next start on V1 (3 cases).
       - Ctrl+Up went from a V1 clip to the V2 clip over it, and Ctrl+Down went back (3 cases and 1 case).
-      - Ctrl+Up from a V1 clip with no V2 clip over it, and one earlier on V2, kept the selection (1 case, not a rule). vidcut selects the nearest clip there.
+      - Ctrl+Up from a V1 clip with no V2 clip over it, and one earlier on V2, kept the selection (1 case). The Edit page does the same (below).
       - vidcut: on the Cut page, Ctrl+Left and Ctrl+Right stay on the track. With no clip in that direction, the selection does not change.
     - Ctrl+Up and Ctrl+Down go past a track with no clips. Measured past one and two empty tracks, on video and on audio tracks.
-    - Clips of the same start go in the order of the track numbers. Ctrl+Right went from V1 to V2 and V3, and Ctrl+Left back (1 timeline).
+    - Measured in Resolve Studio 21.2.1 on 15 more timelines on the Edit page, for Ctrl+Up and Ctrl+Down:
+      - A clip that holds the start of the selected clip is taken (9 cases). Without one, they take the first overlapping clip after that start (11 cases).
+      - The amount of the overlap has no effect. A nearer clip that does not overlap is not taken.
+      - A clip that only touches the selected clip does not overlap it (4 cases).
+      - A track with no overlapping clip is skipped, as an empty track is (4 cases).
+      - With no overlapping clip on any track in that direction, the selection does not change (4 cases).
+      - The playhead has no effect, and the keys do not move it.
+      - With two clips selected, Ctrl+Up starts from the upper clip on the screen, and Ctrl+Down from the lower clip (3 timelines).
+        - On the audio tracks, the lower clip is on the track with the higher number.
+        - Not measured: a selection of a video clip and an audio clip.
+    - Clips of the same start go in the order V1, A1, V2, A2, V3. Ctrl+Left goes in the reverse order (5 timelines).
+      - The track number comes first. For one number, the video track comes before the audio track. Thus A1 comes before V2.
+      - The order in which the tracks were made has no effect.
+    - At the last clip, Ctrl+Right does not change the selection.
     - With no clip selected and no clip under the playhead, each key selects the clip nearest to the playhead. Thus Ctrl+Left can select a clip after the playhead (3 timelines).
-      - Of clips at the same distance, it took the earlier clip, then the lower track (2 cases).
-      - Not measured: an audio clip as the nearest clip, and whether the distance counts from the end of a clip or from its last frame.
+      - A sound clip can be the nearest clip (4 cases).
+      - The distance to a clip before the playhead counts from the end of the clip, the first frame after it (6 cases).
+      - Of clips at the same distance, it took the earlier clip (7 cases), then the track of that order (1 case: A1 before V2).
     - vidcut does the same. After the key, only the new clip is selected.
-      - For the same start, the video tracks go by number, then the audio tracks by number. Thus V1 comes before A1, as measured. A V2 against an A1 is not measured.
-      - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, that order of the tracks decides.
-      - Ctrl+Up starts from the highest selected clip, and Ctrl+Down from the lowest.
-      - The distance to the playhead counts from the end of a clip. Of clips at the same distance, the earlier start wins, then the order of the tracks above.
+      - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks above decides.
+      - With a video clip and an audio clip selected, Ctrl+Up starts from the video clip, and Ctrl+Down from the audio clip (not measured).
       - With Linked Selection on, the linked clips of the selection count as selected.
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
@@ -115,7 +127,13 @@
     - A clip of another track inside these frames goes. A clip over their start or their end is cut short. A clip over all of them is cut in two.
   - On the Edit page, Backspace removes the clip and leaves a gap (3 cases).
   - Alt+Delete does nothing on both pages (3 cases each). vidcut: it lifts (D9).
-  - After a ripple that removes the clip under the playhead, the playhead goes to the start of that clip (5 cases). A playhead before the clip stays.
+  - After a ripple, the playhead moves by one rule on both pages (21 more cases). Let the delete take out the frames from a to b − 1:
+    - A playhead at b or after moves left by b − a. It stays on the same frame of the clip or the gap after the cut (8 cases).
+    - A playhead from a to b − 1 goes to a, the first frame after the cut (13 cases).
+    - A playhead before a stays (3 cases). It can stay past the new end of the timeline.
+    - Where no frames go out, the playhead stays. An example is a clip over Track 1 on the Cut page (2 cases).
+    - The delete of a gap follows the same rule (2 cases).
+  - vidcut: `edit.delete` and `edit.close_gap` move the playhead by this rule. With several cuts, each cut moves it in turn (not measured).
   - Not measured: a locked track, clips selected on two tracks, and Delete with an edit or a gap selected ([todo](../todo/edit-page.md)).
   - The Sync Lock of the tracks in these cases is not recorded.
 - vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page.
@@ -273,23 +291,27 @@
 - A new change discards the steps that could be redone. vidcut keeps them as a version (vidcut's versions, below).
 - Details: D55.
 - **The playhead after an edit, an undo and a redo** (measured in Resolve Studio 21.2.1, on the Edit page):
-  - Insert, Overwrite, Place on Top, Ripple Overwrite and Append at End put the playhead at the end of the new clip (1 case each).
+  - Insert, Overwrite, Place on Top, Ripple Overwrite and Append at End put the playhead at the end of the new clip.
+    - This is 3 or 4 cases for each edit.
+  - With a timeline In and no Out, Insert, Overwrite and Place on Top go at the In (3 cases).
+    - The playhead goes to the end of the new clip, also when it was after the In.
+    - The edit clears the In. One undo puts the In and the playhead back.
   - Replace, Split and Delete do not move the playhead (4 cases).
-  - Ripple Delete moved the playhead with the clips after the cut. It stayed on the same frame of the next clip (1 case).
-  - After an edit that moved the playhead, one undo puts the playhead where it was before the edit (9 cases).
+  - Ripple Delete moves the playhead by the rule of §8.4 (22 cases).
+  - After an edit that moved the playhead, one undo puts the playhead where it was before the edit (43 cases).
     - This is so also when the user moved the playhead after the edit (3 cases).
     - Thus the undo sets the old frame. It does not move the playhead back by the distance of the edit.
-  - A redo puts the playhead where the edit put it (5 cases). A redo after a move of the playhead is 1 case.
+  - Several undos in a row put the playhead at the frame before the oldest undone edit that moved it (5 cases). An undone split does not move it.
+  - A redo puts the playhead where the edit put it (5 cases). This is so also when the user moved the playhead before the redo (3 cases).
+  - Several redos in a row put the playhead at the frame after the newest redone edit that moved it (3 cases). A redone split does not move it.
   - The undo and the redo of an edit that did not move the playhead do not move it (3 cases: Replace, Split and Delete).
   - The edit, its new tracks and its move of the playhead are one undo step.
-  - vidcut: a step keeps the frames of the playhead before and after an edit that moved it. Undo and redo put the playhead there.
-    - An undo of several steps goes to the frame before the oldest of them that moved the playhead (not measured).
-    - A redo of several steps goes to the frame after the newest of them that moved the playhead (not measured).
+  - A jump to a step in Edit > History acts as the same undos or redos in a row (4 cases).
+  - The I key makes an undo step, "Mark In at" a frame. Thus the timeline marks are undo steps.
+  - vidcut: a step keeps the frames of the playhead before and after an edit that moved it. Undo, redo and a jump in the history put the playhead by the rules above.
     - A drag onto the timeline does not move the playhead. Thus its undo does not move it either.
     - An edit without a GUI has no playhead. Its undo in a GUI does not move the playhead.
-    - Going to a step in the History window keeps its own rule (below).
-    - After a delete that ripples away the Track 1 clip under the playhead, the playhead goes to the start of that clip (§8.4).
-    - vidcut: a playhead after the deleted clip stays ([todo](../todo/gaps.md)).
+    - `marks.set` makes an undo step.
 - **vidcut's undo history:**
   - The history lives inside the `.vidcut` file. Thus it stays after a restart, between CLI runs, and when the file moves.
   - It keeps up to 131,072 steps ([design/requests.md](../design/requests.md#undo-history)).
@@ -322,7 +344,7 @@
   - When the pointer is on a step, the timeline shows the state after that step. This works in the panel and in Edit > History.
     - The project does not change.
     - The timeline also outlines what the step changed. If that part is off screen, the lower timeline scrolls to it.
-    - When the user goes to such a step, the playhead moves to it.
+    - A jump to a step puts the playhead as the same undos or redos in a row do.
   - In the panel, Up and Down step through the history in the same way. Enter goes to the step. Esc comes back to the current state of the project.
   - Copy as Command in the right-click menu of a step copies its request as a `vidcut rpc` command.
   - A step that another program made by writing the project file has no request, and no Copy as Command.
@@ -435,7 +457,10 @@
     - On the Edit page, a selected edit moves with the playhead, also to another track (3 presses). On the Cut page, it stays (4 presses).
     - With nothing selected, Down selects nothing (1 case).
     - vidcut: of the tracks with an edit there, V takes the lowest video track.
-    - Not measured: V with two edits at the same distance, and Up and Down with a clip selected.
+    - At an equal distance from two edits, V selects the earlier edit (6 cases on each page).
+      - The timeline start counts as an edit, and it wins a tie (1 case on each page). The end does not win a tie (3 cases on each page).
+      - This is not the rule of Smart Insert, which takes the later edit (§7.2).
+    - Not measured: Up and Down with a clip selected.
   - An edit selected by a click stays on its track for `,`/`.`, U, the Trim Editor and Dynamic Trim.
 - **D48. Clips at another speed** (§1, §8.6; D40; [gotchas](../gotchas.md#resolves-edits)).
   - A clip's speed comes from Change Clip Speed, the Speed section of the Inspector, speed keyframes, or an OTIO file.

@@ -635,7 +635,7 @@ Relinking:
 - `ops::delete` of a Track 1 clip moves the clips after it back only to the end of the clips over the gap (`covered_until`) ([spec §8.4](../spec/editing.md#84-delete-pp-721-724725)).
   - `follow::Edit::kept` holds the spans of the deleted clips. Thus the clips of other tracks that start there stay where they are.
   - With `across`, `ops::delete` takes each span of the clips out of every unlocked track (`take_out`).
-  - `edit.delete` returns the new `playhead` when the ripple removed the Track 1 clip under it. `editor::moved_to` gives it to the GUI.
+  - `ops::delete` and `ops::close_gap` return the spans that they take out. `ops::past_cuts` moves the playhead by them, and `edit.delete` and `edit.close_gap` return the new `playhead`. `editor::moved_to` gives it to the GUI.
 - `remap` maps each frame of a cue. A frame survives when it has a place, and the next frame does not land on the same place.
 - The surviving frames, in runs, are the new spans of the cue. The first span keeps the id of the cue, and the other spans get new ids.
 - The frame of each word goes through the same mapping. A word on a removed frame starts on the next kept frame. Each span counts its words from its own start.
@@ -664,7 +664,9 @@ Placing:
 
 - `ops::subtitles::import` turns each time into the nearest frame in the time base of the file (`SubtitleTimeBase`). The time base is real time, or timecode labels when the times sit on their grid.
 - A file in timecode then loses the start timecode of the timeline. A cue that starts before the timeline starts is left out.
-- On a track that has cues, the new cues overwrite them (`overwrite`). The timeline drops a subtitle item on a video or audio track onto the first subtitle track (`subtitle_target`).
+- Without a track, the cues go on the shown track, else on a new track.
+- On a track that has cues, the new cues overwrite them (`overwrite`).
+- `subtitle_target` gives the track of a drop from the pool. A video or audio track gives the first subtitle track. The space above the top track gives a new track.
 - It keeps the position, the anchor and the alignment of a cue only where they differ from the style of the track.
 - A new track takes the alignment that all the cues of the file share.
 
