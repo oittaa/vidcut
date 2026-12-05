@@ -337,6 +337,7 @@ pub struct TimelineView {
     pub smart: smart::Idle,
     pub marker_dialog: Option<MarkerDialog>,
     pub duration_dialog: Option<String>,
+    pub delete_track: Option<String>,
     pub speed_dialog: Option<SpeedDialog>,
     pub section_list: Option<SectionSpeed>,
     pub section_dialog: Option<SectionSpeed>,
@@ -408,6 +409,7 @@ impl Default for TimelineView {
             smart: smart::Idle::default(),
             marker_dialog: None,
             duration_dialog: None,
+            delete_track: None,
             speed_dialog: None,
             section_list: None,
             section_dialog: None,
@@ -1531,6 +1533,7 @@ impl Workspace {
         self.multicam_window_tick(ui.ctx());
         self.compound_tc_window_tick(ui.ctx());
         self.duration_window(ui.ctx());
+        self.delete_track_window(ui.ctx());
         self.fade_window(ui.ctx());
         self.speed_window(ui.ctx());
         self.section_list(ui);
@@ -2732,13 +2735,38 @@ impl Workspace {
             .add_enabled(!kept || audio, egui::Button::new(text))
             .clicked()
         {
-            if !kept {
-                self.send("track.remove", json!({ "track": t.id, "force": true }));
-            }
-            if !kept && self.target.as_deref() == Some(t.id.as_str()) {
-                self.target = None;
+            match (kept, audio && !t.clips.is_empty()) {
+                (true, _) => {}
+                (false, true) => self.timeline.delete_track = Some(t.id.clone()),
+                (false, false) => self.remove_track(&t.id),
             }
             ui.close();
+        }
+    }
+
+    fn remove_track(&mut self, id: &str) {
+        self.send("track.remove", json!({ "track": id, "force": true }));
+        if self.target.as_deref() == Some(id) {
+            self.target = None;
+        }
+    }
+
+    fn delete_track_window(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.timeline.delete_track.take() else {
+            return;
+        };
+        let (mut open, mut delete, mut cancel) = (true, false, false);
+        super::dialog::window(ctx, "Delete Track?", &mut open, |ui| {
+            ui.label("The selection has active data.");
+            super::dialog::footer(ui, |ui| {
+                delete = super::dialog::main_button(ui, "Delete", true);
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if delete {
+            self.remove_track(&id);
+        } else if open && !cancel {
+            self.timeline.delete_track = Some(id);
         }
     }
 

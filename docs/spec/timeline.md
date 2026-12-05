@@ -300,6 +300,14 @@
   - V1, V2, … count from the bottom. A1, A2, … count from the top.
   - When a track is removed, the tracks after it get new numbers.
   - No window asks for a confirmation on the Edit page (1 case) or on the Cut page (9 cases).
+  - On the Audio page, Delete Track on a track with a clip opens the window "Delete Track?" (3 cases).
+    - Its text is "The selection has active data.", with the buttons No and Yes.
+    - No changes nothing. Yes removes the track and its clips. The linked pictures stay.
+    - An empty track goes with no window (3 cases).
+    - With two tracks selected, the item is Delete Tracks. The window "Delete Tracks?" shows when a selected track has a clip (4 cases, 1 with none).
+    - One undo gives back the tracks, their clips and their links (10 cases).
+    - Not measured: a track with clips that are not selected.
+  - vidcut: the window has the buttons Cancel and Delete, as each window of vidcut has. One track goes at a time ([todo](../todo/edit-page.md)).
   - An edit or a move can name the next track number. This makes that track.
   - The last video track and the last audio track stay, on each page (21 cases):
     - On the Edit page, Delete Track is grey on the only video track and on the only audio track (4 cases each). Some had clips.
@@ -308,7 +316,7 @@
     - With a clip on that track, the Audio page first asks "Delete Track?" (1 case).
     - On the Edit page, Delete Empty Tracks keeps the last empty track of each kind (3 cases).
   - Track 1 can go when another track of its kind exists. Then V2 becomes V1 (1 case on the Edit page, 1 on the Cut page).
-  - vidcut: on the Audio page, Delete Track on the last audio track does nothing, and no window shows ([todo](../todo/edit-page.md)).
+  - vidcut: on the Audio page, Delete Track on the last audio track does nothing, and no window shows ([gotchas](../gotchas.md#resolves-edits)).
   - **The track fader** has 66 px of travel:
     - The top is +10 dB. The bottom is minus infinity.
     - The table gives the place in px from the top, and the dB there.
