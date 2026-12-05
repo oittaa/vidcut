@@ -413,6 +413,9 @@ impl Workspace {
             true => (area, Vec::new()),
             false => self.scope_column(area, one_picture, ppp),
         };
+        if one_picture && mode == ViewerMode::Timeline && self.effects_page.page == Page::Edit {
+            self.overlay_area = Some(area);
+        }
         let picture = {
             use eframe::emath::GuiRounding;
             fit(area.shrink(2.0), aspect).round_to_pixels(ppp)
