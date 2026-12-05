@@ -198,6 +198,30 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rows: Option<Vec<crate::model::GroupRow>>,
     },
+    /// Make a multicam clip in the pool from files. Each row of
+    /// `multicam.layout` is one angle: the video track `Vn` and the audio
+    /// track `An` of the clip, both with the name `Angle n`. The clip starts
+    /// at the layout's start timecode. A clip of it on a timeline shows one
+    /// angle, first Angle 1, and has the name `<name> - Angle n`.
+    /// `compound.open` opens it, and a change there changes each clip of it.
+    /// Returns its `compound` id.
+    #[serde(rename = "multicam.clip")]
+    MulticamClip {
+        media: OneOrMany<String>,
+        /// `timecode`, `in`, `out`, `sound` or `marker`, as in
+        /// `multicam.layout`.
+        #[serde(default)]
+        sync: crate::model::AngleSync,
+        /// Use each whole file. Its marks only line it up.
+        #[serde(default)]
+        full_extents: bool,
+        /// Default: `Multicam Clip` and a number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Into this bin (default: the top level).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bin: Option<String>,
+    },
     /// Set the rows of a synced group. A row has its `camera`, `locked`, the
     /// sync lock, and its `clips`. A clip has its `media`, the frame `at` of
     /// its first visible frame, and `head` and `tail`, the frames that it loses
@@ -736,7 +760,8 @@ pub enum Request {
     Probe { path: PathBuf },
 
     /// Tracks with their clips and gaps (frames plus timecodes). A clip of a
-    /// link group gives its `link` number.
+    /// link group gives its `link` number, and a clip of a multicam clip its
+    /// `angle`.
     #[serde(rename = "timeline.get")]
     TimelineGet {
         #[serde(default)]

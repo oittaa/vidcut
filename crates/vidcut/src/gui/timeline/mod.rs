@@ -1496,6 +1496,7 @@ impl Workspace {
         self.marker_window(ui.ctx());
         self.subclip_windows_tick(ui.ctx());
         self.compound_window_tick(ui.ctx());
+        self.multicam_window_tick(ui.ctx());
         self.compound_tc_window_tick(ui.ctx());
         self.duration_window(ui.ctx());
         self.fade_window(ui.ctx());
@@ -5282,6 +5283,7 @@ mod tests {
             link: None,
             linked_at: None,
             color_group: None,
+            angle: None,
         }
     }
 

@@ -3284,6 +3284,12 @@ pub struct Clip {
     /// The id of its color group (`cg1`). Left out when it is in none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_group: Option<String>,
+    /// The angle of its multicam clip that it shows, from 1: the video
+    /// track `V<angle>` of the multicam clip for a clip on a video track,
+    /// else its audio track `A<angle>`. Left out on a clip that is not of a
+    /// multicam clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<u32>,
 }
 
 /// The motion path of a pattern of a tracker: where its thing is on the
@@ -11861,6 +11867,11 @@ pub struct Compound {
     /// full contents while media are offline).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_otio: Option<Kept>,
+    /// A multicam clip: angle n is its video track `Vn` and its audio track
+    /// `An`, and each of its clips on a timeline shows one angle
+    /// (`Clip::angle`). Left out on a compound clip.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multicam: bool,
 }
 
 #[derive(Serialize)]
@@ -11886,6 +11897,8 @@ struct CompoundOut<'a> {
     markers: &'a [Marker],
     #[serde(skip_serializing_if = "Option::is_none")]
     kept_otio: Option<&'a Kept>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    multicam: bool,
 }
 
 impl<'a> CompoundOut<'a> {
@@ -11904,6 +11917,7 @@ impl<'a> CompoundOut<'a> {
             marks: s.marks,
             markers: s.markers,
             kept_otio: k.kept_otio.as_ref(),
+            multicam: k.multicam,
         }
     }
 }
@@ -13363,6 +13377,7 @@ impl Cue {
             link: None,
             linked_at: None,
             color_group: None,
+            angle: None,
         }
     }
 
@@ -13517,8 +13532,20 @@ impl Project {
             .clone()
             .filter(|n| !n.is_empty())
             .or_else(|| c.adjustment.then(|| Clip::ADJUSTMENT_CLIP.to_string()))
-            .or_else(|| self.clip_compound(c).map(|k| k.name.clone()))
+            .or_else(|| self.clip_compound(c).map(|k| self.compound_clip_name(k, c)))
             .or_else(|| self.media(&c.media).map(|m| m.name.clone()))
+    }
+
+    fn compound_clip_name(&self, k: &Compound, c: &Clip) -> String {
+        let angle = self
+            .compound_tracks(k)
+            .iter()
+            .find(|t| crate::ops::compound::plays_track(k, c, t) && c.angle.is_some())
+            .map(|t| t.name.clone().unwrap_or_else(|| t.id.clone()));
+        match angle.filter(|_| k.multicam) {
+            Some(angle) => format!("{} - {angle}", k.name),
+            None => k.name.clone(),
+        }
     }
 
     pub fn compound_frames(&self, k: &Compound) -> i64 {

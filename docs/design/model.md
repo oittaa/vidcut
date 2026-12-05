@@ -188,7 +188,7 @@ Timelines (spec §3):
   - Why: the code that edits, plays and exports a timeline reads these fields. It does not change for many timelines.
   - `Project::check_in` puts them back into the entry, and `Project::check_out` takes them out. `Project::open_timeline` does both.
   - `Project::compounds` holds canonical compound clip definitions (`Compound`). `Compound::removed` keeps a removed item while clips still use it (`drop_unused_removed`).
-  - `Project::clip_name` gives the name that a clip shows: its own `name`, else the name of its `Compound`, else the name of its media.
+  - `Project::clip_name` gives the name that a clip shows: its own `name`, else the name of its `Compound`, else the name of its media. A multicam clip adds the name of the angle.
     - Why: a rename of the compound clip then shows on each clip that has no name of its own.
   - `Project::compound_path` holds open compound clips (`OpenCompound`, outermost first) with their `CompoundTarget`.
     - Each `OpenCompound` refers by id to a `Compound` in `Project::compounds`.
@@ -354,6 +354,19 @@ Multicam layout:
 - `GroupClip::start` is the place of the file's own first frame. `SyncGroup::at_of` gives it. It can be below 0 when the earliest clip has a head.
 - `multicam::row_file_at` gives the file of a row at a frame of the group.
 - `start`, `at`, `hidden`, `head` and `tail` are in frames at the project's rate. `groups_to_rate` converts them when the rate changes.
+
+Multicam clips:
+
+- `multicam::new_clip` makes a multicam clip for `multicam.clip`. It is a `Compound` with `Compound::multicam` on.
+  - Each row of `multicam::layout` becomes one angle: the video track `Vn` and the audio track `An`, both with the name `multicam::angle_name`.
+  - Why a `Compound`: Open in Timeline, the edits inside, undo and the OTIO `Stack` then come from the code of compound clips.
+- `Clip::angle` is the angle that a clip of a multicam clip shows. `ops::compound_clip` gives a new clip angle 1.
+- `ops::compound::plays_track` tells whether a track inside plays for a clip. For a multicam clip, only the track of the clip's kind and angle plays.
+  - `played_tracks`, `render::expanded`, the pictures and dissolves inside, and `spread` use it.
+  - `render::compound_tape` plays V1 and A1 of a multicam clip in the Source viewer.
+- `Project::clip_name` adds the name of the angle's track to the name of the multicam clip.
+- The OTIO export writes the `Sequence Type` "Multicam Clip" and the angle of each clip (`compound_item`).
+  - The import reads such a `Stack` with an angle as a multicam clip (`angle_of`). `multicam_name` takes the angle's name off the name of the clip.
 
 Media fields:
 
@@ -1075,7 +1088,9 @@ Import:
 - A file with no audio tracks gives each picture clip its linked sound clips (`linked::with_sound`).
 - Names other than the defaults (`default_track_name`) name tracks. Markers on clips, tracks and the stack become timeline markers.
 - Nested tracks, unknown items, clips with no reference and clips that overlap are left out, with a warning.
-- A multicam `Stack`, and a `MissingReference` with no `Media Url`, become a clip with no media on their track (`plain_reference`, [spec D40](../spec.md#12-decisions-on-gaps-and-contradictions)).
+- A clip with no media on its track comes from two items (`plain_reference`, [spec D40](../spec.md#12-decisions-on-gaps-and-contradictions)):
+  - a multicam `Stack` with no angle of vidcut;
+  - a `MissingReference` with no `Media Url`.
 - A clip keeps only the frames inside its media, at its speed and direction. A warning tells how many frames went.
 - `Project::tied` finds the other clips of a link group (`Clip::tied_with`): the clips with the same `Clip::link`.
   - A link group joins a picture clip and its sound clips. It also joins the picture and the sound of a compound clip, and the parts of a clip with no media.

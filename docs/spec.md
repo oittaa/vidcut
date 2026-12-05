@@ -559,6 +559,29 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - `multicam.set` and `multicam.create` with `rows` apply the rules of far gaps and of the earliest row. `at` plus `hidden` is the place of the first visible frame in real time.
   - `multicam.create` without `rows` keeps each gap. Its start is the first timecode, or 01:00:00:00 by sound, In or Out.
   - `multicam.place` moves one file as a drag does, by the rules of overlap in [§7.5](#75-sync-clips-window-pp-706708). It refuses a file on a row with the sync lock.
+- **Multicam clip** (pp. 1036–1040):
+  - Select files in the pool, right-click and choose Create Multicam Clip Using Selected Clips (p. 1036). The New Multicam Clip window opens.
+    - It has the name, the Angle Sync and Use Full Clip Extents. `multicam.clip` does the same.
+    - The new multicam clip goes into the selected bin (p. 1037). The pool shows it with a multicam badge.
+  - Measured in Resolve Studio 21.2.1, 19 multicam clips by marker:
+    - Each row of `multicam.layout` is one angle, with the name "Angle n" (19 cases).
+    - The multicam clip runs from the first used frame of any angle to the last one (19 cases). It starts at the start timecode of the layout.
+    - The multicam clip has no markers of its own (19 cases).
+    - A clip of it on a timeline shows Angle 1, and its name is "<name> - Angle 1" (19 cases).
+  - A clip of it on a timeline has a multicam badge left of its name (p. 1039).
+    - A clip on a video track shows the picture of its angle. A clip on an audio track plays the sound of its angle.
+  - **Open in Timeline** in the menu of the pool item or of a clip opens the multicam clip in the timeline (p. 1040).
+    - Each angle has one video track and one audio track. V1 and A1 hold Angle 1, V2 and A2 hold Angle 2, and so on (1 case).
+    - The tracks have the angle names (1 case). A track with a new name gives the angle that name (p. 1040).
+    - The clips lie at the places of the layout, and the ruler starts at its start timecode (1 case).
+    - With mono files, the audio tracks are Mono (1 case). vidcut gives the audio track of an angle the format of the first sound track of its first file.
+    - A nudge there changes the multicam clip. The clips of it on a timeline keep their places and angles (1 case).
+  - **vidcut:**
+    - With no `name`, the name is "Multicam Clip" and a number.
+    - The Source viewer plays Angle 1 of a multicam clip.
+    - While the GUI runs, `multicam.clip` by sound is a job.
+    - An OTIO export writes a multicam clip as a `Stack` with the `Sequence Type` "Multicam Clip", and the angle of each clip. An import reads such a `Stack` back as a multicam clip.
+    - A multicam `Stack` from Resolve has no angle of vidcut. It stays a clip with no media ([D40](#12-decisions-on-gaps-and-contradictions)).
 - **Input Color Space** (pp. 228, 230):
   - The color tags of a file tell how to read the colors of its pictures.
   - For a file with wrong tags, right-click the media in the pool. Select BT.709, BT.601, BT.2100 PQ or BT.2100 HLG to read it that way.

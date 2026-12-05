@@ -4452,6 +4452,10 @@ impl Live {
                 rows: None,
                 ..
             }
+            | Request::MulticamClip {
+                sync: vidcut_core::model::AngleSync::Sound,
+                ..
+            }
             | Request::MulticamLayout {
                 sync: vidcut_core::model::AngleSync::Sound,
                 ..
@@ -4468,7 +4472,7 @@ impl Live {
                         .map(drop)
                 };
                 match envelope.request {
-                    Request::MulticamCreate { .. } => Step::Encode(
+                    Request::MulticamCreate { .. } | Request::MulticamClip { .. } => Step::Encode(
                         plain(hear),
                         Box::new(envelope),
                         "Sync by Sound".into(),
@@ -6622,6 +6626,10 @@ fn runs_long(r: &Request) -> bool {
         | Request::MulticamCreate {
             sync: AngleSync::Sound,
             rows: None,
+            ..
+        }
+        | Request::MulticamClip {
+            sync: AngleSync::Sound,
             ..
         }
         | Request::MulticamLayout {

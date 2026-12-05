@@ -346,6 +346,8 @@ struct CompoundRow<'a> {
     marks: Cow<'a, Marks>,
     markers: Cow<'a, [Marker]>,
     kept_otio: Cow<'a, Option<Kept>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    multicam: bool,
 }
 
 impl<'a> CompoundRow<'a> {
@@ -364,6 +366,7 @@ impl<'a> CompoundRow<'a> {
             marks: _,
             markers: _,
             kept_otio,
+            multicam,
         } = k;
         let (_, marks, markers) = compound_sheet(p, k);
         Self {
@@ -379,6 +382,7 @@ impl<'a> CompoundRow<'a> {
             marks: Cow::Borrowed(marks),
             markers: Cow::Borrowed(markers.as_slice()),
             kept_otio: Cow::Borrowed(kept_otio),
+            multicam: *multicam,
         }
     }
 }
@@ -1267,6 +1271,7 @@ fn load_project_from_conn(
                 marks: kr.marks.into_owned(),
                 markers: kr.markers.into_owned(),
                 kept_otio: kr.kept_otio.into_owned(),
+                multicam: kr.multicam,
             });
         }
         out
@@ -2737,6 +2742,7 @@ mod tests {
             link: None,
             linked_at: None,
             color_group: None,
+            angle: None,
         }
     }
 

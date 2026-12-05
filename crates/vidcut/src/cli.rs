@@ -27,6 +27,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("multicam.layout", &["media"]),
     ("analyze.ducking", &["track"]),
     ("multicam.create", &["media"]),
+    ("multicam.clip", &["media"]),
     ("multicam.remove", &["group"]),
     ("multicam.rename", &["group", "name"]),
     ("multicam.move", &["group", "bin"]),

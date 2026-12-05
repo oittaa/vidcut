@@ -807,8 +807,16 @@ impl Workspace {
                 let on = open_id == Some(k.id.as_str());
                 let frames = p.compound_frames(k);
                 let length = p.length_timecode(frames);
+                let label = match k.multicam {
+                    true => format!(
+                        "{} {}  {length}",
+                        egui_phosphor::regular::SQUARES_FOUR,
+                        k.name
+                    ),
+                    false => format!("{}  {length}", k.name),
+                };
                 let r = ui
-                    .selectable_label(on, format!("{}  {length}", k.name))
+                    .selectable_label(on, label)
                     .interact(Sense::click_and_drag());
                 if r.clicked() {
                     on_name = true;
@@ -2229,6 +2237,19 @@ impl Workspace {
                 && ui.button("Open Sync Group…").clicked()
             {
                 self.open_sync_group(&group);
+                ui.close();
+            }
+            if m.matte.is_none()
+                && (m.info.video.is_some() || !m.info.audio.is_empty())
+                && ui
+                    .button("Create Multicam Clip Using Selected Clips")
+                    .clicked()
+            {
+                let ids = match self.snap.selection.media.contains(&m.id) {
+                    true => self.snap.selection.media.clone(),
+                    false => vec![m.id.clone()],
+                };
+                self.new_multicam = Some(super::compound::NewMulticam::new(ids));
                 ui.close();
             }
             if m.matte.is_none() && ui.button("Append to Timeline").clicked() {

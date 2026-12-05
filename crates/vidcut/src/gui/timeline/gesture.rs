@@ -1780,6 +1780,7 @@ mod tests {
             link: None,
             linked_at: None,
             color_group: None,
+            angle: None,
         }
     }
 
