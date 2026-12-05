@@ -164,6 +164,93 @@ pub fn remove(p: &mut Project, track: &str, param: Param, at: Option<&[i64]>) ->
     Ok(())
 }
 
+pub fn trim(p: &mut Project, track: &str, param: Param, span: (i64, i64), by: f64) -> Result<()> {
+    let t = shown_mut(p, track)?;
+    *t.automation.points_mut(param) = trimmed(t, param, span, by)?;
+    Ok(())
+}
+
+pub fn trimmed(t: &Track, param: Param, (a, b): (i64, i64), by: f64) -> Result<Vec<Point>> {
+    if param.switched() {
+        return Err(Error::invalid(
+            "a trim changes the fader or the pan: the mute only switches",
+        ));
+    }
+    if b - a < 2 {
+        return Err(Error::invalid(
+            "the range is too short: a trim needs a frame between its edges",
+        ));
+    }
+    let mut points = t.automation.points(param).to_vec();
+    for f in [a, b, a + 1, b - 1] {
+        keep_point(&mut points, line(t, param, f));
+    }
+    for k in points.iter_mut().filter(|k| a < k.frame && k.frame < b) {
+        k.value = param.checked(k.value + by)?;
+    }
+    Ok(points)
+}
+
+pub fn erase(p: &mut Project, track: &str, param: Param, (a, b): (i64, i64)) -> Result<()> {
+    let t = shown_mut(p, track)?;
+    if t.automation.points(param).is_empty() {
+        return Ok(());
+    }
+    let edges = [line(t, param, a), line(t, param, b)];
+    let points = t.automation.points_mut(param);
+    points.retain(|k| k.frame <= a || k.frame >= b);
+    for k in edges {
+        keep_point(points, k);
+    }
+    Ok(())
+}
+
+pub fn draw(p: &mut Project, track: &str, param: Param, drawn: &[Point]) -> Result<()> {
+    let t = shown_mut(p, track)?;
+    *t.automation.points_mut(param) = with_drawn(t, param, drawn)?;
+    Ok(())
+}
+
+pub fn with_drawn(t: &Track, param: Param, drawn: &[Point]) -> Result<Vec<Point>> {
+    let mut drawn = (drawn.iter().rev())
+        .map(|k| match k.frame < 0 {
+            true => Err(Error::invalid(format!(
+                "frame {} is before the start of the timeline",
+                k.frame
+            ))),
+            false => Ok(Point {
+                frame: k.frame,
+                value: param.checked(k.value)?,
+            }),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    drawn.sort_by_key(|k| k.frame);
+    drawn.dedup_by_key(|k| k.frame);
+    let (Some(first), Some(last)) = (drawn.first(), drawn.last()) else {
+        return Err(Error::usage("give the drawn points"));
+    };
+    let (a, b) = (first.frame, last.frame);
+    let mut points = t.automation.points(param).to_vec();
+    points.retain(|k| k.frame < a || k.frame > b);
+    let i = points.partition_point(|k| k.frame < a);
+    points.splice(i..i, drawn);
+    Ok(points)
+}
+
+fn line(t: &Track, param: Param, frame: i64) -> Point {
+    Point {
+        frame,
+        value: value_at(t, param, frame as f64),
+    }
+}
+
+fn keep_point(points: &mut Vec<Point>, k: Point) {
+    let i = points.partition_point(|x| x.frame < k.frame);
+    if points.get(i).is_none_or(|x| x.frame != k.frame) {
+        points.insert(i, k);
+    }
+}
+
 pub fn clear(p: &mut Project, track: &str, how: Clear) -> Result<()> {
     let on = p.automation_on();
     let t = audio_mut(p, track)?;
@@ -409,20 +496,6 @@ fn runs(pieces: &[Piece], old: &[(&str, &Clip)], removed: &[Span]) -> Vec<Run> {
 
 pub fn of_clip(t: &Track, c: &Clip) -> Automation {
     t.automation.cut((c.start, c.end() - 1))
-}
-
-fn line(t: &Track, param: Param, frame: i64) -> Point {
-    Point {
-        frame,
-        value: value_at(t, param, frame as f64),
-    }
-}
-
-fn keep_point(points: &mut Vec<Point>, k: Point) {
-    let i = points.partition_point(|x| x.frame < k.frame);
-    if points.get(i).is_none_or(|x| x.frame != k.frame) {
-        points.insert(i, k);
-    }
 }
 
 fn carried(t: &Track, (a, b): (i64, i64), to: i64, edges: bool) -> Automation {

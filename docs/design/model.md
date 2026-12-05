@@ -226,6 +226,16 @@ Timelines (spec §3):
   - The fader goes in a straight line on the scale of the Mixer fader (`fader_px`), and then back to dB (`fader_db`).
   - Before the first point, a control has the value of the first point. After the last point, it has the value of the last.
   - `ops::automation` adds, changes, moves and removes points. A point moves only between its neighbors.
+  - `ops::automation::trim` adds an amount to the points in a range (`trimmed`).
+    - Points at the start and at the end of the range keep the values of the line there. Points one frame inside them take the change.
+    - A point on an edge keeps its value. A range needs a frame between its edges. The mute refuses.
+  - `ops::automation::erase` removes the points inside a range. Points at its start and at its end keep the values of the line there.
+    - A control with no points gets none.
+  - `ops::automation::draw` puts the drawn points in the place of the points from the first to the last drawn frame (`with_drawn`). Of two points on one frame, the later one stays.
+  - The GUI keeps the Pencil, the range and the drag in `AutomationView`.
+    - A drag in the upper half of a row selects a range (`Workspace::automation_pointer`). A drag from a clip edge, a fade or the clip volume line does not.
+    - A drag on the line in the range trims it. The preview and the request use `trimmed`.
+    - The Pencil puts a point on the frame under the pointer at each move of the pointer. On one frame, the last point stays. The preview uses `with_drawn`.
   - `Timeline::automation` is the Automation button of the timeline. `Project::followed` gives the points of a track while the button is on, and no points while it is off.
   - The render, the mix and the meters read the points through `Project::followed`.
   - `ops::automation::button` sets the button. Off, each control with points keeps its value at a frame, as Hold of Clear Track Automation does. The points stay.

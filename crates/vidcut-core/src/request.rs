@@ -2339,8 +2339,8 @@ pub enum Request {
         to: Option<TimeSpec>,
     },
     /// Remove points of automation of an audio track: those at the times
-    /// `at`, or, without `at`, all points of the control. Without points,
-    /// the control has its own value again.
+    /// `at`, those in `range`, or all points of the control. Without
+    /// points, the control has its own value again.
     #[serde(rename = "automation.remove")]
     AutomationRemove {
         /// The audio track (`A1`).
@@ -2350,6 +2350,41 @@ pub enum Request {
         /// The times of the points.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<OneOrMany<TimeSpec>>,
+        /// A range, as Delete of a range selection removes it. Points at
+        /// its start and its end keep the values of the line there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<RangeSpec>,
+    },
+    /// Trim the line of the fader or the pan of an audio track over a
+    /// range, as a drag of the line in a range selection does. The points
+    /// in the range take `by`. Points at its start and its end keep the
+    /// values of the line there, and points one frame inside them take
+    /// the change.
+    #[serde(rename = "automation.trim")]
+    AutomationTrim {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control: `fader` or `pan`.
+        param: crate::automation::Param,
+        /// The range. Left out, the In and Out marks.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<RangeSpec>,
+        /// Added to the values in the range: dB for the fader. The fader
+        /// stops at -100 and 10 dB, and the pan at -100 and 100.
+        by: f64,
+    },
+    /// Draw points of automation of an audio track, as the Pencil does.
+    /// The points from the first to the last drawn frame go, and the
+    /// drawn points take their place.
+    #[serde(rename = "automation.draw")]
+    AutomationDraw {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The drawn points, in any order. Of two points on one frame, the
+        /// later one stays.
+        points: Vec<crate::automation::Point>,
     },
     /// Clear Track Automation: remove all points of automation of an audio
     /// track.
@@ -7124,13 +7159,18 @@ pub enum Request {
     },
     /// The automation rows of the timeline of the `audio` page: the
     /// control that the row of each audio track shows while the Automation
-    /// button is on. Answers what `gui.state` does.
+    /// button is on, and the Pencil. Answers what `gui.state` does.
     #[serde(rename = "gui.automation")]
     GuiAutomation {
         /// The control that the row of each audio track shows, as
         /// `{"A1": "fader"}`. `none` shows the clips only. A track left
         /// out keeps its control.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         tracks: BTreeMap<String, AutomationRow>,
+        /// The Pencil: on, a drag on a row draws points. Left out, it
+        /// keeps its state.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pencil: Option<bool>,
     },
     /// The target track, as a click on a track header's name picks it:
     /// edit functions put clips there (spec D3). Answers what `gui.state`
