@@ -1047,10 +1047,6 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Two reads agree: a clip at Zoom 0.5 and Position X 400, and a clip at Zoom 2 and Position X 300.
   - vidcut does not copy this fault. The handle is on the point of the grid on the frame (`OnFrame::point_of`).
   - A Vignette Center does not follow Zoom and Position. Its handle is thus at the same place in the two apps.
-- **Shift+`,` did not nudge a selected clip.**
-  - The menu shows Shift+`,` for Trim > Nudge > Multiframe Left. The manual names Shift-Comma for a 5-frame nudge (p. 945).
-  - In Resolve Studio 21.2.1, Shift+`,` as a key did nothing in 3 tries. The menu item moved the clip 5 frames earlier.
-  - vidcut does not copy this fault. Shift+`,` moves the clip 5 frames earlier ([spec D20](spec/editing.md#decisions)).
 
 ## Resolve's scopes
 

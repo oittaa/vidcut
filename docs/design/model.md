@@ -634,7 +634,7 @@ Relinking:
 - `follow::follow` moves the clips of the other tracks after an edit on Track 1. It also calls `ops::subtitles::remap` with its frame mapping. `ops::delete_range` calls `remap` with the mapping of its range.
 - `ops::delete` of a Track 1 clip closes the last part of the gap that is empty on all tracks (`empty_run`) ([spec §8.4](../spec/editing.md#84-delete-pp-721-724725)).
   - The clips of other tracks from the end of that part move back with Track 1. `follow::follow` skips them (`placed`).
-  - `follow::Edit::kept` holds the spans of the deleted clips. Thus the other clips of other tracks that start there stay where they are.
+  - `follow::Edit::kept` holds the spans of the deleted clips. The other clips of other tracks that start there stay where they are.
   - With `across`, `ops::delete` takes each span of the clips out of every unlocked track (`take_out`).
   - `ops::delete` and `ops::close_gap` return the spans that they take out. `ops::past_cuts` moves the playhead by them, and `edit.delete`, `edit.cut` and `edit.close_gap` return the new `playhead`. `editor::moved_to` gives it to the GUI.
   - `ops::nudge` moves clips with no ripple. With `attached`, `follow::follow` moves the clips over a moved V1 clip, and skips the moved clips (`placed`).

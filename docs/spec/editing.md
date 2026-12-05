@@ -124,7 +124,7 @@
 - Ctrl+X cuts. On the Cut page, it closes the gap with a ripple (p. 723). On the Edit page, it lifts (measured).
   - **Measured in Resolve Studio 21.2.1:** on the Edit page, Ctrl+X lifts. The clip goes, a gap stays, and the playhead stays (3 cases).
   - On the Cut page, Ctrl+X ripples as Delete does (§8.4), also for the playhead (3 cases). In 1 case, Delete gave the same result frame for frame.
-  - Not measured: Ctrl+X of the last clip with the playhead in it. The playhead went to the new end of the timeline, not to the cut start (1 case).
+  - Not measured: Ctrl+X of the last clip with the playhead in it ([todo](../todo/edit-page.md)).
   - vidcut: `edit.cut` takes `lift`, which the Edit page sends. The other pages use the rule of the Cut page (not measured).
 - Ctrl+V pastes at the playhead on the tracks that the clips came from.
   - The manual says that the paste overwrites (p. 723).
@@ -161,10 +161,7 @@
   - After a ripple, the playhead moves by one rule on both pages (21 more cases). Let the delete take out the frames from a to b − 1:
     - A playhead at b or after moves left by b − a. It stays on the same frame of the clip or the gap after the cut (8 cases).
     - A playhead from a to b − 1 goes to a, the first frame after the cut (13 cases).
-      - On the Cut page, this is 1 case (P49-7). In P49-23, 4 cases on 1 timeline gave another result.
-      - There, the playhead moved left by the length of each cut that starts before it. Thus it went to a frame before a.
-      - With the cut 90–96, 93 went to 87. With the cuts 0–48 and 96–144, 100 went to 4.
-      - Which rule the Cut page follows is not measured ([todo](../todo/edit-page.md)).
+      - On the Cut page, a playhead inside the cut is not measured ([todo](../todo/edit-page.md)).
     - A playhead before a stays (3 cases). It can stay past the new end of the timeline.
     - Where no frames go out, the playhead stays. An example is a clip over Track 1 on the Cut page (2 cases).
     - The delete of a gap follows the same rule (2 cases).
@@ -177,7 +174,6 @@
     - The other tracks do what they do with no lock.
     - On the Edit page, the part of a selected clip on a locked track stays (1 case).
     - On the Cut page, the sound of the selected clip on a locked A1 goes, and A1 does not move (1 case).
-    - Thus a lock can put the picture and the sound out of sync.
   - On the Edit page, Delete with clips selected on two tracks takes the frames of all of them out of all tracks (6 cases).
   - On the Cut page, Delete with clips selected on two tracks removes all of them, and Track 1 closes (5 cases).
     - A selected clip over the gap does not keep the gap open.
@@ -197,7 +193,7 @@
   - Not measured: a join of parts with another speed, other settings or a dissolve.
 - vidcut: Delete with both sides of an edit selected sends `edit.join` with the two clips of the edit. The error tells why they do not join.
   - With a gap selected, Delete on the Edit page sends `edit.delete_range` with the gap. The other pages send `edit.close_gap`.
-  - Backspace on the Edit page lifts. Thus it does nothing on an edit or a gap, as Alt+Delete does on each page.
+  - Backspace on the Edit page lifts. It does nothing on an edit or a gap. Alt+Delete does the same on each page.
   - With Ripple On off, Delete does nothing on a gap.
 - vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page.
   - The Edit page sends `across` for Delete and Shift+Backspace. Its Backspace sends `lift`.
@@ -494,7 +490,8 @@
       - It moves also when it ends after the moved clip (1 case).
       - A clip whose first frame is over another Track 1 clip stays (1 case). This is the attach rule of [timeline.md](timeline.md).
     - On the Edit page, the clips of other tracks do not move (6 cases).
-    - The menu shows Shift+`,` for Multiframe Left, and the manual names Shift-Comma (p. 945). Shift+`,` as a key did nothing in 3 tries, and the menu item worked ([gotchas](../gotchas.md)).
+    - The menu shows Shift+`,` for Multiframe Left, and the manual names Shift-Comma (p. 945).
+    - Not measured: Shift+`,` as a key ([todo](../todo/edit-page.md)).
     - Not measured: a move into a locked track, and several clips selected ([todo](../todo/edit-page.md)).
     - Not measured: on the Cut page, a clip of another track that starts before the moved clip.
     - vidcut: Shift+`,` moves the clip 5 frames earlier, as the menu says.
