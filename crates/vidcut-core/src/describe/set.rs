@@ -294,6 +294,14 @@ fn word(v: &Value) -> String {
     v.as_str().map_or_else(|| raw(v), title_case)
 }
 
+fn words(v: &Value) -> String {
+    match v.as_array().map(|a| a.iter().map(word).collect::<Vec<_>>()) {
+        Some(a) if a.is_empty() => "none".into(),
+        Some(a) => a.join(", "),
+        None => word(v),
+    }
+}
+
 pub(super) fn title_case(s: &str) -> String {
     s.split(['_', ' ', '.'])
         .filter(|w| !w.is_empty())
@@ -784,6 +792,7 @@ impl Words<'_> {
                     "outputs": t.outputs,
                     "effects_in": t.effects_in,
                     "inserts": t.inserts,
+                    "automation_armed": t.automation_armed,
                 })),
                 (None, Some(t)) => Some(json!({
                     "locked": t.locked,
@@ -824,6 +833,9 @@ impl Words<'_> {
         });
         s.put("inserts", "Effects", &effect_names, |t| {
             t["inserts"].clone()
+        });
+        s.put("automation_armed", "Automation Arm", &raw, |t| {
+            t["automation_armed"].clone()
         });
         s.put("shown", "Show", &raw, |t| t["shown"].clone());
         s.put("destination", "Destination", &raw, |t| {
@@ -1079,6 +1091,18 @@ impl Words<'_> {
             &raw,
             |x| json!(x.automation_follows_edit),
         );
+        s.put("automation_mode", "Automation Mode", &word, |x| {
+            json!(x.automation_mode)
+        });
+        s.put("automation_touch", "Touch", &word, |x| {
+            json!(x.automation_touch)
+        });
+        s.put("automation_on_stop", "On Stop", &word, |x| {
+            json!(x.automation_on_stop)
+        });
+        s.put("automation_enables", "Enables", &words, |x| {
+            json!(x.automation_enables)
+        });
         s.put("drop_frame", "Drop Frame", &raw, |x| json!(x.drop_frame));
         s.put("use_proxies", "Proxies", &raw, |x| json!(x.use_proxies));
         let colors = |v: &Value| match v.as_str() {

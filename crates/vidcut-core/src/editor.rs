@@ -356,6 +356,10 @@ pub trait Env {
         crate::preferences::Editing::default().create_tracks_on_edit
     }
 
+    fn automation_glide_ms(&self) -> u32 {
+        crate::preferences::Editing::default().automation_glide_ms
+    }
+
     fn follows_edits(&self) -> bool {
         false
     }
@@ -5729,6 +5733,7 @@ fn edited(
             outputs: None,
             effects_in: None,
             inserts: None,
+            automation_armed: None,
             video_enabled: None,
             render_cache: None,
             ..
@@ -5793,6 +5798,7 @@ fn edited(
             outputs,
             effects_in,
             inserts,
+            automation_armed,
             download,
             video_enabled,
             render_cache,
@@ -5832,6 +5838,7 @@ fn edited(
                 format: *format,
                 effects_in: *effects_in,
                 inserts: inserts.clone(),
+                automation_armed: *automation_armed,
                 video_enabled: *video_enabled,
                 render_cache: *render_cache,
                 name: name.as_ref().map(|n| (!n.is_empty()).then(|| n.clone())),
@@ -6022,6 +6029,10 @@ fn edited(
         } => {
             ops::automation::draw(p, track, *param, points)?;
             Value::Null
+        }
+        Request::AutomationRecord { stop, moves } => {
+            let stop = speed_at(p, stop.as_ref(), playhead, "automation.record")?;
+            ops::recording::record(p, moves, stop, env.automation_glide_ms())?
         }
         Request::AutomationClear { track, mode, at } => {
             let how = match mode {
@@ -12466,6 +12477,20 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
     if let Some(on) = set.automation_follows_edit {
         p.settings.automation_follows_edit = on;
     }
+    if let Some(m) = set.automation_mode {
+        p.settings.automation_mode = m;
+    }
+    if let Some(t) = set.automation_touch {
+        p.settings.automation_touch = t;
+    }
+    if let Some(s) = set.automation_on_stop {
+        p.settings.automation_on_stop = s;
+    }
+    if let Some(list) = &set.automation_enables {
+        p.settings.automation_enables = (crate::automation::Param::ALL.into_iter())
+            .filter(|x| list.contains(x))
+            .collect();
+    }
     if let Some(d) = set.drop_frame.filter(|&d| d != p.settings.drop_frame) {
         if !p.compound_path.is_empty() {
             return Err(Error::invalid(
@@ -12929,6 +12954,7 @@ pub fn query(
                         v["pan_on"] = json!(t.pan_on);
                         v["inserts"] = json!(t.inserts);
                         v["effects_in"] = json!(t.effects_in);
+                        v["automation_armed"] = json!(t.automation_armed);
                         if p.compound_path.is_empty() {
                             v["outputs"] = json!(t.outputs);
                             v["sends"] = json!(t.sends);
@@ -14709,6 +14735,9 @@ fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
             }
             if !t.effects_in {
                 v["effects_in"] = json!(false);
+            }
+            if t.automation_armed {
+                v["automation_armed"] = json!(true);
             }
             if t.kind == crate::model::TrackKind::Video && !t.video_enabled {
                 v["video_enabled"] = json!(false);

@@ -1,0 +1,278 @@
+use eframe::egui::{self, Color32};
+use serde_json::json;
+use vidcut_core::automation::{Move, OnStop, Param, Point, RecordMode, Touch, line_at};
+use vidcut_core::model::{Project, Track};
+use vidcut_core::ops::recording::{self, Pass};
+
+use super::theme;
+use super::workspace::Workspace;
+
+#[derive(Debug, Default)]
+pub struct Recorder {
+    moves: Vec<Move>,
+    holding: Vec<(String, Param)>,
+    last: Option<i64>,
+    heard: Vec<(String, f64)>,
+}
+
+pub(super) struct Recorded {
+    pub value: Option<f64>,
+    pub trim: bool,
+    pub writing: bool,
+}
+
+impl Recorded {
+    pub(super) fn color(&self) -> Option<Color32> {
+        match (self.writing, self.trim) {
+            (true, _) => Some(theme::RECORDING),
+            (false, true) => Some(theme::TRIM),
+            (false, false) => None,
+        }
+    }
+}
+
+impl Recorder {
+    fn of(&self, track: &str, param: Param) -> Vec<&Move> {
+        (self.moves.iter())
+            .filter(|m| m.track == track && m.param == param)
+            .collect()
+    }
+
+    pub(super) fn hold(&mut self, track: &str, param: Param, now: i64, value: Option<f64>) {
+        let key = (track.to_string(), param);
+        let held = self.holding.contains(&key);
+        let last = (self.moves.iter_mut().rev()).find(|m| m.track == track && m.param == param);
+        match (value, last) {
+            (Some(v), Some(m)) if held || m.release.is_some_and(|r| r >= now) => {
+                m.release = None;
+                match m.points.last_mut() {
+                    Some(k) if k.frame >= now => k.value = v,
+                    _ => m.points.push(Point {
+                        frame: now,
+                        value: v,
+                    }),
+                }
+                if !held {
+                    self.holding.push(key);
+                }
+            }
+            (Some(v), _) => {
+                self.moves.push(Move {
+                    track: track.to_string(),
+                    param,
+                    points: vec![Point {
+                        frame: now,
+                        value: v,
+                    }],
+                    release: None,
+                });
+                self.holding.push(key);
+            }
+            (None, Some(m)) if held => {
+                let end = m.points.last().map_or(now, |k| k.frame.max(now));
+                m.release = Some(end);
+                self.holding.retain(|k| *k != key);
+            }
+            (None, _) => {}
+        }
+    }
+
+    pub(super) fn click(&mut self, track: &str, param: Param, now: i64, value: f64) {
+        self.hold(track, param, now, Some(value));
+        self.hold(track, param, now, None);
+    }
+}
+
+impl Workspace {
+    pub(super) fn pass_frame(&self) -> Option<i64> {
+        let t = &self.snap.timeline;
+        (t.playing && t.speed > 0.0).then_some(t.position)
+    }
+
+    fn pass(&self, p: &Project) -> Pass {
+        Pass::of(p, self.snap.automation_glide_ms)
+    }
+
+    pub(super) fn follow_pass(&mut self) {
+        let now = self.pass_frame();
+        match (now, self.recording.last) {
+            (Some(now), Some(last)) if now < last => self.end_pass(last),
+            (None, Some(last)) => self.end_pass(self.snap.timeline.position.max(last)),
+            _ => {}
+        }
+        self.recording.last = now;
+        if let Some(now) = now {
+            self.hear_pass(now);
+        }
+    }
+
+    fn end_pass(&mut self, stop: i64) {
+        self.recording.holding.clear();
+        let moves = std::mem::take(&mut self.recording.moves);
+        let heard = std::mem::take(&mut self.recording.heard);
+        if !moves.is_empty() {
+            let stop = format!("{stop}f");
+            self.send("automation.record", json!({ "stop": stop, "moves": moves }));
+        }
+        let Some(p) = self.project_shared() else {
+            return;
+        };
+        for (track, _) in heard {
+            if let Some(t) = p.track(&track) {
+                let level = p.fader_db(t);
+                self.send(
+                    "mixer.preview",
+                    json!({ "strip": track, "volume_db": level }),
+                );
+            }
+        }
+    }
+
+    fn written_line(&self, p: &Project, t: &Track, param: Param, now: i64) -> Option<Vec<Point>> {
+        let moves = self.recording.of(&t.id, param);
+        if moves.is_empty() {
+            return None;
+        }
+        let latch = recording::latched(p, t, param).ok()?;
+        let pass = self.pass(p);
+        let (points, _) = recording::written(t, param, &moves, &pass, latch, now).ok()?;
+        Some(points)
+    }
+
+    fn hear_pass(&mut self, now: i64) {
+        let Some(p) = self.project_shared() else {
+            return;
+        };
+        let mut tracks: Vec<String> = self
+            .recording
+            .moves
+            .iter()
+            .map(|m| m.track.clone())
+            .collect();
+        tracks.sort();
+        tracks.dedup();
+        let at = now as f64;
+        let mut levels = Vec::new();
+        for track in tracks {
+            let Some(t) = p.track(&track) else {
+                continue;
+            };
+            let fader = p.followed(t).at(Param::Fader, at).unwrap_or(t.volume_db);
+            let written = (self.written_line(&p, t, Param::Fader, now))
+                .and_then(|points| line_at(&points, Param::Fader.ramp(), at))
+                .unwrap_or(fader);
+            let muted = (self.written_line(&p, t, Param::Mute, now))
+                .and_then(|points| line_at(&points, Param::Mute.ramp(), at))
+                .is_some_and(|v| v == 1.0);
+            let silent = *vidcut_core::validate::FADER.start();
+            let level = match muted || vidcut_core::validate::fader_silent(written) {
+                true => silent,
+                false => written - fader + p.fader_db(t),
+            };
+            levels.push((track, level));
+        }
+        for (track, level) in levels {
+            if (self.recording.heard.iter()).any(|(t, l)| *t == track && *l == level) {
+                continue;
+            }
+            self.recording.heard.retain(|(t, _)| *t != track);
+            self.recording.heard.push((track.clone(), level));
+            self.send(
+                "mixer.preview",
+                json!({ "strip": track, "volume_db": level }),
+            );
+        }
+    }
+
+    pub(super) fn recorded(&self, p: &Project, t: &Track, param: Param) -> Option<Recorded> {
+        let latch = recording::latched(p, t, param).ok()?;
+        let pass = self.pass(p);
+        let trim = pass.trims(param);
+        let moves = self.recording.of(&t.id, param);
+        let now = self.snap.timeline.position;
+        if moves.is_empty() {
+            return Some(Recorded {
+                value: trim.then_some(0.0),
+                trim,
+                writing: false,
+            });
+        }
+        let line = match trim {
+            true => (&[][..], 0.0),
+            false => (
+                t.automation.points(param),
+                vidcut_core::ops::automation::own_value(t, param),
+            ),
+        };
+        let (points, (a, z)) =
+            recording::lines(&t.id, line, param, &moves, &pass, latch, now).ok()?;
+        Some(Recorded {
+            value: line_at(&points, param.ramp(), now as f64),
+            trim,
+            writing: now >= a && z.is_none_or(|z| now <= z),
+        })
+    }
+
+    pub(super) fn recording_points(
+        &self,
+        p: &Project,
+        t: &Track,
+        param: Param,
+    ) -> Option<Vec<Point>> {
+        self.pass_frame()?;
+        self.written_line(p, t, param, self.snap.timeline.position)
+    }
+
+    pub(super) fn recording_menu(&mut self, ui: &mut egui::Ui, p: &Project) -> egui::Response {
+        let s = &p.settings;
+        let mut set = None;
+        let r = ui.menu_button("Recording", |ui| {
+            for (m, name) in [(RecordMode::Write, "Write"), (RecordMode::Trim, "Trim")] {
+                if ui.radio(s.automation_mode == m, name).clicked() {
+                    set = Some(json!({ "automation_mode": m }));
+                }
+            }
+            ui.separator();
+            ui.label(super::workspace::dim("Touch"));
+            for (m, name) in [
+                (Touch::Off, "Off"),
+                (Touch::Latch, "Latch"),
+                (Touch::Snap, "Snap"),
+                (Touch::SnapLatch, "Snap Latch"),
+            ] {
+                if ui.radio(s.automation_touch == m, name).clicked() {
+                    set = Some(json!({ "automation_touch": m }));
+                }
+            }
+            ui.separator();
+            ui.label(super::workspace::dim("On Stop"));
+            for (m, name) in [
+                (OnStop::Event, "Event"),
+                (OnStop::Hold, "Hold"),
+                (OnStop::Return, "Return"),
+            ] {
+                if ui.radio(s.automation_on_stop == m, name).clicked() {
+                    set = Some(json!({ "automation_on_stop": m }));
+                }
+            }
+            ui.separator();
+            ui.label(super::workspace::dim("Enables"));
+            for param in Param::ALL {
+                let mut on = s.automation_enables.contains(&param);
+                if ui.checkbox(&mut on, param.title()).clicked() {
+                    let list: Vec<Param> = (Param::ALL.into_iter())
+                        .filter(|x| match *x == param {
+                            true => on,
+                            false => s.automation_enables.contains(x),
+                        })
+                        .collect();
+                    set = Some(json!({ "automation_enables": list }));
+                }
+            }
+        });
+        if let Some(v) = set {
+            self.send("project.set", v);
+        }
+        r.response
+    }
+}

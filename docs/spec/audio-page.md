@@ -459,10 +459,46 @@ The Audio page follows the Fairlight page of the manual.
     - This is the same when playback is stopped and during playback.
     - The knob follows the pointer while the mouse button is held. The value and the meter keep the value of the line.
     - On release, the knob goes back to the value of the line. The keyframes do not change.
-  - vidcut: on a track with points, the pan and the mute of the Mixer take no drag and no click.
+  - vidcut: on a track with points, the pan and the mute of the Mixer take no drag and no click outside a recording pass.
   - vidcut: the fader value and the Mute button of the track header also take no drag and no click.
   - vidcut: when playback stops, the meters follow the fader and the mute at the playhead.
   - vidcut: Normalize Audio Levels does not hear the automation.
+- **Recording** (pp. 119, 3979, 3983–3986):
+  - The Automation toolbar sets how a pass of recording writes. Its Mode is Write or Trim (p. 3984).
+    - Write records the absolute position of a control. It replaces the automation that was there.
+    - Trim records the change of the position of a control. The levels keep their relations and go up or down as a whole.
+  - Touch sets when a moved control records:
+    - Off records nothing.
+    - Latch starts when a control moves. It goes on after the release, to the stop.
+    - Snap starts when a control moves. At the release, the control glides back to the level that was there.
+    - After the glide of Snap, a control records nothing until it moves again. Snap can record more moves until the stop.
+    - Snap Latch: the faders work as in Snap, and the other controls as in Latch.
+  - The Glide Time is in Preferences > User > Fairlight > Automation, in milliseconds. Its default is 250 ms (pp. 119, 3984).
+  - On Stop sets what the stop at the end of a pass writes:
+    - Event: the last value writes over the levels up to the start of the next recorded automation of the track.
+    - Hold: the automation after the pass goes. The last level holds to the end of the track.
+    - Return: the last value ramps back to the automation that was there.
+  - The Enables set the controls that record: Fader, Mute, Pan, EQ, Comp, Gate, Lim, Sends, Plugins and Misc.
+  - A pass starts with playback and ends with the stop. A control turns red while it records (p. 3985).
+  - With Touch Off, a control of an armed strip records as in Latch. The arm button is above the Mixer fader and in the track header.
+  - The line of the pass shows red in the timeline while it records. It turns green after the stop (p. 3986).
+  - An undo takes back the pass.
+  - In Trim with a Touch mode, an armed fader turns yellow and goes to 0 dB. Its dB value shows the trim (p. 3979).
+  - In Trim with Snap, the fader goes back to 0 dB over the Glide Time.
+  - vidcut: Recording in the toolbar of the rows sets the Mode, Touch, On Stop and the Enables. It shows while the Automation button is on.
+  - vidcut: the Enables are Fader, Pan and Mute. A new project has Write, Touch Off, On Stop Hold and the three Enables on.
+  - vidcut: `project.set` sets `automation_mode`, `automation_touch`, `automation_on_stop` and `automation_enables`. The project keeps them.
+  - vidcut: the Arm button is at the right of the name of each Mixer strip. `track.set` with `automation_armed` sets it.
+  - vidcut: the Glide Time is Automation Glide Time on the Editing page of the preferences (`editing.automation_glide_ms`). A glide takes one frame at least.
+  - vidcut: a pass records while the timeline plays forward. A jump back ends the pass, and a new pass starts.
+  - vidcut: at the stop, the GUI sends `automation.record` with the moves of the pass. It is one undo step.
+  - vidcut: a pass writes a point on each frame of a move. Of a run of equal values, only its ends stay.
+  - vidcut: a point one frame before the pass keeps the line before it.
+  - vidcut: Event holds the last value to the frame before the next point after the stop. With no point after the stop, Event acts as Hold.
+  - vidcut: Return and the glide of Snap ramp to the old line at the end of the Glide Time.
+  - vidcut: in Trim, each control that can record shows its trim: the fader from 0 dB, and the pan from the middle. The mute records as in Write.
+  - vidcut: in Trim, Snap and On Stop act on the trim. Hold keeps the last trim to the end of the track.
+  - vidcut: during a pass, the fader and the mute are heard as they record. The pan is heard after the stop.
 - **Files:**
   - vidcut: the project file keeps the points with their track. An OTIO file keeps them in the `vidcut` metadata of the track.
   - vidcut: the project file keeps the Automation button with its timeline. An OTIO file keeps it in the `vidcut` metadata of the timeline.
