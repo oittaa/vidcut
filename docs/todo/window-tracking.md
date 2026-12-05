@@ -2,6 +2,7 @@
 
 - The graph of the Tracker palette and its numbers, with the Frame mode keyframes in its ruler.
 - Measure if Input Sizing or a grade before the clip grade changes the picture that the window tracker reads.
+- Measure the pivot of Zoom and Rotate of a window track with Pan and Tilt off.
 - A row for the keyframe track of each window in the Keyframes panel, under the row of its node.
 - The Point Tracker and the FX mode of the palette.
 - Measure a gap in a track with Zoom and Rotate.
