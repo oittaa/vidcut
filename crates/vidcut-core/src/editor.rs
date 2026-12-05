@@ -3699,6 +3699,12 @@ fn source(p: &Project, params: &SourceParams) -> Result<Source> {
     })
 }
 
+fn clear_lone_in(p: &mut Project) {
+    if p.marks.mark_out.is_none() {
+        p.marks.mark_in = None;
+    }
+}
+
 fn without_marks<T>(
     p: &mut Project,
     hide: bool,
@@ -4426,10 +4432,17 @@ fn mutate(
             v["at"] = json!(edit);
             v
         }
-        Request::EditInsert { source: src, at } => {
-            let at = resolve(p, at, playhead)?;
+        Request::EditInsert {
+            source: src,
+            at: spec,
+        } => {
+            let at = resolve(p, spec, playhead)?;
             let sources = resolve_sources(p, src, env)?;
-            clip_ids(&ops::insert_at_block(p, &sources, at, 0)?)
+            let ids = ops::insert_at_block(p, &sources, at, 0)?;
+            if matches!(spec, TimeSpec::Keyword(crate::time::Keyword::In)) {
+                clear_lone_in(p);
+            }
+            clip_ids(&ids)
         }
         Request::EditOverwrite {
             source: src,
@@ -4448,6 +4461,9 @@ fn mutate(
                 need(at, "at")?
             };
             let ids = without_marks(p, !use_marks, |p| ops::overwrite_block(p, &sources, at))?;
+            if *use_marks {
+                clear_lone_in(p);
+            }
             clip_ids(&ids)
         }
         Request::EditPlaceOnTop {
@@ -4474,6 +4490,9 @@ fn mutate(
             let (ids, track) = without_marks(p, !use_marks, |p| {
                 ops::place_on_top_block(p, &sources, at, src.lead)
             })?;
+            if *use_marks {
+                clear_lone_in(p);
+            }
             let mut v = clip_ids(&ids);
             v["track"] = json!(track);
             v

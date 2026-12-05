@@ -26,8 +26,10 @@ fn rows(p: &Project) -> Vec<usize> {
 }
 
 fn numbered(p: &Project) -> Vec<usize> {
-    of(p, TrackKind::Video)
-        .chain(of(p, TrackKind::Audio))
+    let video: Vec<usize> = of(p, TrackKind::Video).collect();
+    let audio: Vec<usize> = of(p, TrackKind::Audio).collect();
+    (0..video.len().max(audio.len()))
+        .flat_map(|k| video.get(k).into_iter().chain(audio.get(k)).copied())
         .collect()
 }
 

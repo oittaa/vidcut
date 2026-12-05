@@ -27,15 +27,17 @@
         - From a linked pair, Ctrl+Down went on from the audio clip. Ctrl+Up and Ctrl+Left went on from the video clip.
       - The keys do not move the playhead or a clip.
     - Ctrl+Up and Ctrl+Down go past a track with no clips. Measured past one and two empty tracks, on video and on audio tracks.
-    - Clips of the same start go in the order of the track numbers. Ctrl+Right went from V1 to V2 and V3, and Ctrl+Left back (1 timeline).
+    - Clips of the same start go in the order V1, A1, V2, A2, V3. Ctrl+Left goes in the reverse order (5 timelines).
+      - The track number comes first. For one number, the video track comes before the audio track. Thus A1 comes before V2.
+      - The order in which the tracks were made has no effect.
+    - At the last clip, Ctrl+Right does not change the selection.
     - With no clip selected and no clip under the playhead, each key selects the clip nearest to the playhead. Thus Ctrl+Left can select a clip after the playhead (3 timelines).
-      - Of clips at the same distance, it took the earlier clip, then the lower track (2 cases).
-      - Not measured: an audio clip as the nearest clip, and whether the distance counts from the end of a clip or from its last frame.
+      - A sound clip can be the nearest clip (4 cases).
+      - The distance to a clip before the playhead counts from the end of the clip, the first frame after it (6 cases).
+      - Of clips at the same distance, it took the earlier clip (7 cases), then the track of that order (1 case: A1 before V2).
     - vidcut does the same. After the key, only the new clip is selected.
-      - For the same start, the video tracks go by number, then the audio tracks by number. Thus V1 comes before A1, as measured. A V2 against an A1 is not measured.
-      - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, that order of the tracks decides.
+      - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks above decides.
       - Ctrl+Up starts from the highest selected clip, and Ctrl+Down from the lowest.
-      - The distance to the playhead counts from the end of a clip. Of clips at the same distance, the earlier start wins, then the order of the tracks above.
       - With Linked Selection on, the linked clips of the selection count as selected.
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
@@ -227,21 +229,27 @@
 - A new change discards the steps that could be redone. vidcut keeps them as a version (vidcut's versions, below).
 - Details: D55.
 - **The playhead after an edit, an undo and a redo** (measured in Resolve Studio 21.2.1, on the Edit page):
-  - Insert, Overwrite, Place on Top, Ripple Overwrite and Append at End put the playhead at the end of the new clip (1 case each).
+  - Insert, Overwrite, Place on Top, Ripple Overwrite and Append at End put the playhead at the end of the new clip.
+    - This is 3 or 4 cases for each edit.
+  - With a timeline In and no Out, Insert, Overwrite and Place on Top go at the In (3 cases).
+    - The playhead goes to the end of the new clip, also when it was after the In.
+    - The edit clears the In. One undo puts the In and the playhead back.
   - Replace, Split and Delete do not move the playhead (4 cases).
   - Ripple Delete moved the playhead with the clips after the cut. It stayed on the same frame of the next clip (1 case).
-  - After an edit that moved the playhead, one undo puts the playhead where it was before the edit (9 cases).
+  - After an edit that moved the playhead, one undo puts the playhead where it was before the edit (22 cases).
     - This is so also when the user moved the playhead after the edit (3 cases).
     - Thus the undo sets the old frame. It does not move the playhead back by the distance of the edit.
-  - A redo puts the playhead where the edit put it (5 cases). A redo after a move of the playhead is 1 case.
+  - Several undos in a row put the playhead at the frame before the oldest undone edit that moved it (5 cases). An undone split does not move it.
+  - A redo puts the playhead where the edit put it (5 cases). This is so also when the user moved the playhead before the redo (3 cases).
+  - Several redos in a row put the playhead at the frame after the newest redone edit that moved it (3 cases). A redone split does not move it.
   - The undo and the redo of an edit that did not move the playhead do not move it (3 cases: Replace, Split and Delete).
   - The edit, its new tracks and its move of the playhead are one undo step.
-  - vidcut: a step keeps the frames of the playhead before and after an edit that moved it. Undo and redo put the playhead there.
-    - An undo of several steps goes to the frame before the oldest of them that moved the playhead (not measured).
-    - A redo of several steps goes to the frame after the newest of them that moved the playhead (not measured).
+  - A jump to a step in Edit > History acts as the same undos or redos in a row (4 cases).
+  - The I key makes an undo step, "Mark In at" a frame. Thus the timeline marks are undo steps.
+  - vidcut: a step keeps the frames of the playhead before and after an edit that moved it. Undo, redo and a jump in the history put the playhead by the rules above.
     - A drag onto the timeline does not move the playhead. Thus its undo does not move it either.
     - An edit without a GUI has no playhead. Its undo in a GUI does not move the playhead.
-    - Going to a step in the History window keeps its own rule (below).
+    - `marks.set` makes an undo step.
     - vidcut's Ripple Delete does not move the playhead ([todo](../todo/gaps.md)).
 - **vidcut's undo history:**
   - The history lives inside the `.vidcut` file. Thus it stays after a restart, between CLI runs, and when the file moves.
@@ -275,7 +283,7 @@
   - When the pointer is on a step, the timeline shows the state after that step. This works in the panel and in Edit > History.
     - The project does not change.
     - The timeline also outlines what the step changed. If that part is off screen, the lower timeline scrolls to it.
-    - When the user goes to such a step, the playhead moves to it.
+    - A jump to a step puts the playhead as the same undos or redos in a row do.
   - In the panel, Up and Down step through the history in the same way. Enter goes to the step. Esc comes back to the current state of the project.
   - Copy as Command in the right-click menu of a step copies its request as a `vidcut rpc` command.
   - A step that another program made by writing the project file has no request, and no Copy as Command.

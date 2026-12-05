@@ -1074,7 +1074,12 @@ impl Workspace {
         let with_position = |mut s: Value| {
             match method {
                 "edit.smart_insert" => s["playhead"] = json!(playhead),
-                "edit.insert" => s["at"] = json!(mark_in.unwrap_or(playhead)),
+                "edit.insert" => {
+                    s["at"] = match mark_in {
+                        Some(_) => json!("in"),
+                        None => json!(playhead),
+                    }
+                }
                 "edit.overwrite" | "edit.ripple_overwrite" | "edit.place_on_top" => {
                     s["at"] = json!(playhead)
                 }

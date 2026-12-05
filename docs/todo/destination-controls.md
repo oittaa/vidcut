@@ -5,3 +5,4 @@
 - Measure a source control that is off over a track that has a clip.
 - Measure a row after the next new track: with A2 off and A3 on, and the timeline with only A1.
 - Measure the source controls with the other edits: Insert, Append, Place On Top, Replace and Fit to Fill.
+- Measure Ripple Overwrite with a source that has no sound. In 2 cases, it cut the sound of clip 1 on A1 to the length of the new clip.

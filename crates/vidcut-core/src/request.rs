@@ -1128,14 +1128,16 @@ pub enum Request {
         source: SourceParams,
         playhead: TimeSpec,
     },
-    /// Insert at an exact frame, splitting a clip there (API-only).
+    /// Insert at an exact frame, splitting a clip there. `in` inserts at
+    /// the timeline In, and clears an In that has no Out.
     #[serde(rename = "edit.insert")]
     EditInsert {
         #[serde(flatten)]
         source: SourceParams,
         at: TimeSpec,
     },
-    /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at `at`.
+    /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at
+    /// `at`. An In that has no Out clears after the edit.
     #[serde(rename = "edit.overwrite")]
     EditOverwrite {
         #[serde(flatten)]
@@ -1162,8 +1164,8 @@ pub enum Request {
     /// Place On Top (F12): on the first track above every clip in its span
     /// (made if needed), never rippling. Sound alone goes on a new audio
     /// track after the last one. Lines up with the timeline In, a lone Out,
-    /// the edit nearest `at` (within 5 frames), or `at`. Returns the clip
-    /// and its track.
+    /// the edit nearest `at` (within 5 frames), or `at`. An In that has
+    /// no Out clears after the edit. Returns the clip and its track.
     #[serde(rename = "edit.place_on_top")]
     EditPlaceOnTop {
         #[serde(flatten)]

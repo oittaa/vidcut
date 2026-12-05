@@ -353,10 +353,10 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
 - **D5. Missing source marks.**
   - With no source In, the In is the first frame of the clip. With no Out, the Out is its last frame.
   - In Source Tape mode with no marks, an edit takes the whole clip under the playhead.
-- **D6. Marks persist after edits.**
+- **D6. Marks after an edit.**
   - Source marks stay with each clip.
-  - Timeline marks stay until you clear them (Alt+X).
-  - This is the least surprising behavior for scripts.
+  - A timeline In with no Out clears after Insert, Overwrite and Place On Top (measured on the Edit page, 3 cases).
+  - vidcut: the other timeline marks stay until you clear them (Alt+X). Resolve's rule for them is not measured ([todo](../todo/edit-page.md)).
 - **D7. Overwrite with timeline In and Out set.**
   - It is a three-point edit: the range sets the duration, from the source In.
   - Too little source media is an error.
