@@ -863,16 +863,15 @@ pub fn place_on_top_block(
     let clips = make_clips(p, &srcs)?;
     let end = start + block_len(&clips);
     let ti = if clips.iter().any(|c| c.video) {
-        track_above(p, start, end)
+        let ti = track_above(p, start, end);
+        match is_main(p, ti) && !p.tracks[ti].clips.is_empty() {
+            true => tracks::nth(p, TrackKind::Video, 1),
+            false => ti,
+        }
     } else {
         new_sound_track(p, &clips[0])
     };
     unlocked(p, ti)?;
-    let start = if is_main(p, ti) && p.settings.ripple_on {
-        start.min(p.tracks[ti].end())
-    } else {
-        start
-    };
     let track = p.tracks[ti].id.clone();
     Ok((put_over(p, ti, clips, start, &srcs[0])?, track))
 }

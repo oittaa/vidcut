@@ -429,8 +429,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - With Ripple Off, it goes to the drop point and leaves a gap.
   - On the Cut page, the playhead does not go past the end of the timeline.
   - vidcut: the edits, the drags and the title drops do the same. A drag with Ripple On also closes the gap under that V2 clip.
-  - vidcut: with Ripple On, Place On Top on Track 1 starts no later than the end of Track 1.
-    - Place On Top goes on Track 1 when no track has clips in its frames.
+  - vidcut: when no track has clips in its frames, Place On Top goes on the track above Track 1, at the playhead. It goes on Track 1 only when Track 1 has no clips.
 - **D11. Hover time.**
   - After 0.8 s of hover, a drop or move onto a clip changes from replace to overwrite.
   - On the Edit page: a drop from the Media Pool onto a clip is an overwrite.

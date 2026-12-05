@@ -1185,8 +1185,9 @@ pub enum Request {
         keep_marks: bool,
     },
 
-    /// Place On Top (F12): on the first track above every clip in its span
-    /// (made if needed), never rippling. Sound alone goes on a new audio
+    /// Place On Top (F12): on the first track above every clip in its span,
+    /// and above V1 when V1 has clips (made if needed), never rippling.
+    /// Sound alone goes on a new audio
     /// track after the last one. Lines up with the timeline In, a lone Out,
     /// with `to_edit` the edit nearest `at` (within 5 frames), or `at`. The
     /// marks clear after the edit. Returns the clip and its track.
