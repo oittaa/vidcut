@@ -11,7 +11,6 @@
 - Measure a drop from the Media Pool with Ctrl or Shift held.
 - Split marks and preview marks (pp. 973–974, 977).
 - Measure Insert on the Edit page with a clip of another track across the insert frame. p. 982 says that the clip stays.
-- Measure Ripple Overwrite on the Edit page: whether the clips of the other tracks move (p. 989).
 - Measure Fit to Fill with only a timeline In or only an Out (pp. 986–987).
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
 - The 2-up and 4-up display of a ripple, a roll, a slip and a slide (pp. 1063–1066).
