@@ -6137,7 +6137,8 @@ pub enum Request {
     /// `media.marks.set` sets them. A timeline clip's marks are its ends: a
     /// new In or Out trims the clip, as `edit.trim` does. Without `ripple`,
     /// the clip keeps its place, so a gap opens or the next clip is
-    /// overwritten.
+    /// overwritten. A linked clip on a locked track stays as it is. An In
+    /// that would start the clip before 0 changes nothing.
     #[serde(rename = "viewer.marks.set")]
     ViewerMarksSet {
         #[serde(rename = "in", default)]

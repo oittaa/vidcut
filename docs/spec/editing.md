@@ -75,24 +75,44 @@
     - The timeline playhead stays. The clip and its linked clip are selected. The timeline does not change.
     - A sound clip opens with its waveform (1 case).
   - Measured on the Cut page: a double-click on a clip only selects the clip. The viewer stays on the timeline (3 cases).
-  - vidcut: the In and Out of the open clip are its ends. A new In or Out trims the clip in the timeline, as the Selection tool does.
-    - The clip keeps its place. A shorter clip leaves a gap. A longer clip overwrites the clip next to it.
+  - Measured on the Edit page: a new In or Out of the open clip, with the Selection tool.
+    - A new In moves the start of the clip. A new Out moves the end. The other end stays (7 cases).
+    - A longer clip overwrites the clip next to it, at the head or at the tail (3 cases). It fills a gap (2 cases).
+    - A shorter clip leaves a gap, also on Track 1. Nothing ripples (7 cases).
+    - With Linked Selection on, the linked sound trims with the picture (18 cases).
+  - Measured with the Trim tool: a new In or Out ripples all tracks (3 cases). A new In keeps the clip start, and the rest moves (1 case).
+  - Measured: each new mark is one undo step. The undo also gives back the marks in the Source Viewer (3 cases).
+  - Measured: the timeline playhead does not move (28 cases).
+  - Measured: a clear of the marks (Alt+X, or Mark > Clear In and Out) changes neither the clip nor the marks (3 cases).
+  - Measured with a locked track: the double-click still opens the clip (5 cases).
+    - With the picture and the sound locked, a new In or Out changes nothing (3 cases).
+    - With one of them locked, the other trims alone. The picture and the sound go out of sync (4 cases).
+  - Measured: the source playhead stops at the first and the last frame of the media. Thus no mark goes past the ends (3 cases).
+    - An Out on the last frame of the media trims the clip (2 cases).
+    - An In that would start the clip 50 frames before the start of the timeline changes nothing (2 cases).
+  - Measured with a clip at 50 % speed (3 cases):
+    - The source frame in line with the timeline playhead counts the speed.
+    - One press of Left or Right in the Source Viewer is one timeline frame. That is half a source frame.
+    - The new length counts timeline frames from the In to the Out.
+  - vidcut: the In and Out of the open clip are its ends. A new In or Out trims the clip in the timeline, as above.
     - Shift with a drag of the In or the Out slips the clip.
     - Linked Selection decides whether the linked clips trim with it, as for a trim in the timeline.
-    - The marks follow the clip after each change, also after an undo. Each trim is one undo step.
+    - A linked clip on a locked track stays as it is. The other clips trim alone.
+    - An In that would start the clip before the start of the timeline changes nothing.
+    - The marks follow the clip after each change, also after an undo.
     - The marks of the file do not change.
+    - A clear of the marks in the GUI changes nothing. `viewer.marks.clear` answers with an error.
   - vidcut: the Edit page has no Trim tool yet. `viewer.marks.set` with `ripple` gives its ripple ([todo](../todo/edit-page.md)).
+  - vidcut: the viewer of a clip at another speed steps by frames of the file. Thus it takes no trim ([todo](../todo/edit-page.md)).
   - vidcut: Shift-V and Enter do not open the clip yet ([todo](../todo/edit-page.md)).
-  - vidcut: a clear of the marks is refused. A clip at another speed takes no trim from the viewer.
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
   - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer is still to do ([todo](../todo/edit-page.md)).
   - Not measured: a lined-up frame after the end of the media ([todo](../todo/edit-page.md)).
   - Not measured: whether the marks of the file in the Media Pool change.
-  - Not measured: a clip at another speed, a compound clip and a generator. vidcut opens no compound clip and no generator.
-  - Not measured: the trims from the Source Viewer past what the manual says ([todo](../todo/edit-page.md)).
-    - The linked sound, a longer clip over the clip next to it, and a clip on a locked track.
-    - A clear of the marks, the undo steps, and the timeline playhead after a trim.
-    - A slip past the ends of the media, and the tracks that the Trim tool ripples.
+  - Not measured: a compound clip and a generator. vidcut opens no compound clip and no generator.
+  - Not measured: a slip with Shift and a drag of the In or the Out. The measurement tools cannot hold Shift during a drag.
+  - Not measured: an In that would start the clip only a few frames before the start of the timeline.
+  - Not measured: the Trim tool with a locked track.
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
   - The pointer just left or right of the edit selects one side (a resize).

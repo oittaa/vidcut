@@ -5879,33 +5879,47 @@ impl Live {
         let tail = tail
             .map(|o| source(o) - c.source_in - c.duration)
             .filter(|&n| n != 0);
-        let clip = t.clip.clone();
-        let mut commands: Vec<Request> = if slip {
-            head.map(|n| Request::EditSlip {
-                clip: clip.clone(),
-                by: TimeSpec::Frames(n),
-                alone,
-            })
-            .into_iter()
-            .collect()
+        if !ripple && !slip && head.is_some_and(|n| c.start + n < 0) {
+            return Ok(answer(json!(held)));
+        }
+        let parts: Vec<String> = std::iter::once(t.clip.clone())
+            .chain(if alone { Vec::new() } else { p.tied(&t.clip) })
+            .collect();
+        let free: Vec<String> = parts
+            .iter()
+            .filter(|id| p.find_clip(id).is_some_and(|(ti, _)| !p.tracks[ti].locked))
+            .cloned()
+            .collect();
+        let (targets, alone) = if free.len() == parts.len() {
+            (vec![t.clip.clone()], alone)
         } else {
-            [
-                (vidcut_core::ops::Edge::Head, head),
-                (vidcut_core::ops::Edge::Tail, tail),
-            ]
-            .into_iter()
-            .filter_map(|(edge, n)| {
-                n.map(|n| Request::EditTrim {
-                    clip: clip.clone(),
-                    edge,
-                    by: Some(TimeSpec::Frames(n)),
-                    to: None,
-                    ripple: Some(ripple),
-                    alone,
-                })
-            })
-            .collect()
+            (free, true)
         };
+        let edges = [
+            (vidcut_core::ops::Edge::Head, head),
+            (vidcut_core::ops::Edge::Tail, tail),
+        ];
+        let mut commands: Vec<Request> = Vec::new();
+        for clip in targets {
+            if slip {
+                commands.extend(head.map(|n| Request::EditSlip {
+                    clip: clip.clone(),
+                    by: TimeSpec::Frames(n),
+                    alone,
+                }));
+            } else {
+                commands.extend(edges.iter().filter_map(|&(edge, n)| {
+                    n.map(|n| Request::EditTrim {
+                        clip: clip.clone(),
+                        edge,
+                        by: Some(TimeSpec::Frames(n)),
+                        to: None,
+                        ripple: Some(ripple),
+                        alone,
+                    })
+                }));
+            }
+        }
         let request = match commands.len() {
             0 => return Ok(answer(json!(held))),
             1 => commands.remove(0),

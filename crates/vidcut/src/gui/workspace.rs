@@ -2493,6 +2493,9 @@ impl Workspace {
             self.send("tape.marks.clear", json!({ "media": media }));
             return;
         }
+        if self.snap.open_timeline_clip().is_some() {
+            return;
+        }
         if self.snap.viewer_marks().is_some() {
             self.send("viewer.marks.clear", json!({}));
             return;
