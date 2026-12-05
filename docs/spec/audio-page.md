@@ -357,6 +357,7 @@ The Audio page follows the Fairlight page of the manual.
 - **Toggle Automation** (pp. 3974, 3977):
   - The Toggle Automation button is at the right of the transport controls. It turns automation recording and playback on and off.
   - vidcut: the Automation button is in the toolbar of the rows on the Audio page. `gui.automation` with `on` sets it. `gui.state` gives it.
+  - vidcut: playback and the export follow the points also with the Automation button off.
   - F4 switches between Clips View and Automation View (p. 3977).
   - vidcut: F4 turns the Automation button on and off.
 - **Automation View** (p. 3975):
@@ -368,13 +369,18 @@ The Audio page follows the Fairlight page of the manual.
 - **The line** (pp. 3976, 3978–3979):
   - The line of a control goes over the whole timeline.
   - Between two keyframes, the value ramps smoothly. The keyframes are not Bezier keyframes.
+  - vidcut: between two points, the fader changes in a straight line in dB. The pan changes in a straight line in pan units.
   - The keyframes are sample accurate.
   - vidcut: a point is on a frame of the timeline.
+  - vidcut: before the first point, a control has the value of the first point.
   - A change of the last keyframe changes the line from that keyframe to the end (p. 3978).
   - The mute is switched. Its keyframes are at the top or at the bottom of the row (p. 3979).
 - **Keyframes** (pp. 3977–3978, 3990):
   - Alt+click puts a keyframe on the line. Ctrl+Alt+click on a keyframe removes it (p. 3977).
+  - vidcut: Alt+click puts the point on the line, at the value of the line there.
+  - vidcut: on the Mute row, Alt+click in the top half puts a muted point. In the bottom half, it puts a point that is not muted.
   - A drag moves a keyframe up, down, left and right. The keyframe stays between the keyframes before and after it (p. 3990).
+  - vidcut: a drag on the line between two points does nothing.
   - During the drag, the new line is green and the old line is gray. A tooltip shows the value (p. 3990).
   - Shift gives steps of 0.1 dB on the fader (p. 3978).
   - vidcut: a click selects a point. Ctrl+click and Shift+click add a point to the selection. Delete removes the selected points.
@@ -390,6 +396,7 @@ The Audio page follows the Fairlight page of the manual.
   - During playback, the controls with automation show in green. They move to the values of their automation.
   - vidcut: the fader, the pan and the mute of a track with points in the Mixer show their values at the playhead, in green.
   - vidcut: the fader value and the Mute button of the track header do the same.
+  - vidcut: the fader, the pan and the mute of a track with points take no drag and no click.
 - **Files:**
   - vidcut: the project file keeps the points with their track. An OTIO file keeps them in the `vidcut` metadata of the track.
   - vidcut: an export to OTIO tells that other editors do not hear the automation.
