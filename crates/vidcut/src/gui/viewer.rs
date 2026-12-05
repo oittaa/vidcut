@@ -82,6 +82,7 @@ pub struct TwoUp {
 pub enum TwoUpMode {
     TrimEditor,
     DynamicTrim,
+    Multiview,
 }
 
 impl std::fmt::Display for TwoUpMode {
@@ -89,6 +90,7 @@ impl std::fmt::Display for TwoUpMode {
         f.write_str(match self {
             Self::TrimEditor => "trim_editor",
             Self::DynamicTrim => "dynamic_trim",
+            Self::Multiview => "multiview",
         })
     }
 }
@@ -360,19 +362,25 @@ impl Workspace {
                 .is_some_and(crate::gui::timeline::tools::Dynamic::running)
             && self.dynamic_target().is_some();
         let trim = self.trim_editor_edit().filter(|_| !idle);
+        let shift = ui.input(|i| i.modifiers.shift);
+        let multiview = match !idle && !dynamic && mode == ViewerMode::Timeline {
+            true => self.multiview(shift),
+            false => None,
+        };
+        let trimming = trim.is_some() || multiview.is_some();
         let sync_grid = !idle && self.sync_grid_on() && !self.sync_clips.open;
         let multicam = !idle
             && mode == ViewerMode::Timeline
             && self.snap.multicam
             && !dynamic
-            && trim.is_none()
+            && !trimming
             && !sync_grid;
         let tools = !idle
             && !multicam
             && mode == ViewerMode::Timeline
             && self.timeline.picture_grab.row
             && !dynamic
-            && trim.is_none()
+            && !trimming
             && !sync_grid;
         let below = 34.0 + 36.0 + if tools { TOOLS_ROW + 4.0 } else { 0.0 };
         let avail = ui.available_rect_before_wrap();
@@ -404,11 +412,8 @@ impl Workspace {
             .project()
             .map_or(16.0 / 9.0, |p| p.width() as f32 / p.height().max(1) as f32);
         let ppp = ui.ctx().pixels_per_point();
-        let one_picture = !dynamic
-            && trim.is_none()
-            && mode != ViewerMode::MultiSource
-            && !sync_grid
-            && !multicam;
+        let one_picture =
+            !dynamic && !trimming && mode != ViewerMode::MultiSource && !sync_grid && !multicam;
         let (area, plots) = match idle {
             true => (area, Vec::new()),
             false => self.scope_column(area, one_picture, ppp),
@@ -445,7 +450,7 @@ impl Workspace {
             self.timeline.strip_drag = None;
         }
         if !dynamic
-            && trim.is_none()
+            && !trimming
             && (mode != ViewerMode::MultiSource || self.snap.multi_alone)
             && !sync_grid
             && !multicam
@@ -455,7 +460,7 @@ impl Workspace {
             cells.close();
         }
         if self.sync_clips.open
-            && (dynamic || trim.is_some() || multicam || mode == ViewerMode::MultiSource)
+            && (dynamic || trimming || multicam || mode == ViewerMode::MultiSource)
         {
             ui.allocate_rect(area, Sense::hover());
             return;
@@ -464,8 +469,15 @@ impl Workspace {
             self.dynamic_view(ui, area);
             return;
         }
+        if let Some(m) = &multiview {
+            self.multiview_view(ui, area, m);
+            return;
+        }
         if let Some(e) = trim {
-            self.trim_editor_view(ui, area, e);
+            match self.effects_page.page {
+                Page::Edit => self.edit_trim_editor(ui, area, e),
+                _ => self.trim_editor_view(ui, area, e),
+            }
             return;
         }
         if mode == ViewerMode::MultiSource && !self.snap.multi_alone {
@@ -1006,7 +1018,41 @@ impl Workspace {
         });
     }
 
-    fn draw_two_up(
+    pub(super) fn draw_whole(&mut self, ui: &mut egui::Ui, area: Rect, p: &Project, at: i64) {
+        ui.allocate_rect(area, Sense::hover());
+        self.two_up = None;
+        let painter = ui.painter_at(area);
+        painter.rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
+        let picture = fit(
+            area.shrink(6.0),
+            p.width() as f32 / p.height().max(1) as f32,
+        );
+        painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
+        let Ok(plan) = vidcut_core::render::flatten(p, at, at + 1) else {
+            return;
+        };
+        let pixels = [picture.width(), picture.height()]
+            .map(|x| (x * ui.ctx().pixels_per_point()).round() as u32);
+        let gpu_pictures = self.screens.as_ref().map(|s| s.gpu_pictures());
+        let ctx = ui.ctx().clone();
+        let players = self
+            .cells
+            .get_or_insert_with(|| super::cells::Cells::new(ctx, gpu_pictures.unwrap_or_default()));
+        players.keep(1);
+        let texture = (players.show_plan(0, plan, at, 0.0))
+            .zip(self.screens.as_mut())
+            .and_then(|(g, s)| s.draw(0, (&g.picture, &g.placed), pixels));
+        if let Some(texture) = texture {
+            painter.image(
+                texture,
+                picture,
+                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+    }
+
+    pub(super) fn draw_two_up(
         &mut self,
         ui: &mut egui::Ui,
         area: Rect,
@@ -1027,7 +1073,7 @@ impl Workspace {
         let ppp = ui.ctx().pixels_per_point();
         let speed = match mode {
             TwoUpMode::DynamicTrim => self.timeline.dynamic.as_ref().map_or(0.0, |d| d.speed()),
-            TwoUpMode::TrimEditor => 0.0,
+            TwoUpMode::TrimEditor | TwoUpMode::Multiview => 0.0,
         };
         let gpu_pictures = self.screens.as_ref().map(|s| s.gpu_pictures());
         let ctx = ui.ctx().clone();

@@ -2217,6 +2217,7 @@ impl Workspace {
     pub(super) fn keyframe_window(&mut self, ui: &mut egui::Ui) {
         if ui.input(|i| i.pointer.any_pressed()) {
             self.key_editor.focused = true;
+            self.pool_focus = false;
         }
         self.keyframe_panel(ui);
     }

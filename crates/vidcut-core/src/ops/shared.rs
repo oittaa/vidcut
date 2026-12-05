@@ -1,5 +1,5 @@
 use crate::error::{Error, Result};
-use crate::model::{Clip, Grade, GradeNode, Project, SharedNode, Track};
+use crate::model::{Clip, Grade, GradeNode, GradeVersion, Project, SharedNode, Track};
 use crate::request::GradeAdd;
 use crate::shared::SharedVec;
 
@@ -231,6 +231,18 @@ pub(crate) fn each_node(
                 .every_node_mut()
                 .filter(|d| pick(d))
                 .for_each(&mut fix);
+        }
+    }
+    let holds = |v: &GradeVersion| v.grade.as_ref().is_some_and(|g| g.every_node().any(&pick));
+    for i in 0..p.media.len() {
+        if p.media[i].remote_versions.iter().any(holds) {
+            let stored = p.media[i].remote_versions.iter_mut();
+            for grade in stored.filter_map(|v| v.grade.as_mut()) {
+                grade
+                    .every_node_mut()
+                    .filter(|d| pick(d))
+                    .for_each(&mut fix);
+            }
         }
     }
 }

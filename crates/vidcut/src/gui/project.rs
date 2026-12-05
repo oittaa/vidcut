@@ -53,6 +53,7 @@ pub(super) struct Format {
     target_loudness: f64,
     loudness_scale: LoudnessScale,
     version_names: Vec<String>,
+    remote_versions: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +102,7 @@ impl Default for Format {
             target_loudness: vidcut_core::loudness::TARGET,
             loudness_scale: LoudnessScale::Ebu9,
             version_names: version_fields(&[]),
+            remote_versions: false,
         }
     }
 }
@@ -144,6 +146,7 @@ impl Format {
             target_loudness: p.settings.target_loudness,
             loudness_scale: p.settings.loudness_scale,
             version_names: version_fields(&p.settings.version_names),
+            remote_versions: p.settings.remote_versions,
         }
     }
 
@@ -318,6 +321,14 @@ impl Format {
                 .num_columns(2)
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
+                    let label = ui.label("New Clips");
+                    super::dialog::switch(ui, |ui| {
+                        let on = &mut self.remote_versions;
+                        let local = ui.selectable_value(on, false, "Local Versions");
+                        local | ui.selectable_value(on, true, "Remote Versions")
+                    })
+                    .labelled_by(label.id);
+                    ui.end_row();
                     for (i, name) in self.version_names.iter_mut().enumerate() {
                         let label = ui.label(format!("Name {}", i + 1));
                         let edit = egui::TextEdit::singleline(name).desired_width(160.0);
@@ -1033,6 +1044,9 @@ fn changes(now: &Format, was: &Format) -> Value {
     }
     if now.version_names != was.version_names {
         set.insert("version_names".into(), json!(now.version_names));
+    }
+    if now.remote_versions != was.remote_versions {
+        set.insert("remote_versions".into(), json!(now.remote_versions));
     }
     Value::Object(set)
 }

@@ -351,11 +351,22 @@ The bar and the Jobs button:
   - `viewer_meter` puts its mute button past the right edge of the meter. The button takes no space in the panel.
 - The Export page and the Audio page hold the viewer on the timeline (`hold_timeline_viewer`). A switch to another page sets the earlier mode again (`free_viewer`).
 
-**The Edit page** ([spec §2.1](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823)).
+**The Edit page** ([spec §2.1](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823-1258-1260)).
 
-- `edit_page_ui` draws the panels of the page. `EditPage` holds the switches of its Media tab, Inspector and Source Viewer.
-  - While the page shows, `gui.show` and `gui.close` set these switches (`EditPage::panel`).
+- `edit_page_ui` draws the panels of the page. `EditPage` holds the switches of its Inspector, Source Viewer and Keyframes tab.
+  - `EditPage::left` holds the one browser at the left: the Media Pool, the Effects Library or the Index (`EditLeft`). `EditPage::flip` gives the buttons of the top bar.
+  - While the page shows, `gui.show` and `gui.close` set these switches (`EditPage::show`, `EditPage::close`). `EditPage::open` gives `gui.state`.
   - `Workspace::open_inspector` opens the Inspector of the page that shows.
+- `Workspace::library_panel` draws the Effects Library. `EditPage::bin` holds the bin, and `EditPage::bins` shows or hides the bin list.
+  - Each `Bin` has its parts. A bin with one part shows the browser of the Cut page tab.
+  - The Toolbox shows its parts one under the other, in one scroll area. Each browser then draws with `flat` on, with no scroll area of its own (`cards_area`).
+  - `transitions_cards`, `titles_cards`, `generators_cards` and `effect_cards` are the bodies of the Cut page tabs.
+- `Workspace::index_panel` draws the Index, with the tab in `EditPage::index` (`IndexTab`). `IndexView` holds its state.
+  - `edit_index::table` draws each tab. `Columns` holds the order, the width and the switch of each column.
+  - The Edit Index gets its rows from `ops::index::rows`, as `timeline.index` does. `IndexView` keeps the rows of a revision in an `Lru` (`INDEX_ROWS_KEPT`).
+  - The Edit Index shows the rows of the track of `Project::shown_clip` at the playhead, and marks its row.
+  - Export Edit Index sends `timeline.index` with `out` and the shown columns.
+  - The Tracks tab sends `track.set` and `track.remove`. The Markers tab sends `markers.set` and `player.seek`.
 - `edit_viewers` draws the viewer with the focus as the Cut page draws its viewer (`viewer_panel`).
   - `idle_viewer` draws the other viewer from a copy of the `Snapshot` with the mode of that viewer. Thus its controls show its own position and marks.
   - With `idle`, `viewer_body` sends no request and changes no state of the viewer with the focus. The picture is `Workspace::other_picture`.
@@ -489,6 +500,11 @@ The bar and the Jobs button:
   - The tabs then are a row above the viewer (`Workspace::left_tick`). Thus the tab that hid the pool stays in reach.
 - The Trim Editor shows the selected edit while the player is stopped (`Workspace::trim_editor_edit`). A drag of its handles holds the trim (`TimelineView::strip_drag`), shows it (`Workspace::strip_drawn`), and sends it on release.
   - On the Edit page, it shows only after a double-click on an edit or a `gui.trim_editor` request (`TimelineView::trim_open`).
+  - On the Edit page, `Workspace::edit_trim_editor` draws it over both viewers. A drag on a frame or on the divide holds the trim the same way (`Workspace::trim_held`).
+- On the Edit page, `Workspace::multiview` gives the frames of the Multiview Edit Preview during a timeline drag.
+  - `vidcut_core::editor::trimmed` runs the request of the drag on a copy of the project. A drag of several edits uses `Preview::moved`.
+  - `Workspace::multiview_view` draws them with the cells of the two-up.
+  - A Selection tool drag of a clip end, and a drag of an audio edit, give one frame of the whole timeline. `Workspace::draw_whole` draws it.
 
 **Edit page tools** ([spec §8.6](../spec/editing.md#86-trimming-pp-693-716-718-726732)).
 
@@ -1037,7 +1053,7 @@ The bar and the Jobs button:
   - `curve_buttons`, `tool_buttons`, `height_zoom` and `curve_menu` draw the curve controls of the tab and of the tray. `Workspace::curve_acts` sends their requests.
   - The tray and the tab share one `Editor`. A selection in one shows in the other.
   - `Editor::tray` tells which of the two draws. A box, a new Shape Box (`Editor::shaping`) and the ease menu stay in the one where they started.
-- On the Edit page, `EditPage::keyframes` shows the Keyframes tab in a panel at the left of the viewers.
+- On the Edit page, `EditPage::keyframes` shows the Keyframes tab in a panel at the left of the viewers, to the right of the browser.
   - `EditPage::key_window` moves the tab into the Keyframe Editor window (`Workspace::keyframe_window`).
   - `Workspace::tab_shown` tells whether the tab shows. `Workspace::tab_docked` tells whether it is in its panel.
   - A press in the window gives the keys to the tab. The `Tool` of the window is in the `Editor`.
