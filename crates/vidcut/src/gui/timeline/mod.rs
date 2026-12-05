@@ -108,10 +108,9 @@ pub(crate) fn ripples(p: &Project, clip: &str) -> bool {
 
 fn blade_at(p: &Project, id: &str, scale: &Scale, x: f32, playhead: Option<i64>) -> Option<i64> {
     let under = scale.under(x);
-    let at = match playhead {
-        Some(h) if (under - h).abs() <= BLADE_SNAP => h,
-        _ => under,
-    };
+    let at = playhead
+        .filter(|&h| ((h - under) as f64 * scale.ppf).abs() <= f64::from(geometry::SNAP_PX))
+        .unwrap_or(under);
     p.clip(id)
         .filter(|c| c.start < at && at < c.end())
         .map(|_| at)
@@ -241,7 +240,6 @@ fn closest_cut(points: Vec<(i64, i64)>, near: i64) -> Option<i64> {
 pub const ZOOM: std::ops::RangeInclusive<f64> = 0.01..=40.0;
 const WHEEL_ZOOM_POINTS: f32 = 200.0;
 pub(crate) const FAST_NUDGE: i64 = 5;
-const BLADE_SNAP: i64 = 1;
 pub const BORING_SECS: std::ops::RangeInclusive<f64> = 1.0..=300.0;
 pub const JUMP_FRAMES: std::ops::RangeInclusive<i64> = 1..=120;
 

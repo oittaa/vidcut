@@ -500,7 +500,7 @@ The bar and the Jobs button:
   - `Gesture::Trim`, `Ctx` and `Preview` carry it. On the other pages, Alt sets `Ripple::Off`.
   - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` takes the trimmed frames out of each unlocked track, as `edit.delete_range` does. A longer clip opens the same room at the edit, as a paste that keeps gaps does.
 - A drag of the lower half of a clip with the Trim tool is `Gesture::Slide`. It sends `edit.slide` in the limits of `ops::slide_room`.
-- A click with Blade sends `edit.split` with the clip and the frame under the pointer. With Snap on, the playhead takes the place of a frame `BLADE_SNAP` away. The hover line shows the frame and its timecode.
+- A click with Blade sends `edit.split` with the clip and the frame under the pointer. With Snap on, the cut snaps to the playhead within `SNAP_PX`, as the other timeline snaps do. The hover line shows the frame and its timecode.
 
 **Trims of the selected edits.**
 

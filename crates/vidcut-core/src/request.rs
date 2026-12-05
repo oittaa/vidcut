@@ -8626,8 +8626,8 @@ pub enum EditTool {
     /// A trim of a clip's edge ripples each unlocked track. A drag of a
     /// clip's upper half slips it, and of its lower half slides it.
     Trim,
-    /// A click on a clip cuts it at the frame under the pointer, or at the
-    /// playhead 1 frame away with Snap on. With Linked Selection on, the
+    /// A click on a clip cuts it at the frame under the pointer. With Snap
+    /// on, the cut snaps to the playhead. With Linked Selection on, the
     /// clips linked to it are cut too.
     Blade,
 }

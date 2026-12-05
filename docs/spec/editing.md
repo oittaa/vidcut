@@ -263,7 +263,7 @@
   - With the Trim tool, a drag of the middle top region of a clip slips it (p. 1063). A drag of the bottom-middle name bar slides it (p. 1064).
   - A drag of an edit point between two clips rolls it, also with Selection (p. 1065).
   - In Blade mode, a click on a clip splits it (p. 950).
-    - The cut is at the frame under the pointer. With Snap on, it snaps to the playhead from 1 frame away, and not from 2 frames.
+    - The cut is at the frame under the pointer. With Snap on, the cut snaps to the playhead.
     - A line and its timecode show the frame of the cut before the click.
     - With Linked Selection on, the click also cuts the clips linked to the clicked clip. With it off, only that clip is cut.
     - The click cuts no other clip at that frame.
