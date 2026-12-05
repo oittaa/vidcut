@@ -489,6 +489,11 @@ The bar and the Jobs button:
   - The tabs then are a row above the viewer (`Workspace::left_tick`). Thus the tab that hid the pool stays in reach.
 - The Trim Editor shows the selected edit while the player is stopped (`Workspace::trim_editor_edit`). A drag of its handles holds the trim (`TimelineView::strip_drag`), shows it (`Workspace::strip_drawn`), and sends it on release.
   - On the Edit page, it shows only after a double-click on an edit or a `gui.trim_editor` request (`TimelineView::trim_open`).
+  - On the Edit page, `Workspace::edit_trim_editor` draws it over both viewers. A drag on a frame or on the divide holds the trim the same way (`Workspace::trim_held`).
+- On the Edit page, `Workspace::multiview` gives the frames of the Multiview Edit Preview during a timeline drag.
+  - `vidcut_core::editor::trimmed` runs the request of the drag on a copy of the project. A drag of several edits uses `Preview::moved`.
+  - `Workspace::multiview_view` draws them with the cells of the two-up.
+  - A Selection tool drag of a clip end, and a drag of an audio edit, give one frame of the whole timeline. `Workspace::draw_whole` draws it.
 
 **Edit page tools** ([spec §8.6](../spec/editing.md#86-trimming-pp-693-716-718-726732)).
 
