@@ -78,7 +78,7 @@ fn key_owner(
         })
         .flatten();
     let at_place = place
-        .filter(|p| by_place(*p) && !letter_or_digit(key))
+        .filter(|p| (by_place(*p) || (shifted && !bare && sign(*p))) && !letter_or_digit(key))
         .and_then(|p| owner(p, held));
     exact.or(without_shift).or(at_place)
 }

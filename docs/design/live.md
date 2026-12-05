@@ -569,7 +569,8 @@ The bar and the Jobs button:
 - `Gesture::NewKey` is an Alt+drag on the line. It sends one `keyframes.add` with `at` and `value`.
 - `Workspace::click_key` picks keyframes. Ctrl adds or takes out one, and Shift takes the range on the clip of the keyframe clicked last.
 - `Workspace::copy_line_keys` and `Workspace::paste_line_keys` give Ctrl+C, Ctrl+X and Ctrl+V to the selected keyframes of the line.
-  - `TimelineView::keys_copied` is on when the keyframe clipboard came from the line. A copy in the Keyframes tab turns it off.
+  - `TimelineView::keys_copied` holds the clip of the keyframes that the line copied or cut. A copy in the Keyframes tab clears it.
+  - With no keyframe of the line selected, Ctrl+V pastes on that clip.
 - `LEVELS` holds the four Increase and Decrease Audio Level commands. Their keys and the Clip > Audio menu send `clip.set` with `gain_by`.
 - `Preview::gains` draws the dragged gains. On release, `Workspace::trim_sent` shows them until the project has them.
 
@@ -1232,6 +1233,7 @@ From an event to an action (`crates/vidcut/src/gui/shortcuts.rs`):
 - A modifier that a sign needs on the layout does not count. Why: Shift+0 makes the equals sign on a Nordic layout, and the binding is that sign.
 - The two brackets, the comma, the period, the backslash, the semicolon and the quote also match by the place of the key. Why: on a Nordic layout these places make other signs, and the keys stay at the same place.
 - The other signs fire from `Event::Text`. Why: a dead key on a Nordic layout reports `Equals` and types nothing.
+- With Ctrl or Alt held, a sign that Shift changes also matches by the place of the key. Why: Alt+Shift+= reports `Plus`, and the binding is the equals sign.
 - Ctrl+C, Ctrl+X and Ctrl+V reach egui as `Event::Copy`, `Event::Cut` and `Event::Paste`. `owner` reads them as those three keys. On Windows, Ctrl+Insert, Shift+Delete and Shift+Insert make the same events.
 
 Order:

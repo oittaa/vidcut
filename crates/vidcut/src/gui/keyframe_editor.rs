@@ -2135,7 +2135,7 @@ impl Workspace {
             "keyframes.copy"
         };
         self.send(method, json!({ "clip": id, "keys": keys }));
-        self.timeline.keys_copied = false;
+        self.timeline.keys_copied = None;
         true
     }
 

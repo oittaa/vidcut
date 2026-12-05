@@ -2845,7 +2845,6 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
     }
     let sound = props.muted.is_some()
         || props.gain_db.is_some()
-        || props.gain_by.is_some()
         || props.pan.is_some()
         || props.pan_on.is_some()
         || props.equalizer.is_some()
@@ -2961,9 +2960,6 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
                 (Some(g), _) => a.gain_db = g,
                 (None, _) => {}
             }
-            if let Some(by) = props.gain_by {
-                a.raise(by);
-            }
             a.voice_isolation = changed_isolation(
                 a.voice_isolation,
                 props.voice_isolation_on,
@@ -2984,6 +2980,19 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
             if props.fade_in.is_some() || props.fade_out.is_some() {
                 crate::fades::fitted(id, a, duration)?;
             }
+        }
+    }
+    if let Some(by) = props.gain_by {
+        let mut raised = false;
+        for id in linked::sounds(p, ids) {
+            let (ti, ci) = locate(p, &id)?;
+            if let Some(a) = p.tracks[ti].clips[ci].audio.as_mut() {
+                a.raise(by);
+                raised = true;
+            }
+        }
+        if !raised {
+            return Err(Error::invalid("none of these clips has sound"));
         }
     }
     Ok(())

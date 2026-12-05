@@ -374,6 +374,7 @@
   - The scale of the line and the step of Shift are in D77.
   - vidcut: Clip > Audio has the four commands, with the same keys. Each sends `clip.set` with `gain_by` for the selected clips.
     - `gain_by` adds its dB to each clip, up to the ends of the range (D12). On a clip with volume keyframes, it raises or lowers each keyframe.
+    - A selected clip with no sound does not change. When no selected clip has sound, the request fails.
     - vidcut has no Selection Follows Playhead ([todo](../todo/edit-page.md)).
 - **Clip fades** (pp. 3875–3876, 3892–3894):
   - Each clip with sound has a fade in and a fade out. A fade has a length in frames and a curve point [X-Point, X-Level].
@@ -768,7 +769,8 @@
   - vidcut: `keyframes.list`, `keyframes.add`, `keyframes.set`, `keyframes.move`, `keyframes.remove`, `keyframes.copy`, `keyframes.cut` and `keyframes.paste` (D81).
   - A keyframe is on a whole source frame (D81). The Keyframes tab copies and pastes keyframes alone (§2).
   - vidcut: with volume keyframes selected on the line, Ctrl+C and Ctrl+X copy and cut those of the clip of the keyframe clicked last.
-    - After that, Ctrl+V pastes them at the playhead: on the clip of the keyframe clicked last, or with none selected, on the selected clips.
+    - After that, Ctrl+V pastes them at the playhead, on the clip of the keyframe clicked last.
+    - With no keyframe of the line selected, Ctrl+V pastes them on the clip that they came from.
     - The requests are `keyframes.copy`, `keyframes.cut` and `keyframes.paste`.
   - A volume change on a clip with keyframes is in D82. Normalize Audio Levels with keyframes is in D83.
   - Ducking, Ripple Delete Silence and the meters follow the keyframes (D84). The keys are in D85.

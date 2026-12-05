@@ -354,7 +354,7 @@ pub struct TimelineView {
     pub transition_values: Option<(TrackRef, i64, PictureTransition)>,
     pub clip_menu: Option<(bool, String)>,
     pub keys: Vec<(String, i64)>,
-    pub keys_copied: bool,
+    pub keys_copied: Option<String>,
     pub key_menu: Option<(bool, String, i64)>,
     pub scrub_sent: Option<i64>,
     pub swipe: Option<(f64, Instant)>,
@@ -432,7 +432,7 @@ impl Default for TimelineView {
             transition_values: None,
             clip_menu: None,
             keys: Vec::new(),
-            keys_copied: false,
+            keys_copied: None,
             key_menu: None,
             scrub_sent: None,
             swipe: None,
@@ -3852,32 +3852,26 @@ impl Workspace {
         if cut {
             self.timeline.keys.retain(|(id, _)| *id != clip);
         }
-        self.timeline.keys_copied = true;
+        self.timeline.keys_copied = Some(clip);
         true
     }
 
     pub(crate) fn paste_line_keys(&mut self) -> bool {
-        if !self.timeline.keys_copied || self.snap.key_clipboard == 0 || !self.volume_shown() {
+        let Some(from) = self.timeline.keys_copied.clone() else {
+            return false;
+        };
+        if self.snap.key_clipboard == 0 || !self.volume_shown() {
             return false;
         }
         let Some(p) = self.project_shared() else {
             return false;
         };
-        let clips: Vec<String> = match self.line_keys(&p) {
-            Some((clip, _)) => vec![clip],
-            None => self
-                .snap
-                .selection
-                .clips
-                .iter()
-                .filter(|id| p.key_holder(id).is_some())
-                .cloned()
-                .collect(),
+        let clip = match self.line_keys(&p) {
+            Some((clip, _)) => clip,
+            None if p.clip(&from).is_some() => from,
+            None => return false,
         };
-        if clips.is_empty() {
-            return false;
-        }
-        self.send("keyframes.paste", json!({ "clips": clips }));
+        self.send("keyframes.paste", json!({ "clips": [clip] }));
         true
     }
 
