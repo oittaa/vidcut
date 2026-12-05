@@ -635,7 +635,7 @@
   - Otherwise the clips at the playhead join. They are selected as for Split (D2).
     - When a selected clip starts or ends there, only the selected clips join. When they cannot join, nothing joins.
   - Delete with both sides of an edit selected joins the clips of that edit (§8.4, measured on both pages).
-  - The clips linked to them join too. When one of those cannot join, nothing joins, and an error tells which (not measured).
+  - Their linked clips that meet each other on one track join too. When such a pair cannot join, nothing joins, and an error tells which (not measured).
   - The first part keeps its id.
 - **D52. When the Trim Editor shows** (§8.6; pp. 729–731).
   - These are rules of the Cut page. On the Edit page, the Timeline Viewer shows two or four frames during a trim (pp. 1063–1067).

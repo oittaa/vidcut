@@ -1004,22 +1004,27 @@ pub fn join(p: &mut Project, at: Option<i64>, selected: &[String]) -> Result<Vec
             "nothing to join: no clip there continues the one before it",
         ));
     }
+    let beside = |x: &String, y: &String| match (p.find_clip(x), p.find_clip(y)) {
+        (Some((tx, cx)), Some((ty, cy))) => {
+            tx == ty && p.tracks[tx].clips[cx].end() == p.tracks[ty].clips[cy].start
+        }
+        _ => false,
+    };
     for (_, a, b, _) in chosen.clone() {
         let (tx, ty) = (p.tied(&a), p.tied(&b));
-        let xs: Vec<&String> = tx.iter().filter(|x| **x != b && !ty.contains(x)).collect();
-        let ys: Vec<&String> = ty.iter().filter(|y| **y != a && !tx.contains(y)).collect();
-        let partners: Vec<_> = pairs
-            .iter()
-            .filter(|(_, x, y, _)| xs.contains(&x) && ys.contains(&y))
-            .collect();
-        if partners.len() != xs.len() || partners.len() != ys.len() {
-            return Err(Error::invalid(format!(
-                "the clips linked to {a} and {b} do not join: nothing was joined"
-            )));
-        }
-        for q in partners {
-            if !chosen.contains(q) {
-                chosen.push(q.clone());
+        for x in tx.iter().filter(|x| **x != b && !ty.contains(x)) {
+            for y in ty.iter().filter(|y| **y != a && !tx.contains(y)) {
+                if !beside(x, y) {
+                    continue;
+                }
+                let Some(q) = pairs.iter().find(|q| &q.1 == x && &q.2 == y) else {
+                    return Err(Error::invalid(format!(
+                        "{x} and {y}, linked to {a} and {b}, do not join: nothing was joined"
+                    )));
+                };
+                if !chosen.contains(q) {
+                    chosen.push(q.clone());
+                }
             }
         }
     }

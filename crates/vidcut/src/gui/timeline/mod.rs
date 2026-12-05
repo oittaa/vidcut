@@ -3671,7 +3671,7 @@ impl Workspace {
         true
     }
 
-    pub(crate) fn delete_gap(&mut self, lift: bool) -> bool {
+    pub(crate) fn delete_gap(&self, lift: bool) -> bool {
         let Some(p) = self.project() else {
             return false;
         };
@@ -3688,7 +3688,6 @@ impl Workspace {
             ),
             _ => self.send("edit.close_gap", json!({ "at": format!("{a}f") })),
         }
-        self.timeline.gap = None;
         true
     }
 

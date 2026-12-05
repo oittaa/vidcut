@@ -2505,7 +2505,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn delete_key(&mut self, lift: bool, gap: bool) {
+    pub(super) fn delete_key(&self, lift: bool, gap: bool) {
         if self.delete_transition() {
             return;
         }
@@ -2579,6 +2579,10 @@ impl Workspace {
                     tv.edits.retain(exists);
                     tv.dynamic = None;
                 }
+                tv.gap = tv.gap.filter(|&(track, a, b)| {
+                    p.track(&track.id())
+                        .is_some_and(|t| crate::gui::timeline::gap_at(t, a) == Some((a, b)))
+                });
             }
         }
         let title = match &self.snap.project {

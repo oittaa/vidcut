@@ -1266,8 +1266,9 @@ pub enum Request {
     /// Join Match Edit Clips: clips that a split left join back into one.
     /// Two or more `clips` join where they meet. Otherwise the clips that
     /// meet at `at` (default: the playhead) join, only the given ones if
-    /// any are there (decision D49). The clips linked to them join too.
-    /// When one of those cannot join, nothing joins.
+    /// any are there (decision D49). Their linked clips that meet each
+    /// other on one track join too. When such a pair cannot join, nothing
+    /// joins.
     #[serde(rename = "edit.join")]
     EditJoin {
         /// Where the clips meet. Default: the playhead.
