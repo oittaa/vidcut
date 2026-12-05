@@ -14,7 +14,7 @@
   - Remove Silent Portions deletes all (...).
   - Place on Top, Insert and Append edit the selection into the timeline. Create Subclip and Add Marker use it.
   - In Timeline Transcription mode, Cut, Paste and Delete on the text do the same to the timeline, from the transcripts of its clips.
-  - Ripple On changes how they act:
+  - On the Cut page, Ripple On changes how they act:
     - Cut leaves a gap, with Ripple On on or off.
     - With Ripple On, Paste inserts and Delete closes the gap at the word edges.
     - With Ripple On off, Paste overwrites and Delete leaves a gap.

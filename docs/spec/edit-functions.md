@@ -408,7 +408,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Ripple On and Ripple Off give the same result, except where a line names the setting.
   - F10 puts the clip at the playhead and leaves a gap. Clips of other tracks do not change.
   - On the Edit page with no timeline In or Out, Insert puts the clip at the playhead, also past the end. The gap before it stays (pp. 976, 981–982).
-    - vidcut: the Insert of the edit overlay on the Edit page sends `edit.insert` with `gap`.
+    - vidcut: on the Edit page, each Insert sends `edit.insert` with `gap`: F9, the toolbar, the overlay and the Transcription window.
   - Ctrl+V:
     - On the Edit page, the paste goes to the playhead and leaves a gap ([§8.3](editing.md#83-copy-cut-paste-p-723)).
     - On the Cut page, the first V1 clip of the paste starts at the end of Track 1. The other clips keep their distance to it.
@@ -430,7 +430,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A title dropped on V1 of the Cut page:
     - With Ripple On, it goes to the end of Track 1, with no gap.
     - With Ripple Off, it goes to the drop point and leaves a gap.
-  - A title, a Solid Color or an Adjustment Clip dropped on V1 of the Edit page at a cut overwrites. The later clips, A1 and the timeline end do not move.
+  - A title, a Solid Color or an Adjustment Clip dropped on V1 of the Edit page at a cut overwrites. A1 does not change.
   - vidcut: on the Edit page, such a drop past the end of V1 goes to the drop point and leaves a gap (`gap`).
   - On the Cut page, the playhead does not go past the end of the timeline.
   - vidcut: the edits, the drags and the title drops do the same. A drag with Ripple On also closes the gap under that V2 clip.

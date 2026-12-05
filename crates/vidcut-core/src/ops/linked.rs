@@ -598,7 +598,7 @@ pub fn fixes(p: &Project, id: &str) -> Option<[bool; 4]> {
     })
 }
 
-fn into_place(p: &mut Project, id: &str, d: i64, slip: bool) -> Result<()> {
+fn into_place(p: &mut Project, id: &str, d: i64, (slip, gap): (bool, bool)) -> Result<()> {
     let one = [id.to_string()];
     alone(p, &one, |p| {
         if slip {
@@ -606,7 +606,7 @@ fn into_place(p: &mut Project, id: &str, d: i64, slip: bool) -> Result<()> {
         } else {
             let (ti, ci) = locate(p, id)?;
             let to = p.tracks[ti].clips[ci].start - d;
-            super::move_clips(p, &one, to, super::MoveMode::Overwrite, None, false)
+            super::move_clips(p, &one, to, super::MoveMode::Overwrite, None, gap)
         }
     })
 }
@@ -658,7 +658,7 @@ pub fn timecode_target(p: &Project, selected: &[String], at: i64) -> Result<Stri
     }
 }
 
-fn in_time(p: &mut Project, id: &str) -> Result<()> {
+fn in_time(p: &mut Project, id: &str, gap: bool) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     let c = &p.tracks[ti].clips[ci];
     let to = source_timecode(p, c)? - p.start_tc();
@@ -678,14 +678,14 @@ fn in_time(p: &mut Project, id: &str) -> Result<()> {
         to,
         super::MoveMode::Overwrite,
         None,
-        false,
+        gap,
     )
 }
 
-pub fn resync(p: &mut Project, id: &str, how: crate::request::Resync) -> Result<()> {
+pub fn resync(p: &mut Project, id: &str, how: crate::request::Resync, gap: bool) -> Result<()> {
     use crate::request::Resync;
     let n = match how {
-        Resync::Timecode => return in_time(p, id),
+        Resync::Timecode => return in_time(p, id, gap),
         Resync::Slip => 0,
         Resync::Move => 1,
         Resync::SlipOthers => 2,
@@ -699,10 +699,10 @@ pub fn resync(p: &mut Project, id: &str, how: crate::request::Resync) -> Result<
     }
     let slip = matches!(how, Resync::Slip | Resync::SlipOthers);
     if n < 2 {
-        return into_place(p, id, d, slip);
+        return into_place(p, id, d, (slip, gap));
     }
     for (o, d) in others(p, id) {
-        into_place(p, &o, d, slip)?;
+        into_place(p, &o, d, (slip, gap))?;
     }
     Ok(())
 }

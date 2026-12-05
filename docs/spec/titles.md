@@ -426,7 +426,8 @@
   - Add Title and `titles.add` without a track put a 5 s title at the playhead, over what is there.
   - The title goes on the video track above the highest track with clips in its frames. If there is no such track, it is made.
   - This is the track of Place On Top (D24).
-  - With nothing in those frames, the title goes on Track 1. With Ripple On, it is no later than the end of Track 1 (D10).
+  - With nothing in those frames, the title goes on Track 1. On the Cut page with Ripple On, it is no later than the end of Track 1 (D10).
+  - vidcut: on the Edit page, it goes at the playhead, also past the end of Track 1 (`gap`).
   - The title of Add Title is a Text title that reads `Basic Title`.
   - A title dragged or double-clicked from the Titles tab reads as its card does. These are Resolve's own default texts:
     - `Basic Title`

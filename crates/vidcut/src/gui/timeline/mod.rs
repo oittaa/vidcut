@@ -2321,7 +2321,11 @@ impl Workspace {
             .clicked()
         {
             if let Some(id) = target {
-                self.send("edit.resync", json!({ "clip": id, "how": "timecode" }));
+                let gap = self.effects_page.page == Page::Edit;
+                self.send(
+                    "edit.resync",
+                    json!({ "clip": id, "how": "timecode", "gap": gap }),
+                );
             }
             ui.close();
         }
@@ -4103,7 +4107,7 @@ impl Workspace {
             ui,
             &bindings.named("Delete", Action::Delete),
             "edit.delete",
-            json!({ "clips": clips, "across": self.effects_page.page == Page::Edit }),
+            json!({ "clips": clips, "lift": self.effects_page.page == Page::Edit }),
         );
         item(
             ui,
@@ -4135,7 +4139,11 @@ impl Workspace {
             ];
             for ((label, how), on) in names.into_iter().zip(on) {
                 if ui.add_enabled(on, egui::Button::new(label)).clicked() {
-                    self.send("edit.resync", json!({ "clip": c.id, "how": how }));
+                    let gap = self.effects_page.page == Page::Edit;
+                    self.send(
+                        "edit.resync",
+                        json!({ "clip": c.id, "how": how, "gap": gap }),
+                    );
                     ui.close();
                 }
             }

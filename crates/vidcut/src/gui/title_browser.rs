@@ -440,8 +440,9 @@ impl Workspace {
         match want {
             Some((t, w)) if Some(&w) != self.titles.hovered.as_ref() => {
                 let at = self.snap.timeline.position;
-                self.live
-                    .preview_free_title(Some((t.title.clone(), at, w.1 as f64 / STEPS)));
+                let gap = self.effects_page.page == Page::Edit;
+                let shown = (t.title.clone(), at, w.1 as f64 / STEPS, gap);
+                self.live.preview_free_title(Some(shown));
                 self.titles.hovered = Some(w);
             }
             Some(_) => {}

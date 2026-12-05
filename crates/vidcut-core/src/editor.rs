@@ -4816,6 +4816,11 @@ fn mutate(
             alone,
             gap,
         } => {
+            if *gap && *mode == ops::MoveMode::Insert {
+                return Err(Error::usage(
+                    "edit.move takes `gap` only with the overwrite mode",
+                ));
+            }
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             let to = resolve(p, to, playhead)?;
             ops::linked::apart(p, *alone, &ids, |p| {
@@ -5007,7 +5012,7 @@ fn mutate(
             ops::audio_roll(p, &id, *edge, delta)?;
             Value::Null
         }
-        Request::EditResync { clip, how, at } => {
+        Request::EditResync { clip, how, at, gap } => {
             let id = match clip {
                 Some(_) if at.is_some() => {
                     return Err(Error::usage("edit.resync takes `clip` or `at`, not both"));
@@ -5019,7 +5024,7 @@ fn mutate(
                 }
                 None => return Err(Error::usage("edit.resync needs `clip` for this `how`")),
             };
-            ops::linked::resync(p, &id, *how)?;
+            ops::linked::resync(p, &id, *how, *gap)?;
             json!({ "clip": id })
         }
         Request::ClipLink { clips } => {

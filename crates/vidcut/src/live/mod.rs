@@ -440,6 +440,7 @@ pub struct FreeTitle {
     title: Title,
     at: i64,
     fraction: f64,
+    gap: bool,
 }
 
 pub struct Audition {
@@ -515,14 +516,15 @@ impl Handle {
         let _ = self.tx.send(Msg::Subtitles(view));
     }
 
-    pub fn preview_free_title(&self, title: Option<(Title, i64, f64)>) {
+    pub fn preview_free_title(&self, title: Option<(Title, i64, f64, bool)>) {
         let _ = self
             .tx
-            .send(Msg::FreeTitle(title.map(|(title, at, fraction)| {
+            .send(Msg::FreeTitle(title.map(|(title, at, fraction, gap)| {
                 FreeTitle {
                     title,
                     at,
                     fraction,
+                    gap,
                 }
             })));
     }
@@ -5620,11 +5622,12 @@ impl Live {
             title,
             at,
             fraction,
+            gap,
         }) = &self.free_title
         {
             let len = vidcut_core::ops::titles::default_length(&p);
             if let Ok((id, _)) =
-                vidcut_core::ops::titles::add(&mut p, None, *at, len, title, None, false)
+                vidcut_core::ops::titles::add(&mut p, None, *at, len, title, None, *gap)
                 && let Some(c) = p.clip(&id)
                 && let Some(shown) = c.title.as_ref().filter(|t| t.moves())
             {

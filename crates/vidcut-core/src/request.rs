@@ -1455,9 +1455,9 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
-        /// Keep the gaps whatever Ripple On is, as on the Edit page: V1 does
-        /// not close where the clips were, and they go to `to` also past the
-        /// end of V1.
+        /// Only with the `overwrite` mode. Keep the gaps whatever Ripple On is,
+        /// as on the Edit page: V1 does not close where the clips were, and
+        /// they go to `to` also past the end of V1.
         #[serde(default)]
         gap: bool,
     },
@@ -1749,6 +1749,11 @@ pub enum Request {
         /// Only without `clip`. Default: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
+        /// Keep the gaps whatever Ripple On is, as on the Edit page: V1 does
+        /// not close where a moved clip was, and a move past the end of V1
+        /// goes to its place.
+        #[serde(default)]
+        gap: bool,
     },
     /// Move clips' head or tail to `at` (Trim Start/End to Playhead).
     #[serde(rename = "edit.trim_to_playhead")]

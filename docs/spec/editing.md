@@ -201,6 +201,7 @@
 - The manual says that a delete on Track 1 closes the gap. Its caption says that the clips over the later clips move with them (p. 725).
   - A clip over the gap keeps its place. Track 1 closes only up to the end of that clip.
 - On the Edit page, the Delete key of a Mac lifts the clips and leaves a gap. Forward Delete ripples (p. 909).
+  - Delete in the right-click menu of the selected clips lifts them too (p. 909).
 - **With one clip selected:**
   - On the Cut page, Delete, Backspace and Shift+Backspace do the same thing.
   - On the Cut page, a delete on Track 1 closes only the part of the gap that is empty on all tracks.
@@ -257,15 +258,16 @@
   - Backspace on the Edit page lifts the selected clips. It does nothing on an edit. Alt+Delete lifts on each page, and it does nothing on an edit or a gap.
   - On the other pages with Ripple On off, Delete does nothing on a gap. On the Edit page, Delete closes the gap whatever Ripple On is.
 - vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page, whatever Ripple On is.
-  - The Edit page sends `across` for Delete and Shift+Backspace. Its Backspace sends `lift`.
+  - The Edit page sends `across` for Delete and Shift+Backspace. Its Backspace and the Delete of its clip menu send `lift`.
   - With `across`, a ripple keeps the part of a clip on a locked track.
   - A lift, or a delete with Ripple On off, gives an error when a part of a clip is on a locked track.
   - With Track 1 locked, a Delete of a gap or a range takes the frames out of the other tracks.
   - The other pages use the rule of the Cut page. For Ctrl+X, see §8.3.
 - With a timeline In and Out set and no clip selected, Delete takes out the range, with the Out frame, on both pages (D68).
   - The playhead moves by the rule of the Edit page above, on both pages.
-  - On the Edit page, Delete lifts the range on the tracks with Destination on and leaves a gap (p. 909).
+  - On the Edit page, the Delete key of a Mac lifts the range on the tracks with Destination on and leaves a gap (p. 909).
   - On the Edit page, Forward Delete takes out the range and ripples the tracks with Sync Lock on (p. 910).
+  - vidcut: each unlocked track acts as a track with Destination on and Sync Lock on.
   - vidcut: on the Edit page, Backspace lifts the range. Delete and Shift+Backspace ripple it whatever Ripple On is (`edit.delete_range` with `across`).
   - The timeline In and Out are cleared after the delete, on both pages.
   - One undo gives back the clips, the marks and the playhead.
@@ -557,7 +559,7 @@
 - **D9. Lift on Track 1.**
   - Alt+Delete lifts, and leaves the gap.
   - In Resolve, Alt+Delete does nothing on the Cut page and on the Edit page.
-  - With Ripple On off, Delete also lifts. On the Cut page, the Ripple button is on at first. Off, Delete, Backspace and Shift+Backspace lift.
+  - On the Cut page with Ripple On off, Delete also lifts. The Ripple button is on at first. Off, Delete, Backspace and Shift+Backspace lift.
   - On the Edit page, Backspace lifts (§8.4).
 - **D14. J/L cuts at an edit point.**
   - A J/L cut (§8.7) is a roll of the edit between two sound clips on an audio track. The picture cut stays.
@@ -604,7 +606,7 @@
   - On a J/L handle, they move the audio edit, and leave the picture cut (D36).
 - **D25. Moving clips between tracks.**
   - A move gives positions as they are before the move.
-  - A Track 1 clip moved to another track lifts out. With Ripple On, Track 1 closes up.
+  - A Track 1 clip moved to another track lifts out. On the Cut page with Ripple On, Track 1 closes up. On the Edit page, the gap stays (§8.2).
   - Clips moved onto Track 1 insert or overwrite (§8.2).
   - Video cannot go onto an audio track.
   - A selection across tracks moves only along them.
