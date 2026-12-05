@@ -615,6 +615,10 @@ Relinking:
 **Cues follow Track 1** ([spec D57](../spec/subtitles.md#decisions)).
 
 - `follow::follow` moves the clips of the other tracks after an edit on Track 1. It also calls `ops::subtitles::remap` with its frame mapping. `ops::delete_range` calls `remap` with the mapping of its range.
+- `ops::delete` of a Track 1 clip moves the clips after it back only to the end of the clips over the gap (`covered_until`) ([spec §8.4](../spec/editing.md#84-delete-pp-721-724725)).
+  - `follow::Edit::kept` holds the spans of the deleted clips. Thus the clips of other tracks that start there stay where they are.
+  - With `across`, `ops::delete` takes each span of the clips out of every unlocked track (`take_out`).
+  - `edit.delete` returns the new `playhead` when the ripple removed the Track 1 clip under it. `editor::moved_to` gives it to the GUI.
 - `remap` maps each frame of a cue. A frame survives when it has a place, and the next frame does not land on the same place.
 - The surviving frames, in runs, are the new spans of the cue. The first span keeps the id of the cue, and the other spans get new ids.
 - The frame of each word goes through the same mapping. A word on a removed frame starts on the next kept frame. Each span counts its words from its own start.

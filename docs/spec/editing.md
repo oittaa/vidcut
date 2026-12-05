@@ -94,8 +94,24 @@
 
 ### 8.4 Delete (pp. 721, 724–725)
 - Delete removes the selected clips.
-- On Track 1 with Ripple On, it ripples, and the attached clips follow.
+- On Track 1 with Ripple On, it ripples, and the attached clips follow (p. 725).
 - On the Edit page, the Delete key of a Mac lifts the clips and leaves a gap. Forward Delete ripples (p. 909).
+- **Measured in Resolve Studio 21.2.1, with one clip selected:**
+  - On the Cut page, Delete, Backspace and Shift+Backspace do the same thing (3 cases each).
+  - On the Cut page, a delete on Track 1 closes only the part of the gap that is empty on all tracks. It closed 41, 81, 96 and 0 frames (4 cases).
+    - The clips on other tracks over the gap keep their place and their frames.
+    - The clips after the gap move back with Track 1.
+  - On the Cut page, a clip on another track over Track 1 goes, and nothing moves (1 case, D22).
+  - On the Edit page, Delete and Shift+Backspace ripple. They take the frames of the clip out of all tracks (3 cases).
+    - A clip of another track inside these frames goes. A clip over their start or their end is cut short. A clip over all of them is cut in two.
+  - On the Edit page, Backspace removes the clip and leaves a gap (3 cases).
+  - Alt+Delete does nothing on both pages (3 cases each). vidcut: it lifts (D9).
+  - After a ripple that removes the clip under the playhead, the playhead goes to the start of that clip (5 cases). A playhead before the clip stays.
+  - Not measured: a locked track, clips selected on two tracks, and Delete with an edit or a gap selected ([todo](../todo/edit-page.md)).
+  - The Sync Lock of the tracks in these cases is not recorded.
+- vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page.
+  - The Edit page sends `across` for Delete and Shift+Backspace. Its Backspace sends `lift`.
+  - Ctrl+X and the other pages use the rule of the Cut page (not measured).
 - With a timeline In/Out set, it removes that range (D68).
 - D disables or enables the video of a clip.
 - Right-click > Mute silences the audio of a clip.
@@ -250,7 +266,8 @@
     - A drag onto the timeline does not move the playhead. Thus its undo does not move it either.
     - An edit without a GUI has no playhead. Its undo in a GUI does not move the playhead.
     - Going to a step in the History window keeps its own rule (below).
-    - vidcut's Ripple Delete does not move the playhead ([todo](../todo/gaps.md)).
+    - After a delete that ripples away the Track 1 clip under the playhead, the playhead goes to the start of that clip (§8.4).
+    - vidcut: a playhead after the deleted clip stays ([todo](../todo/gaps.md)).
 - **vidcut's undo history:**
   - The history lives inside the `.vidcut` file. Thus it stays after a restart, between CLI runs, and when the file moves.
   - It keeps up to 131,072 steps ([design/requests.md](../design/requests.md#undo-history)).
@@ -324,8 +341,9 @@
   - With no clip selected, it applies to the Track 1 clip under the playhead.
 - **D9. Lift on Track 1.**
   - Alt+Delete lifts, and leaves the gap, as Alt stops the ripple during a trim.
+  - In Resolve, Alt+Delete does nothing on the Cut page and on the Edit page (3 cases each). Thus this lift is an extra.
   - With Ripple On off, Delete also lifts.
-  - The Cut chapters give no lift. On the Edit page, the Delete key of a Mac lifts, and Forward Delete ripples (p. 909).
+  - The Cut chapters give no lift. On the Edit page, Backspace lifts (§8.4).
 - **D14. J/L cuts at an edit point.**
   - A J/L cut (§8.7) is a roll of the edit between two sound clips on an audio track. The picture cut stays.
   - With a gap on one side, the sound clip on the other side moves its edge alone. It stops at the nearest sound on the track.

@@ -3438,7 +3438,9 @@ impl Workspace {
         if mine.struck(Action::RenameNode) {
             self.start_rename();
         }
-        if fired.struck(Action::Delete) && !self.delete_path_points() {
+        if (fired.struck(Action::Delete) || fired.struck(Action::DeleteSelected))
+            && !self.delete_path_points()
+        {
             self.delete_nodes(self.effects_page.nodes.clone());
         }
         if fired.struck(Action::Copy) {

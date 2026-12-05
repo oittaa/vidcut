@@ -3710,7 +3710,7 @@ impl Workspace {
             ui,
             &bindings.named("Delete", Action::Delete),
             "edit.delete",
-            json!({ "clips": clips }),
+            json!({ "clips": clips, "across": self.effects_page.page == Page::Edit }),
         );
         item(
             ui,

@@ -36,7 +36,7 @@
 - Measure what Home does on the Cut page. It is not Timeline Start: the viewer plays from an earlier frame to the frame where Home was pressed (4 cases).
 - Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page.
 - Measure Shift+`,` as a key, one side with a Ctrl+clicked edit, and `.` with a clip selected, on each page.
-- Measure Delete, Backspace, Shift+Backspace and Alt+Delete on the Cut page and on the Edit page.
+- Measure Delete on each page with a locked track, with clips selected on two tracks, and with an edit or a gap selected.
 - Measure the track header of the Cut page: a Solo icon, source controls, and the items of its menu, Change Track Type among them.
 - Measure Linked Selection, Link Clips and the out-of-sync box on the Cut page.
 - Measure Trim > Roll > Start to Playhead and End to Playhead on the Cut page.

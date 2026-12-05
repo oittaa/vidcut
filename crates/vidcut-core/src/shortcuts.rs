@@ -152,6 +152,7 @@ actions! {
     Split "split",
     Dissolve "dissolve",
     Delete "delete",
+    DeleteSelected "delete_selected",
     Lift "lift",
     Copy "copy",
     Cut "cut",
@@ -1263,15 +1264,22 @@ pub const SHORTCUTS: &[Shortcut] = &[
     own(
         Clips,
         Action::Delete,
-        &["Delete", "Backspace", "Shift+Backspace"],
+        &["Delete", "Shift+Backspace"],
         "Delete",
         Some(
-            "Removes the selected clips and subtitles. On Track 1 the gap closes: Track 1 holds \
-             the main story and never has holes. With volume keyframes selected, it removes only \
-             them. With a dissolve selected, it removes the dissolve and its Cross Fade. After a \
-             click in the Media tab, it removes the selected media from the pool instead, after \
-             asking.",
+            "Removes the selected clips and subtitles. On Track 1 the gap closes where no other \
+             track has a clip. On the Edit page, the frames of the clips go out of every track. \
+             With volume keyframes selected, it removes only them. With a dissolve selected, it \
+             removes the dissolve and its Cross Fade. After a click in the Media tab, it removes \
+             the selected media from the pool instead, after asking.",
         ),
+    ),
+    own(
+        Clips,
+        Action::DeleteSelected,
+        &["Backspace"],
+        "Delete Selected",
+        Some("Acts as Delete. On the Edit page, it leaves the gap."),
     ),
     own(
         Clips,
@@ -1806,6 +1814,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
     same(
         Nodes,
         Action::Delete,
+        "Delete the selected nodes",
+        Some("With points of a path selected, it deletes only those points."),
+    ),
+    same(
+        Nodes,
+        Action::DeleteSelected,
         "Delete the selected nodes",
         Some("With points of a path selected, it deletes only those points."),
     ),

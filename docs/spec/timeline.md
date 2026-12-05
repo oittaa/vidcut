@@ -74,7 +74,8 @@
 - The rules of Track 1 and of the other tracks are for the Cut page.
   - The Edit page has no main story track. Its Trim tool and the Sync Lock of each track decide the ripple (pp. 1061, 1074–1076).
 - **Track 1 is the main story (A-roll):**
-  - Insert, delete, move and trim on it ripple. Thus it never has gaps.
+  - Insert, delete, move and trim on it ripple.
+  - A delete closes only the part of the gap that the other tracks leave empty ([§8.4](editing.md#84-delete-pp-721-724725)). Thus Track 1 can have a gap under a clip of another track.
   - With **Ripple On** off, it behaves like the other tracks.
   - Alt held during a trim turns rippling off for that trim.
 - **Tracks 2+ are B-roll:**
@@ -253,7 +254,7 @@
   - A clip on another track is attached to the Track 1 picture under its first frame.
   - A clip that is linked to a Track 1 clip is attached to that clip instead. Thus the sound of a J/L cut moves with its picture.
   - It moves with that picture, split parts included.
-  - When that Track 1 clip is deleted, the attached clip goes where Track 1 closed up.
+  - When that Track 1 clip is deleted, the attached clip keeps its place and its frames. Track 1 closes up only to the end of the attached clip (4 cases, [§8.4](editing.md#84-delete-pp-721-724725)).
   - A trim of the tail of that Track 1 clip past the attached clip deletes the attached clip (p. 727).
   - A trim of its head moves the attached clip to the new start.
   - A Ripple Overwrite has its own rule. The new end is where the new clip ends. The old end is where the replaced part ended.

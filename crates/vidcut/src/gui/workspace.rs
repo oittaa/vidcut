@@ -2103,12 +2103,13 @@ impl Workspace {
             self.open_cue(&cue);
         }
         let lift = fired.pressed(Action::Lift);
-        if fired.pressed(Action::Delete) || lift {
+        let gap = fired.pressed(Action::DeleteSelected);
+        if fired.pressed(Action::Delete) || gap || lift {
             if self.pool_takes_keys() {
                 let selected = self.snap.selection.media.clone();
                 self.removing = (!selected.is_empty()).then_some(selected);
             } else if !self.delete_editor_keys() && !self.delete_keys() {
-                self.delete_key(lift);
+                self.delete_key(lift, gap);
             }
         }
         self.undo_keys(&fired);
@@ -2478,7 +2479,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn delete_key(&self, lift: bool) {
+    pub(super) fn delete_key(&self, lift: bool, gap: bool) {
         if self.delete_transition() {
             return;
         }
@@ -2491,7 +2492,8 @@ impl Workspace {
                 json!({ "range": format!("{a}f..{b}f"), "lift": lift }),
             );
         } else {
-            self.delete_selected(lift);
+            let edit = self.effects_page.page == Page::Edit;
+            self.delete_selected(lift || (gap && edit), edit);
         }
     }
 
