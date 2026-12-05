@@ -3623,6 +3623,34 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tool: bool,
     },
+    /// The picker of the qualifier: set the ranges of the qualifier of a
+    /// corrector from one pixel of the picture that comes into the
+    /// corrector. In `rgb`, each channel gets its place minus 2 to plus 2,
+    /// with a soft edge of 1. In `lum`, the luminance gets its place minus
+    /// 5 to plus 5, with a soft edge of 2.5. The `hsl` mode has no picker.
+    /// Undo takes the change back.
+    #[serde(rename = "grade.qualifier.pick")]
+    GradeQualifierPick {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
+        /// in place of its clip grade. Not with `layer`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<GroupGrade>,
+        /// The number of the corrector, from 1. Left out: node 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+        /// The frame that the picker reads, and whose keyframe changes.
+        /// Left out: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// The pixel, `[x, y]`, from 0 to 1 across and down the frame.
+        place: [f64; 2],
+    },
     /// Add a corrector to the grade of a clip, or with `timeline` to the
     /// timeline grade, as `add` says. Then the nodes get new numbers, as
     /// `made` of a link says. Returns the `node` number of the new node.
@@ -6889,6 +6917,9 @@ pub struct GradeNodeChange {
     /// -1 to 1. Above 0 the blur is less high, and below 0 less wide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_input_blur_ratio: Option<f64>,
+    /// The mode of the qualifier of a corrector: `hsl`, `rgb` or `lum`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_mode: Option<crate::model::QualifierMode>,
     /// The Hue Center of the HSL qualifier of a corrector, from 0 to 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_hue_center: Option<f64>,
@@ -6927,6 +6958,42 @@ pub struct GradeNodeChange {
     /// The Lum High Soft of the HSL qualifier, from 0 to 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_lum_high_soft: Option<f64>,
+    /// The Red Low of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red_low: Option<f64>,
+    /// The Red High of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red_high: Option<f64>,
+    /// The Red Low Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red_low_soft: Option<f64>,
+    /// The Red High Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red_high_soft: Option<f64>,
+    /// The Green Low of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green_low: Option<f64>,
+    /// The Green High of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green_high: Option<f64>,
+    /// The Green Low Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green_low_soft: Option<f64>,
+    /// The Green High Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green_high_soft: Option<f64>,
+    /// The Blue Low of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue_low: Option<f64>,
+    /// The Blue High of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue_high: Option<f64>,
+    /// The Blue Low Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue_low_soft: Option<f64>,
+    /// The Blue High Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue_high_soft: Option<f64>,
     /// The hue part of the HSL qualifier is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_hue: Option<bool>,
@@ -6936,7 +7003,16 @@ pub struct GradeNodeChange {
     /// The luminance part of the HSL qualifier is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_lum: Option<bool>,
-    /// The key of the HSL qualifier is turned over: 1 minus it.
+    /// The red part of the RGB qualifier is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red: Option<bool>,
+    /// The green part of the RGB qualifier is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green: Option<bool>,
+    /// The blue part of the RGB qualifier is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue: Option<bool>,
+    /// The key of the qualifier is turned over: 1 minus it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_invert: Option<bool>,
     /// The gain of the key of the qualifier in the key of the corrector,
@@ -7004,7 +7080,7 @@ pub enum GradePalette {
     /// The Key Input, the Qualifier controls and the Key Output, or the
     /// values of a key mixer.
     Key,
-    /// The HSL qualifier of the corrector.
+    /// The qualifier of the corrector: its mode and its ranges.
     Qualifier,
     /// The Custom curves of the corrector and their Intensity, and the Hue
     /// and Sat curves.

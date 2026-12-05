@@ -6,7 +6,8 @@ use serde_json::{Map, Value, json};
 use vidcut_av::screen::{ShotsOf, ShotsWanted};
 use vidcut_core::model::{
     BlendMode, Corrector, Grade, GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix,
-    KeyOutput, MATTE_KEYS, Picture, Project, Qualifier, Settings, SharedNode, Sizing, WindowKind,
+    KeyOutput, MATTE_KEYS, Picture, Project, Qualifier, QualifierMode, Settings, SharedNode,
+    Sizing, WindowKind,
 };
 use vidcut_core::ops::color_groups;
 use vidcut_core::ops::grade::{GradeOf, checked, corrector_checked, printed, taken_out};
@@ -406,7 +407,7 @@ fn badges(d: &GradeNode) -> Vec<Badge> {
         (
             std::iter::once(&d.qualifier)
                 .chain(d.keys.iter().map(|k| &k.qualifier))
-                .any(|q| !q.hsl_usual()),
+                .any(|q| !q.palette_usual()),
             icon::EYEDROPPER,
             "Qualifier",
         ),
@@ -569,11 +570,73 @@ fn qualifier_part(
     }
 }
 
-fn qualifier_body(ui: &mut Ui, changes: &mut Vec<Change>, q: Qualifier) {
-    let percent = (0.0, 100.0);
-    let step = 0.25;
+const QUALIFIER_MODES: [(QualifierMode, &str); 3] = [
+    (QualifierMode::Hsl, "HSL"),
+    (QualifierMode::Rgb, "RGB"),
+    (QualifierMode::Lum, "LUM"),
+];
+
+const RANGE_TEXTS: [&str; 4] = ["Low", "High", "L.Soft", "H.Soft"];
+
+const RGB_ROWS: [(&str, &str, [&str; 4]); 3] = [
+    (
+        "Red",
+        "qualifier_red",
+        [
+            "qualifier_red_low",
+            "qualifier_red_high",
+            "qualifier_red_low_soft",
+            "qualifier_red_high_soft",
+        ],
+    ),
+    (
+        "Green",
+        "qualifier_green",
+        [
+            "qualifier_green_low",
+            "qualifier_green_high",
+            "qualifier_green_low_soft",
+            "qualifier_green_high_soft",
+        ],
+    ),
+    (
+        "Blue",
+        "qualifier_blue",
+        [
+            "qualifier_blue_low",
+            "qualifier_blue_high",
+            "qualifier_blue_low_soft",
+            "qualifier_blue_high_soft",
+        ],
+    ),
+];
+
+fn qualifier_row(
+    ui: &mut Ui,
+    changes: &mut Vec<Change>,
+    (part, on): ((&str, &'static str), bool),
+    values: [(&'static str, &'static str, f64); 4],
+) {
     ui.horizontal(|ui| {
-        ui.strong("HSL");
+        qualifier_part(ui, changes, part, on);
+        for (text, field, v) in values {
+            slider(ui, changes, (text, field), v, 0.25, (0.0, 100.0));
+        }
+    });
+}
+
+fn qualifier_body(ui: &mut Ui, changes: &mut Vec<Change>, q: Qualifier) {
+    ui.horizontal(|ui| {
+        super::dialog::switch(ui, |ui| {
+            for (m, text) in QUALIFIER_MODES {
+                if ui.selectable_label(q.mode == m, text).clicked() && q.mode != m {
+                    changes.push(Change {
+                        field: "qualifier_mode",
+                        value: json!(m),
+                    });
+                }
+            }
+        });
         let mut invert = q.invert;
         if ui.toggle_value(&mut invert, "Invert").changed() {
             changes.push(Change {
@@ -582,42 +645,48 @@ fn qualifier_body(ui: &mut Ui, changes: &mut Vec<Change>, q: Qualifier) {
             });
         }
     });
-    ui.horizontal(|ui| {
-        qualifier_part(ui, changes, ("Hue", "qualifier_hue"), q.hue);
-        let rows = [
+    if q.mode == QualifierMode::Rgb {
+        let on = [q.red, q.green, q.blue];
+        let ranges = [
+            [q.red_low, q.red_high, q.red_low_soft, q.red_high_soft],
+            [
+                q.green_low,
+                q.green_high,
+                q.green_low_soft,
+                q.green_high_soft,
+            ],
+            [q.blue_low, q.blue_high, q.blue_low_soft, q.blue_high_soft],
+        ];
+        for (((text, part, fields), on), v) in RGB_ROWS.into_iter().zip(on).zip(ranges) {
+            let values = [0, 1, 2, 3].map(|i| (RANGE_TEXTS[i], fields[i], v[i]));
+            qualifier_row(ui, changes, ((text, part), on), values);
+        }
+        return;
+    }
+    let hsl = q.mode == QualifierMode::Hsl;
+    ui.add_enabled_ui(hsl, |ui| {
+        let hue = [
             ("Center", "qualifier_hue_center", q.hue_center),
             ("Width", "qualifier_hue_width", q.hue_width),
             ("Soft", "qualifier_hue_soft", q.hue_soft),
             ("Sym", "qualifier_hue_sym", q.hue_sym),
         ];
-        for (text, field, v) in rows {
-            slider(ui, changes, (text, field), v, step, percent);
-        }
-    });
-    ui.horizontal(|ui| {
-        qualifier_part(ui, changes, ("Sat", "qualifier_sat"), q.sat);
-        let rows = [
+        qualifier_row(ui, changes, (("Hue", "qualifier_hue"), q.hue), hue);
+        let sat = [
             ("Low", "qualifier_sat_low", q.sat_low),
             ("High", "qualifier_sat_high", q.sat_high),
             ("L.Soft", "qualifier_sat_low_soft", q.sat_low_soft),
             ("H.Soft", "qualifier_sat_high_soft", q.sat_high_soft),
         ];
-        for (text, field, v) in rows {
-            slider(ui, changes, (text, field), v, step, percent);
-        }
+        qualifier_row(ui, changes, (("Sat", "qualifier_sat"), q.sat), sat);
     });
-    ui.horizontal(|ui| {
-        qualifier_part(ui, changes, ("Lum", "qualifier_lum"), q.lum);
-        let rows = [
-            ("Low", "qualifier_lum_low", q.lum_low),
-            ("High", "qualifier_lum_high", q.lum_high),
-            ("L.Soft", "qualifier_lum_low_soft", q.lum_low_soft),
-            ("H.Soft", "qualifier_lum_high_soft", q.lum_high_soft),
-        ];
-        for (text, field, v) in rows {
-            slider(ui, changes, (text, field), v, step, percent);
-        }
-    });
+    let lum = [
+        ("Low", "qualifier_lum_low", q.lum_low),
+        ("High", "qualifier_lum_high", q.lum_high),
+        ("L.Soft", "qualifier_lum_low_soft", q.lum_low_soft),
+        ("H.Soft", "qualifier_lum_high_soft", q.lum_high_soft),
+    ];
+    qualifier_row(ui, changes, (("Lum", "qualifier_lum"), q.lum), lum);
 }
 
 fn key_mix_row(ui: &mut Ui, changes: &mut Vec<Change>, (i, m): (usize, KeyMix)) {
@@ -1464,8 +1533,12 @@ fn matte_menu(
             all.by_ref().take(list.clip.len()).for_each(|i| item(ui, i));
             ui.separator();
         }
+        let on = list.timeline.iter().any(|m| now == Some(m.id.as_str()));
         ui.add_enabled_ui(!list.timeline.is_empty(), |ui| {
-            ui.menu_button("Timeline Mattes", |ui| all.for_each(|i| item(ui, i)));
+            let arrow = egui::containers::menu::SubMenuButton::arrow_atom(None);
+            let button = egui::Button::selectable(on, "Timeline Mattes").right_text(arrow);
+            egui::containers::menu::SubMenuButton::from_button(button)
+                .ui(ui, |ui| all.for_each(|i| item(ui, i)));
         });
     });
 }
@@ -3245,6 +3318,46 @@ impl Workspace {
         };
         self.effects_page.pick_grade(vec![n], false);
         self.effects_page.grade_coming = Some((n, Instant::now()));
+    }
+
+    pub(super) fn qualifier_controls(&mut self, ui: &Ui, resp: &Response, picture: Rect) -> bool {
+        if self.effects_page.page != Page::Color
+            || self.effects_page.palette != GradePalette::Qualifier
+        {
+            return false;
+        }
+        let Some((of, _, stored)) = self.grade_shown() else {
+            return false;
+        };
+        let Some(n) = self.current_grade_node(&stored) else {
+            return false;
+        };
+        let frame = self.grade_frame(&of);
+        let grade = self.held_grade(&of, n).unwrap_or(&stored);
+        let corrector = grade
+            .node(n)
+            .is_some_and(|d| !d.tool.is_mixer() && !d.locked);
+        let mode = qualifier_held(grade, n, frame).map(|q| q.mode);
+        if of.clip().is_none()
+            || !corrector
+            || !matches!(mode, Some(QualifierMode::Rgb | QualifierMode::Lum))
+        {
+            return false;
+        }
+        let hover = ui.input(|i| i.pointer.hover_pos());
+        if hover.is_some_and(|p| picture.contains(p)) {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        }
+        if resp.clicked_by(egui::PointerButton::Primary)
+            && let Some(p) = resp.interact_pointer_pos().filter(|p| picture.contains(*p))
+        {
+            let at = (p - picture.left_top()) / picture.size();
+            let mut params = of.fields("clip");
+            params.insert("node".into(), json!(n));
+            params.insert("place".into(), json!([at.x, at.y]));
+            self.send("grade.qualifier.pick", Value::Object(params));
+        }
+        true
     }
 
     pub(super) fn current_grade_node(&self, g: &Grade) -> Option<u32> {

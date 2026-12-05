@@ -1,6 +1,12 @@
 # Color page
 
-- The 3D, RGB and Luma modes of the Qualifier, its pickers, and Matte Finesse.
+- The 3D mode of the Qualifier, a drag of a picker, and Add and Subtract Color Range.
+- The HSL picker. Its rule also gives the Hue and Sat values that the LUM picker sets.
+- Matte Finesse of the Qualifier: measure Blur Radius at other radii and frame sizes, and the rules of Clean Black and Morph.
+- The RGB qualifier with a switch off and soft edges: measure if the key gets Q.
+- The qualifier picker: measure if it reads the input or the output of the node.
+- Find why the LUM picker of Resolve sets Lum up to 0.001 higher than vidcut in 3 of 5 cases.
+- Find why a channel value exactly on a hard RGB edge gives the key 1 in one case and 0 in another.
 - Pitch and Yaw of Input Sizing. Measure their result first.
 - The other modes of the Sizing palette: Edit, Output, Node and Reference Sizing, and the Input Sizing presets.
 - Measure the order of Width, Height and the flips against Rotate in Input Sizing.
@@ -16,10 +22,6 @@
 - The Key palette of a matte node: Offset, Loop, Freeze, Lock Matte and the transform.
 - A drag of a pool clip into the Node Editor makes a matte node of it.
 - A picture of the matte in the matte node.
-- Measure why a matte stays on its frame 0 on a clip of a sequence numbered from 100.
-- Measure the name order of the Add Matte submenu with digits, capitals and spaces.
-- Measure the Add Node submenu of a matte node, and a copy of a grade with a matte node to another clip.
 - Alpha Output: keep the colors where the alpha of the media is 0, as Resolve does.
-- Measure an Alpha Output on a clip with a crop and on a clip with a soft edge.
 - A new timeline grade with no node, as Resolve has. vidcut starts it with one corrector.
 - Effects in a node of a grade. Effects Search on the Color page then puts its effect into the current node.

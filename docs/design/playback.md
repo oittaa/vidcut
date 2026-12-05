@@ -190,6 +190,7 @@ flowchart TD
   - Keys of the zoom of the text draw the title again on each frame. So does a title whose blocks move by different amounts.
   - All blocks of a title go into one picture before its opacity. Thus text at half opacity over the box does not show the box.
   - `burn` draws the letters of a Text title or a lower third one at a time on a `Canvas`. The exact place comes from `Title::seated_left` ([spec D65](../spec.md)).
+  - `hinted_left` gives the hinted left edge of the first letter of each line. The block grows by it on each side, and the lines move right by it.
   - A drawing's top is on a whole pixel. A scroll moves by whole pixels.
 - The live core puts a title that the user changes into the plan of the timeline (`Msg::PreviewTitle`). Thus the viewer shows it as an export does.
 - Each engine and export holds the drawings of the subtitles of its frame (`HeldTitles`). The frame at the playhead and the frame of an export keep them over the budget.

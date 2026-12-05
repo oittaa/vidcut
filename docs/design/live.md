@@ -634,7 +634,8 @@ The bar and the Jobs button:
 
 - The palette shows the current node of the grade of the clip at the playhead. During a drag, it shows the dragged grade (`Graded`).
   - Primaries, Curves, Qualifier, Window, AI Magic Mask 2, Key and Sizing at the top select the palette (`GradePalette`, `palette_bar`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
-  - The Qualifier palette draws the HSL values of the node (`qualifier_body`).
+  - The Qualifier palette draws the mode switch and the values of the mode (`qualifier_body`). In LUM, the Hue and Sat rows are gray.
+  - In RGB and LUM, a click on the viewer sends `grade.qualifier.pick` with the place of the click on the frame (`Workspace::qualifier_controls`). `Live::measuring` renders the frame on a worker thread first, as for Auto Color.
   - The Sizing palette (`Workspace::sizing_palette`) draws the Input Sizing of the clip at the playhead, with no node (`input_sizing::body`).
     - A field sends `grade.sizing.set` at the end of a drag, or after a typed value, as the Inspector does. Reset sends `grade.clear` with `palette` `sizing`.
   - The Curves palette draws a row of modes (`grade_curves::modes`). The shown mode (`CurveMode`) is in `EffectsPage`, and a click sends `gui.page` with `curve_mode`.
@@ -696,7 +697,7 @@ The bar and the Jobs button:
   - In List View, the label is in the row, and Node Label edits it there. The graph and the list use one edit field (`label_field`).
   - The badges of a corrector (`Badge`) come from the values that differ from the usual values (`badges`). The Keyframes badge comes from `GradeNode::is_animated`. Each grade edit keeps that state in `animated` (`edited`).
   - The Key badge comes from the Key Input, the Key Output and the Qualifier row of the node (`KeyInput::is_usual`, `KeyOutput::is_usual`, `Qualifier::row_usual`).
-  - The Qualifier badge comes from the HSL values of the node and of each keyframe (`Qualifier::hsl_usual`).
+  - The Qualifier badge comes from the mode and the values of the qualifier of the node and of each keyframe (`Qualifier::palette_usual`).
   - The Curves badge comes from `curves`, `curve_intensity` and the six Hue and Sat curves of the node and of each keyframe. The Primaries badge does not count them.
   - `Tile::locked` holds the lock of a node, a mixer too (`GradeNode::locked`). The graph shows a lock badge last. In List View, each row has a lock after the eye, and a click on it gives `Done::locked`.
   - The palette of a locked node drops its changes. Lock Node in the menu and the lock of a row send `grade.set` with `locked`.

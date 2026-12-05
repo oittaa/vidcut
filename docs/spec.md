@@ -966,7 +966,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - The clips of a locked track are stippled. The clips of a disabled track are dimmed.
 - A disabled clip is dull. A muted clip shows a mute icon.
 
-**Track headers** (pp. 647, 650, 678, 717): Enlarge (one track at a time), Lock, Solo (audio), Mute (audio) and Video Enable icons (D43).
+**Track headers** (pp. 647, 678, 717): Enlarge (one track at a time), Lock, Mute (audio) and Video Enable icons (D43).
 - The Mute of a video row shows the state of the audio track of its label.
   - A click sets each audio track that holds the linked sound of its clips to the other state. Other audio tracks do not change.
   - The tooltip is Mute Track or Unmute Track.
@@ -976,9 +976,10 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - Each icon has its own column from the left, the same on each track. A track without an icon leaves its column empty.
 - A subtitle track has Lock and Enable only, in the Lock and Video Enable columns.
 - The labels of the tracks (V1, A1, ST1) are plain text in a column at the right end of the headers. A line separates the column from the icons.
-- The Solo icon (S) is between Lock and Mute. A video track has no Solo (Resolve Studio 21.2.1).
-- The S of a track header is the S of the Mixer strip of that track. The Mixer shows each change of the header at once (4 cases).
-- vidcut: the S acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video track leaves its column empty.
+- A Solo icon (S) is between Lock and Mute.
+- On the Edit page, the S of an audio track header is the S of its Mixer strip. The Mixer shows each change at once (4 cases).
+- On the Edit page, a video track header has no Solo (Resolve Studio 21.2.1, p. 824). The Solo of a video row here is not measured.
+- vidcut: the S of an audio row acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video row leaves its column empty.
 - vidcut: the name of a track shows between the icons and the label, when the track has a name. A subtitle track always shows its name.
 
 **Automatic tools** (p. 690):
@@ -5917,21 +5918,30 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
       - With no clip matte, the submenu has only one line (1 clip).
       - The clip mattes and the timeline mattes are in name order, not in the order of their adding (4 menus).
       - `mk_[0000-0029].png` came before `mk10_[0000-0009].png` (1 menu).
+      - 9 clip mattes came in this order: `a 1`, `a_1`, `A1`, `a-1`, `a1x`, `a2`, `a10`, `b` and `B2` (1 menu).
+        - The digits sort by their value. Case does not count. A space and `_` come before a digit.
+        - `a-1` comes after `A1`. Thus `-` does not count in the first compare. The full rule is not measured.
+      - With a timeline matte on the node, Timeline Mattes and that matte have a check mark (1 case).
       - Select Matte shows a check mark on the matte of the node. Add Matte shows none.
     - Add Matte puts the matte node below and to the left of the node. Its Alpha goes to the key input of the node.
     - A new matte node has Use Lum for Alpha Output on.
     - The menu of a matte node: Reset Node Grade, Node Label, Node Color, Lock Node, Add Node and Delete Node.
       - Then it has Use Lum for Alpha Output and Select Matte.
+    - The Add Node submenu of a matte node has one item: Add Serial, with Alt+S (3 nodes).
     - Select Matte changes the file of the node. The label changes to the new name, and the links stay (5 changes).
       - It turns Use Lum on for a file with no alpha, and off for a file with alpha (3 changes).
     - The node shows the name of its file. A long name is cut at the width of the node, with "..." (3 nodes).
       - The Node Label field has the full name (2 nodes).
-    - A drag of a pool clip into the Node Editor gives a matte node with no links. The file becomes a clip matte of the clip (1 case).
+    - A drag of a pool clip into the Node Editor gives a matte node at the drop point, with no links (3 cases).
+      - The file becomes a clip matte of the clip, the last in the order of their adding (3 cases).
+      - A drag of a clip matte gives no node (3 cases).
+      - A drag of a timeline matte gives a matte node. The file also becomes a clip matte, and stays a timeline matte (1 case).
     - The matte frame is the source frame of the clip, from the first frame of the file (5 cases).
       - The numbers in the file names of the matte and the source timecode do not count.
       - A matte with fewer frames loops: the matte frame is the source frame modulo its number of frames (5 cases).
       - A still matte is on each frame (1 case).
-      - On a clip of a sequence numbered from 100, each matte stayed on its frame 0 (4 mattes, 1 clip). The cause is not measured.
+      - The numbers of an image sequence do not count. Sequences from 0, 1, 10 and 100 gave the same frames (12 cases).
+      - A clip that a script made with a source range outside its file stayed on matte frame 0. Its frames are not measured.
     - The matte fits into the frame, in the middle (3 cases). Each output is 0 outside the picture of the matte.
       - The edges of a scaled matte ring. The values go below 0 and above 1, with no clip (2 cases).
     - Red, Green and Blue give the channels of the file. Use Lum does not change them, and the alpha does not multiply them.
@@ -5943,6 +5953,33 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - Delete Node on a matte node removes its link. The key input of the node then gives 1, and Undo gives back both (1 case).
     - The remove of a clip matte keeps the matte nodes that use it, with their labels and links (3 cases).
       - Each output then gives 0, and Select Matte shows no check mark. Undo gives back the matte (1 case).
+    - The remove of a timeline matte that matte nodes use opens no dialog (3 cases).
+      - Each output then gives 0. The nodes keep their labels and links. Select Matte shows no check mark (3 cases).
+      - Undo gives back the matte, the last in the pool, and the same values (3 cases).
+    - A copy of a grade to another clip by `CopyGrades` of the script API gives each matte node a matte of that clip:
+      - A clip with a clip matte of the same file gets that clip matte (4 targets).
+      - Else, a clip with clip mattes gets the first of them in the order of their adding, not of their names (4 targets).
+      - Else, the clip gets the first timeline matte (3 targets). It is not the first by name. The order of adding is 1 case.
+      - The label of the node becomes the name of that matte. A node on a timeline matte keeps it on each clip (4 targets).
+      - Not measured: timeline mattes in other bins, and a copy in the Node Editor.
+    - The Key palette of a matte node, on 1920 x 1080:
+      - With Lock Matte on, the matte follows the Zoom, Pan and Rotation of the Edit page (3 cases).
+      - With Lock Matte off, it does not follow them (3 cases). Then the transform of the Key palette acts (7 renders).
+      - With Lock Matte on, that transform does not act. Its fields are grey and keep their values (3 cases).
+      - A unit of Pan or Tilt is 1/4096 of the frame on its axis: Pan 300 moves 140.6 pixels (3 cases, 2 axes).
+        - The Pan of the Edit page is in pixels. Not measured: another frame size.
+      - A positive Pan moves the matte right, and a positive Tilt moves it up. Zoom acts about the middle of the frame (2 cases).
+      - Rotate 90 turns the matte the other way from Rotation 90 of the Edit page (1 case each).
+      - A Pan of a part of a pixel resamples the matte, and its edges ring (2 cases).
+      - The matte frame is (s + Offset) modulo its number of frames N. s is the source frame from the first file (12 cases).
+      - With Freeze on and Loop off, the matte frame is Offset on each frame. With Offset outside 0 to N − 1, each output is 0 (5 cases).
+      - Lock Matte does not change the matte frame (5 cases).
+      - The settings stay after Select Matte, also to a timeline matte (4 cases). A copy of the grade takes them along (4 targets).
+    - The picture in a matte node and in the Key palette is its Alpha output in gray (3 mattes).
+      - Thus it is the luma with Use Lum on, and the alpha of the file with it off. The colors do not show.
+      - The node makes its picture at Select Matte, on the frame of the playhead. It does not follow the playhead (2 moves).
+      - The picture in the Key palette follows the playhead (2 frames).
+      - After the remove of a timeline matte, the node picture is black. After the remove of a clip matte, it stays.
   - vidcut:
     - `grade.add` with `matte` adds a matte node of the pool item `matte`. With `node`, it acts as Add Matte on that corrector.
     - `grade.connect` with `key` and `output` 1, 2 or 3 links Red, Green or Blue. These go only to a key input or the Alpha Output.
@@ -5950,13 +5987,21 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - A matte node takes the item of its clip, the clip mattes of that item and the timeline mattes.
     - Only the clip grade of a clip of a file has matte nodes. Group grades, the timeline grade, compound clips and generators have none.
     - The menu of a corrector ends with Add Matte. The menu of a matte node has no Reset Node Grade, and vidcut has no Node Color.
-    - The Add Node submenu of a matte node has Add Serial (not measured).
-    - In the name order, a mark comes before a digit and a digit before a letter, as measured. Other names are not measured.
+    - The Add Node submenu of a matte node has Add Serial with Alt+S, as measured.
+    - The name order:
+      - Case does not count. A run of digits counts as its value. A mark comes before a digit, and a digit before a letter.
+      - `-` does not count at first. Of two names that are then the same, the one with fewer `-` comes first.
+      - These rules give the measured orders. Other names are not measured.
+    - With a timeline matte on the node, Timeline Mattes and that matte have a check mark, as measured.
     - The matte goes through the input stage of a clip: decode, input colors and the fit. Thus its edges ring as the edges of a clip ring.
     - vidcut has no Data Level. A video matte gives the luma of Auto.
-    - On a clip of a sequence numbered from 100, the matte frame counts from the first file too ([todo](todo/color-page.md)).
-    - The matte follows the clip as the windows do: it moves with the Edit Sizing of the clip (not measured).
-    - A removed matte acts as measured. The remove of a timeline matte acts the same (not measured).
+    - The matte frame counts from the first file, as measured.
+    - The matte follows the Edit Sizing of the clip, as with Lock Matte on.
+    - The remove of a clip matte or of a timeline matte acts as measured.
+    - A grade that comes from another clip gets the mattes of its new clip, by the measured rule of `CopyGrades`.
+      - This holds for `grade.apply`, a still and Append Node Graph. `grade.paste` gives no matte node.
+      - A node on the item of the other clip follows the same rule (not measured).
+      - With no matte for it, the node keeps its item. Use Lum stays as it was (not measured).
     - The Key palette of a matte node and a drag of a pool clip into the Node Editor are not in vidcut ([todo](todo/color-page.md)).
     - A matte node shows no picture of its matte ([todo](todo/color-page.md)).
 
@@ -5990,6 +6035,18 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
       - A node with no tools on a clip with alpha gave A = 1, but RGB = fg × the alpha of the media.
       - With 2 layers and no link in layer 1, A was 0.25 over V1, and the bg was not under it.
       - A layer 2 with no Alpha Output after a Key Output Gain of 0.5 gave A = 1.
+  - Measured with an Edit page crop and Softness on the clip, in the same renders (13 frames):
+    - With no Alpha Output, the crop gives A: 0 outside the crop, and the fade of the soft edge. RGB is fg × A (4 cases).
+    - With an Alpha Output, A outside the crop is its value. The crop does not cut it (3 cases: 0.5, 0.25 and 1).
+      - The picture is black outside the crop. Thus the RGB is 0 there, and the composite is bg × (1 − A).
+      - With A = 1, the cropped part is opaque black over the tracks below.
+    - The node graph gets the cropped picture. The luma of the RGB of a node is 0 outside the crop (1 case).
+    - With an Alpha Output and a Softness, the RGB is fg × A to the outer end of the fade, and 0 past it (2 cases).
+      - Neither the RGB nor A has the fade there.
+      - Thus the crop gives the colors with no fade, and the fade only in the alpha. The Alpha Output takes the place of that alpha.
+    - The fade has the length and the shape of the soft edges of D75 ([§12](#12-decisions-on-gaps-and-contradictions)) in 3 cases.
+      - At a corner, A is not the product of the two fades (1 case).
+    - Not measured: a qualifier key with a crop, and the fade on another clip size or timeline size.
   - vidcut:
     - `grade.alpha.add` adds an Alpha Output to the clip grade of a clip. `grade.alpha.remove` removes it with its link.
     - The menu of the empty Node Editor has Add Alpha Output after Add Node. Remove Alpha Output follows while the grade has one.
@@ -5999,7 +6056,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
       - A splitter output does not link to it, as it does not link to a key input (not measured).
       - A deleted node whose input comes from a splitter leaves the Alpha Output with no link (not measured).
     - The value takes the place of the alpha of the clip, as measured. The alpha of the media is not in it.
-      - The crop and the soft edge of the clip are not in it either (not measured).
+      - The crop and the soft edge of the clip are not in it either, as measured. Outside the crop, the RGB is 0.
       - Where the alpha of the media is 0, the picture has no colors. There, the RGB is 0, not fg × A ([todo](todo/color-page.md)).
     - An Alpha Output with no link gives A = 1, as measured.
     - The 1-case results above follow the rules (not measured).
@@ -6816,6 +6873,11 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The Qualifier Invert of the Key palette also inverts the key of the palette. The Output Invert inverts the key of the whole node (p. 3263).
   - A qualifier key and a window give the intersection of the two keys (p. 3263).
   - The Key palette has the Qualifier controls (p. 3436).
+  - One click of the picker samples one pixel. A drag samples a range of pixels (p. 3247).
+  - The RGB mode keys a range and a softness of the red, the green and the blue channel (p. 3254).
+  - Each channel has Low, High, Low Soft and High Soft (p. 3255).
+  - The Luma mode keys the luma alone. It is the HSL mode with Hue and Sat off, and it turns off their controls (p. 3255).
+  - The Luma mode has Lum Low, High, Low Soft and High Soft (p. 3256).
 - With YRGB, a Rec.709 timeline and no color management:
   - The usual values are Hue Center 50, Width 100, Soft 0 and Sym 50. Sat and Lum have Low 0, High 100, L.Soft 0 and H.Soft 0. The three switches are on.
   - A new node with HSL and the usual values gives the key 1 at each pixel.
@@ -6839,8 +6901,40 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Thus a switch that changes nothing, such as Lum off at Low 0 and High 100, changes the soft shape.
   - With a window w in the node, the qualifier key x folds as a key input does ([§8.21](#821-color-page-nodes-pp-33853399-34093415)). x is the key after the Gain, the Offset and the Invert of the row.
     - Matte gives clamp(1 − U(1 − Q(w), 1 − x)). Mask gives clamp(U(Q(w), x)).
+- The RGB and LUM modes, measured on a chart of ramps and flat patches, with the key on the Alpha Output:
+  - The mode buttons at the top right of the palette are HSL, RGB, LUM and 3D, from left to right.
+  - A channel value c of RGB has the place 50 + 25 c on the 0 to 100 scale. Thus 0 to 100 is c −2 to 2, as for Lum.
+  - Each channel has the edges of Sat and Lum (4 cases, max error 5.6e-7).
+  - The RGB key is the smallest key of the channels. It is not the product (3 cases with two or three soft channels on one pixel).
+  - With the three switches on, the RGB key has no Q.
+  - A switch off makes the fields of its channel gray. The key does not use that channel (1 case, with hard edges).
+  - A channel value exactly on a hard edge gave the key 1 in one case and 0 in another. The cause is not measured.
+  - The LUM key is the HSL key with Hue and Sat off. It is Q of the Lum key (3 cases, max error 1.2e-6).
+    - Y has the exact Rec. 601 weights. An HSL key with Hue and Sat off and the same Lum gave the same render (1 case).
+  - One click of the picker on a flat patch:
+    - In RGB, each channel gets Low q − 2, High q + 2, L.Soft 1 and H.Soft 1. q is the place of the channel value (3 cases).
+    - In LUM, Lum gets Low L − 5, High L + 5, L.Soft 2.5 and H.Soft 2.5. L = 50 + 25 Y of the pixel (5 cases).
+    - The LUM values are not rounded. For Y = 0.5835, the key fits Low 59.587.
+    - In LUM, the picker also sets the gray Hue and Sat values. Their rule is not measured.
+  - The Lum fields show 0.1 more than the typed value ([gotchas](gotchas.md#resolves-edits)).
+  - Blur Radius 20 of Matte Finesse blurs an RGB key of a 1920×1080 frame. The blur is a Gaussian with an sd of 2.14 px (1 case).
 - vidcut:
-  - Qualifier at the top of the palette selects the Qualifier palette. It has the HSL mode, with the same key.
+  - Qualifier at the top of the palette selects the Qualifier palette. A switch selects HSL, RGB or LUM. Each mode has the measured key.
+  - RGB shows a Red, a Green and a Blue row. LUM shows the HSL rows with Hue and Sat gray.
+  - `grade.set` with `qualifier_mode` sets the mode. The `qualifier_red_`, `qualifier_green_` and `qualifier_blue_` values set the RGB ranges.
+  - In RGB, the usual values are Low 0, High 100 and soft 0, with the three switches on (not measured).
+  - In RGB with a switch off, the key goes through Q, as in HSL (not measured). With the three switches off, the key is 1.
+  - LUM uses the Lum values of HSL. A change of mode keeps the values of the other modes (not measured).
+  - The picker works in RGB and LUM. A click on the viewer, or `grade.qualifier.pick`, reads one pixel of the picture that comes into the corrector.
+    - The pixel is at the place of the click on the frame. Which picture Resolve reads is not measured: the input or the output of the node.
+    - It sets the ranges as measured, with a value past an end at that end (not measured). It is one undo step.
+    - It leaves the switches. In LUM, it leaves the Hue and Sat values.
+    - A locked node refuses it, as it refuses `grade.set`. The viewer then shows no picker.
+  - Measured against the renders of the RGB and LUM cases above, on the same chart:
+    - The typed RGB and LUM cases give the key within 2.6e-6. The RGB picker cases give it within 1.3e-5.
+    - The LUM picker cases give it within 5.2e-4. In 3 of 5 cases, the Lum values of vidcut are up to 0.001 lower ([todo](todo/color-page.md)).
+    - A channel value exactly on a hard edge gives the key 1. Thus 3 patches of 2 cases differ from Resolve.
+  - The HSL picker, a drag of the picker, the 3D mode and Matte Finesse come later ([todo](todo/color-page.md)).
   - The palette has Invert, and the switch and the four values of each part.
   - The Key palette has the Qualifier row after the Key Output: Invert, Matte, Gain and Offset.
   - `grade.set` with the `qualifier_` values. It refuses a value past an end, and a Soft above 2 times Width.
@@ -6848,10 +6942,9 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - A typed Soft stays as it is.
   - The qualifier reads the picture that comes into the corrector. A gray pixel has the hue 0.
   - A qualifier at its usual values gives no key.
-  - Each keyframe of a corrector holds its qualifier. The values blend as the values of the corrector do. The switches and the buttons change on the frame of the next keyframe.
-  - Reset in the Qualifier palette resets the HSL values. Reset in the Key palette also resets the Qualifier row.
-  - The node shows a Qualifier badge when the HSL values are not at their usual values. The Qualifier row counts for the Key badge.
-  - The 3D, RGB and Luma modes, the pickers and Matte Finesse come later ([todo](todo/color-page.md)).
+  - Each keyframe of a corrector holds its qualifier. The values blend as the values of the corrector do. The mode, the switches and the buttons change on the frame of the next keyframe.
+  - Reset in the Qualifier palette resets the mode and the values. Reset in the Key palette also resets the Qualifier row.
+  - The node shows a Qualifier badge when the mode or the values are not at their usual values. The Qualifier row counts for the Key badge.
 
 ### 8.29 Magic Mask (pp. 3281–3289, 3292, 3296–3297)
 
@@ -10507,7 +10600,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - For a cue placed in the middle, the middle of the block is at 50%. For a cue at the top, it is at 20%.
   - An export at another size scales the whole picture, thus these pixels too.
   - The font is Open Sans where it is installed, else the sans-serif font of the system.
-  - For scripts that the font does not have, the system's fonts are used.
+  - A letter that the font does not have comes from the fonts that a title uses for it (D65).
   - Cues that show together at one place are one block, in the order they start.
   - HDR white is 203 cd/m², the graphics white of ITU-R BT.2408.
   - A track's style (`track.set`, the Subtitle Track section of the Inspector) replaces that look where it is set:
@@ -10673,6 +10766,30 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - The font's kerning also goes across a space, a hyphen and a slash, inside one style. A change of style stops it, and tracking keeps it.
     - A scroll and subtitles do not have this kerning across words (not measured)
     - Each letter goes over the letters before it. A letter has only its fill, with no edge around it.
+    - A letter that the font does not have comes from another font (measured in Resolve Studio 21.2.1, 45 Text titles at 192):
+      - Resolve takes it from the first of these fonts that has it:
+        - Segoe UI Emoji, for a letter with an emoji look (Unicode `Emoji_Presentation`), such as ⚡, 😀 and ☕ (7 letters).
+        - Tahoma. Resolve's title text has the body font `MS Shell Dlg 2`, and Windows gives Tahoma for it.
+        - The fonts that Windows links to Tahoma (`SystemLink`), in their order:
+          - MS UI Gothic, PMingLiU, SimSun, Gulim, Yu Gothic UI, Microsoft JhengHei UI, Microsoft YaHei UI, Malgun Gothic, Segoe UI Symbol
+      - The font of the title does not change this list (Arial, Georgia, Times New Roman, Segoe UI and Microsoft Sans Serif).
+      - Segoe UI and Microsoft Sans Serif have link lists of their own. Resolve does not use them (6 cases).
+      - The order shows in 13 letters. 峯, ♔ and Ⓐ come from MS UI Gothic. 们, 这 and 门 come from SimSun before Yu Gothic UI and YaHei UI. ก comes from Tahoma before Leelawadee UI.
+      - A letter with a text look, such as ❤, ✈ and ☀, comes from the list, also where Segoe UI Emoji has it (5 letters).
+      - A letter in none of these fonts came from Ebrima, Nirmala UI or Calibri. In the 4 cases where more fonts have the letter, the font is the first family by name. Not measured: whether this is the rule.
+    - vidcut takes such a letter from the same fonts in the same order, where they are installed. Then it uses the fonts of the system for the script of the letter.
+      - Thus vidcut gives the font of Resolve in 39 of the 45 cases. The 6 others are letters in none of the listed fonts ([todo](todo/titles.md)).
+      - Subtitles and Text+ take their missing letters from the same fonts (not measured).
+    - A family name can name one face of a variable font (measured in Resolve Studio 21.2.1, 15 Text titles at 96):
+      - The name of a face draws that face (9 cases in 3 fonts). Examples are "Cascadia Code Light", "Sitka Text Semibold" and "Segoe UI Variable Display Light".
+      - A name has 31 letters at most. "Segoe UI Variable Small Semibol" draws its face, and the full name of 32 letters draws Tahoma (1 case).
+      - The family of the font draws its Regular face at weight 400 (3 cases). At 700, it draws its Bold face, with no false bold (3 cases).
+      - Bahnschrift draws a narrow face for its family name. vidcut does not copy this fault ([gotchas](gotchas.md#resolves-renders)).
+    - vidcut gives such a name to each face whose axes other than weight are at the font's defaults:
+      - The name is the family, then the names of the face's axis values in the order of the font's `STAT` table, cut to 31 letters.
+      - It leaves out Regular, Bold and Italic, and each name that the table marks as elidable.
+      - The face draws at its own weight. Thus vidcut draws the face of Resolve in the 10 cases with such a face.
+      - It does not find a face with another optical size or width, such as Sitka Small ([todo](todo/titles.md)).
     - Curves are straight lines within 1/6 of a pixel.
     - Zoom draws the letters as the bigger font. The height of a line is its height at zoom 1, in whole pixels, times the zoom.
     - A scroll keeps hinted letters. Subtitles keep them too.
@@ -10697,7 +10814,15 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
       - Otherwise, it is the font's own width of X, rounded.
     - The space on a letter goes toward 0, to a step of 1/64 of a pixel.
     - After the last letter of a line, a negative value takes 1 pixel at most off the block.
-    - A block is wider than these rules when a letter at an end has ink outside its advance.
+    - A letter at the start of a line with ink left of its advance makes the block wider (measured in Resolve Studio 21.2.1):
+      - Its pad is the left edge of the letter's outline, with the font's hinting for one-bit drawing at the size in whole pixels. The pad is that edge, rounded to a whole pixel, as a positive number.
+      - The block is wider by the pad on each side. The line starts the pad from the left of the block.
+      - Thus Arial j pads 4 pixels at 96 and 9 at 192. Arial A pads 1 at 96 and none at 192.
+      - This rule gives the block width of all 20 measured lines at 96 and 192. The fonts are Arial, Times New Roman, Georgia, Segoe UI, Calibri and Verdana.
+      - It also gives the start of the line within 0.4 pixels in 28 lines, with Gabriola.
+    - A letter at the end of a line with ink right of its advance also makes the block wider. The pad is 1.2 to 1.9 times that ink in 22 lines. No exact rule fits them.
+    - vidcut pads the start as above, and it does not pad the end ([todo](todo/titles.md)).
+      - A block of several lines takes the largest pad of its lines (not measured).
     - A scroll has no line spacing, tracking or case, as in Resolve's own Scroll.
     - Font case is `mixed`, `upper`, `lower`, `small` or `title`: Mixed, All Caps, All Lowercase, Small Caps and Title Caps (p. 1184).
     - `small` draws small letters as capitals at 0.7 of the size in whole pixels at zoom 1, rounded to a whole pixel. The zoom scales it.
@@ -10941,10 +11066,18 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - A Text title takes the alignment of its first line and the `anchor` of its group. The manual gives one alignment and one anchor for the entire title (p. 1178).
   - **A Scroll** has these parts:
     - a `Text` group, with its plain `text` and its `position`. The x of the position is the anchor's column in a text box as wide as the picture, the middle by default.
-    - a `Formatting` group, with its `font` as Qt writes one, its `size` in points (pixels, as above), its `alignment`, `anchor` and `color`. The `alignment` is 0 left, 1 middle or 2 right in that box.
+    - a `Formatting` group, with its `font` as Qt writes one, its `size`, its `alignment`, `anchor` and `color`. The `alignment` is 0 left, 1 middle or 2 right in that box.
     - then `Drop Shadow` and `Background`, with no `Stroke`
   - vidcut writes the left edge, middle or right edge of its lines there, in plain text, because Resolve's Scroll has no rich text.
   - vidcut reads a Scroll back with no outline.
+  - The `font` of a Scroll gives the unit of its `size` (measured in Resolve Studio 21.2.1, 42 cases in 5 fonts):
+    - A size in pixels, as in `Arial,-1,58,…`: the em is `size` pixels (25 cases at 48 to 144).
+    - A size in points, as in `Arial,8.25,-1,…`: the em is `size` × 4/3 pixels, rounded to a whole pixel (14 cases, and 1 from the Inspector).
+    - Thus a `size` of 100 in points draws an em of 133 pixels, and 101 draws 135.
+    - The points in the `font` have no effect. 8.25, 12 and 30 give the same picture.
+    - Resolve's own Scroll writes a size in pixels. A font picked in the Inspector writes a size in points ([gotchas](gotchas.md#resolves-renders)).
+  - vidcut writes a size in pixels. It reads a size in points as its em in pixels. Thus 100 in points comes in as 133.
+    - The line distance and the start of a Scroll with a size in points are not measured. vidcut gives them from the em, as for a size in pixels.
   - vidcut reads the generators that it draws (§8.17). It carries the other generators.
   - Resolve writes Text+ as a `MissingReference`, and loses it itself.
   - vidcut reads Text+ as a clip with no media (D40).

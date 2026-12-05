@@ -244,6 +244,11 @@ roxmltree = "0.21"
 unicode-segmentation = "1.13"
 # Small letters for a title's Small Caps. Apache-2.0.
 unicode-general-category = "1.1"
+# The script of each letter, for the fallback fonts of a title. The version
+# that cosmic-text takes. MIT or Apache-2.0.
+unicode-script = "0.5"
+# Letters that draw as emoji, for their fallback font. MIT or Apache-2.0.
+unicode-properties = { version = "0.1", default-features = false, features = ["emoji"] }
 # Checks media already unpacked from a bundle against its CRC-32.
 crc32fast = "1.5"
 # SHA-256: media fingerprints, to tell a moved file from another one when

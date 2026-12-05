@@ -369,6 +369,13 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - The face must have the weight of the text, or a `wght` axis that includes that weight.
   - Else cosmic-text uses its fallback fonts. For example, the only face of `Marlett` has weight 500, and text at weight 400 does not use it.
   - `with_face_weight` in `burn.rs` gives the text the weight of the face that fontdb selects, or the nearest weight on its axis.
+  - A face that `add_instance_faces` adds keeps its own weight.
+- **fontdb keeps one face for a variable font** (0.23).
+  - Windows gives a family name to each named instance of the font, such as "Cascadia Code Light".
+  - fontdb does not read the named instances. Thus it finds no face for these names.
+  - `add_instance_faces` in `burn.rs` adds a face with that name and weight for each named instance whose other axes are at their defaults.
+- **cosmic-text varies only the `wght` axis of a font** (0.19).
+  - Thus it cannot draw a named instance with another optical size or width, such as Sitka Small.
 - **cpal's `device_by_id` misses ALSA's devices** (0.18).
   - It adds a device number to the id that it looks for (`sysdefault:CARD=PCH,DEV=0`). The listed ids do not have this number.
   - Thus a device chosen from the list would play on the default, with no message.
@@ -792,6 +799,12 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Grade copies and Gallery stills show the same values. A typed Width shows as typed.
   - The renders use the typed value. A render with a typed Soft 20 at Width 10 matches Soft 20 within 2e-4.
   - vidcut does not copy this fault. A typed Soft stays as typed ([spec §8.28](spec.md#828-qualifier-pp-32383256-3263-3436)).
+- **The Lum fields of the qualifier show 0.1 more.**
+  - In the HSL and LUM modes, a typed Lum value shows 0.1 more after the clip is selected again. Typed 20, 80, 10 and 20 showed 20.1, 80.1, 10.1 and 20.1.
+  - A typed Low 55 showed 55.1 at once. A typed High 70 showed 70.0.
+  - The renders use the typed value. With 0.05 or 0.1 more on the four values, the errors are 3.2e-3 or more (3 cases).
+  - The RGB fields show the typed value (2 cases).
+  - vidcut does not copy this fault. A typed value stays as typed ([spec §8.28](spec.md#828-qualifier-pp-32383256-3263-3436)).
 - **Two eases do not stay on the Center and the Offset of a title.**
   - The Center of the Background and the Offset of the Drop Shadow are `POINTF` values.
   - On them, Ease Out on the first key and Ease In on the last key do not stay set.
@@ -1127,7 +1140,8 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - The file writes the font `Arial,8.25,-1,5,127,0,0,0,0,0,Regular`.
   - The letters are those of Arial Black: the stem of the H is 0.305 of its height, as in `ariblk.ttf`. In Arial, it is 0.132.
   - The family of `ariblk.ttf` in its typographic names is Arial, with the face Black.
-  - vidcut does not copy this fault. It draws Arial for the family Arial ([spec §8.14](spec.md#814-titles-pp-762764-11761178)).
+  - The letters also get larger. The Size stays, but the file now gives it in points, and the em is 4/3 of it ([spec D67](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - vidcut does not copy these faults. It draws Arial for the family Arial ([spec §8.14](spec.md#814-titles-pp-762764-11761178)). A font picked in the Title section keeps the size of the letters.
 - **Stretch makes a file with pixels that are not square too wide.**
   - Stretch scales the stored pixels to the frame. Then the pixel aspect ratio makes the picture wider again.
   - Thus the picture is W × PAR wide, and it goes out of the frame at the left and the right.

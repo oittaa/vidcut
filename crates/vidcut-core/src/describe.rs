@@ -528,6 +528,7 @@ pub fn describe_at(
         ),
         "grade.clear" => format!("Reset the grade of {}", d.clips("clips")),
         "grade.auto_color" => format!("Auto Color on {}", d.clips("clip")),
+        "grade.qualifier.pick" => format!("Pick the qualifier range of {}", d.clips("clip")),
         "gallery.grab" if d.params["memory"].is_string() => {
             format!("Save Memory {} at {}", d.text("memory"), d.time("at"))
         }
