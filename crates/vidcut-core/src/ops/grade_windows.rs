@@ -329,14 +329,16 @@ fn moves_checked(moves: &[WindowMove]) -> Result<()> {
             "the Frame mode keyframes of a window go by frame, one on a frame",
         ));
     }
-    match (moves.iter()).all(|m| {
-        [m.size, m.pan, m.tilt, m.rotate]
-            .iter()
-            .all(|v| v.is_finite())
-    }) {
+    let finite = |m: &WindowMove| {
+        let one = [m.size, m.aspect, m.pan, m.tilt, m.rotate, m.opacity];
+        let edges = [m.inside, m.outside];
+        (one.iter().chain(&edges).chain(&m.soft)).all(|v| v.is_finite())
+            && m.points.iter().flatten().all(|v| v.is_finite())
+    };
+    match moves.iter().all(finite) {
         true => Ok(()),
         false => Err(Error::invalid(
-            "each Frame mode keyframe takes four numbers",
+            "each number of a Frame mode keyframe must be finite",
         )),
     }
 }
@@ -519,19 +521,23 @@ pub fn set_frame(
             .placed_at(frame as f64)
             .shape;
         let count = corners(&shape).len();
-        let (recounted, kept) = match &moved.points {
-            Some(q) if q.len() != count => (Some(q.clone()), None),
-            q => (None, q.clone()),
+        let (inner, outer) = match &shape {
+            WindowShape::Curve { inner, outer, .. } => (inner.is_some(), outer.is_some()),
+            _ => (false, false),
         };
-        if let Some(q) = recounted {
-            let points = WindowChange {
-                points: Some(q),
-                ..WindowChange::default()
-            };
-            keyed(g, (n, i), (Some(frame), profile), |w| changed(w, &points))?;
+        let clip = WindowChange {
+            points: moved.points.clone().filter(|q| q.len() != count),
+            inside: moved.inside.filter(|_| inner),
+            outside: moved.outside.filter(|_| outer),
+            ..WindowChange::default()
+        };
+        if clip != WindowChange::default() {
+            keyed(g, (n, i), (Some(frame), profile), |w| changed(w, &clip))?;
         }
         let rest = WindowChange {
-            points: kept,
+            points: moved.points.clone().filter(|_| clip.points.is_none()),
+            inside: moved.inside.filter(|_| clip.inside.is_none()),
+            outside: moved.outside.filter(|_| clip.outside.is_none()),
             ..moved.clone()
         };
         if rest == WindowChange::default() {

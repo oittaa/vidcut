@@ -1394,7 +1394,8 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - `Grade::at` also keeps only the matrix of each window track on its frame (`WindowTrack::held`, `Grade::is_tracked`).
   - `Grade::at` gives each window with its Frame mode keyframes on its frame (`GradeWindow::placed_at`). The result has no `moves`.
     - A Frame mode keyframe holds a change of each number of the window, not the values (`GradeWindow::moved`).
-    - A change in Clip mode then moves the window on all keyframes, as in Resolve.
+    - A change in Clip mode then moves the window on all keyframes. Resolve does this for Size and Pan.
+    - `GradeWindow::moved` and `GradeWindow::unmoved` add and take off the change with no limit, so each undoes the other. `GradeWindow::bounded` puts each number in its range where the window is drawn or keyed.
     - A change of the points counts only on a shape with the same number of points (`WindowMove::points`).
     - The keyframes of a window and its Frame mode keyframes make one list (`listed_around`). On a tie, the keyframe of the window comes first.
     - Next to a Frame mode keyframe, the window blends linearly. Between two keyframes of the window, `GradeWindow::at` gives it.

@@ -11776,7 +11776,7 @@ fn window_run(p: &Project, request: &Request, playhead: Option<i64>) -> Result<W
     let start = ops::grade::frame_of(p, &of, t)?;
     let shown = crate::model::GradeWindow {
         track: w.track.as_ref().and_then(|k| k.held(start)),
-        ..w.placed_at(start as f64)
+        ..w.placed_at(start as f64).bounded()
     };
     let region = crate::window_key::region(&shown, p.frame_size());
     if region.len() < 3 {

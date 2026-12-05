@@ -1060,7 +1060,7 @@ impl Workspace {
         };
         let keyed = self.grade_frame(&of);
         let placed = placed_windows(node, keyed);
-        let windows: Vec<GradeWindow> = placed.iter().map(|(w, _)| w.clone()).collect();
+        let windows: Vec<GradeWindow> = placed.iter().map(|(w, _)| w.bounded()).collect();
         let locked = node.locked;
         let current = self
             .effects_page
@@ -1489,7 +1489,7 @@ impl Workspace {
         let windows: Vec<GradeWindow> = (grade.node(n))
             .map_or_else(Vec::new, |d| placed_windows(d, keyed))
             .into_iter()
-            .map(|(w, _)| w)
+            .map(|(w, _)| w.bounded())
             .collect();
         let on_grip = target(seen, current, p).filter(|(_, g)| *g != Grip::Move);
         let mine = seen

@@ -2,6 +2,7 @@
 
 - Show Track, Copy Track Data and Paste Track Data in the Options menu of the Tracker palette.
 - Track a window on under a transition, to the end of the video of the clip under it.
+- Measure if Frame mode keys the softness of a linear window, a curve and a gradient.
 - Measure if Input Sizing or a grade before the clip grade changes the picture that the window tracker reads.
 - A row for the keyframe track of each window in the Keyframes panel, under the row of its node.
 - The Point Tracker and the FX mode of the palette.

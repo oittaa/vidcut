@@ -556,7 +556,7 @@ fn shape_moved(shape: &WindowShape, by: &WindowMove, sign: f64) -> WindowShape {
     let mut out = shape.clone();
     let soft_by = (by.soft.len() == softs(shape).len()).then_some(by.soft.as_slice());
     let points_by = (by.points.len() == corners(shape).len()).then_some(by.points.as_slice());
-    let add = |v: &mut f64, d: f64| *v = (*v + sign * d).max(0.0);
+    let add = |v: &mut f64, d: f64| *v += sign * d;
     let go = |q: &mut [f64; 2], d: &[f64; 2]| *q = [q[0] + sign * d[0], q[1] + sign * d[1]];
     match &mut out {
         WindowShape::Linear { soft, points } => {
@@ -743,7 +743,7 @@ impl GradeWindow {
             kind,
             start: profile.start,
             end: profile.end,
-            window: self.placed_at(frame as f64),
+            window: self.placed_at(frame as f64).bounded(),
             edl: false,
         }
     }
@@ -830,15 +830,46 @@ impl GradeWindow {
     }
 
     fn shifted(&self, by: &WindowMove, sign: f64) -> GradeWindow {
-        let share = |v: f64, d: f64| (v + sign * d).clamp(0.0, 100.0);
         GradeWindow {
-            size: (self.size + sign * by.size).max(0.0),
-            aspect: share(self.aspect, by.aspect),
+            size: self.size + sign * by.size,
+            aspect: self.aspect + sign * by.aspect,
             pan: self.pan + sign * by.pan,
             tilt: self.tilt + sign * by.tilt,
             rotate: self.rotate + sign * by.rotate,
-            opacity: share(self.opacity, by.opacity),
+            opacity: self.opacity + sign * by.opacity,
             shape: shape_moved(&self.shape, by, sign),
+            ..self.clone()
+        }
+    }
+
+    pub fn bounded(&self) -> GradeWindow {
+        let mut shape = self.shape.clone();
+        let floor = |v: &mut f64| *v = v.max(0.0);
+        match &mut shape {
+            WindowShape::Linear { soft, .. } => soft.iter_mut().for_each(floor),
+            WindowShape::Circle { soft } | WindowShape::Gradient { soft } => floor(soft),
+            WindowShape::Polygon {
+                inside, outside, ..
+            } => {
+                floor(inside);
+                floor(outside);
+            }
+            WindowShape::Curve {
+                soft,
+                inside,
+                outside,
+                ..
+            } => {
+                floor(soft);
+                floor(inside);
+                floor(outside);
+            }
+        }
+        GradeWindow {
+            size: self.size.max(0.0),
+            aspect: self.aspect.clamp(0.0, 100.0),
+            opacity: self.opacity.clamp(0.0, 100.0),
+            shape,
             ..self.clone()
         }
     }
@@ -1258,9 +1289,9 @@ impl GradeNode {
         let Some(m) = w.move_at(frame) else {
             return;
         };
-        let mut folded = w.moved(&m);
+        let mut folded = w.moved(&m).bounded();
         for k in &mut folded.keys {
-            k.window = k.window.moved(&m);
+            k.window = k.window.moved(&m).bounded();
         }
         folded.moves.clear();
         *w = folded;
@@ -1583,7 +1614,7 @@ impl Grade {
             d.windows = (from.windows.iter())
                 .map(|own| GradeWindow {
                     track: own.track.as_ref().and_then(|t| t.held(whole)),
-                    ..own.placed_at(frame)
+                    ..own.placed_at(frame).bounded()
                 })
                 .collect();
             d.keys.clear();

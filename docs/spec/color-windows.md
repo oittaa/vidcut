@@ -375,6 +375,7 @@
       - The palette tracks the windows of a clip grade only.
     - In Frame mode, a change of a number of the window in the viewer or in the Window palette goes to a Frame mode keyframe.
       - vidcut: in Frame mode, On, Invert, Mask, the name and the softness points of a curve change as in Clip mode.
+      - vidcut: in Frame mode, Inside and Outside of a curve with softness points also change as in Clip mode.
       - vidcut: in Frame mode, a new point or a removed point acts as in Clip mode.
       - On a group grade, a change acts as in Clip mode.
     - The viewer shows each window at its place on the frame, with its track and its Frame mode keyframes. A drag of a tracked window acts through its track.
