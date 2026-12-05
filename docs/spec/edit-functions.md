@@ -61,7 +61,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     4. otherwise with the playhead.
   - **Measured in Resolve Studio 21.2.1, with no marks:**
     - On the Cut page, with the playhead 1 to 5 frames before or after an edit, the clip goes at the edit (8 cases).
-    - On the Cut page, 6 frames from an edit, the clip goes at the playhead (2 cases). From 15 to 33 frames too (3 cases).
+    - On the Cut page, 6 frames from an edit, the clip goes at the playhead (2 cases). At 15, 24 and 48 frames too (3 cases).
     - On the Edit page, the clip goes at the playhead, also 1 to 5 frames from an edit (6 cases). From 15 frames up too (3 cases).
     - The clip goes on a new track above. The playhead goes to the frame after the clip. One undo removes the clip and the new tracks (16 cases).
     - Not measured: another zoom of the Cut page timeline, and two edits within 5 frames of the playhead ([todo](../todo/edit-page.md)).

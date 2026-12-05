@@ -1872,10 +1872,9 @@ fn edit_pair(t: &Track, ci: usize, edge: Edge) -> Option<(usize, usize)> {
         .then_some((a, b))
 }
 
-fn roll_next_to_gap(p: &mut Project, ti: usize, ci: usize, edge: Edge, delta: i64) -> Result<()> {
-    let t = &p.tracks[ti];
-    let mut c = t.clips[ci].clone();
-    let delta = match edge {
+fn gap_room(t: &Track, ci: usize, edge: Edge, delta: i64) -> i64 {
+    let c = &t.clips[ci];
+    match edge {
         Edge::Head => {
             let first = ci.checked_sub(1).map_or(0, |i| t.clips[i].end() + 1);
             delta.max((first - c.start).min(0))
@@ -1884,14 +1883,24 @@ fn roll_next_to_gap(p: &mut Project, ti: usize, ci: usize, edge: Edge, delta: i6
             let last = t.clips.get(ci + 1).map_or(i64::MAX, |n| n.start - 1);
             delta.min((last - c.end()).max(0))
         }
-    };
+    }
+}
+
+fn roll_next_to_gap(p: &mut Project, ti: usize, ci: usize, edge: Edge, delta: i64) -> Result<()> {
+    let mut c = p.tracks[ti].clips[ci].clone();
+    let parts = linked::tied_to(p, &c.id);
+    let delta = parts
+        .iter()
+        .filter_map(|(id, _)| p.find_clip(id))
+        .fold(gap_room(&p.tracks[ti], ci, edge, delta), |d, (pt, pc)| {
+            gap_room(&p.tracks[pt], pc, edge, d)
+        });
     let moved = |c: &mut Clip| match edge {
         Edge::Head => c.move_head(delta),
         Edge::Tail => c.duration += delta,
     };
     moved(&mut c);
     check_source(p, &c)?;
-    let parts = linked::tied_to(p, &c.id);
     p.tracks[ti].clips[ci] = c;
     for mut part in linked::take(p, &parts)? {
         moved(&mut part.clip);
