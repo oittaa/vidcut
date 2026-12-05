@@ -181,7 +181,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
 Each decision is in the file of its area, under Decisions:
 
 - [Layout](layout.md#decisions): D72
-- [Media Pool](media-pool.md#decisions): D33, D37, D38, D39, D41, D53, D59
+- [Media Pool](media-pool.md#decisions): D33, D37, D38, D39, D41, D53, D59, D99
 - [Viewer](viewer.md#decisions): D16, D17, D42, D47, D51, D54, D60, D74, D90, D91, D98
 - [Timeline and tracks](timeline.md#decisions): D1, D21, D22, D27, D30, D31, D43
 - [Edit functions and Sync Bin](edit-functions.md#decisions): D3, D5, D6, D7, D8, D10, D11, D15, D18, D23, D24, D26

@@ -156,23 +156,23 @@
     - Example: tags 01:00:00:00, 01:00:05:00, 01:00:10:00 and 01:01:00:00 give three rows. Row 1 holds the first and the last file.
     - By `in`, `out`, `sound` or `marker`, each file with no name has its own row, although two of them may not overlap.
     - A file with no name and no picture has its own row, after the other rows. It has sound only.
-  - By `timecode` and by `marker`, files with one start timecode go by their names, in natural order. Thus Cam 2 comes before Cam 10.
-    - A run of digits counts as a number. Letters count without regard to case.
-    - Two names that differ only in case or in leading zeros go in the order of their characters.
-    - Files with the same name go in the order of the request.
-    - The places and the sync do not change. Only the angle numbers change.
-    - Resolve uses one fixed order, and its rule is not known ([gotchas](../gotchas.md#resolves-edits)).
+  - **The name order:** files with one start timecode go by their names ([D99](#decisions)).
+    - By `timecode` and by `marker`, it sets the order of the rows with no name. There it changes only the angle numbers.
+    - By `timecode`, `in`, `out` and `marker`, it sets the order of the files in a named row (the row rule, below).
+    - There it also decides which file stays whole, and which file lines up the row by `in`, `out` or `marker`.
+    - By `in`, `out` and `sound`, the rows with no name go in the order of the request. This is not measured.
   - `sync` is `timecode`, `in`, `out`, `sound` or `marker`.
   - By `timecode`, each file starts at its start timecode. A file with no timecode starts at 00:00:00:00.
     - The length is the union of the files, with any gaps. A gap of hours is not an error.
     - The start timecode of the whole is the earliest file.
   - By `in` or `out`, the marks of the items line up. The start timecode of the whole is 01:00:00:00.
     - One mark counts for each row. By `in`, it is the In of the file with the earliest timecode. By `out`, it is the Out of the file with the latest timecode.
+    - With one timecode, by `in` the first file by name counts, and by `out` the last file by name ([D99](#decisions)).
     - The other files of the row keep their timecode distance from that file. The order of the request plays no part.
   - By `marker`, one marker lines up each row (measured in Resolve Studio 21.2.1, 34 multicam clips):
     - A file with no name is a row of its own. Its first marker counts.
     - In a named row, only the file with the earliest start timecode counts. Its first marker lines up the row (7 cases).
-    - The order of the request and the order of the names do not select that file (7 cases).
+    - The order of the request and the order of the names do not select that file (7 cases). These files had different start timecodes.
     - The other files of the row keep their timecode distance from that file. Their markers play no part (7 cases).
     - If that file has no marker, the row lines up at its first frame (1 case).
     - The first marker is the earliest by place, not the first added (3 cases). Its color and its length play no part (2 cases).
@@ -181,10 +181,11 @@
     - Files with no name go in the order of their start timecodes, not in the order of the request (5 cases).
     - Not measured: a marker after Out. vidcut counts only the markers between the marks.
     - Not measured: a named row whose files overlap, and a named row whose files have marks.
-    - vidcut takes the file whose first used frame has the earliest timecode.
+    - vidcut takes the file whose first used frame has the earliest timecode. With one timecode, it takes the first file by name ([D99](#decisions)).
     - Resolve has this choice in the New Multicam Clip window only. The Sync Clips window does not have it (p. 707).
   - **The row rule:** files of one named row do not overlap.
-    - Files go in timecode order. Files with one timecode go by their names, as rows with no name do.
+    - Files go in timecode order. Files with one timecode go by their names ([D99](#decisions)).
+    - Example: Cam 2 and cam 1 on camera A, with one start timecode and one length. cam 1 stays whole, and `dropped` names Cam 2.
     - By `sound`, files go by their places from the sound. A tie goes by the order of the request ([gotchas](../gotchas.md#resolves-edits)).
     - A file keeps only the part after everything before it. A file with no such part is not on the row, and `dropped` names it.
     - A file does not move. It loses frames at its start, and `head` gives those frames.
@@ -518,3 +519,10 @@
   - This is the Start TC that Resolve gives such a clip.
   - Thus it comes first in ascending order, and last in descending order.
   - Equal labels keep their import order, reversed in descending order, as in the other orders.
+- **D99. Files with one start timecode in a multicam clip** (§3).
+  - Resolve gives such files one fixed order in 20 multicam clips. Its rule is not known ([gotchas](../gotchas.md#resolves-edits)).
+  - vidcut puts them in the natural order of their names in the Media Pool. Thus Cam 2 comes before Cam 10.
+  - A run of digits counts as a number. Case and white space play no part. Thus Cam1, Cam 1 and cam 1 are equal.
+  - Equal names go in the order of their characters. Only identical names go in the order of the request.
+  - `multicam.layout`, `multicam.create`, `multicam.clip`, the Sync Clips window and the Sync Bin with no saved group use this order.
+  - By `sound`, a tie of places goes in the order of the request. This decision does not change it.

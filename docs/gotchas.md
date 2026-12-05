@@ -973,7 +973,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - In Resolve Studio 21.2.1, 20 multicam clips by timecode and by marker gave one order of 5 files.
   - The order of the request does not give it. 4 pairs of clips had the same files in two orders.
   - The clip name, the file name, the length, the dates, the IDs, the size and the import order do not give it.
-  - vidcut does not copy this order. Such files go by their names, in natural order (`name_key`).
+  - vidcut does not copy this order. Such files go by their names, in natural order (`name_key`, [D99](spec/media-pool.md#decisions)).
   - Files with the same name go in the order of the request.
 - **A multicam clip by sound puts a file at a wrong place when only its R matches.**
   - In Resolve Studio 21.2.1, the New Multicam Clip window hears only the first channel of the first sound stream.
