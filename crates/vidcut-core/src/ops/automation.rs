@@ -485,8 +485,12 @@ pub fn follow(before: &Before, p: &mut Project) {
     if runs.is_empty() && gone.is_empty() {
         return;
     }
+    let moved: HashSet<&str> = (pieces.iter())
+        .filter(|q| q.moved())
+        .map(|q| q.clip.id.as_str())
+        .collect();
     let held: Vec<(String, (i64, i64))> = (new.iter())
-        .filter(|(_, c)| !(pieces.iter()).any(|q| q.moved() && std::ptr::eq(q.clip, *c)))
+        .filter(|(_, c)| !moved.contains(c.id.as_str()))
         .map(|(t, c)| (t.to_string(), span(c)))
         .collect();
     let lost: Vec<(String, (i64, i64))> = (gone.iter()).map(|(t, s)| (t.to_string(), *s)).collect();
