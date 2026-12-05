@@ -6599,6 +6599,34 @@ fn edited(
             ops::color_groups::collapse(p, &ids)?;
             Value::Null
         }
+        Request::ColorGroupVersionAdd { group, name } => {
+            ops::group_versions::add(p, group, name.as_deref())?;
+            Value::Null
+        }
+        Request::ColorGroupVersionLoad { group, version } => {
+            ops::group_versions::load(p, group, *version)?;
+            Value::Null
+        }
+        Request::ColorGroupVersionRename {
+            group,
+            version,
+            name,
+        } => {
+            ops::group_versions::rename(p, group, *version, name)?;
+            Value::Null
+        }
+        Request::ColorGroupVersionRemove { group, version } => {
+            ops::group_versions::remove(p, group, *version)?;
+            Value::Null
+        }
+        Request::ColorGroupVersionNext { group } => {
+            ops::group_versions::step(p, group, true)?;
+            Value::Null
+        }
+        Request::ColorGroupVersionPrevious { group } => {
+            ops::group_versions::step(p, group, false)?;
+            Value::Null
+        }
         Request::GradeVersionAdd {
             clips,
             name,
@@ -10192,7 +10220,7 @@ pub fn open_otio(
     p.groups = meta.groups;
     p.color_groups = meta.color_groups;
     for g in &mut p.color_groups {
-        (g.pre.iter_mut().chain(&mut g.post)).for_each(crate::model::Grade::unshared);
+        g.grades_mut().for_each(crate::model::Grade::unshared);
     }
     p.tape_marks = meta.tape_marks;
     let mut timelines = meta.timelines;

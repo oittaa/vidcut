@@ -372,9 +372,56 @@ pub struct ColorGroup {
     /// value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post: Option<Grade>,
+    /// The versions of the group grades. Left out while the group has one
+    /// version, `Version 1`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub versions: Option<GroupVersions>,
+}
+
+/// The versions of the grades of a color group. Each version has a
+/// Pre-Clip grade and a Post-Clip grade.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct GroupVersions {
+    pub list: Vec<GroupVersion>,
+    /// The number of the version in use, from 1.
+    pub current: usize,
+}
+
+/// A version of the grades of a color group.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct GroupVersion {
+    pub name: String,
+    /// The Pre-Clip grade. Left out at its usual value. The version in use
+    /// also leaves it out: its grade is the `pre` grade of the group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre: Option<Grade>,
+    /// The Post-Clip grade. Left out at its usual value. The version in use
+    /// also leaves it out: its grade is the `post` grade of the group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post: Option<Grade>,
 }
 
 impl ColorGroup {
+    pub fn grades(&self) -> impl Iterator<Item = &Grade> {
+        let stored = (self.versions.iter())
+            .flat_map(|v| v.list.iter())
+            .flat_map(|x| [x.pre.as_ref(), x.post.as_ref()]);
+        [self.pre.as_ref(), self.post.as_ref()]
+            .into_iter()
+            .chain(stored)
+            .flatten()
+    }
+
+    pub fn grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
+        let stored = (self.versions.iter_mut())
+            .flat_map(|v| v.list.iter_mut())
+            .flat_map(|x| [x.pre.as_mut(), x.post.as_mut()]);
+        [self.pre.as_mut(), self.post.as_mut()]
+            .into_iter()
+            .chain(stored)
+            .flatten()
+    }
+
     pub fn grade(&self, side: crate::request::GroupGrade) -> Option<&Grade> {
         match side {
             crate::request::GroupGrade::Pre => self.pre.as_ref(),

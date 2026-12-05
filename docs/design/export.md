@@ -1135,7 +1135,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - After each request, `ops::shared::synced` gives the settings of the shared node to each copy that differs, in each timeline and compound clip. It unlinks a copy of no shared node.
   - Why: a copied clip, grade or still brings its copies. The copies then follow the shared node.
   - `synced` writes only to the tracks that hold such a copy. Thus a request that changes no copy copies no track.
-  - The timeline grade and a group grade hold copies. `each_node` also walks `Timeline::grade`, `ColorGroup::pre` and `ColorGroup::post`.
+  - The timeline grade and a group grade hold copies. `each_node` also walks `Timeline::grade` and each grade of a group (`ColorGroup::grades_mut`).
   - The import of a timeline unlinks the copies in its timeline grade and its group grades (`Grade::unshared`). Why: the file has no shared nodes.
   - Each shared node has a label, and no two have the same label. `share` gives a node with no label one. `took` refuses a change that breaks this (`labels_free`).
   - `CopiedNode::shared` carries the link of a copied node. `ops::grade::paste` then makes the target a copy (`GradeNode::take_shared`).
@@ -1541,10 +1541,13 @@ The stills of the Color page ([spec §8.31](../spec/color-grades.md#831-gallery-
 
 ## Color groups
 
-Clips that share a Pre-Clip and a Post-Clip grade ([spec §8.33](../spec/color-grades.md#833-color-groups-pp-33763381-3400)):
+Clips that share a Pre-Clip and a Post-Clip grade ([spec §8.33](../spec/color-grades.md#833-color-groups-pp-33763382-3400)):
 
 - `Project::color_groups` holds each `ColorGroup`, in the order in which they were made. `Clip::color_group` names the group of a clip.
   - `ColorGroup::pre` and `ColorGroup::post` hold the two grades. Each has one layer.
+  - `ColorGroup::versions` holds the versions of the group (`GroupVersions`). The version in use keeps its grades in `pre` and `post`.
+    - Its `GroupVersion` holds no grade. The grade requests and the render then read only `pre` and `post`.
+    - `ColorGroup::grades` and `grades_mut` give each grade of a group, also the grades of its versions. The shared nodes and `validate` walk them.
   - `NextIds::color_group` gives the next ID. Thus an ID is not used again.
   - `validate` refuses a group with no name, and a group grade with layers, keyframes or a Magic Mask.
   - `validate` also refuses a clip whose group is not in the project, and a copy in a group grade that differs from its shared node.
@@ -1553,6 +1556,11 @@ Clips that share a Pre-Clip and a Post-Clip grade ([spec §8.33](../spec/color-g
   - `proposed_name` gives the name of a new group: the name of the last group made, with its number one higher. A name with no number gets " 1".
   - `remove` takes the group out of each clip, also in the other timelines and in the compound clips.
   - `collapse` joins the Pre-Clip grade, layer 1 of the clip and the Post-Clip grade with `ops::grade::appended`. The other layers stay.
+- `ops::group_versions` holds the version edits: `add`, `load`, `rename`, `remove` and `step`.
+  - `listed` gives the list, with Version 1 for a group with no `versions`. `put` leaves out a list of only Version 1.
+  - A change of version moves `pre` and `post` into the version that the group leaves. They then get the grades of the new version.
+  - `fresh_name` gives "Version" and the lowest free number. `problem` gives the faults that `validate` refuses.
+  - `Workspace::grade_version_key` sends these requests in a group mode of the Node Editor (`shown_level`).
 - `GradeOf::Group` names a group grade by a clip of the group and a `GroupGrade`. The grade requests take `group` for it.
   - `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.remove` take no `group`, because a group grade has no keyframes.
   - Thus `ops::grade::stored` and `store` give and take a group grade as they do a clip grade.
