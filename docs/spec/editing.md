@@ -9,6 +9,8 @@
   - A click on empty space, or Ctrl+Shift+A, deselects.
   - Each page keeps its own clip selection. A clip selected on the Cut page was not selected on the Edit page, and the reverse (2 cases).
     - vidcut: the Cut page and the Edit page each keep their own clip selection. The other pages show the selection of the page before them (not measured).
+  - On the Cut page, Ctrl+click and Shift+click on a second clip select only that clip. A box drag from an empty area selects both.
+    - vidcut: on each page, Ctrl+click adds the clip to the selection, and Shift+click selects a range on its track. The owner decides ([todo](../todo/edit-page.md)).
   - Alt+Shift+V selects all clips under the playhead.
   - Shift+V selects one clip under the playhead (Edit page, pp. 889, 900, 942).
     - It takes the lowest track that has a clip there.

@@ -41,8 +41,7 @@
 - The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
 - A double-click on a clip on the Edit page opens the clip in the Source Viewer (1 case).
 - Owner to decide: keep T for the Transform handles on the Cut page. T does nothing on the Cut page of Resolve.
-- Measure when the Trim Editor shows on the Edit page: after a click on an edit, after V and after a double-click.
-- Measure Q, T and A on the Cut page.
+- Owner to decide: keep Open in Timeline, Decompose in Place and the double-click on a compound clip on the Cut page. Resolve has them only on the Edit page.
+- Owner to decide: keep Ctrl+click and Shift+click for several clips on the Cut page. There, Resolve selects only the clicked clip.
 - Measure a Ctrl+click on a second edit on the Cut page, and a trim of both edits.
-- Measure the compound clip commands on the Cut page: New Compound Clip, Open in Timeline and Decompose in Place.
-- Measure a drop from the Media Pool onto a clip on the Edit page, at once and after a hover.
+- Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.

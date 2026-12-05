@@ -4,9 +4,16 @@
 
 The Cut page chapters do not tell about compound clips. The Edit page has them (p. 1052).
 
-- Measured on the Cut page of Resolve Studio 21.2.1: the Clip menu has New Compound Clip, and it is on (2 cases).
-  - Open in Timeline, Decompose in Place and Split Layers in Place are gray for a clip that is not compound.
-  - The clip menu has Decompose and Split Layers, gray for such a clip.
+- **Measured on the Cut page of Resolve Studio 21.2.1:**
+  - New Compound Clip works (2 cases). The selection is the picture alone, but the compound clip takes the sound too. It goes on V1 and A1, linked.
+  - After it, nothing is selected, and the playhead stays (3 cases, 1 of them on the Edit page).
+  - Open in Timeline, Decompose in Place and Split Layers in Place are gray in the Clip menu, also for a compound clip (3 cases).
+  - The right-click menu has no New Compound Clip and no Open in Timeline. Its Decompose and Split Layers are gray.
+  - A double-click on a compound clip does nothing (3 cases).
+- **Measured on the Edit page:** Decompose in Place puts the clips back on their tracks and frames, linked (3 cases). A clip keeps its source offset (1 case).
+  - The playhead stays, and nothing is selected. The compound clip stays in the Media Pool.
+  - Open in Timeline is 1 case only. It is not measured enough.
+- vidcut: the Cut page keeps Open in Timeline, Decompose in Place and the double-click. The owner decides ([todo](../todo/edit-page.md)).
 
 - **Shape in the file:**
   - A selection with picture and sound gives two clips: a `Stack` on a video track and a `Stack` on an audio track.
