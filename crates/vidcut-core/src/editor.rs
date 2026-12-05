@@ -893,7 +893,12 @@ impl Editor {
                 rev: self.project.rev,
                 changes: Changes::default(),
                 result,
-                dry_run: dry_run && matches!(request, Request::SubtitlesExport { .. }),
+                dry_run: dry_run
+                    && matches!(
+                        request,
+                        Request::SubtitlesExport { .. }
+                            | Request::TimelineIndex { out: Some(_), .. }
+                    ),
                 via: String::new(),
                 warnings: Vec::new(),
             });
@@ -927,6 +932,7 @@ impl Editor {
         if masked(&working) {
             masks_refreshed(&mut working);
         }
+        ops::grade_versions::linked(&self.project, &mut working);
         need_timeline(&mut working)?;
         let label = match (&request, parts.as_slice()) {
             (Request::Apply { label: None, .. }, [one]) => one.clone(),
@@ -3791,6 +3797,7 @@ fn batch(
             if let Some(labels) = labels.as_deref_mut() {
                 labels.push(label_of(cmd, p, playhead));
             }
+            ops::grade_versions::stores_filled(p);
             mutate(p, cmd, env, playhead, dry_run).and_then(|v| need_timeline(p).map(|()| v))
         } else {
             query(p, &Labels::default(), cmd, env, playhead, dry_run)
@@ -3803,6 +3810,22 @@ fn batch(
         })?);
     }
     Ok(json!({ "results": results }))
+}
+
+pub fn trimmed(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
+    let one = |q: &mut Project, r: &Request| match r {
+        Request::EditTrim { .. }
+        | Request::EditRoll { .. }
+        | Request::EditSlip { .. }
+        | Request::EditSlide { .. } => mutate(q, r, env, None, true).map(drop),
+        _ => Err(Error::usage(format!("{} is not a trim", r.method()))),
+    };
+    let mut q = p.clone();
+    match request {
+        Request::Apply { commands, .. } => commands.iter().try_for_each(|r| one(&mut q, r))?,
+        r => one(&mut q, r)?,
+    }
+    Ok(q)
 }
 
 fn mutate(
@@ -6611,10 +6634,11 @@ fn edited(
         Request::GradeVersionAdd {
             clips,
             name,
+            kind,
             first_mark_only,
         } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            ops::grade_versions::add(p, &ids, name.as_deref(), *first_mark_only)?;
+            ops::grade_versions::add(p, &ids, name.as_deref(), *kind, *first_mark_only)?;
             Value::Null
         }
         Request::GradeVersionNext { clips } => {
@@ -6627,28 +6651,50 @@ fn edited(
             ops::grade_versions::step(p, &ids, false)?;
             Value::Null
         }
-        Request::GradeVersionRemoveUnused { clips } => {
+        Request::GradeVersionLoad {
+            clips,
+            version,
+            kind,
+        } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            ops::grade_versions::remove_unused(p, &ids)?;
-            Value::Null
-        }
-        Request::GradeVersionLoad { clips, version } => {
-            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            ops::grade_versions::load(p, &ids, *version)?;
+            ops::grade_versions::load(p, &ids, *version, *kind)?;
             Value::Null
         }
         Request::GradeVersionRename {
             clips,
             version,
             name,
+            kind,
         } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            ops::grade_versions::rename(p, &ids, *version, name)?;
+            ops::grade_versions::rename(p, &ids, *version, name, *kind)?;
             Value::Null
         }
-        Request::GradeVersionRemove { clips, version } => {
+        Request::GradeVersionRemove {
+            clips,
+            version,
+            kind,
+        } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            ops::grade_versions::remove(p, &ids, *version)?;
+            ops::grade_versions::remove(p, &ids, *version, *kind)?;
+            Value::Null
+        }
+        Request::GradeVersionRemoveUnused { clips } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::remove_unused(p, &ids)?;
+            Value::Null
+        }
+        Request::GradeVersionToLocal { clips, version } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::to_local(p, &ids, *version)?;
+            Value::Null
+        }
+        Request::GradeVersionUse { kind } => {
+            ops::grade_versions::use_kind(p, *kind)?;
+            Value::Null
+        }
+        Request::GradeVersionCopy { to } => {
+            ops::grade_versions::copy_all(p, *to)?;
             Value::Null
         }
         Request::GalleryAlbumRemove { album } => {
@@ -8258,6 +8304,7 @@ fn add_media(
         markers: Vec::new(),
         removed: false,
         matte: matte.cloned(),
+        remote_versions: Vec::new(),
     });
     files.note(p, p.media.len() - 1);
     (id, subclips)
@@ -8836,6 +8883,13 @@ fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
             {
                 g.map_key_frames(conv);
             }
+            for g in c
+                .remote_versions
+                .iter_mut()
+                .filter_map(|v| v.grade.as_mut())
+            {
+                g.map_key_frames(conv);
+            }
             if let Some(title) = c.title.as_mut().filter(|t| t.is_keyed()) {
                 title.each_line(|line| {
                     let mut picture = line.as_picture();
@@ -9247,6 +9301,14 @@ fn place_imported(
         let id = clip_id(p, &c.id);
         clips.push(id.clone());
         made.insert(c.key, (id.clone(), track_of(&c.track)));
+        if let Some(i) = p.media.iter().position(|x| x.id == m.id)
+            && p.media[i].remote_versions.is_empty()
+        {
+            p.media[i].remote_versions = c.remote_versions.clone();
+        }
+        let own = picture.as_ref().and_then(|x| x.grade.as_ref());
+        let versions =
+            (c.versions.clone()).map(|v| ops::grade_versions::imported(p, &m.id, v, own));
         let track = p.track_mut(&track_of(&c.track)).expect("made above");
         track.clips.push(Clip {
             id,
@@ -9273,7 +9335,7 @@ fn place_imported(
             linked_at: c.link.and(c.linked_at),
             color_group: c.color_group.clone().filter(|_| keep_ids),
             angle: None,
-            versions: c.versions.clone(),
+            versions,
         });
         placed.insert(track_of(&c.track));
     }
@@ -10736,7 +10798,7 @@ fn mask_input(p: &Project, of: &ops::grade::GradeOf, n: u32) -> Result<String> {
     (clip.id, clip.start, clip.enabled, clip.picture) = (String::new(), 0, true, None);
     (clip.name, clip.color, clip.color_group) = (None, None, None);
     (clip.link, clip.linked_at, clip.audio) = (None, None, None);
-    clip.render_cache = Default::default();
+    (clip.render_cache, clip.versions) = (Default::default(), None);
     let media = p.media(&c.media).map(|m| {
         let mut m = media_seen(m);
         m.id = String::new();
@@ -10773,6 +10835,7 @@ fn media_seen(m: &crate::model::Media) -> crate::model::Media {
     (m.marks, m.words, m.markers) = (Default::default(), Vec::new(), Vec::new());
     (m.color, m.camera, m.created) = (None, None, None);
     (m.scene, m.shot, m.take, m.comment) = (None, None, None, None);
+    m.remote_versions = Vec::new();
     m
 }
 
@@ -10802,7 +10865,13 @@ fn compounds_seen(p: &Project, c: &crate::model::Clip) -> Value {
         }
     }
     let tracks: Vec<Value> = (found.iter())
-        .map(|k| json!([k.fps, p.compound_tracks(k)]))
+        .map(|k| {
+            let mut tracks = p.compound_tracks(k).to_vec();
+            for c in tracks.iter_mut().flat_map(|t| &mut t.clips) {
+                c.versions = None;
+            }
+            json!([k.fps, tracks])
+        })
         .collect();
     let groups: Vec<Value> = (groups.iter())
         .map(|g| json!([g.id, g.pre, g.post]))
@@ -12578,6 +12647,9 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
         }
         p.settings.version_names = names;
     }
+    if let Some(on) = set.remote_versions {
+        p.settings.remote_versions = on;
+    }
     if let Some(names) = &set.node_stack_layers {
         let most = ops::grade::NODE_STACK_LAYERS;
         if names.is_empty() || names.len() > most {
@@ -13474,6 +13546,33 @@ pub fn query(
                 answer["warnings"] = json!(written.warnings);
             }
             answer
+        }
+        Request::TimelineIndex {
+            filter,
+            tracks,
+            out,
+            columns,
+            overwrite,
+        } => {
+            ops::index::check(p, filter, tracks)?;
+            let rows = ops::index::rows(p, filter, tracks, &|m| env.present(m));
+            if let Some(out) = out {
+                let sep = ops::index::separator(out)?;
+                if !overwrite && env.exists(out) {
+                    return Err(Error::invalid(format!(
+                        "{} exists; pass overwrite to replace it",
+                        out.display()
+                    )));
+                }
+                let columns = match columns.is_empty() {
+                    true => ops::index::IndexColumn::ALL.to_vec(),
+                    false => columns.clone(),
+                };
+                if !dry_run {
+                    env.write_file(out, ops::index::text(&rows, &columns, sep).as_bytes())?;
+                }
+            }
+            json!({ "rows": rows })
         }
         Request::MarkersList { media: None } => json!(
             p.markers

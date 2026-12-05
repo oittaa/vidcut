@@ -629,20 +629,34 @@ pub fn describe_at(
         "color_group.rename" => format!("Rename color group {}", d.text("group")),
         "color_group.remove" => format!("Delete color group {}", d.text("group")),
         "color_group.collapse" => format!("Collapse the group grades of {}", d.clips("clips")),
-        "grade.version.add" => format!("Add a grade version to {}", d.clips("clips")),
+        "grade.version.add" => format!(
+            "Add a {}grade version to {}",
+            kind_word(&d),
+            d.clips("clips")
+        ),
         "grade.version.load" => format!(
-            "Load grade version {} of {}",
+            "Load {}grade version {} of {}",
+            kind_word(&d),
             d.text("version"),
             d.clips("clips")
         ),
         "grade.version.rename" => format!(
-            "Rename grade version {} of {}",
+            "Rename {}grade version {} of {}",
+            kind_word(&d),
             d.text("version"),
             d.clips("clips")
         ),
         "grade.version.remove" => match d.params["version"].as_u64() {
-            None => format!("Delete the other grade versions of {}", d.clips("clips")),
-            Some(n) => format!("Delete grade version {n} of {}", d.clips("clips")),
+            None => format!(
+                "Delete the other {}grade versions of {}",
+                kind_word(&d),
+                d.clips("clips")
+            ),
+            Some(n) => format!(
+                "Delete {}grade version {n} of {}",
+                kind_word(&d),
+                d.clips("clips")
+            ),
         },
         "grade.version.next" => format!("Load the next grade version of {}", d.clips("clips")),
         "grade.version.previous" => {
@@ -651,6 +665,18 @@ pub fn describe_at(
         "grade.version.remove_unused" => {
             format!("Delete the unused grade versions of {}", d.clips("clips"))
         }
+        "grade.version.to_local" => format!(
+            "Copy a remote grade version of {} to local",
+            d.clips("clips")
+        ),
+        "grade.version.use" => match d.text("kind").as_str() {
+            "remote" => "Use remote grades".to_string(),
+            _ => "Use local grades".to_string(),
+        },
+        "grade.version.copy" => match d.text("to").as_str() {
+            "remote" => "Copy local grades to remote".to_string(),
+            _ => "Copy remote grades to local".to_string(),
+        },
         "gallery.album.rename" => format!("Rename album {}", d.text("album")),
         "gallery.album.remove" => format!("Remove album {}", d.text("album")),
         "gallery.remove" => match d.list("stills").as_slice() {
@@ -1046,6 +1072,14 @@ fn group_grade(d: &Words) -> Option<&'static str> {
         "pre" => Some("Pre-Clip"),
         "post" => Some("Post-Clip"),
         _ => None,
+    }
+}
+
+fn kind_word(d: &Words) -> &'static str {
+    match d.params["kind"].as_str() {
+        Some("local") => "local ",
+        Some("remote") => "remote ",
+        _ => "",
     }
 }
 

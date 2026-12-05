@@ -134,6 +134,7 @@ pub struct Workspace {
     pub(super) audio_page: super::audio_page::AudioPage,
     pub(super) automation: super::timeline::automation::AutomationView,
     pub(super) edit_page: super::edit_page::EditPage,
+    pub(super) index_view: super::edit_index::IndexView,
     pub(super) overlay_area: Option<egui::Rect>,
     pub(super) page_clips: super::edit_page::PageClips,
     pub(super) key_tray: bool,
@@ -296,6 +297,7 @@ impl Workspace {
             audio_page: Default::default(),
             automation: Default::default(),
             edit_page: Default::default(),
+            index_view: Default::default(),
             overlay_area: None,
             page_clips: Default::default(),
             key_tray: false,
@@ -365,10 +367,7 @@ impl Workspace {
             *on = true;
             return;
         }
-        if self.effects_page.page == Page::Edit
-            && let Some(on) = self.edit_page.panel(panel)
-        {
-            *on = true;
+        if self.effects_page.page == Page::Edit && self.edit_page.show(panel) {
             return;
         }
         match panel {
@@ -428,7 +427,11 @@ impl Workspace {
             | GuiPanel::DialogueLeveler
             | GuiPanel::Insert
             | GuiPanel::Meters
-            | GuiPanel::SourceViewer => {}
+            | GuiPanel::SourceViewer
+            | GuiPanel::EffectsLibrary
+            | GuiPanel::EditIndex
+            | GuiPanel::TrackIndex
+            | GuiPanel::MarkerIndex => {}
         }
     }
 
@@ -468,6 +471,20 @@ impl Workspace {
                     if self.effects_page.page != Page::Edit =>
                 {
                     return Err("The Source Viewer is on the Edit page".into());
+                }
+                live::GuiChange::Show(
+                    GuiPanel::EffectsLibrary
+                    | GuiPanel::EditIndex
+                    | GuiPanel::TrackIndex
+                    | GuiPanel::MarkerIndex,
+                )
+                | live::GuiChange::Close(
+                    GuiPanel::EffectsLibrary
+                    | GuiPanel::EditIndex
+                    | GuiPanel::TrackIndex
+                    | GuiPanel::MarkerIndex,
+                ) if self.effects_page.page != Page::Edit => {
+                    return Err("The Effects Library and the Index are on the Edit page".into());
                 }
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
@@ -547,10 +564,7 @@ impl Workspace {
             *on = false;
             return;
         }
-        if self.effects_page.page == Page::Edit
-            && let Some(on) = self.edit_page.panel(panel)
-        {
-            *on = false;
+        if self.effects_page.page == Page::Edit && self.edit_page.close(panel) {
             return;
         }
         match panel {
@@ -620,7 +634,12 @@ impl Workspace {
             GuiPanel::Pan => self.close_track_pan(),
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
             GuiPanel::Insert => self.close_insert(),
-            GuiPanel::Meters | GuiPanel::SourceViewer => {}
+            GuiPanel::Meters
+            | GuiPanel::SourceViewer
+            | GuiPanel::EffectsLibrary
+            | GuiPanel::EditIndex
+            | GuiPanel::TrackIndex
+            | GuiPanel::MarkerIndex => {}
         }
     }
 
@@ -632,8 +651,12 @@ impl Workspace {
         let edit = (self.effects_page.page == Page::Edit).then_some(self.edit_page);
         let media = match (audio, edit) {
             (Some(a), _) => a.media,
-            (_, Some(e)) => e.media,
+            (_, Some(e)) => e.shows(super::edit_page::EditLeft::Media),
             (None, None) => self.left == LeftTab::Pool,
+        };
+        let edit_open = |panel: GuiPanel, other: bool| match edit {
+            Some(e) => e.open(panel).unwrap_or(false),
+            None => other,
         };
         let inspector = match (audio, edit) {
             (Some(a), _) => a.inspector,
@@ -654,15 +677,27 @@ impl Workspace {
             (GuiPanel::Media, media),
             (GuiPanel::SyncBin, self.left == LeftTab::SyncBin),
             (GuiPanel::SyncClips, self.sync_clips.open),
-            (GuiPanel::Transitions, self.left == LeftTab::Transitions),
-            (GuiPanel::Titles, self.left == LeftTab::Titles),
+            (
+                GuiPanel::Transitions,
+                edit_open(GuiPanel::Transitions, self.left == LeftTab::Transitions),
+            ),
+            (
+                GuiPanel::Titles,
+                edit_open(GuiPanel::Titles, self.left == LeftTab::Titles),
+            ),
             (
                 GuiPanel::Effects,
-                self.left == LeftTab::Effects && self.effects_tab == EffectsTab::Video,
+                edit_open(
+                    GuiPanel::Effects,
+                    self.left == LeftTab::Effects && self.effects_tab == EffectsTab::Video,
+                ),
             ),
             (
                 GuiPanel::Generators,
-                self.left == LeftTab::Effects && self.effects_tab == EffectsTab::Generators,
+                edit_open(
+                    GuiPanel::Generators,
+                    self.left == LeftTab::Effects && self.effects_tab == EffectsTab::Generators,
+                ),
             ),
             (GuiPanel::Inspector, inspector),
             (GuiPanel::Keyframes, self.left == LeftTab::Keyframes),
@@ -693,6 +728,16 @@ impl Workspace {
             (GuiPanel::Insert, self.insert_open()),
             (GuiPanel::Meters, audio.is_some_and(|a| a.meters)),
             (GuiPanel::SourceViewer, edit.is_some_and(|e| e.source)),
+            (
+                GuiPanel::EffectsLibrary,
+                edit_open(GuiPanel::EffectsLibrary, false),
+            ),
+            (GuiPanel::EditIndex, edit_open(GuiPanel::EditIndex, false)),
+            (GuiPanel::TrackIndex, edit_open(GuiPanel::TrackIndex, false)),
+            (
+                GuiPanel::MarkerIndex,
+                edit_open(GuiPanel::MarkerIndex, false),
+            ),
         ];
         let (edit, edits) = self.selected_edit_points();
         let page = self.effects_page.page;
@@ -1581,6 +1626,14 @@ impl Workspace {
                 let mut on = self.snap.show_upscale;
                 if ui.checkbox(&mut on, "Show Upscale").clicked() {
                     self.send("preferences.set", json!({ "viewer": { "upscale": on } }));
+                    ui.close();
+                }
+                let o = &mut self.timeline.options;
+                if ui
+                    .checkbox(&mut o.multiview, "Enable Multiview Edit Preview")
+                    .changed()
+                {
+                    o.save();
                     ui.close();
                 }
             });

@@ -490,7 +490,8 @@ The Magic Mask of a corrector ([spec](../spec/magic-mask.md#829-magic-mask-pp-32
     - The nodes before the node: those that its RGB input reaches, numbered in that order, with no place or label.
     - For a compound clip, each compound clip inside it, at each depth: its frame rate and its tracks (`compounds_seen`).
     - Also the media of their clips, and the Pre-Clip and Post-Clip grades of their color groups.
-    - The name, the bin, the marks, the markers, the words, the proxy and the metadata of a media file stay out (`media_seen`).
+    - The name, the bin, the marks, the markers, the words, the proxy, the remote versions and the metadata of a media file stay out (`media_seen`).
+    - The grade versions that a clip keeps stay out, also in a compound clip.
     - The project setting `use_proxies` stays out.
   - Why: a move of the clip or a change after the node keeps the names. Any change before the node gives new names.
   - Why: the model reads the original media, not a proxy. Thus a new proxy and a change of `use_proxies` keep the names.

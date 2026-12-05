@@ -805,6 +805,10 @@ pub struct Settings {
     /// while there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub version_names: Vec<String>,
+    /// The clips that come onto a timeline use remote versions of their
+    /// grades, not local versions. Left out while it is off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote_versions: bool,
 }
 
 /// How an applied grade of a still gives its keyframes.
@@ -868,6 +872,7 @@ impl Default for Settings {
             apply_keys: ApplyKeys::None,
             preserve_nodes: 0,
             version_names: Vec::new(),
+            remote_versions: false,
         }
     }
 }
@@ -1296,6 +1301,11 @@ pub struct Media {
     /// Left out for other media.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matte: Option<Matte>,
+    /// The remote versions of the grades of its clips, the default version
+    /// first. The clips that use the same remote version share its grade,
+    /// in every timeline. Left out while there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_versions: Vec<GradeVersion>,
 }
 
 /// What a matte belongs to.
@@ -3505,13 +3515,29 @@ pub struct Clip {
     pub versions: Option<GradeVersions>,
 }
 
-/// The local versions of the grade of a clip. The clip uses one of them.
+/// The versions of the grade of a clip. The clip uses one of its local
+/// versions or one of the remote versions of its media.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GradeVersions {
-    /// The versions, the default version first. A clip has one at least.
+    /// The local versions, the default version first. While the clip uses a
+    /// local version, there is one at least.
     pub local: Vec<GradeVersion>,
     /// The number of the version in use, from 1.
     pub current: usize,
+    /// The version in use is a remote version of the media of the clip.
+    /// Left out while it is a local version.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote: bool,
+}
+
+/// A kind of grade version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionKind {
+    /// A version of one clip.
+    Local,
+    /// A version of a media item, which its clips share.
+    Remote,
 }
 
 impl GradeVersions {
@@ -3527,8 +3553,9 @@ pub struct GradeVersion {
     /// number.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
-    /// The grade. The version in use leaves it out: its grade is the grade
-    /// of the picture of the clip. Left out at its usual value.
+    /// The grade. Left out at its usual value. The local version in use
+    /// also leaves it out: its grade is the grade of the picture of the
+    /// clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade: Option<Grade>,
 }
@@ -13164,6 +13191,10 @@ impl Clip {
 
     pub fn kept_grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
         self.versions.iter_mut().flat_map(GradeVersions::grades_mut)
+    }
+
+    pub fn shares_grade(&self) -> bool {
+        self.versions.as_ref().is_some_and(|v| v.remote)
     }
 
     pub fn tied_with(&self, o: &Clip) -> bool {
