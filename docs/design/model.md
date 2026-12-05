@@ -262,7 +262,7 @@ Volume and Pan keyframes ([spec D81](../spec/audio.md#decisions)):
 - With volume keyframes, the volume is their curve (`keyframes::value_at`), and `gain_db` is not heard.
 - With pan keyframes and `pan_on`, the pan is their curve (`ClipAudio::pan_at`), and `pan` is not heard.
 - `keyframes::reshape` makes each change. It keeps the order, one keyframe on a frame, and the ease of each keyframe.
-- A `Keyframe` can hold a `KeyStep` for the segment after it. It can also hold a `KeyRepeat`: `loop` or `ping_pong` on the first keyframe of a repeat, and `end` on its last.
+- A `Keyframe` can hold a `KeyStep` for the segment after it. It can also hold a `KeyRepeat`: `loop`, `ping_pong` or `relative` on the first keyframe of a repeat, and `end` on its last.
   - `keyframes::value_at` and `keyframes::value_mapped` play them for each kind of value.
   - Why marks on the keyframes: they move with their keyframes, and each list of keyframes takes them.
   - `keyframes::step_keys` and `keyframes::repeat_keys` set them. `ops::keyframes::shape` finds the lists of each kind of value.

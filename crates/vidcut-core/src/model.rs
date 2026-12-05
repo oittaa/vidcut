@@ -12448,6 +12448,9 @@ pub enum KeyRepeat {
     /// From here, the curve plays forward to the `end` and back again,
     /// again and again.
     PingPong,
+    /// From here, the curve up to the `end` plays again and again. Each
+    /// repeat adds the value of the `end` less the value of this keyframe.
+    Relative,
     /// The last keyframe of a repeat.
     End,
 }

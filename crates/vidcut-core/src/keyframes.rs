@@ -19,28 +19,39 @@ pub fn value_at(keys: &[Keyframe], frame: f64) -> Option<f64> {
     mapped(keys, frame, ValueOffset::Handle, |i| keys[i].value)
 }
 
-fn repeated(keys: &[Keyframe], frame: f64) -> f64 {
-    let starts = |k: &Keyframe| matches!(k.repeat, Some(KeyRepeat::Loop | KeyRepeat::PingPong));
+fn repeated(keys: &[Keyframe], frame: f64) -> (f64, Option<(usize, usize, f64)>) {
+    let starts = |k: &Keyframe| {
+        matches!(
+            k.repeat,
+            Some(KeyRepeat::Loop | KeyRepeat::PingPong | KeyRepeat::Relative)
+        )
+    };
     let Some(s) = keys
         .iter()
         .rposition(|k| k.frame as f64 <= frame && starts(k))
     else {
-        return frame;
+        return (frame, None);
     };
     let Some(e) = (keys[s + 1..].iter().position(|k| k.repeat.is_some())).map(|j| s + 1 + j) else {
-        return frame;
+        return (frame, None);
     };
     let until = keys.get(e + 1).map_or(f64::INFINITY, |k| k.frame as f64);
     let (f, l) = (keys[s].frame as f64, keys[e].frame as f64);
     if keys[e].repeat != Some(KeyRepeat::End) || frame >= until || l <= f {
-        return frame;
+        return (frame, None);
     }
     let span = l - f;
-    let p = match keys[s].repeat {
-        Some(KeyRepeat::PingPong) => (frame - f).rem_euclid(2.0 * span),
-        _ => (frame - f).rem_euclid(span),
-    };
-    f + if p > span { 2.0 * span - p } else { p }
+    match keys[s].repeat {
+        Some(KeyRepeat::PingPong) => {
+            let p = (frame - f).rem_euclid(2.0 * span);
+            (f + if p > span { 2.0 * span - p } else { p }, None)
+        }
+        Some(KeyRepeat::Relative) => {
+            let n = ((frame - f) / span).floor();
+            (frame - n * span, Some((s, e, n)))
+        }
+        _ => (f + (frame - f).rem_euclid(span), None),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -225,22 +236,25 @@ fn mapped(
     value: impl Fn(usize) -> f64,
 ) -> Option<f64> {
     let (first, last) = (keys.first()?, keys.last()?);
-    let frame = repeated(keys, frame);
+    let (frame, lift) = repeated(keys, frame);
+    let lift = lift.map_or(0.0, |(s, e, n)| n * (value(e) - value(s)));
     if frame <= first.frame as f64 {
-        return Some(value(0));
+        return Some(value(0) + lift);
     }
     if frame >= last.frame as f64 {
-        return Some(value(keys.len() - 1));
+        return Some(value(keys.len() - 1) + lift);
     }
     let i = keys.partition_point(|k| k.frame as f64 <= frame);
-    Some(between_values(
-        &keys[i - 1],
-        value(i - 1),
-        &keys[i],
-        value(i),
-        frame,
-        offset,
-    ))
+    Some(
+        between_values(
+            &keys[i - 1],
+            value(i - 1),
+            &keys[i],
+            value(i),
+            frame,
+            offset,
+        ) + lift,
+    )
 }
 
 fn cubic([p0, p1, p2, p3]: [f64; 4], u: f64) -> f64 {
