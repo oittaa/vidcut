@@ -399,6 +399,22 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: Delete removes the selected points. A click on a row that shows no automation clears the selection.
   - vidcut: `automation.add`, `automation.set` and `automation.remove` do these edits. `automation.list` gives the points.
   - vidcut: each request is one undo step.
+- **A range** (pp. 3977–3978, 3990):
+  - The I-beam of Focus mode selects a range of the line. This selects the keyframes in the range (p. 3990).
+  - Near the line in the range, the pointer is an up and down arrow. A drag trims the line in the range up or down (p. 3978).
+  - During the trim, a tooltip shows the value and the change from the old value.
+  - At the edges of the range, bounding keyframes keep the level at each edge.
+  - A delete of a range removes its keyframes. The values at the two ends of the range stay (p. 3977).
+  - vidcut: a drag in the upper half of a row, away from the line, selects a range. A click clears it.
+  - vidcut: Delete removes the keyframes of the range. `automation.remove` with `range` does the same.
+  - vidcut: `automation.trim` trims a range. Without `range`, it trims between the In and Out marks.
+- **The Pencil** (pp. 3976, 3979, 3990):
+  - While the Automation button is on, the toolbar shows the Pencil (p. 3990).
+  - A drag with the Pencil draws keyframes, to the left or to the right (p. 3979).
+  - In Focus mode, Alt+Shift selects the Pencil while the keys are held.
+  - vidcut: the Pencil button is in the toolbar of the rows on the Audio page while the Automation button is on.
+  - vidcut: Alt+Shift+drag on a row draws, also with the Pencil button off.
+  - vidcut: `gui.automation` with `pencil` sets the Pencil, and `gui.state` gives it. `automation.draw` draws points.
 - **Clear Track Automation** (p. 3991):
   - The right-click menu of a track header has Clear Track Automation. Its window has Cancel, Reset and Hold.
   - Reset removes all automation of the track. The controls with automation go to their defaults.

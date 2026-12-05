@@ -47,7 +47,9 @@
 - The Sidechain meter of the Dynamics window.
 - User presets of the Dynamics window: save, load and delete.
 - Automation: recording with Write, Trim, the Touch modes, On Stop, the Enables and the arm buttons.
-- Automation: the Pencil tool, a range selection with bounding keyframes, Ctrl+A on the line, and cut, copy, paste and nudge.
+- Automation: Ctrl+A on the line, a move of the keyframes of a range, and cut, copy, paste and nudge.
+- Focus mode and Range mode on the Audio page. A range selection sets the In and Out marks.
+- Measure the range trim and the Pencil: where the bounding keyframes go, and which keyframes a drawn line makes and removes.
 - Automation: Automation Follows Edit, Preview, Active Range, the Mix List and the Automation menu.
 - Automation: the sends, the Dynamics, the EQ, the effects, the buses and the VCAs.
 - Automation: a right-click on a control of the Mixer picks the control of the row.

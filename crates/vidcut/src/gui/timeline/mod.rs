@@ -1473,6 +1473,9 @@ impl Workspace {
                     self.cue_hover(ui, &p, row, scale, pos);
                     continue;
                 }
+                if self.automation_hover(ui, &p, rows, scale, pos) {
+                    continue;
+                }
                 if let Some((_, on)) = self.fade_on(&p, rows, scale, pos, false) {
                     ui.ctx().set_cursor_icon(match on {
                         geometry::OnFade::Length(_) => egui::CursorIcon::ResizeHorizontal,
@@ -1751,6 +1754,9 @@ impl Workspace {
             left: match page {
                 vidcut_core::request::Page::Export => &[T::Title, T::Render, T::Clips],
                 vidcut_core::request::Page::Color => &[T::Title, T::Clips, T::Filter],
+                vidcut_core::request::Page::Audio if p.automation_on() => {
+                    &[T::Title, T::Monitor, T::Automation, T::Pencil]
+                }
                 vidcut_core::request::Page::Audio => &[T::Title, T::Monitor, T::Automation],
                 _ => &[T::Title],
             },
@@ -1758,7 +1764,13 @@ impl Workspace {
             right: &[T::Marks, T::ZoomOut, T::ZoomIn, T::Summary],
             leaving: &[T::Marks, T::Summary, T::ZoomOut, T::ZoomIn],
             group: |t| match t {
-                T::Title | T::Render | T::Clips | T::Filter | T::Monitor | T::Automation => 0,
+                T::Title
+                | T::Render
+                | T::Clips
+                | T::Filter
+                | T::Monitor
+                | T::Automation
+                | T::Pencil => 0,
                 T::Marks | T::ZoomOut | T::ZoomIn => 1,
                 T::Summary => 2,
             },
@@ -1792,6 +1804,14 @@ impl Workspace {
                     let r = ui.selectable_label(p.automation_on(), "Automation");
                     if r.clicked() {
                         ws.toggle_automation();
+                    }
+                    r
+                }
+                T::Pencil => {
+                    let on = ws.automation.pencil;
+                    let r = ui.selectable_label(on, "Pencil");
+                    if r.clicked() {
+                        ws.automation.pencil = !on;
                     }
                     r
                 }
@@ -5708,6 +5728,7 @@ enum Toolbar {
     Filter,
     Monitor,
     Automation,
+    Pencil,
     Marks,
     ZoomOut,
     ZoomIn,

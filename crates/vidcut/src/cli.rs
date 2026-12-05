@@ -81,6 +81,8 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("automation.add", &["track", "param"]),
     ("automation.set", &["track", "param"]),
     ("automation.remove", &["track", "param"]),
+    ("automation.trim", &["track", "param"]),
+    ("automation.draw", &["track", "param"]),
     ("automation.clear", &["track", "mode"]),
     ("vca.assign", &["strip", "vca"]),
     ("vca.set", &["vca"]),
@@ -633,6 +635,9 @@ const EXAMPLES: &[(&str, &str)] = &[
          vidcut automation add A2 mute --at 6s --value 1\n  \
          vidcut automation set A1 fader --at 2s --to 3s\n  \
          vidcut automation remove A1 fader --at 3s\n  \
+         vidcut automation trim A1 fader --range 4s..8s --by -6\n  \
+         vidcut automation remove A1 fader --range 4s..8s\n  \
+         vidcut automation draw A1 pan --points '[{\"frame\":0,\"value\":-100},{\"frame\":48,\"value\":100}]'\n  \
          vidcut automation clear A1 hold --at 5s\n  \
          vidcut automation button false --at 5s",
     ),

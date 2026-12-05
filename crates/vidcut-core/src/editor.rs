@@ -5902,7 +5902,20 @@ fn mutate(
             ops::automation::set(p, track, *param, &at, &change)?;
             Value::Null
         }
-        Request::AutomationRemove { track, param, at } => {
+        Request::AutomationRemove {
+            track,
+            param,
+            at,
+            range,
+        } => {
+            if let Some(range) = range {
+                if at.is_some() {
+                    return Err(Error::usage("give `at` or `range`, not both"));
+                }
+                let span = ctx(p, playhead).range(range)?;
+                ops::automation::erase(p, track, *param, span)?;
+                return Ok(Value::Null);
+            }
             let at = (at.as_ref())
                 .map(|a| {
                     (a.to_vec().iter())
@@ -5911,6 +5924,24 @@ fn mutate(
                 })
                 .transpose()?;
             ops::automation::remove(p, track, *param, at.as_deref())?;
+            Value::Null
+        }
+        Request::AutomationTrim {
+            track,
+            param,
+            range,
+            by,
+        } => {
+            let span = marked_span(p, playhead, range.as_ref())?;
+            ops::automation::trim(p, track, *param, span, *by)?;
+            Value::Null
+        }
+        Request::AutomationDraw {
+            track,
+            param,
+            points,
+        } => {
+            ops::automation::draw(p, track, *param, points)?;
             Value::Null
         }
         Request::AutomationClear { track, mode, at } => {
