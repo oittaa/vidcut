@@ -233,6 +233,19 @@
     - On a frame with no tracking data, the window stays where it was at the first or the last tracked frame (p. 3310).
     - Copy Track Data and Paste Track Data work between windows of one node. A paste keeps the shape of the window (p. 3311).
     - Clear Selected Track Data deletes the parts of the curves in a box in the graph. Those parts then get linear interpolation (p. 3315).
+    - Color > Tracker has these commands (pp. 3308–3309):
+      - Track Forward (Ctrl+T) tracks from the playhead to the last frame of the clip.
+      - Track Reverse (Alt+T) tracks from the playhead back to the first frame of the clip.
+      - Track Stop (Ctrl+Alt+T) stops a track.
+      - One Frame Forward (Alt+Right) and One Frame Reverse (Alt+Left) track one frame from the playhead.
+    - A track uses tracking points inside the window. The window then moves, resizes, rotates and skews with the feature (p. 3309).
+    - The five boxes act on the next track only. A change of a box after a track does not change that track (pp. 3312–3313).
+    - The Tracker palette has six track buttons (p. 3313):
+      - Track One Frame Reverse, Track Reverse, Pause, Track Forward, Track Forward and Back, and Track One Frame Forward.
+      - Pause stops a track. Track Forward and Back tracks forward from the playhead, and then backward from the same frame.
+    - Clip and Frame set how a change of a tracked window acts. Clip is the default (p. 3313).
+      - In Clip mode, a change of the place of the window moves it along the whole track.
+      - In Frame mode, a change of the place or the shape of the window makes a keyframe on the frame of the playhead.
   - A track holds a 3 × 3 matrix for each tracked frame.
   - A track forward has the identity on the frame where it starts. Each matrix moves a place on that frame to its place on its own frame.
   - Before the first tracked frame, the window is at its place on that frame.
@@ -316,9 +329,19 @@
     - A copy of a node to another clip moves the frames of its tracks as it moves its keyframes.
     - An applied still moves its tracks in the same way. When it holds its keyframes on the frame of the still, each track holds its matrix of that frame.
     - A tracked linear window follows the rule above at each Aspect.
-    - The Tracker palette and the outline of a tracked window in the viewer are not there yet ([todo](../todo/window-tracking.md)).
+    - `grade.window.track.run` tracks a window from `at`, by default the playhead. `way` is `forward`, `backward` or `both`.
+      - `length` gives the number of frames. Left out, the track goes to the end of the clip.
+      - `finds` gives what the track finds: `pan`, `tilt`, `zoom`, `rotate` and `perspective`.
+      - It replaces the matrices of the frames that it reaches. It adds Frame mode keyframes on the frame where it starts and where it stops.
+      - It is one undo step. It returns the first and the last frame that it reached, and `whole`, which is false after a stop.
+    - The Tracker palette has the six buttons, the five boxes and the Clip and Frame switch. Color > Tracker has the five commands with their keys.
+      - The buttons and the commands track the current window.
+      - In the GUI, a track is a job. Track Stop and Pause stop it. The track keeps the frames that it reached.
+    - In Frame mode, a change of Size, Pan, Tilt or Rotate in the viewer or in the Window palette goes to a Frame mode keyframe.
+    - The viewer shows each window at its place on the frame, with its track and its Frame mode keyframes. A drag of a tracked window acts through its track.
+    - The graph of the Tracker palette is not there yet ([todo](../todo/window-tracking.md)).
 
-Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set`, `grade.window.track.clear`, `grade.window.move.add` and `grade.window.move.remove`.
+Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set`, `grade.window.track.clear`, `grade.window.track.run`, `grade.window.move.add` and `grade.window.move.remove`.
 
 ### 8.28 Qualifier (pp. 3238–3256, 3263, 3436)
 

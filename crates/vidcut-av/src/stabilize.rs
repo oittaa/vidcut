@@ -11,6 +11,7 @@ use crate::ffmpeg::frame;
 use crate::tracking::{Reader, Shown, going};
 
 mod gpu;
+pub mod window;
 
 const SIDE: f64 = 640.0;
 const LEVELS: usize = 4;
@@ -27,6 +28,7 @@ const TRIES: usize = 400;
 const LEAST: usize = 8;
 const SEED: u64 = 0x9e37_79b9_7f4a_7c15;
 const REPEAT: f32 = 0.25;
+const REGION_MOST: usize = 256;
 
 pub fn name() -> &'static str {
     "steady2"
@@ -265,15 +267,23 @@ fn corners(g: &Gray) -> Vec<[f32; 2]> {
     if w <= 2 * EDGE || h <= 2 * EDGE {
         return Vec::new();
     }
-    let (cols, rows) = GRID;
-    let (inner_w, inner_h) = (w - 2 * EDGE, h - 2 * EDGE);
+    corners_in(g, [EDGE, EDGE, w - EDGE, h - EDGE], GRID, |_, _| true)
+}
+
+fn corners_in(
+    g: &Gray,
+    [left, top, right, bottom]: [usize; 4],
+    (cols, rows): (usize, usize),
+    inside: impl Fn(usize, usize) -> bool + Sync,
+) -> Vec<[f32; 2]> {
+    let (inner_w, inner_h) = (right - left, bottom - top);
     let cells: Vec<Mutex<(f32, usize, usize)>> =
         (0..cols * rows).map(|_| Mutex::new((0.0, 0, 0))).collect();
     crate::pool::run(cells.len(), &|i| {
         let (r, c) = (i / cols, i % cols);
-        let xs = (EDGE + c * inner_w / cols, EDGE + (c + 1) * inner_w / cols);
-        let ys = (EDGE + r * inner_h / rows, EDGE + (r + 1) * inner_h / rows);
-        *crate::pool::lock(&cells[i]) = best(g, xs, ys);
+        let xs = (left + c * inner_w / cols, left + (c + 1) * inner_w / cols);
+        let ys = (top + r * inner_h / rows, top + (r + 1) * inner_h / rows);
+        *crate::pool::lock(&cells[i]) = best(g, xs, ys, &inside);
     });
     let cells: Vec<(f32, usize, usize)> = cells
         .into_iter()
@@ -287,7 +297,12 @@ fn corners(g: &Gray) -> Vec<[f32; 2]> {
         .collect()
 }
 
-fn best(g: &Gray, (x0, x1): (usize, usize), (y0, y1): (usize, usize)) -> (f32, usize, usize) {
+fn best(
+    g: &Gray,
+    (x0, x1): (usize, usize),
+    (y0, y1): (usize, usize),
+    inside: &impl Fn(usize, usize) -> bool,
+) -> (f32, usize, usize) {
     let r = 2;
     let (left, top) = (x0 - r, y0 - r);
     let (pw, ph) = (x1 - x0 + 2 * r, y1 - y0 + 2 * r);
@@ -318,7 +333,7 @@ fn best(g: &Gray, (x0, x1): (usize, usize), (y0, y1): (usize, usize)) -> (f32, u
         for i in r..pw - r {
             let (a, b, c) = (down(&xx, i, j), down(&xy, i, j), down(&yy, i, j));
             let least = (a + c) / 2.0 - (((a - c) / 2.0).powi(2) + b * b).sqrt();
-            if least > found.0 {
+            if least > found.0 && inside(left + i, top + j) {
                 found = (least, left + i, top + j);
             }
         }
@@ -390,7 +405,10 @@ fn follow(from: &[Gray], to: &[Gray], p: [f32; 2]) -> Option<[f32; 2]> {
 }
 
 fn pairs(before: &[Gray], after: &[Gray]) -> Pairs {
-    let starts = corners(&before[0]);
+    pairs_from(before, after, corners(&before[0]))
+}
+
+fn pairs_from(before: &[Gray], after: &[Gray], starts: Vec<[f32; 2]>) -> Pairs {
     let found: Vec<Mutex<Option<[f32; 2]>>> = starts.iter().map(|_| Mutex::new(None)).collect();
     crate::pool::run(starts.len(), &|i| {
         *crate::pool::lock(&found[i]) = followed(before, after, starts[i]);
@@ -421,7 +439,7 @@ fn moved(pairs: &[([f32; 2], [f32; 2])], (w, h): (u32, u32), mode: StabilizeMode
     };
     let from: Vec<[f64; 2]> = pairs.iter().map(|(p, _)| centered(*p)).collect();
     let to: Vec<[f64; 2]> = pairs.iter().map(|(_, q)| centered(*q)).collect();
-    let m = fitted(mode, &from, &to, INLIER / h).unwrap_or(SAME);
+    let m = fitted(mode.into(), &from, &to, INLIER / h).unwrap_or(SAME);
     std::array::from_fn(|i| (m[i] / m[8]) as f32)
 }
 
@@ -429,24 +447,40 @@ type Matrix = [f64; 9];
 
 const SAME: Matrix = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
-fn least_points(mode: StabilizeMode) -> usize {
-    match mode {
-        StabilizeMode::Translation => 1,
-        StabilizeMode::Similarity => 2,
-        StabilizeMode::Perspective => 4,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fit {
+    Shift,
+    Scale,
+    Turn,
+    Similar,
+    Plane,
+}
+
+impl From<StabilizeMode> for Fit {
+    fn from(mode: StabilizeMode) -> Self {
+        match mode {
+            StabilizeMode::Translation => Self::Shift,
+            StabilizeMode::Similarity => Self::Similar,
+            StabilizeMode::Perspective => Self::Plane,
+        }
     }
 }
 
-fn solve(
-    mode: StabilizeMode,
-    from: &[[f64; 2]],
-    to: &[[f64; 2]],
-    pick: &[usize],
-) -> Option<Matrix> {
-    match mode {
-        StabilizeMode::Translation => translation(from, to, pick),
-        StabilizeMode::Similarity => similarity(from, to, pick),
-        StabilizeMode::Perspective => perspective(from, to, pick),
+fn least_points(fit: Fit) -> usize {
+    match fit {
+        Fit::Shift => 1,
+        Fit::Scale | Fit::Turn | Fit::Similar => 2,
+        Fit::Plane => 4,
+    }
+}
+
+fn solve(fit: Fit, from: &[[f64; 2]], to: &[[f64; 2]], pick: &[usize]) -> Option<Matrix> {
+    match fit {
+        Fit::Shift => translation(from, to, pick),
+        Fit::Scale => scaled(from, to, pick),
+        Fit::Turn => turned(from, to, pick),
+        Fit::Similar => similarity(from, to, pick),
+        Fit::Plane => perspective(from, to, pick),
     }
 }
 
@@ -460,7 +494,43 @@ fn translation(from: &[[f64; 2]], to: &[[f64; 2]], pick: &[usize]) -> Option<Mat
     (n > 0.0).then(|| [1.0, 0.0, x / n, 0.0, 1.0, y / n, 0.0, 0.0, 1.0])
 }
 
+type Spread = ([f64; 2], [f64; 2], f64, f64);
+
 fn similarity(from: &[[f64; 2]], to: &[[f64; 2]], pick: &[usize]) -> Option<Matrix> {
+    let (p, q, a, b) = spread(from, to, pick)?;
+    let tx = q[0] - (a * p[0] - b * p[1]);
+    let ty = q[1] - (b * p[0] + a * p[1]);
+    Some([a, -b, tx, b, a, ty, 0.0, 0.0, 1.0])
+}
+
+fn scaled(from: &[[f64; 2]], to: &[[f64; 2]], pick: &[usize]) -> Option<Matrix> {
+    let (p, q, a, _) = spread(from, to, pick)?;
+    Some([
+        a,
+        0.0,
+        q[0] - a * p[0],
+        0.0,
+        a,
+        q[1] - a * p[1],
+        0.0,
+        0.0,
+        1.0,
+    ])
+}
+
+fn turned(from: &[[f64; 2]], to: &[[f64; 2]], pick: &[usize]) -> Option<Matrix> {
+    let (p, q, a, b) = spread(from, to, pick)?;
+    let r = a.hypot(b);
+    if r < 1e-12 {
+        return None;
+    }
+    let (a, b) = (a / r, b / r);
+    let tx = q[0] - (a * p[0] - b * p[1]);
+    let ty = q[1] - (b * p[0] + a * p[1]);
+    Some([a, -b, tx, b, a, ty, 0.0, 0.0, 1.0])
+}
+
+fn spread(from: &[[f64; 2]], to: &[[f64; 2]], pick: &[usize]) -> Option<Spread> {
     let n = pick.len() as f64;
     let mean = |v: &[[f64; 2]]| {
         let s = pick
@@ -480,10 +550,7 @@ fn similarity(from: &[[f64; 2]], to: &[[f64; 2]], pick: &[usize]) -> Option<Matr
     if spread < 1e-12 {
         return None;
     }
-    let (a, b) = (a / spread, b / spread);
-    let tx = q[0] - (a * p[0] - b * p[1]);
-    let ty = q[1] - (b * p[0] + a * p[1]);
-    Some([a, -b, tx, b, a, ty, 0.0, 0.0, 1.0])
+    Some((p, q, a / spread, b / spread))
 }
 
 fn perspective(from: &[[f64; 2]], to: &[[f64; 2]], pick: &[usize]) -> Option<Matrix> {
@@ -534,8 +601,8 @@ fn miss(m: &Matrix, [x, y]: [f64; 2], [u, v]: [f64; 2]) -> f64 {
     (px - u).hypot(py - v)
 }
 
-fn fitted(mode: StabilizeMode, from: &[[f64; 2]], to: &[[f64; 2]], near: f64) -> Option<Matrix> {
-    let k = least_points(mode);
+fn fitted(fit: Fit, from: &[[f64; 2]], to: &[[f64; 2]], near: f64) -> Option<Matrix> {
+    let k = least_points(fit);
     let n = from.len();
     if n < LEAST.max(k) {
         return None;
@@ -558,7 +625,7 @@ fn fitted(mode: StabilizeMode, from: &[[f64; 2]], to: &[[f64; 2]], near: f64) ->
                 pick.push(i);
             }
         }
-        let Some(m) = solve(mode, from, to, &pick) else {
+        let Some(m) = solve(fit, from, to, &pick) else {
             continue;
         };
         let found = inliers(&m);
@@ -570,11 +637,72 @@ fn fitted(mode: StabilizeMode, from: &[[f64; 2]], to: &[[f64; 2]], near: f64) ->
         if best.len() < LEAST.max(k) {
             return None;
         }
-        let m = solve(mode, from, to, &best)?;
+        let m = solve(fit, from, to, &best)?;
         best = inliers(&m);
     }
     if best.len() < LEAST.max(k) {
         return None;
     }
-    solve(mode, from, to, &best)
+    solve(fit, from, to, &best)
+}
+
+struct Region {
+    points: Vec<[f32; 2]>,
+    bounds: [usize; 4],
+    grid: (usize, usize),
+}
+
+impl Region {
+    fn of(points: &[[f64; 2]], (w, h): (u32, u32)) -> Self {
+        let step = points.len().div_ceil(REGION_MOST).max(1);
+        let points: Vec<[f32; 2]> = (points.iter().step_by(step))
+            .map(|q| q.map(|v| v as f32))
+            .collect();
+        let (w, h) = (w as usize, h as usize);
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for q in &points {
+            for k in 0..2 {
+                lo[k] = lo[k].min(q[k]);
+                hi[k] = hi[k].max(q[k]);
+            }
+        }
+        let side = |v: f32, most: usize| match most > 2 * EDGE {
+            true => (v.max(0.0) as usize).max(EDGE).min(most - EDGE),
+            false => 0,
+        };
+        let bounds = [
+            side(lo[0].floor(), w),
+            side(lo[1].floor(), h),
+            side(hi[0].ceil() + 1.0, w),
+            side(hi[1].ceil() + 1.0, h),
+        ];
+        let wide = bounds[2].saturating_sub(bounds[0]) as f64;
+        let high = bounds[3].saturating_sub(bounds[1]).max(1) as f64;
+        let cells = GRID.0 * GRID.1;
+        let cols = ((cells as f64 * wide / high).sqrt().round() as usize).clamp(1, cells);
+        Self {
+            points,
+            bounds,
+            grid: (cols, (cells / cols).max(1)),
+        }
+    }
+
+    fn open(&self) -> bool {
+        let [left, top, right, bottom] = self.bounds;
+        self.points.len() >= 3 && right > left && bottom > top
+    }
+
+    fn holds(&self, x: usize, y: usize) -> bool {
+        let (x, y) = (x as f32, y as f32);
+        let mut inside = false;
+        let mut j = self.points.len() - 1;
+        for (k, a) in self.points.iter().enumerate() {
+            let b = self.points[j];
+            if (a[1] > y) != (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0] {
+                inside = !inside;
+            }
+            j = k;
+        }
+        inside
+    }
 }

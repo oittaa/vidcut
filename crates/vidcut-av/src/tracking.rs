@@ -25,7 +25,7 @@ const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const SPREAD: [f32; 3] = [0.229, 0.224, 0.225];
 const SIDES: (f64, f64) = (320.0, 1280.0);
 const EDGE: f64 = 10.0;
-const PART_BYTES: usize = 64 << 20;
+pub(crate) const PART_BYTES: usize = 64 << 20;
 
 pub fn name(point: Option<&Pointed>) -> String {
     let Some(p) = point else {
@@ -306,7 +306,7 @@ impl Reader<'_> {
         Ok(frames)
     }
 
-    fn part<P>(
+    pub(crate) fn part<P>(
         &self,
         (from, to): (i64, i64),
         seen: fn(&frame::Video) -> P,

@@ -20,8 +20,8 @@ use crate::model::{
     RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode, Stabilizing, SubPixel,
     Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType,
     TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping,
-    TransformSpace, TransformToneMapping, VignetteMode, VignetteShape, WindowKind, WindowMethod,
-    WindowTrack, ZoomBox,
+    TransformSpace, TransformToneMapping, VignetteMode, VignetteShape, WindowFind, WindowKind,
+    WindowMethod, WindowTrack, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -4715,6 +4715,43 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frames: Option<[i64; 2]>,
     },
+    /// Track a window of a corrector of the grade of a clip onto the
+    /// picture that comes into the corrector. Points inside the window
+    /// follow the picture from frame to frame, and each frame gets a
+    /// matrix. The run starts from the matrix of its first frame, or from
+    /// no move on a window with no track. It replaces the matrices of the
+    /// frames that it reaches and keeps the others. It adds Frame mode
+    /// keyframes on its first frame and on each frame where it stops. A
+    /// stop keeps the frames that it tracked. Returns the `first` and the
+    /// `last` source frame that the run reached, and `whole`, which is
+    /// false after a stop.
+    #[serde(rename = "grade.window.track.run")]
+    GradeWindowTrackRun {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// The number of the corrector, from 1.
+        node: u32,
+        /// The number of the window in the window list, from 0.
+        window: usize,
+        /// The frame where the run starts. Left out: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// The ways the run goes from `at`. Usual: `both`.
+        #[serde(default)]
+        way: TrackWay,
+        /// The most frames that the run goes in each `way`. With 1, it
+        /// tracks one frame. Without it, the run goes to the end or to the
+        /// start of the clip.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        length: Option<u32>,
+        /// The moves that the run finds, at least one. A move that is not
+        /// in the list stays as it is on the frame where the run starts.
+        finds: Vec<WindowFind>,
+    },
     /// Magic Mask: click on a person or a thing in the frame, to add it to
     /// the mask of a corrector of the grade of a clip. A negative click
     /// takes the part under it away. The model reads the picture that comes
@@ -7283,6 +7320,10 @@ pub enum GradePalette {
     Primaries,
     /// The windows of the corrector.
     Window,
+    /// The Tracker of the windows of the corrector: the moves that a track
+    /// finds, the track buttons, and Clip and Frame. It has no values to
+    /// clear.
+    Tracker,
     /// The Key Input, the Qualifier controls and the Key Output, or the
     /// values of a key mixer.
     Key,

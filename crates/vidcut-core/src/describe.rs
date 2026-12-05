@@ -641,6 +641,7 @@ pub fn describe_at(
         | "grade.window.paste"
         | "grade.window.track.set"
         | "grade.window.track.clear"
+        | "grade.window.track.run"
         | "grade.window.move.add"
         | "grade.window.move.remove"
         | "grade.mask.click"
@@ -683,6 +684,7 @@ pub fn describe_at(
                 "grade.window.track.clear" if d.params.get("frames").is_some() =>
                     "Clear frames of the track of a window of",
                 "grade.window.track.clear" => "Clear the track of a window of",
+                "grade.window.track.run" => "Run the tracker on a window of",
                 "grade.mask.click" if d.flag("negative") =>
                     "Take a part away from the Magic Mask of",
                 "grade.mask.click" => "Add to the Magic Mask of",

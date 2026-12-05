@@ -3445,6 +3445,32 @@ impl TrackWay {
     }
 }
 
+/// A kind of move that a track of a window finds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowFind {
+    /// The move to the left and to the right.
+    Pan,
+    /// The move up and down.
+    Tilt,
+    /// The change of size.
+    Zoom,
+    /// The turn.
+    Rotate,
+    /// The change of perspective of a plane that turns in depth.
+    Perspective,
+}
+
+impl WindowFind {
+    pub const ALL: [Self; 5] = [
+        Self::Pan,
+        Self::Tilt,
+        Self::Zoom,
+        Self::Rotate,
+        Self::Perspective,
+    ];
+}
+
 /// A kind of thing that `motion.find` finds in a picture.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

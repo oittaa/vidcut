@@ -362,6 +362,47 @@ flowchart TD
   - A made frame of a Retime Process keeps its placement. Thus its `Id` holds the keyframe position when the clip is stabilized (`placed_now`, [playback](playback.md)).
 - In a GUI, `Live::measuring` measures first (`editor::stabilize_looks`), as a job of kind `stabilize`. Headless, `work_first` measures on `vidcut-stabilize`.
 
+## Window tracks
+
+- `grade.window.track.run` tracks one window of a corrector ([spec](../spec/color-windows.md#823-windows-pp-32653279)). It goes through `editor::window_tracked`.
+- `editor::window_run` checks the request and gives the plan to measure (`WindowLook`).
+  - `input_frames_plan` gives the picture that comes into the corrector, as for a Magic Mask track. Frame k of the plan is frame k after the first frame of the run.
+  - `window_key::region` gives the outline of the window on the start frame, in pixels. It has the track and the Frame mode keyframes of that frame.
+- `stabilize::window::measure` in vidcut-av measures. It uses the parts of the stabilizer: the `Reader`, the pyramid, the corners and `fitted`.
+  - With GPU acceleration on, the GPU finds and follows the corners (`gpu::Measuring::seen_in`). With it off, the CPU does.
+  - It has no repeat test. It follows the corners of each pair of frames, also of two frames with a very small change.
+  - `Region` holds the outline at the working size. The corners come only from the cells of its box, and only from inside the outline (`corners_in`).
+  - On the GPU, a kernel sets the scores outside the outline to zero before the cells choose their corners.
+  - `Walk` moves the outline by the track so far before each frame. Each frame takes its corners inside the outline at its tracked place.
+  - The finds choose the fit (`Fit`):
+    - Perspective 3D fits a homography.
+    - Zoom and Rotate fit a similarity. Zoom alone fits a scale, and Rotate alone fits a turn.
+    - Pan or Tilt alone fits a move.
+  - With Pan or Tilt off, the step moves the middle of the outline only on the axes that are on.
+  - The matrix of each frame is the product of the steps from the start frame.
+  - A run in reverse reads parts of `PART_BYTES` forward. It follows the frames of each part in reverse order.
+  - A cancel ends the run. The result keeps the frames that the run reached, and `WindowFlow::whole` is false.
+- `AvEnv::window_flow` keeps a whole `WindowFlow` in the disk cache and in a memory `Lru`.
+  - The key has `window::name`, the digest of the plan, the start, the frames, the way, the finds and a digest of the outline.
+  - A flow that is not whole goes only to its edit, through `Handed`.
+- `editor::window_tracked` turns the result into matrices of the track. The matrix of a frame is its step from the start frame, times the matrix of the start frame.
+  - A clip that shows one source frame more than once keeps the matrix of the frame nearest to the start.
+- `grade_windows::track_run` writes the track:
+  - It replaces the matrices of the source frames that the run reaches.
+  - It adds Frame mode keyframes on the start frame and on the first and the last frame that the run reached.
+  - The request is one edit and one undo step.
+- In a GUI, `Live::measuring` measures first, as a job of kind `window_track` with progress and a cancel. Headless, the edit measures.
+
+**The palette.** `Workspace::tracker_body` draws the Tracker palette of the Color page (`GradePalette::Tracker`):
+
+- `TrackerPalette` keeps the five boxes and the Clip and Frame switch.
+- `Workspace::window_track_go` sends the run for the current window. Then it sends a `player.seek` to the frame where the run stops.
+  - Track Stop and Pause cancel the jobs of kind `window_track`.
+- In Frame mode, `frame_split` sends the Size, Pan, Tilt and Rotate of a change with `frame_mode`. The other fields go as in Clip mode.
+- `Workspace::window_controls` draws each window at its place on the frame, with the Window palette and with the Tracker palette.
+  - `placed_windows` adds the Frame mode keyframes. `Framing::tracked` adds the matrix of the track.
+  - A drag edits through the inverse of that matrix. `unplaced` then takes off the Frame mode change.
+
 ## Smart Reframe
 
 - `picture.reframe` finds the point or the thing to follow on each frame, and the core decides the move ([spec](../spec/framing.md#830-smart-reframe-pp-735-771772-815-920-956957-1208)).

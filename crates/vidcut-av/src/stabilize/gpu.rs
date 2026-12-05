@@ -3,7 +3,8 @@ use crate::error::{Error, Result};
 use crate::ffmpeg::frame;
 
 use super::{
-    EDGE, FLAT, GRID, HALF, LEVELS, Pairs, QUALITY, REPEAT, RETURN, ROUNDS, SETTLED, Seen,
+    EDGE, FLAT, GRID, HALF, LEVELS, Pairs, QUALITY, REGION_MOST, REPEAT, RETURN, ROUNDS, Region,
+    SETTLED, Seen,
 };
 
 const WHAT: &str = "stabilization";
@@ -155,6 +156,35 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
 }
 ";
 
+const CLIP: &str = "
+@group(0) @binding(1) var<storage, read> poly: array<vec2<f32>>;
+@group(0) @binding(2) var<storage, read_write> scores: array<f32>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    let i = gid(wg, nw) * 256u + li;
+    let w = u(0u);
+    let n = u(2u);
+    if i >= w * u(1u) {
+        return;
+    }
+    let p = vec2<f32>(f32(i % w), f32(i / w));
+    var inside = false;
+    var j = n - 1u;
+    for (var k = 0u; k < n; k++) {
+        let a = poly[k];
+        let b = poly[j];
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = k;
+    }
+    if !inside {
+        scores[i] = 0.0;
+    }
+}
+";
+
 const BEST: &str = "
 @group(0) @binding(1) var<storage, read> scores: array<f32>;
 @group(0) @binding(2) var<storage, read_write> cells: array<vec4<f32>>;
@@ -166,20 +196,20 @@ var<workgroup> at: array<u32, 256>;
 fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {
     let g = gid(wg, nw);
     let w = u(0u);
-    let h = u(1u);
-    let edge = u(2u);
-    let cols = u(3u);
-    let rows = u(4u);
-    let iw = w - 2u * edge;
-    let ih = h - 2u * edge;
+    let left = u(1u);
+    let top = u(2u);
+    let cols = u(5u);
+    let rows = u(6u);
+    let iw = u(3u) - left;
+    let ih = u(4u) - top;
     let c = g % cols;
     let r = g / cols;
-    let x0 = edge + c * iw / cols;
-    let x1 = edge + (c + 1u) * iw / cols;
-    let y0 = edge + r * ih / rows;
-    let y1 = edge + (r + 1u) * ih / rows;
+    let x0 = left + c * iw / cols;
+    let x1 = left + (c + 1u) * iw / cols;
+    let y0 = top + r * ih / rows;
+    let y1 = top + (r + 1u) * ih / rows;
     let cw = x1 - x0;
-    let n = cw * (y1 - y0);
+    let n = select(cw * (y1 - y0), 0u, r >= rows);
     var bs = 0.0;
     var bi = 4294967295u;
     for (var k = li; k < n; k += 256u) {
@@ -354,6 +384,7 @@ struct Pipes {
     score: wgpu::ComputePipeline,
     best: wgpu::ComputePipeline,
     follow: wgpu::ComputePipeline,
+    clip: wgpu::ComputePipeline,
 }
 
 impl Pipes {
@@ -371,6 +402,7 @@ impl Pipes {
             score: make("steady-score", SCORE),
             best: make("steady-best", BEST),
             follow: make("steady-follow", FOLLOW),
+            clip: make("steady-clip", CLIP),
         }
     }
 }
@@ -413,6 +445,7 @@ pub(super) struct Measuring {
     cells: wgpu::Buffer,
     points: wgpu::Buffer,
     parts: wgpu::Buffer,
+    poly: wgpu::Buffer,
     staging: wgpu::Buffer,
 }
 
@@ -450,10 +483,11 @@ impl Measuring {
                 gpu.buffer(CELLS as usize * POINT as usize),
                 gpu.buffer(CELLS as usize * POINT as usize),
                 gpu.buffer(groups(w * h) as usize * 4),
+                gpu.buffer(REGION_MOST * 8),
                 gpu.staging(read),
             ))
         })?;
-        let (pipes, one, two, pyr, scores, cells, points, parts, staging) = made;
+        let (pipes, one, two, pyr, scores, cells, points, parts, poly, staging) = made;
         Ok(Self {
             gpu,
             pipes,
@@ -469,6 +503,7 @@ impl Measuring {
             cells,
             points,
             parts,
+            poly,
             staging,
         })
     }
@@ -494,17 +529,50 @@ impl Measuring {
     }
 
     pub(super) fn seen(&mut self, frame: &frame::Video) -> Result<Seen> {
-        let device = self.gpu.device.clone();
-        compute::checked(&device, WHAT, || self.run(frame))
+        self.seen_in(frame, None)
     }
 
-    fn run(&mut self, frame: &frame::Video) -> Result<Seen> {
+    pub(super) fn seen_in(
+        &mut self,
+        frame: &frame::Video,
+        region: Option<&Region>,
+    ) -> Result<Seen> {
+        let device = self.gpu.device.clone();
+        compute::checked(&device, WHAT, || self.run(frame, region))
+    }
+
+    fn run(&mut self, frame: &frame::Video, region: Option<&Region>) -> Result<Seen> {
         let stride = self.upload(frame);
+        if let Some(r) = region.filter(|r| r.open()) {
+            let flat: Vec<f32> = r.points.iter().flatten().copied().collect();
+            self.gpu
+                .queue
+                .write_buffer(&self.poly, 0, &compute::bytes(&flat));
+        }
         let first = std::mem::replace(&mut self.first, false);
         let (before, after) = ((1 - self.now) * self.slot, self.now * self.slot);
         let l0 = self.levels[0];
         let n = l0.w * l0.h;
-        let wide = l0.w > 2 * EDGE as u32 && l0.h > 2 * EDGE as u32;
+        let wide = match region {
+            Some(r) => r.open(),
+            None => l0.w > 2 * EDGE as u32 && l0.h > 2 * EDGE as u32,
+        };
+        let edge = EDGE as u32;
+        let (bounds, (cols, rows)) = match region {
+            Some(r) => (
+                r.bounds.map(|v| v as u32),
+                (r.grid.0 as u32, r.grid.1 as u32),
+            ),
+            None => (
+                [
+                    edge,
+                    edge,
+                    l0.w.saturating_sub(edge),
+                    l0.h.saturating_sub(edge),
+                ],
+                (GRID.0 as u32, GRID.1 as u32),
+            ),
+        };
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         {
             let g = &self.gpu;
@@ -566,15 +634,24 @@ impl Measuring {
                 g.dispatch(
                     &mut pass,
                     &p.score,
-                    g.uniform(&[l0.w, l0.h, before, EDGE as u32]),
+                    g.uniform(&[l0.w, l0.h, before, edge]),
                     &[&self.pyr, &self.scores],
                     groups(n),
                 );
-                let (cols, rows) = (GRID.0 as u32, GRID.1 as u32);
+                if let Some(r) = region {
+                    g.dispatch(
+                        &mut pass,
+                        &p.clip,
+                        g.uniform(&[l0.w, l0.h, r.points.len() as u32]),
+                        &[&self.poly, &self.scores],
+                        groups(n),
+                    );
+                }
+                let [left, top, right, bottom] = bounds;
                 g.dispatch(
                     &mut pass,
                     &p.best,
-                    g.uniform(&[l0.w, l0.h, EDGE as u32, cols, rows]),
+                    g.uniform(&[l0.w, left, top, right, bottom, cols, rows]),
                     &[&self.scores, &self.cells],
                     CELLS,
                 );
@@ -610,7 +687,7 @@ impl Measuring {
         let read = compute::floats(&raw);
         let (found, sums) = read.split_at(CELLS as usize * 4);
         let apart: f32 = sums.iter().sum();
-        if apart / (n.max(1) as f32) < REPEAT {
+        if region.is_none() && apart / (n.max(1) as f32) < REPEAT {
             return Ok(Seen::Same);
         }
         if !wide {

@@ -39,7 +39,7 @@ pub use player::MakeOutput;
 pub use snapshot::*;
 pub use vidcut_av::thumbs::Image;
 
-use crate::env::{AvEnv, Handed};
+use crate::env::{AvEnv, Hand, Handed};
 use crate::ipc::{self, Instance};
 use crate::paths;
 use crate::threads::Work;
@@ -2397,7 +2397,8 @@ impl Live {
                         }
                         ReframeLook::Track(t) => {
                             let (media, plan, follow, download) = t.as_ref();
-                            handed.push(env.track(media, plan, follow.clone(), *download)?);
+                            let (key, track) = env.track(media, plan, follow.clone(), *download)?;
+                            handed.push((key, Hand::Track(track)));
                         }
                     }
                 }
@@ -2409,7 +2410,22 @@ impl Live {
             return Some(Box::new(move || {
                 let env = AvEnv::new();
                 let found = looks.iter().map(|(media, plan, follow, download)| {
-                    env.track(media, plan, follow.clone(), *download)
+                    let (key, track) = env.track(media, plan, follow.clone(), *download)?;
+                    Ok((key, Hand::Track(track)))
+                });
+                found.collect()
+            }));
+        }
+        if let Request::GradeWindowTrackRun { .. } = &envelope.request {
+            let looks = vidcut_core::editor::window_track_looks(p, &envelope.request, playhead);
+            if looks.is_empty() {
+                return None;
+            }
+            return Some(Box::new(move || {
+                let env = AvEnv::new();
+                let found = looks.iter().map(|(media, plan, look)| {
+                    let (key, flow) = env.window_flow(media, plan, look.clone())?;
+                    Ok((key, Hand::Flow(flow)))
                 });
                 found.collect()
             }));
@@ -4422,6 +4438,15 @@ impl Live {
                     None => Step::Now(self.edit(envelope, job.origin)),
                 }
             }
+            Request::GradeWindowTrackRun { .. } if !envelope.dry_run => {
+                match self.measuring(&envelope) {
+                    Some(measure) => {
+                        let title = "Track Window".into();
+                        Step::Encode(measure, Box::new(envelope), title, "window_track")
+                    }
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
             Request::PictureStabilize { .. } if !envelope.dry_run => {
                 match self.measuring(&envelope) {
                     Some(measure) => {
@@ -4457,6 +4482,7 @@ impl Live {
             | Request::GradeMaskClear { .. }
             | Request::GradeMaskTrack { .. }
             | Request::GradeMaskRetrack { .. }
+            | Request::GradeWindowTrackRun { .. }
             | Request::MotionFind { .. }
             | Request::MotionTrack { .. }
             | Request::PictureStabilize { .. }
@@ -6956,6 +6982,7 @@ fn runs_long(r: &Request) -> bool {
         | Request::GradeMaskClear { .. }
         | Request::GradeMaskTrack { .. }
         | Request::GradeMaskRetrack { .. }
+        | Request::GradeWindowTrackRun { .. }
         | Request::MotionTrack { .. }
         | Request::PictureStabilize { .. }
         | Request::PictureReframe { .. }

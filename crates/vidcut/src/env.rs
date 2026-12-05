@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use vidcut_core::analysis::{
     AudioLevels, Detections, Listen, Look, Loudness, PictureStats, Shake, Shaky, SoundEnvelope,
-    SoundMatch, Tracked, VoiceActivity,
+    SoundMatch, Tracked, VoiceActivity, WindowFlow, WindowLook,
 };
 use vidcut_core::auto_color::AutoResult;
 use vidcut_core::disk_cache::{self, Kind};
@@ -36,6 +36,7 @@ struct Memos {
     subjects: Memo<Detections>,
     tracks: Memo<Tracked>,
     shakes: Memo<Shake>,
+    flows: Memo<WindowFlow>,
     transcripts: Mutex<Lru<(Origin, u32), Vec<Kept>, MEMOS_KEPT>>,
 }
 
@@ -48,7 +49,13 @@ pub struct AvEnv {
     follows: bool,
 }
 
-pub type Handed = Vec<(MeasureKey, Arc<Tracked>)>;
+#[derive(Clone, Debug)]
+pub enum Hand {
+    Track(Arc<Tracked>),
+    Flow(Arc<WindowFlow>),
+}
+
+pub type Handed = Vec<(MeasureKey, Hand)>;
 
 impl AvEnv {
     pub fn new() -> Self {
@@ -71,6 +78,72 @@ impl AvEnv {
 
     pub fn with_tracks(self, handed: Handed) -> Self {
         Self { handed, ..self }
+    }
+
+    pub fn window_flow(
+        &self,
+        media: &[Media],
+        plan: &RenderPlan,
+        look: WindowLook,
+    ) -> Result<(MeasureKey, Arc<WindowFlow>)> {
+        let picture = serde_json::to_vec(plan).unwrap_or_default();
+        let finds: String = (look.finds.iter())
+            .map(|f| format!("{f:?}"))
+            .collect::<Vec<_>>()
+            .join("+");
+        let region: Vec<i64> = (look.region.iter().flatten())
+            .map(|v| (v * 1e3).round() as i64)
+            .collect();
+        let region = format!("{region:?}");
+        let key = format!(
+            "{}-{}-{}-{}-{}-{:?}-{finds}-{}",
+            vidcut_av::stabilize::window::name(),
+            vidcut_core::fingerprint::digest(&picture),
+            look.at,
+            look.frames.0,
+            look.frames.1,
+            look.way,
+            vidcut_core::fingerprint::digest(region.as_bytes()),
+        );
+        let key = analysis_of(media, &key);
+        let handed = self.handed.iter().find_map(|(k, h)| match h {
+            Hand::Flow(v) if *k == key => Some(v.clone()),
+            _ => None,
+        });
+        if let Some(v) = handed {
+            return Ok((key, v));
+        }
+        let memo = || {
+            self.memos
+                .flows
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        if let Some(v) = memo().get(&key).cloned() {
+            return Ok((key, v));
+        }
+        if let Some(v) = on_disk(&key, WindowFlow::from_bytes) {
+            let v = Arc::new(v);
+            memo().insert(key.clone(), v.clone());
+            return Ok((key, v));
+        }
+        let source = media.first().map(|m| m.path.clone()).unwrap_or_default();
+        let decoder = crate::preferences::gpu_decoding().own_decoder();
+        let v = vidcut_av::stabilize::window::measure(
+            plan,
+            &look,
+            decoder.as_ref(),
+            &source,
+            crate::preferences::gpu_acceleration(),
+        )
+        .map_err(av_error)?;
+        let v = Arc::new(v);
+        if v.whole {
+            let (file, origin) = &key;
+            let _ = disk_cache::write(file, &origin.stamp(&v.to_bytes()));
+            memo().insert(key.clone(), v.clone());
+        }
+        Ok((key, v))
     }
 
     pub fn following(self, follows: bool) -> Self {
@@ -112,8 +185,12 @@ impl AvEnv {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
         };
-        if let Some((_, v)) = self.handed.iter().find(|(k, _)| *k == key) {
-            return Ok((key, v.clone()));
+        let handed = self.handed.iter().find_map(|(k, h)| match h {
+            Hand::Track(v) if *k == key => Some(v.clone()),
+            _ => None,
+        });
+        if let Some(v) = handed {
+            return Ok((key, v));
         }
         if let Some(v) = memo().get(&key).cloned() {
             return Ok((key, v));
@@ -686,6 +763,15 @@ impl Env for AvEnv {
         download: bool,
     ) -> Result<Arc<Tracked>> {
         self.track(media, plan, follow, download).map(|(_, v)| v)
+    }
+
+    fn window_flow(
+        &self,
+        media: &[Media],
+        plan: &RenderPlan,
+        look: WindowLook,
+    ) -> Result<Arc<WindowFlow>> {
+        AvEnv::window_flow(self, media, plan, look).map(|(_, v)| v)
     }
 
     fn shake(&self, media: &[Media], plan: &RenderPlan, look: Shaky) -> Result<Arc<Shake>> {
