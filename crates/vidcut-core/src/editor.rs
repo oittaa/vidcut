@@ -3703,11 +3703,15 @@ fn source(p: &Project, params: &SourceParams) -> Result<Source> {
     })
 }
 
-fn past_cuts(playhead: Option<i64>, taken: &[(i64, i64)]) -> Value {
-    match playhead.map(|t| (t, ops::past_cuts(t, taken))) {
+fn moved(playhead: Option<i64>, to: impl FnOnce(i64) -> i64) -> Value {
+    match playhead.map(|t| (t, to(t))) {
         Some((t, to)) if to != t => json!({ "playhead": to }),
         _ => Value::Null,
     }
+}
+
+fn past_cuts(playhead: Option<i64>, taken: &[(i64, i64)]) -> Value {
+    moved(playhead, |t| ops::past_cuts(t, taken))
 }
 
 fn without_marks<T>(
@@ -4759,9 +4763,13 @@ fn mutate(
             across,
         } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            let first = ops::first_start(p, &ids);
             let taken =
                 ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift, *across))?;
-            past_cuts(playhead, &taken)
+            match across {
+                true => past_cuts(playhead, &taken),
+                false => moved(playhead, |t| ops::back_by(t, &taken, first)),
+            }
         }
         Request::EditDeleteRange { range, lift } => {
             let (a, b) = ctx(p, playhead).range(range)?;
@@ -5404,7 +5412,7 @@ fn mutate(
                 let compounds = ops::compound::copied_compounds(p, &copied);
                 let taken = ops::delete(p, &ids, *lift, false)?;
                 let mut out = copied_json(p, copied, compounds);
-                if let Some(to) = past_cuts(playhead, &taken).get("playhead") {
+                if let Some(to) = moved(playhead, |t| ops::back_by(t, &taken, 0)).get("playhead") {
                     out["playhead"] = to.clone();
                 }
                 out

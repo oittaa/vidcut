@@ -1111,6 +1111,27 @@ pub fn past_cuts(at: i64, spans: &[(i64, i64)]) -> i64 {
         })
 }
 
+pub fn back_by(at: i64, spans: &[(i64, i64)], floor: i64) -> i64 {
+    let gone: i64 = merged(spans.to_vec())
+        .iter()
+        .filter(|&&(a, _)| a < at)
+        .map(|&(a, b)| b - a)
+        .sum();
+    match gone {
+        0 => at,
+        g => (at - g).max(floor).max(0),
+    }
+}
+
+pub fn first_start(p: &Project, ids: &[String]) -> i64 {
+    linked::with_ties(p, ids)
+        .iter()
+        .filter_map(|id| p.find_clip(id))
+        .map(|(ti, ci)| p.tracks[ti].clips[ci].start)
+        .min()
+        .unwrap_or(0)
+}
+
 fn empty_run(p: &Project, main: usize, a: i64, b: i64) -> (i64, i64) {
     let covered = merged(
         p.tracks
