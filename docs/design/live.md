@@ -353,9 +353,20 @@ The bar and the Jobs button:
 
 **The Edit page** ([spec §2.1](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823)).
 
-- `edit_page_ui` draws the panels of the page. `EditPage` holds the switches of its Media tab, Inspector and Source Viewer.
-  - While the page shows, `gui.show` and `gui.close` set these switches (`EditPage::panel`).
+- `edit_page_ui` draws the panels of the page. `EditPage` holds the switches of its Inspector and Source Viewer.
+  - `EditPage::left` holds the one browser at the left: the Media Pool, the Effects Library or the Index (`EditLeft`). `EditPage::flip` gives the buttons of the top bar.
+  - While the page shows, `gui.show` and `gui.close` set these switches (`EditPage::show`, `EditPage::close`). `EditPage::open` gives `gui.state`.
   - `Workspace::open_inspector` opens the Inspector of the page that shows.
+- `Workspace::library_panel` draws the Effects Library. `EditPage::bin` holds the bin, and `EditPage::bins` shows or hides the bin list.
+  - Each `Bin` has its parts. A bin with one part shows the browser of the Cut page tab.
+  - The Toolbox shows its parts one under the other, in one scroll area. Each browser then draws with `flat` on, with no scroll area of its own (`cards_area`).
+  - `transitions_cards`, `titles_cards`, `generators_cards` and `effect_cards` are the bodies of the Cut page tabs.
+- `Workspace::index_panel` draws the Index, with the tab in `EditPage::index` (`IndexTab`). `IndexView` holds its state.
+  - `edit_index::table` draws each tab. `Columns` holds the order, the width and the switch of each column.
+  - The Edit Index gets its rows from `ops::index::rows`, as `timeline.index` does. `IndexView` keeps the rows of a revision in an `Lru` (`INDEX_ROWS_KEPT`).
+  - The Edit Index shows the rows of the track of `Project::shown_clip` at the playhead, and marks its row.
+  - Export Edit Index sends `timeline.index` with `out` and the shown columns.
+  - The Tracks tab sends `track.set` and `track.remove`. The Markers tab sends `markers.set` and `player.seek`.
 - `edit_viewers` draws the viewer with the focus as the Cut page draws its viewer (`viewer_panel`).
   - `idle_viewer` draws the other viewer from a copy of the `Snapshot` with the mode of that viewer. Thus its controls show its own position and marks.
   - With `idle`, `viewer_body` sends no request and changes no state of the viewer with the focus. The picture is `Workspace::other_picture`.

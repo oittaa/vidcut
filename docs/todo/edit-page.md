@@ -1,6 +1,15 @@
 # Edit page
 
-- The Effects Library and the Edit Index at the left of the Edit page (pp. 794, 802–810).
+- The Audio Transitions bin of the Effects Library: Cross Fade -3 dB, 0 dB and +3 dB (p. 803).
+- The sort menu of the bin list of the Effects Library (p. 802). Measure its categories.
+- Column layouts of the Edit Index: Create, call up and Delete Column Layout (p. 806).
+- Show Flags in the Edit Index, with the flags.
+- The Tracks tab of the Index: the Color column, Change Track Color, the drag of # and the Monitor and ADC columns (p. 808).
+- The Markers tab of the Index: the clip markers, the Thumbnail view and Export as PDF (pp. 809–810).
+- Measure the # of the audio clips, titles, generators and transitions in the Edit Index, and the order of the rows (p. 805).
+- Measure the source and record columns of a transition in the Edit Index (p. 805).
+- Measure which clip the Edit Index follows with several video clips at the playhead, and with Show Audio Track Items (p. 805).
+- Measure a click and a double-click on a row of the Edit Index.
 - Subtitles in the Timeline Viewer while the Source Viewer has the focus.
 - The Offline and Audio Track modes of the Source Viewer (p. 815).
 - The Multicam grid in the Source Viewer, while the Timeline Viewer shows the timeline (p. 1041).

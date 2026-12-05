@@ -889,7 +889,12 @@ impl Editor {
                 rev: self.project.rev,
                 changes: Changes::default(),
                 result,
-                dry_run: dry_run && matches!(request, Request::SubtitlesExport { .. }),
+                dry_run: dry_run
+                    && matches!(
+                        request,
+                        Request::SubtitlesExport { .. }
+                            | Request::TimelineIndex { out: Some(_), .. }
+                    ),
                 via: String::new(),
                 warnings: Vec::new(),
             });
@@ -13266,6 +13271,33 @@ pub fn query(
                 answer["warnings"] = json!(written.warnings);
             }
             answer
+        }
+        Request::TimelineIndex {
+            filter,
+            tracks,
+            out,
+            columns,
+            overwrite,
+        } => {
+            ops::index::check(p, filter, tracks)?;
+            let rows = ops::index::rows(p, filter, tracks);
+            if let Some(out) = out {
+                let sep = ops::index::separator(out)?;
+                if !overwrite && env.exists(out) {
+                    return Err(Error::invalid(format!(
+                        "{} exists; pass overwrite to replace it",
+                        out.display()
+                    )));
+                }
+                let columns = match columns.is_empty() {
+                    true => ops::index::IndexColumn::ALL.to_vec(),
+                    false => columns.clone(),
+                };
+                if !dry_run {
+                    env.write_file(out, ops::index::text(&rows, &columns, sep).as_bytes())?;
+                }
+            }
+            json!({ "rows": rows })
         }
         Request::MarkersList { media: None } => json!(
             p.markers
