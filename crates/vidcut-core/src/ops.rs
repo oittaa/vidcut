@@ -651,9 +651,10 @@ pub fn nearest_edit(p: &Project, playhead: i64) -> i64 {
         .track(MAIN)
         .map(Track::edit_points)
         .unwrap_or_else(|| vec![0]);
+    let end = points.last().copied().unwrap_or(0);
     points
         .into_iter()
-        .min_by_key(|&e| ((e - playhead).abs(), e))
+        .min_by_key(|&e| ((e - playhead).abs(), e == end, std::cmp::Reverse(e)))
         .unwrap_or(0)
 }
 

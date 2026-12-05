@@ -980,6 +980,16 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - The clip is not in sync, also when a clip with the same timecode is under it.
   - vidcut does not copy this fault. The reference is the first clip before Out with shared timecode (`by_marks`).
   - The new clip goes in sync from where the file starts to Out.
+- **Overwrite with a timeline Out alone and a picture-only source does not end on the Out.**
+  - In Resolve Studio 21.2.1 on the Edit page, the clip starts at the frame after the Out minus the length of the whole file.
+    - 10 cases with 5 files of 24, 30, 40, 96 and 240 frames.
+    - The source range and the start timecode of the file do not change the start.
+    - The clip keeps the length of the source range. Thus it ends before the Out.
+  - When that start is before the timeline start, the clip starts at frame 0 (3 of the 10 cases).
+  - With a source that has sound, the clip ends on the Out (5 cases, 3 files).
+  - In all 11 cases the marks clear, and the playhead goes to the frame after the clip. One undo gives back all of it.
+  - Insert and Place On Top did the same with one file of 24 frames (7 cases). With more files, they are not measured.
+  - vidcut does not copy this fault. The clip ends on the Out also without sound ([D7](spec/edit-functions.md#decisions)).
 - **A file deleted from the Media Pool stays in its group.**
   - In Resolve Studio 21.1.2, the group keeps its 3 angles.
   - vidcut does not copy this fault. `media.remove` also takes the file out of its groups. A group with no file left goes too.
