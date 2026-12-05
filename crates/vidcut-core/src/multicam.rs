@@ -794,11 +794,11 @@ pub fn switch(
     ids: Vec<String>,
     tracks: AngleTracks,
 ) -> Result<Vec<String>> {
-    let kind = |p: &Project, id: &str| {
+    let open = |p: &Project, id: &str| {
         p.tracks
             .iter()
             .find(|t| t.clips.iter().any(|c| c.id == id))
-            .map(|t| t.kind)
+            .is_some_and(|t| !t.locked && takes(tracks, t.kind))
     };
     let mut to = Vec::new();
     for id in ids {
@@ -808,7 +808,7 @@ pub fn switch(
         let (Some(count), Some(now)) = (angle_count(p, c), c.angle) else {
             continue;
         };
-        if !kind(p, &id).is_some_and(|k| takes(tracks, k)) {
+        if !open(p, &id) {
             continue;
         }
         let angle = match choice {

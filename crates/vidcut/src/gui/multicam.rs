@@ -96,6 +96,15 @@ impl Workspace {
             .unwrap_or(0)
     }
 
+    fn switch_angles(&self) -> u32 {
+        let selected = self.project().and_then(|p| {
+            (self.snap.selection.clips.iter())
+                .filter_map(|id| p.clip(id).and_then(|c| angle_count(p, c)))
+                .min()
+        });
+        selected.unwrap_or_else(|| self.angles_here())
+    }
+
     fn cut_to_angle(&self, angle: u32) {
         if angle > self.angles_here() {
             return;
@@ -170,6 +179,7 @@ impl Workspace {
 
     pub(super) fn multicam_clip_menu(&mut self, ui: &mut egui::Ui) {
         let count = self.angles_here();
+        let switch_count = self.switch_angles();
         let bindings = self.snap.bindings.clone();
         ui.menu_button("Multicam Cut", |ui| {
             for (n, action) in (1..=MENU_ANGLES).zip(CUTS) {
@@ -187,7 +197,7 @@ impl Workspace {
                 let label = format!("Switch to Angle {n}");
                 let item = egui::Button::new(label)
                     .shortcut_text(bindings.first(action).unwrap_or_default());
-                if ui.add_enabled(n <= count, item).clicked() {
+                if ui.add_enabled(n <= switch_count, item).clicked() {
                     self.switch_angle(json!(n), true);
                     ui.close();
                 }
@@ -259,7 +269,7 @@ impl Workspace {
             if fired.pressed(cut) {
                 self.cut_to_angle(n);
             }
-            if fired.pressed(switch) && n <= self.angles_here() {
+            if fired.pressed(switch) && n <= self.switch_angles() {
                 self.switch_angle(json!(n), true);
             }
         }

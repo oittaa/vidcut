@@ -243,8 +243,8 @@ pub enum Request {
         tracks: crate::model::AngleTracks,
     },
     /// Show another angle in parts of multicam clips, with no cut: the parts
-    /// in `clips` and the parts linked to them, else the parts at `at`.
-    /// Returns the `clips` that changed.
+    /// in `clips` and the parts linked to them, else the parts at `at`. Parts
+    /// on locked tracks do not change. Returns the `clips` that changed.
     #[serde(rename = "multicam.switch")]
     MulticamSwitch {
         angle: crate::model::AngleChoice,

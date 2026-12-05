@@ -775,13 +775,6 @@ impl Workspace {
                 }
                 Some(m) => cell_piece(&painter, picture, p, m, shown.frame),
             };
-            painter.text(
-                picture.center(),
-                Align2::CENTER_CENTER,
-                egui_phosphor::regular::WAVEFORM,
-                FontId::proportional((picture.height() * 0.4).clamp(12.0, 64.0)),
-                theme::WAVEFORM,
-            );
             let pixels = [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32);
             let texture = piece
                 .and_then(|piece| players.show(i, p, &piece, speed))
