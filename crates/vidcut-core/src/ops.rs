@@ -21,6 +21,7 @@ pub mod grade_mattes;
 pub mod grade_versions;
 pub mod grade_windows;
 pub mod group_versions;
+pub mod index;
 pub mod input_sizing;
 pub mod inserts;
 pub mod keyframes;
@@ -951,7 +952,7 @@ pub fn split(p: &mut Project, at: &[i64], selected: &[String]) -> Result<Vec<Str
     Ok(created)
 }
 
-fn joined(t: &Track, a: &Clip, b: &Clip) -> Option<Clip> {
+pub(crate) fn joined(t: &Track, a: &Clip, b: &Clip) -> Option<Clip> {
     let between = |x: &crate::model::Transition| {
         x.from.as_deref() == Some(a.id.as_str()) && x.to.as_deref() == Some(b.id.as_str())
     };

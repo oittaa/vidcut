@@ -297,6 +297,7 @@ pub struct Options {
     pub minimize_subtitles: bool,
     pub extend_beyond: bool,
     pub exclusive_solo: bool,
+    pub multiview: bool,
 }
 
 impl Default for Options {
@@ -320,6 +321,7 @@ impl Default for Options {
             minimize_subtitles: false,
             extend_beyond: false,
             exclusive_solo: false,
+            multiview: true,
         }
     }
 }
@@ -5722,6 +5724,7 @@ impl Workspace {
         o.jump_frames = set.jump_frames.unwrap_or(o.jump_frames);
         o.minimize_subtitles = set.minimize_subtitles.unwrap_or(o.minimize_subtitles);
         o.exclusive_solo = set.exclusive_solo.unwrap_or(o.exclusive_solo);
+        o.multiview = set.multiview.unwrap_or(o.multiview);
         if *o != before {
             o.save();
         }
@@ -5747,6 +5750,7 @@ impl Workspace {
             jump_frames: o.jump_frames,
             minimize_subtitles: o.minimize_subtitles,
             exclusive_solo: o.exclusive_solo,
+            multiview: o.multiview,
         }
     }
 

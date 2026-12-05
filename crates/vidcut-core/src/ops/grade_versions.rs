@@ -294,16 +294,51 @@ pub fn in_use<'a>(p: &'a Project, c: &'a Clip) -> Option<&'a GradeVersion> {
     }
 }
 
+pub fn is_flat(p: &Project, c: &Clip, how: FlatPass) -> bool {
+    match how {
+        FlatPass::Off => false,
+        FlatPass::Clip => in_use(p, c).is_some_and(|v| v.flat_pass),
+        FlatPass::Always => true,
+    }
+}
+
+pub fn passes(p: &Project, c: &Clip) -> Vec<(VersionKind, usize, String)> {
+    let v = c.versions.clone().unwrap_or_else(lone);
+    let kind = kind_of(&v);
+    let remote = p
+        .media(&c.media)
+        .map_or(&[][..], |m| m.remote_versions.as_slice());
+    let list = match kind {
+        VersionKind::Local => v.local.as_slice(),
+        VersionKind::Remote => remote,
+    };
+    (list.iter().enumerate())
+        .filter(|(_, x)| !x.render_disabled)
+        .map(|(i, x)| (kind, i + 1, x.shown(i + 1)))
+        .collect()
+}
+
+pub fn rendered_with(p: &mut Project, id: &str, (kind, n): (VersionKind, usize)) -> Result<()> {
+    let (ti, ci) = locate(p, id)?;
+    let v = p.tracks[ti].clips[ci].versions.clone().unwrap_or_else(lone);
+    if kind_of(&v) == kind && v.current == n {
+        return Ok(());
+    }
+    load(p, &[id.to_string()], n, Some(kind))
+}
+
 pub fn flat_passed(p: &mut Project, how: FlatPass) {
+    if how == FlatPass::Always {
+        for t in p.timelines.iter_mut() {
+            t.grade = None;
+        }
+    }
     let mut flat: HashSet<String> = HashSet::new();
     each_set(p, |tracks| {
         for c in tracks.iter().flat_map(|t| t.clips.iter()) {
-            let on = match how {
-                FlatPass::Off => false,
-                FlatPass::Clip => in_use(p, c).is_some_and(|v| v.flat_pass),
-                FlatPass::Always => true,
-            };
-            if on && c.picture.as_ref().is_some_and(|x| x.grade.is_some()) {
+            let graded =
+                c.color_group.is_some() || (c.picture.as_ref()).is_some_and(|x| x.grade.is_some());
+            if graded && is_flat(p, c, how) {
                 flat.insert(c.id.clone());
             }
         }
@@ -316,10 +351,9 @@ pub fn flat_passed(p: &mut Project, how: FlatPass) {
             if !tracks[i].clips.iter().any(|c| flat.contains(&c.id)) {
                 continue;
             }
-            for c in tracks[i].clips.iter_mut() {
-                if flat.contains(&c.id)
-                    && let Some(mut picture) = c.picture.take()
-                {
+            for c in tracks[i].clips.iter_mut().filter(|c| flat.contains(&c.id)) {
+                c.color_group = None;
+                if let Some(mut picture) = c.picture.take() {
                     picture.grade = None;
                     c.picture = (!picture.is_usual()).then_some(picture);
                 }

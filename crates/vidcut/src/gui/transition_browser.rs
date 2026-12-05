@@ -7,6 +7,7 @@ use vidcut_core::model::{
     Course, EdgeWipe, Motion, PictureTransition, PushPreset, SlidePreset, SmoothMode, SmoothProcess,
 };
 
+use super::library::cards_area;
 use super::theme;
 use super::timeline::Side;
 use super::workspace::{Workspace, dim};
@@ -165,6 +166,10 @@ impl Workspace {
             ui.label(dim("Open a project to add transitions"));
             return;
         }
+        self.transitions_cards(ui, false);
+    }
+
+    pub(super) fn transitions_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
         let cell = vec2(
             CARD_WIDTH,
             CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
@@ -173,50 +178,48 @@ impl Workspace {
         let mut added = None;
         let mut to_selected = None;
         let can_select = |kind| self.selected_transition_params(kind).is_some();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for (group, cards) in GROUPS {
-                    ui.label(RichText::new(group).strong());
-                    ui.horizontal_wrapped(|ui| {
-                        for (label, kind) in cards {
-                            ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
-                                let (rect, resp) = ui.allocate_exact_size(
-                                    vec2(CARD_WIDTH, CARD_HEIGHT),
-                                    Sense::click_and_drag(),
+        cards_area(ui, flat, |ui| {
+            for (group, cards) in GROUPS {
+                ui.label(RichText::new(group).strong());
+                ui.horizontal_wrapped(|ui| {
+                    for (label, kind) in cards {
+                        ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
+                            let (rect, resp) = ui.allocate_exact_size(
+                                vec2(CARD_WIDTH, CARD_HEIGHT),
+                                Sense::click_and_drag(),
+                            );
+                            paint(ui.painter(), rect, kind);
+                            if resp.hovered() {
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    2.0,
+                                    Stroke::new(1.5, theme::colors().accent),
+                                    StrokeKind::Inside,
                                 );
-                                paint(ui.painter(), rect, kind);
-                                if resp.hovered() {
-                                    ui.painter().rect_stroke(
-                                        rect,
-                                        2.0,
-                                        Stroke::new(1.5, theme::colors().accent),
-                                        StrokeKind::Inside,
-                                    );
+                            }
+                            ui.label(*label);
+                            if resp.drag_started()
+                                && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                            {
+                                grabbed = Some(((kind.clone(), *label), press));
+                            }
+                            if resp.double_clicked() {
+                                added = Some(kind.clone());
+                            }
+                            resp.context_menu(|ui| {
+                                let item =
+                                    egui::Button::new("Add to Selected Edit Points and Clips");
+                                if ui.add_enabled(can_select(kind), item).clicked() {
+                                    to_selected = Some(kind.clone());
+                                    ui.close();
                                 }
-                                ui.label(*label);
-                                if resp.drag_started()
-                                    && let Some(press) = ui.input(|i| i.pointer.press_origin())
-                                {
-                                    grabbed = Some(((kind.clone(), *label), press));
-                                }
-                                if resp.double_clicked() {
-                                    added = Some(kind.clone());
-                                }
-                                resp.context_menu(|ui| {
-                                    let item =
-                                        egui::Button::new("Add to Selected Edit Points and Clips");
-                                    if ui.add_enabled(can_select(kind), item).clicked() {
-                                        to_selected = Some(kind.clone());
-                                        ui.close();
-                                    }
-                                });
                             });
-                        }
-                    });
-                    ui.add_space(6.0);
-                }
-            });
+                        });
+                    }
+                });
+                ui.add_space(6.0);
+            }
+        });
         if let Some((card, press)) = grabbed {
             self.start_transition_drag(card, press);
         }

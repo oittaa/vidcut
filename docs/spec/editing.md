@@ -347,12 +347,40 @@
   - A roll changes both clips. A slip changes each slipped clip.
   - The track height does not change. The view goes back at the end of the drag.
   - The audio-only roll (§8.7) and Dynamic Trim do not change the view.
+- **Multiview Edit Preview** (Edit page, pp. 1062–1067):
+  - During a trim drag on the timeline, the Timeline Viewer shows the frames on each side of the edit.
+  - A ripple or a roll shows two frames (pp. 1065–1066). They are the outgoing frame of the clip at the left and the incoming frame of the clip at the right.
+    - In a ripple, the frame of the trimmed side changes.
+  - A slip or a slide shows four frames (pp. 1063–1064).
+    - The top two are the incoming and the outgoing frame of the slipped or slid clip. A slip changes them.
+    - The bottom two are the outgoing frame of the clip at the left and the incoming frame of the clip at the right. A slide changes them.
+  - Shift held during the drag shows only the frame at the playhead (pp. 1063, 1066–1067).
+  - A drag of a clip end with the Selection tool shows one frame, not two. It is the timeline picture at the dragged end, with the upper tracks on it.
+  - A ripple or a roll of an edit between two audio-only clips shows one frame. It is the timeline picture at the moving edit, not at the playhead.
+    - With no video at that frame, it is black.
+  - After the release, the Timeline Viewer shows the frame at the playhead again.
+  - View > Enable Multiview Edit Preview turns the display off and on (p. 1067).
+  - During a roll, the sound of the right clip scrubs (p. 1065). vidcut: no sound scrubs ([todo](../todo/edit-page.md)).
+  - vidcut: the display shows for a drag on an edge, an edit or a clip, and for a drag of several selected edits. With several edits, it shows the edit under the pointer.
+  - vidcut: a slip or a slide of an audio clip shows the frame at the playhead.
+  - vidcut: `gui.timeline` with `multiview` turns the display off and on.
 - **Trim Editor** (pp. 729–730; D52):
   - On the Edit page, a double-click on an edit opens it in the place of the Source Viewer (pp. 1067–1068).
   - On the Edit page: only a double-click on an edit opens it.
     - A click on an edit, V and a click in Trim mode do not open it.
     - It takes the place of both viewers: one wide viewer with the outgoing and the incoming frame. A close button is at the top left, and trim buttons are under it.
-  - vidcut: on the Edit page, the Trim Editor shows only after a double-click on an edit. It shows in the Timeline Viewer ([todo](../todo/edit-page.md)).
+    - A drag on the left frame trims the Out of the outgoing clip. A drag on the right frame trims the In of the incoming clip (p. 1067).
+    - A drag on the divide between the frames rolls the edit (p. 1067).
+    - The bar under the frames has, from the left (p. 1068):
+      - the number of Out frames trimmed
+      - Nudge trim −5 frames and −1 frame
+      - Add Default Transition
+      - Nudge trim +1 frame and +5 frames
+      - the number of In frames trimmed
+    - The preference "Automatically switch to single viewer mode when opening trim editor" is in User > Editing. Off, the Trim Editor leaves the Source Viewer as it is (p. 1067).
+    - vidcut: the drags trim at the scale of the timeline. The numbers count from where the edit was when the editor opened.
+    - vidcut: the nudge buttons trim the selected side of the edit. With both sides selected, they roll. A drag selects the side that it trims.
+    - vidcut: the Trim Editor has no filmstrips on the Edit page. The preference is still to do ([todo](../todo/edit-page.md)).
   - It shows while an edit is selected and the player is stopped.
   - The Viewer shows the last frame of the outgoing clip beside the first frame of the incoming clip.
   - Under these two frames are two filmstrips: the outgoing filmstrip on top, and the incoming filmstrip below it.
@@ -777,7 +805,7 @@
   - vidcut: their linked clips that meet each other on one track join too. When such a pair cannot join, nothing joins, and an error tells which.
   - The first part keeps its id.
 - **D52. When the Trim Editor shows** (§8.6; pp. 729–731).
-  - These are rules of the Cut page. On the Edit page, the Timeline Viewer shows two or four frames during a trim (pp. 1063–1067).
+  - These are rules of the Cut page. On the Edit page, the Timeline Viewer shows two or four frames during a trim (Multiview Edit Preview, pp. 1063–1067).
   - The manual opens it with a double-click.
   - Resolve shows it whenever an edit is selected and the player is stopped.
   - A click on the edit, V or a double-click selects an edit.

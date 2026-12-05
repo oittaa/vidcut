@@ -6,6 +6,7 @@ use serde_json::json;
 use vidcut_core::model::{Clip, EffectType};
 use vidcut_core::request::Page;
 
+use super::library::cards_area;
 use super::theme;
 use super::workspace::{Workspace, dim};
 
@@ -261,6 +262,15 @@ impl Workspace {
             self.generators_panel(ui);
             return;
         }
+        self.effect_cards(ui, false, (true, true));
+    }
+
+    pub(super) fn effect_cards(
+        &mut self,
+        ui: &mut egui::Ui,
+        flat: bool,
+        (adjustment, filters): (bool, bool),
+    ) {
         let cell = vec2(
             CARD_WIDTH,
             CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
@@ -272,9 +282,8 @@ impl Workspace {
         let mut grabbed = None;
         let mut added = None;
         let mut doubled = None;
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+        cards_area(ui, flat, |ui| {
+            if adjustment {
                 ui.label(RichText::new("Effects").strong());
                 ui.horizontal_wrapped(|ui| {
                     let resp = card_frame(ui, cell, Clip::ADJUSTMENT_CLIP, paint_adjustment);
@@ -298,33 +307,34 @@ impl Workspace {
                     });
                 });
                 ui.add_space(6.0);
-                for (group, cards) in GROUPS {
-                    ui.label(RichText::new(group).strong());
-                    ui.horizontal_wrapped(|ui| {
-                        for (label, kind) in cards {
-                            let resp = card_frame(ui, cell, label, |painter, rect| {
-                                paint(painter, rect, *kind);
-                            });
-                            if resp.drag_started()
-                                && let Some(press) = ui.input(|i| i.pointer.press_origin())
-                            {
-                                grabbed = Some(((*kind, *label), press));
-                            }
-                            if resp.double_clicked() {
-                                doubled = Some(*kind);
-                            }
-                            resp.context_menu(|ui| {
-                                let item = egui::Button::new("Add to Selected Clips");
-                                if ui.add_enabled(!selected.is_empty(), item).clicked() {
-                                    added = Some(*kind);
-                                    ui.close();
-                                }
-                            });
+            }
+            for (group, cards) in GROUPS.into_iter().filter(|_| filters) {
+                ui.label(RichText::new(group).strong());
+                ui.horizontal_wrapped(|ui| {
+                    for (label, kind) in cards {
+                        let resp = card_frame(ui, cell, label, |painter, rect| {
+                            paint(painter, rect, *kind);
+                        });
+                        if resp.drag_started()
+                            && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                        {
+                            grabbed = Some(((*kind, *label), press));
                         }
-                    });
-                    ui.add_space(6.0);
-                }
-            });
+                        if resp.double_clicked() {
+                            doubled = Some(*kind);
+                        }
+                        resp.context_menu(|ui| {
+                            let item = egui::Button::new("Add to Selected Clips");
+                            if ui.add_enabled(!selected.is_empty(), item).clicked() {
+                                added = Some(*kind);
+                                ui.close();
+                            }
+                        });
+                    }
+                });
+                ui.add_space(6.0);
+            }
+        });
         if let Some(press) = adj_grab {
             let len = self
                 .project()
