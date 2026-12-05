@@ -1829,8 +1829,9 @@ pub enum Request {
     /// (Paste on the Cut page and in the Transcription window). It opens
     /// from the start of the clips to the end of their last V1 clip. Clips
     /// from other tracks overwrite, unless `all_tracks` is set. With
-    /// `insert` and Ripple On, a paste past the end of V1 moves back as one
-    /// group, so that its first V1 clip starts at that end.
+    /// `insert`, a paste at or past the end of V1 opens nothing. With Ripple
+    /// On it then moves back as one group, so that its first V1 clip starts
+    /// at that end.
     /// With `cues` instead of `clips`: each cue goes on its own subtitle
     /// track when its destination is on, else on the first subtitle track
     /// whose destination is on, else on a new subtitle track. A pasted cue

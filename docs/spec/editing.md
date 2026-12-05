@@ -124,7 +124,9 @@
       - A clip from V2 into a timeline with no V2 makes V2 and A2 (2 cases on each page). Undo removes them.
       - The new A2 is stereo, also when the copied clip came from a mono A2 (1 case on each page).
   - vidcut: Ctrl+V on the Cut page sends `edit.paste` with `insert`. With a clip from V1, it inserts as an edit on Track 1 does (D21). Else it overwrites.
-  - With `insert` and Ripple On, a paste past the end of Track 1 moves back as one group. Its first Track 1 clip starts at the end of Track 1 (D10).
+  - With `insert`, a paste at the end of Track 1 or past it opens nothing on Track 1.
+    - With Ripple On, a paste past the end moves back as one group. Its first Track 1 clip starts at the end of Track 1 (D10).
+    - This is not measured for a group whose first clip is not on Track 1.
   - A new audio track is stereo.
   - The clipboard stays when another timeline opens.
   - On the other pages, the paste overwrites.

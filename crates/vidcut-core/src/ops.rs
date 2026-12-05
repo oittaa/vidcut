@@ -3549,10 +3549,14 @@ pub fn paste_insert(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec
         return paste(p, clips, at);
     };
     let main = main_index(p);
-    let at = match p.settings.ripple_on {
-        true => at.min((p.tracks[main].end() - (start - first)).max(0)),
-        false => at,
-    };
+    let main_end = p.tracks[main].end();
+    if at >= main_end {
+        let at = match p.settings.ripple_on {
+            true => (main_end - (start - first)).max(0),
+            false => at,
+        };
+        return paste(p, clips, at);
+    }
     let len = end - first;
     linked::split_main(p, at, &[]);
     let before = Before::of(p);
