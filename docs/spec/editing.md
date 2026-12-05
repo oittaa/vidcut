@@ -143,6 +143,7 @@
     - The delete of a gap follows the same rule (2 cases).
     - With several cuts, each cut moves it in turn (Edit page 3 cases, Cut page 2 cases).
   - vidcut: `edit.delete`, `edit.delete_range`, `edit.close_gap` and `edit.cut` move the playhead by this rule.
+    - Not measured: the playhead after a Delete of a timeline In/Out range ([todo](../todo/edit-page.md)).
   - The Sync Lock of the tracks in these cases is not recorded.
 - **Measured in Resolve Studio 21.2.1, with a locked track, two tracks, a gap or an edit (70 cases):**
   - A ripple Delete does not move or cut a locked track (Edit page 7 cases, Cut page 5 cases).
@@ -173,7 +174,9 @@
   - With Ripple On off, Delete does nothing on a gap.
 - vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page.
   - The Edit page sends `across` for Delete and Shift+Backspace. Its Backspace sends `lift`.
-  - With `across`, a clip on a locked track stays, also in a lift (not measured).
+  - With `across`, a ripple keeps the part of a clip on a locked track.
+  - A lift, or a delete with Ripple On off, gives an error when a part of a clip is on a locked track (not measured).
+  - With Track 1 locked, a Delete of a gap or a range takes the frames out of the other tracks.
   - The other pages use the rule of the Cut page (not measured). For Ctrl+X, see §8.3.
 - With a timeline In/Out set, it removes that range (D68).
 - D disables or enables the video of a clip.
@@ -462,11 +465,14 @@
       - It moves also when it ends after the moved clip (1 case).
       - A clip whose first frame is over another Track 1 clip stays (1 case). This is the attach rule of [timeline.md](timeline.md).
     - On the Edit page, the clips of other tracks do not move (6 cases).
-    - The menu shows Shift+`,` for Multiframe Left. Shift+`,` as a key did nothing in 3 tries, and the menu item worked. Why is not measured.
+    - The menu shows Shift+`,` for Multiframe Left, and the manual names Shift-Comma (p. 945). Shift+`,` as a key did nothing in 3 tries, and the menu item worked ([gotchas](../gotchas.md)).
     - Not measured: a move into a locked track, and several clips selected ([todo](../todo/edit-page.md)).
     - Not measured: on the Cut page, a clip of another track that starts before the moved clip.
     - vidcut: Shift+`,` moves the clip 5 frames earlier, as the menu says.
     - vidcut: on both pages, the keys send `edit.nudge`. The Cut page sends `attached`.
+      - A clip of another track that moves with the clip takes its linked clips with it. It writes over what it moves into (not measured).
+      - A clip linked to a Track 1 clip that does not move stays, also when it starts over the moved clip (not measured).
+      - A clip with a linked part on a locked track stays (not measured).
   - On a J/L handle, they move the audio edit, and leave the picture cut (D36).
 - **D25. Moving clips between tracks.**
   - A move gives positions as they are before the move.
@@ -629,6 +635,7 @@
   - Otherwise the clips at the playhead join. They are selected as for Split (D2).
     - When a selected clip starts or ends there, only the selected clips join. When they cannot join, nothing joins.
   - Delete with both sides of an edit selected joins the clips of that edit (§8.4, measured on both pages).
+  - The clips linked to them join too. When one of those cannot join, nothing joins, and an error tells which (not measured).
   - The first part keeps its id.
 - **D52. When the Trim Editor shows** (§8.6; pp. 729–731).
   - These are rules of the Cut page. On the Edit page, the Timeline Viewer shows two or four frames during a trim (pp. 1063–1067).

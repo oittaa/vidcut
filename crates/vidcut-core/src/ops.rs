@@ -970,7 +970,6 @@ fn joined(t: &Track, a: &Clip, b: &Clip) -> Option<Clip> {
 }
 
 pub fn join(p: &mut Project, at: Option<i64>, selected: &[String]) -> Result<Vec<String>> {
-    let selected = &linked::with_ties(p, selected);
     for id in selected {
         locate(p, id)?;
     }
@@ -1005,17 +1004,25 @@ pub fn join(p: &mut Project, at: Option<i64>, selected: &[String]) -> Result<Vec
             "nothing to join: no clip there continues the one before it",
         ));
     }
-    let linked: Vec<_> = pairs
-        .iter()
-        .filter(|x| !chosen.contains(x))
-        .filter(|(_, a, b, _)| {
-            chosen
-                .iter()
-                .any(|(_, x, y, _)| p.tied(x).contains(a) && p.tied(y).contains(b))
-        })
-        .cloned()
-        .collect();
-    chosen.extend(linked);
+    for (_, a, b, _) in chosen.clone() {
+        let (tx, ty) = (p.tied(&a), p.tied(&b));
+        let xs: Vec<&String> = tx.iter().filter(|x| **x != b && !ty.contains(x)).collect();
+        let ys: Vec<&String> = ty.iter().filter(|y| **y != a && !tx.contains(y)).collect();
+        let partners: Vec<_> = pairs
+            .iter()
+            .filter(|(_, x, y, _)| xs.contains(&x) && ys.contains(&y))
+            .collect();
+        if partners.len() != xs.len() || partners.len() != ys.len() {
+            return Err(Error::invalid(format!(
+                "the clips linked to {a} and {b} do not join: nothing was joined"
+            )));
+        }
+        for q in partners {
+            if !chosen.contains(q) {
+                chosen.push(q.clone());
+            }
+        }
+    }
     chosen.sort_by_key(|x| (x.0, x.3));
     let (mut kept, mut gone) = (Vec::new(), Vec::new());
     for (ti, a, b, _) in chosen.iter().rev() {
@@ -1055,6 +1062,11 @@ pub fn delete(
         && on.iter().all(|&(ti, _)| p.tracks[ti].locked)
     {
         unlocked(p, ti)?;
+    }
+    if !ripple {
+        for &(ti, _) in &on {
+            unlocked(p, ti)?;
+        }
     }
     if !(ripple && across) {
         let ids: Vec<String> = ids
@@ -1374,7 +1386,9 @@ pub fn delete_range(p: &mut Project, a: i64, b: i64, lift: bool) -> Result<()> {
     if a >= b {
         return Err(Error::usage(format!("empty range {a}..{b}")));
     }
-    unlocked(p, main_index(p))?;
+    if p.tracks.iter().all(|t| t.locked) {
+        unlocked(p, main_index(p))?;
+    }
     take_out(p, a, b, !lift && p.settings.ripple_on);
     Ok(())
 }
@@ -1739,7 +1753,11 @@ fn move_overwrite(p: &mut Project, ti: usize, clips: &[Clip], to: i64) {
 }
 
 pub fn nudge(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result<()> {
-    let ids = linked::with_ties(p, ids);
+    let mut ids = linked::with_ties(p, ids);
+    if attached {
+        let riders = riders(p, &ids);
+        ids.extend(riders);
+    }
     let mut moving = Vec::new();
     for id in &ids {
         let (ti, ci) = locate(p, id)?;
@@ -1751,7 +1769,6 @@ pub fn nudge(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result
     if by == 0 {
         return Ok(());
     }
-    let before = Before::of(p);
     for (ti, c) in &moving {
         p.tracks[*ti].clips.retain(|x| x.id != c.id);
     }
@@ -1761,27 +1778,35 @@ pub fn nudge(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result
         clear_range(p, *ti, c.start, c.end());
         place(p, *ti, c);
     }
-    let main = main_index(p);
-    let over: Vec<(i64, i64)> = moving
-        .iter()
-        .filter(|(ti, _)| *ti == main)
-        .map(|(_, c)| match by > 0 {
-            true => (c.end(), c.end() + by),
-            false => (c.start + by, c.start),
-        })
-        .collect();
-    if attached && !over.is_empty() {
-        follow::follow(
-            p,
-            &before,
-            &Edit {
-                placed: &ids,
-                kept: &over,
-                ..Edit::default()
-            },
-        );
-    }
     Ok(())
+}
+
+fn riders(p: &Project, ids: &[String]) -> Vec<String> {
+    let main = main_index(p);
+    let spans: Vec<(i64, i64)> = p.tracks[main]
+        .clips
+        .iter()
+        .filter(|c| ids.contains(&c.id))
+        .map(|c| (c.start, c.end()))
+        .collect();
+    let free = |id: &String| {
+        p.find_clip(id)
+            .is_some_and(|(ti, _)| ti != main && !p.tracks[ti].locked)
+    };
+    let mut out: Vec<String> = Vec::new();
+    for c in p.tracks.iter().flat_map(|t| &t.clips) {
+        let over = spans.iter().any(|&(a, b)| a <= c.start && c.start < b);
+        if !over || ids.contains(&c.id) || out.contains(&c.id) {
+            continue;
+        }
+        let group: Vec<String> = std::iter::once(c.id.clone()).chain(p.tied(&c.id)).collect();
+        if group.iter().all(free) {
+            out.extend(group.into_iter().filter(|x| !ids.contains(x)));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 pub fn move_replace(p: &mut Project, id: &str, onto: &str) -> Result<()> {

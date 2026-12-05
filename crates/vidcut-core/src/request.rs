@@ -1266,7 +1266,8 @@ pub enum Request {
     /// Join Match Edit Clips: clips that a split left join back into one.
     /// Two or more `clips` join where they meet. Otherwise the clips that
     /// meet at `at` (default: the playhead) join, only the given ones if
-    /// any are there (decision D49).
+    /// any are there (decision D49). The clips linked to them join too.
+    /// When one of those cannot join, nothing joins.
     #[serde(rename = "edit.join")]
     EditJoin {
         /// Where the clips meet. Default: the playhead.
@@ -1418,7 +1419,8 @@ pub enum Request {
     /// it moves into, and leaves a gap where it was. The other clips of
     /// its track do not move. No clip moves before frame 0. With
     /// `attached`, a clip of another track whose first frame is over a
-    /// moved V1 clip moves with it (the Cut page).
+    /// moved V1 clip moves with it and with its linked clips (the Cut
+    /// page). A clip linked to a V1 clip that does not move stays.
     #[serde(rename = "edit.nudge")]
     EditNudge {
         clips: OneOrMany<ClipRef>,

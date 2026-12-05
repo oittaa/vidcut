@@ -330,6 +330,7 @@ pub struct TimelineView {
     pub edit: Option<EditSel>,
     pub edits: Vec<EditSel>,
     pub gap: Option<(TrackRef, i64, i64)>,
+    pub chosen: (Vec<String>, Vec<String>),
     pub trim_open: bool,
     pub transition: Option<(TrackRef, i64)>,
     pub transition_menu: Option<bool>,
@@ -403,6 +404,7 @@ impl Default for TimelineView {
             trim_open: false,
             edits: Vec::new(),
             gap: None,
+            chosen: Default::default(),
             transition: None,
             transition_menu: None,
             ruler_menu: None,
@@ -3623,7 +3625,9 @@ impl Workspace {
 
     pub(crate) fn selected_gap(&self, p: &Project) -> Option<(TrackRef, i64, i64)> {
         let (track, a, b) = self.timeline.gap?;
-        let alone = self.snap.selection.clips.is_empty() && self.timeline.lead_edit().is_none();
+        let sel = &self.snap.selection;
+        let alone =
+            sel.clips.is_empty() && sel.cues.is_empty() && self.timeline.lead_edit().is_none();
         let t = p.track(&track.id())?;
         (alone && gap_at(t, a) == Some((a, b))).then_some((track, a, b))
     }
@@ -3667,7 +3671,7 @@ impl Workspace {
         true
     }
 
-    pub(crate) fn delete_gap(&self, lift: bool) -> bool {
+    pub(crate) fn delete_gap(&mut self, lift: bool) -> bool {
         let Some(p) = self.project() else {
             return false;
         };
@@ -3684,6 +3688,7 @@ impl Workspace {
             ),
             _ => self.send("edit.close_gap", json!({ "at": format!("{a}f") })),
         }
+        self.timeline.gap = None;
         true
     }
 

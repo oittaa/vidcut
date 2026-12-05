@@ -2505,16 +2505,16 @@ impl Workspace {
         }
     }
 
-    pub(super) fn delete_key(&self, lift: bool, gap: bool) {
+    pub(super) fn delete_key(&mut self, lift: bool, gap: bool) {
         if self.delete_transition() {
             return;
         }
-        let Some(p) = self.project() else { return };
         let edit = self.effects_page.page == Page::Edit;
         let lift = lift || (gap && edit);
         if self.delete_edit(lift) || self.delete_gap(lift) {
             return;
         }
+        let Some(p) = self.project() else { return };
         if let (Some(a), Some(b)) = (p.marks.mark_in, p.marks.mark_out)
             && a < p.end()
         {
@@ -2553,6 +2553,13 @@ impl Workspace {
             self.timeline.switch_project(path);
             self.effects_page.switch_project();
             self.export.switch_project();
+        }
+        let sel = &self.snap.selection;
+        if sel.clips != self.timeline.chosen.0 || sel.cues != self.timeline.chosen.1 {
+            if !sel.clips.is_empty() || !sel.cues.is_empty() {
+                self.timeline.set_edit(None);
+            }
+            self.timeline.chosen = (sel.clips.clone(), sel.cues.clone());
         }
         let tracks = self.project().map_or(0, |p| p.tracks.len());
         if tracks < self.timeline.tracks {
