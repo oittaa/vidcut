@@ -47,5 +47,3 @@
 - Measure Insert and Place On Top with a lone timeline Out and more picture-only files.
 - Measure Place On Top on the Cut page with another timeline zoom, and with two edits within 5 frames of the playhead.
 - Measure Ctrl+Up and Ctrl+Down with two video clips and one audio clip selected, with linked clips, and on the Cut page.
-- Measure F10 past the end of Track 1 on the Edit page, with Ripple On.
-- Measure Trim > Roll > Start/End to Playhead with nothing selected and a locked track, and a roll into a gap up to the next clip.

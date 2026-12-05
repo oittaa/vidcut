@@ -4949,6 +4949,7 @@ fn mutate(
             let near: Vec<String> = ids
                 .iter()
                 .flat_map(|id| ops::linked::touching(p, id))
+                .filter(|x| p.find_clip(x).is_some_and(|(ti, _)| !p.tracks[ti].locked))
                 .collect();
             ops::linked::apart(p, *alone, &near, |p| ops::roll_to(p, *edge, at, &ids))?;
             Value::Null

@@ -112,7 +112,8 @@
     - Auto Select on or off does not change the paste on either page (3 cases).
     - After each paste, the playhead is at the latest end of the pasted clips, also when that clip is on V2 (6 cases). The pasted clips are selected, and the clips selected before are not.
     - With a clip selected, Paste does what it does with nothing selected (6 cases on each page).
-    - On the Edit page, a paste past the end of the timeline leaves a gap before the pasted clips (1 case).
+    - On the Edit page, a paste past the end of the timeline leaves a gap before the pasted clips (4 cases).
+    - On the Cut page, a paste past the end of Track 1 goes to its end, with Ripple On and off (4 cases).
     - Several copied clips paste as one group (6 cases on each page):
       - The start of the first clip goes to the playhead. Each clip keeps its track and its distance from that start.
       - On the Edit page, each clip overwrites its own frames. The frames between the copied clips do not change.
@@ -125,7 +126,7 @@
       - The new A2 is stereo, also when the copied clip came from a mono A2 (1 case on each page).
   - vidcut: Ctrl+V on the Cut page sends `edit.paste` with `insert`. With a clip from V1, it inserts as an edit on Track 1 does (D21). Else it overwrites.
   - With `insert`, a paste at the end of Track 1 or past it opens nothing on Track 1.
-    - With Ripple On, a paste past the end moves back as one group. Its first Track 1 clip starts at the end of Track 1 (D10).
+    - The paste then moves back as one group. Its first Track 1 clip starts at the end of Track 1, with Ripple On and off (4 cases, D10).
     - This is not measured for a group whose first clip is not on Track 1.
   - A new audio track is stereo.
   - The clipboard stays when another timeline opens.
@@ -189,6 +190,12 @@
       - With a clip selected, the item rolls the start or the end of that clip. The playhead can be outside it (4 cases on each page).
         - The clip of another track under the playhead does not change (3 cases).
         - Start to Playhead with the playhead after the end of the selected clip changes nothing (1 case).
+        - With the playhead in a gap beside the clip, no edit is one frame off (Edit page 14 cases). Start puts the first frame of the clip on the playhead. End puts the end edit at the playhead.
+        - With the playhead at the end of the clip before the gap, or at the start of the clip after it, the gap closes. That clip does not change (6 cases).
+        - With the playhead on a frame of that clip, the edit goes there, and that clip gets shorter (2 cases).
+      - A locked track does not change. The other tracks change as with no lock (Edit page 4 cases).
+        - With a lock on one part of a linked clip, the other part rolls alone. The picture and the sound go out of sync (2 cases).
+        - When each clip under the playhead is on a locked track, nothing changes, and no message shows (1 case).
       - On the Cut page, only the selected picture rolls, without its linked sound. The sound goes out of sync, and the link stays (7 cases).
       - Thus the roll acts on the selection: a click on the Cut page selects the picture alone.
       - On the Edit page, a click selects the picture and the sound, and both roll (6 cases).
@@ -196,8 +203,9 @@
         - 8 cases on the Edit page and 6 on the Cut page.
         - It does not stop at the last source frame. A roll that needs exactly the frames of the clip goes through (2 cases).
     - vidcut: `edit.roll_to_playhead` rolls the given clips, or the clip under the playhead on each unlocked track. On the Cut page, the menu sends the selected clips with `alone`.
-      - Another roll that cannot go gives an error, for example a locked track or a clip that gets shorter than one frame. Whether Resolve shows a message there is not measured.
-      - Not measured: a locked track with nothing selected, and a roll into a gap up to the next clip. vidcut stops 1 frame short of that clip ([todo](../todo/edit-page.md)).
+      - Another roll that cannot go gives an error, for example a clip that gets shorter than one frame. Whether Resolve shows a message there is not measured.
+      - Not measured: the playhead more than 1 frame into the clip beside a gap, or past it. vidcut cuts that clip short or removes it.
+      - `edit.roll` next to a gap stops 1 frame short of the next clip (not measured for a drag).
     - With `alone`, the clips at the edit roll without their linked sound, as in `edit.roll`.
   - **Slip handle at the clip center: slip.** Several selected clips slip together.
   - **The edge of a linked sound clip on an audio track: audio-only roll**, a J/L cut (§8.7).
