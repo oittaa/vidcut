@@ -3788,6 +3788,7 @@ fn batch(
             if let Some(labels) = labels.as_deref_mut() {
                 labels.push(label_of(cmd, p, playhead));
             }
+            ops::grade_versions::stores_filled(p);
             mutate(p, cmd, env, playhead, dry_run).and_then(|v| need_timeline(p).map(|()| v))
         } else {
             query(p, &Labels::default(), cmd, env, playhead, dry_run)
@@ -9273,12 +9274,9 @@ fn place_imported(
         {
             p.media[i].remote_versions = c.remote_versions.clone();
         }
-        let held = p.media(&m.id).map_or(0, |x| x.remote_versions.len());
-        let versions = match &c.versions {
-            Some(v) if v.remote && v.current > held => None,
-            Some(v) => Some(v.clone()),
-            None => ops::grade_versions::new_versions(p, &m.id, c.video),
-        };
+        let own = picture.as_ref().and_then(|x| x.grade.as_ref());
+        let versions =
+            (c.versions.clone()).map(|v| ops::grade_versions::imported(p, &m.id, v, own));
         let track = p.track_mut(&track_of(&c.track)).expect("made above");
         track.clips.push(Clip {
             id,
@@ -10766,7 +10764,7 @@ fn mask_input(p: &Project, of: &ops::grade::GradeOf, n: u32) -> Result<String> {
     (clip.id, clip.start, clip.enabled, clip.picture) = (String::new(), 0, true, None);
     (clip.name, clip.color, clip.color_group) = (None, None, None);
     (clip.link, clip.linked_at, clip.audio) = (None, None, None);
-    clip.render_cache = Default::default();
+    (clip.render_cache, clip.versions) = (Default::default(), None);
     let media = p.media(&c.media).map(|m| {
         let mut m = media_seen(m);
         m.id = String::new();
@@ -10803,6 +10801,7 @@ fn media_seen(m: &crate::model::Media) -> crate::model::Media {
     (m.marks, m.words, m.markers) = (Default::default(), Vec::new(), Vec::new());
     (m.color, m.camera, m.created) = (None, None, None);
     (m.scene, m.shot, m.take, m.comment) = (None, None, None, None);
+    m.remote_versions = Vec::new();
     m
 }
 
@@ -10832,7 +10831,13 @@ fn compounds_seen(p: &Project, c: &crate::model::Clip) -> Value {
         }
     }
     let tracks: Vec<Value> = (found.iter())
-        .map(|k| json!([k.fps, p.compound_tracks(k)]))
+        .map(|k| {
+            let mut tracks = p.compound_tracks(k).to_vec();
+            for c in tracks.iter_mut().flat_map(|t| &mut t.clips) {
+                c.versions = None;
+            }
+            json!([k.fps, tracks])
+        })
         .collect();
     let groups: Vec<Value> = (groups.iter())
         .map(|g| json!([g.id, g.pre, g.post]))

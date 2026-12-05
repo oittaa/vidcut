@@ -1600,7 +1600,9 @@ The versions of the grade of a clip ([spec §8.36](../spec/color-grades.md#836-g
   - `switched` puts the grade of the clip into the version that it leaves (`stash`). It then puts the grade of the new version into `Picture::grade` (`enter`, `ops::grade::put_whole`).
   - `fresh_name` gives the name of a new version.
   - A delete or a move of versions first gives each version with no name its shown name (`fix_names`). The numbers of the remote versions that clips use then change with the list (`renumbered`).
-  - `for_new_clip` gives a new clip remote version 1 while the project setting `remote_versions` is on.
+  - `for_new_clip` gives a new clip remote version 1 while the project setting `remote_versions` is on. `make_clip` calls it, and the import does not.
+  - The import keeps the versions of each clip (`ops::grade_versions::imported`). A remote version with another grade in the project becomes a new local version.
+  - `stores_filled` gives a first remote version to each media item that a remote clip uses and that has none. `linked` runs it, and a batch runs it before each command.
   - `validate` refuses a wrong `current` and a grade in the local version in use (`ops::grade_versions::problem`). It also refuses a remote clip with a grade that is not its remote grade.
 - OTIO keeps `Clip::versions`, and the remote versions of the media of the clip, in the metadata of vidcut. The import unlinks the shared nodes in each version (`Grade::unshared`).
 - The GUI:

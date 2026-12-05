@@ -489,3 +489,6 @@
   - The text under a thumbnail goes from the codec to the clip name, and then to the version. `clip_label` `version` sets it.
   - Each version request is one undo step, also `grade.version.use` and `grade.version.copy` ([gotcha](../gotchas.md#resolves-edits)).
   - An OTIO file keeps the versions of each clip and the remote versions of its media in the metadata of vidcut.
+    - An import keeps the versions and the grade of each clip. New Clips does not act on an imported clip.
+    - An imported clip on a remote version keeps it when the project has that remote version with the same grade.
+    - Otherwise, the clip goes to a new local version with its grade.

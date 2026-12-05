@@ -262,6 +262,9 @@ pub fn remove(
         match n {
             Some(n) => {
                 let kind = kind.unwrap_or(kind_of(&v));
+                if kind == VersionKind::Remote && done.contains(&source(p, id)?) {
+                    continue;
+                }
                 let i = index(p, id, &v, kind, n)?;
                 if kind_of(&v) == kind && v.current == n {
                     return Err(Error::invalid(format!(
@@ -278,11 +281,10 @@ pub fn remove(
                     }
                     VersionKind::Remote => {
                         let m = source(p, id)?;
-                        if done.insert(m) {
-                            put(p, id, v.clone())?;
-                            dropped(p, m, &[i])?;
-                            v = listed(p, id)?;
-                        }
+                        done.insert(m);
+                        put(p, id, v.clone())?;
+                        dropped(p, m, &[i])?;
+                        v = listed(p, id)?;
                     }
                 }
             }
@@ -597,12 +599,47 @@ pub fn for_new_clip(p: &Project, c: &mut Clip) {
     c.versions = new_versions(p, &c.media, c.video);
 }
 
-pub fn new_versions(p: &Project, media: &str, video: bool) -> Option<GradeVersions> {
+fn new_versions(p: &Project, media: &str, video: bool) -> Option<GradeVersions> {
     let on = p.settings.remote_versions && video && p.media(media).is_some();
     on.then(|| GradeVersions {
         remote: true,
         ..lone()
     })
+}
+
+pub fn imported(
+    p: &Project,
+    media: &str,
+    mut v: GradeVersions,
+    own: Option<&Grade>,
+) -> GradeVersions {
+    let store = p
+        .media(media)
+        .map_or(&[][..], |m| m.remote_versions.as_slice());
+    let shared = store.get(v.current.wrapping_sub(1));
+    if !v.remote || shared.is_some_and(|r| r.grade.as_ref() == own) {
+        return v;
+    }
+    let name = fresh_name(&v.local);
+    v.local.push(GradeVersion { name, grade: None });
+    v.current = v.local.len();
+    v.remote = false;
+    v
+}
+
+pub fn stores_filled(p: &mut Project) {
+    let mut used: Vec<String> = Vec::new();
+    each_set(p, |tracks| {
+        let clips = tracks.iter().flat_map(|t| t.clips.iter());
+        used.extend(clips.filter_map(key).map(|(m, _)| m.to_string()));
+    });
+    for m in used {
+        if let Some(i) = p.media.iter().position(|x| x.id == m)
+            && p.media[i].remote_versions.is_empty()
+        {
+            p.media[i].remote_versions.push(GradeVersion::default());
+        }
+    }
 }
 
 fn live(c: &Clip) -> Option<&Grade> {
@@ -635,13 +672,11 @@ pub fn linked(before: &Project, p: &mut Project) {
         }
     }
     let mut edits: Vec<(String, usize, Option<Grade>)> = Vec::new();
-    let mut empty: Vec<String> = Vec::new();
     each_set(p, |tracks| {
         for c in tracks.iter().flat_map(|t| t.clips.iter()) {
             let Some((m, n)) = key(c) else {
                 continue;
             };
-            empty.push(m.to_string());
             if let Some(((om, on), og)) = old.get(c.id.as_str())
                 && (*om, *on) == (m, n)
                 && *og != live(c)
@@ -650,13 +685,7 @@ pub fn linked(before: &Project, p: &mut Project) {
             }
         }
     });
-    for m in empty {
-        if let Some(i) = p.media.iter().position(|x| x.id == m)
-            && p.media[i].remote_versions.is_empty()
-        {
-            p.media[i].remote_versions.push(GradeVersion::default());
-        }
-    }
+    stores_filled(p);
     for (m, n, g) in edits {
         if let Some(i) = p.media.iter().position(|x| x.id == m)
             && n <= p.media[i].remote_versions.len()
