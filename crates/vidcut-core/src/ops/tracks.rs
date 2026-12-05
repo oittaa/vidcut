@@ -142,6 +142,7 @@ pub struct TrackProps {
     pub format: Option<crate::model::TrackFormat>,
     pub effects_in: Option<bool>,
     pub inserts: Option<Vec<crate::model::Insert>>,
+    pub automation_armed: Option<bool>,
     pub video_enabled: Option<bool>,
     pub render_cache: Option<bool>,
     pub name: Option<Option<String>>,
@@ -189,6 +190,11 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
             .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
         super::inserts::checked(t, props.format.unwrap_or(t.format), list)?;
     }
+    if props.automation_armed.is_some() && !p.compound_path.is_empty() {
+        return Err(Error::invalid(
+            "close the open compound clip first: automation is on the tracks of a timeline",
+        ));
+    }
     let t = p
         .track_mut(id)
         .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
@@ -211,7 +217,8 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         || props.pan_on.is_some()
         || props.format.is_some()
         || props.effects_in.is_some()
-        || props.inserts.is_some();
+        || props.inserts.is_some()
+        || props.automation_armed.is_some();
     if sound && t.kind == TrackKind::Video {
         return Err(Error::invalid(format!(
             "{id} is a video track: it has no sound"
@@ -272,6 +279,9 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
     }
     if let Some(list) = &props.inserts {
         t.inserts.clone_from(list);
+    }
+    if let Some(on) = props.automation_armed {
+        t.automation_armed = on;
     }
     if let Some(v) = props.video_enabled {
         t.video_enabled = v;

@@ -366,6 +366,7 @@ pub fn describe_at(
         "automation.trim" => format!("Trim {} Range on {}", param_title(params), d.text("track")),
         "automation.draw" => format!("Draw {} Points on {}", param_title(params), d.text("track")),
         "automation.clear" => format!("Clear Track Automation of {}", d.text("track")),
+        "automation.record" => "Record Automation".into(),
         "vca.assign" => match params["vca"].as_str() {
             Some(vca) => format!("Assign {} to {vca}", d.text("strip")),
             None => format!("No VCA for {}", d.text("strip")),

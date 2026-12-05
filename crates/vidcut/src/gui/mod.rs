@@ -60,6 +60,7 @@ mod placing;
 mod pool;
 mod preferences;
 mod project;
+mod recording;
 mod reframe;
 mod relink;
 mod retime;

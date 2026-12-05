@@ -29,6 +29,7 @@ pub mod motion;
 pub mod normalize;
 pub mod picture;
 pub mod position_lock;
+pub mod recording;
 pub mod render;
 pub mod ripple;
 pub mod shared;

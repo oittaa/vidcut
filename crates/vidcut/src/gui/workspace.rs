@@ -141,6 +141,7 @@ pub struct Workspace {
     pub(super) asked: bool,
     pub(super) effects_page: super::effects_page::EffectsPage,
     pub(super) mixer: super::mixer::Mixer,
+    pub(super) recording: super::recording::Recorder,
     pub(super) preferences: super::preferences::PreferencesUi,
     pub(super) help: super::help::HelpUi,
     pub(super) history: super::history::HistoryUi,
@@ -303,6 +304,7 @@ impl Workspace {
             asked: false,
             effects_page: Default::default(),
             mixer: Default::default(),
+            recording: Default::default(),
             preferences: Default::default(),
             help: Default::default(),
             history: super::history::HistoryUi::default(),
@@ -2790,6 +2792,7 @@ impl Workspace {
                 });
             }
         }
+        self.follow_pass();
         let title = match &self.snap.project {
             Some(p) => format!(
                 "{} — vidcut",
