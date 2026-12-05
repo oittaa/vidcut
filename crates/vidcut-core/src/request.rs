@@ -1825,11 +1825,12 @@ pub enum Request {
     },
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
     /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`
-    /// and a clip from V1, V1 opens at `at` and the other tracks follow it,
-    /// so nothing is covered (Paste on the Cut page and in the
-    /// Transcription window). Clips from other tracks overwrite, unless
-    /// `all_tracks` is set. With Ripple On, a paste past the end of V1 moves
-    /// back as one group, so that its first V1 clip starts at that end.
+    /// and a clip from V1, V1 opens at `at` and the other tracks follow it
+    /// (Paste on the Cut page and in the Transcription window). It opens
+    /// from the start of the clips to the end of their last V1 clip. Clips
+    /// from other tracks overwrite, unless `all_tracks` is set. With
+    /// `insert` and Ripple On, a paste past the end of V1 moves back as one
+    /// group, so that its first V1 clip starts at that end.
     /// With `cues` instead of `clips`: each cue goes on its own subtitle
     /// track when its destination is on, else on the first subtitle track
     /// whose destination is on, else on a new subtitle track. A pasted cue

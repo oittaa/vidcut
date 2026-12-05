@@ -110,17 +110,22 @@
       - A clip on V2 after the playhead moves with V1. A clip on V2 over the playhead keeps its place, and it is not cut (2 cases).
     - On the Cut page, a clip from V2 is pasted on V2 as an overwrite. V1 does not move (2 cases).
     - Auto Select on or off does not change the paste on either page (3 cases).
-    - After each paste, the playhead is at the end of the pasted clips. The pasted clips are selected, and the clips selected before are not.
-    - With a clip selected, Paste does what it does with nothing selected (3 cases on each page).
-    - Several copied clips paste as one group (3 cases on each page):
+    - After each paste, the playhead is at the latest end of the pasted clips, also when that clip is on V2 (6 cases). The pasted clips are selected, and the clips selected before are not.
+    - With a clip selected, Paste does what it does with nothing selected (6 cases on each page).
+    - On the Edit page, a paste past the end of the timeline leaves a gap before the pasted clips (1 case).
+    - Several copied clips paste as one group (6 cases on each page):
       - The start of the first clip goes to the playhead. Each clip keeps its track and its distance from that start.
       - On the Edit page, each clip overwrites its own frames. The frames between the copied clips do not change.
-      - On the Cut page, a group with a clip from V1 inserts the length of the group. That is from the start of its first clip to the end of its last clip.
+      - On the Cut page, a group with a V1 clip inserts frames. They run from the start of its first clip to the end of its last V1 clip (6 cases).
+      - A V2 clip of the group that ends later does not make the insert longer (1 case).
       - The frames between the copied clips become a gap on Track 1. A V2 clip of the group goes into the inserted frames.
-    - A paste into another timeline does what a paste in the same timeline does (3 cases on each page).
-      - A clip from V2 into a timeline with no V2 makes V2 and A2 (1 case on each page). Undo removes them.
+      - A V2 clip over the playhead keeps its place. A pasted clip overwrites its end (1 case).
+    - A paste into another timeline does what a paste in the same timeline does (6 cases on each page).
+      - A clip from V2 into a timeline with no V2 makes V2 and A2 (2 cases on each page). Undo removes them.
+      - The new A2 is stereo, also when the copied clip came from a mono A2 (1 case on each page).
   - vidcut: Ctrl+V on the Cut page sends `edit.paste` with `insert`. With a clip from V1, it inserts as an edit on Track 1 does (D21). Else it overwrites.
-  - With Ripple On, a paste past the end of Track 1 moves back as one group. Its first Track 1 clip starts at the end of Track 1 (D10).
+  - With `insert` and Ripple On, a paste past the end of Track 1 moves back as one group. Its first Track 1 clip starts at the end of Track 1 (D10).
+  - A new audio track is stereo.
   - The clipboard stays when another timeline opens.
   - On the other pages, the paste overwrites.
 
