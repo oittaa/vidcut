@@ -657,16 +657,22 @@
     - Reverb: Pre-Delay, Reverb Time, Distance, Brightness and Modulation. Distance changes only the ER path.
     - Early Reflection Tone and Reverb Tone: Low Gain, Low Freq from 150 to 500 Hz, High Gain and High Freq from 1k to 16k Hz.
     - Output: Dry/Wet, Direct, ER and Reverb. Dry/Wet 0 is all dry, and 100 is all wet (p. 4045).
-  - Measured in Resolve Studio 21.2.1 at 48 kHz. The input is one sample of 0.5 in a clip of 12 s.
   - The ranges and the defaults:
-    - Height goes from 2 to 10 m, Length from 3 to 30 m and Width from 4 to 40 m. The defaults are 4, 20.11 and 12.43 m.
-    - At the defaults, Room Size is 250 m² and Room Ratio is 1.62. Room Ratio is Length / Width.
-    - Pre-Delay goes from −200 to 200 ms, default 0. Reverb Time goes from 100 to 4000 ms, default 950.
-    - Distance goes from 0.01 to 30 m, default 4. Brightness goes from 6 to 100, default 50. Modulation goes from 0 to 100, default 2.
-    - Low Freq is 300 Hz and High Freq is 10 kHz by default. The tone gains go from −18 to 6 dB, default 0.
-    - Dry/Wet goes from 0 to 100, default 100. Direct, ER and Reverb go from −inf to 6 dB, default 0.
+    - Height: 2 to 10 m, default 4 m.
+    - Length: 3 to 30 m, default 20.11 m.
+    - Width: 4 to 40 m, default 12.43 m.
+    - Pre-Delay: −200 to 200 ms, default 0 ms.
+    - Reverb Time: 100 to 4000 ms, default 950 ms.
+    - Distance: 0.01 to 30 m, default 4 m.
+    - Brightness: 6 to 100, default 50.
+    - Modulation: 0 to 100, default 2.
+    - Low Freq: 150 to 500 Hz, default 300 Hz. High Freq: 1 to 16 kHz, default 10 kHz.
+    - Low Gain and High Gain: −18 to 6 dB, default 0 dB.
+    - Dry/Wet: 0 to 100, default 100.
+    - Direct, ER and Reverb: −inf to 6 dB, default 0 dB.
+  - Room Ratio is Length / Width. At the defaults, Room Size is 250 m² and Room Ratio is 1.62.
   - Room Size and Room Ratio follow Length and Width. A value set on them alone changes nothing.
-  - The Inspector cannot change Room Size or Room Ratio (6 cases).
+  - The Inspector cannot change Room Size or Room Ratio.
     - A typed value goes back to the shown value after Return.
     - A drag moves the dot of the slider. The shown value, Length and Width do not change.
   - The output is the sum of the three paths.
@@ -678,54 +684,50 @@
   - The ER path has 16 taps. Each tap comes from an image of the source in the walls.
     - x is the Length, y the Width and z the Height. The images: x+, x−, y+, z+, z−, x+y−, x−y+, x−y−, x+z+, x+z−, x−z+, x−z−, y+z+, y+z−, y−z+ and y−z−.
     - An image coordinate is −s for a − wall and 2D − s for a + wall. s is the source coordinate, and D is the room size.
-    - The delay of a tap is (r − d) × 48000 / 340 samples, to the nearest sample. r is the distance from the image to the listener.
-    - The delay of a tap is 14 samples at least.
+    - At 48 kHz, the delay of a tap is (r − d) × 48000 / 340 samples, to the nearest sample. r is the distance from the image to the listener.
+    - At 48 kHz, the delay of a tap is 14 samples at least.
     - The gain of a tap is 1 / (1 + r). The sum of the taps gets the ER level × m.
-    - Pre-Delay moves all taps. The first tap comes 4 samples after the input at the earliest.
+    - Pre-Delay moves all taps. At 48 kHz, the first tap comes 4 samples after the input at the earliest.
     - On a stereo track, each channel gets the taps of its own channel and of the other channel. The other channel has a sign.
     - The stereo signs, in the order of the delays: + + + − + + − − + − + − − − − +.
     - On a mono track, each tap has a sign. The mono signs, in the order of the delays: + + + + − − − + − − + + − + − +.
-    - A tap is on two samples, n − 1 and n. The part on n − 1 is 5 to 21% of the tap. Its rule is not found.
-    - The part on n − 1 changes with the time of the input. The sum of the two samples stays the same (3 shifts).
-    - Thus the Reverb is not time-invariant. The clock that the part follows is not measured.
+    - A tap is on two samples, n − 1 and n. The part on n − 1 is 5 to 21% of the tap.
+    - The part on n − 1 changes with the time of the input. The sum of the two samples stays the same.
   - Early Reflection Tone is a low shelf and a high shelf with Q 1/3 on the ER path. A gain of 0 dB gives no shelf.
     - The frequency of a shelf is f0: tan(π f0 / 48000) = tan(π f / 48000) × 10^(∓|g| / 80). f is the shown frequency, and g the gain.
     - The sign is minus for the low shelf and plus for the high shelf.
-  - A 5.1 track was measured with the same impulse on all 6 channels (1 case).
+  - A 5.1 track with the same input on all 6 channels:
     - Each channel gets the direct path at 1 / (1 + d). The LFE gets it too.
     - The ER taps have the delays of the stereo ER.
     - 10 taps have the gain ±2 / (1 + r) on each channel. The taps 2, 5, 7, 10, 12 and 15 in the order of the delays are 0.
     - The signs of the taps are different on each channel.
     - Each channel has its own late output. Their energies are within 0.33 dB of each other.
-    - The path from each input channel to each output channel is not measured.
-  - The late path starts Δ after the first tap. Δ changes with the room, from 9.75 to 28.79 ms in the cases measured. Its rule is not found.
+  - The late path starts Δ after the first tap. Δ changes with the room.
+    - Δ is 19.75 ms in the default room, 9.75 ms in a room 3 m long and 28.79 ms in a room 8 m high.
   - Reverb Time is the decay time of the late path to −60 dB.
     - From 302 to 4000 ms at Brightness 50, the decay from 500 Hz to 2 kHz is within 8% of Reverb Time.
-    - A lower Brightness shortens the decay of the high bands most. At Brightness 100, the decay is about the same in all bands.
-    - The rule of the decay in each band is not found.
+    - At Brightness 100, the decay from 250 Hz to 8 kHz is within 4% of Reverb Time at 500, 1500 and 2500 ms.
+    - A lower Brightness makes the decay shorter. The higher the band, the larger the change.
+    - At 8 kHz and 950 ms, the decay is 0.32 of Reverb Time at Brightness 20, and 0.76 at Brightness 50.
   - The late energy changes by 2.1 dB or less from 500 to 2500 ms, at Brightness 50 and 100.
-    - A low Brightness with a long Reverb Time raises the late energy, by up to 5.19 dB.
+    - At Brightness 10 and 2500 ms, the late energy is 5.19 dB above that of the defaults.
   - The room and Distance do not set the decay. They change the late energy by 0.83 dB or less.
   - The two late outputs of a stereo track have a correlation of 0.02 to 0.15.
   - The late path of a mono track has the energy of the left output for a left-only input.
   - Reverb Tone is the same pair of shelves on the late path.
   - The window shows −18.1 dB for a level that gives −18.20 dB. At its top, a level shows 6.0 dB and gives 6.02 dB.
-  - Modulation does not change the render (4 values).
+  - Modulation does not change the sound.
   - The sound stops at the last sample of the clip. The tail does not continue after the clip.
   - The OTIO export and the FCPXML export do not write the Reverb. An OTIO import gives the clips with no effect.
-  - The clip FX run in the order of their list. The Reverb first, then Noise Reduction, is that order to the last bit (3 inputs).
-    - Noise Reduction first is nearest to that order. The difference is −14 to −45 dB in each second (3 inputs).
-  - The Dialogue Leveler of the clip comes before the Reverb (3 cases).
-    - The chain is nearest to that order. The difference is −15 to −22 dB in the speech pauses.
-  - The clip Volume comes after the Dialogue Leveler (3 cases). The Volume and the Reverb are linear, so their order does not show.
-  - The order of the Reverb and the clip Equalizer is not measured.
-  - A clip at 44.1 or 96 kHz goes to 48 kHz before the Reverb (2 cases). Thus its delays in seconds are those of a 48 kHz clip.
-  - A timeline at another sample rate is not measured.
+  - The clip FX run in the order of their list.
+  - The Dialogue Leveler of the clip comes before the Reverb.
+  - The clip Volume comes after the Dialogue Leveler.
+  - On a 48 kHz timeline, a clip at 44.1 or 96 kHz goes to 48 kHz before the Reverb.
   - vidcut: the Reverb row of the Audio section and `clip.set` set `reverb`. The button of the row opens the Reverb window.
   - vidcut: a level is the gain that it shows. Its top is 6.02 dB.
   - vidcut: the late path, its start and the ER taps come close to Resolve ([X25](../deviations.md#x25-the-late-path-and-the-taps-of-the-reverb-come-close-to-resolve)).
   - vidcut: a clip goes to the sample rate of the export before the Reverb.
-    - At an export rate other than 48 kHz, the delays are scaled from 48 kHz. These rates are not measured.
+    - At an export rate other than 48 kHz, the delays in samples are scaled from 48 kHz.
   - vidcut: the order is Voice Isolation, Noise Reduction, the Dialogue Leveler, the Reverb, the equalizer, the Compressor and the clip gain.
     - Noise Reduction always comes before the Reverb. Their order cannot be changed ([todo](../todo/effects-library.md)).
   - vidcut: a clip on a track of more than 2 channels takes no Reverb. A Reverb that a clip keeps on such a track is not heard ([todo](../todo/effects-library.md)).

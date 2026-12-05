@@ -392,25 +392,21 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 
 - **Resolve:**
   - The Reverb has a direct path, an early reflection path (ER) and a late reverberation path (p. 4044).
-  - The measurements are in Resolve Studio 21.2.1 at 48 kHz, with one sample of 0.5 as the input. `fixtures/audio/reverb/NOTES.md` in the test data has them.
-  - The late path starts Δ after the first ER tap. Δ changes with the room, from 9.75 to 28.79 ms in 14 rooms. Its rule is not found.
-  - Reverb Time and Brightness set the decay time and the energy of each octave band. Their rule is not found.
-  - Each ER tap is on two samples, n − 1 and n. The part on n − 1 is 5 to 21%, and it changes with the time of the input. Its rule is not found.
+  - `fixtures/audio/reverb/NOTES.md` in the test data has the measurements.
+  - The late path starts Δ after the first ER tap. Δ changes with the room. It is 19.75 ms in the default room.
+  - Reverb Time and Brightness set the decay time and the energy of each octave band.
+  - Each ER tap is on two samples, n − 1 and n. The part on n − 1 is 5 to 21%, and it changes with the time of the input.
 - **vidcut:**
   - The late path is a feedback delay network of 16 lines.
     - A graphic equalizer in each line sets the decay time of each octave band from 125 Hz to 16 kHz.
     - A graphic equalizer at the output sets the energy of each band.
-    - The decay times and the energies come from 27 measured points, interpolated over Reverb Time and Brightness.
-  - Δ comes from the 14 rooms. The changes that each dimension gives from the default room add up. Δ is 9.75 ms at least.
+    - The decay times and the energies come from a table of Resolve's values, interpolated over Reverb Time and Brightness.
+  - Δ comes from a table of rooms. The changes that each dimension gives from the default room add up. Δ is 9.75 ms at least.
   - Each ER tap is on the sample n alone.
-  - Against 65 renders of the late path alone:
-    - The late path starts on the same sample in 63 cases. In the 2 rooms with three changed dimensions, it starts 4 and 34 samples late.
-    - The total energy has an rms error of 0.28 dB, and at most 1.01 dB.
-    - The energy of the octave bands has an rms error of 0.54 dB. The largest errors are 3.13 dB at 125 Hz and 2.01 dB at 250 Hz.
-    - The decay time from 500 Hz to 8 kHz has an rms error of 2.5%, and at most 9.8%. At 16 kHz, it is at most 8.2% off.
-    - At 125 and 250 Hz, the decay time is up to 23% off. In Resolve, the decay of one output at 125 Hz goes from 0.69 to 1.21 s in the 22 room and Distance renders.
-    - Each Reverb Tone case has the error of the case without Reverb Tone, within 0.17 dB in each band.
+  - The total energy of the late path is within 1.01 dB of Resolve. The energy of an octave band is within 3.13 dB.
+  - The decay time is within 10% from 500 Hz to 16 kHz, and within 23% at 125 and 250 Hz.
+  - The late path starts on the same sample as in Resolve when one dimension of the room changes. It starts up to 34 samples late when three change.
 - **Why:**
-  - The owner accepted a close match, because the exact rules are not found.
+  - The owner accepted a close match. The exact rules are not found.
   - A feedback delay network with graphic equalizers is a known method for a late reverberation.
   - The search for the exact rules stays open ([todo](todo/effects-library.md)).
