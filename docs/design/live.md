@@ -493,6 +493,7 @@ The bar and the Jobs button:
 - On the Edit page, `Workspace::multiview` gives the frames of the Multiview Edit Preview during a timeline drag.
   - `vidcut_core::editor::trimmed` runs the request of the drag on a copy of the project. A drag of several edits uses `Preview::moved`.
   - `Workspace::multiview_view` draws them with the cells of the two-up.
+  - A Selection tool drag of a clip end, and a drag of an audio edit, give one frame of the whole timeline. `Workspace::draw_whole` draws it.
 
 **Edit page tools** ([spec §8.6](../spec/editing.md#86-trimming-pp-693-716-718-726732)).
 

@@ -1018,6 +1018,40 @@ impl Workspace {
         });
     }
 
+    pub(super) fn draw_whole(&mut self, ui: &mut egui::Ui, area: Rect, p: &Project, at: i64) {
+        ui.allocate_rect(area, Sense::hover());
+        self.two_up = None;
+        let painter = ui.painter_at(area);
+        painter.rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
+        let picture = fit(
+            area.shrink(6.0),
+            p.width() as f32 / p.height().max(1) as f32,
+        );
+        painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
+        let Ok(plan) = vidcut_core::render::flatten(p, at, at + 1) else {
+            return;
+        };
+        let pixels = [picture.width(), picture.height()]
+            .map(|x| (x * ui.ctx().pixels_per_point()).round() as u32);
+        let gpu_pictures = self.screens.as_ref().map(|s| s.gpu_pictures());
+        let ctx = ui.ctx().clone();
+        let players = self
+            .cells
+            .get_or_insert_with(|| super::cells::Cells::new(ctx, gpu_pictures.unwrap_or_default()));
+        players.keep(1);
+        let texture = (players.show_plan(0, plan, at, 0.0))
+            .zip(self.screens.as_mut())
+            .and_then(|(g, s)| s.draw(0, (&g.picture, &g.placed), pixels));
+        if let Some(texture) = texture {
+            painter.image(
+                texture,
+                picture,
+                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+    }
+
     pub(super) fn draw_two_up(
         &mut self,
         ui: &mut egui::Ui,

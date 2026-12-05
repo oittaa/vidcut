@@ -355,10 +355,14 @@
     - The top two are the incoming and the outgoing frame of the slipped or slid clip. A slip changes them.
     - The bottom two are the outgoing frame of the clip at the left and the incoming frame of the clip at the right. A slide changes them.
   - Shift held during the drag shows only the frame at the playhead (pp. 1063, 1066–1067).
+  - A drag of a clip end with the Selection tool shows one frame, not two. It is the timeline picture at the dragged end, with the upper tracks on it.
+  - A ripple or a roll of an edit between two audio-only clips shows one frame. It is the timeline picture at the moving edit, not at the playhead.
+    - With no video at that frame, it is black.
+  - After the release, the Timeline Viewer shows the frame at the playhead again.
   - View > Enable Multiview Edit Preview turns the display off and on (p. 1067).
   - During a roll, the sound of the right clip scrubs (p. 1065). vidcut: no sound scrubs ([todo](../todo/edit-page.md)).
   - vidcut: the display shows for a drag on an edge, an edit or a clip, and for a drag of several selected edits. With several edits, it shows the edit under the pointer.
-  - vidcut: a drag on an audio clip shows the frame at the playhead.
+  - vidcut: a slip or a slide of an audio clip shows the frame at the playhead ([todo](../todo/edit-page.md)).
   - vidcut: `gui.timeline` with `multiview` turns the display off and on.
 - **Trim Editor** (pp. 729–730; D52):
   - On the Edit page, a double-click on an edit opens it in the place of the Source Viewer (pp. 1067–1068).

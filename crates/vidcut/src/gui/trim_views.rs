@@ -17,8 +17,12 @@ const BAR: f32 = 30.0;
 
 pub(super) struct Multiview {
     project: Project,
-    track: String,
-    cells: Vec<(i64, &'static str)>,
+    view: View,
+}
+
+enum View {
+    Cells(String, Vec<(i64, &'static str)>),
+    Whole(i64),
 }
 
 fn two(at: i64) -> Vec<(i64, &'static str)> {
@@ -38,6 +42,13 @@ fn picture_track(p: &Project, clip: &str) -> Option<String> {
     TrackRef::of_clip(p, clip)
         .filter(|t| !t.audio)
         .map(|t| t.id())
+}
+
+fn at_edit(track: Option<String>, at: i64) -> View {
+    match track {
+        Some(track) => View::Cells(track, two(at)),
+        None => View::Whole(at),
+    }
 }
 
 fn nudged(side: Side, (out, inc): Ends) -> Option<Side> {
@@ -80,48 +91,54 @@ impl Workspace {
             }
             (_, None) => Project::clone(&p),
         };
-        let (track, cells) = match &d.drag.gesture {
-            Gesture::Trim { clip, edge, .. } => {
+        let view = match &d.drag.gesture {
+            Gesture::Trim {
+                clip,
+                edge,
+                ripple: edits::Ripple::Across,
+                ..
+            } => {
                 let c = q.clip(clip)?;
                 let at = match edge {
                     Edge::Head => c.start,
                     Edge::Tail => c.end(),
                 };
-                (picture_track(&q, clip)?, two(at))
+                at_edit(picture_track(&q, clip), at)
+            }
+            Gesture::Trim { clip, edge, .. } => {
+                let c = q.clip(clip)?;
+                View::Whole(match edge {
+                    Edge::Head => c.start,
+                    Edge::Tail => c.end() - 1,
+                })
             }
             Gesture::Roll { outgoing, .. } => {
-                (picture_track(&q, outgoing)?, two(q.clip(outgoing)?.end()))
+                at_edit(picture_track(&q, outgoing), q.clip(outgoing)?.end())
             }
-            Gesture::Edits { lead, .. } if !lead.track.audio => {
+            Gesture::Edits { lead, .. } => {
                 let at = edits::moved(&d.preview.trims, &q)
                     .into_iter()
                     .find(|(was, _)| was == lead)
                     .map_or(lead.at, |(_, now)| now.at);
-                (lead.track.id(), two(at))
+                at_edit((!lead.track.audio).then(|| lead.track.id()), at)
             }
             Gesture::Slip { clips } => {
                 let c = first_clip(&q, clips)?;
-                (picture_track(&q, &c.id)?, four(c))
+                View::Cells(picture_track(&q, &c.id)?, four(c))
             }
-            Gesture::Slide { clip } => (picture_track(&q, clip)?, four(q.clip(clip)?)),
+            Gesture::Slide { clip } => View::Cells(picture_track(&q, clip)?, four(q.clip(clip)?)),
             _ => return None,
         };
-        Some(Multiview {
-            project: q,
-            track,
-            cells,
-        })
+        Some(Multiview { project: q, view })
     }
 
     pub(super) fn multiview_view(&mut self, ui: &mut egui::Ui, area: Rect, m: &Multiview) {
-        self.draw_two_up(
-            ui,
-            area,
-            &m.project,
-            &m.track,
-            TwoUpMode::Multiview,
-            &m.cells,
-        );
+        match &m.view {
+            View::Cells(track, cells) => {
+                self.draw_two_up(ui, area, &m.project, track, TwoUpMode::Multiview, cells);
+            }
+            View::Whole(at) => self.draw_whole(ui, area, &m.project, *at),
+        }
         ui.add_space(4.0);
         self.clip_edge_hint(ui);
         self.transport(ui, PlayerId::Timeline, None);
