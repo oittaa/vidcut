@@ -1664,13 +1664,16 @@ pub enum Request {
     },
     /// Roll clips' head or tail to `at` (Trim > Roll > Start or End to
     /// Playhead), as `edit.roll` does. Without `clips`, the clip of Track 1
-    /// under `at`.
+    /// under `at`. With `clips`, only those that `at` is in.
     #[serde(rename = "edit.roll_to_playhead")]
     EditRollToPlayhead {
         edge: Edge,
         at: TimeSpec,
         #[serde(default)]
         clips: Vec<ClipRef>,
+        /// Act on these clips alone, not on the clips linked to them.
+        #[serde(default)]
+        alone: bool,
     },
     /// Change Clip Duration (Ctrl+D). `end` runs each clip to the end of its
     /// media, and a longer duration stops there. It ripples as a trim with

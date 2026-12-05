@@ -171,11 +171,12 @@ pub struct Workspace {
     pub(super) color_groups: super::color_groups::ColorGroups,
 }
 
-const ALONE: [&str; 8] = [
+const ALONE: [&str; 9] = [
     "edit.compound",
     "edit.move",
     "edit.trim",
     "edit.roll",
+    "edit.roll_to_playhead",
     "edit.slip",
     "edit.slide",
     "edit.delete",
@@ -1527,6 +1528,8 @@ impl Workspace {
     }
 
     fn roll_menu(&mut self, ui: &mut egui::Ui) {
+        let clips = &self.snap.selection.clips;
+        let alone = self.effects_page.page == Page::Cut && !clips.is_empty();
         for (label, edge) in [("Start to Playhead", "head"), ("End to Playhead", "tail")] {
             if ui.button(label).clicked() {
                 self.send(
@@ -1534,7 +1537,8 @@ impl Workspace {
                     json!({
                         "edge": edge,
                         "at": self.snap.timeline.position,
-                        "clips": self.snap.selection.clips,
+                        "clips": clips,
+                        "alone": alone,
                     }),
                 );
                 ui.close();

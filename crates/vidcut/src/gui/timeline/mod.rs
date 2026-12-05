@@ -2355,9 +2355,9 @@ impl Workspace {
                 if t.id != MAIN {
                     let n = t.clips.len();
                     let text = if n == 0 {
-                        "Remove Track".to_string()
+                        "Delete Track".to_string()
                     } else {
-                        format!("Remove Track and Its {n} Clip(s)")
+                        format!("Delete Track and Its {n} Clip(s)")
                     };
                     if ui.button(text).clicked() {
                         self.send("track.remove", json!({ "track": t.id, "force": true }));
@@ -2454,7 +2454,7 @@ impl Workspace {
                 let change = json!({ "track": t.id, "video_enabled": !t.video_enabled });
                 buttons.push((
                     "Video",
-                    "Disable Video",
+                    "Disable Track",
                     !t.video_enabled,
                     picture,
                     change,
@@ -2476,14 +2476,27 @@ impl Workspace {
                     self.send(method, change);
                 }
             }
-            if t.kind == vidcut_core::model::TrackKind::Audio {
-                self.solo_button(&mut child, parts.icons[2], t, p);
+            let paired = geometry::over(p, t)
+                .filter(|_| self.timeline.options.linked_selection)
+                .and_then(|id| p.track(&id));
+            let solo = if t.kind == vidcut_core::model::TrackKind::Audio {
+                Some(t)
+            } else {
+                paired
+            };
+            if let Some(a) = solo {
+                let tip = if a.solo {
+                    "Solo Track Off"
+                } else {
+                    "Solo Track On"
+                };
+                self.solo_button(&mut child, parts.icons[2], a, p, tip);
             }
         }
         self.source_only_rows(ui, lower_rect, rows, p, &source);
     }
 
-    fn solo_button(&mut self, ui: &mut egui::Ui, at: Rect, t: &Track, p: &Project) {
+    fn solo_button(&mut self, ui: &mut egui::Ui, at: Rect, t: &Track, p: &Project, tip: &str) {
         let vca = p.vca_level(t.vca.as_deref());
         let solo = ui.put(
             at,
@@ -2491,7 +2504,7 @@ impl Workspace {
         );
         let name = format!("Solo {}", t.id);
         solo.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, t.solo, &name));
-        let solo = solo.on_hover_text("Solo");
+        let solo = solo.on_hover_text(tip);
         self.solo_clicked(&solo, t);
     }
 
@@ -2576,7 +2589,7 @@ impl Workspace {
                     self.send("track.set", json!({ "track": t.id, key: !own }));
                 }
             }
-            self.solo_button(&mut child, solo_at, t, p);
+            self.solo_button(&mut child, solo_at, t, p, "Solo");
             self.fader_field(&mut child, parts.fader, t, vca.volume_db);
             self.track_meter(child.painter(), parts.meter, &t.id, &meters.of(&t.id));
         }
@@ -4334,6 +4347,8 @@ impl Workspace {
             let ripple = (self.effects_page.page == Page::Edit).then_some(false);
             let all = self.timeline.selected_edits();
             self.trim_edits(&all, nudge, ripple);
+        } else if nudge != 0 && self.effects_page.page == Page::Cut {
+            self.nudge_clips(nudge);
         }
         if fired.pressed(Action::ChangeDuration) {
             if !self.snap.selection.clips.is_empty() {
@@ -4357,6 +4372,23 @@ impl Workspace {
             }
         }
         self.silence_keys(fired);
+    }
+
+    fn nudge_clips(&self, by: i64) {
+        let Some(p) = self.project() else { return };
+        let clips = &self.snap.selection.clips;
+        let Some(start) = clips
+            .iter()
+            .filter_map(|id| p.clip(id))
+            .map(|c| c.start)
+            .min()
+        else {
+            return;
+        };
+        self.send(
+            "edit.move",
+            json!({ "clips": clips, "to": (start + by).max(0), "mode": "overwrite" }),
+        );
     }
 
     pub(crate) fn nudge_edit(&mut self, side: Side, by: i64) {

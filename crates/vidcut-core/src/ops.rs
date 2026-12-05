@@ -2094,7 +2094,9 @@ pub fn trim_to(
 }
 
 pub fn roll_to(p: &mut Project, edge: Edge, at: i64, ids: &[String]) -> Result<()> {
-    for id in linked::leads(p, &playhead_targets(p, edge, at, ids)?) {
+    let mut targets = playhead_targets(p, edge, at, ids)?;
+    targets.retain(|id| p.clip(id).is_some_and(|c| c.start <= at && at <= c.end()));
+    for id in linked::leads(p, &targets) {
         let delta = frames_to_playhead(p, &id, edge, at)?;
         if delta != 0 {
             roll(p, &id, edge, delta)?;

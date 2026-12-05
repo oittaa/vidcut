@@ -158,7 +158,7 @@
 | Shift+V† | Select one clip under the playhead (§8.1) |
 | Ctrl+Left / Ctrl+Right / Ctrl+Up / Ctrl+Down | Select the previous / next clip, or a clip above / below (§8.1) |
 | V / U | Select nearest edit / cycle edit side |
-| , / . (Shift: 5 frames)† | Trim the selected edits a frame (D20) |
+| , / . (Shift: 5 frames)† | Trim the selected edits a frame; on the Cut page, else move the selected clips (D20) |
 | D | Disable / enable clip video |
 | Alt+D | Ducking of the selected clip's track on or off (X11) |
 | Ctrl+D | Change clip or dissolve duration |

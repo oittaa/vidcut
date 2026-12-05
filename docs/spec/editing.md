@@ -131,7 +131,15 @@
   - **Edit center: roll.**
     - Trim > Roll > Start to Playhead next to a gap moves only the picture edge. The sound stays.
     - `edit.roll` and `edit.roll_to_playhead` do this.
-    - The Trim menu has Roll > Start to Playhead and End to Playhead (Edit page, p. 1088). These commands choose clips as D4 does.
+    - The Trim menu has Roll > Start to Playhead and End to Playhead (Edit page, p. 1088).
+    - **Measured on the Cut page of Resolve Studio 21.2.1:**
+      - With nothing selected, Start to Playhead rolls the start of the Track 1 clip under the playhead to the playhead. End to Playhead rolls its end (5 cases).
+      - The picture and the sound roll together, and the playhead stays.
+      - With a clip selected, only that clip rolls, without its linked sound. The sound goes out of sync, and the link stays (3 cases).
+      - Thus the roll acts on the selection: a click on the Cut page selects the picture alone.
+      - With a clip selected and the playhead outside it, nothing changes (1 case).
+      - Not measured: a roll past the end of the source, and these items on the Edit page.
+    - vidcut: `edit.roll_to_playhead` rolls only the given clips that the playhead is in. On the Cut page, the menu sends the selected clips with `alone`.
     - The total duration stays the same.
     - A white overlay shows the available handle media.
   - **Slip handle at the clip center: slip.** Several selected clips slip together.
@@ -342,7 +350,7 @@
 - **D9. Lift on Track 1.**
   - Alt+Delete lifts, and leaves the gap, as Alt stops the ripple during a trim.
   - In Resolve, Alt+Delete does nothing on the Cut page and on the Edit page (3 cases each). Thus this lift is an extra.
-  - With Ripple On off, Delete also lifts.
+  - With Ripple On off, Delete also lifts. On the Cut page, the Ripple button is on at first. Off, Delete, Backspace and Shift+Backspace lift (3 cases).
   - The Cut chapters give no lift. On the Edit page, Backspace lifts (§8.4).
 - **D14. J/L cuts at an edit point.**
   - A J/L cut (§8.7) is a roll of the edit between two sound clips on an audio track. The picture cut stays.
@@ -366,7 +374,9 @@
     - On the Cut page, one side of an edit ripples: the later clips move (3 cases).
     - On the Edit page in Selection mode, one side does not ripple. It cuts into the next clip, or it leaves a gap (3 cases). The manual says the same (p. 945).
     - vidcut: on the Edit page, `,` and `.` send `edit.trim` with `ripple` off. vidcut has no Trim mode yet ([todo](../todo/edit-page.md)).
-    - Not measured: Shift+`,` as a key, one side with a Ctrl+clicked edit, and `.` with a clip selected ([todo](../todo/edit-page.md)).
+    - On the Cut page, `.` with a clip selected moves the clip and its linked sound 1 frame later (2 cases). On Track 1, it writes over the next clip and leaves a 1-frame gap.
+    - vidcut: on the Cut page, `,` and `.` with clips and no edit selected send `edit.move` with `overwrite`. `,` moves 1 frame earlier, and Shift moves 5 frames (not measured).
+    - Not measured: Shift+`,` as a key, one side with a Ctrl+clicked edit, and `,` with a clip selected. On the Edit page, `.` with a clip selected ([todo](../todo/edit-page.md)).
   - On a J/L handle, they move the audio edit, and leave the picture cut (D36).
 - **D25. Moving clips between tracks.**
   - A move gives positions as they are before the move.

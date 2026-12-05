@@ -4925,10 +4925,15 @@ fn mutate(
             ops::trim_to(p, *edge, at, &ids, *ripple)?;
             Value::Null
         }
-        Request::EditRollToPlayhead { edge, at, clips } => {
+        Request::EditRollToPlayhead {
+            edge,
+            at,
+            clips,
+            alone,
+        } => {
             let at = resolve(p, at, playhead)?;
             let ids = resolve_clips(p, clips, playhead)?;
-            ops::roll_to(p, *edge, at, &ids)?;
+            ops::linked::apart(p, *alone, &ids, |p| ops::roll_to(p, *edge, at, &ids))?;
             Value::Null
         }
         Request::EditChangeDuration {

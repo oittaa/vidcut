@@ -45,7 +45,7 @@
 - The clips of a locked track are stippled. The clips of a disabled track are dimmed.
 - A disabled clip is dull. A muted clip shows a mute icon.
 
-**Track headers** (pp. 647, 678–679, 717): Enlarge (one track at a time), Lock, Mute (audio) and Video Enable icons (D43). vidcut also has Solo (audio).
+**Track headers** (pp. 647, 678–679, 717): Enlarge (one track at a time), Lock, Solo, Mute (audio) and Video Enable icons (D43).
 - The Mute of a video row shows the state of the audio track of its label.
   - A click sets each audio track that holds the linked sound of its clips to the other state. Other audio tracks do not change.
   - The tooltip is Mute Track or Unmute Track.
@@ -58,8 +58,17 @@
 - On the Edit page, the Solo icon (S) is between Lock and Mute (p. 824).
 - On the Edit page, the S of an audio track header is the S of its Mixer strip. The Mixer shows each change at once (4 cases).
 - On the Edit page, a video track header has no Solo (Resolve Studio 21.2.1, p. 824). The Solo of a video row here is not measured.
-- The Cut chapters name no Solo in a track header. The Mixer has Solo (p. 650). The Cut page header is not measured ([todo](../todo/edit-page.md)).
-- vidcut: the S of an audio row acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video row leaves its column empty.
+- The Cut chapters name no Solo in a track header. The Mixer has Solo (p. 650).
+- **Measured on the Cut page of Resolve Studio 21.2.1:**
+  - The lower timeline has one header for each video and sound pair: V1 with A1, V2 with A2.
+  - The tooltips of its buttons, from the left: Enlarge Track, Lock Track, Solo Track On, Mute Track and Disable Track (2 rows).
+  - After a click, the Solo tooltip is Solo Track Off, and the icon is green.
+  - The Solo of a pair is the Solo of its sound track. The Edit page shows the same state (3 cases).
+  - The right-click menu has only Add Video Track and Delete Track (3 places). It has no Change Track Type.
+  - Not measured: what Delete Track removes from a pair.
+- vidcut: the S of an audio row acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9).
+  - A video row with the label of a sound track has the Solo of that track. Another video row leaves its column empty.
+  - Its menu also has Add Audio Track, Add Subtitle Track and Change Track Type. The owner decides if they stay ([todo](../todo/edit-page.md)).
 - vidcut: the name of a track shows between the icons and the label, when the track has a name. A subtitle track always shows its name.
 
 **Automatic tools** (p. 690):
@@ -175,12 +184,20 @@
 - **Track header** (p. 647):
   - A click makes the track the target (D3).
   - A right-click adds a video or audio track, or removes one (p. 679, D27).
-  - On the Edit page, the menu of an audio track also has Change Track Type to (pp. 808, 954, 1100). vidcut has it on the Cut page (not measured there).
+  - On the Edit page, the menu of an audio track also has Change Track Type to (pp. 808, 954, 1100). The Cut page menu has none (3 cases, §5).
 - **Overlapping video:**
   - The highest enabled track is visible (p. 647).
   - A disabled clip, or a track with its video off, shows what is under it.
 - **Linking** (pp. 913–916):
   - Links, Link Clips and Linked Selection are tools of the Edit page (pp. 913–917). The Cut chapters do not name them.
+  - **Measured on the Cut page of Resolve Studio 21.2.1:**
+    - It has no Linked Selection button. In the Timeline menu, Linked Selection is checked and gray (2 looks). Ctrl+Shift+L does not change it (1 case).
+    - Source Track Selector, Auto Select, Track Lock, Sync Lock and Video Track Enable are gray in that menu. On the Edit page they are on.
+    - In the Clip menu, Link Clips is gray (2 cases). Ctrl+Alt+L does not unlink a clip (1 case). The clip menu has no Link Clips.
+    - It shows no out-of-sync box (3 cases: the sound +5, the sound −3, the picture +8). The Edit page shows the offset on both parts.
+    - A selected clip that moves with `.` moves its linked sound with it, and the offset stays (2 cases).
+    - Clips that a script linked with an offset show no box on either page (1 case).
+  - vidcut: the Cut page keeps its Linked Selection switch, Link Clips and the out-of-sync box. The owner decides if they stay ([todo](../todo/edit-page.md)).
   - A picture clip and its sound clips are linked. They are one link group.
   - An edit of one clip of a group acts on each clip of the group (p. 3875): move, trim, roll, slip, slide, split, join, delete, speed and paste.
   - Each clip of a group moves and trims by the same amount. Thus a J/L cut stays (§8.7).
