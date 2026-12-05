@@ -1,5 +1,5 @@
 use super::keyframes::{Pick, picked_as};
-use super::{change_speed, check_source, linked, repaced, retimed, split_clip};
+use super::{Refit, change_speed, check_source, linked, repaced, retimed, split_clip};
 use crate::error::{Error, Result};
 use crate::model::{Clip, Ease, Project, Section, Speed};
 use crate::render::source_frame;
@@ -200,19 +200,12 @@ fn freeze_from(p: &mut Project, c: &Clip, t: i64) -> Result<()> {
         p,
         &[part],
         0.0,
-        (Some(false), Some(t.min(c.end() - 1))),
+        (Refit::Keep, Some(t.min(c.end() - 1))),
         KeyTiming::Maintain,
     )
 }
 
-pub fn set(
-    p: &mut Project,
-    ids: &[String],
-    t: i64,
-    speed: f64,
-    ripple: Option<bool>,
-) -> Result<()> {
-    let ripple_on = ripple.unwrap_or(p.settings.ripple_on);
+pub fn set(p: &mut Project, ids: &[String], t: i64, speed: f64, fit: Refit) -> Result<()> {
     for (id, lead) in latest_first(p, ids) {
         let c = clip_of(p, &id)?;
         let plain = c.speed.as_ref().is_none_or(|s| s.sections.len() < 2);
@@ -229,7 +222,7 @@ pub fn set(
                 p,
                 std::slice::from_ref(&id),
                 speed,
-                (ripple, Some(t)),
+                (fit, Some(t)),
                 KeyTiming::Maintain,
             )?;
             continue;
@@ -274,15 +267,15 @@ pub fn set(
         } else {
             end + d
         };
-        let want = if ripple_on {
-            new_end - skip
-        } else {
+        let want = if fit == Refit::Keep {
             c.duration
+        } else {
+            new_end - skip
         };
         let n = with(&c, map, skip);
         let how = format!("at {}%", Speed::percent(speed));
         if lead {
-            retimed(p, &c, n, want, ripple_on, &how)?;
+            retimed(p, &c, n, want, fit == Refit::Ripple, &how)?;
         } else {
             repaced(p, &c, n, want, &how)?;
         }
@@ -349,7 +342,7 @@ pub fn reverse(p: &mut Project, ids: &[String], t: i64, backward: bool) -> Resul
                 p,
                 std::slice::from_ref(id),
                 -v,
-                (Some(false), Some(t)),
+                (Refit::Keep, Some(t)),
                 KeyTiming::Maintain,
             )?;
             continue;

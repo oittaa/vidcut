@@ -4814,11 +4814,12 @@ fn mutate(
             mode,
             track,
             alone,
+            gap,
         } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             let to = resolve(p, to, playhead)?;
             ops::linked::apart(p, *alone, &ids, |p| {
-                ops::move_clips(p, &ids, to, *mode, track.as_deref())
+                ops::move_clips(p, &ids, to, *mode, track.as_deref(), *gap)
             })?;
             Value::Null
         }
@@ -5087,7 +5088,13 @@ fn mutate(
                 Some(t) => Some(resolve(p, t, playhead)?),
                 None => playhead,
             };
-            ops::change_speed(p, &ids, *speed, (*ripple, at), *keyframes)?;
+            ops::change_speed(
+                p,
+                &ids,
+                *speed,
+                (ops::Refit::of(p, *ripple), at),
+                *keyframes,
+            )?;
             if *download && !dry_run {
                 ready_retimes(env, p, &ids)?;
             }
@@ -5098,11 +5105,21 @@ fn mutate(
             at,
             speed,
             ripple,
+            overwrite,
             download,
         } => {
+            if *overwrite && *ripple == Some(true) {
+                return Err(Error::usage(
+                    "speed.set cannot take `overwrite` with `ripple` true",
+                ));
+            }
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             let at = speed_at(p, at.as_ref(), playhead, "speed.set")?;
-            ops::speed::set(p, &ids, at, *speed, *ripple)?;
+            let fit = match overwrite {
+                true => ops::Refit::Overwrite,
+                false => ops::Refit::of(p, *ripple),
+            };
+            ops::speed::set(p, &ids, at, *speed, fit)?;
             if *download && !dry_run {
                 ready_retimes(env, p, &ids)?;
             }
@@ -5489,12 +5506,17 @@ fn mutate(
             insert,
             all_tracks,
             duration,
+            clear_marks,
             fps,
         } => {
             let at = match at {
                 Some(t) => resolve(p, t, playhead)?,
                 None => need(playhead, "at")?,
             };
+            if *clear_marks {
+                p.marks.mark_in = None;
+                p.marks.mark_out = None;
+            }
             let rates = fps.and_then(|f| ops::conform::Rates::new(f, p.fps()));
             if let Some(cues) = cues {
                 if clips.is_some() || !compounds.is_empty() || *insert || duration.is_some() {
@@ -5940,6 +5962,7 @@ fn mutate(
             at,
             duration,
             track,
+            gap,
         } => {
             let start = match at {
                 Some(t) => resolve(p, t, playhead)?,
@@ -5977,7 +6000,8 @@ fn mutate(
                     line: None,
                 },
             );
-            let (id, track) = ops::titles::add(p, track.as_deref(), start, frames, &title, faded)?;
+            let (id, track) =
+                ops::titles::add(p, track.as_deref(), start, frames, &title, faded, *gap)?;
             json!({ "clip": id, "track": track })
         }
         Request::TitlesSet {
@@ -6028,6 +6052,7 @@ fn mutate(
             at,
             duration,
             track,
+            gap,
         } => {
             let start = match at {
                 Some(t) => resolve(p, t, playhead)?,
@@ -6038,7 +6063,7 @@ fn mutate(
                 None => ops::titles::default_length(p),
             };
             let made = ops::generators::made(*kind, settings)?;
-            let (id, track) = ops::generators::add(p, track.as_deref(), start, frames, made)?;
+            let (id, track) = ops::generators::add(p, track.as_deref(), start, frames, made, *gap)?;
             json!({ "clip": id, "track": track })
         }
         Request::GeneratorsSet { clip, settings, at } => {
@@ -6054,6 +6079,7 @@ fn mutate(
             at,
             duration,
             track,
+            gap,
         } => {
             let start = match at {
                 Some(t) => resolve(p, t, playhead)?,
@@ -6063,7 +6089,8 @@ fn mutate(
                 Some(d) => length(p, d)?,
                 None => ops::titles::default_length(p),
             };
-            let (id, track) = ops::titles::add_adjustment(p, track.as_deref(), start, frames)?;
+            let (id, track) =
+                ops::titles::add_adjustment(p, track.as_deref(), start, frames, *gap)?;
             json!({ "clip": id, "track": track })
         }
         Request::PictureSet {

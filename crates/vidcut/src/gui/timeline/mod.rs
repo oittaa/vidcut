@@ -360,6 +360,7 @@ pub struct TimelineView {
     pub duration_dialog: Option<String>,
     pub delete_track: Option<String>,
     pub speed_dialog: Option<SpeedDialog>,
+    pub speed_ripple: bool,
     pub section_list: Option<SectionSpeed>,
     pub section_dialog: Option<SectionSpeed>,
     pub silence: Option<tools::SilenceDialog>,
@@ -436,6 +437,7 @@ impl Default for TimelineView {
             duration_dialog: None,
             delete_track: None,
             speed_dialog: None,
+            speed_ripple: false,
             section_list: None,
             section_dialog: None,
             enlarged: None,
@@ -2963,7 +2965,7 @@ impl Workspace {
             snap: snap.filter(|_| self.snapping()),
             safe_edit: self.timeline.options.safe_edit,
             alone: !self.linked_selection(),
-            replace: self.effects_page.page != Page::Edit,
+            edit_page: self.effects_page.page == Page::Edit,
             ripple: self.trim_ripple(),
             selected,
         }
@@ -4972,9 +4974,13 @@ impl Workspace {
             .first()
             .and_then(|id| p.clip(id))
             .map_or(ClipRetime::Project, |c| c.retime);
+        let ripple = match self.effects_page.page {
+            Page::Edit => self.timeline.speed_ripple,
+            _ => p.settings.ripple_on,
+        };
         self.timeline.speed_dialog = Some(SpeedDialog {
             retime,
-            ..SpeedDialog::of(speed, p.settings.ripple_on)
+            ..SpeedDialog::of(speed, ripple)
         });
     }
 
@@ -5016,10 +5022,16 @@ impl Workspace {
 
     fn set_section(&mut self, s: &SectionSpeed, percent: f64) {
         let mut params = json!({ "clips": [s.clip], "at": s.at, "speed": percent / 100.0 });
-        if let Some(tool) = self.edit_tool() {
-            params["ripple"] = json!(tool == EditTool::Trim);
-        }
+        self.retime_fit(&mut params);
         self.send_asking("speed.set", params);
+    }
+
+    pub(crate) fn retime_fit(&self, params: &mut Value) {
+        match self.edit_tool() {
+            Some(EditTool::Trim) => params["ripple"] = json!(true),
+            Some(_) => params["overwrite"] = json!(true),
+            None => {}
+        }
     }
 
     fn section_window(&mut self, ctx: &egui::Context) {
@@ -5134,6 +5146,9 @@ impl Workspace {
                 let change = super::dialog::main_button(ui, "Change", true)
                     || (!asking && ui.input(|i| i.key_pressed(Key::Enter)));
                 if change {
+                    if self.effects_page.page == Page::Edit {
+                        self.timeline.speed_ripple = d.ripple;
+                    }
                     let retimed: Vec<String> = self.project().map_or(Vec::new(), |p| {
                         pictured
                             .iter()

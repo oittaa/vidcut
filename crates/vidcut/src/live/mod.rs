@@ -5623,7 +5623,8 @@ impl Live {
         }) = &self.free_title
         {
             let len = vidcut_core::ops::titles::default_length(&p);
-            if let Ok((id, _)) = vidcut_core::ops::titles::add(&mut p, None, *at, len, title, None)
+            if let Ok((id, _)) =
+                vidcut_core::ops::titles::add(&mut p, None, *at, len, title, None, false)
                 && let Some(c) = p.clip(&id)
                 && let Some(shown) = c.title.as_ref().filter(|t| t.moves())
             {

@@ -6629,9 +6629,10 @@ impl Workspace {
     }
 
     fn ripple(&self) -> bool {
-        self.inspector
-            .ripple
-            .unwrap_or_else(|| self.project().is_some_and(|p| p.settings.ripple_on))
+        self.inspector.ripple.unwrap_or_else(|| {
+            self.effects_page.page != vidcut_core::request::Page::Edit
+                && self.project().is_some_and(|p| p.settings.ripple_on)
+        })
     }
 
     fn send_speeds(

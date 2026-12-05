@@ -430,6 +430,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A title dropped on V1 of the Cut page:
     - With Ripple On, it goes to the end of Track 1, with no gap.
     - With Ripple Off, it goes to the drop point and leaves a gap.
+  - A title, a Solid Color or an Adjustment Clip dropped on V1 of the Edit page at a cut overwrites. The later clips, A1 and the timeline end do not move.
+  - vidcut: on the Edit page, such a drop past the end of V1 goes to the drop point and leaves a gap (`gap`).
   - On the Cut page, the playhead does not go past the end of the timeline.
   - vidcut: the edits, the drags and the title drops do the same. A drag with Ripple On also closes the gap under that V2 clip.
   - vidcut: when no track has clips in its frames, Place On Top goes on the track above Track 1, at the playhead. It goes on Track 1 only when Track 1 has no clips.

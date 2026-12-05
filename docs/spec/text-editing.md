@@ -20,6 +20,8 @@
     - With Ripple On off, Paste overwrites and Delete leaves a gap.
     - Paste over selected words takes only as many frames as the words.
   - On the Edit page, Cut leaves silence where the words were (p. 1007). Delete of that silence closes the gap (p. 1008).
+  - On the Edit page, Paste overwrites at the playhead with all of the copied part. The selected words do not set the place.
+    - After it, the playhead is at the end of the pasted part, and the timeline In and Out are clear.
 - **vidcut:**
   - Transcribe Audio, in the right-click menu of a pool item (`media.transcribe`), keeps its words.
   - Transcribed media show a speech mark, in the pool and on their clips with sound.
@@ -73,6 +75,7 @@
       - With a clip from V1, V1 opens and the other tracks follow it, as Paste on the Cut page does. Else every unlocked track opens.
       - V1 opens only to the end of the last V1 part. A part of another track after that end overwrites what is there.
     - With words selected, only as many frames as the words are pasted (`duration`).
+    - On the Edit page, Paste overwrites at the playhead with all of the copied part. It clears the timeline In and Out (`clear_marks`).
   - On the timeline, each gap between clips shows as (...), whatever its length. Delete can close it.
   - Remove Silent Portions deletes every pause. Each cut is at the quiet points around the pause.
   - Delete Filler Words deletes the filler words of a language in one step.

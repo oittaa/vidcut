@@ -606,7 +606,7 @@ fn into_place(p: &mut Project, id: &str, d: i64, slip: bool) -> Result<()> {
         } else {
             let (ti, ci) = locate(p, id)?;
             let to = p.tracks[ti].clips[ci].start - d;
-            super::move_clips(p, &one, to, super::MoveMode::Overwrite, None)
+            super::move_clips(p, &one, to, super::MoveMode::Overwrite, None, false)
         }
     })
 }
@@ -672,7 +672,14 @@ fn in_time(p: &mut Project, id: &str) -> Result<()> {
             "the source timecode of {id} is before the start of the timeline"
         )));
     }
-    super::move_clips(p, &[id.to_string()], to, super::MoveMode::Overwrite, None)
+    super::move_clips(
+        p,
+        &[id.to_string()],
+        to,
+        super::MoveMode::Overwrite,
+        None,
+        false,
+    )
 }
 
 pub fn resync(p: &mut Project, id: &str, how: crate::request::Resync) -> Result<()> {

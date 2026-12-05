@@ -9,6 +9,7 @@ use vidcut_av::burn::Sprite;
 use vidcut_core::looks::{Look, LookKind, Styled};
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{Project, Title, TitleAlign, TitleKind};
+use vidcut_core::request::Page;
 
 use super::export::Ask;
 use super::look_tiles::{Tiles, Took};
@@ -321,6 +322,9 @@ impl Workspace {
     pub(crate) fn add_title_template(&mut self, ctx: &egui::Context, template: &Template) {
         let mut params = template.params();
         params["at"] = json!(self.snap.timeline.position);
+        if self.effects_page.page == Page::Edit {
+            params["gap"] = json!(true);
+        }
         self.timeline.adding_title = Some(Ask::send(&self.live, ctx, "titles.add", params));
     }
 

@@ -1441,7 +1441,8 @@ pub enum Request {
     /// it is before the move; `track` moves them to another track (the next
     /// new track is made). Each linked clip moves by the same count of tracks
     /// of its own kind. A linked clip on a locked track stays. Only V1
-    /// inserts; elsewhere clips overwrite.
+    /// inserts; elsewhere clips overwrite. With Ripple On, V1 closes where
+    /// its clips were, and a move past the end of V1 goes to that end.
     #[serde(rename = "edit.move")]
     EditMove {
         clips: OneOrMany<ClipRef>,
@@ -1454,6 +1455,11 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
+        /// Keep the gaps whatever Ripple On is, as on the Edit page: V1 does
+        /// not close where the clips were, and they go to `to` also past the
+        /// end of V1.
+        #[serde(default)]
+        gap: bool,
     },
     /// Nudge clips `by` frames (`.` and `,`). Each clip writes over what
     /// it moves into, and leaves a gap where it was. The other clips of
@@ -1833,6 +1839,12 @@ pub enum Request {
         speed: f64,
         #[serde(default)]
         ripple: Option<bool>,
+        /// The clip's length follows the change, as with ripple, and the
+        /// later clips stay: a longer clip writes over the next clip, and a
+        /// shorter one leaves a gap (the Selection tool on the Edit page).
+        /// Not with `ripple` true.
+        #[serde(default)]
+        overwrite: bool,
         /// Download the model of the Retime Process that the clips then use,
         /// if this computer doesn't have it yet, checked against its SHA-256.
         /// Without it, an export asks for it.
@@ -1950,6 +1962,10 @@ pub enum Request {
         /// selected words in the Transcription window).
         #[serde(default)]
         duration: Option<TimeSpec>,
+        /// Clear the timeline In and Out in the same step, as Paste in the
+        /// Transcription window on the Edit page does.
+        #[serde(default)]
+        clear_marks: bool,
         /// The frame rate of the timeline they were copied from, as
         /// `edit.copy` gives it. At another rate than this timeline's, their
         /// frames are counted again by time. Default: this timeline's rate.
@@ -3293,6 +3309,11 @@ pub enum Request {
         duration: Option<TimeSpec>,
         #[serde(default)]
         track: Option<String>,
+        /// On V1 past its end, the clip goes at `at`, and the gap before it
+        /// stays, as on the Edit page. Without it, Ripple On puts the clip at
+        /// the end of V1.
+        #[serde(default)]
+        gap: bool,
     },
     /// Change a title clip (`c3`, or `V2@15s` for the clip on V2 at 15 s):
     /// each field given replaces its own. A `style` replaces the whole
@@ -3387,6 +3408,11 @@ pub enum Request {
         duration: Option<TimeSpec>,
         #[serde(default)]
         track: Option<String>,
+        /// On V1 past its end, the clip goes at `at`, and the gap before it
+        /// stays, as on the Edit page. Without it, Ripple On puts the clip at
+        /// the end of V1.
+        #[serde(default)]
+        gap: bool,
     },
     /// Change a generator clip (`c3`, or `V2@15s` for the clip on V2 at 15
     /// s). Moves and trims are `edit.*`'s.
@@ -3416,6 +3442,11 @@ pub enum Request {
         /// there, or V1.
         #[serde(default)]
         track: Option<String>,
+        /// On V1 past its end, the clip goes at `at`, and the gap before it
+        /// stays, as on the Edit page. Without it, Ripple On puts the clip at
+        /// the end of V1.
+        #[serde(default)]
+        gap: bool,
     },
 
     /// Where a clip's picture goes over the frame (`c3`, or `V2@15s`): the

@@ -154,6 +154,10 @@
 - **A Track 1 clip dropped onto another track:** it can only overwrite (p. 721). Track 1 closes up behind it.
 - **Higher-track clips:** they move freely, and leave gaps.
 - Moves between tracks: D25.
+- **On the Edit page, with Selection:** a dragged clip overwrites the clip it drops onto (p. 943).
+  - A Track 1 clip dragged to Track 2 leaves a gap on Track 1. Its sound goes to A2.
+  - A clip dragged past the end of Track 1 goes to the drop point. The gaps stay.
+  - vidcut: the drag sends `edit.move` with the `overwrite` mode and `gap`. It has no insert at an edit and no replace.
 
 ### 8.3 Copy, cut, paste (p. 723)
 - Ctrl+C copies.
@@ -365,9 +369,12 @@
   - vidcut: on the Edit page, the Trim tool ripples as Ripple On does on the Cut page. Blade does not ripple.
 - **Change Clip Speed** (R†): a speed, reversed or not, or a freeze frame, for each selected clip (D48).
   - The Speed Change controls of the Inspector set the same (pp. 736–737).
+  - On the Edit page, the window has a Ripple Timeline box. It is off at the first open.
+  - Change keeps a tick of the box for the next open. Cancel does not.
+  - vidcut: on the other pages, the box starts as Ripple On.
   - vidcut: the Speed section of the Inspector tab.
     - It has no Pitch Correction. Sound always keeps its pitch (D48).
-    - Ripple Timeline starts as Ripple On. A change of it applies to the Inspector only.
+    - Ripple Timeline starts as Ripple On, and off on the Edit page. A change of it applies to the Inspector only.
   - vidcut: the window also sets Retime Process ([§8.15](transform.md#815-transform-and-crop-pp-766768)), for the selected clips with a picture.
   - Keyframes: Maintain Timing or Stretch to Fit (p. 1217).
     - Maintain Timing keeps each keyframe at its frame of the clip.
@@ -692,8 +699,9 @@
     - The strip shows the speed of each section, and a line at each speed keyframe.
     - A click on a speed opens a list: 20%, 30%, 40%, 50%, 60%, 70%, 100% and Set.
     - Set opens the Set Speed Change window, with a Speed field.
-    - On the Edit page, a speed change there ripples with the Trim tool, and not with Selection (pp. 1219, 1221).
-    - vidcut: Blade does not ripple there.
+    - On the Edit page, a speed change there makes the clip shorter or longer. The Trim tool ripples the later clips (pp. 1219, 1221).
+    - With Selection, the later clips do not move, and a longer clip writes over the next clip (p. 1221).
+    - vidcut: with Selection, a shorter clip leaves a gap. Blade acts as Selection there (`speed.set` with `overwrite`).
     - Add Speed Point in the clip's right-click menu adds a speed keyframe.
     - With the Keyframes tab and the keyframe tray closed, the keyframe items of the Mark menu act on speed keyframes.
   - **Inspector:**
@@ -729,7 +737,9 @@
       - Its ease menu has Linear and Ease In and Out ([gotchas](../gotchas.md#resolves-edits)).
       - Ctrl+X leaves the selected speed keyframes in place, and they stay selected.
       - A change of its value in the tab sends `speed.set`. The field takes 0.01% to 100000%.
-      - vidcut: on the Edit page, the change does not ripple, with each tool.
+      - On the Edit page, a change of a speed on the Retime Speed curve follows the tool. The Trim tool ripples the later clips.
+      - With Selection, a slower section writes over the next clip, and a faster one leaves a gap. The linked sound follows.
+      - vidcut: the change in the tab follows the same rule. Blade acts as Selection.
       - The field is off when the section is frozen or plays backward.
     - With the tab and the tray closed, Mark > Add Keyframe (Ctrl+[) adds a speed keyframe at the playhead to each selected clip under it.
       - With the tray open, the tab closed, and no row or keyframe selected, it does the same.
