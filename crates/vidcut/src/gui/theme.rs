@@ -16,6 +16,7 @@ pub const WAVEFORM: Color32 = Color32::from_rgb(170, 230, 190);
 pub const LANE_LINE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 60);
 pub const WINDOW_ON: Color32 = Color32::from_rgb(220, 50, 50);
 pub const SOLO_SAFE: Color32 = Color32::from_rgb(70, 130, 230);
+pub const AUTOMATION: Color32 = Color32::from_rgb(90, 220, 120);
 
 thread_local! {
     static CURRENT: RefCell<Rc<Theme>> =

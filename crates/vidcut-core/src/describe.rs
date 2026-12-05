@@ -312,6 +312,23 @@ pub fn describe_at(
         "send.add" => format!("Add Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.set" => format!("Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.remove" => format!("Delete Bus Send {} to {}", d.text("track"), d.text("bus")),
+        "automation.add" => format!("Add {} Point on {}", param_title(params), d.text("track")),
+        "automation.set" => match params.get("to").is_some_and(|t| !t.is_null()) {
+            true => format!("Move {} Point on {}", param_title(params), d.text("track")),
+            false => format!(
+                "Change {} Points on {}",
+                param_title(params),
+                d.text("track")
+            ),
+        },
+        "automation.remove" => {
+            format!(
+                "Remove {} Points on {}",
+                param_title(params),
+                d.text("track")
+            )
+        }
+        "automation.clear" => format!("Clear Track Automation of {}", d.text("track")),
         "vca.assign" => match params["vca"].as_str() {
             Some(vca) => format!("Assign {} to {vca}", d.text("strip")),
             None => format!("No VCA for {}", d.text("strip")),
@@ -1595,5 +1612,13 @@ impl Words<'_> {
             [one] => one.clone(),
             _ => parts.join(", "),
         }
+    }
+}
+
+fn param_title(params: &Value) -> &'static str {
+    match params["param"].as_str() {
+        Some("pan") => "Pan",
+        Some("mute") => "Mute",
+        _ => "Fader",
     }
 }

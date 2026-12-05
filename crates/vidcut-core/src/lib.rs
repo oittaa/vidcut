@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod auto_color;
+pub mod automation;
 pub mod catalog;
 pub mod change;
 pub mod color_spaces;

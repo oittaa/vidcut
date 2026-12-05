@@ -26,7 +26,7 @@ const HOLD_SECS: f32 = 1.5;
 
 const BAR_W: f32 = 10.0;
 
-const FADER_TRAVEL: f64 = 66.0;
+pub(crate) const FADER_TRAVEL: f64 = 66.0;
 
 const FADER_LAW: [(f64, f64); 23] = [
     (0.0, 10.0),
@@ -92,7 +92,7 @@ fn position(level: f32) -> f32 {
     ((db(level) + 60.0) / 60.0).clamp(0.0, 1.0)
 }
 
-fn fader_db(px: f64) -> f64 {
+pub(crate) fn fader_db(px: f64) -> f64 {
     let px = px.clamp(0.0, FADER_TRAVEL);
     let at = FADER_LAW
         .partition_point(|&(p, _)| p <= px)
@@ -101,7 +101,7 @@ fn fader_db(px: f64) -> f64 {
     d0 + (d1 - d0) * (px - p0) / (p1 - p0)
 }
 
-fn fader_px(db: f64) -> f64 {
+pub(crate) fn fader_px(db: f64) -> f64 {
     let at = FADER_LAW
         .partition_point(|&(_, d)| d >= db)
         .clamp(1, FADER_LAW.len() - 1);
@@ -109,7 +109,7 @@ fn fader_px(db: f64) -> f64 {
     (p0 + (p1 - p0) * (db - d0) / (d1 - d0)).clamp(0.0, FADER_TRAVEL)
 }
 
-fn fader_text(db: f64) -> String {
+pub(crate) fn fader_text(db: f64) -> String {
     if vidcut_core::validate::fader_silent(db) {
         "-∞ dB".into()
     } else {
@@ -445,6 +445,12 @@ impl Workspace {
         paint_meters(painter, rect, level, &held);
     }
 
+    pub(super) fn automated_fader(&mut self, ui: &mut egui::Ui, at: Rect, own: f64, above: f64) {
+        let db = (shown_fader(own, above) * 10.0).round() / 10.0;
+        let text = RichText::new(fader_text(db)).color(theme::AUTOMATION);
+        ui.put(at, egui::Label::new(text).selectable(false));
+    }
+
     pub(super) fn fader_field(
         &mut self,
         ui: &mut egui::Ui,
@@ -601,6 +607,14 @@ impl Workspace {
     ) -> f32 {
         let n = level.len().max(1);
         let vca = p.vca_level(t.vca.as_deref());
+        let now = self.snap.player(crate::live::PlayerId::Timeline).position as f64;
+        let auto = |param: vidcut_core::automation::Param| {
+            (!t.automation.points(param).is_empty())
+                .then(|| vidcut_core::ops::automation::value_at(t, param, now))
+        };
+        let fader_auto = auto(vidcut_core::automation::Param::Fader);
+        let mute_auto = auto(vidcut_core::automation::Param::Mute);
+        let pan_auto = auto(vidcut_core::automation::Param::Pan);
         ui.vertical(|ui| {
             ui.set_width(meter_column_width(n) + STRIP_SPARE_W);
             let name = t.name.clone().unwrap_or_else(|| t.id.clone());
@@ -616,14 +630,33 @@ impl Workspace {
             let bars = (line - ui.cursor().top()).max(BARS_LEAST);
             let row = ui.horizontal_top(|ui| {
                 self.channel_bars(ui, level, &held, bars, "track meter");
-                self.fader(ui, Fader::Track(&t.id), t.volume_db, vca.volume_db, bars)
+                match fader_auto {
+                    Some(db) => {
+                        let f = Fader::Track(&t.id);
+                        (ui.add_enabled_ui(false, |ui| self.fader(ui, f, db, vca.volume_db, bars)))
+                            .inner
+                    }
+                    None => self.fader(ui, Fader::Track(&t.id), t.volume_db, vca.volume_db, bars),
+                }
             });
             let (value, fader) = row.inner;
-            fader_number(ui, number, fader, value);
+            let green = fader_auto.map(|_| theme::AUTOMATION);
+            fader_number(ui, number, fader, value, green);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if ui.selectable_label(t.muted || vca.muted, "M").clicked() {
-                    self.send("track.set", json!({ "track": t.id, "muted": !t.muted }));
+                match mute_auto {
+                    Some(v) => {
+                        let text = RichText::new("M").color(theme::AUTOMATION);
+                        ui.add_enabled(
+                            false,
+                            egui::Button::selectable(v == 1.0 || vca.muted, text),
+                        );
+                    }
+                    None => {
+                        if ui.selectable_label(t.muted || vca.muted, "M").clicked() {
+                            self.send("track.set", json!({ "track": t.id, "muted": !t.muted }));
+                        }
+                    }
                 }
                 let solo = ui.add(solo_look(t, vca, RichText::new("S")));
                 self.solo_clicked(&solo, t);
@@ -635,7 +668,7 @@ impl Workspace {
             self.ducking_controls(ui, p, t);
             self.dynamics_controls(ui, t);
             self.equalizer_controls(ui, p, t);
-            self.pan_controls(ui, super::track_pan::PanOf::track(t));
+            self.pan_controls(ui, super::track_pan::PanOf::track(t).at(pan_auto));
             self.outputs_row(ui, p, Fader::Track(&t.id), &t.outputs);
             self.vca_row(ui, p, &t.id, t.vca.as_deref());
             self.sends_row(ui, p, t);
@@ -739,7 +772,7 @@ impl Workspace {
                 self.fader(ui, Fader::Bus(&id), b.volume_db, vca.volume_db, bars)
             });
             let (value, fader) = row.inner;
-            fader_number(ui, number, fader, value);
+            fader_number(ui, number, fader, value, None);
             if ui.selectable_label(b.muted || vca.muted, "M").clicked() {
                 self.send("bus.set", json!({ "bus": id, "muted": !b.muted }));
             }
@@ -772,7 +805,7 @@ impl Workspace {
                 self.fader(ui, Fader::Vca(&id), v.volume_db, above.volume_db, bars)
             });
             let (value, fader) = row.inner;
-            fader_number(ui, number, fader, value);
+            fader_number(ui, number, fader, value, None);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 if ui.selectable_label(v.muted || above.muted, "M").clicked() {
@@ -1132,8 +1165,12 @@ fn toggled(outputs: &[String], id: &str, on: bool) -> Vec<String> {
     out
 }
 
-fn fader_number(ui: &mut egui::Ui, number: Rect, fader: Rect, value: f64) {
-    let text = egui::WidgetText::from(RichText::new(fader_text(value)).small().monospace());
+fn fader_number(ui: &mut egui::Ui, number: Rect, fader: Rect, value: f64, color: Option<Color32>) {
+    let mut text = RichText::new(fader_text(value)).small().monospace();
+    if let Some(c) = color {
+        text = text.color(c);
+    }
+    let text = egui::WidgetText::from(text);
     let galley = text.into_galley(
         ui,
         Some(egui::TextWrapMode::Extend),

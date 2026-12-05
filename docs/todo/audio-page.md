@@ -46,7 +46,19 @@
 - The Sidechain of a track inside a compound clip. vidcut turns it off.
 - The Sidechain meter of the Dynamics window.
 - User presets of the Dynamics window: save, load and delete.
-- Automation of the fader, the pan, the mute and the effects.
+- Automation: recording with Write, Trim, the Touch modes, On Stop, the Enables and the arm buttons.
+- Automation: the Pencil tool, a range selection with bounding keyframes, Ctrl+A on the line, and cut, copy, paste and nudge.
+- Automation: Automation Follows Edit, Preview, Active Range, the Mix List and the Automation menu.
+- Automation: the sends, the Dynamics, the EQ, the effects, the buses and the VCAs.
+- Automation: a right-click on a control of the Mixer picks the control of the row.
+- Automation: points between two frames.
+- Automation: the ducking by level of a source hears the fader automation of the source.
+- Automation: the tracks of a compound clip.
+- Automation: measure the ramp of the fader and of the pan, and the value before the first keyframe.
+- Automation: measure playback and the render with the Automation button off.
+- Automation: measure a drag of the Mixer fader on a track with fader keyframes, stopped and in playback.
+- Automation: measure where Alt+click puts a keyframe, and a plain drag on the line between two keyframes.
+- Automation: measure Alt+click on the Mute row.
 - Measure the clip pan into a 7.1 bus, and a clip pan plus a track pan past 100.
 - Measure a side of a 7.1 track into a 5.1 bus at more pans. Resolve gives 0.1 dB more on the near side.
 - Front/Back, Rotate, Spread, Divergence and Boom of the Pan window.

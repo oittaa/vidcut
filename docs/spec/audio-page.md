@@ -351,3 +351,46 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: Normalize Audio Levels measures a clip without the VCA of its track.
   - vidcut: an OTIO export keeps the VCAs in the vidcut metadata of the timeline, and the VCA of each track in its track metadata.
   - vidcut: a track on a VCA gives the note `vca_kept`.
+
+### 9.4 Automation (pp. 3973–3979, 3990–3991, 3994)
+
+- **Toggle Automation** (pp. 3974, 3977):
+  - The Toggle Automation button is at the right of the transport controls. It turns automation recording and playback on and off.
+  - vidcut: the Automation button is in the toolbar of the rows on the Audio page. `gui.automation` with `on` sets it. `gui.state` gives it.
+  - F4 switches between Clips View and Automation View (p. 3977).
+  - vidcut: F4 turns the Automation button on and off.
+- **Automation View** (p. 3975):
+  - With the button on, each track header has a menu under its controls. At first the menu shows None: the row shows the clips only.
+  - The menu has the controls of the track: the fader, the sends, the pan, the mute, the Dynamics, the EQ and the plugins.
+  - vidcut: the menu has None, Fader, Pan and Mute. `gui.automation` with `tracks` sets the menu of each track.
+  - With a control in the menu, the clips of the row darken. The line of the control is light gray. With keyframes, it is bright green.
+  - The clips still move and trim. The clip gain keyframes on the row do not change.
+- **The line** (pp. 3976, 3978–3979):
+  - The line of a control goes over the whole timeline.
+  - Between two keyframes, the value ramps smoothly. The keyframes are not Bezier keyframes.
+  - The keyframes are sample accurate.
+  - vidcut: a point is on a frame of the timeline.
+  - A change of the last keyframe changes the line from that keyframe to the end (p. 3978).
+  - The mute is switched. Its keyframes are at the top or at the bottom of the row (p. 3979).
+- **Keyframes** (pp. 3977–3978, 3990):
+  - Alt+click puts a keyframe on the line. Ctrl+Alt+click on a keyframe removes it (p. 3977).
+  - A drag moves a keyframe up, down, left and right. The keyframe stays between the keyframes before and after it (p. 3990).
+  - During the drag, the new line is green and the old line is gray. A tooltip shows the value (p. 3990).
+  - Shift gives steps of 0.1 dB on the fader (p. 3978).
+  - vidcut: a click selects a point. Ctrl+click and Shift+click add a point to the selection. Delete removes the selected points.
+  - vidcut: `automation.add`, `automation.set` and `automation.remove` do these edits. `automation.list` gives the points.
+  - vidcut: each request is one undo step.
+- **Clear Track Automation** (p. 3991):
+  - The right-click menu of a track header has Clear Track Automation. Its window has Cancel, Reset and Hold.
+  - Reset removes all automation of the track. The controls with automation go to their defaults.
+  - Hold removes all automation of the track. The controls with automation keep their values.
+  - vidcut: the window has a switch for Reset and Hold, and Clear. Hold keeps the values at the playhead.
+  - vidcut: `automation.clear` does the same.
+- **Playback** (p. 3994):
+  - During playback, the controls with automation show in green. They move to the values of their automation.
+  - vidcut: the fader, the pan and the mute of a track with points in the Mixer show their values at the playhead, in green.
+  - vidcut: the fader value and the Mute button of the track header do the same.
+- **Files:**
+  - vidcut: the project file keeps the points with their track. An OTIO file keeps them in the `vidcut` metadata of the track.
+  - vidcut: an export to OTIO tells that other editors do not hear the automation.
+  - vidcut: a track of a compound clip has no automation. The automation requests refuse while a compound clip is open.

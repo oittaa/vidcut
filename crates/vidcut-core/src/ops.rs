@@ -1,4 +1,5 @@
 pub mod attributes;
+pub mod automation;
 pub mod beside;
 pub mod buses;
 pub mod clip_filter;

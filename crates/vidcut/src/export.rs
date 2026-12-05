@@ -322,6 +322,9 @@ pub fn timeline(
     if let Some(message) = otio::unheard_track_pan(p, span) {
         notes.push(json!({ "code": "track_pan_kept", "message": message }));
     }
+    if let Some(message) = otio::unheard_track_automation(p, span) {
+        notes.push(json!({ "code": "track_automation_kept", "message": message }));
+    }
     if let Some(message) = otio::unheard_solo_safe(p, span) {
         notes.push(json!({ "code": "solo_safe_kept", "message": message }));
     }

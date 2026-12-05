@@ -220,6 +220,14 @@ Timelines (spec §3):
   - `Track::in_mix` takes the `VcaLevel` of the track. Thus the mute and the solo of a VCA act as the mute and the solo of each member.
   - While a compound clip is open, `Project::vcas` is empty, and `Project::vcas_mut` refuses. A track inside a compound clip has no VCA.
   - An OTIO file carries the VCAs in the `vidcut` metadata of its timeline, and `Track::vca` in the metadata of each track.
+- `Track::automation` holds the automation of an audio track (`Automation`): a list of points (`Point`) for each `Param`.
+  - A point has a timeline frame and a value. Each list is in the order of the frames, with one point on a frame at most.
+  - `Automation::at` gives the value at a frame. The fader and the pan go in a straight line between two points. The mute steps.
+  - Before the first point, a control has the value of the first point. After the last point, it has the value of the last.
+  - `ops::automation` adds, changes, moves and removes points. A point moves only between its neighbors.
+  - With mute points, `Track::in_mix` leaves out `Track::muted`. With fader points, `Project::fader_silent` takes only the VCA.
+  - `Automation::problem` refuses points out of order and values out of range. `validate::violations` uses it.
+  - While a compound clip is open, `ops::automation` refuses. An OTIO file carries `Track::automation` in the metadata of the track.
   - `Project::fps`, `width`, `height`, `start_tc` and `counts_drop_frame` give the values of the open timeline. `Settings` holds the project's own values.
   - `Project::flat_settings` gives `Settings` with the format of the open timeline. The export, the render cache and ducking use it.
 - A timeline in the project locks the project's frame rate and drop-frame (`project_set`). A timeline with its own settings changes them only while it has no clips (`ops::timelines::set`).

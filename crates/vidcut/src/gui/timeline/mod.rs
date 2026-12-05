@@ -1,3 +1,4 @@
+pub mod automation;
 pub mod cues;
 pub mod edits;
 pub mod fades;
@@ -14,6 +15,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, RichText, Sense, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use vidcut_core::automation::Param;
 use vidcut_core::model::{
     ADAPTIVE_MOST, Clip, ClipCache, ClipRetime, Ease, PictureTool, PictureTransition, Project,
     Speed, Track, TrackFormat, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
@@ -1260,6 +1262,9 @@ impl Workspace {
                     &layout.lower.bands,
                 );
             }
+            if audio_page {
+                self.paint_automation(&painter, &layout.lower, &lower_scale, drawn);
+            }
             if let Some(s) = &smart {
                 smart::flash(&painter, &layout.lower, &lower_scale, s);
             }
@@ -1527,11 +1532,13 @@ impl Workspace {
             }
             let striped =
                 !is_upper && self.stripe_press(ui, resp, &p, &layout.lower, &layout.lower_scale);
-            if resp.drag_started() && !striped {
+            let automated =
+                !is_upper && audio_page && self.automation_pointer(ui, resp, &p, &layout);
+            if resp.drag_started() && !striped && !automated {
                 self.start_drag(ui, &p, is_upper, &layout);
             }
             self.wheel(ui, resp, &p, is_upper, &layout, now);
-            if !striped {
+            if !striped && !automated {
                 self.clicks(ui, resp, &p, is_upper, &layout);
             }
         }
@@ -1564,6 +1571,7 @@ impl Workspace {
         self.compound_tc_window_tick(ui.ctx());
         self.duration_window(ui.ctx());
         self.delete_track_window(ui.ctx());
+        self.clear_automation_window(ui.ctx());
         self.fade_window(ui.ctx());
         self.speed_window(ui.ctx());
         self.section_list(ui);
@@ -1649,14 +1657,14 @@ impl Workspace {
             left: match page {
                 vidcut_core::request::Page::Export => &[T::Title, T::Render, T::Clips],
                 vidcut_core::request::Page::Color => &[T::Title, T::Clips, T::Filter],
-                vidcut_core::request::Page::Audio => &[T::Title, T::Monitor],
+                vidcut_core::request::Page::Audio => &[T::Title, T::Monitor, T::Automation],
                 _ => &[T::Title],
             },
             fill: None,
             right: &[T::Marks, T::ZoomOut, T::ZoomIn, T::Summary],
             leaving: &[T::Marks, T::Summary, T::ZoomOut, T::ZoomIn],
             group: |t| match t {
-                T::Title | T::Render | T::Clips | T::Filter | T::Monitor => 0,
+                T::Title | T::Render | T::Clips | T::Filter | T::Monitor | T::Automation => 0,
                 T::Marks | T::ZoomOut | T::ZoomIn => 1,
                 T::Summary => 2,
             },
@@ -1686,6 +1694,13 @@ impl Workspace {
                     r.response
                 }
                 T::Monitor => ws.monitor_menu(ui, p),
+                T::Automation => {
+                    let r = ui.selectable_label(ws.automation.on, "Automation");
+                    if r.clicked() {
+                        ws.toggle_automation();
+                    }
+                    r
+                }
                 T::Summary => ui.label(dim(format!(
                     "{} clips, {}",
                     p.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
@@ -2637,6 +2652,12 @@ impl Workspace {
             };
             let [lock_at, solo_at, mute_at] = parts.buttons;
             let vca = p.vca_level(t.vca.as_deref());
+            let now = self.snap.player(PlayerId::Timeline).position as f64;
+            let auto = |param: Param| {
+                (!t.automation.points(param).is_empty())
+                    .then(|| ops::automation::value_at(t, param, now))
+            };
+            let muted = auto(Param::Mute).map_or(t.muted, |v| v == 1.0);
             let buttons = [
                 (
                     "Lock",
@@ -2651,7 +2672,7 @@ impl Workspace {
                     "Mute",
                     "Mute",
                     "M",
-                    t.muted || vca.muted,
+                    muted || vca.muted,
                     t.muted,
                     "muted",
                     mute_at,
@@ -2659,15 +2680,32 @@ impl Workspace {
             ];
             for (what, tip, glyph, lit, own, key, at) in buttons {
                 let name = format!("{what} {}", t.id);
+                let held = key == "muted" && auto(Param::Mute).is_some();
                 if header_button(&mut child, at, glyph, &name, lit)
                     .on_hover_text(tip)
                     .clicked()
+                    && !held
                 {
                     self.send("track.set", json!({ "track": t.id, key: !own }));
                 }
             }
             self.solo_button(&mut child, solo_at, t, p, "Solo");
-            self.fader_field(&mut child, parts.fader, t, vca.volume_db);
+            match auto(Param::Fader) {
+                Some(db) => self.automated_fader(&mut child, parts.fader, db, vca.volume_db),
+                None => {
+                    self.fader_field(&mut child, parts.fader, t, vca.volume_db);
+                }
+            }
+            if self.automation.on {
+                let h = parts.fader.height();
+                let line = Rect::from_min_max(
+                    pos2(rect.left(), parts.fader.bottom() + 4.0),
+                    pos2(parts.fader.right(), parts.fader.bottom() + 4.0 + h),
+                );
+                if line.bottom() <= rect.bottom() {
+                    self.automation_menu(&mut child, line, t);
+                }
+            }
             self.track_meter(child.painter(), parts.meter, &t.id, &meters.of(&t.id));
         }
         self.keep_meters_live(ui.ctx(), &meters.mix);
@@ -2759,6 +2797,7 @@ impl Workspace {
             self.send("track.add", json!({ "kind": "audio" }));
             ui.close();
         }
+        self.clear_automation_item(ui, t);
         self.track_type_menu(ui, t);
         let text = match t.clips.len() {
             0 => "Delete Track".to_string(),
@@ -5477,6 +5516,7 @@ enum Toolbar {
     Clips,
     Filter,
     Monitor,
+    Automation,
     Marks,
     ZoomOut,
     ZoomIn,

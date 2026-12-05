@@ -130,6 +130,7 @@ pub struct Workspace {
     pub(super) export: super::export::ExportUi,
     pub(super) show_mixer: bool,
     pub(super) audio_page: super::audio_page::AudioPage,
+    pub(super) automation: super::timeline::automation::AutomationView,
     pub(super) edit_page: super::edit_page::EditPage,
     pub(super) overlay_area: Option<egui::Rect>,
     pub(super) page_clips: super::edit_page::PageClips,
@@ -282,6 +283,7 @@ impl Workspace {
             export: Default::default(),
             show_mixer: false,
             audio_page: Default::default(),
+            automation: Default::default(),
             edit_page: Default::default(),
             overlay_area: None,
             page_clips: Default::default(),
@@ -462,6 +464,7 @@ impl Workspace {
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
                 live::GuiChange::Close(panel) => self.close_panel(panel),
                 live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
+                live::GuiChange::Automation { on, tracks } => self.set_automation(on, tracks)?,
                 live::GuiChange::Page(
                     Page::Edit | Page::Effects | Page::Color | Page::Export | Page::Audio,
                 ) if self.project().is_none() => {
@@ -724,6 +727,8 @@ impl Workspace {
             clips: !self.export.hide_clips,
             clip_label: self.export.clip_label,
             edit_job: self.export.editing.clone(),
+            automation: self.automation.on,
+            automation_rows: self.automation_rows_state(),
         }
     }
 
@@ -2124,6 +2129,9 @@ impl Workspace {
         if fired.pressed(Action::ViewerOverlay) {
             self.viewer_overlay(None);
         }
+        if fired.pressed(Action::Automation) {
+            self.toggle_automation();
+        }
         if fired.pressed(Action::Split) {
             self.split_at_playhead();
         }
@@ -2142,7 +2150,10 @@ impl Workspace {
             if self.pool_takes_keys() {
                 let selected = self.snap.selection.media.clone();
                 self.removing = (!selected.is_empty()).then_some(selected);
-            } else if !self.delete_editor_keys() && !self.delete_keys() {
+            } else if !self.delete_automation_points()
+                && !self.delete_editor_keys()
+                && !self.delete_keys()
+            {
                 self.delete_key(lift, gap);
             }
         }

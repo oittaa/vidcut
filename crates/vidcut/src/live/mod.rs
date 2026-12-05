@@ -99,6 +99,10 @@ pub enum GuiChange {
     Leveler(String),
     Close(GuiPanel),
     ViewerOverlay(Option<bool>),
+    Automation {
+        on: Option<bool>,
+        tracks: Option<std::collections::BTreeMap<String, vidcut_core::request::AutomationRow>>,
+    },
     Page(Page),
     Grade(GradeLevel),
     Layer(usize),
@@ -235,6 +239,8 @@ pub struct GuiState {
     pub clips: bool,
     pub clip_label: vidcut_core::request::ClipLabel,
     pub edit_job: Option<String>,
+    pub automation: bool,
+    pub automation_rows: std::collections::BTreeMap<String, vidcut_core::automation::Param>,
 }
 
 pub type GuiDone = Box<dyn FnOnce(std::result::Result<GuiState, String>) + Send>;
@@ -4053,6 +4059,9 @@ impl Live {
             }
             Request::GuiViewerOverlay { on } => {
                 self.gui_change(vec![GuiChange::ViewerOverlay(on)], |s| json!(s))
+            }
+            Request::GuiAutomation { on, tracks } => {
+                self.gui_change(vec![GuiChange::Automation { on, tracks }], |s| json!(s))
             }
             Request::GuiPage {
                 page,

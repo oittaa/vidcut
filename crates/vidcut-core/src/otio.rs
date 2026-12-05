@@ -1120,6 +1120,9 @@ fn export_with(
         if let Some(vca) = t.vca.as_ref().filter(|_| t.kind == TrackKind::Audio) {
             meta["vca"] = json!(vca);
         }
+        if t.kind == TrackKind::Audio && !t.automation.is_empty() {
+            meta["automation"] = json!(t.automation);
+        }
         if t.pan != 0.0 {
             meta["pan"] = json!(t.pan);
         }
@@ -1809,6 +1812,7 @@ pub struct ImportedTrack {
     pub outputs: Vec<String>,
     pub sends: Vec<crate::model::BusSend>,
     pub vca: Option<String>,
+    pub automation: crate::automation::Automation,
     pub name: Option<String>,
 }
 
@@ -1871,6 +1875,10 @@ impl ImportedTrack {
                 .filter(|_| audio)
                 .unwrap_or_default(),
             vca: meta["vca"].as_str().filter(|_| audio).map(String::from),
+            automation: serde_json::from_value(meta["automation"].clone())
+                .ok()
+                .filter(|a: &crate::automation::Automation| audio && a.problem().is_none())
+                .unwrap_or_default(),
             name: match meta.get("name") {
                 Some(name) => name.as_str().map(String::from),
                 None => otio["name"]
@@ -2981,6 +2989,12 @@ pub fn unheard_track_fader(p: &Project, span: Option<(i64, i64)>) -> Option<Stri
 
 pub fn unheard_track_pan(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     track_kept(p, span, "The track pan", |t| t.heard_pan() != 0.0)
+}
+
+pub fn unheard_track_automation(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
+    track_kept(p, span, "The track automation", |t| {
+        !t.automation.is_empty()
+    })
 }
 
 pub fn unheard_solo_safe(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
