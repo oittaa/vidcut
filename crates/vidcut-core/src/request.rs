@@ -8287,6 +8287,9 @@ pub enum LoopType {
     /// The curve plays forward to the last keyframe, then back to the
     /// first.
     PingPong,
+    /// Each repeat starts again from the first keyframe, and it adds the
+    /// last keyframe's value less the first keyframe's value.
+    Relative,
 }
 
 impl LoopType {
@@ -8295,6 +8298,7 @@ impl LoopType {
             Self::None => None,
             Self::Loop => Some(crate::model::KeyRepeat::Loop),
             Self::PingPong => Some(crate::model::KeyRepeat::PingPong),
+            Self::Relative => Some(crate::model::KeyRepeat::Relative),
         }
     }
 }

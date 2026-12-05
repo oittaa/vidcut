@@ -1219,6 +1219,7 @@ fn picked_loop(lanes: &[Lane], marks: &[Mark]) -> Option<LoopType> {
             Some(match first.repeat {
                 Some(KeyRepeat::Loop) => LoopType::Loop,
                 Some(KeyRepeat::PingPong) => LoopType::PingPong,
+                Some(KeyRepeat::Relative) => LoopType::Relative,
                 _ => LoopType::None,
             })
         });
@@ -1394,6 +1395,30 @@ impl ValueMap {
     fn span(&self) -> f64 {
         self.hi - self.lo
     }
+}
+
+fn curve_ends(rows: &[Shown], clip: &Clip) -> (f64, f64) {
+    let (lo, hi) = value_ends(rows);
+    let last = clip.key_at(clip.end() as f64);
+    let keys: Vec<&Keyframe> = rows.iter().map(|r| &r.key).collect();
+    let mut ends = (lo, hi);
+    for (s, k) in keys.iter().enumerate() {
+        if k.repeat != Some(KeyRepeat::Relative) {
+            continue;
+        }
+        let Some(e) = keys[s + 1..].iter().position(|k| k.repeat.is_some()) else {
+            continue;
+        };
+        let end = keys[s + 1 + e];
+        let span = (end.frame - k.frame) as f64;
+        let until = keys.get(s + 2 + e).map_or(last, |n| n.frame as f64);
+        if span <= 0.0 || until <= k.frame as f64 {
+            continue;
+        }
+        let reach = ((until - k.frame as f64) / span).floor() * (end.value - k.value);
+        ends = (ends.0.min(lo + reach), ends.1.max(hi + reach));
+    }
+    ends
 }
 
 fn value_ends(rows: &[Shown]) -> (f64, f64) {
@@ -2665,6 +2690,7 @@ impl Workspace {
                                 (LoopType::None, "No Loop"),
                                 (LoopType::Loop, "Loop"),
                                 (LoopType::PingPong, "Ping Pong"),
+                                (LoopType::Relative, "Relative"),
                             ] {
                                 if ui.radio(looped == Some(kind), label).clicked() {
                                     looping = Some(kind);
@@ -3459,7 +3485,7 @@ impl Workspace {
             clip,
             plot,
             frame,
-            shared: self.shared_scale(&shown, shift, frame),
+            shared: self.shared_scale(clip, &shown, shift, frame),
         };
         let mut dims = Vec::new();
         for (lane, color) in &shown {
@@ -3517,6 +3543,7 @@ impl Workspace {
 
     fn shared_scale(
         &self,
+        clip: &Clip,
         shown: &[(&Lane, Color32)],
         shift: Option<&Shift>,
         frame: &Frame,
@@ -3536,7 +3563,7 @@ impl Workspace {
         let mut least = 0.0f64;
         for (lane, _) in shown {
             let show = |v: f64| shown_value(lane.param, v, false, frame);
-            let (vlo, vhi) = value_ends(&shown_lane(lane, shift));
+            let (vlo, vhi) = curve_ends(&shown_lane(lane, shift), clip);
             lo = lo.min(show(vlo));
             hi = hi.max(show(vhi));
             least = least.max(show(least_span(lane.param)) - show(0.0));
@@ -3715,7 +3742,7 @@ impl Workspace {
         if let Some(shared) = area.shared {
             return shared_values(lane.param, shared, area.frame, rect);
         }
-        let (vlo, vhi) = value_ends(rows);
+        let (vlo, vhi) = curve_ends(rows, area.clip);
         ValueMap::of(vlo, vhi, least_span(lane.param), rect)
     }
 
@@ -4438,7 +4465,7 @@ fn dim_curve(
     let values = match area.shared {
         Some(shared) => shared_values(lane.param, shared, area.frame, area.rect),
         None => {
-            let (vlo, vhi) = value_ends(rows);
+            let (vlo, vhi) = curve_ends(rows, area.clip);
             ValueMap::of(vlo, vhi, least_span(lane.param), area.rect)
         }
     };
