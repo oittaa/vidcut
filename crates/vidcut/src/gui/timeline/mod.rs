@@ -5061,7 +5061,10 @@ impl Workspace {
             (None, None) => nearest(self.snap.timeline.position),
         };
         let Some(edit) = edit else { return };
-        if shown.map(|e| e.at) != Some(edit) {
+        if shown.map(|e| e.at) == Some(edit) {
+            self.timeline.trim_open = true;
+            self.show_timeline();
+        } else {
             self.open_trim_editor(edit, t);
         }
         self.timeline.transition = transition.then_some((t, edit));
