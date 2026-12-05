@@ -1121,7 +1121,10 @@ fn export_with(
             meta["vca"] = json!(vca);
         }
         if t.kind == TrackKind::Audio && !t.automation.is_empty() {
-            meta["automation"] = json!(t.automation);
+            meta["automation"] = match span {
+                Some(s) => json!(t.automation.cut(s)),
+                None => json!(t.automation),
+            };
         }
         if t.pan != 0.0 {
             meta["pan"] = json!(t.pan);

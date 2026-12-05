@@ -625,12 +625,12 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "automation.add",
-        "vidcut automation add A1 fader --at 2s --value -12
-           vidcut automation add A1 pan --at 4s --value -100
-           vidcut automation add A2 mute --at 6s --value 1
-           vidcut automation set A1 fader --at 2s --to 3s
-           vidcut automation remove A1 fader --at 3s
-  vidcut automation clear A1 hold --at 5s",
+        "vidcut automation add A1 fader --at 2s --value -12\n  \
+         vidcut automation add A1 pan --at 4s --value -100\n  \
+         vidcut automation add A2 mute --at 6s --value 1\n  \
+         vidcut automation set A1 fader --at 2s --to 3s\n  \
+         vidcut automation remove A1 fader --at 3s\n  \
+         vidcut automation clear A1 hold --at 5s",
     ),
     (
         "vca.set",

@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::fader::{fader_db, fader_px};
 use crate::validate::{FADER, PAN};
 
 /// A control of an audio track that its automation changes over time.
@@ -41,6 +42,21 @@ impl Param {
         self == Param::Mute
     }
 
+    pub fn ramp(self) -> Ramp {
+        match self {
+            Param::Fader => Ramp::Fader,
+            Param::Pan => Ramp::Straight,
+            Param::Mute => Ramp::Step,
+        }
+    }
+
+    pub fn fits(self, value: f64) -> bool {
+        match self {
+            Param::Mute => value == 0.0 || value == 1.0,
+            _ => self.range().contains(&value),
+        }
+    }
+
     pub fn checked(self, value: f64) -> Result<f64> {
         let range = self.range();
         match self {
@@ -55,6 +71,18 @@ impl Param {
     }
 }
 
+/// How a control goes from one point to the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Ramp {
+    /// A straight line in the value.
+    Straight,
+    /// A straight line on the scale of the fader, from dB values.
+    Fader,
+    /// The value switches at each point.
+    Step,
+}
+
 /// A point of automation: a value at a frame of the timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Point {
@@ -67,10 +95,10 @@ pub struct Point {
 
 /// The automation of an audio track: its fader, its pan and its mute over
 /// time. Each list is in the order of the frames, with one point on a
-/// frame at most. Between two points, the fader and the pan change in a
-/// straight line, and the mute switches at each point. Before the first
-/// point, a control has the value of the first point. After the last, it
-/// has the value of the last.
+/// frame at most. Between two points, the fader changes in a straight line
+/// on the scale of the fader, the pan changes in a straight line, and the
+/// mute switches at each point. Before the first point, a control has the
+/// value of the first point. After the last, it has the value of the last.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Automation {
     /// The fader. Its points take the place of `volume_db`. The fader of
@@ -118,7 +146,7 @@ impl Automation {
             points.len(),
             at,
             frame,
-            param.switched(),
+            param.ramp(),
         ))
     }
 
@@ -131,11 +159,47 @@ impl Automation {
                     param.title().to_lowercase()
                 ));
             }
-            if let Some(why) = points.iter().find_map(|p| param.checked(p.value).err()) {
-                return Some(why.to_string());
+            if let Some(p) = points.iter().find(|p| !param.fits(p.value)) {
+                return Some(format!(
+                    "the {} point at frame {} is out of range: {}",
+                    param.title().to_lowercase(),
+                    p.frame,
+                    p.value
+                ));
             }
         }
         None
+    }
+
+    pub fn cut(&self, (a, b): (i64, i64)) -> Self {
+        let mut out = Self::default();
+        for param in Param::ALL {
+            let points = self.points(param);
+            let (Some(first), Some(last)) = (points.first(), points.last()) else {
+                continue;
+            };
+            let edge = |f: i64| Point {
+                frame: f - a,
+                value: self.at(param, f as f64).unwrap_or(first.value),
+            };
+            let on = |f: i64| points.iter().any(|k| k.frame == f);
+            let kept = out.points_mut(param);
+            if first.frame < a && !on(a) {
+                kept.push(edge(a));
+            }
+            kept.extend(
+                (points.iter())
+                    .filter(|k| (a..=b).contains(&k.frame))
+                    .map(|k| Point {
+                        frame: k.frame - a,
+                        value: k.value,
+                    }),
+            );
+            if last.frame > b && !on(b) {
+                kept.push(edge(b));
+            }
+        }
+        out
     }
 }
 
@@ -145,18 +209,20 @@ fn along(
     n: usize,
     at: impl Fn(usize) -> (f64, f64),
     x: f64,
-    switched: bool,
+    ramp: Ramp,
 ) -> f64 {
     if i == 0 {
         return first;
     }
     let (x0, v0) = at(i - 1);
-    match i < n && !switched {
-        true => {
-            let (x1, v1) = at(i);
-            v0 + (v1 - v0) * (x - x0) / (x1 - x0)
-        }
-        false => v0,
+    if i == n || ramp == Ramp::Step {
+        return v0;
+    }
+    let (x1, v1) = at(i);
+    let share = (x - x0) / (x1 - x0);
+    match ramp {
+        Ramp::Fader => fader_db(fader_px(v0) + (fader_px(v1) - fader_px(v0)) * share),
+        _ => v0 + (v1 - v0) * share,
     }
 }
 
@@ -167,17 +233,15 @@ pub struct Curve {
     /// They are in the order of the samples. Before the first point, the
     /// value is that of the first. After the last, it is that of the last.
     pub points: Vec<(i64, f64)>,
-    /// The value switches at each point. False: it changes in a straight
-    /// line between two points.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub switched: bool,
+    /// How the value goes from one point to the next.
+    pub ramp: Ramp,
 }
 
 impl Curve {
-    pub fn of(points: &[Point], switched: bool, sample: impl Fn(i64) -> i64) -> Option<Self> {
+    pub fn of(points: &[Point], ramp: Ramp, sample: impl Fn(i64) -> i64) -> Option<Self> {
         (!points.is_empty()).then(|| Self {
             points: points.iter().map(|p| (sample(p.frame), p.value)).collect(),
-            switched,
+            ramp,
         })
     }
 
@@ -189,14 +253,7 @@ impl Curve {
     fn value(&self, i: usize, sample: i64) -> f64 {
         let at = |k: usize| (self.points[k].0 as f64, self.points[k].1);
         let first = self.points.first().map_or(0.0, |p| p.1);
-        along(
-            first,
-            i,
-            self.points.len(),
-            at,
-            sample as f64,
-            self.switched,
-        )
+        along(first, i, self.points.len(), at, sample as f64, self.ramp)
     }
 
     pub fn values(&self, from: i64, n: usize) -> impl Iterator<Item = f64> + '_ {

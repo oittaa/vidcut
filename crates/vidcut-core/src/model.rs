@@ -14344,6 +14344,18 @@ impl Project {
         self.in_mix(t, any_solo) && !self.fader_silent(t)
     }
 
+    pub fn fader_db_at(&self, t: &Track, frame: f64) -> f64 {
+        let own = t.automation.at(crate::automation::Param::Fader, frame);
+        own.unwrap_or(t.volume_db) + self.vca_level(t.vca.as_deref()).volume_db
+    }
+
+    pub fn audible_at(&self, t: &Track, any_solo: bool, frame: f64) -> bool {
+        let muted = t.automation.at(crate::automation::Param::Mute, frame) == Some(1.0);
+        self.in_mix(t, any_solo)
+            && !muted
+            && !crate::validate::fader_silent(self.fader_db_at(t, frame))
+    }
+
     pub fn fader_silent(&self, t: &Track) -> bool {
         let vca = self.vca_level(t.vca.as_deref()).volume_db;
         match t.automation.fader.is_empty() {
@@ -14860,9 +14872,12 @@ impl Track {
         self.kind == TrackKind::Audio
     }
 
+    pub fn held_muted(&self) -> bool {
+        self.muted && self.automation.mute.is_empty()
+    }
+
     pub fn in_mix(&self, vca: VcaLevel, any_solo: bool) -> bool {
-        let muted = self.muted && self.automation.mute.is_empty();
-        !(muted || vca.muted) && (self.solo || vca.solo || self.solo_safe || !any_solo)
+        !(self.held_muted() || vca.muted) && (self.solo || vca.solo || self.solo_safe || !any_solo)
     }
 
     pub fn clip_covering(&self, t: i64) -> Option<usize> {

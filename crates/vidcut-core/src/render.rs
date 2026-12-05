@@ -3284,7 +3284,8 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                     if let Some(d) = v.dynamics.as_mut() {
                         d.sidechain.on = false;
                     }
-                    v.muted |= t.muted || host.muted || !n.in_mix(VcaLevel::default(), inner_solo);
+                    v.muted |=
+                        t.held_muted() || host.muted || !n.in_mix(VcaLevel::default(), inner_solo);
                     v.solo = t.solo || host.solo;
                     v.solo_safe = t.solo_safe;
                     v.video_enabled &= t.video_enabled;
@@ -4696,13 +4697,15 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
 fn automated(p: &Project, t: &Track, strip: &mut Strip, from: i64) {
     let s = p.flat_settings();
     let sample = |f: i64| s.fps.frame_to_sample(f - from, s.sample_rate);
+    use crate::automation::{Curve, Param};
     let auto = &t.automation;
+    let curve = |param: Param| Curve::of(auto.points(param), param.ramp(), sample);
     if !auto.fader.is_empty() {
         strip.gain_db = p.vca_level(t.vca.as_deref()).volume_db;
-        strip.fader = crate::automation::Curve::of(&auto.fader, false, sample);
+        strip.fader = curve(Param::Fader);
     }
-    strip.pan_curve = crate::automation::Curve::of(&auto.pan, false, sample).filter(|_| t.pan_on);
-    strip.mute = crate::automation::Curve::of(&auto.mute, true, sample);
+    strip.pan_curve = curve(Param::Pan).filter(|_| t.pan_on);
+    strip.mute = curve(Param::Mute);
 }
 
 fn planned_buses(p: &Project) -> Vec<BusMix> {
@@ -5171,6 +5174,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
         t.outputs = vec![crate::model::FIRST_BUS.to_string()];
         t.sends.clear();
         t.vca = None;
+        t.automation = Default::default();
         for x in &mut t.clips {
             x.enabled = true;
             if let Some(s) = x.audio.as_mut() {

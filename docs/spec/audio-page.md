@@ -369,10 +369,11 @@ The Audio page follows the Fairlight page of the manual.
 - **The line** (pp. 3976, 3978–3979):
   - The line of a control goes over the whole timeline.
   - Between two keyframes, the value ramps smoothly. The keyframes are not Bezier keyframes.
-  - vidcut: between two points, the fader changes in a straight line in dB. The pan changes in a straight line in pan units.
+  - Between two fader keyframes, the level ramps in a straight line on the fader scale.
+  - Between two pan keyframes, the pan ramps in a straight line.
   - The keyframes are sample accurate.
   - vidcut: a point is on a frame of the timeline.
-  - vidcut: before the first point, a control has the value of the first point.
+  - Before the first keyframe, a control has the value of the first keyframe.
   - A change of the last keyframe changes the line from that keyframe to the end (p. 3978).
   - The mute is switched. Its keyframes are at the top or at the bottom of the row (p. 3979).
 - **Keyframes** (pp. 3977–3978, 3990):
@@ -383,7 +384,8 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a drag on the line between two points does nothing.
   - During the drag, the new line is green and the old line is gray. A tooltip shows the value (p. 3990).
   - Shift gives steps of 0.1 dB on the fader (p. 3978).
-  - vidcut: a click selects a point. Ctrl+click and Shift+click add a point to the selection. Delete removes the selected points.
+  - vidcut: a click selects a point. Ctrl+click and Shift+click add a point to the selection, or take a selected point out of it.
+  - vidcut: Delete removes the selected points. A click on a row that shows no automation clears the selection.
   - vidcut: `automation.add`, `automation.set` and `automation.remove` do these edits. `automation.list` gives the points.
   - vidcut: each request is one undo step.
 - **Clear Track Automation** (p. 3991):
@@ -397,7 +399,11 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: the fader, the pan and the mute of a track with points in the Mixer show their values at the playhead, in green.
   - vidcut: the fader value and the Mute button of the track header do the same.
   - vidcut: the fader, the pan and the mute of a track with points take no drag and no click.
+  - vidcut: when playback stops, the meters follow the fader and the mute at the playhead.
+  - vidcut: Normalize Audio Levels does not hear the automation.
 - **Files:**
   - vidcut: the project file keeps the points with their track. An OTIO file keeps them in the `vidcut` metadata of the track.
+  - vidcut: an OTIO export of a range keeps the points in the range. At an edge of the range, a point gives the value there.
   - vidcut: an export to OTIO tells that other editors do not hear the automation.
-  - vidcut: a track of a compound clip has no automation. The automation requests refuse while a compound clip is open.
+  - vidcut: a track of a compound clip has no automation. The automation edits refuse while a compound clip is open.
+  - vidcut: the import of a compound clip from an OTIO file leaves out the automation of its tracks.

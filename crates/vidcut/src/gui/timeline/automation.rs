@@ -309,10 +309,14 @@ impl Workspace {
         else {
             return false;
         };
-        let Some(row) = rows.at(pos.y) else {
-            return false;
-        };
-        let (Some(param), Some(t)) = (self.automation_row(&row.track), p.track(&row.track)) else {
+        let shown = rows.at(pos.y).and_then(|row| {
+            let param = self.automation_row(&row.track)?;
+            Some((row, param, p.track(&row.track)?))
+        });
+        let Some((row, param, t)) = shown else {
+            if resp.clicked() {
+                self.automation.picked.clear();
+            }
             return false;
         };
         if !resp.clicked() && !resp.drag_started() {
@@ -447,20 +451,33 @@ impl Workspace {
         if self.automation.picked.is_empty() || self.effects_page.page != Page::Audio {
             return false;
         }
+        let picked = std::mem::take(&mut self.automation.picked);
+        let Some(p) = self.project() else {
+            return false;
+        };
         let mut by: BTreeMap<(String, &'static str), (Param, Vec<String>)> = BTreeMap::new();
-        for (track, param, frame) in self.automation.picked.drain(..) {
+        let found = |(track, param, frame): &(String, Param, i64)| {
+            p.track(track).is_some_and(|t| {
+                t.automation
+                    .points(*param)
+                    .iter()
+                    .any(|k| k.frame == *frame)
+            })
+        };
+        for (track, param, frame) in picked.into_iter().filter(found) {
             by.entry((track, param.title()))
                 .or_insert((param, Vec::new()))
                 .1
                 .push(format!("{frame}f"));
         }
+        let any = !by.is_empty();
         for ((track, _), (param, at)) in by {
             self.send(
                 "automation.remove",
                 json!({ "track": track, "param": param, "at": at }),
             );
         }
-        true
+        any
     }
 }
 

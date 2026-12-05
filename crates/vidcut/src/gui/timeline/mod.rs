@@ -703,6 +703,13 @@ fn header_button(ui: &mut egui::Ui, at: Rect, icon: &str, name: &str, lit: bool)
     r
 }
 
+fn held_header_button(ui: &mut egui::Ui, at: Rect, icon: &str, name: &str, lit: bool) {
+    let text = RichText::new(icon).size(13.0).color(theme::AUTOMATION);
+    let mut held = ui.new_child(egui::UiBuilder::new().max_rect(at).disabled());
+    let r = held.put(at, egui::Button::selectable(lit, text));
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, false, lit, name));
+}
+
 fn marker_field() -> f32 {
     let n = ops::MARKER_COLORS.len() as f32;
     n * SWATCH + (n - 1.0) * SWATCH_GAP
@@ -2680,11 +2687,13 @@ impl Workspace {
             ];
             for (what, tip, glyph, lit, own, key, at) in buttons {
                 let name = format!("{what} {}", t.id);
-                let held = key == "muted" && auto(Param::Mute).is_some();
+                if key == "muted" && auto(Param::Mute).is_some() {
+                    held_header_button(&mut child, at, glyph, &name, lit);
+                    continue;
+                }
                 if header_button(&mut child, at, glyph, &name, lit)
                     .on_hover_text(tip)
                     .clicked()
-                    && !held
                 {
                     self.send("track.set", json!({ "track": t.id, key: !own }));
                 }

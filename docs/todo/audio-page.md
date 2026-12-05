@@ -52,9 +52,8 @@
 - Automation: the sends, the Dynamics, the EQ, the effects, the buses and the VCAs.
 - Automation: a right-click on a control of the Mixer picks the control of the row.
 - Automation: points between two frames.
-- Automation: the ducking by level of a source hears the fader automation of the source.
+- Automation: the ducking by level of a source hears the fader and mute automation of the source.
 - Automation: the tracks of a compound clip.
-- Automation: measure the ramp of the fader and of the pan, and the value before the first keyframe.
 - Automation: measure playback and the render with the Automation button off.
 - Automation: measure a drag of the Mixer fader on a track with fader keyframes, stopped and in playback.
 - Automation: measure where Alt+click puts a keyframe, and a plain drag on the line between two keyframes.

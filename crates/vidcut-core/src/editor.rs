@@ -9179,6 +9179,9 @@ fn unpack_compound(
     inner.compounds = std::mem::take(&mut p.compounds);
     inner.next_id = p.next_id.clone();
     at_project_rate(&inner, &mut t, &ids);
+    for s in &mut t.tracks {
+        s.automation = Default::default();
+    }
     let empty_tracks = HashMap::new();
     let ready = add_tracks(&mut inner, &t, true).and_then(|()| {
         place_imported(
