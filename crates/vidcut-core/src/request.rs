@@ -165,20 +165,26 @@ pub enum Request {
         /// place, they go in the given order. By sound the answer also has
         /// `unmatched`, the media that match no other file, and `pairs`, how
         /// well each two files match. The whole files line up by sound, and an
-        /// empty front stays.
+        /// empty front stays. By sound, only the first channel of the first
+        /// sound stream of each file counts.
         #[serde(default)]
         sync: crate::model::AngleSync,
         /// Use each whole file. Its marks only line it up.
         #[serde(default)]
         full_extents: bool,
+        /// Line up as `multicam.create` does: by sound, each sound stream of
+        /// a file with each stream of the other file, and the best match
+        /// counts. Without it, as `multicam.clip` does.
+        #[serde(default)]
+        group: bool,
     },
     /// Store files as a synced group, a pool item that lines them up in rows,
-    /// as `multicam.layout` gives them. The rows stay in the group when a
-    /// camera name changes later. A file with nothing left is not in the
-    /// group, and the group's `dropped` lists it. A file's marks stay. A file
-    /// can be in more than one group, and the newest group counts. Returns the
-    /// group. By sound, `unmatched` lists the files that match no other file.
-    /// Such a file stays in the group, at the group's start.
+    /// as `multicam.layout` with `group` gives them. The rows stay in the
+    /// group when a camera name changes later. A file with nothing left is not
+    /// in the group, and the group's `dropped` lists it. A file's marks stay.
+    /// A file can be in more than one group, and the newest group counts.
+    /// Returns the group. By sound, `unmatched` lists the files that match no
+    /// other file. Such a file stays in the group, at the group's start.
     #[serde(rename = "multicam.create")]
     MulticamCreate {
         media: OneOrMany<String>,
@@ -206,7 +212,8 @@ pub enum Request {
     /// at the layout's start timecode. A clip of it on a timeline shows one
     /// angle, first Angle 1, and has the name `<name> - Angle n`.
     /// `compound.open` opens it, and a change there changes each clip of it.
-    /// Returns its `compound` id.
+    /// Returns its `compound` id. By sound, `unmatched` lists the files that
+    /// match no other file, if any. Such a file stays at the clip's start.
     #[serde(rename = "multicam.clip")]
     MulticamClip {
         media: OneOrMany<String>,

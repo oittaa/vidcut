@@ -340,10 +340,19 @@ Multicam layout:
 - It works in frames at the project's rate. A start timecode at another rate rounds down (`StartTimecode::frames_at`).
 - `Layout` is the answer to `multicam.layout`. `ruled_rows` makes its rows: `camera_row` for each camera name by the row rule, then `rows_with_no_name`.
 - `by_sound` joins the files by the best `SoundMatch` first, while the score reaches `SOUND_MATCH_SCORE`.
-  - `Env::sound_match` compares each sound stream of one file with each sound stream of the other, by the levels that `Env::audio_levels` keeps. The best score counts. Thus a sync decodes each stream once.
-  - `vidcut_av::analysis::sound_match` correlates the rises of the level, because a rise does not depend on the microphone's level.
-  - The score grows with the length that the two files have in common, so a short overlap does not match by chance.
-  - A triangle over the lags (`SMEAR`) finds the middle of a broad peak, which is what drift gives.
+  - `Env::sound_match` compares two files by a `Listen` rule.
+    - `Listen::FirstChannel` compares the first channel of the first sound stream of each file. `multicam::new_clip` uses it.
+    - `Listen::EveryStream` compares each sound stream of one file with each sound stream of the other. The best score counts. `multicam::create` uses it.
+    - `vidcut_av::analysis::sound_envelope` gives a `SoundEnvelope`: the RMS level of a stream or of one channel, 100 times a second.
+    - The envelopes are kept on disk. Thus a sync decodes each stream once.
+  - `vidcut_av::analysis::sound_match` correlates the log of the RMS level, with its mean removed.
+    - Why the log: a gain changes the log level only by a constant. The mean removal takes that constant out. Thus the microphone's level plays no part.
+    - Why the RMS: under steady noise the peak of 10 ms is mostly noise. The RMS still shows the sound that both files share.
+    - The score is the correlation of the overlap times the square root of the overlap's length. Thus a short overlap needs a closer match.
+    - The overlap must be at least `MIN_COMMON_SECONDS`.
+    - `SOUND_MATCH_SCORE` lies between the measured non-matches and a full match over that shortest overlap.
+  - A triangle over the lags (`SMEAR`) finds the region of a broad peak, which is what drift gives. The best score in that region gives the shift.
+    - Why not the middle of the triangle: at the shortest overlap, the lags past the peak have no score. The middle then falls one value early.
 - `Project.groups` stores `SyncGroup`, the result of `multicam.create`. It is a list beside `Project.media`, because a group has no file.
 - A `SyncGroup` stores `GroupRow` values. The row is stored because a camera name that changes later must not move a file until Auto Sync.
 - `Project::group_of` takes the newest group that holds a file, the last in `Project.groups`. A file can be in more than one group, because the Sync Clips window makes a new group from files of two groups.

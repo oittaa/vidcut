@@ -270,7 +270,12 @@ impl Env for FakeEnv {
         })
     }
 
-    fn sound_match(&self, _a: &Media, _b: &Media) -> Result<Option<crate::analysis::SoundMatch>> {
+    fn sound_match(
+        &self,
+        _a: &Media,
+        _b: &Media,
+        _listen: crate::analysis::Listen,
+    ) -> Result<Option<crate::analysis::SoundMatch>> {
         Ok(None)
     }
 

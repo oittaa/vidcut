@@ -194,19 +194,29 @@
   - An item with one mark uses the frames from In to its end, or from its start to Out.
   - By `in`, an item with no In lines up at its first frame. By `out`, an item with no Out lines up at its end.
 - **Sync by sound** (pp. 706–707):
-  - `sync` `sound` lines up files by their sound. `multicam.layout` and `multicam.create` take it.
+  - `sync` `sound` lines up files by their sound. `multicam.layout`, `multicam.create` and `multicam.clip` take it.
   - A shift is in whole frames. Half a frame rounds up.
   - One shift holds for the whole file. vidcut does not follow drift. The shift falls between the error at the start and the error at the end.
   - The start timecode of the whole is 01:00:00:00.
   - A file that matches no other file stays at the start of the whole. `unmatched` names it. A file with no sound is such a file.
     - Thus with two files and no match, both are at the start and `unmatched` names both.
   - Two sets of files that do not match each other do not overlap. The later set starts one frame after the earlier one ends.
+  - Two files with 5 s of sound in common match in both windows (7 cases). vidcut needs at least 5 s in common. Not measured: less than 5 s.
+  - A match under steady noise louder than the shared sound is found (3 cases).
   - The whole files line up. An item with marks then uses only the frames between them, at the place of those frames.
     - The empty front stays. Thus marks at 100 to 400 on both files, 250 frames apart, give 650 frames.
-  - Each sound stream of a file counts, with all its channels.
-    - A match that is only in the second stream of a file was found. A match that is only in L, or only in R, of a stereo stream was found. Measured in 1 case each.
-    - Not measured: whether the streams and channels mix, or whether the best one counts.
-  - vidcut compares each sound stream of one file with each sound stream of the other file. The best match counts.
+  - The New Multicam Clip window hears only the first channel of the first sound stream of each file.
+    - Measured in Resolve Studio 21.2.1, in 20 multicam clips.
+    - When that channel matches, it decides the place (17 cases).
+    - A match at another place in stream 2 or in R plays no part, whatever its level or noise (9 cases).
+    - An inverted copy in stream 2 or in R does not stop the match (4 cases).
+    - A match that is only in stream 2 or in R is not found. Resolve shows "Auto Sync Failed", and both files stay at the start (2 cases).
+    - In 1 case Resolve put such a file at a wrong place ([gotchas](../gotchas.md#resolves-edits)). vidcut does not copy this fault.
+    - Not measured: a first file whose match is only in its R or in its stream 2.
+  - `multicam.clip` and `multicam.layout` use this rule. A file that does not match stays at the start, and `unmatched` names it.
+  - The Sync Clips window found a match that is only in stream 2, and one that is only in R (1 case each).
+    - `multicam.create` and `multicam.layout` with `group` compare each sound stream of one file with each sound stream of the other. The best match counts.
+    - Not measured enough: whether this window also hears only the first channel when two streams match at different places ([todo](../todo/sync-bin.md)).
   - Each file is placed by its own sound. The row rule then acts in the order of the places ([gotchas](../gotchas.md#resolves-edits)).
     - Thus of two files that overlap on a row, the earlier file stays whole. The later file loses its head.
     - A file that starts after the other file ends keeps all its frames.

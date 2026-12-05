@@ -139,7 +139,12 @@ pub trait Env {
         self.audio_levels(media, stream)
     }
 
-    fn sound_match(&self, a: &Media, b: &Media) -> Result<Option<crate::analysis::SoundMatch>>;
+    fn sound_match(
+        &self,
+        a: &Media,
+        b: &Media,
+        listen: crate::analysis::Listen,
+    ) -> Result<Option<crate::analysis::SoundMatch>>;
 
     fn picture_stats(&self, media: &Media) -> Result<Arc<PictureStats>>;
 
@@ -4002,8 +4007,12 @@ fn mutate(
                 name: name.as_deref(),
                 bin: bin.as_deref().unwrap_or_default(),
             };
-            let id = crate::multicam::new_clip(p, env, &media.to_vec(), new)?;
-            json!({ "compound": id })
+            let made = crate::multicam::new_clip(p, env, &media.to_vec(), new)?;
+            let mut v = json!({ "compound": made.id });
+            if !made.unmatched.is_empty() {
+                v["unmatched"] = json!(made.unmatched);
+            }
+            v
         }
         Request::MulticamCut { angle, at, tracks } => {
             let at = speed_at(p, at.as_ref(), playhead, "multicam.cut")?;
@@ -12169,13 +12178,18 @@ pub fn query(
             media,
             sync,
             full_extents,
+            group,
         } => {
             json!(crate::multicam::layout(
                 p,
                 env,
                 &media.to_vec(),
                 *sync,
-                *full_extents
+                *full_extents,
+                match group {
+                    true => crate::analysis::Listen::EveryStream,
+                    false => crate::analysis::Listen::FirstChannel,
+                }
             )?)
         }
         Request::MulticamList {} => {
