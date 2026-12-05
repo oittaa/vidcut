@@ -4945,7 +4945,11 @@ fn mutate(
         } => {
             let at = resolve(p, at, playhead)?;
             let ids = resolve_clips(p, clips, playhead)?;
-            ops::linked::apart(p, *alone, &ids, |p| ops::roll_to(p, *edge, at, &ids))?;
+            let near: Vec<String> = ids
+                .iter()
+                .flat_map(|id| ops::linked::touching(p, id))
+                .collect();
+            ops::linked::apart(p, *alone, &near, |p| ops::roll_to(p, *edge, at, &ids))?;
             Value::Null
         }
         Request::EditChangeDuration {

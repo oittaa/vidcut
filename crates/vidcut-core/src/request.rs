@@ -1672,7 +1672,8 @@ pub enum Request {
     },
     /// Roll clips' head or tail to `at` (Trim > Roll > Start or End to
     /// Playhead), as `edit.roll` does. Without `clips`, the clip of Track 1
-    /// under `at`. With `clips`, only those that `at` is in.
+    /// under `at`. With `clips`, those clips, also when `at` is outside them.
+    /// A roll that needs more source frames than a clip has does nothing.
     #[serde(rename = "edit.roll_to_playhead")]
     EditRollToPlayhead {
         edge: Edge,

@@ -35,7 +35,6 @@
 - Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page.
 - Measure Shift+`,` as a key and one side with a Ctrl+clicked edit on each page. Measure `,` and Shift+`.` with a clip selected on the Cut page, and `.` on the Edit page.
 - Measure Delete on each page with a locked track, with clips selected on two tracks, and with an edit or a gap selected.
-- Measure Trim > Roll > Start to Playhead with a clip selected and the playhead outside it. 1 case changed nothing.
 - The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
 - A double-click on a clip on the Edit page opens the clip in the Source Viewer (1 case).
 - Owner to decide: keep T for the Transform handles on the Cut page. T does nothing on the Cut page of Resolve.

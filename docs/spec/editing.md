@@ -165,17 +165,22 @@
     - A tooltip shows the frame delta and the new duration.
     - On Track 1 with Ripple On, it ripples. On other tracks, only that clip changes.
   - **Edit center: roll.**
-    - Trim > Roll > Start to Playhead next to a gap moves only the picture edge. The sound stays.
-    - `edit.roll` and `edit.roll_to_playhead` do this.
     - The Trim menu has Roll > Start to Playhead and End to Playhead (Edit page, p. 1088).
-    - **Measured on the Cut page of Resolve Studio 21.2.1:**
-      - With nothing selected, Start to Playhead rolls the start of the Track 1 clip under the playhead to the playhead. End to Playhead rolls its end (5 cases).
+    - **Measured in Resolve Studio 21.2.1:**
+      - With nothing selected, Start to Playhead rolls the start of the Track 1 clip under the playhead to the playhead. End to Playhead rolls its end.
+        - 5 cases on the Cut page and 4 on the Edit page.
       - The picture and the sound roll together, and the playhead stays.
-      - With a clip selected, only that clip rolls, without its linked sound. The sound goes out of sync, and the link stays (3 cases).
+      - Start to Playhead on the first clip moves its start and leaves a gap before it, on V1 and A1 (1 case on each page).
+      - End to Playhead on the last clip moves its end, and the timeline gets shorter (1 case on each page).
+      - With a clip selected, the item rolls the start or the end of that clip. The playhead can be outside it (4 cases on each page).
+      - On the Cut page, only the selected picture rolls, without its linked sound. The sound goes out of sync, and the link stays (7 cases).
       - Thus the roll acts on the selection: a click on the Cut page selects the picture alone.
-      - With a clip selected and the playhead outside it, nothing changes (1 case).
-      - Not measured: a roll past the end of the source, and these items on the Edit page.
-    - vidcut: `edit.roll_to_playhead` rolls only the given clips that the playhead is in. On the Cut page, the menu sends the selected clips with `alone`.
+      - On the Edit page, a click selects the picture and the sound, and both roll (6 cases).
+      - A roll that needs more source frames than the clip has does nothing, and no message shows.
+        - 5 cases on the Edit page and 3 on the Cut page.
+        - It does not stop at the last source frame. A roll that needs exactly the frames of the clip goes through (2 cases).
+    - vidcut: `edit.roll_to_playhead` rolls the given clips, or the Track 1 clip under the playhead. On the Cut page, the menu sends the selected clips with `alone`.
+    - With `alone`, the clips at the edit roll without their linked sound, as in `edit.roll`.
     - The total duration stays the same.
     - A white overlay shows the available handle media.
   - **Slip handle at the clip center: slip.** Several selected clips slip together.

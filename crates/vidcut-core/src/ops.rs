@@ -1873,18 +1873,29 @@ fn edit_pair(t: &Track, ci: usize, edge: Edge) -> Option<(usize, usize)> {
 fn roll_next_to_gap(p: &mut Project, ti: usize, ci: usize, edge: Edge, delta: i64) -> Result<()> {
     let t = &p.tracks[ti];
     let mut c = t.clips[ci].clone();
-    match edge {
+    let delta = match edge {
         Edge::Head => {
             let first = ci.checked_sub(1).map_or(0, |i| t.clips[i].end() + 1);
-            c.move_head(delta.max((first - c.start).min(0)));
+            delta.max((first - c.start).min(0))
         }
         Edge::Tail => {
             let last = t.clips.get(ci + 1).map_or(i64::MAX, |n| n.start - 1);
-            c.duration += delta.min((last - c.end()).max(0));
+            delta.min((last - c.end()).max(0))
         }
-    }
+    };
+    let moved = |c: &mut Clip| match edge {
+        Edge::Head => c.move_head(delta),
+        Edge::Tail => c.duration += delta,
+    };
+    moved(&mut c);
     check_source(p, &c)?;
+    let parts = linked::tied_to(p, &c.id);
     p.tracks[ti].clips[ci] = c;
+    for mut part in linked::take(p, &parts)? {
+        moved(&mut part.clip);
+        check_source(p, &part.clip)?;
+        linked::put(p, &part.track, part.clip);
+    }
     Ok(())
 }
 
@@ -2087,12 +2098,15 @@ pub fn trim_to(
 }
 
 pub fn roll_to(p: &mut Project, edge: Edge, at: i64, ids: &[String]) -> Result<()> {
-    let mut targets = playhead_targets(p, edge, at, ids)?;
-    targets.retain(|id| p.clip(id).is_some_and(|c| c.start <= at && at <= c.end()));
+    let targets = playhead_targets(p, edge, at, ids)?;
     for id in linked::leads(p, &targets) {
         let delta = frames_to_playhead(p, &id, edge, at)?;
-        if delta != 0 {
-            roll(p, &id, edge, delta)?;
+        if delta == 0 {
+            continue;
+        }
+        let mut rolled = p.clone();
+        if roll(&mut rolled, &id, edge, delta).is_ok() {
+            *p = rolled;
         }
     }
     Ok(())

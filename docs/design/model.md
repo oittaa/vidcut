@@ -1153,7 +1153,7 @@ Import:
     - The other clips of those groups off Track 1 leave the timeline for the edit. Then they go back to their places.
     - Why: they must not follow Track 1 ([spec D21](../spec/timeline.md#decisions)). Thus a picture on Track 1 moves or slides apart from its sound.
     - A clip that goes back onto another clip goes to the next free track of its kind (`follow::settle`).
-    - `edit.roll` and `edit.slide` also name the clips beside the clip (`linked::touching`). Thus their sound does not change either.
+    - `edit.roll`, `edit.roll_to_playhead` and `edit.slide` also name the clips beside the clip (`linked::touching`). Thus their sound does not change either.
   - `linked::offset` gives the sync offset of a clip. It compares the clip with a linked clip of the other kind.
     - A sound clip compares with the first picture. A picture compares with the first sound clip that is out of sync with it.
     - The offset is the frames between the start of each clip, less the frames between their source starts. With `linked_at`, the same difference at the time of the link is taken away. Why: the offset counts from the moment of the link.
