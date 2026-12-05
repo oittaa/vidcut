@@ -180,7 +180,11 @@ fn camera_row(
         AngleSync::Sound => placed[i].1,
         _ => origin(p, placed[i].0) + placed[i].2.start,
     };
-    members.sort_by_key(|i| (time(*i), *i));
+    let name = |i: usize| match sync {
+        AngleSync::Sound => None,
+        _ => Some(name_key(&placed[i].0.name)),
+    };
+    members.sort_by_cached_key(|i| (time(*i), name(*i), *i));
     let marked = match sync {
         AngleSync::Out => members.last(),
         _ => members.first(),
@@ -214,8 +218,11 @@ fn rows_with_no_name(
     sync: AngleSync,
 ) -> Vec<GroupRow> {
     match sync {
-        AngleSync::Timecode => members.sort_by_key(|i| (placed[*i].1, *i)),
-        AngleSync::Marker => members.sort_by_key(|i| (origin(p, placed[*i].0), *i)),
+        AngleSync::Timecode => {
+            members.sort_by_cached_key(|i| (placed[*i].1, name_key(&placed[*i].0.name), *i));
+        }
+        AngleSync::Marker => members
+            .sort_by_cached_key(|i| (origin(p, placed[*i].0), name_key(&placed[*i].0.name), *i)),
         AngleSync::In | AngleSync::Out | AngleSync::Sound => {}
     }
     let alone = |clip: GroupClip| GroupRow {
@@ -925,6 +932,25 @@ pub fn move_to_bin(p: &mut Project, id: &str, bin: &str) -> Result<()> {
 
 pub fn frames(p: &Project, g: &SyncGroup) -> i64 {
     g.clips().map(|c| c.at + visible(p, c)).max().unwrap_or(0)
+}
+
+fn name_key(name: &str) -> (Vec<(char, usize, String)>, String) {
+    let low = name.to_lowercase();
+    let mut chars = low.chars().peekable();
+    let mut parts = Vec::new();
+    while let Some(c) = chars.next() {
+        if !c.is_ascii_digit() {
+            parts.push((c, 0, String::new()));
+            continue;
+        }
+        let mut run = String::from(c);
+        while let Some(d) = chars.next_if(char::is_ascii_digit) {
+            run.push(d);
+        }
+        let value = run.trim_start_matches('0').to_string();
+        parts.push(('0', value.len(), value));
+    }
+    (parts, name.to_string())
 }
 
 pub fn camera_order(a: &str, b: &str) -> Ordering {

@@ -969,6 +969,12 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - vidcut does not copy this fault. Files on a row go by their place from the sound. A tie goes by bin order (`camera_row`).
   - A file keeps only the part after everything before it. A file with no such part is not on the row.
   - Thus c2 and c1 give the same result as c1 and c2: c1 at 0 whole, c2 at 500 with head 125.
+- **A multicam clip puts files with one start timecode in a fixed order with no known rule.**
+  - In Resolve Studio 21.2.1, 20 multicam clips by timecode and by marker gave one order of 5 files.
+  - The order of the request does not give it. 4 pairs of clips had the same files in two orders.
+  - The clip name, the file name, the length, the dates, the IDs, the size and the import order do not give it.
+  - vidcut does not copy this order. Such files go by their names, in natural order (`name_key`).
+  - Files with the same name go in the order of the request.
 - **A multicam clip by sound puts a file at a wrong place when only its R matches.**
   - In Resolve Studio 21.2.1, the New Multicam Clip window hears only the first channel of the first sound stream.
   - A stereo file has noise in L, and in R the sound of the first file 3 s later. Resolve put it at 6.625 s (159 frames).

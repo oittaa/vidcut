@@ -156,10 +156,12 @@
     - Example: tags 01:00:00:00, 01:00:05:00, 01:00:10:00 and 01:01:00:00 give three rows. Row 1 holds the first and the last file.
     - By `in`, `out`, `sound` or `marker`, each file with no name has its own row, although two of them may not overlap.
     - A file with no name and no picture has its own row, after the other rows. It has sound only.
-  - Not measured: the rule for the order of files with one start timecode ([todo](../todo/sync-bin.md)).
-    - Resolve gives one fixed order in 20 clips, by `timecode` and by `marker`. It is not the order of the request.
-    - The file name, the length, the dates, the IDs, the size and the import order do not give it.
-    - vidcut keeps the order of the request. This is vidcut's rule.
+  - By `timecode` and by `marker`, files with one start timecode go by their names, in natural order. Thus Cam 2 comes before Cam 10.
+    - A run of digits counts as a number. Letters count without regard to case.
+    - Two names that differ only in case or in leading zeros go in the order of their characters.
+    - Files with the same name go in the order of the request.
+    - The places and the sync do not change. Only the angle numbers change.
+    - Resolve uses one fixed order, and its rule is not known ([gotchas](../gotchas.md#resolves-edits)).
   - `sync` is `timecode`, `in`, `out`, `sound` or `marker`.
   - By `timecode`, each file starts at its start timecode. A file with no timecode starts at 00:00:00:00.
     - The length is the union of the files, with any gaps. A gap of hours is not an error.
@@ -182,7 +184,7 @@
     - vidcut takes the file whose first used frame has the earliest timecode.
     - Resolve has this choice in the New Multicam Clip window only. The Sync Clips window does not have it (p. 707).
   - **The row rule:** files of one named row do not overlap.
-    - Files go in timecode order. With one timecode, vidcut keeps the order of the request. This is not measured.
+    - Files go in timecode order. Files with one timecode go by their names, as rows with no name do.
     - By `sound`, files go by their places from the sound. A tie goes by the order of the request ([gotchas](../gotchas.md#resolves-edits)).
     - A file keeps only the part after everything before it. A file with no such part is not on the row, and `dropped` names it.
     - A file does not move. It loses frames at its start, and `head` gives those frames.
