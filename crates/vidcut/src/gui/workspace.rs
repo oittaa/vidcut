@@ -1615,6 +1615,8 @@ impl Workspace {
                 self.audio_level_menu(ui);
                 ui.separator();
                 self.multicam_clip_menu(ui);
+                ui.separator();
+                self.take_clip_menu(ui);
             });
             ui.menu_button("Mark", |ui| {
                 let shared = self.key_menu_why();

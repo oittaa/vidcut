@@ -448,6 +448,16 @@ Multicam clips:
 - The OTIO export writes the `Sequence Type` "Multicam Clip" and the angle of each clip (`compound_item`).
   - The import reads such a `Stack` with an angle as a multicam clip (`angle_of`). `multicam_name` takes the angle's name off the name of the clip.
 
+Take selectors:
+
+- `Clip::takes` holds the takes of a take selector (`Takes`). The clip itself is the take in use, and its `Take` has no `TakeSource`.
+  - Playback, the render and the edits see a plain clip. They need no case for take selectors.
+  - `ops::takes::select` puts the frames of the clip into its `Take`, and the frames of the new take into the clip (`TakeSource::put`).
+  - `trim_one` then gives the clip the length of the new take, with `Takes::ripple` as the ripple.
+- `Project::is_used` and `Project::is_compound_used` also see the takes (`Clip::take_sources`, `Clip::compound_refs`). A removed item that a take uses stays.
+- `ops::takes::problem` checks the takes of each clip in `validate::violations`.
+- The GUI draws an open take selector over its clip (`TakePanel`). While it is open, the timeline takes no clicks.
+
 Media fields:
 
 - `camera` is the name of the camera, as text (spec §3). The file does not give it, and `media.set` sets it.

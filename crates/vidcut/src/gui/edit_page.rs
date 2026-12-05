@@ -45,7 +45,7 @@ fn overlay_rows(area: Rect) -> impl Iterator<Item = Rect> {
     })
 }
 
-fn overlay_source(g: &Gesture) -> Option<Value> {
+pub(crate) fn overlay_source(g: &Gesture) -> Option<Value> {
     match g {
         Gesture::Media { media, range, .. } => Some(json!({
             "media": media,

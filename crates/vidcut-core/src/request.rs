@@ -1566,6 +1566,62 @@ pub enum Request {
         #[serde(default)]
         alone: bool,
     },
+    /// Take Selector: make a clip a take selector. Its take 1 is the clip
+    /// itself. Not a title, a generator, an adjustment clip or an angle of a
+    /// multicam clip.
+    #[serde(rename = "take.create")]
+    TakeCreate { clip: ClipRef },
+    /// Add a take to a take selector: media or a compound clip of the Media
+    /// Pool. A clip that is not a take selector becomes one. The new take
+    /// goes in use, as with `take.select`. Returns its number as `take`.
+    #[serde(rename = "take.add")]
+    TakeAdd {
+        clip: ClipRef,
+        /// Media id (`m1`). Not with `compound`.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        media: String,
+        /// A compound clip of the Media Pool, by id or name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compound: Option<String>,
+        /// The part of the source, as TimeSpecs from its start. Left out:
+        /// its marks, else all of it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<RangeSpec>,
+    },
+    /// Use a take of a take selector. The clip gets the length of the take,
+    /// and keeps its settings, grade and effects. With Ripple Take on, the
+    /// clips after it move. With it off, a longer take writes over the next
+    /// clip, and a shorter one leaves a gap.
+    #[serde(rename = "take.select")]
+    TakeSelect {
+        clip: ClipRef,
+        /// The number of the take, from 1.
+        take: usize,
+    },
+    /// Delete a take of a take selector. The take in use stays.
+    #[serde(rename = "take.remove")]
+    TakeRemove {
+        clip: ClipRef,
+        /// The number of the take, from 1.
+        take: usize,
+    },
+    /// Slip a take of a take selector: move the part of its source that it
+    /// shows, and keep its length.
+    #[serde(rename = "take.slip")]
+    TakeSlip {
+        clip: ClipRef,
+        /// The number of the take, from 1. Left out: the take in use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        take: Option<usize>,
+        by: TimeSpec,
+    },
+    /// Turn Ripple Take of a take selector on or off.
+    #[serde(rename = "take.ripple")]
+    TakeRipple { clip: ClipRef, on: bool },
+    /// Finalize Take: the clip keeps the take in use and stops being a take
+    /// selector. The other takes go.
+    #[serde(rename = "take.finalize")]
+    TakeFinalize { clip: ClipRef },
     /// New Compound Clip: the clips become one compound clip from the start
     /// of the first to the end of the last, their sound and any gaps
     /// included. Its picture stays on the lowest of their video tracks; a

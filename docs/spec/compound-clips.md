@@ -216,3 +216,41 @@ The Edit page has them (p. 1052).
   - Each section plays at its own speed, in its picture and in its sound, as on a plain clip.
   - vidcut gives an edit to the picture and to the sound of the compound clip.
   - An OTIO file holds them as a `TimeEffect` on the `Stack`, as on a clip. Its source positions count from the start of the compound clip.
+
+### 8.37 Take selectors (pp. 1050–1051, 1074, 4342)
+
+The Edit page has them (p. 1050).
+
+- **What it is** (p. 1050):
+  - A take selector holds several takes of a clip. The timeline shows one of them in its place.
+  - A closed take selector acts as a clip. It takes edits, trims, compositions and grades, and it renders.
+  - A badge to the left of the name of the clip shows a take selector. A double-click on the badge opens it.
+- **The menu items:**
+  - Take Selector is on the context menu of a clip that is not a title or a generator (p. 1050).
+    - On a plain clip, it makes a take selector and opens it. The rest of the timeline then takes no edits.
+    - On a take selector, it opens it again (p. 1051).
+  - The Clip menu has Take Selector and Finalize Take (p. 4342).
+- **In the open take selector** (p. 1051):
+  - A clip from the Media Pool that is dragged into it becomes a take. It shows on top of the clip.
+  - A click on a take picks it. The close button or Escape closes the take selector, and the picked take goes on the timeline.
+  - With no pick, the last take that was added goes on the timeline.
+  - When it opens again, the take in use is at the bottom of the stack, with a star.
+  - A drag of a take to the left or to the right slips it.
+  - The trash button at the upper right deletes the picked take.
+  - The Ripple Take button is to the left of the trash button.
+    - On, a longer or a shorter take moves the clips after it (pp. 1051, 1074).
+    - Off, a longer take writes over the next clip, and a shorter take leaves a gap.
+- **Finalize Take** (p. 1051) is on the context menu of a closed take selector. The take in use stays as a plain clip, and the other takes go.
+- **Grades and compositions** (p. 1051):
+  - The grade and the composition belong to the take selector. Each take shows them.
+  - Keyframes count from the start of the take selector. A switch to another take can make them late or early.
+- **vidcut:**
+  - The requests are `take.create`, `take.add`, `take.select`, `take.remove`, `take.slip`, `take.ripple` and `take.finalize`. Each is one undo step.
+  - Each take keeps its length and its source frames. At a switch, the clip keeps its settings, its effects and its grade.
+  - `take.add` makes a plain clip a take selector. The new take goes in use.
+  - `take.add` uses the marks of the source, else all of it. `range` picks another part.
+  - Ripple Take is a setting of each take selector. It is off on a new one.
+  - The take in use stays at a delete. A title, a generator, an adjustment clip and an angle of a multicam clip take no takes.
+  - A take selector changes the frames of its own clip only. A linked clip keeps its frames.
+  - The Clip menu and the context menu of a clip have Take Selector and Finalize Take on the Edit page.
+  - An OTIO file holds the take in use as a plain clip ([todo](../todo/edit-page.md)).

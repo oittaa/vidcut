@@ -35,6 +35,7 @@ pub mod shared;
 mod source_overwrite;
 pub mod speed;
 pub mod subtitles;
+pub mod takes;
 pub mod timelines;
 pub mod titles;
 mod tracks;
@@ -323,6 +324,7 @@ pub(crate) fn block_clip(
         color_group: None,
         angle: None,
         versions: None,
+        takes: None,
     }
 }
 
@@ -427,6 +429,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         color_group: None,
         angle: None,
         versions: None,
+        takes: None,
     };
     grade_versions::for_new_clip(p, &mut c);
     Ok(c)

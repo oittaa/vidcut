@@ -547,6 +547,7 @@ pub fn violations(p: &Project) -> Vec<String> {
     timelines(p, &mut v);
     stills(p, &mut v);
     color_groups(p, &mut v);
+    takes(p, &mut v);
     shared(p, &mut v);
     v
 }
@@ -605,6 +606,17 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
         let versions = c.versions.as_ref();
         if let Some(why) = versions.and_then(|x| crate::ops::grade_versions::problem(p, c, x)) {
             v.push(format!("{}: {why}", c.id));
+        }
+    }
+}
+
+fn takes(p: &Project, v: &mut Vec<String>) {
+    let tracks = (p.tracks.iter())
+        .chain(p.timelines.iter().flat_map(|t| t.tracks.iter()))
+        .chain(p.compounds.iter().flat_map(|k| k.tracks.iter()));
+    for c in tracks.flat_map(|t| t.clips.iter()) {
+        if let Some(why) = crate::ops::takes::problem(p, c) {
+            v.push(why);
         }
     }
 }

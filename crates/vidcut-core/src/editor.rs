@@ -4986,6 +4986,61 @@ fn edited(
             ops::linked::apart(p, *alone, &near, |p| ops::roll(p, &id, *edge, delta))?;
             Value::Null
         }
+        Request::TakeCreate { clip } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::takes::create(p, &id)?;
+            Value::Null
+        }
+        Request::TakeAdd {
+            clip,
+            media,
+            compound,
+            range,
+        } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            let params: SourceParams = serde_json::from_value(json!({
+                "media": media,
+                "compound": compound,
+                "range": range,
+            }))
+            .map_err(|e| Error::usage(e.to_string()))?;
+            let src = source(p, &params)?;
+            let n = ops::takes::add(p, &id, &src)?;
+            json!({ "take": n })
+        }
+        Request::TakeSelect { clip, take } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::takes::select(p, &id, *take)?;
+            Value::Null
+        }
+        Request::TakeRemove { clip, take } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::takes::remove(p, &id, *take)?;
+            Value::Null
+        }
+        Request::TakeSlip { clip, take, by } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            let n = match take {
+                Some(n) => *n,
+                None => p
+                    .clip(&id)
+                    .and_then(|c| c.takes.as_ref())
+                    .map_or(0, |t| t.current),
+            };
+            let delta = length(p, by)?;
+            ops::takes::slip(p, &id, n, delta)?;
+            Value::Null
+        }
+        Request::TakeRipple { clip, on } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::takes::set_ripple(p, &id, *on)?;
+            Value::Null
+        }
+        Request::TakeFinalize { clip } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::takes::finalize(p, &id)?;
+            Value::Null
+        }
         Request::EditSlip { clip, by, alone } => {
             let id = resolve_clip(p, clip, playhead)?;
             let delta = length(p, by)?;
@@ -9214,6 +9269,7 @@ fn place_imported(
                 color_group: c.color_group.clone().filter(|_| keep_ids),
                 angle: c.compound.as_ref().and_then(|ic| ic.angle),
                 versions: c.versions.clone(),
+                takes: None,
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -9380,6 +9436,7 @@ fn place_imported(
             color_group: c.color_group.clone().filter(|_| keep_ids),
             angle: None,
             versions,
+            takes: None,
         });
         placed.insert(track_of(&c.track));
     }
