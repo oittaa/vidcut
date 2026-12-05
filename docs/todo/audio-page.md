@@ -49,7 +49,7 @@
 - Automation: recording with Write, Trim, the Touch modes, On Stop, the Enables and the arm buttons.
 - Automation: the Pencil tool, a range selection with bounding keyframes, Ctrl+A on the line, and cut, copy, paste and nudge.
 - Automation: Preview, Active Range, the Mix List and the Automation menu.
-- Measure Automation Follows Edit in a Ripple Delete: the points over a gap, and the points at the new edges of the clips. Also measure the place that a clip leaves on its own track, and where the setting is kept.
+- Measure whether Resolve keeps the Automation Follows Edit setting for each project or for each user.
 - Automation: the sends, the Dynamics, the EQ, the effects, the buses and the VCAs.
 - Automation: a right-click on a control of the Mixer picks the control of the row.
 - Automation: points between two frames.

@@ -411,19 +411,30 @@ The Audio page follows the Fairlight page of the manual.
   - While automation is on, the toolbar shows the Automation Follows Edit button, at the left of the Flag button.
   - While it is on, the automation over the range of a clip goes with the clip when the clip moves or changes. The automation for that range stays the same.
   - A removed section takes away the automation inside its clips. A section that moves takes that automation to its new place.
-  - The line of a moved or pasted clip takes the place of the automation under it. The place that it left loses that automation.
   - A copy of a clip through the timeline keeps the automation. A clip from the Media Pool comes with no automation (p. 3896).
+  - vidcut: the Follows Edit button is in the toolbar of the rows on the Audio page while the Automation button is on.
+  - vidcut: `project.set` with `automation_follows_edit` sets it.
+  - vidcut: `edit.copy` gives the automation of each clip. `edit.paste` puts it under the pasted clip, in place of the points there.
+- **Automation Follows Edit in each edit:**
+  - While the Automation button is off, no point moves with a clip.
+  - While the Automation button is on, an edit on the Edit page or the Cut page moves the points as on the Fairlight page.
   - A trim or an extend of a clip moves no point and removes no point. The points stay at their time.
   - A point on a cut goes with the clip after the cut.
-  - A moved clip takes its values at its start and at its end as new points at its new edges.
+  - A moved clip takes its values at its start and at its end as new points at its new edges. The points under its new place go.
   - Outside a moved clip, the track that it goes to keeps its own line.
   - A clip that goes to another track takes its points along. On its old track, the line steps at the start of its old place.
     - From that step to the end of the old place, the line is flat at the old value at the end of the place.
-  - While the Automation button is off, no point moves with a clip.
-  - While the Automation button is on, an edit on the Edit page or the Cut page moves the points as on the Fairlight page.
-  - vidcut: the Follows Edit button is in the toolbar of the rows on the Audio page while the Automation button is on.
-  - vidcut: `project.set` with `automation_follows_edit` sets it.
-  - vidcut: `edit.copy` gives the automation of each clip. `edit.paste` puts it under the pasted clip.
+  - On its own track, the place that a moved clip leaves loses its points:
+    - When a gap is after the place, the line is flat at the old value at the end of the place.
+    - With the start of the timeline before the place and a clip after it, the line is flat at the old value at its start. It steps at that clip.
+    - Between two clips, the place gets no point. The line goes straight across it.
+  - In a Ripple Delete, the clips after the deleted clips take their points along. The points over a gap between two of those clips move too.
+  - The points over a gap directly after the deleted clips stay at their time. A clip that moves over them takes their place.
+  - In a Ripple Delete, a point at the start of the deleted part gets the old value at its end. The line stays flat at that value up to the next point, then steps.
+  - vidcut: a point is on a frame. So a step is a ramp over one frame.
+  - vidcut: each part of a split clip takes the points over its frames of the source. An insert in a clip moves the points of its second part.
+  - vidcut: when gaps are before and after the place that a clip leaves on its own track, the line is as on another track.
+  - vidcut: a gap before that place, with a clip after it, acts as the start of the timeline.
 - **Playback** (p. 3994):
   - During playback, the controls with automation show in green. They move to the values of their automation.
   - vidcut: the fader, the pan and the mute of a track with points in the Mixer show their values at the playhead, in green.
