@@ -399,7 +399,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
     }
     let sound = (audio && !video).then(|| lead_sound(media, src.lead_sound));
     let id = p.alloc_clip_id();
-    Ok(Clip {
+    let mut c = Clip {
         id,
         media: src.media.clone(),
         start: 0,
@@ -425,7 +425,9 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         color_group: None,
         angle: None,
         versions: None,
-    })
+    };
+    grade_versions::for_new_clip(p, &mut c);
+    Ok(c)
 }
 
 fn lead_sound(m: &Media, k: usize) -> ClipAudio {
@@ -2676,8 +2678,9 @@ fn repaced(p: &mut Project, c: &Clip, mut n: Clip, want: i64, how: &str) -> Resu
         a.pan_keys = pan;
     }
     if n.picture.as_ref().is_some_and(|pic| pic.is_keyed()) {
+        let shared = n.shares_grade();
         let mut pic = n.picture.take().expect("keyed");
-        pic.retimed_to(c, &n);
+        pic.keeping_grade(shared, |pic| pic.retimed_to(c, &n));
         n.picture = Some(pic);
     }
     if let Some(mut v) = n.versions.take() {
@@ -3545,8 +3548,9 @@ fn shift_source(c: &mut Clip, (per, file_by): (crate::time::Rational, i64)) {
     if c.speed.is_some() {
         return;
     }
+    let shared = c.shares_grade();
     if let Some(picture) = c.picture.as_mut() {
-        picture.retarget(|f| f + by);
+        picture.keeping_grade(shared, |pic| pic.retarget(|f| f + by));
     }
     for g in c.kept_grades_mut() {
         g.map_key_frames(|f| f + by);
@@ -3660,6 +3664,14 @@ pub fn set_subclip_limits(p: &mut Project, media: &str, (a, b): (i64, i64)) -> R
         .filter(|f| (1..=len).contains(f));
     for k in &mut m.markers {
         k.at += by;
+    }
+    let moved = (by * open.num()).div_euclid(open.den());
+    for g in m
+        .remote_versions
+        .iter_mut()
+        .filter_map(|v| v.grade.as_mut())
+    {
+        g.map_key_frames(|f| f + moved);
     }
     for (x, y) in &mut m.left_out {
         *x += by;
