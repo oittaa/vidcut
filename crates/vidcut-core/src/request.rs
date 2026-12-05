@@ -6138,7 +6138,8 @@ pub enum Request {
     /// new In or Out trims the clip, as `edit.trim` does. Without `ripple`,
     /// the clip keeps its place, so a gap opens or the next clip is
     /// overwritten. A linked clip on a locked track stays as it is. An In
-    /// that would start the clip before 0 changes nothing.
+    /// that would start the clip or a linked clip before 0 changes nothing.
+    /// The answer gives the marks after the trim.
     #[serde(rename = "viewer.marks.set")]
     ViewerMarksSet {
         #[serde(rename = "in", default)]
@@ -6151,7 +6152,7 @@ pub enum Request {
         #[serde(default)]
         duration: Option<DurationSpec>,
         /// With a timeline clip: the trim ripples the clips after it, as the
-        /// Trim tool does.
+        /// Trim tool does. Not with `slip`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ripple: bool,
         /// With a timeline clip: both marks move by the change of the one

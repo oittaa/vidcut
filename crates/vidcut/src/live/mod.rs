@@ -5844,6 +5844,9 @@ impl Live {
         (mark_in, out, duration): (Option<&TimeSpec>, Option<&TimeSpec>, Option<&DurationSpec>),
         (ripple, slip, alone): (bool, bool, bool),
     ) -> Result<Response> {
+        if slip && ripple {
+            return Err(Error::usage("a slip takes no `ripple`"));
+        }
         let held = t.marks.clone();
         let (head, tail) = if slip {
             let ctx = self.viewer_context()?;
@@ -5874,14 +5877,26 @@ impl Live {
         let m = p
             .media(&t.media)
             .ok_or_else(|| Error::not_found(format!("no media {}", t.media)))?;
-        let source = |f: i64| p.on_timeline(m, (f, f)).0.0;
-        let head = head.map(|i| source(i) - c.source_in).filter(|&n| n != 0);
-        let tail = tail
-            .map(|o| source(o) - c.source_in - c.duration)
-            .filter(|&n| n != 0);
-        if !ripple && !slip && head.is_some_and(|n| c.start + n < 0) {
-            return Ok(answer(json!(held)));
+        let (lo, hi) = c.shown();
+        let (first, end) = p.clip_span(m, (lo, hi));
+        let whole = Marks {
+            mark_in: Some(first),
+            mark_out: Some(end),
+        };
+        if timeline_marks(p, c, m) != whole {
+            return Err(Error::invalid(format!(
+                "{} is longer than the viewer: trim it in the timeline",
+                t.clip
+            )));
         }
+        let first_at = |f: i64| {
+            let k = p.on_timeline(m, (f, f)).0.0;
+            (k - 2..=k + 2)
+                .find(|&k| p.clip_frame_at(m, k as f64) >= f)
+                .unwrap_or(k)
+        };
+        let head = head.map(|i| first_at(i) - lo).filter(|&n| n != 0);
+        let tail = tail.map(|o| first_at(o) - hi).filter(|&n| n != 0);
         let parts: Vec<String> = std::iter::once(t.clip.clone())
             .chain(if alone { Vec::new() } else { p.tied(&t.clip) })
             .collect();
@@ -5890,6 +5905,19 @@ impl Live {
             .filter(|id| p.find_clip(id).is_some_and(|(ti, _)| !p.tracks[ti].locked))
             .cloned()
             .collect();
+        if ripple && free.len() != parts.len() {
+            return Err(Error::invalid(format!(
+                "a clip linked to {} is on a locked track: a ripple needs it unlocked",
+                t.clip
+            )));
+        }
+        let early = |n: i64| {
+            free.iter()
+                .any(|id| p.clip(id).is_some_and(|x| x.start + n < 0))
+        };
+        if !ripple && !slip && head.is_some_and(early) {
+            return Ok(answer(json!(held)));
+        }
         let (targets, alone) = if free.len() == parts.len() {
             (vec![t.clip.clone()], alone)
         } else {
@@ -5928,7 +5956,9 @@ impl Live {
                 label: None,
             },
         };
-        self.edit(Envelope::new(request), Origin::Session)
+        let mut done = self.edit(Envelope::new(request), Origin::Session)?;
+        done.result = json!(self.source_timeline.as_ref().map(|t| &t.marks));
+        Ok(done)
     }
 
     fn wanted_marks(

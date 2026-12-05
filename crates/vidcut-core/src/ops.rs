@@ -1806,6 +1806,9 @@ pub fn trim(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
         }
         c.start = from + moved;
         check_source(p, &c)?;
+        if c.start < 0 {
+            return Err(Error::invalid(format!("{} would start before 0", c.id)));
+        }
         let own = p.track_index(&part.track).expect("tracks stay");
         if !main && ripples(p, own, from, ripple) {
             shift_from(p, own, old_end, c.end() - old_end);

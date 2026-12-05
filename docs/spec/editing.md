@@ -62,6 +62,7 @@
 - **A double-click on a clip** (p. 947):
   - On the Edit page, a double-click opens the clip in the Source Viewer. The Source Viewer then has the focus (p. 947).
   - The manual gives a second way: Shift-V selects the clip under the playhead, and Return or Enter opens it (p. 947).
+  - With Option held, a double-click opens a match frame of the clip instead (p. 947).
   - In the Source Viewer, a change of the In or the Out trims the clip in the timeline (pp. 947–948):
     - With the Selection tool, the clip changes its length and leaves a gap.
     - With the Trim tool, the clip changes its length and the timeline ripples.
@@ -80,7 +81,7 @@
     - A longer clip overwrites the clip next to it, at the head or at the tail (3 cases). It fills a gap (2 cases).
     - A shorter clip leaves a gap, also on Track 1. Nothing ripples (7 cases).
     - With Linked Selection on, the linked sound trims with the picture (18 cases).
-  - Measured with the Trim tool: a new In or Out ripples all tracks (3 cases). A new In keeps the clip start, and the rest moves (1 case).
+  - Measured with the Trim tool, on clips on V1: a new In or Out ripples all tracks (3 cases). A new In keeps the clip start, and the rest moves (1 case).
   - Measured: each new mark is one undo step. The undo also gives back the marks in the Source Viewer (3 cases).
   - Measured: the timeline playhead does not move (28 cases).
   - Measured: a clear of the marks (Alt+X, or Mark > Clear In and Out) changes neither the clip nor the marks (3 cases).
@@ -97,14 +98,15 @@
   - vidcut: the In and Out of the open clip are its ends. A new In or Out trims the clip in the timeline, as above.
     - Shift with a drag of the In or the Out slips the clip.
     - Linked Selection decides whether the linked clips trim with it, as for a trim in the timeline.
-    - A linked clip on a locked track stays as it is. The other clips trim alone.
-    - An In that would start the clip before the start of the timeline changes nothing.
+    - A linked clip on a locked track stays as it is. The other clips trim alone. A ripple with a locked linked clip is refused.
+    - An In that would start the clip or a linked clip before the start of the timeline changes nothing.
+    - A still clip that is longer than the viewer of the still takes no trim from the viewer.
     - The marks follow the clip after each change, also after an undo.
     - The marks of the file do not change.
     - A clear of the marks in the GUI changes nothing. `viewer.marks.clear` answers with an error.
   - vidcut: the Edit page has no Trim tool yet. `viewer.marks.set` with `ripple` gives its ripple ([todo](../todo/edit-page.md)).
   - vidcut: the viewer of a clip at another speed steps by frames of the file. Thus it takes no trim ([todo](../todo/edit-page.md)).
-  - vidcut: Shift-V and Enter do not open the clip yet ([todo](../todo/edit-page.md)).
+  - vidcut: Shift-V and Enter do not open the clip yet. Option and a double-click do not open a match frame yet ([todo](../todo/edit-page.md)).
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
   - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer is still to do ([todo](../todo/edit-page.md)).
   - Not measured: a lined-up frame after the end of the media ([todo](../todo/edit-page.md)).
@@ -112,7 +114,8 @@
   - Not measured: a compound clip and a generator. vidcut opens no compound clip and no generator.
   - Not measured: a slip with Shift and a drag of the In or the Out. The measurement tools cannot hold Shift during a drag.
   - Not measured: an In that would start the clip only a few frames before the start of the timeline.
-  - Not measured: the Trim tool with a locked track.
+  - Not measured: the Trim tool with a locked track, and on a clip that is not on V1. vidcut uses the ripple of `edit.trim`.
+  - Not measured: a still clip that is longer than the Source Viewer shows the still.
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
   - The pointer just left or right of the edit selects one side (a resize).

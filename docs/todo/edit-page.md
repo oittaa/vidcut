@@ -23,6 +23,7 @@
 - The volume line, the fade handles and the audio keyframes on the clips of the timeline (pp. 1109–1114).
 - The curve view of the keyframe tray, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264).
 - Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1031–1033).
+- Option and a double-click on a clip open a match frame of the clip (p. 947).
 - Take selectors and nested timelines (pp. 1050–1058).
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
@@ -47,7 +48,8 @@
 - A clip at another speed in the Source Viewer: Left and Right step one timeline frame, and a new In or Out trims the clip.
 - Measure a Shift-drag slip of the In or the Out of a timeline clip in the Source Viewer.
 - Measure an In from the Source Viewer that starts the clip a few frames before the timeline start.
-- Measure the Trim tool ripple from the Source Viewer with a locked track.
+- Measure the Trim tool ripple from the Source Viewer with a locked track, and on a clip that is not on V1.
+- Measure a still clip in the timeline that is longer than the Source Viewer shows the still.
 - Owner to decide: keep T for the Transform handles on the Cut page. T does nothing on the Cut page of Resolve.
 - Owner to decide: keep Open in Timeline, Decompose in Place and the double-click on a compound clip on the Cut page. Resolve has them only on the Edit page.
 - Owner to decide: keep Ctrl+click and Shift+click for several clips on the Cut page. There, Resolve selects only the clicked clip.
