@@ -68,6 +68,7 @@ pub enum Gesture {
         edits: Vec<EditSel>,
         lead: EditSel,
         clips: Vec<String>,
+        each: bool,
     },
     Slip {
         clips: Vec<String>,
@@ -479,8 +480,11 @@ impl Drag {
             Gesture::Roll { outgoing, from } => {
                 roll_preview(ctx, *from + moved(ctx, self.press, pos), outgoing, *from)
             }
-            Gesture::Edits { edits, lead, .. } => {
-                edits_preview(ctx, lead.at + moved(ctx, self.press, pos), edits, *lead)
+            Gesture::Edits {
+                edits, lead, each, ..
+            } => {
+                let target = lead.at + moved(ctx, self.press, pos);
+                edits_preview(ctx, target, (edits, *lead), *each)
             }
             Gesture::Slip { clips } => slip_preview(ctx, pos, self.press, clips),
             Gesture::Slide { clip } => slide_preview(ctx, pos, self.press, clip),
@@ -1504,21 +1508,23 @@ fn roll_preview(ctx: &Ctx, target: i64, outgoing: &str, from: i64) -> Preview {
     }
 }
 
-fn edits_preview(ctx: &Ctx, target: i64, edits: &[EditSel], lead: EditSel) -> Preview {
+fn edits_preview(
+    ctx: &Ctx,
+    target: i64,
+    (edits, lead): (&[EditSel], EditSel),
+    each: bool,
+) -> Preview {
     let Ok(plan) = Plan::new(ctx.project, edits, lead, ctx.alone) else {
         return Preview::default();
     };
     let (target, snapped) = ctx.snapped(target);
     let want = target - lead.at;
+    let share = |by: i64| match each {
+        true => plan.each(by),
+        false => plan.shared(ctx.project, by, ctx.ripple),
+    };
     let fits = |by: i64| {
-        by.abs() <= want.abs()
-            && applied(
-                ctx.project,
-                &plan.shared(ctx.project, by, ctx.ripple),
-                ctx.alone,
-                ctx.ripple,
-            )
-            .is_ok()
+        by.abs() <= want.abs() && applied(ctx.project, &share(by), ctx.alone, ctx.ripple).is_ok()
     };
     let by = match want {
         0 => 0,
@@ -1527,7 +1533,7 @@ fn edits_preview(ctx: &Ctx, target: i64, edits: &[EditSel], lead: EditSel) -> Pr
     };
     let trims = match by {
         0 => Vec::new(),
-        _ => plan.shared(ctx.project, by, ctx.ripple),
+        _ => share(by),
     };
     Preview {
         request: super::edits::request(&trims, ctx.ripple),

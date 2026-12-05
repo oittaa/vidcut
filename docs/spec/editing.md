@@ -133,6 +133,8 @@
   - Two Out sides on Track 1 each get the full amount. The later clips move by the sum.
   - A drag on a selected edit trims every selected edit. Each roll moves by the full drag.
   - Ripple trims on one track share the drag. The frames go to the edits one at a time, from left to right (p. 1079).
+  - With Ctrl held, a drag of the Trim tool gives each edit the full amount (p. 1079).
+  - vidcut: a clip keeps its id when a trim or an overwrite takes off its head. A later selected edit of that clip then trims it.
   - After the drag, no edit is selected.
   - A drag on an edit that is not selected trims only that edit. After it, no edit is selected.
   - A roll and a side cannot move together (p. 1079). With both kinds selected, a trim does nothing.

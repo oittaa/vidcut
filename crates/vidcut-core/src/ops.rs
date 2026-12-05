@@ -198,9 +198,17 @@ fn clear_range(p: &mut Project, ti: usize, a: i64, b: i64) {
         .filter(|c| c.start < b && b < c.end())
         .filter_map(|c| Some((c.start, c.link?)))
         .collect();
+    let headed = p.tracks[ti]
+        .clips
+        .iter()
+        .find(|c| a <= c.start && c.start < b && b < c.end())
+        .map(|c| c.id.clone());
     split_at(p, ti, a);
-    split_at(p, ti, b);
+    let rest = split_at(p, ti, b);
     p.tracks[ti].clips.retain(|c| c.end() <= a || c.start >= b);
+    if let (Some(id), Some(rest)) = (headed, rest) {
+        rename_clip(&mut p.tracks[ti], &rest, &id);
+    }
     for (start, link) in cut {
         let Some(ci) = p.tracks[ti].clips.iter().position(|c| c.start == b) else {
             continue;
@@ -211,6 +219,20 @@ fn clear_range(p: &mut Project, ti: usize, a: i64, b: i64) {
             piece_link(p, ti, &p.tracks[ti].clips[ci])
         };
         p.tracks[ti].clips[ci].link = Some(l);
+    }
+}
+
+fn rename_clip(track: &mut Track, from: &str, to: &str) {
+    for c in track.clips.iter_mut().filter(|c| c.id == from) {
+        c.id = to.to_string();
+    }
+    for x in &mut track.transitions {
+        if x.from.as_deref() == Some(from) {
+            x.from = Some(to.to_string());
+        }
+        if x.to.as_deref() == Some(from) {
+            x.to = Some(to.to_string());
+        }
     }
 }
 
