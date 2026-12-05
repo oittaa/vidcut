@@ -703,6 +703,7 @@ Relinking:
     - `ops::past_cuts` moves the playhead for `edit.delete` with `across`, `edit.close_gap` and `edit.delete_gaps` ([spec §8.4](../spec/editing.md#84-delete-pp-721-724725)).
     - `ops::back_by` moves it for `edit.delete` without `across` and for `edit.cut`. For `edit.delete`, `ops::first_start` gives the frame that it does not go before.
   - `ops::nudge` moves clips with no ripple. With `attached`, `follow::follow` moves the clips over a moved V1 clip, and skips the moved clips (`placed`).
+  - `ops::slide` calls `follow::follow` after a slide on V1 only with `attached`. Off the Edit page, the GUI sends `attached`.
 - `remap` maps each frame of a cue. A frame survives when it has a place, and the next frame does not land on the same place.
 - The surviving frames, in runs, are the new spans of the cue. The first span keeps the id of the cue, and the other spans get new ids.
 - The frame of each word goes through the same mapping. A word on a removed frame starts on the next kept frame. Each span counts its words from its own start.

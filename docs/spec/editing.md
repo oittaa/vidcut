@@ -291,9 +291,13 @@
   - Selection resizes a clip. The Trim tool ripples in the place of a resize, and slips or slides in the place of a move (p. 1061).
   - With the Trim tool, a drag of the middle top region of a clip slips it (p. 1063). A drag of the bottom-middle name bar slides it (p. 1064).
   - Several selected clips slide together. Contiguous clips slide as one (p. 1083).
-    - vidcut: each block of touching clips slides by the same amount. The block with the least room stops the slide.
+    - Each block of touching clips slides on its own, by the same amount. This is also true for selected clips on two tracks.
+    - The clips of the other tracks do not change.
+    - vidcut: the block with the least room stops the slide. A slide leaves at least one frame of each clip beside a block.
   - The Trim tool ripples the start and the end of a gap. The gap grows or shrinks, and the clips after the gap move (p. 1062).
     - The tracks with Sync Lock on move with it, as with each ripple (p. 910).
+    - A gap at the timeline start ripples too.
+    - In Trim mode, a click on the gap side of an edit selects the edge of the gap, also on the linked sound. `,` and `.` then ripple the gap.
     - vidcut: a drag near either edge of a gap ripples it. A gap can shrink to no frames.
   - With the Trim tool, a marquee selects the edit points that join clips, not the clips (p. 1061).
     - An edit between two clips is selected on both sides, as a roll.

@@ -1463,7 +1463,7 @@ pub fn removed_time(parts: &[ClipSpans]) -> Vec<(i64, i64)> {
     )
 }
 
-pub fn slide(p: &mut Project, ids: &[String], by: i64) -> Result<()> {
+pub fn slide(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result<()> {
     let blocks = slide_blocks(p, ids)?;
     let (least, most) = (blocks.iter()).fold((i64::MIN, i64::MAX), |(lo, hi), &(ti, i0, i1)| {
         let (l, m) = slide_gaps(&p.tracks[ti], i0, i1);
@@ -1478,7 +1478,7 @@ pub fn slide(p: &mut Project, ids: &[String], by: i64) -> Result<()> {
         .collect();
     for (first, n) in firsts {
         let (ti, i0) = locate(p, &first)?;
-        slide_block(p, ti, (i0, i0 + n), by)?;
+        slide_block(p, ti, (i0, i0 + n), by, attached)?;
     }
     Ok(())
 }
@@ -1502,7 +1502,13 @@ fn slide_blocks(p: &Project, ids: &[String]) -> Result<Vec<(usize, usize, usize)
     Ok(blocks)
 }
 
-fn slide_block(p: &mut Project, ti: usize, (i0, i1): (usize, usize), by: i64) -> Result<()> {
+fn slide_block(
+    p: &mut Project,
+    ti: usize,
+    (i0, i1): (usize, usize),
+    by: i64,
+    attached: bool,
+) -> Result<()> {
     let t = &p.tracks[ti];
     let (left, right) = slide_sides(t, i0, i1);
     let mut moved: Vec<Clip> = t.clips[i0..=i1].to_vec();
@@ -1527,7 +1533,7 @@ fn slide_block(p: &mut Project, ti: usize, (i0, i1): (usize, usize), by: i64) ->
         c.move_head(by);
         check_source(p, c)?;
     }
-    let before = (ti == main_index(p)).then(|| Before::of(p));
+    let before = (attached && ti == main_index(p)).then(|| Before::of(p));
     let track = &mut p.tracks[ti];
     if let (Some(l), Some(c)) = (left, before_c) {
         track.clips[l] = c;

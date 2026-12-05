@@ -5005,13 +5005,18 @@ fn edited(
             ops::linked::apart(p, *alone, &one, |p| ops::slip(p, &id, delta))?;
             Value::Null
         }
-        Request::EditSlide { clips, by, alone } => {
+        Request::EditSlide {
+            clips,
+            by,
+            alone,
+            attached,
+        } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             let delta = length(p, by)?;
             let near: Vec<String> = (ids.iter())
                 .flat_map(|id| ops::linked::touching(p, id))
                 .collect();
-            ops::linked::apart(p, *alone, &near, |p| ops::slide(p, &ids, delta))?;
+            ops::linked::apart(p, *alone, &near, |p| ops::slide(p, &ids, delta, *attached))?;
             Value::Null
         }
         Request::EditRippleDeleteSilence {

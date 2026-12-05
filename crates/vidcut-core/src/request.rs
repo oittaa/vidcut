@@ -1672,6 +1672,10 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
+        /// The clips of other tracks follow the V1 frames under their first
+        /// frame (the Cut page). Without it, they stay.
+        #[serde(default)]
+        attached: bool,
     },
     /// Ripple Delete Silence: cut the silent parts out of `clips` and close the
     /// gaps, as one undo step. `dry_run` reports the parts without cutting (the

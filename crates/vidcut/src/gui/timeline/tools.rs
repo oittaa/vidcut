@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use vidcut_core::analysis;
 use vidcut_core::model::Project;
 use vidcut_core::ops::{self, Edge, furthest};
-use vidcut_core::request::Detect;
+use vidcut_core::request::{Detect, Page};
 use vidcut_core::shortcuts::Action;
 
 use super::{EditSel, Side, TrackRef};
@@ -602,7 +602,8 @@ pub fn dynamic_preview(
                     let near: Vec<String> = (ids.iter())
                         .flat_map(|id| ops::linked::touching(p, id))
                         .collect();
-                    ops::linked::apart(p, alone, &near, |p| ops::slide(p, ids, by))?;
+                    let attached = matches!(ripple, super::edits::Ripple::Setting);
+                    ops::linked::apart(p, alone, &near, |p| ops::slide(p, ids, by, attached))?;
                 }
             }
             first_clip(p, ids)
@@ -1356,7 +1357,11 @@ impl Workspace {
                 let (method, by) = match self.timeline.options.dynamic_mode {
                     DynamicMode::Slip => ("edit.slip", -by),
                     DynamicMode::Slide => {
-                        self.send("edit.slide", json!({ "clips": ids, "by": by }));
+                        let attached = self.effects_page.page != Page::Edit;
+                        self.send(
+                            "edit.slide",
+                            json!({ "clips": ids, "by": by, "attached": attached }),
+                        );
                         return;
                     }
                 };
