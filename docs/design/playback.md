@@ -53,7 +53,7 @@ flowchart TD
 - `live::player::Player` runs on `vidcut-session`. It keeps the plan and playhead of `PlayerId::Source` and `PlayerId::Timeline`.
 - It runs one engine, for the player that shows. The engine keeps the frame of the other player ready (`Player::prepare`). Thus a switch (`Player::set_plan_at`) shows that frame at once.
   - The viewer of the other player on the Edit page shows that frame (`Player::present_prepared`).
-  - The viewer thread draws it on a second `Screen`, at the size that `Viewer::sync_other` asks for. With no prepared plan, that viewer is empty.
+  - The viewer thread draws it on a second `Screen`, at the size that `Viewer::sync_other` asks for. While the prepared frame is not in the store, that viewer is empty.
 - `Renderer::attach` hands the engine to the viewer thread.
 - A new engine comes for another sample rate, channel count, audio device or GPU. Why: its device opened at these values.
 - With no device, the engine plays to a silent `PacedOutput`.

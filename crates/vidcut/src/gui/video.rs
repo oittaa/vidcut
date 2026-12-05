@@ -471,6 +471,7 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
     let mut luts = MonitorLuts::default();
     let mut generation = 0u64;
     let mut other_generation = 0u64;
+    let mut other_shown = false;
     let mut next: Option<Instant> = None;
     loop {
         let (tasks, engine, want, other_want, upscale, scopes, prefs, shots, asked, overlay) = {
@@ -555,20 +556,22 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
             h.max(2) as u32,
         );
         drop(counting);
-        let (other_target, other_changed) = match (other_want, &engine) {
+        let other_drawn = match (other_want, &engine) {
             (Some(size), Some(e)) if e.prepares() => {
-                let drawn = draw_prepared(&mut other, gpu, e, upscale, &luts, size);
-                if drawn == Drawn::Target {
-                    other_generation += 1;
-                }
-                let target = other.view().map(|view| Target {
-                    generation: other_generation,
-                    view: view.clone(),
-                });
-                (target, drawn != Drawn::Same)
+                draw_prepared(&mut other, gpu, e, upscale, &luts, size)
             }
-            _ => (None, false),
+            _ => None,
         };
+        if other_drawn == Some(Drawn::Target) {
+            other_generation += 1;
+        }
+        let other_target = other_drawn.and_then(|_| other.view()).map(|view| Target {
+            generation: other_generation,
+            view: view.clone(),
+        });
+        let other_changed =
+            other_drawn.is_some_and(|d| d != Drawn::Same) || other_target.is_some() != other_shown;
+        other_shown = other_target.is_some();
         let wanted: Vec<(Scope, (u32, u32))> = scopes
             .iter()
             .map(|&(scope, [w, h])| (scope, (w.max(2) as u32, h.max(2) as u32)))
@@ -637,10 +640,8 @@ fn draw_prepared(
     upscale: bool,
     luts: &MonitorLuts,
     [w, h]: [i32; 2],
-) -> Drawn {
-    let Some(shown) = engine.present_prepared() else {
-        return Drawn::Same;
-    };
+) -> Option<Drawn> {
+    let shown = engine.present_prepared()?;
     let kernels: Vec<u32> = match upscale {
         true => (shown.scales.iter())
             .map(|&k| vidcut_av::screen::kernel(k))
@@ -651,14 +652,14 @@ fn draw_prepared(
     screen.set_display_lut(luts.shown[0].clone());
     screen.set_timeline_grade(shown.timeline_grade.as_ref());
     screen.set_frame_size(Some(shown.size));
-    screen.draw(
+    Some(screen.draw(
         gpu,
         Some(&shown.picture),
         &shown.titles,
         (&shown.placed, &kernels, shown.colors),
         w.max(2) as u32,
         h.max(2) as u32,
-    )
+    ))
 }
 
 fn how(shown: &vidcut_av::player::Shown, screen: &Screen) -> &'static str {

@@ -343,6 +343,13 @@ The bar and the Jobs button:
   - In the Mixer, the loudness meter is as tall as the Mix strip (`master_strip`).
   - While the meter panel shows, `mixer_panel` leaves out the loudness meter. Thus the page shows it once.
   - The headers, the meter panel and the Mixer read their levels from `timeline_levels`.
+  - They share one peak hold for each track.
+- A resizable panel keeps the size that its content had in the frame before. Thus content that is larger than its panel makes the panel grow on each frame.
+  - `loudness_meter` gets the height of the whole meter. It lays out its buttons from the bottom first, and gives the rest to the bars.
+  - The buttons align to the bottom of their room. A row from the bottom up gets one control height and grows down past the bottom.
+  - The label over each loudness bar counts in the height of that bar.
+  - `viewer_meter` puts its mute button past the right edge of the meter. The button takes no space in the panel.
+- The Export page and the Audio page hold the viewer on the timeline (`hold_timeline_viewer`). A switch to another page sets the earlier mode again (`free_viewer`).
 
 **The Edit page** ([spec §2.1](../spec.md#21-the-edit-page-pp-794795-810815-822823)).
 
@@ -352,15 +359,9 @@ The bar and the Jobs button:
 - `edit_viewers` draws the viewer with the focus as the Cut page draws its viewer (`viewer_panel`).
   - `idle_viewer` draws the other viewer from a copy of the `Snapshot` with the mode of that viewer. Thus its controls show its own position and marks.
   - With `idle`, `viewer_body` sends no request and changes no state of the viewer with the focus. The picture is `Workspace::other_picture`.
-  - A press on the idle viewer sends `viewer.set`. Why: the requests of the controls act on the viewer with the focus.
+  - A cover over the idle viewer is its last widget. Thus it takes each click and drag, and the controls under it do not act.
+  - A press on the cover sends `viewer.set`. Why: the requests of the controls act on the viewer with the focus.
 - The timeline is the lower timeline of the Cut page, with no upper timeline (`timeline_panel`, `upper_height`).
-  - They share one peak hold for each track.
-- A resizable panel keeps the size that its content had in the frame before. Thus content that is larger than its panel makes the panel grow on each frame.
-  - `loudness_meter` gets the height of the whole meter. It lays out its buttons from the bottom first, and gives the rest to the bars.
-  - The buttons align to the bottom of their room. A row from the bottom up gets one control height and grows down past the bottom.
-  - The label over each loudness bar counts in the height of that bar.
-  - `viewer_meter` puts its mute button past the right edge of the meter. The button takes no space in the panel.
-- The Export page and the Audio page hold the viewer on the timeline (`hold_timeline_viewer`). A switch to another page sets the earlier mode again (`free_viewer`).
 
 **The Effects page** ([spec §8.19](../spec.md#819-compositions-pp-1332-1385-1403-1420-21082111-2472-2480-2483-24902492-2500)).
 
