@@ -35,6 +35,7 @@
 - The Keyframe Editor in a window of its own (pp. 1258, 1260).
 - The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
 - Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1031–1033).
+- Clear All in the Flag dropdown of the toolbar, to take the flags off the selected clips (p. 1012).
 - Measure the first current color of the Flag button.
 - The Show Flags filter of the Edit Index (p. 1012).
 - Measure whether an OTIO file keeps the flags of a clip.
