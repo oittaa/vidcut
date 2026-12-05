@@ -1584,7 +1584,8 @@ pub enum Sharpness {
 }
 
 /// How the angles of a multicam clip line up: by their start timecodes, so
-/// that the In or the Out marks of the items meet, or by their sound.
+/// that the In or the Out marks of the items meet, by their sound, or so
+/// that the first marker of each item meets.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AngleSync {
@@ -1593,6 +1594,7 @@ pub enum AngleSync {
     In,
     Out,
     Sound,
+    Marker,
 }
 
 /// How a media item's pictures' colors are read.

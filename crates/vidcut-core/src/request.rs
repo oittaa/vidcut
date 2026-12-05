@@ -151,9 +151,12 @@ pub enum Request {
     #[serde(rename = "multicam.layout")]
     MulticamLayout {
         media: OneOrMany<String>,
-        /// `timecode`, `in`, `out` or `sound`. By In, a file with no In lines
-        /// up at its first frame. By Out, a file with no Out lines up at its
-        /// end. By timecode, In and Out, files of a row go in timecode
+        /// `timecode`, `in`, `out`, `sound` or `marker`. By In, a file with no
+        /// In lines up at its first frame. By Out, a file with no Out lines up
+        /// at its end. By marker, the earliest marker between a file's marks
+        /// lines up, and a file with none lines up at its first used frame.
+        /// Files with no name then go in timecode order. By timecode, In and
+        /// Out, files of a row go in timecode
         /// order; with one timecode, they go in the given order. By In, the
         /// mark of a row's earliest file lines up the row. By Out, the mark of
         /// its latest file does. By sound, files of a row go in the order of
@@ -177,7 +180,8 @@ pub enum Request {
     #[serde(rename = "multicam.create")]
     MulticamCreate {
         media: OneOrMany<String>,
-        /// `timecode`, `in`, `out` or `sound`, as in `multicam.layout`.
+        /// `timecode`, `in`, `out`, `sound` or `marker`, as in
+        /// `multicam.layout`.
         #[serde(default)]
         sync: crate::model::AngleSync,
         /// Default: `Media Sync` with the date and the time.

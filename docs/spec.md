@@ -493,13 +493,21 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - Example: tags 01:00:00:00, 01:00:05:00, 01:00:10:00 and 01:01:00:00 give three rows. Row 1 holds the first and the last file.
     - By `in`, `out` or `sound`, each file with no name has its own row, although two of them may not overlap.
     - A file with no name and no picture has its own row, after the other rows. It has sound only.
-  - `sync` is `timecode`, `in`, `out` or `sound`.
+  - `sync` is `timecode`, `in`, `out`, `sound` or `marker`.
   - By `timecode`, each file starts at its start timecode. A file with no timecode starts at 00:00:00:00.
     - The length is the union of the files, with any gaps. A gap of hours is not an error.
     - The start timecode of the whole is the earliest file.
   - By `in` or `out`, the marks of the items line up. The start timecode of the whole is 01:00:00:00.
     - One mark counts for each row. By `in`, it is the In of the file with the earliest timecode. By `out`, it is the Out of the file with the latest timecode.
     - The other files of the row keep their timecode distance from that file. The order of the request plays no part.
+  - By `marker`, the first marker of each item lines up (measured in Resolve Studio 21.2.1, 19 multicam clips):
+    - The first marker is the earliest by place, not the first added (3 cases). Its color and its length play no part (2 cases).
+    - A marker before In does not count (2 cases). An item with no marker that counts lines up at its first used frame (5 cases).
+    - The start timecode of a file plays no part (4 cases). The start timecode of the whole is 01:00:00:00.
+    - Files with no name go in the order of their start timecodes, not in the order of the request (5 cases).
+    - Not measured: the order of files with one start timecode. In 2 cases, it was not the order of the request ([todo](todo/sync-bin.md)).
+    - Not measured: a marker after Out. vidcut counts only the markers between the marks.
+    - Resolve has this choice in the New Multicam Clip window only. The Sync Clips window does not have it (p. 707).
   - **The row rule:** files of one named row do not overlap.
     - Files go in timecode order. With one timecode, they go in the order of the request.
     - By `sound`, files go by their places from the sound. A tie goes by the order of the request ([gotchas](gotchas.md#resolves-edits)).
