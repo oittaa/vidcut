@@ -196,7 +196,7 @@
     - Color > Grab Still, Ctrl+Alt+G and Grab Still in the menu of the viewer grab at the playhead.
     - The still holds the clip grade with all layers and keyframes, the timeline grade, the clip, the timeline and the frame.
     - It also holds the first, the grabbed and the last frame of the clip, and the source timecode of the clip.
-    - In the mode Group Pre Clip or Group Post Clip, the still holds only that grade of the group ([§8.33](#833-color-groups-pp-33763381-3400)).
+    - In the mode Group Pre Clip or Group Post Clip, the still holds only that grade of the group ([§8.33](#833-color-groups-pp-33763382-3400)).
     - The picture is the frame of the timeline with all grades and the output LUT, at the size of the timeline.
     - The picture has no display LUT. It is a 32-bit float OpenEXR file ([design](../design/export.md#the-gallery)).
     - The `id` of a still is `s1`, `s2` and so on. Requests name a still by it. A new still has no label.
@@ -204,7 +204,7 @@
   - A click selects one still. A Ctrl-click adds a still to the selection or takes it out. `selection.set` with `stills` does the same.
   - `gallery.remove` deletes stills. Delete Selected in the menu of a still does it, with no prompt.
   - `gallery.apply` gives the grade of a still. Apply Grade in the menu of a still, or a middle-click, does it.
-    - The mode of the Node Editor (`grade`) selects the grade: Clip, Timeline, or a grade of the group ([§8.33](#833-color-groups-pp-33763381-3400)).
+    - The mode of the Node Editor (`grade`) selects the grade: Clip, Timeline, or a grade of the group ([§8.33](#833-color-groups-pp-33763382-3400)).
     - In the Clip mode, the targets are the clips selected in the Thumbnail timeline and the clip at the playhead.
     - The grade of the still replaces the whole grade of each target. A still with no clip grade gives the usual grade.
     - In the Timeline mode, the timeline grade of the still replaces the timeline grade.
@@ -307,13 +307,13 @@
     - With the focus there, Ctrl+C copies the whole grade of the clip at the playhead. Ctrl+V gives it to that clip and the selected clips.
     - Else Ctrl+C and Ctrl+V copy and paste one node ([§8.21](color-nodes.md#821-color-page-nodes-pp-33853399-34093415)).
   - On the Color page, the menu of a thumbnail has Apply Grade. A middle-click on a thumbnail does the same.
-    - The menu of the clip at the playhead has the group items in place of Apply Grade ([§8.33](#833-color-groups-pp-33763381-3400)).
+    - The menu of the clip at the playhead has the group items in place of Apply Grade ([§8.33](#833-color-groups-pp-33763382-3400)).
     - The clip at the playhead and the selected clips take the grade of the thumbnail. Apply Grade is greyed when no other clip is there.
   - Color > Apply Grade From One Clip Prior (=) and Apply Grade From Two Clips Prior (−) send `grade.apply` with `prior`.
     - On the Color page, these keys go before Go to Timecode and Jump Back.
   - The copies give the clip grade, also in the Timeline mode of the Node Editor.
 
-### 8.33 Color groups (pp. 3376–3381, 3400)
+### 8.33 Color groups (pp. 3376–3382, 3400)
 
 - The manual:
   - A group is a set of clips. They share a Pre-Clip grade and a Post-Clip grade (p. 3378).
@@ -330,11 +330,17 @@
   - A grade from a still goes into the grade of the open mode (p. 3380).
   - Collapse Group Grades puts the Pre-Clip nodes before the nodes of the clip grade, and the Post-Clip nodes after them. The clip leaves its group (p. 3381).
   - Groups have versions. A smart filter, Grouped > Current Group, shows the clips of the current group (pp. 3377, 3381).
+  - A group has versions of its Pre-Clip and Post-Clip node graphs. The clips of a group cannot have different group versions (p. 3382).
+  - The Groups submenu of the menu of a grouped clip makes the versions and switches between them (p. 3382).
 - **Resolve:**
   - The menu of the thumbnail at the playhead has these group items:
     - Collapse Group Grades, Add into Current Group, Add into a New Group, Remove from Group and Groups.
   - It has no Apply Grade. The menu of another thumbnail has Apply Grade and no group items.
-  - Groups has a row for each group, with Assign to Group, Load, Rename, Delete and Versions. The row of the current group has a tick.
+  - Groups has a row for each group. The row of the current group has a tick.
+    - The submenu of a group has Assign to Group, Load, Rename, Delete and Versions. Each group version follows, with a tick on the version in use.
+    - Versions has Create New Version... and Delete All Versions... The second item is grey while the group has one version.
+    - The submenu of a group version has Load, Rename... and Delete... On the version in use, Load and Delete... are grey.
+    - A group version has no Render Disabled and no Enable Flat Pass.
   - Collapse Group Grades is grey on a clip in no group. Remove from Group is active there.
   - Group members show a link icon under the thumbnail.
   - With one layer, the modes are Group Pre Clip, Clip, Group Post Clip and Timeline. With two, Clip is Clip - L1 and Clip - L2.
@@ -371,6 +377,23 @@
     - Apply Grade of a still with a copy, in a group mode, gives a linked copy.
   - Undo works on each clip and each mode alone.
   - Each timeline keeps its own mode of the Node Editor.
+  - Group versions:
+    - A group has one list of versions. It is the same in each mode of the Node Editor.
+    - A version holds the Pre-Clip grade and the Post-Clip grade. Load of a version changes both grades.
+    - The first version is Version 1.
+    - Create New Version... opens the "Group Version Name" dialog. It has a name field with a list of names.
+    - The dialog proposes "Version" and the lowest number that gives a name that no version of the group has.
+    - The new version goes at the end of the list, and the group then uses it.
+    - Rename... opens the same dialog with the name of the version.
+    - Delete... asks "Delete Group Version?" with Cancel and Delete.
+    - Delete All Versions... asks "Delete All Group Versions?" with Cancel and Delete. Only the version in use stays, with its name.
+    - In the group modes, Ctrl+Y, Ctrl+B, Ctrl+N and Ctrl+U act on the version of the group. The clip versions do not change.
+      - Ctrl+Y opens no dialog. Its version gets the name that the dialog proposes. Ctrl+U goes to the first version.
+    - In the Clip mode, these keys act on the clip versions. The group version does not change.
+    - In the group modes, the menu of a thumbnail has no Local Versions and no Remote Versions. It starts at Delete Unused Versions.
+    - A clip that joins a group gets the version in use of the group. A clip that leaves a group shows only its clip grade at once.
+    - The text under a thumbnail shows only the clip version.
+    - A change of the group version is not an undo step ([gotcha](../gotchas.md#resolves-edits)).
 - vidcut:
   - `color_group.add` makes a group of clips and gives its ID (`cg1`). Add into a New Group opens the Group Name dialog for it.
     - The dialog proposes the name of the newest group. A request with no `name` gets the same name.
@@ -404,7 +427,17 @@
     - A still with a Magic Mask is refused whole in these modes. The empty tool of Resolve is not copied.
   - An OTIO file keeps the groups, their grades and the group of each clip in the metadata of vidcut.
   - Each group edit is one undo step. vidcut has one undo history for all clips and modes ([todo](../todo/color-gallery.md)).
-  - Group versions, the Grouped filter, a mode for each timeline and Ripple Node Changes to Current Group come later ([todo](../todo/color-gallery.md)).
+  - `color_group.version.add`, `color_group.version.load`, `color_group.version.rename` and `color_group.version.remove` act on the versions of a group.
+    - A new version is a copy of the version in use. A request with no `name` gets the name that the dialog proposes ([todo](../todo/versions.md)).
+    - `color_group.version.remove` with no `version` deletes each version but the version in use.
+  - `color_group.version.next` and `color_group.version.previous` go round at the ends, as the clip versions do ([todo](../todo/versions.md)).
+  - The `versions` of a group list its versions. The grades of the version in use are `pre` and `post` of the group.
+    - A group leaves `versions` out while it has one version, Version 1.
+  - `color_group.get` gives the names of the versions and the number of the version in use.
+  - The Groups submenu, the dialogs, the keys and the menu of a thumbnail are as above.
+  - Each group version request is one undo step ([gotcha](../gotchas.md#resolves-edits)).
+  - An OTIO file keeps the versions of each group in the metadata of vidcut.
+  - The Grouped filter, a mode for each timeline and Ripple Node Changes to Current Group come later ([todo](../todo/color-gallery.md)).
 
 ### 8.36 Grade versions (pp. 157–158, 3054, 3110–3111, 3351–3360)
 
@@ -456,6 +489,7 @@
     - The menu also has Delete All Versions, Delete Unused Versions, the two copy items, Use Local Grades and Use Remote Grades.
     - The menu of each thumbnail has these items, also when its clip is not at the playhead.
   - Color > Grade Version has Previous Version (Ctrl+B), Next Version (Ctrl+N), Add Version (Ctrl+Y) and Default Version (Ctrl+U).
+    - In the group modes of the Node Editor, these keys act on the group versions ([§8.33](#833-color-groups-pp-33763382-3400)).
   - Default Version on a clip with a remote version in use goes to remote Version 1.
   - Previous Version on the first version goes to the last version. Next Version on the last version goes to the first version.
   - Render Disabled and Enable Flat Pass each show a tick when they are on. The version in use can have them.
@@ -496,6 +530,7 @@
   - `grade.version.use` is Use Local Grades and Use Remote Grades. `grade.version.copy` is Copy Remote Grades to Local and Copy Local Grades to Remote.
   - Color > Grade Version and the menu of each thumbnail have the items above.
     - Each key acts on the selected thumbnails and the clip at the playhead.
+    - In the group modes, each key acts on the group of the clip at the playhead ([§8.33](#833-color-groups-pp-33763382-3400)).
     - An item in the menu of one of these thumbnails acts on all of them. In the menu of another thumbnail, it acts on that clip.
   - The New Version dialog has Name, Preset with the names of the project settings, and Options. Rename opens the Version Name dialog.
   - Project Settings > Versions has New Clips, Local Versions or Remote Versions, and the ten names.

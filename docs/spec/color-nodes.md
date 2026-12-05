@@ -635,7 +635,7 @@
   - vidcut: at one layer, the switch has Clip and Timeline. At more, it is a menu with the same items.
   - vidcut: the dots, Switch to Node Layer and the Keyframes panel are the same. `gui.page` with `layer` shows a layer, and `gui.state` gives it.
   - vidcut: `grade.clear` with `all_layers` resets each layer. Undo gives the grades back ([gotchas](../gotchas.md#resolves-edits)).
-  - vidcut: the group items are grey on a clip in no color group ([§8.33](color-grades.md#833-color-groups-pp-33763381-3400)).
+  - vidcut: the group items are grey on a clip in no color group ([§8.33](color-grades.md#833-color-groups-pp-33763382-3400)).
   - vidcut: Post Group Node Stack Layer, Copy Active Layer and the layers of a still are not built yet ([todo](../todo/color-gallery.md)).
 - **Shared nodes** (pp. 3373–3375):
   - A shared node is a corrector with copies in the grades of clips. A change of one copy goes to each copy (p. 3373).
@@ -676,7 +676,7 @@
   - vidcut: a copy of no shared node becomes a usual corrector that keeps its settings.
   - vidcut: the timeline grade holds copies. Its node menu has Delete Shared Node and Convert to Corrector.
     - A copy in an imported timeline becomes a usual corrector.
-  - vidcut: a group grade holds copies ([§8.33](color-grades.md#833-color-groups-pp-33763381-3400)).
+  - vidcut: a group grade holds copies ([§8.33](color-grades.md#833-color-groups-pp-33763382-3400)).
 
 Requests: `grade.add`, `grade.remove`, `grade.connect`, `grade.input.remove`, `grade.swap`, `grade.copy`, `grade.paste`, `grade.cleanup`, `gui.grade_nodes` and `gui.node_view`.
 `grade.share`, `grade.unshare`, `grade.shared.add` and `grade.shared.delete` work on shared nodes. `grade.set` with `on`, `place`, `mixer`, `mode`, `label`, `key_gain`, `key_offset` and `key_invert` changes a node.

@@ -3,11 +3,13 @@ use egui_phosphor::regular::CHECK;
 use serde_json::json;
 use vidcut_core::model::{Clip, GradeVersion, Project, VersionKind};
 use vidcut_core::ops::grade_versions::fresh_name;
+use vidcut_core::ops::group_versions;
 
 use super::dialog;
 use super::workspace::Workspace;
 
 struct Naming {
+    group: Option<String>,
     clips: Vec<String>,
     kind: VersionKind,
     version: Option<usize>,
@@ -155,21 +157,23 @@ fn kind_items(ui: &mut egui::Ui, l: &Listed, kind: VersionKind, act: &mut Option
 pub(super) fn version_items(
     ui: &mut egui::Ui,
     p: &Project,
-    clip: &str,
+    (clip, clip_mode): (&str, bool),
     act: &mut Option<VersionAct>,
 ) {
     let Some(c) = p.clip(clip) else {
         return;
     };
     let l = listed(p, c);
-    kind_items(ui, &l, VersionKind::Local, act);
-    if l.pooled {
-        kind_items(ui, &l, VersionKind::Remote, act);
+    if clip_mode {
+        kind_items(ui, &l, VersionKind::Local, act);
+        if l.pooled {
+            kind_items(ui, &l, VersionKind::Remote, act);
+        }
+        ui.separator();
+        let more = l.local.len() + l.remote.len() > 1;
+        let all = VersionAct::DeleteAll(None);
+        item(ui, more, "Delete All Versions", all, act);
     }
-    ui.separator();
-    let more = l.local.len() + l.remote.len() > 1;
-    let all = VersionAct::DeleteAll(None);
-    item(ui, more, "Delete All Versions", all, act);
     let unused = l.of(l.kind()).len() > 1;
     let tidy = VersionAct::DeleteUnused;
     item(ui, unused, "Delete Unused Versions", tidy, act);
@@ -193,6 +197,7 @@ impl Workspace {
         };
         let l = listed(&p, c);
         let naming = |kind: VersionKind, version: Option<usize>, text: String| Naming {
+            group: None,
             clips: clips.clone(),
             kind,
             version,
@@ -243,6 +248,26 @@ impl Workspace {
         }
     }
 
+    pub(super) fn name_group_version(&mut self, group: String, version: Option<usize>) {
+        let Some(g) = self.project().and_then(|p| p.color_group(&group)) else {
+            return;
+        };
+        let v = group_versions::listed(g);
+        let text = match version {
+            Some(n) => (v.list.get(n - 1)).map_or_else(String::new, |x| x.name.clone()),
+            None => group_versions::fresh_name(&v.list),
+        };
+        self.versions.naming = Some(Naming {
+            group: Some(group),
+            clips: Vec::new(),
+            kind: VersionKind::Local,
+            version,
+            text,
+            focus: true,
+            first_mark_only: false,
+        });
+    }
+
     pub(super) fn version_name_window(&mut self, ctx: &egui::Context) {
         let names = (self.project())
             .map(|p| p.settings.version_names.clone())
@@ -252,9 +277,10 @@ impl Workspace {
         };
         let (mut open, mut ok) = (true, false);
         let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        let title = match n.version {
-            Some(_) => "Version Name",
-            None => "New Version",
+        let title = match (&n.group, n.version) {
+            (Some(_), _) => "Group Version Name",
+            (None, Some(_)) => "Version Name",
+            (None, None) => "New Version",
         };
         dialog::window(ctx, title, &mut open, |ui| {
             let mut enter = false;
@@ -290,7 +316,7 @@ impl Workspace {
                             });
                     });
                 }
-                if n.version.is_none() {
+                if n.version.is_none() && n.group.is_none() {
                     dialog::row(ui, "Options", |ui| {
                         dialog::switch(ui, |ui| {
                             let only = &mut n.first_mark_only;
@@ -316,6 +342,19 @@ impl Workspace {
             return;
         }
         let name = n.text.trim();
+        if let Some(group) = n.group {
+            match n.version {
+                Some(version) => self.send(
+                    "color_group.version.rename",
+                    json!({ "group": group, "version": version, "name": name }),
+                ),
+                None => self.send(
+                    "color_group.version.add",
+                    json!({ "group": group, "name": name }),
+                ),
+            }
+            return;
+        }
         match n.version {
             Some(version) => self.send(
                 "grade.version.rename",
@@ -352,6 +391,25 @@ impl Workspace {
 
     pub(super) fn grade_version_key(&mut self, action: vidcut_core::shortcuts::Action) {
         use vidcut_core::shortcuts::Action;
+        if let Some(group) = (self.shown_level().group()).and_then(|_| self.color_group()) {
+            match action {
+                Action::GradeVersionPrevious => {
+                    self.send("color_group.version.previous", json!({ "group": group }));
+                }
+                Action::GradeVersionNext => {
+                    self.send("color_group.version.next", json!({ "group": group }));
+                }
+                Action::GradeVersionAdd => {
+                    self.send("color_group.version.add", json!({ "group": group }));
+                }
+                Action::GradeVersionDefault => self.send(
+                    "color_group.version.load",
+                    json!({ "group": group, "version": 1 }),
+                ),
+                _ => {}
+            }
+            return;
+        }
         let clips = self.strip_targets();
         if clips.is_empty() {
             return;

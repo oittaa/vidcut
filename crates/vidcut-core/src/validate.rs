@@ -568,7 +568,15 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
         if g.name.trim().is_empty() {
             v.push(format!("color group {} has no name", g.id));
         }
-        for (which, grade) in [("Pre-Clip", &g.pre), ("Post-Clip", &g.post)] {
+        if let Some(why) = crate::ops::group_versions::problem(g) {
+            v.push(format!("color group {}: {why}", g.id));
+        }
+        let stored = (g.versions.iter().flat_map(|x| &x.list))
+            .flat_map(|x| [("Pre-Clip", &x.pre), ("Post-Clip", &x.post)]);
+        for (which, grade) in [("Pre-Clip", &g.pre), ("Post-Clip", &g.post)]
+            .into_iter()
+            .chain(stored)
+        {
             let Some(grade) = grade else {
                 continue;
             };
@@ -739,12 +747,8 @@ fn shared(p: &Project, v: &mut Vec<String>) {
     let clips = (p.tracks.iter())
         .flat_map(|t| &t.clips)
         .flat_map(|c| c.grades().map(|g| ("clip", c.id.as_str(), g)));
-    let groups = (p.color_groups.iter()).flat_map(|g| {
-        [g.pre.as_ref(), g.post.as_ref()]
-            .into_iter()
-            .flatten()
-            .map(move |x| ("color group", g.id.as_str(), x))
-    });
+    let groups = (p.color_groups.iter())
+        .flat_map(|g| g.grades().map(move |x| ("color group", g.id.as_str(), x)));
     let timelines =
         (p.timelines.iter()).filter_map(|t| Some(("timeline", t.id.as_str(), t.grade.as_ref()?)));
     let media = (p.media.iter()).flat_map(|m| {
