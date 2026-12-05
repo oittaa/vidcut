@@ -24,7 +24,6 @@
 - A held A or T changes the tool until the key comes up (p. 1063).
 - The preference "Automatically switch to single viewer mode when opening trim editor" (p. 1067).
 - The scrub sound of the right clip during a roll with the Multiview Edit Preview (p. 1065).
-- Measure the Timeline Viewer during a slip or a slide of an audio clip on the Edit page.
 - Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
 - Clip moves with the Selection tool: Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
 - Linked Selection on the toolbar, Position Lock and Sync Lock (pp. 828, 907–908, 913–917, 1074–1076).

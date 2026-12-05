@@ -362,7 +362,7 @@
   - View > Enable Multiview Edit Preview turns the display off and on (p. 1067).
   - During a roll, the sound of the right clip scrubs (p. 1065). vidcut: no sound scrubs ([todo](../todo/edit-page.md)).
   - vidcut: the display shows for a drag on an edge, an edit or a clip, and for a drag of several selected edits. With several edits, it shows the edit under the pointer.
-  - vidcut: a slip or a slide of an audio clip shows the frame at the playhead ([todo](../todo/edit-page.md)).
+  - vidcut: a slip or a slide of an audio clip shows the frame at the playhead.
   - vidcut: `gui.timeline` with `multiview` turns the display off and on.
 - **Trim Editor** (pp. 729–730; D52):
   - On the Edit page, a double-click on an edit opens it in the place of the Source Viewer (pp. 1067–1068).
