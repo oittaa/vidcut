@@ -368,7 +368,7 @@
     - Thumbnail view shows its picture and a matte badge.
   - Append with a clip matte or a timeline matte selected adds no clip.
   - The menu of a timeline matte has Clip Attributes. The menu of a clip matte has none, and fewer items. No menu has Rename.
-  - A clip and one of its clip mattes cannot be selected together.
+  - In List view, Ctrl+click selects a clip and its clip mattes together. Shift+click selects the rows between them.
   - Remove Selected Clip on a clip matte opens no dialog. The file stays on the disk.
   - Remove Selected Clip on a clip asks first. Its clip mattes then go with it, and Undo gives back both.
   - A move of a clip to another bin takes its clip mattes along.
@@ -387,11 +387,12 @@
     - Append with a matte makes no clip. The request is an error. A matte has no Append to Timeline item.
     - The menu of a clip matte has Clip Info…, Clip Color, the input LUT, Relink… and Remove from Pool.
       - It has no clip attributes.
-    - A selection does not hold a clip and one of its clip mattes.
-      - A click that would make such a selection selects the clicked item alone. A box keeps the clip.
     - Remove from Pool removes a matte as it removes other items. Its matte nodes stay and give 0 ([§8.21](color-nodes.md#821-color-page-nodes-pp-33853399-34093415)).
     - Remove from Pool on a clip also removes its clip mattes, and Undo gives back both.
+      - A selection of a clip and its clip matte removes the clip matte once, with its clip.
     - A clip matte takes no bin. A move of its clip to another bin takes it along.
+      - `media.move` with a clip matte and its clip moves the clip. `media.move` with a clip matte alone is an error.
+    - Create Multicam Clip Using Selected Clips leaves out the mattes of the selection.
     - One file can be a pool clip, a clip matte of each clip and a timeline matte. Each is an item of its own.
 - **Interaction:**
   - A click selects a clip.
