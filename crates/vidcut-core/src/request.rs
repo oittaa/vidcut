@@ -3504,9 +3504,9 @@ pub enum Request {
     /// (its sides and softness), the `dynamic_zoom`, the `composite` (the
     /// composite mode and the opacity), the `stabilization` (its values and
     /// its correction), or all of them when no `tool` is given. Their
-    /// effects and compositions stay. `composition` takes off the
-    /// composition with the motion paths of its trackers, and each picture
-    /// comes as it is.
+    /// effects, compositions, grades and Input Sizing stay. `composition`
+    /// takes off the composition with the motion paths of its trackers, and
+    /// each picture comes as it is.
     #[serde(rename = "picture.clear")]
     PictureClear {
         clips: OneOrMany<ClipRef>,
@@ -3611,7 +3611,9 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         all_layers: bool,
         /// With `node`: only the values of this palette go back. Left out:
-        /// all of them.
+        /// all of them. `sizing` takes no `node`: the Input Sizing of the
+        /// clips goes back to its usual values, at the keyframe on or before
+        /// `at` when it has keyframes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         palette: Option<GradePalette>,
         /// With `node`, in place of `palette`: only the Auto Color tool of
@@ -3684,6 +3686,34 @@ pub enum Request {
         /// The result goes to the Auto Color tool of the corrector.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tool: bool,
+    },
+    /// The picker of the qualifier: set the ranges of the qualifier of a
+    /// corrector from one pixel of the picture that comes into the
+    /// corrector. In `rgb`, each channel gets its place minus 2 to plus 2,
+    /// with a soft edge of 1. In `lum`, the luminance gets its place minus
+    /// 5 to plus 5, with a soft edge of 2.5. The `hsl` mode has no picker.
+    /// Undo takes the change back.
+    #[serde(rename = "grade.qualifier.pick")]
+    GradeQualifierPick {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
+        /// in place of its clip grade. Not with `layer`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<GroupGrade>,
+        /// The number of the corrector, from 1. Left out: node 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+        /// The frame that the picker reads, and whose keyframe changes.
+        /// Left out: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// The pixel, `[x, y]`, from 0 to 1 across and down the frame.
+        place: [f64; 2],
     },
     /// Add a corrector to the grade of a clip, or with `timeline` to the
     /// timeline grade, as `add` says. Then the nodes get new numbers, as
@@ -4061,6 +4091,43 @@ pub enum Request {
         node: u32,
         with: u32,
     },
+    /// Change the Input Sizing of a clip: a transform of its picture after
+    /// its transform and its stabilization, before its effects and its
+    /// grade. With keyframes, the change goes to the keyframe on or before
+    /// `at`. Before the first keyframe, it goes to the values of the clip.
+    /// Without keyframes, `at` changes nothing.
+    #[serde(rename = "grade.sizing.set")]
+    GradeSizingSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// Left out: the playhead. Needed with keyframes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// How far the picture moves to the right, in widths of the frame,
+        /// from -4 to 4.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pan: Option<f64>,
+        /// How far the picture moves up, in heights of the frame, from -4 to
+        /// 4.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tilt: Option<f64>,
+        /// From 0.25 to 4, about the middle of the frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        zoom: Option<f64>,
+        /// Degrees clockwise about the middle of the frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotate: Option<f64>,
+        /// From 0.25 to 4.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<f64>,
+        /// From 0.25 to 4.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flip_horizontal: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flip_vertical: Option<bool>,
+    },
     /// Add a keyframe at `at` to a corrector or a key mixer of the grade of
     /// a clip, or with `timeline` of the timeline grade. On a clip, it goes
     /// on the source frame of the clip at `at`. Without `node`, each
@@ -4091,6 +4158,11 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// The Input Sizing keyframes of the clip, in the Sizing track, in
+        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
+        /// `node` or `window`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sizing: bool,
         /// Left out: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
@@ -4127,6 +4199,11 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// The Input Sizing keyframes of the clip, in the Sizing track, in
+        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
+        /// `node` or `window`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4166,6 +4243,11 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// The Input Sizing keyframes of the clip, in the Sizing track, in
+        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
+        /// `node` or `window`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4201,6 +4283,11 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// The Input Sizing keyframes of the clip, in the Sizing track, in
+        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
+        /// `node` or `window`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6903,6 +6990,9 @@ pub struct GradeNodeChange {
     /// -1 to 1. Above 0 the blur is less high, and below 0 less wide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_input_blur_ratio: Option<f64>,
+    /// The mode of the qualifier of a corrector: `hsl`, `rgb` or `lum`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_mode: Option<crate::model::QualifierMode>,
     /// The Hue Center of the HSL qualifier of a corrector, from 0 to 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_hue_center: Option<f64>,
@@ -6941,6 +7031,42 @@ pub struct GradeNodeChange {
     /// The Lum High Soft of the HSL qualifier, from 0 to 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_lum_high_soft: Option<f64>,
+    /// The Red Low of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red_low: Option<f64>,
+    /// The Red High of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red_high: Option<f64>,
+    /// The Red Low Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red_low_soft: Option<f64>,
+    /// The Red High Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red_high_soft: Option<f64>,
+    /// The Green Low of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green_low: Option<f64>,
+    /// The Green High of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green_high: Option<f64>,
+    /// The Green Low Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green_low_soft: Option<f64>,
+    /// The Green High Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green_high_soft: Option<f64>,
+    /// The Blue Low of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue_low: Option<f64>,
+    /// The Blue High of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue_high: Option<f64>,
+    /// The Blue Low Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue_low_soft: Option<f64>,
+    /// The Blue High Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue_high_soft: Option<f64>,
     /// The hue part of the HSL qualifier is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_hue: Option<bool>,
@@ -6950,7 +7076,16 @@ pub struct GradeNodeChange {
     /// The luminance part of the HSL qualifier is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_lum: Option<bool>,
-    /// The key of the HSL qualifier is turned over: 1 minus it.
+    /// The red part of the RGB qualifier is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red: Option<bool>,
+    /// The green part of the RGB qualifier is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green: Option<bool>,
+    /// The blue part of the RGB qualifier is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue: Option<bool>,
+    /// The key of the qualifier is turned over: 1 minus it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_invert: Option<bool>,
     /// The gain of the key of the qualifier in the key of the corrector,
@@ -7018,7 +7153,7 @@ pub enum GradePalette {
     /// The Key Input, the Qualifier controls and the Key Output, or the
     /// values of a key mixer.
     Key,
-    /// The HSL qualifier of the corrector.
+    /// The qualifier of the corrector: its mode and its ranges.
     Qualifier,
     /// The Custom curves of the corrector and their Intensity, and the Hue
     /// and Sat curves.
@@ -7026,6 +7161,8 @@ pub enum GradePalette {
     /// The Magic Mask of the corrector: its clicks, their tracks, Invert
     /// Mask and Quality.
     MagicMask,
+    /// The Input Sizing of the clip.
+    Sizing,
 }
 
 /// The Custom curve that the Curves palette shows, and its link.
@@ -10199,7 +10336,7 @@ pub struct KindChange {
     /// to shine, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alpha_threshold: Option<f64>,
-    /// How wide a Glow is, from 0 to 3.
+    /// How wide a Glow is, from 0 to 10. The Inspector goes to 3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spread: Option<f64>,
     /// Multiplies a Glow's spread across by 1 + this and down by 1 − this,

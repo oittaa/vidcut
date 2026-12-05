@@ -543,6 +543,7 @@ impl Workspace {
             && played.is_some()
             && !self.window_controls(ui, &area_resp, picture)
             && !self.mask_controls(ui, &area_resp, picture)
+            && !self.qualifier_controls(ui, &area_resp, picture)
             && !self.reframe_controls(ui, &area_resp, picture)
             && !self.picture_controls(ui, &area_resp, picture)
             && !self.effect_controls(ui, &area_resp, picture)

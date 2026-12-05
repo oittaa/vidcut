@@ -846,6 +846,10 @@ The pictures:
 
 - `VideoFrames` decodes a placed layer as the player does. The shader places it at the size that it shows.
 - `place::Placing` maps each pixel of its frame back to the picture (`Placing::level`).
+  - `place::sized_back` maps a pixel back through the Input Sizing of the picture (`InputSizing`). `place::chain` puts it in front of the map of the Edit Sizing.
+  - Why one map: the two make one transform of the source ([spec §8.35](../spec.md#835-input-sizing-pp-295-3455-3460-34983500)). A crop between them would lose the picture outside the frame.
+  - `Picture::sampled` gives the Input Sizing of the frame (`InputSizing::at`). Its keyframes (`SizingKey`) blend as the keyframes of a corrector do, with `Dissolve::at`.
+  - `Sizing` holds Pan and Tilt in widths and heights of the frame. Why: a placement does not know the size of the timeline, and the draw can be smaller.
 - The coverage of a pixel is the product of the smoothed edges, the soft crop edges and the opacity (`place::Placing::at`).
   - The shader finds the distance of each edge in pixels (`cut`). A coverage that is not more than the rounding error of these numbers is 0.
   - Why: with Use Alpha off, an effect divides the colors by the alpha (`effect_taken`). A rounding error then gives the full color to a pixel outside the picture.
@@ -902,7 +906,7 @@ Dynamic Zoom and keyframes (D75):
 - `Placed` also holds the keyframe frame of the piece (`source`). On a clip with a speed, it is a frame of the retimed source.
 - `Picture::sampled` reads each keyed value of the picture at that frame.
 - `Effect::sampled` reads each keyed value of an effect at that frame. `Working::of` then builds the work of the effect from plain values.
-- `layer_size` fits the layer for the closer Dynamic Zoom box (`DynamicZoom::closest`), the largest zoom key and the map (`place::detail`).
+- `layer_size` fits the layer for the closer Dynamic Zoom box (`DynamicZoom::closest`), the largest zoom key, the largest Input Sizing scale (`InputSizing::largest_scale`) and the map (`place::detail`).
 - The viewer and the export both take this `Placing`. Thus there is one draw path.
 - The composition of a `Placed` picture holds the motion paths of its patterns ([model](model.md#motion-paths)).
   - `place::Placing` takes the keyframe frame to the frame of the file with the clock of the piece (`Placed.clock`, `FileClock::frame`). `Pattern::area_at` then gives the box of the pattern there.
@@ -1157,7 +1161,9 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - `shape_of` tells if the key of a node is one value for all pixels (`Shape::Flat`) or a texture (`Shape::Map`). Flat keys fold on the CPU and cost no pass.
   - A `KeyFold` pass folds a texture key with `fs_key_fold`. A node with windows and no key input keeps its one `Key` pass.
   - A `Qualify` pass makes the key of a qualifier with `fs_key_qualify`, from the picture that comes into the node (`Qualifying`).
-    - A node with only a qualifier, with its three parts on and the Qualifier row at its usual values, keeps its one `Qualify` pass. It applies the Key Output.
+    - `Qualifier::parts` gives the parts that are on in the mode (`QualifierMode`). In `Lum`, the Hue and Sat parts are off.
+    - In `Rgb`, the pass takes the smallest key of the channels that are on (`Qualifier::rgb_edges`). In `Hsl` and `Lum`, it takes the product of the parts.
+    - A node with only a qualifier, with all its parts on and the Qualifier row at its usual values, keeps its one `Qualify` pass. It applies the Key Output (`Qualifier::all_on`). A `Lum` qualifier always folds.
     - Why: this key goes out with no remap, as measured. Each other qualifier key folds, and the fold gives the remap ([spec §8.28](../spec.md#828-qualifier-pp-32383256-3263-3436)).
   - A `Mask` pass makes the key of a Magic Mask with `fs_mask_key`, from the maps of the frame (`Masking`). A `KeyFold` always follows it ([analysis](analysis.md#subject-masks)).
     - A Magic Mask with no map of the frame is the flat key 1 (`unmapped`). It needs no pass.
@@ -1239,6 +1245,10 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - Neural mode runs `auto_color::balance` in `vidcut-av` to give six `exposure` and three `white` values (`AutoResult::Neural`). With `gpu.acceleration` on, it runs in `compute::ops` and a GPU failure returns an error that names `gpu.acceleration`. With it off, the CPU runs the model.
   - Legacy mode runs `auto_color::balance` in `vidcut-core` to give Lift and Gain (`AutoResult::Legacy`).
   - `ops::grade::auto_color` writes the `AutoColor` tool in neural mode, or Lift and Gain in legacy mode.
+- `grade.qualifier.pick` is the picker of the RGB and LUM modes ([spec §8.28](../spec.md#828-qualifier-pp-32383256-3263-3436)):
+  - `editor::qualifier_pick_looks` makes the `RenderPlan` of one frame, as for Auto Color in neural mode (`node_input_plan`). The corrector is at its usual values, and the plan stops at the node. A locked node gets an error before the render.
+  - `Env::picked_color` renders that frame in float and reads the pixel at `place`. `PICKS` keeps recent results keyed by plan and place.
+  - `Qualifier::picked` sets the ranges around the place of the pixel (`Qualifier::place`), with `QUALIFIER_RGB_PICK` or `QUALIFIER_LUM_PICK`. `ops::grade::qualifier_pick` writes them as `grade.set` does.
 - The Auto Color tool (`Corrector::auto_color`) holds `exposure` and `white` numbers (`grade_auto`).
   - `ToolGrading` passes `exposure` and `white_scale` directly to `fs_grade` and `fs_grade_stats`.
   - `fs_grade` applies the tool first, before step 1. `fs_grade_stats` also applies it. Thus the tone stage filters the luma that it changes.
@@ -1371,6 +1381,9 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - A new keyframe of a window takes the window on its frame with its Frame mode keyframes (`GradeWindow::placed_at`).
   - `window` limits a request to the keyframes of one window. Without it, a request acts on the node and on each window (`ops::grade_keys`).
   - The Keyframes panel shows one row for each node, with the keyframes of the node and of its windows (`GradeNode::marks`).
+  - `ops::input_sizing` changes the Input Sizing keyframes for a request with `sizing`. They are on the picture of the clip, not in the grade (`InputSizing::keys`).
+  - Why not in the grade: a color group makes a new grade from the clip grade (`ops::color_groups::graded`). The Input Sizing stays with the clip.
+  - The Sizing track of the panel has the number `SIZING`. In All mode, `key_commands` sends a request for the nodes and one for the Sizing track, in one `apply`.
 - `grade.set` and `grade.printer` change the values with `GradeNode::change_at`:
   - The keyframe on or before `at` changes (`GradeNode::changed_key`). Before the first keyframe, the corrector itself changes.
   - A Static keyframe, or the corrector itself, and the Dynamic keyframe right after it are a pair.
