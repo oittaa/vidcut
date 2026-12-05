@@ -12,7 +12,7 @@ use vidcut_core::time::format_timecode;
 use super::color_groups::group_items;
 use super::theme;
 use super::tiles;
-use super::versions::{version_items, version_label};
+use super::versions::{remote_in_use, version_items, version_label};
 use super::workspace::{Workspace, dim};
 use crate::live::PlayerId;
 
@@ -41,6 +41,7 @@ struct Thumb {
     codec: Option<String>,
     group: Option<String>,
     version: String,
+    remote: Option<usize>,
 }
 
 fn look(p: &Project, settings: &[u8], c: &Clip, m: Option<&Media>) -> String {
@@ -92,7 +93,8 @@ fn thumbs(p: &Project, filtered: bool) -> Vec<Thumb> {
                 name: p.clip_name(c).unwrap_or_default(),
                 codec,
                 group: c.color_group.clone(),
-                version: version_label(c),
+                version: version_label(p, c),
+                remote: remote_in_use(c),
             }
         })
         .collect()
@@ -128,6 +130,9 @@ impl Workspace {
         let group = self.current_color_group();
         let mut grouping = None;
         let mut versioning = None;
+        let tied = (current.map(|i| &list[i])).and_then(|t| Some((t.media.as_str(), t.remote?)));
+        let sharing = |t: &Thumb| tied == Some((t.media.as_str(), t.remote.unwrap_or(0)));
+        let shared = list.iter().filter(|t| sharing(t)).count() > 1;
         let shown = egui::ScrollArea::horizontal()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -183,11 +188,32 @@ impl Workspace {
                                 true => format!("{}  {text}", egui_phosphor::regular::LINK),
                                 false => text.to_string(),
                             };
-                            let under = ui.add(
-                                egui::Label::new(RichText::new(text).small().color(shade))
-                                    .truncate()
-                                    .sense(Sense::click()),
-                            );
+                            let badge = grading && shared && sharing(t);
+                            let label = |ui: &mut egui::Ui| {
+                                ui.add(
+                                    egui::Label::new(RichText::new(&text).small().color(shade))
+                                        .truncate()
+                                        .sense(Sense::click()),
+                                )
+                            };
+                            let under = match badge {
+                                false => label(ui),
+                                true => {
+                                    let link = RichText::new(egui_phosphor::regular::LINK)
+                                        .small()
+                                        .color(theme::REMOTE_LINK);
+                                    let right = egui::Layout::right_to_left(egui::Align::Center);
+                                    let left = egui::Layout::left_to_right(egui::Align::Center);
+                                    ui.horizontal(|ui| {
+                                        ui.with_layout(right, |ui| {
+                                            ui.label(link);
+                                            ui.with_layout(left, label).inner
+                                        })
+                                        .inner
+                                    })
+                                    .inner
+                                }
+                            };
                             if under.double_clicked() {
                                 cycle = true;
                             }

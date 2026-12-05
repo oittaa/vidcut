@@ -923,6 +923,7 @@ impl Editor {
         if masked(&working) {
             masks_refreshed(&mut working);
         }
+        ops::grade_versions::linked(&self.project, &mut working);
         need_timeline(&mut working)?;
         let label = match (&request, parts.as_slice()) {
             (Request::Apply { label: None, .. }, [one]) => one.clone(),
@@ -6490,10 +6491,11 @@ fn mutate(
         Request::GradeVersionAdd {
             clips,
             name,
+            kind,
             first_mark_only,
         } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            ops::grade_versions::add(p, &ids, name.as_deref(), *first_mark_only)?;
+            ops::grade_versions::add(p, &ids, name.as_deref(), *kind, *first_mark_only)?;
             Value::Null
         }
         Request::GradeVersionNext { clips } => {
@@ -6506,28 +6508,50 @@ fn mutate(
             ops::grade_versions::step(p, &ids, false)?;
             Value::Null
         }
-        Request::GradeVersionRemoveUnused { clips } => {
+        Request::GradeVersionLoad {
+            clips,
+            version,
+            kind,
+        } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            ops::grade_versions::remove_unused(p, &ids)?;
-            Value::Null
-        }
-        Request::GradeVersionLoad { clips, version } => {
-            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            ops::grade_versions::load(p, &ids, *version)?;
+            ops::grade_versions::load(p, &ids, *version, *kind)?;
             Value::Null
         }
         Request::GradeVersionRename {
             clips,
             version,
             name,
+            kind,
         } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            ops::grade_versions::rename(p, &ids, *version, name)?;
+            ops::grade_versions::rename(p, &ids, *version, name, *kind)?;
             Value::Null
         }
-        Request::GradeVersionRemove { clips, version } => {
+        Request::GradeVersionRemove {
+            clips,
+            version,
+            kind,
+        } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            ops::grade_versions::remove(p, &ids, *version)?;
+            ops::grade_versions::remove(p, &ids, *version, *kind)?;
+            Value::Null
+        }
+        Request::GradeVersionRemoveUnused { clips } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::remove_unused(p, &ids)?;
+            Value::Null
+        }
+        Request::GradeVersionToLocal { clips, version } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::to_local(p, &ids, *version)?;
+            Value::Null
+        }
+        Request::GradeVersionUse { kind } => {
+            ops::grade_versions::use_kind(p, *kind)?;
+            Value::Null
+        }
+        Request::GradeVersionCopy { to } => {
+            ops::grade_versions::copy_all(p, *to)?;
             Value::Null
         }
         Request::GalleryAlbumRemove { album } => {
@@ -8137,6 +8161,7 @@ fn add_media(
         markers: Vec::new(),
         removed: false,
         matte: matte.cloned(),
+        remote_versions: Vec::new(),
     });
     files.note(p, p.media.len() - 1);
     (id, subclips)
@@ -9119,6 +9144,17 @@ fn place_imported(
         let id = clip_id(p, &c.id);
         clips.push(id.clone());
         made.insert(c.key, (id.clone(), track_of(&c.track)));
+        if let Some(i) = p.media.iter().position(|x| x.id == m.id)
+            && p.media[i].remote_versions.is_empty()
+        {
+            p.media[i].remote_versions = c.remote_versions.clone();
+        }
+        let held = p.media(&m.id).map_or(0, |x| x.remote_versions.len());
+        let versions = match &c.versions {
+            Some(v) if v.remote && v.current > held => None,
+            Some(v) => Some(v.clone()),
+            None => ops::grade_versions::new_versions(p, &m.id, c.video),
+        };
         let track = p.track_mut(&track_of(&c.track)).expect("made above");
         track.clips.push(Clip {
             id,
@@ -9145,7 +9181,7 @@ fn place_imported(
             linked_at: c.link.and(c.linked_at),
             color_group: c.color_group.clone().filter(|_| keep_ids),
             angle: None,
-            versions: c.versions.clone(),
+            versions,
         });
         placed.insert(track_of(&c.track));
     }
@@ -12428,6 +12464,9 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
             return Err(Error::invalid(format!("give {most} version names at most")));
         }
         p.settings.version_names = names;
+    }
+    if let Some(on) = set.remote_versions {
+        p.settings.remote_versions = on;
     }
     if let Some(names) = &set.node_stack_layers {
         let most = ops::grade::NODE_STACK_LAYERS;

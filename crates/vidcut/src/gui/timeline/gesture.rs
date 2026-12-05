@@ -1810,6 +1810,7 @@ mod tests {
             still_secs: None,
             removed: false,
             matte: None,
+            remote_versions: Vec::new(),
         }
     }
 

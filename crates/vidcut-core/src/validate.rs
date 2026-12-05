@@ -156,6 +156,9 @@ pub fn violations(p: &Project) -> Vec<String> {
         if !ids.insert(m.id.as_str()) {
             v.push(format!("duplicate id {}", m.id));
         }
+        if let Some(why) = crate::ops::grade_versions::store_problem(&m.remote_versions) {
+            v.push(format!("{}: {why}", m.id));
+        }
     }
     let mut seen_tracks = HashSet::new();
     let buses = p.buses();
@@ -594,7 +597,8 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
         {
             v.push(format!("{} has a Pre-Clip grade of its own", c.id));
         }
-        if let Some(why) = (c.versions.as_ref()).and_then(crate::ops::grade_versions::problem) {
+        let versions = c.versions.as_ref();
+        if let Some(why) = versions.and_then(|x| crate::ops::grade_versions::problem(p, c, x)) {
             v.push(format!("{}: {why}", c.id));
         }
     }
@@ -738,7 +742,11 @@ fn shared(p: &Project, v: &mut Vec<String>) {
     });
     let timelines =
         (p.timelines.iter()).filter_map(|t| Some(("timeline", t.id.as_str(), t.grade.as_ref()?)));
-    for (kind, id, g) in clips.chain(groups).chain(timelines) {
+    let media = (p.media.iter()).flat_map(|m| {
+        (m.remote_versions.iter())
+            .filter_map(move |x| Some(("media", m.id.as_str(), x.grade.as_ref()?)))
+    });
+    for (kind, id, g) in clips.chain(groups).chain(timelines).chain(media) {
         for d in g.every_node() {
             let Some(n) = d.shared else { continue };
             match part(n) {

@@ -888,6 +888,9 @@ fn export_with(
                 if let Some(v) = &c.versions {
                     meta["versions"] = json!(v);
                 }
+                if let Some(r) = m.map(|m| &m.remote_versions).filter(|r| !r.is_empty()) {
+                    meta["remote_versions"] = json!(r);
+                }
                 if m.is_some_and(Media::is_still) {
                     meta["source_in"] = json!(c.source_at(s));
                 }
@@ -1483,6 +1486,10 @@ fn compound_item(
     if let Some(x) = &c.versions {
         v["metadata"][VIDCUT]["versions"] = json!(x);
     }
+    let remote = p.media(&c.media).map(|m| &m.remote_versions);
+    if let Some(r) = remote.filter(|r| !r.is_empty()) {
+        v["metadata"][VIDCUT]["remote_versions"] = json!(r);
+    }
     if let Some(n) = c.angle {
         v["metadata"][VIDCUT]["angle"] = json!(n);
     }
@@ -1679,6 +1686,7 @@ pub struct ImportedClip {
     pub linked_at: Option<i64>,
     pub color_group: Option<String>,
     pub versions: Option<crate::model::GradeVersions>,
+    pub remote_versions: Vec<crate::model::GradeVersion>,
     pub effects: Vec<Value>,
     pub audio_effects: Vec<Value>,
     pub generator: Option<Value>,
@@ -1783,6 +1791,7 @@ impl ImportedClip {
             linked_at: item["metadata"][VIDCUT]["linked_at"].as_i64(),
             color_group: our_str(item, "color_group"),
             versions: our_versions(item),
+            remote_versions: our_remote_versions(item),
             effects: Vec::new(),
             audio_effects: Vec::new(),
             generator: None,
@@ -2453,9 +2462,25 @@ fn our_versions(item: &Value) -> Option<crate::model::GradeVersions> {
     for x in &mut v.local {
         x.grade.iter_mut().for_each(Grade::unshared);
     }
-    crate::ops::grade_versions::problem(&v)
-        .is_none()
-        .then_some(v)
+    let held = our_remote_versions(item).len();
+    let fits = !v.remote || (1..=held).contains(&v.current);
+    let fine = crate::ops::grade_versions::local_problem(&v).is_none();
+    (fits && fine).then_some(v)
+}
+
+fn our_remote_versions(item: &Value) -> Vec<crate::model::GradeVersion> {
+    let Some(v) = item["metadata"][VIDCUT].get("remote_versions") else {
+        return Vec::new();
+    };
+    let mut v: Vec<crate::model::GradeVersion> =
+        serde_json::from_value(v.clone()).unwrap_or_default();
+    for x in &mut v {
+        x.grade.iter_mut().for_each(Grade::unshared);
+    }
+    match crate::ops::grade_versions::store_problem(&v) {
+        None => v,
+        Some(_) => Vec::new(),
+    }
 }
 
 fn our_picture(item: &Value) -> Option<Picture> {

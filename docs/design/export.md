@@ -1565,20 +1565,27 @@ Clips that share a Pre-Clip and a Post-Clip grade ([spec §8.33](../spec/color-g
 
 The versions of the grade of a clip ([spec §8.36](../spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)):
 
-- `Clip::versions` holds `GradeVersions`: the local versions (`GradeVersion`) and the number of the version in use.
-  - The version in use holds no grade. Its grade is `Picture::grade`.
+- `Clip::versions` holds `GradeVersions`: the local versions (`GradeVersion`), the number of the version in use, and `remote`.
+  - The grade of the version in use is `Picture::grade`. A local version in use holds no grade.
   - The render, the stills, the copies and each grade request read and write `Picture::grade`. A version adds no case to them.
-  - `Clip::grades` and `Clip::grades_mut` give the grade of the clip and the grades of its other versions.
-  - `ops::grade::count_layers` and `ops::shared::each_node` walk them. A stored version then keeps its layers and its shared nodes current.
-- `ops::grade_versions` holds the edits: `add`, `load`, `step`, `rename`, `remove` and `remove_unused`.
-  - `load` and `step` put the grade of the clip into the version that it leaves. They then move the grade of the new version into `Picture::grade` (`ops::grade::put_whole`).
-  - `fresh_name` gives the name of a new version. A delete first gives each version with no name its shown name (`fix_names`).
-  - `validate` refuses a version list with no version, a wrong `current`, or a grade in the version in use (`ops::grade_versions::problem`).
-- OTIO keeps `Clip::versions` in the metadata of vidcut. The import unlinks the shared nodes in each version (`Grade::unshared`).
+  - `Clip::grades` and `Clip::grades_mut` give the grade of the clip and the grades of its other local versions.
+- `Media::remote_versions` holds the remote versions of a media item, each with its grade. The clips that use one share it.
+  - `ops::grade_versions::linked` runs after each request, after the shared nodes and the masks. It compares each clip that uses a remote version with the clip before the request.
+  - A clip whose grade changed and whose version did not change gives its grade to the remote version. Then each clip that uses a remote version gets its grade.
+  - A new clip and a clip that changed its version get the grade of the remote version.
+  - `ops::grade::count_layers` and `ops::shared::each_node` walk the remote versions too. A stored version then keeps its layers and its shared nodes current.
+- `ops::grade_versions` holds the edits.
+  - `switched` puts the grade of the clip into the version that it leaves (`stash`). It then puts the grade of the new version into `Picture::grade` (`enter`, `ops::grade::put_whole`).
+  - `fresh_name` gives the name of a new version.
+  - A delete or a move of versions first gives each version with no name its shown name (`fix_names`). The numbers of the remote versions that clips use then change with the list (`renumbered`).
+  - `for_new_clip` gives a new clip remote version 1 while the project setting `remote_versions` is on.
+  - `validate` refuses a wrong `current` and a grade in the local version in use (`ops::grade_versions::problem`). It also refuses a remote clip with a grade that is not its remote grade.
+- OTIO keeps `Clip::versions`, and the remote versions of the media of the clip, in the metadata of vidcut. The import unlinks the shared nodes in each version (`Grade::unshared`).
 - The GUI:
-  - `version_items` draws Local Versions in the menu of the thumbnail at the playhead. `Workspace::version_act` sends their requests.
+  - `version_items` draws the version items in the menu of the thumbnail at the playhead. `Workspace::version_act` sends their requests.
   - `Versions` holds the New Version and the Version Name dialogs (`version_name_window`).
   - `Workspace::grade_version_menu` is Color > Grade Version. `strip_targets` gives the selected thumbnails and the clip at the playhead.
+  - While two clips or more use the remote version of the clip at the playhead, their thumbnails show a link badge (`theme::REMOTE_LINK`).
 
 ## Compositions
 

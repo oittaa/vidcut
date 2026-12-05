@@ -397,7 +397,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
     }
     let sound = (audio && !video).then(|| lead_sound(media, src.lead_sound));
     let id = p.alloc_clip_id();
-    Ok(Clip {
+    let mut c = Clip {
         id,
         media: src.media.clone(),
         start: 0,
@@ -423,7 +423,9 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         color_group: None,
         angle: None,
         versions: None,
-    })
+    };
+    grade_versions::for_new_clip(p, &mut c);
+    Ok(c)
 }
 
 fn lead_sound(m: &Media, k: usize) -> ClipAudio {

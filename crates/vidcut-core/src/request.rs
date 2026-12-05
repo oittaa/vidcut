@@ -20,8 +20,8 @@ use crate::model::{
     RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode, Stabilizing, SubPixel,
     Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType,
     TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping,
-    TransformSpace, TransformToneMapping, VignetteMode, VignetteShape, WindowFind, WindowKind,
-    WindowMethod, WindowTrack, ZoomBox,
+    TransformSpace, TransformToneMapping, VersionKind, VignetteMode, VignetteShape, WindowFind,
+    WindowKind, WindowMethod, WindowTrack, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -5345,18 +5345,24 @@ pub enum Request {
     ColorGroupCollapse { clips: OneOrMany<ClipRef> },
     /// Add a version of the grade of each clip: a copy of the version in
     /// use, with its keyframes and its tracks. Each clip then uses the new
-    /// version, the last in its list.
+    /// version, the last in its list. Clips of one media item get one new
+    /// remote version.
     #[serde(rename = "grade.version.add")]
     GradeVersionAdd {
         clips: OneOrMany<ClipRef>,
-        /// Left out: `Version` and the number of versions of the clip with
-        /// the new one, or the next number that no version has as its name.
+        /// Left out: `Version` and the number of versions of its kind with
+        /// the new one, or the next number that no version of that kind
+        /// has as its name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         /// Copy the first mark only: each node and each window of the new
         /// version keeps only its first keyframe.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         first_mark_only: bool,
+        /// The kind of the version. Left out: the kind of the version in
+        /// use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<VersionKind>,
     },
     /// Load a version: each clip uses that version of its grade. The
     /// version that it leaves keeps its grade.
@@ -5366,38 +5372,78 @@ pub enum Request {
         /// The number of the version, from 1. Version 1 is the default
         /// version.
         version: usize,
+        /// The kind of the version. Left out: the kind of the version in
+        /// use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<VersionKind>,
     },
-    /// Rename a version of the grade of each clip.
+    /// Rename a version of the grade of each clip. A remote version gets
+    /// the name for each clip of its media.
     #[serde(rename = "grade.version.rename")]
     GradeVersionRename {
         clips: OneOrMany<ClipRef>,
         /// The number of the version, from 1.
         version: usize,
         name: String,
+        /// The kind of the version. Left out: the kind of the version in
+        /// use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<VersionKind>,
     },
-    /// Delete a version of the grade of each clip. The version in use
-    /// stays.
+    /// Delete versions of the grade of each clip. The version in use stays,
+    /// and so does a remote version that another clip uses.
     #[serde(rename = "grade.version.remove")]
     GradeVersionRemove {
         clips: OneOrMany<ClipRef>,
-        /// The number of the version, from 1: not the version in use. Left
-        /// out: each version but the version in use, which then becomes
-        /// version 1.
+        /// The number of the version, from 1: not a version in use. Left
+        /// out: each version but the versions in use. The version in use
+        /// then becomes version 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         version: Option<usize>,
+        /// The kind of the versions. Left out: with `version`, the kind of
+        /// the version in use; without it, both kinds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<VersionKind>,
     },
-    /// Next: each clip loads the version after the version in use. A clip
+    /// Next: each clip loads the next version of the kind in use. A clip
     /// on its last version stays on it.
     #[serde(rename = "grade.version.next")]
     GradeVersionNext { clips: OneOrMany<ClipRef> },
-    /// Previous: each clip loads the version before the version in use. A
-    /// clip on its first version stays on it.
+    /// Previous: each clip loads the version before the version in use, of
+    /// the same kind. A clip on its first version stays on it.
     #[serde(rename = "grade.version.previous")]
     GradeVersionPrevious { clips: OneOrMany<ClipRef> },
-    /// Delete Unused Versions: delete each version of each clip but the
-    /// version in use, which then becomes version 1.
+    /// Delete Unused Versions: delete the versions of the kind in use that
+    /// no clip uses. The version in use then becomes version 1.
     #[serde(rename = "grade.version.remove_unused")]
     GradeVersionRemoveUnused { clips: OneOrMany<ClipRef> },
+    /// Copy to Local: copy a remote version of each clip into its last
+    /// local version, which keeps its name. Each clip then uses that local
+    /// version.
+    #[serde(rename = "grade.version.to_local")]
+    GradeVersionToLocal {
+        clips: OneOrMany<ClipRef>,
+        /// The number of the remote version, from 1. Left out: the version
+        /// in use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<usize>,
+    },
+    /// Use Local Grades or Use Remote Grades: each clip of the timeline
+    /// uses version 1 of that kind. A clip with no version of that kind
+    /// gets an ungraded version 1.
+    #[serde(rename = "grade.version.use")]
+    GradeVersionUse { kind: VersionKind },
+    /// Copy Remote Grades to Local, or Copy Local Grades to Remote: each
+    /// clip of the timeline copies its grade into a version of the other
+    /// kind, and then uses it. A remote grade goes into the last local
+    /// version. A local grade goes into the last remote version of the
+    /// media, and for clips of one media item, the last clip of the
+    /// timeline gives it.
+    #[serde(rename = "grade.version.copy")]
+    GradeVersionCopy {
+        /// The kind that gets the grades.
+        to: VersionKind,
+    },
     /// Change Label: give a still a label. The label shows under its still
     /// ID. An empty label takes the label away.
     #[serde(rename = "gallery.label")]
@@ -9790,6 +9836,10 @@ pub struct ProjectSet {
     /// name loses its spaces at its ends, and an empty name drops out.
     #[serde(default)]
     pub version_names: Option<Vec<String>>,
+    /// The clips that come onto a timeline from now on use remote versions
+    /// of their grades, not local versions.
+    #[serde(default)]
+    pub remote_versions: Option<bool>,
     /// Download the models of the Retime Process and the upscaler that the
     /// timeline then uses, if this computer doesn't have them yet.
     #[serde(default)]

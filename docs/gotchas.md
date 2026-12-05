@@ -775,6 +775,16 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - A clip had keyframes on three frames. Create New Version with "Copy the first mark only" gave a version with each of them and its values.
   - The manual says that this choice copies only the first keyframe (p. 3357).
   - vidcut: "Copy First Mark Only" keeps the first keyframe of each node and each window ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
+- **A delete of a remote version that another clip uses leaves that clip with no grade.**
+  - One clip deleted a remote version that another clip of its source used. The other clip then had no version and no grade, with no warning.
+  - vidcut: `grade.version.remove` refuses a remote version that another clip uses. Delete All Versions keeps it ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
+- **Delete Unused Versions deletes no remote version.**
+  - A clip used a remote version. Delete Unused Versions left the other remote versions of its source, which no clip used.
+  - The manual says that it deletes the unused versions of the kind in use (p. 3360).
+  - vidcut: `grade.version.remove_unused` deletes the remote versions that no clip uses ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
+- **Use Local Grades and Copy Remote Grades To Local are not undo steps.**
+  - The manual says so (p. 3356).
+  - vidcut: `grade.version.use` and `grade.version.copy` are each one undo step ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
 - **A copy of a shared node in the timeline grade does not show a change from a clip.**
   - A copy in a clip was turned off. The node of the timeline grade did not turn grey.
   - Ctrl+D on that node then turned the copies in the clips on. Thus the node was off, and only its drawing was old.
