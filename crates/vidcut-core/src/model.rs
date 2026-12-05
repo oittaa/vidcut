@@ -261,6 +261,10 @@ pub struct Timeline {
     /// there are none.
     #[serde(default)]
     pub vcas: Vec<Vca>,
+    /// The Automation button. On, playback and the export follow the
+    /// automation points of its audio tracks. Left out when it is off.
+    #[serde(default)]
+    pub automation: bool,
     /// Video tracks `V1…` first, then audio tracks `A1…`.
     pub tracks: SharedVec<Track>,
     /// Timeline In/Out marks.
@@ -577,6 +581,8 @@ struct TimelineOut<'a> {
     monitor: Option<&'a str>,
     #[serde(skip_serializing_if = "<[Vca]>::is_empty")]
     vcas: &'a [Vca],
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    automation: bool,
     tracks: &'a [Track],
     #[serde(skip_serializing_if = "Marks::is_empty")]
     marks: &'a Marks,
@@ -600,6 +606,7 @@ impl<'a> TimelineOut<'a> {
             buses: t.buses.as_deref(),
             monitor: t.monitor.as_deref(),
             vcas: &t.vcas,
+            automation: t.automation,
             tracks: s.tracks,
             marks: s.marks,
             markers: s.markers,
@@ -2805,6 +2812,14 @@ pub struct Track {
     /// track of a compound clip. Left out when it is on none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vca: Option<String>,
+    /// The automation of an audio track: its fader, its pan and its mute
+    /// over time. Not on a track of a compound clip. Left out when it has
+    /// no points.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::automation::Automation::is_empty"
+    )]
+    pub automation: crate::automation::Automation,
     /// A name shown in the track header and the mixer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -14229,6 +14244,7 @@ impl Project {
             buses: None,
             monitor: None,
             vcas: Vec::new(),
+            automation: false,
             tracks: Self::fresh_tracks(),
             marks: Marks::default(),
             markers: Vec::new(),
@@ -14426,11 +14442,51 @@ impl Project {
     }
 
     pub fn in_mix(&self, t: &Track, any_solo: bool) -> bool {
-        t.in_mix(self.vca_level(t.vca.as_deref()), any_solo)
+        t.in_mix(
+            self.held_muted(t),
+            self.vca_level(t.vca.as_deref()),
+            any_solo,
+        )
+    }
+
+    pub fn automation_on(&self) -> bool {
+        self.timeline().is_some_and(|t| t.automation)
+    }
+
+    pub fn followed<'a>(&self, t: &'a Track) -> &'a crate::automation::Automation {
+        static NONE: crate::automation::Automation = crate::automation::Automation::NONE;
+        match self.automation_on() {
+            true => &t.automation,
+            false => &NONE,
+        }
+    }
+
+    pub fn held_muted(&self, t: &Track) -> bool {
+        t.muted && self.followed(t).mute.is_empty()
     }
 
     pub fn audible(&self, t: &Track, any_solo: bool) -> bool {
-        self.in_mix(t, any_solo) && !crate::validate::fader_silent(self.fader_db(t))
+        self.in_mix(t, any_solo) && !self.fader_silent(t)
+    }
+
+    pub fn fader_db_at(&self, t: &Track, frame: f64) -> f64 {
+        let own = self.followed(t).at(crate::automation::Param::Fader, frame);
+        own.unwrap_or(t.volume_db) + self.vca_level(t.vca.as_deref()).volume_db
+    }
+
+    pub fn audible_at(&self, t: &Track, any_solo: bool, frame: f64) -> bool {
+        let muted = self.followed(t).at(crate::automation::Param::Mute, frame) == Some(1.0);
+        self.in_mix(t, any_solo)
+            && !muted
+            && !crate::validate::fader_silent(self.fader_db_at(t, frame))
+    }
+
+    pub fn fader_silent(&self, t: &Track) -> bool {
+        let vca = self.vca_level(t.vca.as_deref()).volume_db;
+        match self.followed(t).fader.is_empty() {
+            true => crate::validate::fader_silent(t.volume_db + vca),
+            false => crate::validate::fader_silent(vca),
+        }
     }
 
     pub fn bus_db(&self, b: &Bus) -> f64 {
@@ -14922,6 +14978,7 @@ impl Track {
             outputs: first_bus(),
             sends: Vec::new(),
             vca: None,
+            automation: crate::automation::Automation::default(),
             name: None,
             transitions: Vec::new(),
             render_cache: true,
@@ -14940,8 +14997,8 @@ impl Track {
         self.kind == TrackKind::Audio
     }
 
-    pub fn in_mix(&self, vca: VcaLevel, any_solo: bool) -> bool {
-        !(self.muted || vca.muted) && (self.solo || vca.solo || self.solo_safe || !any_solo)
+    pub fn in_mix(&self, muted: bool, vca: VcaLevel, any_solo: bool) -> bool {
+        !(muted || vca.muted) && (self.solo || vca.solo || self.solo_safe || !any_solo)
     }
 
     pub fn clip_covering(&self, t: i64) -> Option<usize> {

@@ -1,5 +1,6 @@
 pub mod analysis;
 pub mod auto_color;
+pub mod automation;
 pub mod catalog;
 pub mod change;
 pub mod color_spaces;
@@ -17,6 +18,7 @@ pub mod effect_keys;
 pub mod equalizer;
 pub mod error;
 pub mod export;
+pub mod fader;
 pub mod fades;
 pub mod fingerprint;
 pub mod folder;

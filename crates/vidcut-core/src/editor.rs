@@ -24,8 +24,9 @@ use crate::ops::{self, ClipProps, Edge, Source};
 use crate::otio;
 use crate::render::RenderPlan;
 use crate::request::{
-    Changes, Client, ClientKind, ClipPart, ClipRef, Detect, Envelope, FindSpeech, HearFrom,
-    ImportMode, NewTrack, OneOrMany, ProjectSet, Request, Response, SourceParams, SpeechModel,
+    AutomationClear, Changes, Client, ClientKind, ClipPart, ClipRef, Detect, Envelope, FindSpeech,
+    HearFrom, ImportMode, NewTrack, OneOrMany, ProjectSet, Request, Response, SourceParams,
+    SpeechModel,
 };
 use crate::retime;
 use crate::shared::{Shared, SharedVec};
@@ -5824,6 +5825,70 @@ fn mutate(
             ops::buses::remove_send(p, track, bus)?;
             Value::Null
         }
+        Request::AutomationButton { on, at } => {
+            let on = on.unwrap_or(!p.automation_on());
+            let held =
+                !on && p.automation_on() && p.tracks.iter().any(|t| !t.automation.is_empty());
+            let at = match held {
+                true => speed_at(p, at.as_ref(), playhead, "automation.button")?,
+                false => 0,
+            };
+            ops::automation::button(p, on, at)?;
+            Value::Null
+        }
+        Request::AutomationAdd {
+            track,
+            param,
+            at,
+            value,
+        } => {
+            let at = speed_at(p, at.as_ref(), playhead, "automation.add")?;
+            let point = ops::automation::add(p, track, *param, at, *value)?;
+            json!({ "frame": point.frame, "value": point.value })
+        }
+        Request::AutomationSet {
+            track,
+            param,
+            at,
+            value,
+            by,
+            to,
+        } => {
+            let at = (at.to_vec().iter())
+                .map(|t| resolve(p, t, playhead))
+                .collect::<Result<Vec<_>>>()?;
+            let change = ops::automation::Change {
+                value: *value,
+                by: *by,
+                to: to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?,
+            };
+            ops::automation::set(p, track, *param, &at, &change)?;
+            Value::Null
+        }
+        Request::AutomationRemove { track, param, at } => {
+            let at = (at.as_ref())
+                .map(|a| {
+                    (a.to_vec().iter())
+                        .map(|t| resolve(p, t, playhead))
+                        .collect::<Result<Vec<_>>>()
+                })
+                .transpose()?;
+            ops::automation::remove(p, track, *param, at.as_deref())?;
+            Value::Null
+        }
+        Request::AutomationClear { track, mode, at } => {
+            let how = match mode {
+                AutomationClear::Reset => ops::automation::Clear::Reset,
+                AutomationClear::Hold => ops::automation::Clear::Hold(speed_at(
+                    p,
+                    at.as_ref(),
+                    playhead,
+                    "automation.clear",
+                )?),
+            };
+            ops::automation::clear(p, track, how)?;
+            Value::Null
+        }
         Request::VcaAssign { strip, vca } => {
             ops::vcas::assign(p, strip, vca.as_deref())?;
             Value::Null
@@ -9181,6 +9246,9 @@ fn unpack_compound(
     inner.compounds = std::mem::take(&mut p.compounds);
     inner.next_id = p.next_id.clone();
     at_project_rate(&inner, &mut t, &ids);
+    for s in &mut t.tracks {
+        s.automation = Default::default();
+    }
     let empty_tracks = HashMap::new();
     let ready = add_tracks(&mut inner, &t, true).and_then(|()| {
         place_imported(
@@ -9585,6 +9653,11 @@ fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -> Result<Va
                     x.vca = None;
                 }
             }
+            if t.automation
+                && let Some(open) = p.timeline_mut()
+            {
+                open.automation = true;
+            }
             p.settings.auto_format = false;
         }
     }
@@ -9812,6 +9885,7 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.equalizer = s.equalizer.clone();
                 track.pan = s.pan;
                 track.pan_on = s.pan_on;
+                track.automation = s.automation.clone();
             }
         }
         let buses = p.buses().into_owned();
@@ -12659,6 +12733,7 @@ pub fn query(
         ),
         Request::BusList {} => ops::buses::list(p),
         Request::VcaList {} => ops::vcas::list(p),
+        Request::AutomationList { track } => ops::automation::list(p, track.as_deref())?,
         Request::BinsList {} => json!(p.bins),
         Request::TimelineList {} => ops::timelines::list(p),
         Request::RenderList {} => ops::render::list(p),

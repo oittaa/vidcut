@@ -23,6 +23,7 @@ pub(super) struct PanOf {
     name: String,
     pan: f64,
     on: Option<bool>,
+    automated: bool,
 }
 
 impl PanOf {
@@ -32,7 +33,16 @@ impl PanOf {
             name: t.name.clone().unwrap_or_else(|| t.id.clone()),
             pan: t.pan,
             on: Some(t.pan_on),
+            automated: false,
         }
+    }
+
+    pub(super) fn at(mut self, automated: Option<f64>) -> Self {
+        if let Some(pan) = automated {
+            self.pan = pan;
+            self.automated = true;
+        }
+        self
     }
 
     pub(super) fn bus(b: &Bus) -> Self {
@@ -41,6 +51,7 @@ impl PanOf {
             name: b.name.clone(),
             pan: b.pan,
             on: None,
+            automated: false,
         }
     }
 
@@ -152,7 +163,10 @@ impl Workspace {
     }
 
     pub(super) fn pan_controls(&mut self, ui: &mut egui::Ui, it: PanOf) {
-        let pan = self.shown_pan(&it);
+        let pan = match it.automated {
+            true => it.pan,
+            false => self.shown_pan(&it),
+        };
         ui.horizontal(|ui| {
             ui.label("Pan");
             let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
@@ -165,9 +179,13 @@ impl Workspace {
             let x = rect.center().x + half * (pan / *PAN.end()) as f32;
             let color = match it.on {
                 Some(false) => c.text_dim,
+                _ if it.automated => theme::AUTOMATION,
                 _ => c.selection,
             };
             painter.circle_filled(pos2(x, rect.center().y), DOT, color);
+            if it.automated {
+                return;
+            }
             let r = r.on_hover_text("Drag To Pan, Double-Click To Open");
             if r.double_clicked() {
                 self.track_pan.dragging = None;

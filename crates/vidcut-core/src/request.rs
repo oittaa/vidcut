@@ -1050,9 +1050,11 @@ pub enum Request {
     },
     /// The timelines of the project, in the order they were made: each
     /// one's `id`, `name`, `bin`, `start` timecode, frame rate, size and
-    /// length, `own` when it has its own settings, and `render` when the
-    /// Export page renders its In/Out range. `open` is the id of the open
-    /// one, and `recent` lists the ids, the last opened first.
+    /// length, `own` when it has its own settings, `render` when the
+    /// Export page renders its In/Out range, `monitor` when playback plays
+    /// a bus other than `B1`, and `automation` when its Automation button
+    /// is on. `open` is the id of the open one, and `recent` lists the
+    /// ids, the last opened first.
     #[serde(rename = "timeline.list")]
     TimelineList {},
     /// Make an empty timeline and open it. Returns its `id`.
@@ -2238,6 +2240,97 @@ pub enum Request {
         track: String,
         /// The bus of the send (`B2`).
         bus: String,
+    },
+    /// The automation of the audio tracks of the open timeline: the points
+    /// of the fader, the pan and the mute of each track, with their frames
+    /// and values.
+    #[serde(rename = "automation.list")]
+    AutomationList {
+        /// The audio track (`A1`). Left out, each audio track.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        track: Option<String>,
+    },
+    /// The Automation button of the open timeline (F4). On, playback and
+    /// the export follow the points of the automation, and the points
+    /// take changes. Off, the points stay and have no effect, and each
+    /// control with points keeps its value at `at`.
+    #[serde(rename = "automation.button")]
+    AutomationButton {
+        /// Left out, the button changes to the other state.
+        #[serde(default)]
+        on: Option<bool>,
+        /// When the button goes off, the time of the values that the controls keep.
+        /// Left out, the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+    },
+    /// Add a point to the automation of an audio track, as Alt+click on
+    /// its line does. A point already on that frame takes the value. With
+    /// its first point, the control follows its points: in playback, in
+    /// the export and in the Mixer. Returns the point.
+    #[serde(rename = "automation.add")]
+    AutomationAdd {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The time of the point. Left out, the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// The value: dB for the fader, from -100 to 10, the pan from -100
+        /// to 100, and 1 (muted) or 0 for the mute. Left out, the value of
+        /// the control at that time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<f64>,
+    },
+    /// Change the points of automation of an audio track at the times
+    /// `at`: their value, or `by` an amount, or move one point `to` a time
+    /// between the points before and after it.
+    #[serde(rename = "automation.set")]
+    AutomationSet {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The times of the points.
+        at: OneOrMany<TimeSpec>,
+        /// The new value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<f64>,
+        /// Added to each value. The fader stops at -100 and 10 dB, and
+        /// the pan at -100 and 100.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<f64>,
+        /// The new time of the point.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<TimeSpec>,
+    },
+    /// Remove points of automation of an audio track: those at the times
+    /// `at`, or, without `at`, all points of the control. Without points,
+    /// the control has its own value again.
+    #[serde(rename = "automation.remove")]
+    AutomationRemove {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The times of the points.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<OneOrMany<TimeSpec>>,
+    },
+    /// Clear Track Automation: remove all points of automation of an audio
+    /// track.
+    #[serde(rename = "automation.clear")]
+    AutomationClear {
+        /// The audio track (`A1`).
+        track: String,
+        /// What the controls with points get.
+        mode: AutomationClear,
+        /// With `hold` and the Automation button on, the time of the
+        /// values that the controls keep. Left out, the playhead. With the
+        /// button off, `at` has no effect.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
     },
     /// The VCAs of the open timeline in the order of their numbers: each
     /// with its id, name, fader, mute, solo, the VCA it is on, and its
@@ -6929,6 +7022,16 @@ pub enum Request {
         #[serde(default)]
         rows: Option<BTreeMap<String, String>>,
     },
+    /// The automation rows of the timeline of the `audio` page: the
+    /// control that the row of each audio track shows while the Automation
+    /// button is on. Answers what `gui.state` does.
+    #[serde(rename = "gui.automation")]
+    GuiAutomation {
+        /// The control that the row of each audio track shows, as
+        /// `{"A1": "fader"}`. `none` shows the clips only. A track left
+        /// out keeps its control.
+        tracks: BTreeMap<String, AutomationRow>,
+    },
     /// The target track, as a click on a track header's name picks it:
     /// edit functions put clips there (spec D3). Answers what `gui.state`
     /// does.
@@ -7520,6 +7623,44 @@ pub enum PrinterColor {
     Yellow,
     /// Red, green and blue.
     Master,
+}
+
+/// What Clear Track Automation gives the controls that had points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationClear {
+    /// Their defaults: the fader at 0 dB, the pan at the middle, the mute
+    /// off.
+    Reset,
+    /// Their values at the time `at` while the Automation button is on.
+    /// While it is off, the values that they have.
+    Hold,
+}
+
+/// The control that the row of an audio track shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationRow {
+    /// The clips only.
+    None,
+    /// The fader.
+    Fader,
+    /// The pan.
+    Pan,
+    /// The mute.
+    Mute,
+}
+
+impl AutomationRow {
+    pub fn param(self) -> Option<crate::automation::Param> {
+        use crate::automation::Param;
+        match self {
+            AutomationRow::None => None,
+            AutomationRow::Fader => Some(Param::Fader),
+            AutomationRow::Pan => Some(Param::Pan),
+            AutomationRow::Mute => Some(Param::Mute),
+        }
+    }
 }
 
 /// The text under each picture of the Thumbnail timeline.
@@ -11720,6 +11861,7 @@ impl Request {
                 | Self::GuiPageTime { .. }
                 | Self::GuiState {}
                 | Self::GuiOnly { .. }
+                | Self::GuiAutomation { .. }
                 | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)
@@ -11801,6 +11943,7 @@ impl Request {
                     | Self::TrackList {}
                     | Self::BusList {}
                     | Self::VcaList {}
+                    | Self::AutomationList { .. }
                     | Self::BinsList {}
                     | Self::MarksGet {}
                     | Self::KeyframesList { .. }

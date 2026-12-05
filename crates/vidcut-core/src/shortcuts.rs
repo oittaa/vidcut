@@ -186,6 +186,7 @@ actions! {
     Crop "crop",
     DynamicZoom "dynamic_zoom",
     ViewerOverlay "viewer_overlay",
+    Automation "automation",
     VoiceIsolation "voice_isolation",
     Ducking "ducking",
     ChangeDuration "change_duration",
@@ -1577,6 +1578,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["Alt", "Wheel"],
         "Turn the clip's picture",
         Some("While Transform's handles show, 1° a notch; with Shift too, 15°."),
+    ),
+    own(
+        Clips,
+        Action::Automation,
+        &["F4"],
+        "Automation on or off",
+        Some("On the Audio page, the rows of the audio tracks show their automation."),
     ),
     own(
         Clips,
