@@ -136,7 +136,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Select clips, Alt+Shift+V | yes (p. 719) | yes (pp. 899–900) | §8.1 | Cut page |
 | Shift+V, Ctrl and the arrow keys | not named | yes (p. 900) | §8.1 | Cut page; [moves](../todo/edit-page.md) |
 | Select edits, V and U | yes (p. 720) | yes (pp. 900–902) | §8.1 | Cut page |
-| Several selected edits | Ctrl+click selects them (p. 720); a trim of several is not named | yes (pp. 1078–1082) | §8.1 | both pages, with the trim of several |
+| Several selected edits | Ctrl+click selects them (p. 720); a trim rolls them all (measured) | yes (pp. 1078–1082) | §8.1 | both pages, with the trim of several |
 | Move clips | the rules of Track 1 (pp. 720–723) | the Selection tool overwrites (pp. 943–945) | §8.2 | Cut page |
 | Copy, cut, paste | yes (p. 723) | yes, with other rules for the track (pp. 953–954) | §8.3 | Cut page |
 | Delete | ripples on Track 1, up to the clips over the gap (p. 725; measured) | on a Mac, Delete lifts and Forward Delete ripples (p. 909); measured on Windows, Backspace lifts, and Delete and Shift+Backspace ripple | §8.4, D9 | both pages |

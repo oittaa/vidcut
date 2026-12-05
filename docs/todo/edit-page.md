@@ -41,5 +41,6 @@
 - Trims through the Source Viewer (pp. 947–948). A new In or Out of an open timeline clip resizes the clip, or ripples with the Trim tool. Shift slips it.
 - Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
 - Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
+- Measure a plain click on a clip or an edit of a selection of several, on each page. 1 Cut page case of each kept the selection.
 - Measure the timeline marks after Insert, Overwrite and Place On Top on the Cut page.
 - Measure Insert and Place On Top with a lone timeline Out and more picture-only files.
