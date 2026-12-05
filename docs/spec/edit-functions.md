@@ -62,10 +62,11 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - It aligns by the first of these rules that applies:
     1. a timeline In with the source In;
     2. a lone timeline Out with the source Out (backtimed);
-    3. with no marks, within 5 frames of an edit, with that edit;
+    3. on the Cut page with no marks, within 5 frames of an edit, with that edit;
     4. otherwise with the playhead.
   - On both pages with no marks: 15 frames or more from an edit, the source In goes at the playhead.
     - The clip goes on a new track above. The playhead goes to the frame after the clip. One undo removes the clip and the new tracks.
+  - vidcut: the Cut page sends `edit.place_on_top` with `to_edit`. Only then does the clip go at an edit.
 - **Source Overwrite** (pp. 700–701):
   - It puts a file in sync by timecode with a reference clip on the timeline.
     - The clip's position is the reference's start, plus the file's timecode, minus the timecode of the reference at its start.
@@ -403,9 +404,33 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - This is a fault ([gotchas](../gotchas.md#resolves-edits)). vidcut includes the Out frame, as on the Edit page.
 - **D8. Ripple Overwrite with timeline In and Out set.**
   - On the Cut page: the source In goes on the In, and the range includes the Out frame.
-- **D10. Overwrite past the end of Track 1.**
-  - With Ripple On, it starts at the end of Track 1 instead.
-  - Track 1 stays without gaps.
+- **D10. Edits past the end of Track 1.**
+  - Ripple On and Ripple Off give the same result, except where a line names the setting.
+  - F10 puts the clip at the playhead and leaves a gap. Clips of other tracks do not change.
+  - Ctrl+V:
+    - On the Edit page, the paste goes to the playhead and leaves a gap ([§8.3](editing.md#83-copy-cut-paste-p-723)).
+    - On the Cut page, the first V1 clip of the paste starts at the end of Track 1. The other clips keep their distance to it.
+    - When that puts a clip before frame 0, the paste starts at frame 0.
+    - A pasted V2 clip writes over the V2 clip under it, or splits it. The playhead does not change the result.
+  - F12 puts the clip on a new track at the playhead, on both pages. A title from F12 does the same.
+  - On both pages, Shift+F10 with In and Out puts the whole source range at the In, also past the end. The gap before it stays.
+    - The other tracks are cut at the In, and the frames after the In move by the change in length.
+    - This is the fault of the key in [gotchas](../gotchas.md#resolves-edits). vidcut follows D21 there.
+    - The marks clear (D6).
+  - A drag of a Track 1 clip on the Cut page:
+    - With Ripple Off, the clip goes to the drop point. The gaps stay.
+    - With Ripple On, the ghost clip shows at the end of Track 1.
+    - With Ripple On, the clip goes to the end of Track 1, and Track 1 closes the gap.
+    - A V2 clip moves with the Track 1 clip under its first frame, and keeps its distance to that clip (D21).
+    - The clips on the tracks above move to stay in sync with the clips under them (p. 649).
+    - With Ripple On, the last clip of Track 1 does not move.
+    - A V2 clip that starts over an earlier clip and runs over the moved clip stops the ripple. This is a fault ([gotchas](../gotchas.md#resolves-edits)).
+  - A title dropped on V1 of the Cut page:
+    - With Ripple On, it goes to the end of Track 1, with no gap.
+    - With Ripple Off, it goes to the drop point and leaves a gap.
+  - On the Cut page, the playhead does not go past the end of the timeline.
+  - vidcut: the edits, the drags and the title drops do the same. A drag with Ripple On also closes the gap under that V2 clip.
+  - vidcut: when no track has clips in its frames, Place On Top goes on the track above Track 1, at the playhead. It goes on Track 1 only when Track 1 has no clips.
 - **D11. Hover time.**
   - After 0.8 s of hover, a drop or move onto a clip changes from replace to overwrite.
   - On the Edit page: a drop from the Media Pool onto a clip is an overwrite.

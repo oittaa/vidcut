@@ -4508,6 +4508,7 @@ fn mutate(
             source: src,
             at,
             use_marks,
+            to_edit,
         } => {
             if src.track.is_some() {
                 return Err(Error::usage(
@@ -4526,7 +4527,7 @@ fn mutate(
                 need(at, "at")?
             };
             let (ids, track) = without_marks(p, !use_marks, |p| {
-                ops::place_on_top_block(p, &sources, at, src.lead)
+                ops::place_on_top_block(p, &sources, at, src.lead, *to_edit)
             })?;
             if *use_marks {
                 p.marks = Default::default();
@@ -5008,7 +5009,12 @@ fn mutate(
         } => {
             let at = resolve(p, at, playhead)?;
             let ids = resolve_clips(p, clips, playhead)?;
-            ops::linked::apart(p, *alone, &ids, |p| ops::roll_to(p, *edge, at, &ids))?;
+            let near: Vec<String> = ids
+                .iter()
+                .flat_map(|id| ops::linked::touching(p, id))
+                .filter(|x| p.find_clip(x).is_some_and(|(ti, _)| !p.tracks[ti].locked))
+                .collect();
+            ops::linked::apart(p, *alone, &near, |p| ops::roll_to(p, *edge, at, &ids))?;
             Value::Null
         }
         Request::EditChangeDuration {

@@ -734,7 +734,14 @@ fn move_preview(
                 ..Preview::default()
             };
         }
-        if pos.x > ctx.scale.xf(end) + DROP_EDIT_PX && (from != MAIN || start + len < end) {
+        if pos.x > ctx.scale.xf(end) + DROP_EDIT_PX && ctx.project.settings.ripple_on {
+            if from == MAIN && start + len >= end {
+                return Preview {
+                    ghost: Some((start, start + len)),
+                    row,
+                    ..Preview::default()
+                };
+            }
             return Preview {
                 request: request(
                     "edit.move",

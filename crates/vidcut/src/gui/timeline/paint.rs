@@ -31,6 +31,7 @@ pub struct Look {
     pub target: bool,
     pub fades: bool,
     pub lanes: bool,
+    pub volume: bool,
 }
 
 pub struct Assets<'a> {
@@ -474,7 +475,7 @@ fn sound(
     if look.fades {
         fade_ramps(&ap, audio, scale, c);
     }
-    if line {
+    if line && look.volume {
         volume_line(&ap, audio, scale, c, assets.keys);
     }
     if look.fades && !t.locked && audio.height() >= VOLUME_BAND {

@@ -657,7 +657,8 @@
   - Cut, copy and paste work on keyframes. Backspace deletes them (p. 1113).
   - Audio keyframes can be between frames (p. 1113).
   - The Cut page has a Keyframe Editor (p. 1255). Its timeline has no volume overlay.
-  - vidcut: the volume line takes the keyframe controls of the Edit page. Its eases are Bezier handles that drag ([gotchas](../gotchas.md#resolves-renders)).
+  - vidcut does the same. On the Cut page, the Inspector's Volume and the Keyframe Editor set the volume and its keyframes.
+  - vidcut: the volume line is on the clips of the Edit page and the Audio page. It takes the keyframe controls of the Edit page. Its eases are Bezier handles that drag ([gotchas](../gotchas.md#resolves-renders)).
     - A new keyframe from an Alt-click on the volume line is selected.
     - A click on a keyframe selects only that keyframe. Shift adds it to the selection. Ctrl adds it or takes it out.
     - A click on another part of a clip takes the keyframes out of the selection.
