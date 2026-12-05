@@ -97,9 +97,13 @@ pub enum GuiChange {
     Dynamics(String),
     Pan(String),
     Leveler(String),
+    Insert(String, usize),
     Close(GuiPanel),
     ViewerOverlay(Option<bool>),
-    Automation(std::collections::BTreeMap<String, vidcut_core::request::AutomationRow>),
+    Automation(
+        std::collections::BTreeMap<String, vidcut_core::request::AutomationRow>,
+        Option<bool>,
+    ),
     Page(Page),
     Grade(GradeLevel),
     Layer(usize),
@@ -249,6 +253,7 @@ pub struct GuiState {
     pub clip_label: vidcut_core::request::ClipLabel,
     pub edit_job: Option<String>,
     pub automation_rows: std::collections::BTreeMap<String, vidcut_core::automation::Param>,
+    pub automation_pencil: bool,
 }
 
 pub type GuiDone = Box<dyn FnOnce(std::result::Result<GuiState, String>) + Send>;
@@ -4053,6 +4058,7 @@ impl Live {
             Request::GuiShow {
                 panel: GuiPanel::Equalizer,
                 track,
+                ..
             } => match track {
                 Some(t) => self.gui_change(vec![GuiChange::Equalizer(t)], |s| json!(s)),
                 None => Step::Now(Err(Error::usage("give the track of the equalizer"))),
@@ -4060,6 +4066,7 @@ impl Live {
             Request::GuiShow {
                 panel: GuiPanel::Dynamics,
                 track,
+                ..
             } => match track {
                 Some(t) => self.gui_change(vec![GuiChange::Dynamics(t)], |s| json!(s)),
                 None => Step::Now(Err(Error::usage("give the track of the dynamics"))),
@@ -4067,6 +4074,7 @@ impl Live {
             Request::GuiShow {
                 panel: GuiPanel::Pan,
                 track,
+                ..
             } => match track {
                 Some(t) => self.gui_change(vec![GuiChange::Pan(t)], |s| json!(s)),
                 None => Step::Now(Err(Error::usage("give the track or the bus of the pan"))),
@@ -4074,9 +4082,20 @@ impl Live {
             Request::GuiShow {
                 panel: GuiPanel::DialogueLeveler,
                 track,
+                ..
             } => match track {
                 Some(t) => self.gui_change(vec![GuiChange::Leveler(t)], |s| json!(s)),
                 None => Step::Now(Err(Error::usage("give the track of the Dialogue Leveler"))),
+            },
+            Request::GuiShow {
+                panel: GuiPanel::Insert,
+                track,
+                insert,
+            } => match (track, insert) {
+                (Some(t), Some(n)) => self.gui_change(vec![GuiChange::Insert(t, n)], |s| json!(s)),
+                _ => Step::Now(Err(Error::usage(
+                    "give the track and the number of the insert",
+                ))),
             },
             Request::GuiShow { panel, .. } => {
                 self.gui_change(vec![GuiChange::Show(panel)], |s| json!(s))
@@ -4087,8 +4106,8 @@ impl Live {
             Request::GuiViewerOverlay { on } => {
                 self.gui_change(vec![GuiChange::ViewerOverlay(on)], |s| json!(s))
             }
-            Request::GuiAutomation { tracks } => {
-                self.gui_change(vec![GuiChange::Automation(tracks)], |s| json!(s))
+            Request::GuiAutomation { tracks, pencil } => {
+                self.gui_change(vec![GuiChange::Automation(tracks, pencil)], |s| json!(s))
             }
             Request::GuiPage {
                 tracker_height,

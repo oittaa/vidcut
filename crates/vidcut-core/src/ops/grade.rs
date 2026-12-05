@@ -836,7 +836,7 @@ pub(super) fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> 
     Ok(())
 }
 
-fn put_whole(p: &mut Project, id: &str, mut grade: Grade) -> Result<()> {
+pub(super) fn put_whole(p: &mut Project, id: &str, mut grade: Grade) -> Result<()> {
     checked(&grade)?;
     let (ti, ci) = locate(p, id)?;
     super::grade_mattes::fit(p, &p.tracks[ti].clips[ci], &mut grade);
@@ -866,7 +866,7 @@ pub fn count_layers(p: &mut Project, count: usize) {
     let frame = p.frame_size();
     let counted = |tracks: &mut [Track]| {
         let clips = tracks.iter_mut().flat_map(|t| t.clips.iter_mut());
-        for g in clips.filter_map(|c| c.picture.as_mut()?.grade.as_mut()) {
+        for g in clips.flat_map(Clip::grades_mut) {
             g.counted(count, frame);
         }
     };

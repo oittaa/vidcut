@@ -986,16 +986,8 @@ fn placed_windows(node: &GradeNode, keyed: i64) -> Vec<(GradeWindow, Option<Wind
         .into_iter()
         .zip(&node.windows))
     .map(|(held, full)| {
-        let off = (!full.moves.is_empty()).then(|| {
-            let p = full.placed_at(keyed as f64);
-            WindowMove {
-                frame: keyed,
-                size: p.size - held.size,
-                pan: p.pan - held.pan,
-                tilt: p.tilt - held.tilt,
-                rotate: p.rotate - held.rotate,
-            }
-        });
+        let off = (!full.moves.is_empty())
+            .then(|| WindowMove::between(keyed, &held, &full.placed_at(keyed as f64)));
         let shown = off.as_ref().map_or_else(|| held.clone(), |m| held.moved(m));
         (shown, off)
     })
@@ -1005,13 +997,7 @@ fn placed_windows(node: &GradeNode, keyed: i64) -> Vec<(GradeWindow, Option<Wind
 fn unplaced(w: GradeWindow, off: Option<&WindowMove>) -> GradeWindow {
     match off {
         None => w,
-        Some(m) => GradeWindow {
-            size: (w.size - m.size).max(0.0),
-            pan: w.pan - m.pan,
-            tilt: w.tilt - m.tilt,
-            rotate: w.rotate - m.rotate,
-            ..w
-        },
+        Some(m) => w.unmoved(m),
     }
 }
 
@@ -1074,7 +1060,7 @@ impl Workspace {
         };
         let keyed = self.grade_frame(&of);
         let placed = placed_windows(node, keyed);
-        let windows: Vec<GradeWindow> = placed.iter().map(|(w, _)| w.clone()).collect();
+        let windows: Vec<GradeWindow> = placed.iter().map(|(w, _)| w.bounded()).collect();
         let locked = node.locked;
         let current = self
             .effects_page
@@ -1503,7 +1489,7 @@ impl Workspace {
         let windows: Vec<GradeWindow> = (grade.node(n))
             .map_or_else(Vec::new, |d| placed_windows(d, keyed))
             .into_iter()
-            .map(|(w, _)| w)
+            .map(|(w, _)| w.bounded())
             .collect();
         let on_grip = target(seen, current, p).filter(|(_, g)| *g != Grip::Move);
         let mine = seen

@@ -6,31 +6,34 @@ use vidcut_core::noise_reduction::{
 };
 
 use super::dialog;
+use super::inserts::Applies;
 use super::workspace::Workspace;
 
 #[derive(Debug, Clone)]
 pub struct NoiseDialog {
-    clips: Vec<String>,
+    applies: Applies,
     settings: NoiseReduction,
 }
 
 impl NoiseDialog {
-    fn params(&self) -> Value {
+    fn params(&self) -> (&'static str, Value) {
         let n = &self.settings;
-        json!({
-            "clips": self.clips,
-            "noise_reduction": {
-                "on": n.on,
-                "threshold_db": n.threshold_db,
-                "attack_ms": n.attack_ms,
-                "sensitivity_db": n.sensitivity_db,
-                "ratio": n.ratio,
-                "frequency_smoothing": n.frequency_smoothing,
-                "time_smoothing": n.time_smoothing,
-                "dry_wet": n.dry_wet,
-                "level_db": n.level_db,
-            },
-        })
+        let settings = json!({
+            "on": n.on,
+            "threshold_db": n.threshold_db,
+            "attack_ms": n.attack_ms,
+            "sensitivity_db": n.sensitivity_db,
+            "ratio": n.ratio,
+            "frequency_smoothing": n.frequency_smoothing,
+            "time_smoothing": n.time_smoothing,
+            "dry_wet": n.dry_wet,
+            "level_db": n.level_db,
+        });
+        self.applies.request("noise_reduction", settings)
+    }
+
+    pub(super) fn on_insert(&self) -> bool {
+        matches!(self.applies, Applies::Insert { .. })
     }
 }
 
@@ -62,13 +65,20 @@ impl Workspace {
             clip.audio.as_ref()?.noise_reduction
         });
         let settings = stored.unwrap_or_else(noise_reduction::first);
-        self.timeline.noise = Some(NoiseDialog { clips, settings });
+        self.open_noise_with(Applies::Clips(clips), settings);
+    }
+
+    pub(super) fn open_noise_with(&mut self, applies: Applies, settings: NoiseReduction) {
+        self.timeline.noise = Some(NoiseDialog { applies, settings });
     }
 
     pub(super) fn noise_window(&mut self, ctx: &egui::Context) {
         let Some(mut d) = self.timeline.noise.take() else {
             return;
         };
+        if d.applies.gone(self.project_shared().as_deref()) {
+            return;
+        }
         let (mut open, mut done, mut apply) = (true, false, false);
         dialog::window(ctx, "Noise Reduction", &mut open, |ui| {
             let n = &mut d.settings;
@@ -105,7 +115,8 @@ impl Workspace {
             });
         });
         if apply {
-            self.send("clip.set", d.params());
+            let (method, params) = d.params();
+            self.send(method, params);
         }
         if open && !done && !apply {
             self.timeline.noise = Some(d);

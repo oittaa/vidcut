@@ -32,7 +32,8 @@
 - Measure a Shift-click on a volume keyframe of another clip, and if the other selected keyframes stay (p. 1112).
 - Measure an Alt-drag on the volume overlay: whether it changes the level of the new keyframe, or only its time (p. 1113).
 - Measure which clip takes the volume keyframes that are copied on the timeline and pasted (p. 1113).
-- The curve view of the keyframe tray, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264). The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
+- The Keyframe Editor in a window of its own (pp. 1258, 1260).
+- The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
 - Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1031–1033).
 - Measure the first current color of the Flag button.
 - The Show Flags filter of the Edit Index (p. 1012).

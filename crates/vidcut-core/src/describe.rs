@@ -317,6 +317,29 @@ pub fn describe_at(
         "send.add" => format!("Add Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.set" => format!("Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.remove" => format!("Delete Bus Send {} to {}", d.text("track"), d.text("bus")),
+        "insert.add" => format!(
+            "Add {} to {}",
+            effect_title(&params["effect"]),
+            d.text("track")
+        ),
+        "insert.set" => {
+            let (n, track) = (d.text("insert"), d.text("track"));
+            match (params["on"].as_bool(), params.get("effect")) {
+                (_, Some(e)) => format!("Replace Effect {n} on {track} with {}", effect_title(e)),
+                (Some(true), None) => format!("Enable Effect {n} on {track}"),
+                (Some(false), None) => format!("Disable Effect {n} on {track}"),
+                (None, None) => format!("Effect {n} on {track}"),
+            }
+        }
+        "insert.remove" => format!("Delete Effect {} on {}", d.text("insert"), d.text("track")),
+        "insert.move" => {
+            let (n, track) = (d.text("insert"), d.text("track"));
+            let verb = if d.flag("copy") { "Copy" } else { "Move" };
+            match params["to_track"].as_str().filter(|to| *to != track) {
+                Some(to) => format!("{verb} Effect {n} of {track} to {to}"),
+                None => format!("{verb} Effect {n} on {track}"),
+            }
+        }
         "automation.button" => match params["on"].as_bool() {
             Some(true) => "Automation On".into(),
             Some(false) => "Automation Off".into(),
@@ -338,6 +361,8 @@ pub fn describe_at(
                 d.text("track")
             )
         }
+        "automation.trim" => format!("Trim {} Range on {}", param_title(params), d.text("track")),
+        "automation.draw" => format!("Draw {} Points on {}", param_title(params), d.text("track")),
         "automation.clear" => format!("Clear Track Automation of {}", d.text("track")),
         "vca.assign" => match params["vca"].as_str() {
             Some(vca) => format!("Assign {} to {vca}", d.text("strip")),
@@ -608,6 +633,28 @@ pub fn describe_at(
         "color_group.rename" => format!("Rename color group {}", d.text("group")),
         "color_group.remove" => format!("Delete color group {}", d.text("group")),
         "color_group.collapse" => format!("Collapse the group grades of {}", d.clips("clips")),
+        "grade.version.add" => format!("Add a grade version to {}", d.clips("clips")),
+        "grade.version.load" => format!(
+            "Load grade version {} of {}",
+            d.text("version"),
+            d.clips("clips")
+        ),
+        "grade.version.rename" => format!(
+            "Rename grade version {} of {}",
+            d.text("version"),
+            d.clips("clips")
+        ),
+        "grade.version.remove" => match d.params["version"].as_u64() {
+            None => format!("Delete the other grade versions of {}", d.clips("clips")),
+            Some(n) => format!("Delete grade version {n} of {}", d.clips("clips")),
+        },
+        "grade.version.next" => format!("Load the next grade version of {}", d.clips("clips")),
+        "grade.version.previous" => {
+            format!("Load the previous grade version of {}", d.clips("clips"))
+        }
+        "grade.version.remove_unused" => {
+            format!("Delete the unused grade versions of {}", d.clips("clips"))
+        }
         "gallery.album.rename" => format!("Rename album {}", d.text("album")),
         "gallery.album.remove" => format!("Remove album {}", d.text("album")),
         "gallery.remove" => match d.list("stills").as_slice() {
@@ -1632,6 +1679,14 @@ impl Words<'_> {
             [one] => one.clone(),
             _ => parts.join(", "),
         }
+    }
+}
+
+fn effect_title(effect: &Value) -> &'static str {
+    match effect.as_str() {
+        Some("noise_reduction") => "Noise Reduction",
+        Some("reverb") => "Reverb",
+        _ => "Effect",
     }
 }
 

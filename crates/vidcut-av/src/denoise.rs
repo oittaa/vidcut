@@ -5,14 +5,12 @@ use std::sync::Arc;
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 use vidcut_core::model::NoiseReduction;
-use vidcut_core::noise_reduction::gain_of;
+use vidcut_core::noise_reduction::{ATTACK_TO_RISE, NOISE_RISE_DB, gain_of};
 
 use crate::error::Result;
 
 const FRAME_AT_48K: usize = 1024;
 const SMOOTHING_BINS: f64 = 8.0;
-const NOISE_RISE_DB: f64 = 3.0;
-const ATTACK_TO_RISE: f64 = 5.0;
 const TIME_SMOOTHING: f64 = 0.7;
 
 fn frame_size(rate: u32) -> usize {

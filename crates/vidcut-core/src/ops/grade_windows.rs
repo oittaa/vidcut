@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::error::{Error, Result};
+use crate::grade_keys::corners;
 use crate::model::{
     CurvePoint, DynamicsProfile, Grade, GradeKeyKind, GradeNode, GradeWindow, Project, WindowKey,
     WindowKind, WindowMove, WindowShape, WindowTrack,
@@ -328,14 +329,16 @@ fn moves_checked(moves: &[WindowMove]) -> Result<()> {
             "the Frame mode keyframes of a window go by frame, one on a frame",
         ));
     }
-    match (moves.iter()).all(|m| {
-        [m.size, m.pan, m.tilt, m.rotate]
-            .iter()
-            .all(|v| v.is_finite())
-    }) {
+    let finite = |m: &WindowMove| {
+        let one = [m.size, m.aspect, m.pan, m.tilt, m.rotate, m.opacity];
+        let edges = [m.inside, m.outside];
+        (one.iter().chain(&edges).chain(&m.soft)).all(|v| v.is_finite())
+            && m.points.iter().flatten().all(|v| v.is_finite())
+    };
+    match moves.iter().all(finite) {
         true => Ok(()),
         false => Err(Error::invalid(
-            "each Frame mode keyframe takes four numbers",
+            "each number of a Frame mode keyframe must be finite",
         )),
     }
 }
@@ -360,10 +363,7 @@ fn started(w: &mut GradeWindow, head: i64) {
     if w.moves.is_empty() {
         w.moves.push(WindowMove {
             frame: head,
-            size: 0.0,
-            pan: 0.0,
-            tilt: 0.0,
-            rotate: 0.0,
+            ..WindowMove::default()
         });
     }
 }
@@ -380,16 +380,7 @@ fn keyed_move(w: &mut GradeWindow, frame: i64) -> Result<&mut WindowMove> {
             true => w.move_at(frame as f64).ok_or_else(|| {
                 Error::invalid("a window with no Frame mode keyframe has no blend")
             })?,
-            false => {
-                let shown = w.placed_at(frame as f64);
-                WindowMove {
-                    frame,
-                    size: shown.size - w.size,
-                    pan: shown.pan - w.pan,
-                    tilt: shown.tilt - w.tilt,
-                    rotate: shown.rotate - w.rotate,
-                }
-            }
+            false => WindowMove::between(frame, w, &w.placed_at(frame as f64)),
         };
         w.moves.insert(i, WindowMove { frame, ..now });
     }
@@ -506,31 +497,59 @@ pub fn set_frame(
 ) -> Result<()> {
     let moved = WindowChange {
         size: c.size,
+        aspect: c.aspect,
         pan: c.pan,
         tilt: c.tilt,
         rotate: c.rotate,
+        opacity: c.opacity,
+        soft: c.soft.clone(),
+        inside: c.inside,
+        outside: c.outside,
+        points: c.points.clone(),
         ..WindowChange::default()
     };
     if moved == WindowChange::default() || *c != moved {
         return Err(Error::usage(
-            "Frame mode takes `size`, `pan`, `tilt` and `rotate` only, and one of them at least",
+            "Frame mode takes the numbers of a window only: `size`, `aspect`, `pan`, `tilt`, `rotate`, `opacity`, `soft`, `inside`, `outside` and `points`",
         ));
     }
     let frame = framed(p, of, at)?;
     let head = head(p, of)?;
+    let profile = p.settings.dynamics_profile;
     edited(p, of, |g| {
-        let d = corrector(g, n)?;
-        window(d, n, i)?;
-        let w = &mut d.windows[i];
+        let shape = window(corrector(g, n)?, n, i)?
+            .placed_at(frame as f64)
+            .shape;
+        let count = corners(&shape).len();
+        let (inner, outer) = match &shape {
+            WindowShape::Curve { inner, outer, .. } => (inner.is_some(), outer.is_some()),
+            _ => (false, false),
+        };
+        let clip = WindowChange {
+            points: moved.points.clone().filter(|q| q.len() != count),
+            inside: moved.inside.filter(|_| inner),
+            outside: moved.outside.filter(|_| outer),
+            ..WindowChange::default()
+        };
+        if clip != WindowChange::default() {
+            keyed(g, (n, i), (Some(frame), profile), |w| changed(w, &clip))?;
+        }
+        let rest = WindowChange {
+            points: moved.points.clone().filter(|_| clip.points.is_none()),
+            inside: moved.inside.filter(|_| clip.inside.is_none()),
+            outside: moved.outside.filter(|_| clip.outside.is_none()),
+            ..moved.clone()
+        };
+        if rest == WindowChange::default() {
+            return Ok(());
+        }
+        let w = window(corrector(g, n)?, n, i)?;
         let now = w.placed_at(frame as f64);
         let mut next = now.clone();
-        changed(&mut next, &moved)?;
+        changed(&mut next, &rest)?;
         started(w, head);
         let m = keyed_move(w, frame)?;
-        m.size += next.size - now.size;
-        m.pan += next.pan - now.pan;
-        m.tilt += next.tilt - now.tilt;
-        m.rotate += next.rotate - now.rotate;
+        *m = m.added(&WindowMove::between(frame, &now, &next));
         Ok(())
     })
 }

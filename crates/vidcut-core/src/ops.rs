@@ -18,8 +18,10 @@ pub mod grade;
 pub mod grade_keys;
 pub mod grade_masks;
 pub mod grade_mattes;
+pub mod grade_versions;
 pub mod grade_windows;
 pub mod input_sizing;
+pub mod inserts;
 pub mod keyframes;
 pub mod linked;
 pub mod motion;
@@ -317,6 +319,7 @@ pub(crate) fn block_clip(
         linked_at: None,
         color_group: None,
         angle: None,
+        versions: None,
     }
 }
 
@@ -420,6 +423,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         linked_at: None,
         color_group: None,
         angle: None,
+        versions: None,
     })
 }
 
@@ -2675,6 +2679,12 @@ fn repaced(p: &mut Project, c: &Clip, mut n: Clip, want: i64, how: &str) -> Resu
         pic.retimed_to(c, &n);
         n.picture = Some(pic);
     }
+    if let Some(mut v) = n.versions.take() {
+        for g in v.grades_mut() {
+            g.map_key_frames(|f| n.key_at(c.key_time(f)).round() as i64);
+        }
+        n.versions = Some(v);
+    }
     let (ti, ci) = locate(p, &c.id)?;
     p.tracks[ti].clips[ci] = n;
     Ok(lo)
@@ -3577,6 +3587,9 @@ fn shift_source(c: &mut Clip, (per, file_by): (crate::time::Rational, i64)) {
     }
     if let Some(picture) = c.picture.as_mut() {
         picture.retarget(|f| f + by);
+    }
+    for g in c.kept_grades_mut() {
+        g.map_key_frames(|f| f + by);
     }
     if let Some(e) = c.effects.as_mut() {
         e.from += by;

@@ -402,6 +402,8 @@ struct TrackRow<'a> {
     voice_isolation: Option<VoiceIsolation>,
     dialogue_leveler: Option<crate::model::DialogueLeveler>,
     duck: Cow<'a, Option<crate::model::Duck>>,
+    inserts: Cow<'a, [crate::model::Insert]>,
+    effects_in: bool,
     equalizer: Cow<'a, Option<crate::model::TrackEqualizer>>,
     dynamics: Cow<'a, Option<crate::model::TrackDynamics>>,
     pan: f64,
@@ -431,6 +433,8 @@ impl<'a> TrackRow<'a> {
             voice_isolation,
             dialogue_leveler,
             duck,
+            inserts,
+            effects_in,
             equalizer,
             dynamics,
             pan,
@@ -456,6 +460,8 @@ impl<'a> TrackRow<'a> {
             voice_isolation: *voice_isolation,
             dialogue_leveler: *dialogue_leveler,
             duck: Cow::Borrowed(duck),
+            inserts: Cow::Borrowed(inserts.as_slice()),
+            effects_in: *effects_in,
             equalizer: Cow::Borrowed(equalizer),
             dynamics: Cow::Borrowed(dynamics),
             pan: *pan,
@@ -1150,6 +1156,8 @@ fn load_project_from_conn(
                 voice_isolation: tr.voice_isolation,
                 dialogue_leveler: tr.dialogue_leveler,
                 duck: tr.duck.into_owned(),
+                inserts: tr.inserts.into_owned(),
+                effects_in: tr.effects_in,
                 equalizer: tr.equalizer.into_owned(),
                 dynamics: tr.dynamics.into_owned(),
                 pan: tr.pan,
@@ -2751,6 +2759,7 @@ mod tests {
             linked_at: None,
             color_group: None,
             angle: None,
+            versions: None,
         }
     }
 

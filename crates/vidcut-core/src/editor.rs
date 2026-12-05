@@ -5770,6 +5770,8 @@ fn edited(
             pan_on: None,
             format: None,
             outputs: None,
+            effects_in: None,
+            inserts: None,
             video_enabled: None,
             render_cache: None,
             ..
@@ -5832,6 +5834,8 @@ fn edited(
             pan_on,
             format,
             outputs,
+            effects_in,
+            inserts,
             download,
             video_enabled,
             render_cache,
@@ -5869,6 +5873,8 @@ fn edited(
                 pan: *pan,
                 pan_on: *pan_on,
                 format: *format,
+                effects_in: *effects_in,
+                inserts: inserts.clone(),
                 video_enabled: *video_enabled,
                 render_cache: *render_cache,
                 name: name.as_ref().map(|n| (!n.is_empty()).then(|| n.clone())),
@@ -5943,6 +5949,41 @@ fn edited(
             ops::buses::remove_send(p, track, bus)?;
             Value::Null
         }
+        Request::InsertAdd { track, effect, at } => {
+            ops::inserts::add(p, track, *effect, *at)?;
+            Value::Null
+        }
+        Request::InsertSet {
+            track,
+            insert,
+            on,
+            effect,
+            noise_reduction,
+            reverb,
+        } => {
+            let change = ops::inserts::InsertChange {
+                on: *on,
+                effect: *effect,
+                noise_reduction: noise_reduction.clone(),
+                reverb: reverb.clone(),
+            };
+            ops::inserts::set(p, track, *insert, &change)?;
+            Value::Null
+        }
+        Request::InsertRemove { track, insert } => {
+            ops::inserts::remove(p, track, *insert)?;
+            Value::Null
+        }
+        Request::InsertMove {
+            track,
+            insert,
+            to_track,
+            to,
+            copy,
+        } => {
+            ops::inserts::moved(p, track, *insert, (to_track.as_deref(), *to), *copy)?;
+            Value::Null
+        }
         Request::AutomationButton { on, at } => {
             let on = on.unwrap_or(!p.automation_on());
             let held =
@@ -5983,7 +6024,20 @@ fn edited(
             ops::automation::set(p, track, *param, &at, &change)?;
             Value::Null
         }
-        Request::AutomationRemove { track, param, at } => {
+        Request::AutomationRemove {
+            track,
+            param,
+            at,
+            range,
+        } => {
+            if let Some(range) = range {
+                if at.is_some() {
+                    return Err(Error::usage("give `at` or `range`, not both"));
+                }
+                let span = ctx(p, playhead).range(range)?;
+                ops::automation::erase(p, track, *param, span)?;
+                return Ok(Value::Null);
+            }
             let at = (at.as_ref())
                 .map(|a| {
                     (a.to_vec().iter())
@@ -5992,6 +6046,24 @@ fn edited(
                 })
                 .transpose()?;
             ops::automation::remove(p, track, *param, at.as_deref())?;
+            Value::Null
+        }
+        Request::AutomationTrim {
+            track,
+            param,
+            range,
+            by,
+        } => {
+            let span = marked_span(p, playhead, range.as_ref())?;
+            ops::automation::trim(p, track, *param, span, *by)?;
+            Value::Null
+        }
+        Request::AutomationDraw {
+            track,
+            param,
+            points,
+        } => {
+            ops::automation::draw(p, track, *param, points)?;
             Value::Null
         }
         Request::AutomationClear { track, mode, at } => {
@@ -6566,6 +6638,49 @@ fn edited(
         Request::ColorGroupCollapse { clips } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             ops::color_groups::collapse(p, &ids)?;
+            Value::Null
+        }
+        Request::GradeVersionAdd {
+            clips,
+            name,
+            first_mark_only,
+        } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::add(p, &ids, name.as_deref(), *first_mark_only)?;
+            Value::Null
+        }
+        Request::GradeVersionNext { clips } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::step(p, &ids, true)?;
+            Value::Null
+        }
+        Request::GradeVersionPrevious { clips } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::step(p, &ids, false)?;
+            Value::Null
+        }
+        Request::GradeVersionRemoveUnused { clips } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::remove_unused(p, &ids)?;
+            Value::Null
+        }
+        Request::GradeVersionLoad { clips, version } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::load(p, &ids, *version)?;
+            Value::Null
+        }
+        Request::GradeVersionRename {
+            clips,
+            version,
+            name,
+        } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::rename(p, &ids, *version, name)?;
+            Value::Null
+        }
+        Request::GradeVersionRemove { clips, version } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::remove(p, &ids, *version)?;
             Value::Null
         }
         Request::GalleryAlbumRemove { album } => {
@@ -8747,6 +8862,13 @@ fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
             if let Some(picture) = c.picture.as_mut() {
                 picture.scale_times(&conv, &|_| ratio);
             }
+            for g in c
+                .versions
+                .iter_mut()
+                .flat_map(crate::model::GradeVersions::grades_mut)
+            {
+                g.map_key_frames(conv);
+            }
             if let Some(title) = c.title.as_mut().filter(|t| t.is_keyed()) {
                 title.each_line(|line| {
                     let mut picture = line.as_picture();
@@ -9026,6 +9148,7 @@ fn place_imported(
                 linked_at: None,
                 color_group: c.color_group.clone().filter(|_| keep_ids),
                 angle: c.compound.as_ref().and_then(|ic| ic.angle),
+                versions: c.versions.clone(),
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -9183,6 +9306,7 @@ fn place_imported(
             linked_at: c.link.and(c.linked_at),
             color_group: c.color_group.clone().filter(|_| keep_ids),
             angle: None,
+            versions: c.versions.clone(),
         });
         placed.insert(track_of(&c.track));
     }
@@ -10005,6 +10129,8 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.name = s.name.clone();
                 track.dialogue_leveler = s.dialogue_leveler;
                 track.duck = s.duck.clone();
+                track.inserts.clone_from(&s.inserts);
+                track.effects_in = s.effects_in;
                 track.dynamics = s.dynamics.clone();
                 track.equalizer = s.equalizer.clone();
                 track.pan = s.pan;
@@ -11858,7 +11984,7 @@ fn window_run(p: &Project, request: &Request, playhead: Option<i64>) -> Result<W
     let start = ops::grade::frame_of(p, &of, t)?;
     let shown = crate::model::GradeWindow {
         track: w.track.as_ref().and_then(|k| k.held(start)),
-        ..w.placed_at(start as f64)
+        ..w.placed_at(start as f64).bounded()
     };
     let region = crate::window_key::region(&shown, p.frame_size());
     if region.len() < 3 {
@@ -12458,6 +12584,17 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
         }
         p.settings.preserve_nodes = n;
     }
+    if let Some(names) = &set.version_names {
+        let names: Vec<String> = (names.iter())
+            .map(|n| n.trim().to_owned())
+            .filter(|n| !n.is_empty())
+            .collect();
+        let most = ops::grade_versions::VERSION_NAMES;
+        if names.len() > most {
+            return Err(Error::invalid(format!("give {most} version names at most")));
+        }
+        p.settings.version_names = names;
+    }
     if let Some(names) = &set.node_stack_layers {
         let most = ops::grade::NODE_STACK_LAYERS;
         if names.is_empty() || names.len() > most {
@@ -12834,6 +12971,8 @@ pub fn query(
                         v["format"] = json!(t.format);
                         v["pan"] = json!(t.pan);
                         v["pan_on"] = json!(t.pan_on);
+                        v["inserts"] = json!(t.inserts);
+                        v["effects_in"] = json!(t.effects_in);
                         if p.compound_path.is_empty() {
                             v["outputs"] = json!(t.outputs);
                             v["sends"] = json!(t.sends);
@@ -14611,6 +14750,12 @@ fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
             }
             if !t.pan_on {
                 v["pan_on"] = json!(false);
+            }
+            if !t.inserts.is_empty() {
+                v["inserts"] = json!(t.inserts);
+            }
+            if !t.effects_in {
+                v["effects_in"] = json!(false);
             }
             if t.kind == crate::model::TrackKind::Video && !t.video_enabled {
                 v["video_enabled"] = json!(false);

@@ -173,6 +173,7 @@ pub struct Workspace {
     pub(super) sync_clips: super::sync_clips::SyncClips,
     pub(super) gallery: super::gallery::Gallery,
     pub(super) color_groups: super::color_groups::ColorGroups,
+    pub(super) versions: super::versions::Versions,
 }
 
 const ALONE: [&str; 10] = [
@@ -331,6 +332,7 @@ impl Workspace {
             sync_clips: Default::default(),
             gallery: Default::default(),
             color_groups: Default::default(),
+            versions: Default::default(),
         }
     }
 
@@ -422,6 +424,7 @@ impl Workspace {
             | GuiPanel::Dynamics
             | GuiPanel::Pan
             | GuiPanel::DialogueLeveler
+            | GuiPanel::Insert
             | GuiPanel::Meters
             | GuiPanel::SourceViewer => {}
         }
@@ -471,9 +474,12 @@ impl Workspace {
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
+                live::GuiChange::Insert(track, n) => self.open_insert(&track, n)?,
                 live::GuiChange::Close(panel) => self.close_panel(panel),
                 live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
-                live::GuiChange::Automation(tracks) => self.set_automation(tracks)?,
+                live::GuiChange::Automation(tracks, pencil) => {
+                    self.set_automation(tracks, pencil)?
+                }
                 live::GuiChange::Page(
                     Page::Edit | Page::Effects | Page::Color | Page::Export | Page::Audio,
                 ) if self.project().is_none() => {
@@ -611,6 +617,7 @@ impl Workspace {
             GuiPanel::Dynamics => self.close_track_dynamics(),
             GuiPanel::Pan => self.close_track_pan(),
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
+            GuiPanel::Insert => self.close_insert(),
             GuiPanel::Meters | GuiPanel::SourceViewer => {}
         }
     }
@@ -681,6 +688,7 @@ impl Workspace {
             (GuiPanel::Dynamics, self.track_dynamics_open()),
             (GuiPanel::Pan, self.track_pan_open()),
             (GuiPanel::DialogueLeveler, self.track_leveler_open()),
+            (GuiPanel::Insert, self.insert_open()),
             (GuiPanel::Meters, audio.is_some_and(|a| a.meters)),
             (GuiPanel::SourceViewer, edit.is_some_and(|e| e.source)),
         ];
@@ -749,6 +757,7 @@ impl Workspace {
             clip_label: self.export.clip_label,
             edit_job: self.export.editing.clone(),
             automation_rows: self.automation_rows_state(),
+            automation_pencil: self.automation.pencil,
         }
     }
 
@@ -2800,6 +2809,7 @@ impl Workspace {
         if color {
             self.keep_color_group();
             self.color_group_windows(&ctx);
+            self.version_name_window(&ctx);
         }
         let pool = match self.left {
             LeftTab::Hidden => 0.0,

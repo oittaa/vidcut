@@ -499,6 +499,7 @@ mod tests {
             buses: Vec::new(),
             bus: 0,
             range: (0, 10),
+            lead: 0,
             name: "keys".into(),
             colors: None,
             output_lut: None,

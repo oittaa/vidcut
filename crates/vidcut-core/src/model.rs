@@ -780,6 +780,10 @@ pub struct Settings {
     /// nodes 1 to this number of each clip. Left out at 0.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub preserve_nodes: u8,
+    /// The names that the Version Name dialog offers, ten at most. Left out
+    /// while there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub version_names: Vec<String>,
 }
 
 /// How an applied grade of a still gives its keyframes.
@@ -838,6 +842,7 @@ impl Default for Settings {
             loudness_scale: LoudnessScale::Ebu9,
             apply_keys: ApplyKeys::None,
             preserve_nodes: 0,
+            version_names: Vec::new(),
         }
     }
 }
@@ -2780,6 +2785,16 @@ pub struct Track {
     /// D76). Left out when the track has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duck: Option<Duck>,
+    /// The effects on the inserts of the Mixer strip of an audio track, in
+    /// the order that they run: at most 6. They run on the mix of its
+    /// clips, after its Dialogue Leveler and before its Dynamics. Left out
+    /// when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inserts: Vec<Insert>,
+    /// Effects In: the inserts of an audio track are heard. Off, each one
+    /// keeps its settings, and the sound passes as it is. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub effects_in: bool,
     /// The equalizer of an audio track, after its Dynamics and before its
     /// fader. Left out when the track has none, as a new track: then it is
     /// off, with the usual bands.
@@ -2847,6 +2862,72 @@ pub struct Track {
 
 fn is_zero(v: &f64) -> bool {
     *v == 0.0
+}
+
+/// The effect on an insert of the Mixer strip of an audio track, with its
+/// settings. Its own switch turns it on and off.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "effect", rename_all = "snake_case")]
+pub enum Insert {
+    /// Noise Reduction.
+    NoiseReduction(NoiseReduction),
+    /// The Reverb. It runs on a track of 1 or 2 channels.
+    Reverb(Reverb),
+}
+
+/// An effect that an insert can hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InsertEffect {
+    /// Noise Reduction.
+    NoiseReduction,
+    /// The Reverb.
+    Reverb,
+}
+
+impl Insert {
+    pub fn first(effect: InsertEffect) -> Self {
+        match effect {
+            InsertEffect::NoiseReduction => Self::NoiseReduction(crate::noise_reduction::first()),
+            InsertEffect::Reverb => Self::Reverb(crate::reverb::first()),
+        }
+    }
+
+    pub fn effect(&self) -> InsertEffect {
+        match self {
+            Self::NoiseReduction(_) => InsertEffect::NoiseReduction,
+            Self::Reverb(_) => InsertEffect::Reverb,
+        }
+    }
+
+    pub fn on(&self) -> bool {
+        match self {
+            Self::NoiseReduction(n) => n.on,
+            Self::Reverb(r) => r.on,
+        }
+    }
+
+    pub fn switched(mut self, on: bool) -> Self {
+        match &mut self {
+            Self::NoiseReduction(n) => n.on = on,
+            Self::Reverb(r) => r.on = on,
+        }
+        self
+    }
+
+    pub fn heard(&self) -> bool {
+        match self {
+            Self::NoiseReduction(n) => n.heard(),
+            Self::Reverb(r) => r.heard(),
+        }
+    }
+
+    pub fn problem(&self) -> Option<String> {
+        match self {
+            Self::NoiseReduction(n) => crate::noise_reduction::problem(n),
+            Self::Reverb(r) => crate::reverb::problem(r),
+        }
+    }
 }
 
 /// A track's ducking (decision D76): its sound dips by the Duck Amount
@@ -3393,6 +3474,47 @@ pub struct Clip {
     /// multicam clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<u32>,
+    /// The versions of its grade. Left out while it has one version with no
+    /// name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub versions: Option<GradeVersions>,
+}
+
+/// The local versions of the grade of a clip. The clip uses one of them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct GradeVersions {
+    /// The versions, the default version first. A clip has one at least.
+    pub local: Vec<GradeVersion>,
+    /// The number of the version in use, from 1.
+    pub current: usize,
+}
+
+impl GradeVersions {
+    pub fn grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
+        self.local.iter_mut().filter_map(|v| v.grade.as_mut())
+    }
+}
+
+/// A version of the grade of a clip.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct GradeVersion {
+    /// The name. Left out with no name: the version shows `Version` and its
+    /// number.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// The grade. The version in use leaves it out: its grade is the grade
+    /// of the picture of the clip. Left out at its usual value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<Grade>,
+}
+
+impl GradeVersion {
+    pub fn shown(&self, number: usize) -> String {
+        match self.name.is_empty() {
+            true => format!("Version {number}"),
+            false => self.name.clone(),
+        }
+    }
 }
 
 /// The motion path of a pattern of a tracker: where its thing is on the
@@ -6129,14 +6251,30 @@ pub struct WindowKey {
 }
 
 /// A keyframe of Frame mode: what it adds to the window values on its frame.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct WindowMove {
     /// The source frame, counted as the `frame` of a `GradeKey` is.
     pub frame: i64,
     pub size: f64,
+    pub aspect: f64,
     pub pan: f64,
     pub tilt: f64,
     pub rotate: f64,
+    pub opacity: f64,
+    /// What it adds to the `soft` values of the shape, in their order. Left
+    /// out when it adds to none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub soft: Vec<f64>,
+    /// What it adds to the `inside` softness of a polygon or a curve.
+    pub inside: f64,
+    /// What it adds to the `outside` softness of a polygon or a curve.
+    pub outside: f64,
+    /// What it adds to each point of the shape, in the order of `points`. A
+    /// point of a curve counts as three: its in handle, the point and its
+    /// out handle. A shape with another number of points takes none of
+    /// them. Left out when it moves none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f64; 2]>,
 }
 
 /// The track of a window: one matrix for each frame.
@@ -12985,6 +13123,24 @@ impl ClipAudio {
 }
 
 impl Clip {
+    pub fn grades(&self) -> impl Iterator<Item = &Grade> {
+        let live = self.picture.as_ref().and_then(|x| x.grade.as_ref());
+        let kept = (self.versions.iter()).flat_map(|v| v.local.iter());
+        live.into_iter()
+            .chain(kept.filter_map(|v| v.grade.as_ref()))
+    }
+
+    pub fn grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
+        let live = self.picture.as_mut().and_then(|x| x.grade.as_mut());
+        let kept = (self.versions.iter_mut()).flat_map(|v| v.local.iter_mut());
+        live.into_iter()
+            .chain(kept.filter_map(|v| v.grade.as_mut()))
+    }
+
+    pub fn kept_grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
+        self.versions.iter_mut().flat_map(GradeVersions::grades_mut)
+    }
+
     pub fn tied_with(&self, o: &Clip) -> bool {
         self.link.is_some() && self.link == o.link
     }
@@ -13854,6 +14010,7 @@ impl Cue {
             linked_at: None,
             color_group: None,
             angle: None,
+            versions: None,
         }
     }
 
@@ -14991,6 +15148,8 @@ impl Track {
             voice_isolation: None,
             dialogue_leveler: None,
             duck: None,
+            inserts: Vec::new(),
+            effects_in: true,
             dynamics: None,
             equalizer: None,
             pan: 0.0,
