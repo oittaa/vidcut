@@ -43,10 +43,10 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - The Insert item of the Timeline Viewer overlay does the same.
   - Sync Lock is on for all tracks at first (p. 1075). A track stays as it is only when its Sync Lock and its Auto Select are both off.
   - vidcut: `edit.insert` with `across` opens each unlocked track with Sync Lock or Auto Select on. A track that takes a part of the new clip opens too.
-- **Fit to Fill** (Shift+F11; pp. 986–988):
-  - The source In–Out fills the timeline In–Out. The speed of the clip changes to fit.
-  - With no timeline In and Out, the clip or the gap under the playhead on the target track gives the range.
-  - It writes over the range. It does not ripple.
+- **Fit to Fill** (Shift+F11; p. 987):
+  - The source In–Out fills the timeline In–Out. The speed of the clip changes to fit (pp. 986, 988).
+  - With no timeline In and Out, the clip or the gap under the playhead on the target track gives the range (p. 986).
+  - It writes over the range. It does not ripple (p. 986).
   - With only a timeline In or only an Out, the mark does not count. The clip under the playhead gives the range.
   - The marks clear, and the playhead goes to the end of the new clip.
   - vidcut: the sound of the clip gets the same speed.
