@@ -3038,6 +3038,29 @@ pub enum Request {
     /// Clear timeline In and Out (Alt+X).
     #[serde(rename = "marks.clear")]
     MarksClear {},
+    /// The Edit Index: a row for each clip and each transition of the
+    /// timeline, in the order of their numbers. A clip of the Thumbnail
+    /// timeline has its number there. The other rows count on from the last
+    /// of those numbers, in the order of their Record In. With `out`, the
+    /// rows also go to a .csv file, or to a .txt file with tabs.
+    #[serde(rename = "timeline.index")]
+    TimelineIndex {
+        /// The rows to give. Left out: all.
+        #[serde(default)]
+        filter: IndexFilter,
+        /// Only the rows of these tracks. Left out: all tracks.
+        #[serde(default)]
+        tracks: Vec<String>,
+        /// The file to write: .csv or .txt.
+        #[serde(default)]
+        out: Option<PathBuf>,
+        /// The columns of the file, in their order. Left out: all.
+        #[serde(default)]
+        columns: Vec<IndexColumn>,
+        /// Replace `out` when it exists.
+        #[serde(default)]
+        overwrite: bool,
+    },
     /// The timeline's markers, or with `media` that source clip's.
     #[serde(rename = "markers.list")]
     MarkersList {
@@ -9390,6 +9413,143 @@ pub enum GuiPanel {
     /// `gui.close` gives Single Viewer Mode: one viewer, which shows the
     /// source or the timeline, as Q or `viewer.set` picks.
     SourceViewer,
+    /// The Effects Library of the Edit page, in the place of the Media
+    /// Pool: a bin list, and the transitions, titles, generators and
+    /// effects of the chosen bin. On the Edit page, `transitions`, `titles`,
+    /// `generators` and `effects` open it at their bin.
+    EffectsLibrary,
+    /// The Edit Index of the Edit page, in the place of the Media Pool: a
+    /// row for each clip and transition of the timeline, as
+    /// `timeline.index` gives them.
+    EditIndex,
+    /// The Tracks tab of the Index of the Edit page: a row for each track,
+    /// with its name and its switches.
+    TrackIndex,
+    /// The Markers tab of the Index of the Edit page: a row for each marker
+    /// of the timeline.
+    MarkerIndex,
+}
+
+/// The rows that the Edit Index shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum IndexFilter {
+    /// Each clip and each transition.
+    #[default]
+    All,
+    /// The clips and the transitions of the video tracks.
+    Video,
+    /// The clips and the transitions of the audio tracks.
+    Audio,
+    /// The clips with a marker of this color in the part of their media
+    /// that they show. Left out: a marker of any color.
+    Markers {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+    },
+    /// The clips with this clip color. Left out: any clip color.
+    ClipColors {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+    },
+    /// The two clips of each through edit: a cut that `edit.join` removes.
+    ThroughEdits,
+    /// The clips whose media is offline.
+    Offline,
+    /// The clips with a speed other than 100%, a speed ramp or a freeze
+    /// frame.
+    Speed,
+    /// The clips with a composite mode other than Normal, or an opacity
+    /// other than 100.
+    Composite,
+    /// The clips with a changed transform.
+    Transform,
+    /// The clips with effects on their picture.
+    Filters,
+    /// The stills, and the clips with a freeze frame.
+    Stills,
+    /// The compound clips.
+    Compounds,
+}
+
+/// A column of the Edit Index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IndexColumn {
+    /// `#`: the number of the event.
+    Number,
+    /// `V`: the track.
+    Track,
+    /// `C`: C for a clip, D for a transition.
+    Kind,
+    /// `Dur`: the frames of a transition.
+    Frames,
+    SourceIn,
+    SourceOut,
+    RecordDuration,
+    RecordIn,
+    RecordOut,
+    Name,
+    /// The first frame of the media of the clip.
+    SourceStart,
+    /// The end of the media of the clip.
+    SourceEnd,
+    /// The length of the media of the clip.
+    SourceDuration,
+    Codec,
+    SourceFps,
+    Resolution,
+    /// The colors of the markers in the clip.
+    Color,
+    /// The notes of the markers in the clip: those of its media, then
+    /// those of the timeline.
+    Notes,
+}
+
+impl IndexColumn {
+    pub const ALL: [IndexColumn; 18] = [
+        IndexColumn::Number,
+        IndexColumn::Track,
+        IndexColumn::Kind,
+        IndexColumn::Frames,
+        IndexColumn::SourceIn,
+        IndexColumn::SourceOut,
+        IndexColumn::RecordDuration,
+        IndexColumn::RecordIn,
+        IndexColumn::RecordOut,
+        IndexColumn::Name,
+        IndexColumn::SourceStart,
+        IndexColumn::SourceEnd,
+        IndexColumn::SourceDuration,
+        IndexColumn::Codec,
+        IndexColumn::SourceFps,
+        IndexColumn::Resolution,
+        IndexColumn::Color,
+        IndexColumn::Notes,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            IndexColumn::Number => "#",
+            IndexColumn::Track => "V",
+            IndexColumn::Kind => "C",
+            IndexColumn::Frames => "Dur",
+            IndexColumn::SourceIn => "Source In",
+            IndexColumn::SourceOut => "Source Out",
+            IndexColumn::RecordDuration => "Record Duration",
+            IndexColumn::RecordIn => "Record In",
+            IndexColumn::RecordOut => "Record Out",
+            IndexColumn::Name => "Name",
+            IndexColumn::SourceStart => "Source Start",
+            IndexColumn::SourceEnd => "Source End",
+            IndexColumn::SourceDuration => "Source Duration",
+            IndexColumn::Codec => "Codec",
+            IndexColumn::SourceFps => "Source FPS",
+            IndexColumn::Resolution => "Resolution",
+            IndexColumn::Color => "Color",
+            IndexColumn::Notes => "Notes",
+        }
+    }
 }
 
 /// Media tab sort orders.
@@ -12263,6 +12423,7 @@ impl Request {
                     | Self::ColorGroupGet {}
                     | Self::GalleryMemoryList {}
                     | Self::MarkersList { .. }
+                    | Self::TimelineIndex { .. }
                     | Self::SubtitlesList { .. }
                     | Self::TitlesList { .. }
                     | Self::GeneratorsList { .. }
@@ -12348,6 +12509,7 @@ impl Request {
             | Self::KeysImport { path, .. }
             | Self::SubtitlesExport { out: path, .. } => vec![path],
             Self::SubtitlesImport { path, .. } => path.iter_mut().collect(),
+            Self::TimelineIndex { out, .. } => out.iter_mut().collect(),
             Self::CacheClear { projects } => projects.iter_mut().collect(),
             Self::SubtitlesTranscribe {
                 model_file,

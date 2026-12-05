@@ -1,6 +1,7 @@
 use eframe::egui::{self, RichText};
 use vidcut_core::request::{Page, ViewerFrame, ViewerFrameKey, viewer_frame_after};
 
+use super::edit_page::EditLeft;
 use super::row::Row;
 use super::theme;
 use super::workspace::Workspace;
@@ -8,6 +9,8 @@ use super::workspace::Workspace;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
     Media,
+    Library,
+    Index,
     QuickExport,
     NoPreview,
     Jobs,
@@ -19,7 +22,7 @@ enum Item {
     FullScreen,
 }
 
-const LEFT: [Item; 2] = [Item::Media, Item::QuickExport];
+const LEFT: [Item; 4] = [Item::Media, Item::Library, Item::Index, Item::QuickExport];
 
 const RIGHT: [Item; 8] = [
     Item::NoPreview,
@@ -32,12 +35,14 @@ const RIGHT: [Item; 8] = [
     Item::FullScreen,
 ];
 
-const LEAVING: [Item; 10] = [
+const LEAVING: [Item; 12] = [
     Item::FullScreen,
     Item::Help,
     Item::Inspector,
     Item::Meters,
     Item::Mixer,
+    Item::Index,
+    Item::Library,
     Item::Media,
     Item::Transcription,
     Item::QuickExport,
@@ -69,6 +74,9 @@ impl Workspace {
                     && matches!(self.effects_page.page, Page::Audio | Page::Edit)
             }
             Item::Meters => self.project().is_some() && self.effects_page.page == Page::Audio,
+            Item::Library | Item::Index => {
+                self.project().is_some() && self.effects_page.page == Page::Edit
+            }
             _ => self.project().is_some(),
         }
     }
@@ -86,8 +94,10 @@ impl Workspace {
             Item::Jobs => self.jobs_button(ui),
             Item::Transcription => ui.toggle_value(&mut self.transcription.open, "Transcription"),
             Item::Media if self.effects_page.page == Page::Edit => {
-                ui.toggle_value(&mut self.edit_page.media, "Media")
+                self.left_button(ui, EditLeft::Media, "Media")
             }
+            Item::Library => self.left_button(ui, EditLeft::Effects, "Effects"),
+            Item::Index => self.left_button(ui, EditLeft::Index, "Index"),
             Item::Media => ui.toggle_value(&mut self.audio_page.media, "Media"),
             Item::Mixer if self.effects_page.page == Page::Audio => {
                 ui.toggle_value(&mut self.audio_page.mixer, "Mixer")
@@ -108,5 +118,13 @@ impl Workspace {
                 r
             }
         }
+    }
+
+    fn left_button(&mut self, ui: &mut egui::Ui, left: EditLeft, label: &str) -> egui::Response {
+        let r = ui.selectable_label(self.edit_page.shows(left), label);
+        if r.clicked() {
+            self.edit_page.flip(left);
+        }
+        r
     }
 }
