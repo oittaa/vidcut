@@ -631,6 +631,23 @@ pub fn timecode_offset(p: &Project, c: &Clip) -> Option<i64> {
     (d != 0).then_some(d)
 }
 
+pub fn timecode_target(p: &Project, selected: &[String], at: i64) -> Option<String> {
+    let clips: Vec<&Clip> = match selected.is_empty() {
+        false => selected.iter().filter_map(|id| p.clip(id)).collect(),
+        true => (p.tracks.iter())
+            .filter_map(|t| t.clip_at(at).map(|i| &t.clips[i]))
+            .collect(),
+    };
+    let off: Vec<&Clip> = (clips.into_iter())
+        .filter(|c| timecode_offset(p, c).is_some())
+        .collect();
+    let group = |c: &Clip| (c.link, c.link.is_none().then(|| c.id.clone()));
+    let first = off.first()?;
+    off.iter()
+        .all(|c| group(c) == group(first))
+        .then(|| off.iter().find(|c| c.video).unwrap_or(first).id.clone())
+}
+
 fn in_time(p: &mut Project, id: &str) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     let c = &p.tracks[ti].clips[ci];
