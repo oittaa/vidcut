@@ -145,7 +145,9 @@
 | [ / ] | Previous / next volume keyframe of the selected clips (D85) |
 | Alt+click on the volume line | Add a volume keyframe (§9) |
 | Alt+drag on the volume line | Add a volume keyframe and move it (§9) |
+| 1 to 9 | In Multicam mode, Cut to Angle 1 to 9 (§3) |
 | Alt+click on an angle of the multicam grid | Switch the part at the playhead to that angle, with no cut (§3) |
+| Alt+Shift+Left / Alt+Shift+Right | Previous / next page of angles in the multicam grid (§3) |
 | Alt+Delete | Lift the selection (D9) |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste; after a click in the Keyframes tab or the keyframe tray, the keyframes (§2); the selected volume keyframes of the timeline (§9) |
 | Alt+V | Paste Attributes (§8.26) |

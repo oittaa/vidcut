@@ -569,7 +569,7 @@ impl Workspace {
         let left = Rect::from_min_max(pos2(rect.left(), top), pos2(middle, rect.bottom()));
         let right = Rect::from_min_max(pos2(middle, top), rect.max);
         let aspect = p.width() as f32 / p.height().max(1) as f32;
-        let mut pictures = grid_pictures(left, p, cells.len());
+        let mut pictures = grid_pictures(left, p, cells.len(), None);
         if s.viewed < s.rows.len() {
             let big = GridCell {
                 number: None,

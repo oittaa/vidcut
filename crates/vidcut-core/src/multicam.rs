@@ -744,6 +744,18 @@ pub fn new_clip(
     })
 }
 
+pub fn multicam_at(p: &Project, at: i64) -> Option<&Clip> {
+    let under = |kind: TrackKind| {
+        p.tracks
+            .iter()
+            .rev()
+            .filter(move |t| t.kind == kind)
+            .filter_map(move |t| t.clip_at(at).map(|i| &t.clips[i]))
+            .find(|c| angle_count(p, c).is_some())
+    };
+    under(TrackKind::Video).or_else(|| under(TrackKind::Audio))
+}
+
 pub fn angle_count(p: &Project, c: &Clip) -> Option<u32> {
     let k = p
         .clip_compound(c)

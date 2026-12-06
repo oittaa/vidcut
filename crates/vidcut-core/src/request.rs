@@ -7074,7 +7074,7 @@ pub enum Request {
     /// The zero lasts for this session.
     /// `paste` seeks that playhead to a copied count, read in the display this call leaves.
     /// Give one of `mode`, `display`, `reset_timer1`, `paste`, `angle`,
-    /// `alone`, `multicam` or `tracks`.
+    /// `alone`, `multicam`, `tracks`, `multicam_grid` or `multicam_page`.
     #[serde(rename = "viewer.set")]
     ViewerSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7093,15 +7093,28 @@ pub enum Request {
         /// the grid. Opening a camera gives its file the viewer's marks.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         alone: Option<bool>,
-        /// `true` shows the angles of the multicam clip at the playhead in
-        /// the Timeline viewer, and a click on one cuts to it. `false` shows
-        /// the timeline again.
+        /// `true` shows the angles of the multicam clip at the playhead,
+        /// and a click on one cuts to it. With two viewers, the Source viewer
+        /// shows them, and the Timeline viewer shows the timeline. With one
+        /// viewer, they take the place of the timeline. `false` ends it, and
+        /// so does `viewer.load`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         multicam: Option<bool>,
         /// What the cuts and switches of angle in the GUI change: `both`,
         /// `video` or `audio`, as in `multicam.cut`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tracks: Option<crate::model::AngleTracks>,
+        /// How many angles the grid in the Source viewer shows at once. The
+        /// grid then shows the page with the first angle that it showed
+        /// before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        multicam_grid: Option<crate::model::MulticamGrid>,
+        /// The page of angles in the Source viewer: its number from 1, or
+        /// `next` or `previous`. The pages stop at the first and the last.
+        /// When the playhead reaches another multicam clip, the page goes
+        /// back to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        multicam_page: Option<crate::model::AngleChoice>,
     },
     /// Set the In and/or Out of the Multi Source viewer, of a generator or a
     /// timeline clip open as the source, or of a compound clip open in the
@@ -13548,6 +13561,8 @@ mod tests {
                 alone: None,
                 multicam: None,
                 tracks: None,
+                multicam_grid: None,
+                multicam_page: None,
             }
         );
     }

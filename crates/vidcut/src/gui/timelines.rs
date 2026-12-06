@@ -56,6 +56,13 @@ fn name_of(p: &Project, id: &str) -> Option<String> {
     Some(t.name.clone())
 }
 
+pub(super) fn timeline_title(p: &Project) -> String {
+    p.open_compound()
+        .map(|c| c.name.clone())
+        .or_else(|| p.open_id().and_then(|id| name_of(p, id)))
+        .unwrap_or_else(|| "No Timeline".into())
+}
+
 impl Workspace {
     pub(super) fn open_new_timeline(&mut self) {
         let Some(p) = self.project() else { return };
@@ -166,11 +173,7 @@ impl Workspace {
             .take(vidcut_core::ops::timelines::RECENT_SHOWN)
             .filter_map(|id| Some((id.clone(), name_of(p, id)?)))
             .collect();
-        let title = p
-            .open_compound()
-            .map(|c| c.name.clone())
-            .or_else(|| open.as_deref().and_then(|id| name_of(p, id)))
-            .unwrap_or_else(|| "No Timeline".into());
+        let title = timeline_title(p);
         ui.menu_button(shown(title), |ui| {
             for (id, name) in recent {
                 let on = open.as_deref() == Some(id.as_str());
