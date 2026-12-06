@@ -432,6 +432,7 @@ impl Workspace {
             | GuiPanel::Insert
             | GuiPanel::Meters
             | GuiPanel::SourceViewer
+            | GuiPanel::AudioTrack
             | GuiPanel::EffectsLibrary
             | GuiPanel::EditIndex
             | GuiPanel::TrackIndex
@@ -470,11 +471,14 @@ impl Workspace {
                 {
                     return Err("The meters are on the Audio page".into());
                 }
-                live::GuiChange::Show(GuiPanel::SourceViewer)
-                | live::GuiChange::Close(GuiPanel::SourceViewer)
+                live::GuiChange::Show(GuiPanel::SourceViewer | GuiPanel::AudioTrack)
+                | live::GuiChange::Close(GuiPanel::SourceViewer | GuiPanel::AudioTrack)
                     if self.effects_page.page != Page::Edit =>
                 {
                     return Err("The Source Viewer is on the Edit page".into());
+                }
+                live::GuiChange::Show(GuiPanel::AudioTrack) if !self.two_viewers() => {
+                    return Err("The Audio Track mode needs the Source Viewer".into());
                 }
                 live::GuiChange::Show(GuiPanel::KeyframeWindow)
                 | live::GuiChange::Close(GuiPanel::KeyframeWindow)
@@ -496,6 +500,7 @@ impl Workspace {
                 ) if self.effects_page.page != Page::Edit => {
                     return Err("The Effects Library and the Index are on the Edit page".into());
                 }
+                live::GuiChange::AudioZoom(seconds) => self.set_audio_zoom(seconds)?,
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
@@ -647,6 +652,7 @@ impl Workspace {
             GuiPanel::KeyframeWindow => self.edit_page.key_window = false,
             GuiPanel::Meters
             | GuiPanel::SourceViewer
+            | GuiPanel::AudioTrack
             | GuiPanel::EffectsLibrary
             | GuiPanel::EditIndex
             | GuiPanel::TrackIndex
@@ -747,6 +753,10 @@ impl Workspace {
             (GuiPanel::Meters, audio.is_some_and(|a| a.meters)),
             (GuiPanel::SourceViewer, edit.is_some_and(|e| e.source)),
             (
+                GuiPanel::AudioTrack,
+                self.two_viewers() && edit.is_some_and(|e| e.audio_track),
+            ),
+            (
                 GuiPanel::EffectsLibrary,
                 edit_open(GuiPanel::EffectsLibrary, false),
             ),
@@ -811,6 +821,7 @@ impl Workspace {
                 .clone()
                 .unwrap_or_else(|| vidcut_core::ops::MAIN.into()),
             timeline: self.timeline_state(),
+            audio_zoom: self.audio_zoom(),
             windows: open
                 .into_iter()
                 .filter_map(|(panel, open)| open.then_some(panel))
