@@ -69,6 +69,7 @@
 - Measure how far a nested clip trims out after its timeline gets longer and then shorter, and after its timeline got shorter before the edit.
 - The Timelines browser, the Metadata Editor and the Sound Library on the second screen of Dual Screen (pp. 831–832).
 - Primary Display on Linux: the names and the places of the monitors.
+- Measure the names in Primary Display on another PC, with other monitors (p. 58).
 - Dual Screen on the Media, Effects, Color and Audio pages (p. 57).
 - Measure Dual Screen on one 16:9 monitor (pp. 57, 831).
 - Measure whether the Dual Screen layout stays after a restart.

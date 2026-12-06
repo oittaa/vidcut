@@ -471,7 +471,7 @@
   - Metadata shows above Effects. Sound Library takes the right column and turns Effects and Metadata off (measured).
   - Workspace > Primary Display > (monitor name) swaps the contents of the two monitors in Dual Screen (pp. 58, 832).
   - In single-screen mode, Primary Display picks the monitor that shows the UI (p. 58). The window goes there maximized, not full screen (measured).
-  - With two monitors of the same name, Primary Display lists "Generic PnP Monitor 1" and "Generic PnP Monitor 2" (measured).
+  - On a PC with the monitors XB271HU and MSI MP273QP, Primary Display lists "Generic PnP Monitor 1" and "Generic PnP Monitor 2".
   - Full Screen Timeline is under Workspace > Dual Screen (pp. 58, 833). p. 832 names Workspace > Full Screen Timeline, but the Workspace menu has no such item (measured).
   - Dual Screen > Full Screen Timeline is greyed out in single-screen mode (measured).
   - Dual Screen > Full Screen Timeline gives all of the primary monitor to the timeline (pp. 58, 833).
@@ -490,7 +490,8 @@
   - vidcut: on other monitors, the second screen is the Second Screen window. The window keeps its size and place. Its close button turns Dual Screen off.
   - vidcut: a drag from the Second Screen window to the timeline or the viewers of the main window drops there.
   - vidcut: files dropped on the Second Screen window go into the Media Pool, as on the main window. "Drop to Import" shows over the pool.
-  - vidcut: Primary Display lists the monitors by their names. Monitors with the same name get numbers, in the order that the system lists them.
+  - vidcut: Primary Display lists the monitors by the names that the system gives ([todo](../todo/edit-page.md)). These are the display configuration names on Windows and the screen names on macOS.
+  - vidcut: monitors with the same name get numbers, in the order that the system lists them.
   - vidcut: Primary Display moves the window to the chosen monitor. A maximized window stays maximized.
   - vidcut: in Dual Screen, when the Second Screen window is on the chosen monitor, the two windows swap places.
   - vidcut: on Linux, Primary Display lists no monitors ([todo](../todo/edit-page.md)).
