@@ -244,8 +244,8 @@
     - Delete moves the playhead the same way, but not before the start of the first removed clip in the timeline.
     - A clip of another track over the gap makes the closed range shorter. The playhead moves by the length of the closed range.
     - Where no frames go out, the playhead stays. An example is a clip over Track 1.
-  - vidcut: `edit.delete` with `across`, `edit.delete_range`, `edit.close_gap` and `edit.delete_gaps` move the playhead by the rule of the Edit page.
-    - `edit.delete` without `across` and `edit.cut` move it by the rule of the Cut page, also on the other pages.
+  - vidcut: `edit.delete` and `edit.cut` with `across`, `edit.delete_range`, `edit.close_gap` and `edit.delete_gaps` move the playhead by the rule of the Edit page.
+    - `edit.delete` and `edit.cut` without `across` move it by the rule of the Cut page, also on the other pages.
 - **With a locked track, two tracks, a gap or an edit:**
   - A ripple Delete does not move or cut a locked track.
     - The other tracks do what they do with no lock.

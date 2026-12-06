@@ -6954,11 +6954,12 @@ pub enum Request {
     /// Match Frame (F). From the timeline: the file of the clip at the
     /// playhead opens as Source Clip, with the range of the clip as its In
     /// and Out, at the frame in line with the timeline playhead. The clip is
-    /// a selected clip at the playhead, else the clip on the highest video
-    /// track, else on the lowest audio track. Only tracks with Auto Select
-    /// on count. A compound clip gives the clip inside it. With a compound
-    /// clip as Source Clip, a frame inside it that shows the same frame
-    /// comes first. From Source Clip: the timeline playhead goes to the next
+    /// a selected clip at the playhead on any track, else the clip on the
+    /// highest video track with Auto Select on, else on the lowest audio
+    /// track with Auto Select on. A compound clip gives the clip inside it.
+    /// With `clip` and the playhead outside it, its nearest frame counts.
+    /// With a compound clip as Source Clip, a frame inside it that shows the
+    /// same frame comes first. From Source Clip: the timeline playhead goes to the next
     /// frame that shows the frame of the source playhead, first in a copy
     /// of the compound clip.
     #[serde(rename = "viewer.match_frame")]

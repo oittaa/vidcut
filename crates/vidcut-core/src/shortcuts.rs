@@ -1267,7 +1267,9 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["F"],
         "Match Frame",
         Some(
-            "On the Edit page. From the timeline, opens the file of the clip at the playhead in              the Source Viewer, at the same frame. From the Source Viewer, moves the timeline              playhead to the next frame that shows the source frame.",
+            "On the Edit page. From the timeline, opens the file of the clip at the playhead in \
+             the Source Viewer, at the same frame. From the Source Viewer, moves the timeline \
+             playhead to the next frame that shows the source frame.",
         ),
     ),
     own(
@@ -1450,7 +1452,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["Ctrl+Shift+X"],
         "Ripple Cut",
         Some(
-            "On the Edit page. Copies the selected clips and removes them, and the clips after              them move back to close the gap, as Delete does.",
+            "On the Edit page. Copies the selected clips and removes them, and the clips after \
+             them move back to close the gap, as Delete does.",
         ),
     ),
     own(
@@ -1468,7 +1471,8 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["Ctrl+Shift+V"],
         "Paste Insert",
         Some(
-            "On the Edit page. Pastes copied clips at the playhead as an insert: the clips after              the playhead move on by the length of the paste.",
+            "On the Edit page. Pastes copied clips at the playhead as an insert: the clips after \
+             the playhead move on by the length of the paste.",
         ),
     ),
     own(

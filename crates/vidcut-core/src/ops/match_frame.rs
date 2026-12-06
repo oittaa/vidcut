@@ -96,7 +96,7 @@ pub fn source_of(p: &Project, id: &str, at: i64) -> Result<Source> {
     let c = p
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    source_in(p, c, p.fps(), at, 0)
+    source_in(p, c, p.fps(), at.min(c.end() - 1).max(c.start), 0)
 }
 
 fn first_at(c: &Clip, hit: impl Fn(i64) -> bool) -> Option<i64> {
@@ -126,10 +126,7 @@ fn next(frames: Vec<i64>, after: i64) -> Option<i64> {
 }
 
 pub fn in_compound(p: &Project, k: &Compound, s: &Source) -> Option<i64> {
-    let at = showing(p, p.compound_tracks(k), k.fps, s)
-        .into_iter()
-        .min()?;
-    Some(rescale(at, k.fps, p.fps()))
+    showing(p, p.compound_tracks(k), k.fps, s).into_iter().min()
 }
 
 pub fn on_timeline(p: &Project, s: &Source, after: i64) -> Option<i64> {
@@ -137,18 +134,18 @@ pub fn on_timeline(p: &Project, s: &Source, after: i64) -> Option<i64> {
 }
 
 pub fn compound_on_timeline(p: &Project, k: &Compound, at: i64, after: i64) -> Result<i64> {
+    let host = rescale(at, k.fps, p.fps());
     let nested: Vec<i64> = (ranked(&p.tracks).into_iter())
         .flat_map(|t| t.clips.iter())
         .filter(|c| c.compound.as_deref() == Some(k.id.as_str()))
-        .filter_map(|c| first_at(c, |x| x == at))
+        .filter_map(|c| first_at(c, |x| x == host))
         .collect();
     if let Some(t) = next(nested, after) {
         return Ok(t);
     }
-    let inner = rescale(at, p.fps(), k.fps);
-    let under = pick(p, p.compound_tracks(k), inner)
+    let under = pick(p, p.compound_tracks(k), at)
         .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name)))?;
-    let s = source_in(p, under, k.fps, inner, 0)?;
+    let s = source_in(p, under, k.fps, at, 0)?;
     on_timeline(p, &s, after).ok_or_else(unmatched)
 }
 

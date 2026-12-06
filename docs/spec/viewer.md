@@ -150,6 +150,7 @@
   - vidcut: `viewer.match_frame` does Match Frame. With `clip`, it matches that clip, as Alt and a double-click do.
   - vidcut: the new In and Out are an undo step of the file, as `media.marks.set` is.
   - vidcut: a selected clip at the playhead is the target, also on a track with Auto Select off.
+  - vidcut: Alt and a double-click with the playhead outside the clip use the nearest frame of the clip.
   - vidcut: with no video clip at the playhead, the clip on the lowest audio track is the target.
   - vidcut: a title, a generator and an adjustment clip are never the target.
   - vidcut: inside a compound clip, the highest video track at that frame gives the source clip.
