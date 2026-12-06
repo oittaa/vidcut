@@ -412,6 +412,11 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
 - **Resolve drops metadata it doesn't know**, which includes the `vidcut` key of the clip.
   - Thus a title comes back from Resolve by its parameters alone.
   - A placed clip comes back by its Transform, Cropping, Dynamic Zoom, Composite and Retime and Scaling alone.
+- **Resolve's OTIO export writes only the bottom layer of an audio track.**
+  - It writes no data about the layers above it.
+  - The clips that play on top are not in the file. Another editor plays the covered clips under them.
+  - Its import gives one layer for each audio track.
+  - vidcut does not copy this fault. Its export writes the clips that play, cut as Flatten cuts them ([spec §9.5](spec/audio-page.md#95-audio-track-layers-pp-37553757-38363837-3854-38883889)).
 - **Resolve imports its own nested timeline as an offline clip.**
   - Its export writes a nested timeline as a `Stack` with the `Sequence Type` `Timeline Clip`, on the video and the audio track.
   - Its import of that file puts an offline clip in the place of the nested timeline.

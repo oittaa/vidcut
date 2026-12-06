@@ -960,6 +960,7 @@ impl Editor {
         }
         ops::nested::ends_kept(&mut working);
         ops::nested::synced(&mut working);
+        ops::layers::settle(&mut working);
         drop_unused_removed(&mut working);
         let problems = match touches_timelines(&request) {
             true => validate::everywhere(&working),
@@ -1448,7 +1449,7 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     };
     placed
         .into_iter()
-        .filter_map(|id| p.clip(id))
+        .filter_map(|id| p.any_clip(id))
         .map(crate::model::Clip::end)
         .max()
 }
@@ -2892,6 +2893,25 @@ pub fn resolve_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<S
         .ok_or_else(|| Error::not_found(format!("no clip {r}")))
 }
 
+pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<String> {
+    if p.tracks.iter().any(|t| t.layer_of(r).is_some()) {
+        return Ok(r.clone());
+    }
+    if let Some((track, at)) = r.split_once('@')
+        && let Some(t) = p.track(track)
+        && !t.layers.is_empty()
+    {
+        let frame = resolve(p, &TimeSpec::parse(at)?, playhead)?;
+        let shown = ops::layers::showing(t);
+        if let Some(&(k, ci, ..)) = shown.iter().find(|&&(_, _, a, b)| a <= frame && frame < b)
+            && k > 0
+        {
+            return Ok(t.layers[k - 1][ci].id.clone());
+        }
+    }
+    resolve_clip(p, r, playhead)
+}
+
 fn resolve_clips(p: &Project, refs: &[ClipRef], playhead: Option<i64>) -> Result<Vec<String>> {
     refs.iter().map(|r| resolve_clip(p, r, playhead)).collect()
 }
@@ -3966,7 +3986,15 @@ fn mutate(
         Request::EditPaste { .. } => None,
         _ => ops::automation::Before::of(p),
     };
-    let out = edited(p, request, env, playhead, dry_run)?;
+    let swapped = match touches_timelines(request) {
+        true => None,
+        false => ops::layers::swap_in(p, request)?,
+    };
+    let out = edited(p, request, env, playhead, dry_run);
+    if let Some(s) = swapped {
+        ops::layers::swap_out(p, s);
+    }
+    let out = out?;
     if let Some(before) = before {
         ops::automation::follow(&before, p);
     }
@@ -4767,6 +4795,7 @@ fn edited(
             source: src,
             at,
             use_marks,
+            layered,
         } => {
             let at = match at {
                 Some(t) => Some(resolve(p, t, playhead)?),
@@ -4779,9 +4808,13 @@ fn edited(
             } else {
                 need(at, "at")?
             };
+            let before = layered.then(|| ops::layers::before(p));
             let ids = by_parts(p, &sources, *use_marks, |p| {
                 ops::overwrite_block(p, &sources, at)
             })?;
+            if let Some(before) = before {
+                ops::layers::lift(p, before, &ids);
+            }
             if *use_marks {
                 p.marks = Default::default();
             }
@@ -5050,7 +5083,9 @@ fn edited(
             alone,
             across,
         } => {
-            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            let ids = (clips.to_vec().iter())
+                .map(|r| resolve_any_clip(p, r, playhead))
+                .collect::<Result<Vec<_>>>()?;
             let first = ops::first_start(p, &ids, *alone);
             let held = *across && ops::position_held(p);
             let taken =
@@ -5128,6 +5163,12 @@ fn edited(
             ops::linked::apart(p, *alone, &ids, |p| ops::nudge(p, &ids, by, *attached))?;
             Value::Null
         }
+        Request::EditRaise { clip, at, keep_row } => {
+            let id = resolve_any_clip(p, clip, playhead)?;
+            let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
+            json!({ "track": ops::layers::raise(p, &id, at, *keep_row)? })
+        }
+        Request::EditFlattenLayers {} => json!({ "tracks": ops::layers::flatten(p)? }),
         Request::EditReplace { clip, onto } => {
             let id = resolve_clip(p, clip, playhead)?;
             let onto = resolve_clip(p, onto, playhead)?;
@@ -5143,6 +5184,7 @@ fn edited(
             alone,
             across,
             with,
+            layered,
         } => {
             if !*across && !with.is_empty() {
                 return Err(Error::usage("edit.trim takes `with` only with `across`"));
@@ -5172,10 +5214,14 @@ fn edited(
                 Edge::Head => -delta,
                 Edge::Tail => delta,
             };
+            let before = layered.then(|| ops::layers::before(p));
             ops::linked::apart(p, *alone, &ids, |p| match across {
                 true => ops::trim_across(p, &edges, shift),
                 false => ops::trim(p, &id, *edge, delta, *ripple),
             })?;
+            if let Some(before) = before {
+                ops::layers::trimmed(p, before);
+            }
             Value::Null
         }
         Request::EditRoll {
@@ -5893,6 +5939,7 @@ fn edited(
             at,
             insert,
             all_tracks,
+            layered,
             across,
             duration,
             clear_marks,
@@ -5941,6 +5988,12 @@ fn edited(
                 (true, _, _) if *across => ops::paste_across(p, &clips, at)?,
                 (true, true, _) => ops::paste_insert(p, &clips, at)?,
                 (true, false, true) => ops::paste_open_all(p, &clips, at)?,
+                _ if *layered => {
+                    let before = ops::layers::before(p);
+                    let ids = ops::paste(p, &clips, at)?;
+                    ops::layers::lift(p, before, &ids);
+                    ids
+                }
                 _ => ops::paste(p, &clips, at)?,
             };
             if let Some(before) = before {
@@ -9624,10 +9677,7 @@ fn place_imported(
                     clip.name = None;
                 }
             }
-            p.track_mut(&track_of(&c.track))
-                .expect("made above")
-                .clips
-                .push(clip);
+            put_imported(p, &track_of(&c.track), c.layer, clip);
             placed.insert(track_of(&c.track));
             continue;
         }
@@ -9744,8 +9794,7 @@ fn place_imported(
         let own = picture.as_ref().and_then(|x| x.grade.as_ref());
         let versions =
             (c.versions.clone()).map(|v| ops::grade_versions::imported(p, &m.id, v, own));
-        let track = p.track_mut(&track_of(&c.track)).expect("made above");
-        track.clips.push(Clip {
+        let clip = Clip {
             id,
             media: m.id.clone(),
             start,
@@ -9772,12 +9821,16 @@ fn place_imported(
             angle: None,
             versions,
             takes: c.takes.clone().filter(|_| keep_ids),
-        });
+        };
+        put_imported(p, &track_of(&c.track), c.layer, clip);
         placed.insert(track_of(&c.track));
     }
     for id in &placed {
         if let Some(track) = p.track_mut(id) {
             track.sort();
+            for l in &mut track.layers {
+                l.sort_by_key(|c| c.start);
+            }
         }
     }
     ops::linked::link_blocks(p, &clips);
@@ -10588,6 +10641,18 @@ fn compound_media(
         compound_media(p, &inner, env, at, media)?;
     }
     Ok(())
+}
+
+fn put_imported(p: &mut Project, track: &str, layer: usize, clip: Clip) {
+    let t = p.track_mut(track).expect("made above");
+    if layer == 0 {
+        t.clips.push(clip);
+        return;
+    }
+    while t.layers.len() < layer {
+        t.layers.push(SharedVec::new());
+    }
+    t.layers[layer - 1].push(clip);
 }
 
 fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()> {
@@ -13332,6 +13397,8 @@ pub fn query(
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Result<Value> {
+    let swapped = ops::layers::swapped(p, request)?;
+    let p = swapped.as_ref().unwrap_or(p);
     let tc = |f: i64| p.timecode(f);
     Ok(match request {
         Request::ProjectGet {} => {

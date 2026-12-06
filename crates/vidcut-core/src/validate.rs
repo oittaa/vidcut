@@ -247,6 +247,39 @@ pub fn violations(p: &Project) -> Vec<String> {
                 v.push(format!("duplicate id {}", x.id));
             }
         }
+        if !t.layers.is_empty() && t.kind != TrackKind::Audio {
+            v.push(format!("video track {} has layers", t.id));
+        }
+        for layer in &t.layers {
+            if layer.is_empty() {
+                v.push(format!("an empty layer on {}", t.id));
+            }
+            let mut end: Option<i64> = None;
+            for c in layer.iter() {
+                if !ids.insert(c.id.as_str()) {
+                    v.push(format!("duplicate id {}", c.id));
+                }
+                if c.duration < 1 || c.start < 0 {
+                    v.push(format!(
+                        "{}: {}..{} on a layer of {}",
+                        c.id,
+                        c.start,
+                        c.end(),
+                        t.id
+                    ));
+                }
+                if end.is_some_and(|e| c.start < e) {
+                    v.push(format!(
+                        "{} overlaps the previous clip of its layer on {}",
+                        c.id, t.id
+                    ));
+                }
+                end = Some(c.end());
+                if !c.media.is_empty() && !pool.contains_key(c.media.as_str()) {
+                    v.push(format!("{}: unknown media {}", c.id, c.media));
+                }
+            }
+        }
         let mut prev_end: Option<i64> = None;
         for c in &t.clips {
             if !ids.insert(c.id.as_str()) {

@@ -1256,6 +1256,10 @@ pub enum Request {
         /// drop places by position).
         #[serde(default = "yes")]
         use_marks: bool,
+        /// On an audio track, put each clip on a layer above the clips
+        /// that it covers, which stay whole (Layered Audio Editing).
+        #[serde(default)]
+        layered: bool,
     },
     /// Ripple Overwrite (Shift+F10): replace the In–Out range or the clip at
     /// `at`. With In and Out, the clip starts at the In, also past the end of
@@ -1581,6 +1585,26 @@ pub enum Request {
     /// Move a clip onto another, replacing it (rippling the difference).
     #[serde(rename = "edit.replace")]
     EditReplace { clip: ClipRef, onto: ClipRef },
+    /// Move a clip of an audio track to `at`, else leave it where it is,
+    /// and put it on the layer above the clips that it covers. They stay
+    /// whole. A drag onto a clip with Layered Audio Editing on does this.
+    /// Returns the track.
+    #[serde(rename = "edit.raise")]
+    EditRaise {
+        clip: ClipRef,
+        #[serde(default)]
+        at: Option<TimeSpec>,
+        /// Keep the clip on its layer: a drag with Show Audio Track Layers
+        /// on. The clips that it meets there go whole to a layer above.
+        #[serde(default)]
+        keep_row: bool,
+    },
+    /// Flatten Audio Track Layers: on each audio track with layers, cut
+    /// each clip at the edges of the clips above it. Only the heard parts
+    /// stay, on one layer, and only the fades of the upper clips. Returns
+    /// the tracks.
+    #[serde(rename = "edit.flatten_layers")]
+    EditFlattenLayers {},
     /// Resize a clip edge `by` frames (positive = later) or `to` a frame.
     #[serde(rename = "edit.trim")]
     EditTrim {
@@ -1613,6 +1637,10 @@ pub enum Request {
         /// after `clip` do.
         #[serde(default)]
         with: Vec<TrimEdge>,
+        /// On an audio track, a clip that the trim covers goes whole to a
+        /// layer above, and is not cut (Layered Audio Editing).
+        #[serde(default)]
+        layered: bool,
     },
     /// Roll the edit at a clip's edge. With a gap at that edge, the edge of
     /// the clip and of its linked clips moves, and the gap changes. It stops
@@ -2154,6 +2182,10 @@ pub enum Request {
         /// Transcription window).
         #[serde(default)]
         all_tracks: bool,
+        /// On an audio track, put each clip on a layer above the clips
+        /// that it covers, which stay whole (Layered Audio Editing).
+        #[serde(default)]
+        layered: bool,
         /// With `insert`: open each unlocked track that takes a pasted clip,
         /// or has Auto Select or Sync Lock on, at `at`, by the length of the
         /// clips (Paste Insert on the Edit page). Without `insert` or with
@@ -9756,6 +9788,18 @@ pub struct TimelineOptions {
     /// playhead.
     #[serde(default)]
     pub multiview: Option<bool>,
+    /// Show Audio Track Layers: on the Edit and Audio pages, each audio
+    /// track shows its layers, one row each, under an empty row that takes
+    /// drops. Off, the clips on top show as one row. Shown, the edits layer
+    /// as with `layered`, and a drop into the empty row layers on both pages.
+    #[serde(default)]
+    pub layers: Option<bool>,
+    /// Layered Audio Editing: a drop on an audio track of the Audio page
+    /// and a paste there put each clip on a layer above the clips that it
+    /// covers. On the Edit and Audio pages, a trim over the next clip and a
+    /// drag onto a clip also layer.
+    #[serde(default)]
+    pub layered: Option<bool>,
     /// Show Preview Marks: on the Edit page, three marked points show the
     /// fourth point that they imply, on the Timeline Ruler or in the jog
     /// bar of the Source Viewer.

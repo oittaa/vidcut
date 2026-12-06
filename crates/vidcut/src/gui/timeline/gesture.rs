@@ -16,8 +16,8 @@ use vidcut_core::validate::GAIN;
 use super::edits::{Plan, Ripple, Trim, applied};
 use super::geometry::{
     Hit, Rows, SNAP_PX, Scale, Snap, clip_edge_near, clips_in, edit_near, fade_gain, fade_span,
-    hit_rows, is_subtitle, level_at, sound_band, transition_over, transition_span, volume_gain,
-    volume_level, volume_span, volume_y,
+    hit_rows, in_drop_row, is_subtitle, level_at, sound_band, transition_over, transition_span,
+    volume_gain, volume_level, volume_span, volume_y,
 };
 use super::{EditSel, Side, TrackRef};
 
@@ -771,6 +771,12 @@ fn move_preview(
     else {
         return Preview::default();
     };
+    if let [clip] = clips
+        && (dest == from || ctx.clip(clip).is_none())
+        && (in_drop_row(ctx.project, ctx.rows, &dest, pos.y) || raises(ctx, clip))
+    {
+        return raise_preview(ctx, pos, clip, (from, &dest), grab, (start, len));
+    }
     let one_track = clips
         .iter()
         .all(|c| ctx.track_of(c).is_some_and(|t| t.id == from));
@@ -868,6 +874,50 @@ fn move_preview(
         };
     }
     overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere, ctx.edit_page)
+}
+
+fn raises(ctx: &Ctx, clip: &str) -> bool {
+    let Some(c) = ctx.clip(clip) else {
+        return ctx.project.any_clip(clip).is_some();
+    };
+    let Some(t) = ctx.track_of(clip) else {
+        return false;
+    };
+    let lone = c.link.is_none() || ctx.alone;
+    let covered = !ctx.rows.layers && vidcut_core::ops::layers::covered(t, c);
+    t.kind == vidcut_core::model::TrackKind::Audio && ((ctx.rows.layered && lone) || covered)
+}
+
+fn raise_preview(
+    ctx: &Ctx,
+    pos: Pos2,
+    clip: &str,
+    (from, dest): (&str, &str),
+    grab: f64,
+    (start, len): (i64, i64),
+) -> Preview {
+    let keep_row = ctx.rows.layers && !in_drop_row(ctx.project, ctx.rows, dest, pos.y);
+    if dest != from {
+        return Preview::default();
+    }
+    let delta = (ctx.scale.frame(pos.x) - grab).round() as i64;
+    let raw = (start + delta).max(0);
+    let (at, snapped) = match ctx.snap {
+        Some(s) => s.snap_block(raw, len, &ctx.scale, SNAP_PX),
+        None => (raw, None),
+    };
+    let at = at.max(0);
+    Preview {
+        request: request(
+            "edit.raise",
+            json!({ "clip": clip, "at": at, "keep_row": keep_row }),
+        ),
+        target: Target::Overwrite(at, at + len),
+        ghost: Some((at, at + len)),
+        snapped,
+        row: Some(dest.to_string()),
+        ..Preview::default()
+    }
 }
 
 fn overwrite_move(
@@ -1191,6 +1241,7 @@ fn page_drop(
         });
     let at = at.max(0) - lead;
     let insert = keys.command && keys.shift;
+    let layered = !insert && ctx.rows.layered && in_drop_row(p, ctx.rows, &dest, pos.y);
     let number = dest[1..].to_string();
     let on_top = dest == format!("V{}", p.tracks_of(TrackKind::Video).len() + 1);
     let paired = p.track(&format!("A{number}")).is_some();
@@ -1209,6 +1260,9 @@ fn page_drop(
             );
             if on_top && both && !paired {
                 params["source_tracks"] = json!({ "A1": after });
+            }
+            if layered {
+                params["layered"] = json!(true);
             }
             next += l;
             match insert {
@@ -1284,14 +1338,14 @@ fn source_preview(
             None => (raw, None),
         };
         let at = at.max(0);
+        let mut place = json!({ "at": at, "use_marks": false, "track": dest });
+        if ctx.rows.layered
+            && (ctx.rows.audio_page || in_drop_row(ctx.project, ctx.rows, &dest, pos.y))
+        {
+            place["layered"] = json!(true);
+        }
         return Preview {
-            request: request(
-                "edit.overwrite",
-                with(
-                    source,
-                    json!({ "at": at, "use_marks": false, "track": dest }),
-                ),
-            ),
+            request: request("edit.overwrite", with(source, place)),
             target: Target::Overwrite(at, at + len),
             ghost: Some((at, at + len)),
             snapped,
@@ -2241,6 +2295,8 @@ mod tests {
             area: Rect::from_min_max(pos2(0.0, 26.0), pos2(1000.0, 260.0)),
             bands: super::super::geometry::Bands::default(),
             audio_page: false,
+            layers: false,
+            layered: false,
         }
     }
 

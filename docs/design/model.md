@@ -56,6 +56,7 @@ classDiagram
     inserts, effects_in
     equalizer, pan, pan_on, render_cache
     format, outputs, vca
+    layers
   }
   class Clip {
     id, name, color
@@ -721,6 +722,7 @@ Ranges and resolution:
 - Entity tables hold rows by item: `meta`, `media`, `timelines`, `tracks`, `clips`, `subtitles`, `cues`, and `compounds`.
   - `MetaRow`, `TimelineRow`, `CompoundRow`, `TrackRow` and `SubtitleTrackRow` borrow their fields from the model. `Store::save` compares them to find a dirty row.
   - Each row takes all the fields of its model struct by name, with no rest pattern. Thus a new field does not compile until the store writes it.
+  - The clips of an upper audio track layer are rows of `clips` (`layer_row`, `sync_layers`). Their track id is the id of the track, a slash and the layer, as A1/1.
 - `blobs` holds zlib-compressed, content-addressed arrays for `MotionPath` samples and `Stabilized` frames above the threshold.
   - `gc_blobs` removes the blobs that no clip row names. A compaction and `Store::close` run it. A save writes a blob again when a clip needs it.
 - `Store::save` writes only dirty rows and skips unchanged subtrees with `SharedVec::ptr_eq`.
@@ -1138,6 +1140,55 @@ Writing:
   - An import reads the picture back only when `ops::picture::checked` accepts it (`our_picture`).
   - An import at another frame rate keeps the samples as they are. Why: the frames of a file do not change with the frame rate of the timeline.
 
+## Audio track layers
+
+- `Track::clips` is the bottom layer of a track. `Track::layers` holds the layers above it on an audio track, the lowest first ([spec §9.5](../spec/audio-page.md#95-audio-track-layers-pp-37553757-38363837-3854-38883889)).
+- `Track::every_clip` gives the clips of all layers. `Track::end`, `Project::any_clip` and the checks of used media use it.
+  - `otio::used_media` uses it, so a bundle also copies the media of the clips above.
+  - `ops::linked::end_lone` and `Project::free_link` use it, so a clip on a layer keeps its link.
+- The edits of the bottom layer use `Track::clips`, as on a track with no layers. `ops::clear_range` cuts only the bottom layer.
+- `ops::shift_from` also moves the clips above that start at or after its frame (`ops::layers::shift`).
+- The ripple trims also move the clips above across the trim point (`ops::layers::spanning`). A move of one before frame 0 refuses the trim.
+- The ripple deletes and the closed gaps move the clips above from the start of the removed span (`ops::layers::close`). A move of one before frame 0 refuses the delete.
+- `edit.overwrite` and `edit.paste` with `layered` keep the audio tracks before the edit (`ops::layers::before`).
+  - After the edit, `ops::layers::lift` gives each audio track its clips back. Then `ops::layers::put` puts each new clip on a layer.
+  - `ops::layers::put` uses the layer above the highest layer with a clip in the span. It adds a layer on top when it is necessary.
+- `ops::layers::settle` runs after each request of the editor.
+  - It removes the empty layers and the layers of a video track.
+  - A clip that overlaps an earlier clip of its layer goes on a new layer just above.
+- `edit.trim` with `layered` also keeps the audio tracks before the edit.
+  - After the trim, `ops::layers::trimmed` finds the clips that the trim cut or removed, next to a clip that grew.
+  - It puts each of them back whole with `ops::layers::put`, above the grown clip. A clip that a ripple only moves keeps its layer.
+- `ops::layers::raise` takes a clip off its layer and puts it back with `ops::layers::put`.
+  - With `keep_row`, the clip goes back on its own layer. The clips that it meets there go to a layer above with `ops::layers::put`.
+- `editor::mutate` lets the other edits act on a clip of an upper layer.
+  - For a request that names the clips of one upper layer, `ops::layers::swap_in` makes that layer the only layer of its track.
+  - It reads the clip fields of the request only (`CLIP_KEYS`). A request with clips of two layers of one track is refused.
+  - A request that changes the open timeline makes no swap (`touches_timelines`). The parent timeline then keeps its layers.
+  - `editor::query` reads a copy of the project with that layer swapped in (`ops::layers::swapped`). `edit.copy` and the queries find the clip there.
+  - After the edit, `ops::layers::swap_out` puts the layers back. A layer that the edit added goes just above the edited layer.
+- `ops::layers::flatten` cuts each clip where the layers above cover it (`ops::layers::showing`).
+  - The first piece of a clip keeps its id and its link.
+  - Only the transitions whose clips keep their edges stay.
+- `ops::layers::flattened` gives the render a copy of the project with the heard pieces as the bottom layer, in the compound clips too.
+  - Its one layer above holds the pieces of the lower clips under the fades of the upper clips. Two fade spans of one clip that overlap make one piece (`fade_spans`).
+  - `render::row_lanes` plays that layer. `render::under_fades` gives each piece `Curve::Under`, which is 1 less the gain of the fade above.
+  - `Curve::Under` also tells the clip above. `render::edges_gain` gives 1 less the product of the fade gains of that clip.
+  - `render::plan_lanes` plays this copy after `ops::nested::lowered`. Playback, scrub and the export use it.
+- `editor::resolve_any_clip` finds a clip of an upper layer by its id, or by the time where it shows. `edit.delete`, `edit.raise` and the selection use it.
+- `validate::violations` refuses layers on a video track, an empty layer and an overlap in a layer.
+- In the GUI, `Options::layered` holds the mode and `Options::layers` holds the view.
+  - `Rows::layered` tells a drop and a paste on the Audio page to layer. On the Edit page, only a drop into the drop row layers.
+  - `Workspace::linked` adds `layered` to each `edit.trim` request while the edits layer.
+  - With `Rows::layers`, each audio track has a row for each layer, the bottom layer last, under an empty drop row (`layer_row`, `in_drop_row`).
+  - With the layers hidden, `paint::track` paints the parts of the upper clips that show over the bottom clips. `shown_hit` hits them first.
+  - `raise_preview` sends `edit.raise` for a drag into the drop row or of an upper clip. It keeps the row of the clip with the layers shown.
+  - While the edits layer, it also does so for a drag of an audio clip with no link on the same track (`raises`).
+  - With the layers hidden, it also does so for a covered bottom clip.
+- `otio::export_with` writes the tracks of `ops::layers::heard`, which cuts each track as Flatten does.
+  - `ops::layers::rows` gives each layer of a track as a track. The export writes them in the `layers` key of the `vidcut` metadata of the track.
+  - The import reads them back (`ImportedClip::layer`, `put_imported`). `otio::unheard_layers` gives the note of the export.
+
 ## Ducking
 
 - A track can carry a `Duck` ([spec D76](../spec/audio.md#decisions)). It holds `on`, its `sources` by track id, the Duck Amount, the four times, `detect` (`DuckDetect`) and `threshold_db`.
@@ -1248,6 +1299,7 @@ flowchart LR
 |---|---|
 | video track | a `Video` track, disabled with its video off |
 | audio track | an `Audio` track, disabled when muted |
+| audio track layer | a `Track.1` in the `layers` key of the `vidcut` metadata of its track; the track holds the clips that play |
 | link group | one `Link Group ID`, the link number, on each clip of a group with more than one clip in the file (`ties`) |
 | clip | `Clip.2`, its source range from the media's start timecode; the start has the clip's `phase` as a fraction of a frame |
 | media | `ExternalReference` by plain path, relative in a bundle; a still one frame long, its clips from source 0; an image sequence an `ImageSequenceReference` at its rate |

@@ -386,18 +386,17 @@ pub fn end_lone(p: &mut Project) {
     for l in p
         .tracks
         .iter()
-        .flat_map(|t| &t.clips)
+        .flat_map(Track::every_clip)
         .filter_map(|c| c.link)
     {
         *held.entry(l).or_default() += 1;
     }
     let lone = |c: &Clip| c.link.is_some_and(|l| held[&l] == 1);
-    for t in p.tracks.iter_mut().filter(|t| t.clips.iter().any(lone)) {
-        for c in &mut t.clips {
-            if lone(c) {
-                c.link = None;
-                c.linked_at = None;
-            }
+    for t in (p.tracks.iter_mut()).filter(|t| t.every_clip().any(lone)) {
+        let rows = std::iter::once(&mut t.clips).chain(t.layers.iter_mut());
+        for c in rows.flat_map(|r| r.iter_mut()).filter(|c| lone(c)) {
+            c.link = None;
+            c.linked_at = None;
         }
     }
 }

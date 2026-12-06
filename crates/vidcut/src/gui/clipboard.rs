@@ -45,11 +45,14 @@ impl Workspace {
 
     pub(super) fn paste_clips(&mut self, insert: bool) {
         let clips = self.snap.clipboard > 0;
-        let params = match self.effects_page.page {
+        let mut params = match self.effects_page.page {
             Page::Cut => json!({ "insert": clips }),
             Page::Edit if insert => json!({ "insert": clips, "across": clips }),
             _ => json!({ "insert": false }),
         };
+        if self.effects_page.page == Page::Audio && self.layering() {
+            params["layered"] = json!(true);
+        }
         self.send("edit.paste", params);
     }
 

@@ -222,6 +222,19 @@ fn alone(method: &str, params: &mut Value) {
     }
 }
 
+fn layered(method: &str, params: &mut Value) {
+    if method == "edit.trim" {
+        params["layered"] = Value::Bool(true);
+    } else if method == "apply"
+        && let Some(list) = params["commands"].as_array_mut()
+    {
+        for c in list {
+            let m = c["method"].as_str().unwrap_or_default().to_string();
+            layered(&m, &mut c["params"]);
+        }
+    }
+}
+
 fn edited_text(edited: &LocalTime, today: &LocalTime) -> String {
     if (edited.year, edited.month, edited.day) == (today.year, today.month, today.day) {
         format!("edited {:02}:{:02}", edited.hour, edited.minute)
@@ -944,6 +957,9 @@ impl Workspace {
     pub(super) fn linked(&self, method: &str, mut params: Value) -> Value {
         if !self.linked_selection() {
             alone(method, &mut params);
+        }
+        if self.layering() {
+            layered(method, &mut params);
         }
         params
     }
@@ -1682,6 +1698,22 @@ impl Workspace {
                 if ui.checkbox(&mut on, "Audio Scrubbing").clicked() {
                     self.send("player.audio_scrubbing", json!({ "on": on }));
                 }
+                if matches!(self.effects_page.page, Page::Edit | Page::Audio) {
+                    let layers = (self.project())
+                        .is_some_and(|p| p.tracks.iter().any(|t| !t.layers.is_empty()));
+                    let o = &mut self.timeline.options;
+                    if ui
+                        .checkbox(&mut o.layered, "Layered Audio Editing")
+                        .changed()
+                    {
+                        o.save();
+                    }
+                    let flatten = egui::Button::new("Flatten Audio Track Layers");
+                    if ui.add_enabled(layers, flatten).clicked() {
+                        self.send("edit.flatten_layers", json!({}));
+                        ui.close();
+                    }
+                }
                 match self.project_shared() {
                     Some(p) => {
                         ui.menu_button("AI Tools", |ui| self.speech_item(ui));
@@ -1767,6 +1799,7 @@ impl Workspace {
                     self.send("preferences.set", json!({ "viewer": { "upscale": on } }));
                     ui.close();
                 }
+                let audio = matches!(self.effects_page.page, Page::Edit | Page::Audio);
                 let o = &mut self.timeline.options;
                 if ui
                     .checkbox(&mut o.preview_marks, "Show Preview Marks")
@@ -1779,6 +1812,14 @@ impl Workspace {
                 if ui
                     .checkbox(&mut o.multiview, "Enable Multiview Edit Preview")
                     .changed()
+                {
+                    o.save();
+                    ui.close();
+                }
+                if audio
+                    && ui
+                        .checkbox(&mut o.layers, "Show Audio Track Layers")
+                        .changed()
                 {
                     o.save();
                     ui.close();

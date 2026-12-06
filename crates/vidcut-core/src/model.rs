@@ -2921,8 +2921,15 @@ pub struct Track {
     /// tracks from A1.
     pub id: String,
     pub kind: TrackKind,
-    /// Sorted by `start`, never overlapping.
+    /// Sorted by `start`, never overlapping. On an audio track with
+    /// `layers`, the bottom layer.
     pub clips: SharedVec<Clip>,
+    /// The layers of an audio track above `clips`, the lowest first. Each
+    /// is sorted by `start`, never overlapping. Where a clip covers a clip
+    /// of a lower layer, only the upper one is heard, except during the
+    /// fades of the upper clip. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<SharedVec<Clip>>,
     pub locked: bool,
     /// The sound of this audio track is silent. Left out when off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -15186,7 +15193,7 @@ impl Project {
         let open_k = self.checked_out_compound();
         let holds = |ts: &[Track]| {
             ts.iter()
-                .flat_map(|t| &t.clips)
+                .flat_map(|t| t.every_clip())
                 .any(|c| c.compound_refs().any(|k| k == compound_id))
         };
         self.compound_path
@@ -15219,7 +15226,7 @@ impl Project {
         (self.timelines.iter())
             .filter(move |t| Some(t.id.as_str()) != open)
             .filter(move |t| {
-                (t.tracks.iter().flat_map(|t| &t.clips)).any(|c| self.clip_uses(c, media))
+                (t.tracks.iter().flat_map(|t| t.every_clip())).any(|c| self.clip_uses(c, media))
             })
     }
 
@@ -15230,7 +15237,7 @@ impl Project {
     pub fn clips_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Clip> {
         self.tracks
             .iter()
-            .flat_map(|t| &t.clips)
+            .flat_map(|t| t.every_clip())
             .filter(move |c| self.clip_uses(c, media))
     }
 
@@ -15243,6 +15250,12 @@ impl Project {
 
     pub fn clip(&self, id: &str) -> Option<&Clip> {
         self.find_clip(id).map(|(t, c)| &self.tracks[t].clips[c])
+    }
+
+    pub fn any_clip(&self, id: &str) -> Option<&Clip> {
+        self.clip(id).or_else(|| {
+            (self.tracks.iter()).find_map(|t| t.layer_of(id).map(|(k, ci)| &t.layers[k][ci]))
+        })
     }
 
     pub fn tied(&self, id: &str) -> Vec<String> {
@@ -15263,7 +15276,7 @@ impl Project {
     pub fn free_link(&self) -> u32 {
         self.tracks
             .iter()
-            .flat_map(|t| &t.clips)
+            .flat_map(Track::every_clip)
             .filter_map(|c| c.link)
             .max()
             .map_or(1, |n| n + 1)
@@ -15559,6 +15572,7 @@ impl Track {
             id: id.into(),
             kind,
             clips: SharedVec::new(),
+            layers: Vec::new(),
             locked: false,
             muted: false,
             solo: false,
@@ -15612,7 +15626,7 @@ impl Track {
     }
 
     pub fn end(&self) -> i64 {
-        self.clips.last().map_or(0, Clip::end)
+        self.every_clip().map(Clip::end).max().unwrap_or(0)
     }
 
     pub fn clip_at(&self, t: i64) -> Option<usize> {
@@ -15630,6 +15644,19 @@ impl Track {
 
     pub fn sort(&mut self) {
         self.clips.sort_by_key(|c| c.start);
+    }
+
+    pub fn every_clip(&self) -> impl Iterator<Item = &Clip> {
+        self.clips
+            .iter()
+            .chain(self.layers.iter().flat_map(|l| l.iter()))
+    }
+
+    pub fn layer_of(&self, id: &str) -> Option<(usize, usize)> {
+        self.layers
+            .iter()
+            .enumerate()
+            .find_map(|(k, l)| l.iter().position(|c| c.id == id).map(|ci| (k, ci)))
     }
 }
 
