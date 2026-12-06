@@ -3,7 +3,7 @@ use vidcut_core::request::{Page, ViewerFrame, ViewerFrameKey, viewer_frame_after
 
 use super::edit_page::EditLeft;
 use super::row::Row;
-use super::theme;
+use super::theme::{self, Deco};
 use super::workspace::Workspace;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +42,22 @@ const RIGHT: [Item; 8] = [
     Item::FullScreen,
 ];
 
+const SECOND: [Item; 5] = [
+    Item::Media,
+    Item::Keyframes,
+    Item::Mixer,
+    Item::Index,
+    Item::Library,
+];
+
+const SECOND_VIEWERS: [Item; 5] = [
+    Item::Index,
+    Item::Mixer,
+    Item::Media,
+    Item::Keyframes,
+    Item::Library,
+];
+
 const LEAVING: [Item; 13] = [
     Item::FullScreen,
     Item::Help,
@@ -73,7 +89,29 @@ impl Workspace {
         self.fit_row(ui, row, Self::bar_item);
     }
 
+    pub(super) fn second_bar(&mut self, ui: &mut egui::Ui, viewers: bool) {
+        let items = if viewers { SECOND_VIEWERS } else { SECOND };
+        let (left, right) = items.split_at(4);
+        let row = Row {
+            left,
+            fill: None,
+            right,
+            leaving: &LEAVING,
+            group: |i| u8::from(i == Item::Library),
+        };
+        egui::Panel::top("second-bar")
+            .frame(theme::bar())
+            .show(ui, |ui| {
+                theme::decorated(ui, Deco::Bar, |ui| {
+                    ui.horizontal(|ui| self.fit_row(ui, row, Self::bar_item))
+                })
+            });
+    }
+
     fn bar_has(&self, item: Item) -> bool {
+        if self.effects_page.page == Page::Edit && self.edit_page.dual && SECOND.contains(&item) {
+            return false;
+        }
         match item {
             Item::NoPreview => self.snap.preview_error.is_some(),
             Item::Jobs | Item::Help => true,
@@ -137,7 +175,7 @@ impl Workspace {
     }
 
     fn left_button(&mut self, ui: &mut egui::Ui, left: EditLeft, label: &str) -> egui::Response {
-        let r = ui.selectable_label(self.edit_page.shows(left), label);
+        let r = ui.selectable_label(self.edit_page.visible(left), label);
         if r.clicked() {
             self.edit_page.flip(left);
         }

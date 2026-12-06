@@ -127,6 +127,19 @@
   - I/O in Timeline mode, or while you drag the ruler of either timeline.
   - The range shows on both rulers, and you can drag it there.
 - **Clearing:** Alt+X clears In and Out.
+- **Split marks** (Edit page, p. 882): the video and the audio get their own In and Out, for a split edit.
+  - The right-click menu of the jog bar has Mark Split. Its items are Mark Video In (Alt+Shift+I), Mark Video Out (Alt+Shift+O), Mark Audio In (Ctrl+Alt+I) and Mark Audio Out (Ctrl+Alt+O).
+  - Alt+Shift+X clears the Video In and Out. Ctrl+Alt+X clears the Audio In and Out.
+  - In the jog bar, the video range is a blue line. The audio range is a green line under it. Each line has its own In and Out (p. 882).
+  - With the timeline focused, the same keys set the timeline split marks. The right-click menu of the Timeline Ruler has Mark Split with the same four items.
+  - On the Timeline Ruler, the video range is a blue line in the top half. The audio range is a green line in the bottom half. Each line starts at its own In.
+  - A Video In after a plain In leaves the audio In at the plain In. A Video In with no plain In sets no audio In: the audio starts at the start of the media.
+  - I sets the video In and the audio In. O sets the video Out and the audio Out. O does not change the Ins.
+  - vidcut: a drag of a split mark moves that mark only. A drag in the jog bar or on the ruler takes the line under the pointer.
+  - Source split marks and a timeline In show one preview mark. It is at the end of the span from the leftmost split In to the rightmost split Out.
+    - Shift+O goes there. No preview mark shows at the end of the other part.
+    - vidcut: timeline split marks show no preview mark. With source split marks, a drag of a timeline preview mark changes nothing ([todo](../todo/edit-page.md)).
+  - vidcut: `marks.set`, `media.marks.set`, `marks.clear` and `media.marks.clear` take `part` (`video` or `audio`) for a split mark. `marks.get` gives the audio marks as `audio`.
 - **Go to In and Out** (Shift+I, Shift+O): on the Edit page, they also go to the In or Out that three marked points imply. Preview marks need not be on (p. 882).
 - **Preview marks** (Edit page, pp. 973–974):
   - Three marked points of the Source Viewer and the timeline show the fourth point as a preview mark (p. 973).
@@ -187,6 +200,7 @@
   - vidcut: with sound clips on two tracks, the clip on the lowest audio track is the target.
   - vidcut: a generator and an adjustment clip are never the target either.
   - vidcut: F on a compound clip marks the range that the timeline clip uses.
+  - vidcut: the In and Out of a match frame take the place of split marks ([todo](../todo/edit-page.md)).
   - vidcut: Match Frame to Source Clip from the Timeline Viewer marks the range of the inner clip, with no extra frame ([gotchas](../gotchas.md#resolves-edits)).
   - vidcut: with more than one match before the timeline playhead, the first one in the timeline is the target.
   - vidcut: with no match, an error message shows.

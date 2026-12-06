@@ -80,6 +80,13 @@ pub enum TrimEditor {
     Close,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screens {
+    pub dual: Option<bool>,
+    pub timeline: Option<bool>,
+    pub display: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum GuiChange {
     SelectEdit {
@@ -93,6 +100,7 @@ pub enum GuiChange {
     Target(String),
     Timeline(TimelineOptions),
     AudioZoom(f64),
+    Workspace(Screens),
     Show(GuiPanel),
     Equalizer(String),
     Dynamics(String),
@@ -258,6 +266,9 @@ pub struct GuiState {
     pub target: String,
     pub timeline: TimelineState,
     pub audio_zoom: f64,
+    pub dual_screen: bool,
+    pub full_screen_timeline: bool,
+    pub primary_display: Option<String>,
     pub windows: Vec<GuiPanel>,
     pub hidden_overlay: Option<GuiPanel>,
     pub jobs: Vec<String>,
@@ -993,6 +1004,7 @@ fn timeline_marks(
     Marks {
         mark_in: Some(mark_in),
         mark_out: Some(hi.clamp(mark_in + 1, end)),
+        audio: None,
     }
 }
 
@@ -1933,7 +1945,7 @@ impl Live {
             copied_clip: self.copied_clip.clone(),
             key_clipboard: self.key_clipboard.len(),
             automation_clipboard: (self.automation_clipboard.as_ref())
-                .map(|(t, c)| (t.clone(), c.param)),
+                .map(|(t, c)| (t.clone(), c.param, c.params())),
             node_clipboard: self.node_clipboard.is_some(),
             grade_clipboard: self.grade_clipboard.is_some(),
             window_clipboard: (self.window_clipboard.as_ref()).map(|w| w.shape.kind()),
@@ -3678,6 +3690,7 @@ impl Live {
                 let clear = Request::MediaMarksClear {
                     media: String::new(),
                     compound,
+                    part: None,
                 };
                 Step::Now(self.edit(Envelope::new(clear), Origin::Session))
             }
@@ -4318,6 +4331,18 @@ impl Live {
             Request::GuiTimeline(o) => self.gui_change(vec![GuiChange::Timeline(o)], |s| json!(s)),
             Request::GuiAudioZoom { seconds } => {
                 self.gui_change(vec![GuiChange::AudioZoom(seconds)], |s| json!(s))
+            }
+            Request::GuiWorkspace {
+                dual_screen,
+                full_screen_timeline,
+                primary_display,
+            } => {
+                let screens = Screens {
+                    dual: dual_screen,
+                    timeline: full_screen_timeline,
+                    display: primary_display,
+                };
+                self.gui_change(vec![GuiChange::Workspace(screens)], |s| json!(s))
             }
             Request::GuiTrimEditor {
                 at,
@@ -5976,6 +6001,7 @@ impl Live {
         let want = Marks {
             mark_in: tape.mark_in.map(|i| p.clip_span(m, (i, i)).0),
             mark_out: tape.mark_out.map(|o| p.clip_span(m, (o - 1, o)).1),
+            audio: None,
         };
         let have = m.marks.clone();
         if want == have {
@@ -5987,6 +6013,7 @@ impl Live {
             let clear = Request::MediaMarksClear {
                 media: media.clone(),
                 compound: None,
+                part: None,
             };
             self.edit(Envelope::new(clear), Origin::Session)?;
         }
@@ -5994,6 +6021,7 @@ impl Live {
             let set = Request::MediaMarksSet {
                 media,
                 compound: None,
+                part: None,
                 mark_in: want.mark_in.map(TimeSpec::Frames),
                 out: want.mark_out.map(TimeSpec::Frames),
                 duration: None,
@@ -6018,6 +6046,7 @@ impl Live {
             let set = Request::MediaMarksSet {
                 media: String::new(),
                 compound: Some(k),
+                part: None,
                 mark_in: mark_in.cloned(),
                 out: out.cloned(),
                 duration: duration.cloned(),
@@ -6076,6 +6105,7 @@ impl Live {
         let whole = Marks {
             mark_in: Some(first),
             mark_out: Some(end),
+            audio: None,
         };
         if timeline_marks(p, c, m) != whole {
             return Err(Error::invalid(format!(
@@ -6536,6 +6566,7 @@ impl Live {
             let set = Request::MediaMarksSet {
                 media: source.media.clone(),
                 compound: source.compound.clone(),
+                part: None,
                 mark_in: source.marks.mark_in.map(TimeSpec::Frames),
                 out: source.marks.mark_out.map(TimeSpec::Frames),
                 duration: None,
@@ -6689,6 +6720,7 @@ impl Live {
                         .map(|(e, m)| vidcut_core::model::Marks {
                             mark_in: m.marks.mark_in.map(|i| e.start + p.tape_frame(m, i)),
                             mark_out: m.marks.mark_out.map(|o| e.start + p.tape_frame(m, o)),
+                            audio: None,
                         })
                         .unwrap_or_default()
                 } else {
@@ -7091,7 +7123,7 @@ impl Live {
             "clipboard": self.clipboard.len(),
             "keyframe_clipboard": self.key_clipboard.len(),
             "automation_clipboard": (self.automation_clipboard.as_ref())
-                .map(|(t, c)| json!({ "track": t, "param": c.param })),
+                .map(|(t, c)| json!({ "track": t, "param": c.param, "params": c.params() })),
             "node_clipboard": self.node_clipboard.is_some(),
             "grade_clipboard": self.grade_clipboard.is_some(),
             "window_clipboard": (self.window_clipboard.as_ref()).map(|w| w.shape.kind()),

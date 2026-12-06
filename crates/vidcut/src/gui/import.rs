@@ -298,7 +298,7 @@ impl Workspace {
         );
     }
 
-    fn take_dropped(&mut self, ctx: &egui::Context) {
+    pub(super) fn take_dropped(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -308,7 +308,7 @@ impl Workspace {
         });
         if !dropped.is_empty() {
             self.import.dropped.extend(dropped);
-            ctx.request_repaint();
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
         } else if !self.import.dropped.is_empty() {
             let paths = std::mem::take(&mut self.import.dropped);
             self.import_dropped(paths);

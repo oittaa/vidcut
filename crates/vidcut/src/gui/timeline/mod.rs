@@ -6,6 +6,7 @@ pub mod geometry;
 pub mod gesture;
 pub mod paint;
 pub mod smart;
+pub mod takes;
 pub mod tools;
 mod view;
 
@@ -18,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vidcut_core::automation::Param;
 use vidcut_core::model::{
-    ADAPTIVE_MOST, Clip, ClipCache, ClipRetime, Ease, PictureTool, PictureTransition, Project,
-    Speed, Track, TrackFormat, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
+    ADAPTIVE_MOST, Clip, ClipCache, ClipRetime, Ease, MarkPart, PictureTool, PictureTransition,
+    Project, Speed, Track, TrackFormat, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
 };
 use vidcut_core::ops::implied::Implied;
 use vidcut_core::ops::{self, Edge, MAIN};
@@ -482,6 +483,7 @@ pub struct TimelineView {
     pub(super) retime: Option<crate::gui::retime::Retime>,
     pub(crate) subtitles_sent: Option<crate::gui::subtitles::SubtitlesKey>,
     pub project: Option<std::path::PathBuf>,
+    pub takes: Option<takes::TakePanel>,
 }
 
 impl Default for TimelineView {
@@ -564,6 +566,7 @@ impl Default for TimelineView {
             retime: None,
             subtitles_sent: None,
             project: None,
+            takes: None,
         }
     }
 }
@@ -718,6 +721,7 @@ const BOX_CONTROL: f32 = 18.0;
 const SWATCH: f32 = 20.0;
 const SWATCH_GAP: f32 = 4.0;
 const RING: f32 = 3.0;
+const BADGE: f32 = 24.0;
 const EDGE_GLOW: f32 = 0.68;
 
 mod icon {
@@ -1842,6 +1846,8 @@ impl Workspace {
 
         let now =
             self.timeline.epoch + std::time::Duration::from_secs_f64(ui.input(|i| i.time).max(0.0));
+        self.take_panel(ui, &p, &layout);
+        let swallowed = swallowed || self.timeline.takes.is_some();
         for (resp, is_upper) in [(&upper_resp, true), (&lower_resp, false)] {
             if swallowed {
                 continue;
@@ -3906,6 +3912,15 @@ impl Workspace {
             self.timeline.snap_flipped = false;
             return;
         }
+        if released
+            && let Some(mut src) = crate::gui::edit_page::overlay_source(&d.drag.gesture)
+            && let Some(clip) = self.take_drop(pos)
+        {
+            src["clip"] = json!(clip);
+            self.send("take.add", src);
+            self.timeline.snap_flipped = false;
+            return;
+        }
         if let Some(item) = self.overlay_item(pos, &d.drag.gesture) {
             if released {
                 self.overlay_drop(item, &d.drag.gesture);
@@ -4282,6 +4297,16 @@ impl Workspace {
                 self.open_trim_editor(c.end(), track);
             } else if let Hit::Clip(id) | Hit::Slip(id) = &what
                 && self.effects_page.page == Page::Edit
+                && let Some(c) = p
+                    .clip(id)
+                    .filter(|c| c.takes.is_some() && c.speed.is_none())
+                && let Some(row) = rows.at(pos.y)
+                && on_badge(c, &row.rect, pos, scale.xf(c.start))
+            {
+                let c = c.clone();
+                self.open_takes(&c);
+            } else if let Hit::Clip(id) | Hit::Slip(id) = &what
+                && self.effects_page.page == Page::Edit
                 && ui.input(|i| i.modifiers.alt)
                 && p.clip(id)
                     .is_some_and(|c| c.compound.is_some() || !c.is_generator())
@@ -4504,6 +4529,7 @@ impl Workspace {
     }
 
     fn ruler_menu(&mut self, ui: &mut egui::Ui) {
+        self.mark_split_menu(ui, None, self.snap.timeline.position);
         if ui.button("Convert In and Out to Compound Clip…").clicked() {
             let (fps, drop) = self.new_compound_rate();
             self.new_compound = Some(NewCompound::of_marks(fps, drop));
@@ -4903,6 +4929,19 @@ impl Workspace {
                 ui.close();
             }
             self.clip_angle_menu(ui, c);
+        }
+        let able = (self.project()).is_some_and(|p| vidcut_core::ops::takes::able(p, c).is_ok());
+        if self.effects_page.page == Page::Edit && able {
+            ui.separator();
+            if ui.button("Take Selector").clicked() {
+                self.open_takes(c);
+                ui.close();
+            }
+            let more = c.takes.as_ref().is_some_and(|t| t.list.len() > 1);
+            if more && ui.button("Finalize Take").clicked() {
+                self.send("take.finalize", json!({ "clip": c.id }));
+                ui.close();
+            }
         }
         match attributes {
             Some(true) => self.open_paste_attributes(clips.clone()),
@@ -6535,6 +6574,14 @@ impl From<Side> for vidcut_core::request::TrimSide {
     }
 }
 
+fn on_badge(c: &Clip, r: &geometry::TrackRect, pos: Pos2, x0: f32) -> bool {
+    let dy = match c.video && r.audio_top - r.rect.top() > 3.0 {
+        true => r.audio_top - pos.y,
+        false => pos.y - r.rect.top(),
+    };
+    (0.0..BADGE).contains(&dy) && pos.x - x0.max(r.rect.left()) < BADGE
+}
+
 fn mark_grab(
     p: &Project,
     ruler: Rect,
@@ -6542,10 +6589,12 @@ fn mark_grab(
     pos: Pos2,
     preview: Option<&(String, Implied)>,
 ) -> Option<Gesture> {
-    let band = Rect::from_x_y_ranges(
-        ruler.x_range(),
-        ruler.bottom() - MARK_BAND..=ruler.bottom() + 2.0,
-    );
+    let split = p.marks.audio.is_some();
+    let top = match split {
+        true => ruler.top(),
+        false => ruler.bottom() - MARK_BAND,
+    };
+    let band = Rect::from_x_y_ranges(ruler.x_range(), top..=ruler.bottom() + 2.0);
     if !band.contains(pos) {
         return None;
     }
@@ -6556,7 +6605,12 @@ fn mark_grab(
             from: k.at,
         });
     }
-    let (is_in, from) = match (p.marks.mark_in, p.marks.mark_out) {
+    let part = split.then(|| match pos.y > ruler.center().y + 2.0 {
+        true => MarkPart::Audio,
+        false => MarkPart::Video,
+    });
+    let pair = p.marks.of(part.unwrap_or(MarkPart::Video));
+    let (is_in, from) = match (pair.mark_in, pair.mark_out) {
         (Some(i), _) if near(i) => (true, i),
         (_, Some(o)) if near(o) => (false, o),
         _ => {
@@ -6567,7 +6621,7 @@ fn mark_grab(
             });
         }
     };
-    Some(Gesture::Mark { is_in, from })
+    Some(Gesture::Mark { is_in, from, part })
 }
 
 fn focus(m: &crate::gui::history::Marks) -> Option<(i64, i64)> {
@@ -6684,6 +6738,7 @@ mod tests {
             color_group: None,
             angle: None,
             versions: None,
+            takes: None,
         }
     }
 

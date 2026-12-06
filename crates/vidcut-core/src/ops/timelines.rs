@@ -320,6 +320,7 @@ pub fn set(p: &mut Project, s: &TimelineSet) -> Result<()> {
         t.marks = Marks {
             mark_in: Some(a),
             mark_out: Some(b),
+            audio: None,
         };
     }
     if let Some(f) = &s.clip_filter {

@@ -50,9 +50,12 @@ clap = { version = "4.6", features = ["env", "string"] }
 libc = "0.2"
 # Windows's own calls where the standard library has none: named pipes for
 # live control, thread priorities, memory size, the GPU drivers' versions,
-# the shell showing a file. MIT or Apache-2.0.
+# the shell showing a file, the names and places of the monitors. MIT or
+# Apache-2.0.
 windows-sys = { version = "0.101", features = [
+    "Win32_Devices_Display",
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
@@ -115,6 +118,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSColor",
     "NSColorSpace",
     "NSResponder",
+    "NSScreen",
     "NSView",
     "NSWindow",
     "objc2-core-foundation",
@@ -263,12 +267,14 @@ rustfft = "6.4"
 # serve). Apache-2.0; needs libasound2-dev to build.
 cpal = "0.18"
 # Speech to text on this computer: transcribe.cpp on ggml. MIT. Exact
-# version: its library checks the binding's version at load. Nothing of it
-# is built: crates/transcribe-cpp-sys (patched in below) calls the prebuilt
-# library transcribe.cpp publishes for each system, which vidcut downloads
-# on first use, on Vulkan (Windows, Linux) or Metal (macOS).
-transcribe-cpp = { version = "=0.4.2", default-features = false }
-transcribe-cpp-sys = { path = "crates/transcribe-cpp-sys", version = "=0.4.2" }
+# version: its library checks the binding's version at load. Nothing native
+# of it is built: crates/transcribe-cpp-sys (patched in below) calls the
+# prebuilt library transcribe.cpp publishes for each system, which vidcut
+# downloads on first use, on Vulkan (Windows, Linux) or Metal (macOS). Its
+# plain-data types come in transcribe-cpp-types, pure Rust with no build
+# script.
+transcribe-cpp = { version = "=0.5.2", default-features = false }
+transcribe-cpp-sys = { path = "crates/transcribe-cpp-sys", version = "=0.5.2" }
 # Unpacking that library's .tar.gz on first use, with zlib-rs as zip does.
 # MIT or Apache-2.0.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

@@ -722,6 +722,10 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
 
 These facts come from measurements in Resolve Studio 21.2, by hand and through its scripting API.
 
+- **A take switch clears the clip color.**
+  - At a switch of a take selector, the transform, the effects and the volume of the clip stay.
+  - The clip color of the clip and of its linked sound clip goes. A switch back does not bring it back.
+  - vidcut does not copy this fault. The clip and its linked sound keep their clip color (`ops::takes`).
 - **The field "HDR mastering is for" drops a decimal point.**
   - 123.4, then Tab, shows 1234.
   - vidcut does not copy this fault. A typed 123.4 gives 123 cd/m².
@@ -748,6 +752,17 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
     - A clip on a locked track stays outside, whole. The other clips in the range go in.
     - A cue on a locked subtitle track stays whole.
     - With only clips on locked tracks in the range, the request is refused, with a message.
+- **A Trim tool ripple from the Source Viewer leaves a track with no edit near out of sync.**
+  - With the Trim tool, a new In or Out of a timeline clip ripples the other tracks with Sync Lock on.
+  - For a new Out, a track with no edit within 1 second of the old Out does not change. Its later clips go out of sync, for a shorter and for a longer trim.
+  - A drag of the same trim cuts the clip on that track at the trim point, and the sync stays.
+  - vidcut does not copy this fault. The Source Viewer ripples as a drag does ([spec §8.1](spec/editing.md#81-selection-pp-719720)).
+- **Timeline split Ins put the later part out of sync.**
+  - The timeline has a Video In and an Audio In at different frames. The source has one In and one Out.
+  - An edit starts each part at its own split In, both with the source In. Both parts end on the same frame.
+  - The later part is then out of sync with the other part, and shorter. The clips show no sync offset.
+  - The manual says that split marks make edits where the video is offset from the audio (p. 882). Source split marks keep the sync.
+  - vidcut does not copy this fault. The later part starts at the source In plus the offset ([spec §7.2](spec/edit-functions.md#72-edit-functions)).
 - **The Source Viewer of a timeline still does not step.**
   - A double-click on a still clip on the Edit page opens it with a length of 5 seconds. The bar covers many hours.
   - The timecode shows 00:00:00:00 at each position, and Left and Right do not move the playhead.
@@ -1501,7 +1516,7 @@ These facts come from imports in Resolve Studio 21.1.1, by hand and through its 
 
 ## transcribe.cpp and its models
 
-- **Qwen3-ASR gives no times** (transcribe.cpp 0.4.2).
+- **Qwen3-ASR gives no times** (transcribe.cpp 0.4.2 and 0.5.2).
   - One segment spans each run.
   - Spread over the speech of a long run, its text drifts from the words.
   - Against Parakeet Ultra's word times on `nasa-speech-1979`, 90% of the cue starts are within:

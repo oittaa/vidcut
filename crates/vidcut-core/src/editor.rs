@@ -2822,6 +2822,14 @@ fn ctx(p: &Project, playhead: Option<i64>) -> TimeContext {
     p.time_context(playhead)
 }
 
+fn marks_json(marks: &Marks) -> Value {
+    let mut v = json!({ "in": marks.mark_in, "out": marks.mark_out });
+    if let Some(a) = marks.audio {
+        v["audio"] = json!({ "in": a.mark_in, "out": a.mark_out });
+    }
+    v
+}
+
 pub fn mark_duration(
     d: &DurationSpec,
     c: &TimeContext,
@@ -3417,6 +3425,7 @@ fn tape_sources(p: &Project, params: &SourceParams) -> Result<Vec<Source>> {
             lead_sound: 0,
             fixed_tracks: false,
             backtime: false,
+            parts: None,
         })
         .collect())
 }
@@ -3606,6 +3615,7 @@ fn generator_source(p: &Project, params: &SourceParams, generator: Generator) ->
         lead_sound: 0,
         fixed_tracks: false,
         backtime: false,
+        parts: None,
     })
 }
 
@@ -3635,16 +3645,27 @@ fn adjustment_source(p: &Project, params: &SourceParams) -> Result<Source> {
         lead_sound: 0,
         fixed_tracks: false,
         backtime: false,
+        parts: None,
     })
 }
 
 fn marked(p: &Project, media: &Media, params: &SourceParams) -> Result<(i64, i64)> {
+    Ok(marked_parts(p, media, params)?.0)
+}
+
+fn marked_parts(
+    p: &Project,
+    media: &Media,
+    params: &SourceParams,
+) -> Result<((i64, i64), Option<ops::parts::Split>)> {
     match &params.range {
-        None => Ok((
-            media.marks.mark_in.unwrap_or(0),
-            media.marks.mark_out.unwrap_or(p.clip_frames(media)),
+        Some(r) => Ok((media_context(p, media, None).range(r)?, None)),
+        None => Ok(ops::parts::marked(
+            p,
+            media,
+            params.video_only,
+            params.audio_only,
         )),
-        Some(r) => Ok(media_context(p, media, None).range(r)?),
     }
 }
 
@@ -3723,6 +3744,7 @@ fn block_source(
         lead_sound: 0,
         fixed_tracks: false,
         backtime: false,
+        parts: None,
     })
 }
 
@@ -3765,14 +3787,23 @@ fn source(p: &Project, params: &SourceParams) -> Result<Source> {
     let media = p
         .pooled(&params.media)
         .ok_or_else(|| Error::not_found(format!("no media {}", params.media)))?;
-    let marked = marked(p, media, params)?;
+    let (marked, split) = marked_parts(p, media, params)?;
     let ((first, end), phase) = p.on_timeline(media, marked);
     if marked.1 > marked.0 && end <= first {
         return Err(Error::invalid(
             "the marked range is shorter than one timeline frame",
         ));
     }
-    let range = (first, end.min(p.media_limit(media)));
+    let limit = p.media_limit(media);
+    let range = (first, end.min(limit));
+    let on = |r: (i64, i64)| {
+        let ((x, y), _) = p.on_timeline(media, r);
+        (x, y.min(limit))
+    };
+    let parts = split.map(|(v, a)| ops::parts::Parts {
+        video: on(v),
+        audio: on(a),
+    });
     Ok(Source {
         media: params.media.clone(),
         range,
@@ -3789,6 +3820,7 @@ fn source(p: &Project, params: &SourceParams) -> Result<Source> {
         lead_sound: 0,
         fixed_tracks: false,
         backtime: false,
+        parts,
     })
 }
 
@@ -3814,18 +3846,29 @@ fn past_cuts(playhead: Option<i64>, taken: &[(i64, i64)]) -> Value {
     moved(playhead, |t| ops::past_cuts(t, taken))
 }
 
-fn without_marks<T>(
+fn marked_any(marks: &Marks) -> bool {
+    let span = marks.span();
+    span.mark_in.is_some() || span.mark_out.is_some()
+}
+
+fn by_parts(
     p: &mut Project,
-    hide: bool,
-    f: impl FnOnce(&mut Project) -> Result<T>,
-) -> Result<T> {
-    if !hide {
-        return f(p);
-    }
-    let marks = std::mem::take(&mut p.marks);
-    let result = f(p);
-    p.marks = marks;
-    result
+    sources: &[Source],
+    marked: bool,
+    edit: impl FnOnce(&mut Project) -> Result<Vec<String>>,
+) -> Result<Vec<String>> {
+    let held = p.marks.clone();
+    p.marks = match marked {
+        true => ops::parts::spanned(&held),
+        false => Marks::default(),
+    };
+    let ids = edit(p);
+    p.marks = held.clone();
+    let timeline = match marked {
+        true => held,
+        false => Marks::default(),
+    };
+    Ok(ops::parts::trim(p, ids?, sources, &timeline))
 }
 
 fn need(at: Option<i64>, what: &str) -> Result<i64> {
@@ -4235,6 +4278,7 @@ fn edited(
         Request::MediaMarksSet {
             media,
             compound,
+            part,
             mark_in,
             out,
             duration,
@@ -4266,20 +4310,24 @@ fn edited(
                 ));
             }
             let marks = match &compound {
-                Some(id) => ops::compound::set_marks(p, id, i.map(Some), o.map(Some))?,
+                Some(id) => ops::compound::set_marks(p, id, *part, i.map(Some), o.map(Some))?,
                 None => {
-                    ops::set_media_marks(p, media, i.map(Some), o.map(Some))?;
+                    ops::set_media_marks(p, media, *part, i.map(Some), o.map(Some))?;
                     p.media(media).expect("exists").marks.clone()
                 }
             };
-            json!({ "in": marks.mark_in, "out": marks.mark_out })
+            marks_json(&marks)
         }
-        Request::MediaMarksClear { media, compound } => {
+        Request::MediaMarksClear {
+            media,
+            compound,
+            part,
+        } => {
             match marked_compound(p, media, compound.as_deref())? {
                 Some(id) => {
-                    ops::compound::set_marks(p, &id, Some(None), Some(None))?;
+                    ops::compound::set_marks(p, &id, *part, Some(None), Some(None))?;
                 }
-                None => ops::set_media_marks(p, media, Some(None), Some(None))?,
+                None => ops::set_media_marks(p, media, *part, Some(None), Some(None))?,
             }
             Value::Null
         }
@@ -4589,7 +4637,10 @@ fn edited(
             across,
         } => {
             let sources = resolve_sources(p, src, env)?;
-            let ids = ops::append_block(p, &sources, src.lead.unwrap_or(0), *across)?;
+            let lead = src.lead.unwrap_or(0);
+            let ids = by_parts(p, &sources, false, |p| {
+                ops::append_block(p, &sources, lead, *across)
+            })?;
             if !keep_marks {
                 p.marks = Default::default();
             }
@@ -4603,17 +4654,18 @@ fn edited(
             let at = resolve(p, at, playhead)?;
             let sources = resolve_sources(p, src, env)?;
             let lead = src.lead.unwrap_or(0);
-            let marked = *use_marks && (p.marks.mark_in.is_some() || p.marks.mark_out.is_some());
-            let (start, ids) = if marked {
-                let (start, sources) = ops::marked_start(p, &sources, at, None);
-                (
-                    start,
-                    ops::insert_at_block(p, &sources, start, lead, false)?,
-                )
-            } else {
-                let edit = ops::nearest_edit(p, at);
-                (edit, ops::smart_insert_block(p, &sources, at, lead)?)
-            };
+            let marked = *use_marks && marked_any(&p.marks);
+            let mut start = 0;
+            let ids = by_parts(p, &sources, marked, |p| {
+                if marked {
+                    let (at, sources) = ops::marked_start(p, &sources, at, None);
+                    start = at;
+                    ops::insert_at_block(p, &sources, at, lead, false)
+                } else {
+                    start = ops::nearest_edit(p, at);
+                    ops::smart_insert_block(p, &sources, at, lead)
+                }
+            })?;
             if *use_marks {
                 p.marks = Default::default();
             }
@@ -4639,14 +4691,16 @@ fn edited(
             }
             let at = resolve(p, at, playhead)?;
             let sources = resolve_sources(p, src, env)?;
-            let (at, sources) = match use_marks {
-                true => ops::marked_start(p, &sources, at, None),
-                false => (at, sources),
-            };
-            let ids = match across {
-                true => ops::insert_across(p, &sources, at)?,
-                false => ops::insert_at_block(p, &sources, at, 0, *gap)?,
-            };
+            let ids = by_parts(p, &sources, *use_marks, |p| {
+                let (at, sources) = match use_marks {
+                    true => ops::marked_start(p, &sources, at, None),
+                    false => (at, sources.clone()),
+                };
+                match across {
+                    true => ops::insert_across(p, &sources, at),
+                    false => ops::insert_at_block(p, &sources, at, 0, *gap),
+                }
+            })?;
             if *use_marks {
                 p.marks = Default::default();
             }
@@ -4657,14 +4711,18 @@ fn edited(
                 Some(t) => Some(resolve(p, t, playhead)?),
                 None => playhead,
             };
-            let marked = p.marks.mark_in.is_some() && p.marks.mark_out.is_some();
+            let span = p.marks.span();
+            let marked = span.mark_in.is_some() && span.mark_out.is_some();
             let at = if marked {
                 at.unwrap_or(0)
             } else {
                 need(at, "at")?
             };
-            let sources = resolve_sources(p, src, env)?;
-            let ids = ops::fit_to_fill_block(p, &sources, at)?;
+            let mut sources = resolve_sources(p, src, env)?;
+            ops::parts::for_fill(&mut sources);
+            let ids = by_parts(p, &sources, true, |p| {
+                ops::fit_to_fill_block(p, &sources, at)
+            })?;
             p.marks = Default::default();
             clip_ids(&ids)
         }
@@ -4691,6 +4749,7 @@ fn edited(
             let at = need(at, "at")?;
             let fixed = !env.create_tracks_on_edit();
             let mut s = source_rows(p, src, fixed, source(p, src)?)?;
+            s.parts = None;
             let media = p.pooled(&src.media).expect("source finds it");
             let whole = (0, p.clip_frames(media));
             let frame = media_context(p, media, None).resolve(source_at)?;
@@ -4714,13 +4773,15 @@ fn edited(
                 None => playhead,
             };
             let sources = resolve_sources(p, src, env)?;
-            let marked = *use_marks && (p.marks.mark_in.is_some() || p.marks.mark_out.is_some());
+            let marked = *use_marks && marked_any(&p.marks);
             let at = if marked {
                 at.unwrap_or(0)
             } else {
                 need(at, "at")?
             };
-            let ids = without_marks(p, !use_marks, |p| ops::overwrite_block(p, &sources, at))?;
+            let ids = by_parts(p, &sources, *use_marks, |p| {
+                ops::overwrite_block(p, &sources, at)
+            })?;
             if *use_marks {
                 p.marks = Default::default();
             }
@@ -4742,14 +4803,17 @@ fn edited(
                 None => playhead,
             };
             let sources = resolve_sources(p, src, env)?;
-            let marked = *use_marks && (p.marks.mark_in.is_some() || p.marks.mark_out.is_some());
+            let marked = *use_marks && marked_any(&p.marks);
             let at = if marked {
                 at.unwrap_or(0)
             } else {
                 need(at, "at")?
             };
-            let (ids, track) = without_marks(p, !use_marks, |p| {
-                ops::place_on_top_block(p, &sources, at, src.lead, *to_edit)
+            let mut track = None;
+            let ids = by_parts(p, &sources, *use_marks, |p| {
+                let (ids, on) = ops::place_on_top_block(p, &sources, at, src.lead, *to_edit)?;
+                track = Some(on);
+                Ok(ids)
             })?;
             if *use_marks {
                 p.marks = Default::default();
@@ -4851,14 +4915,15 @@ fn edited(
                 None => playhead,
             };
             let sources = resolve_sources(p, src, env)?;
-            let marked = *use_marks && p.marks.mark_in.is_some() && p.marks.mark_out.is_some();
+            let span = p.marks.span();
+            let marked = *use_marks && span.mark_in.is_some() && span.mark_out.is_some();
             let at = if marked {
                 at.unwrap_or(0)
             } else {
                 need(at, "at")?
             };
             let lead = src.lead.unwrap_or(0);
-            let ids = without_marks(p, !use_marks, |p| {
+            let ids = by_parts(p, &sources, *use_marks, |p| {
                 ops::ripple_overwrite_block(p, &sources, at, lead)
             })?;
             if *use_marks && !keep_marks {
@@ -5123,6 +5188,61 @@ fn edited(
             let delta = length(p, by)?;
             let near = ops::linked::touching(p, &id);
             ops::linked::apart(p, *alone, &near, |p| ops::roll(p, &id, *edge, delta))?;
+            Value::Null
+        }
+        Request::TakeCreate { clip } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::takes::create(p, &id)?;
+            Value::Null
+        }
+        Request::TakeAdd {
+            clip,
+            media,
+            compound,
+            range,
+        } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            let params: SourceParams = serde_json::from_value(json!({
+                "media": media,
+                "compound": compound,
+                "range": range,
+            }))
+            .map_err(|e| Error::usage(e.to_string()))?;
+            let src = source(p, &params)?;
+            let n = ops::takes::add(p, &id, &src)?;
+            json!({ "take": n })
+        }
+        Request::TakeSelect { clip, take } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::takes::select(p, &id, *take)?;
+            Value::Null
+        }
+        Request::TakeRemove { clip, take } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::takes::remove(p, &id, *take)?;
+            Value::Null
+        }
+        Request::TakeSlip { clip, take, by } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            let n = match take {
+                Some(n) => *n,
+                None => p
+                    .clip(&id)
+                    .and_then(|c| c.takes.as_ref())
+                    .map_or(0, |t| t.current),
+            };
+            let delta = length(p, by)?;
+            ops::takes::slip(p, &id, n, delta)?;
+            Value::Null
+        }
+        Request::TakeRipple { clip, on } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::takes::set_ripple(p, &id, *on)?;
+            Value::Null
+        }
+        Request::TakeFinalize { clip } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::takes::finalize(p, &id)?;
             Value::Null
         }
         Request::EditSlip { clip, by, alone } => {
@@ -5830,6 +5950,7 @@ fn edited(
             json!({ "clips": ids })
         }
         Request::MarksSet {
+            part,
             mark_in,
             out,
             duration,
@@ -5846,11 +5967,11 @@ fn edited(
             if i.is_none() && o.is_none() {
                 return Err(Error::usage("marks.set needs `in`, `out` or `duration`"));
             }
-            ops::set_marks(p, i.map(Some), o.map(Some))?;
-            json!({ "in": p.marks.mark_in, "out": p.marks.mark_out })
+            ops::set_marks(p, *part, i.map(Some), o.map(Some))?;
+            marks_json(&p.marks)
         }
-        Request::MarksClear {} => {
-            ops::set_marks(p, Some(None), Some(None))?;
+        Request::MarksClear { part } => {
+            ops::set_marks(p, *part, Some(None), Some(None))?;
             Value::Null
         }
         Request::MarkersAdd {
@@ -6215,6 +6336,7 @@ fn edited(
             at,
             value,
             by,
+            travel,
             to,
             shift,
         } => {
@@ -6223,7 +6345,7 @@ fn edited(
                 .collect::<Result<Vec<_>>>()?;
             let change = ops::automation::Change {
                 value: *value,
-                by: *by,
+                lift: ops::automation::Lift::of(*by, *travel)?,
                 to: to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?,
                 shift: *shift,
             };
@@ -6235,14 +6357,21 @@ fn edited(
             param,
             at,
             range,
+            ripple,
         } => {
             if let Some(range) = range {
                 if at.is_some() {
                     return Err(Error::usage("give `at` or `range`, not both"));
                 }
                 let span = ctx(p, playhead).range(range)?;
-                ops::automation::erase(p, track, *param, span)?;
+                match ripple {
+                    true => ops::automation::close(p, track, *param, span)?,
+                    false => ops::automation::erase(p, track, *param, span)?,
+                }
                 return Ok(Value::Null);
+            }
+            if *ripple {
+                return Err(Error::usage("`ripple` needs a `range`"));
             }
             let at = (at.as_ref())
                 .map(|a| {
@@ -6259,10 +6388,23 @@ fn edited(
             param,
             range,
             by,
+            travel,
         } => {
             let span = marked_span(p, playhead, range.as_ref())?;
-            ops::automation::trim(p, track, *param, span, *by)?;
+            let lift = ops::automation::Lift::of(*by, *travel)?
+                .ok_or_else(|| Error::usage("automation.trim needs `by` or `travel`"))?;
+            ops::automation::trim(p, track, *param, span, lift)?;
             Value::Null
+        }
+        Request::AutomationNudge {
+            track,
+            param,
+            range,
+            by,
+        } => {
+            let span = ctx(p, playhead).range(range)?;
+            let (from, to) = ops::automation::nudge(p, track, *param, span, *by)?;
+            json!({ "from": from, "to": to })
         }
         Request::AutomationDraw {
             track,
@@ -6285,13 +6427,15 @@ fn edited(
         Request::AutomationPaste {
             track,
             at,
+            param,
             automation,
         } => {
             let copied = automation.as_ref().ok_or_else(|| {
                 Error::usage("automation.paste needs `automation` (the GUI pastes its clipboard)")
             })?;
             let at = speed_at(p, at.as_ref(), playhead, "automation.paste")?;
-            let (from, to) = ops::automation::paste(p, track, at, copied)?;
+            let param = param.unwrap_or(copied.param);
+            let (from, to) = ops::automation::paste(p, track, at, copied, param)?;
             json!({ "from": from, "to": to })
         }
         Request::AutomationRecord { stop, moves } => {
@@ -9203,6 +9347,10 @@ fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
     t.marks = crate::model::Marks {
         mark_in: t.marks.mark_in.map(conv),
         mark_out: t.marks.mark_out.map(conv),
+        audio: t.marks.audio.map(|a| crate::model::MarkPair {
+            mark_in: a.mark_in.map(conv),
+            mark_out: a.mark_out.map(conv),
+        }),
     };
     t.fps = to;
 }
@@ -9456,6 +9604,7 @@ fn place_imported(
                 color_group: c.color_group.clone().filter(|_| keep_ids),
                 angle: c.compound.as_ref().and_then(|ic| ic.angle),
                 versions: c.versions.clone(),
+                takes: c.takes.clone().filter(|_| keep_ids),
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -9622,6 +9771,7 @@ fn place_imported(
             color_group: c.color_group.clone().filter(|_| keep_ids),
             angle: None,
             versions,
+            takes: c.takes.clone().filter(|_| keep_ids),
         });
         placed.insert(track_of(&c.track));
     }
@@ -10303,6 +10453,7 @@ fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -> Result<Va
             p.marks = crate::model::Marks {
                 mark_in: i.filter(|&i| i >= 0),
                 mark_out: o.filter(|&o| o > 0),
+                audio: None,
             };
         }
     }
@@ -10594,6 +10745,7 @@ pub fn open_otio(
     p.marks = t.marks.clone();
     ops::nested::adopted(&mut p, "");
     ops::nested::synced(&mut p);
+    ops::takes::kept(&mut p, &mut warnings);
     let problems = validate::violations(&p);
     if !problems.is_empty() {
         return Err(Error::invalid(format!(
@@ -13937,15 +14089,21 @@ pub fn query(
         }
         Request::MarksGet { media } => {
             let mark = |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": tc(f) }));
-            let mut out = json!({ "in": mark(p.marks.mark_in), "out": mark(p.marks.mark_out) });
+            let pairs = |marks: &Marks, at: &dyn Fn(Option<i64>) -> Option<Value>| {
+                let mut v = json!({ "in": at(marks.mark_in), "out": at(marks.mark_out) });
+                if let Some(a) = marks.audio {
+                    v["audio"] = json!({ "in": at(a.mark_in), "out": at(a.mark_out) });
+                }
+                v
+            };
+            let mut out = pairs(&p.marks, &mark);
             if let Some(media) = media {
                 let m = p
                     .pooled(media)
                     .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
                 let clip =
                     |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": p.clip_timecode(m, f) }));
-                out["source"] =
-                    json!({ "in": clip(m.marks.mark_in), "out": clip(m.marks.mark_out) });
+                out["source"] = pairs(&m.marks, &clip);
                 out["preview"] = match ops::implied::implied(p, m, &m.marks) {
                     Some(i) => {
                         let (name, at) = match i {

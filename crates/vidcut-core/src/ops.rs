@@ -31,6 +31,7 @@ pub mod match_frame;
 pub mod motion;
 pub mod nested;
 pub mod normalize;
+pub mod parts;
 pub mod picture;
 pub mod position_lock;
 pub mod recording;
@@ -40,6 +41,7 @@ pub mod shared;
 mod source_overwrite;
 pub mod speed;
 pub mod subtitles;
+pub mod takes;
 pub mod timelines;
 pub mod titles;
 mod tracks;
@@ -63,8 +65,8 @@ pub use transition::{
 
 use crate::error::{Error, Result};
 use crate::model::{
-    AlphaMode, Clip, ClipAudio, ColorSpace, Generator, Marker, Media, MediaUpscaler, Project,
-    Sharpness, Speed, Subclip, Title, Track, TrackClip, TrackFormat, TrackKind, Upscaler,
+    AlphaMode, Clip, ClipAudio, ColorSpace, Generator, MarkPart, Marker, Media, MediaUpscaler,
+    Project, Sharpness, Speed, Subclip, Title, Track, TrackClip, TrackFormat, TrackKind, Upscaler,
 };
 use crate::otio::effects::{self, cut};
 use crate::request::KeyTiming;
@@ -89,6 +91,7 @@ pub struct Source {
     pub lead_sound: usize,
     pub fixed_tracks: bool,
     pub backtime: bool,
+    pub parts: Option<parts::Parts>,
 }
 
 #[derive(
@@ -328,6 +331,7 @@ pub(crate) fn block_clip(
         color_group: None,
         angle: None,
         versions: None,
+        takes: None,
     }
 }
 
@@ -432,6 +436,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         color_group: None,
         angle: None,
         versions: None,
+        takes: None,
     };
     grade_versions::for_new_clip(p, &mut c);
     Ok(c)
@@ -2311,6 +2316,23 @@ fn trim_one(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
 }
 
 pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result<()> {
+    ripple_across(p, edges, by, &[])
+}
+
+fn edit_near(p: &Project, t: &Track, at: i64, least: i64) -> Option<i64> {
+    let fps = p.fps();
+    let edits = || {
+        let start = t.clips.first().map(|_| 0);
+        let cuts = t.clips.iter().flat_map(|c| [c.start, c.end()]);
+        start
+            .into_iter()
+            .chain(cuts)
+            .filter(|&x| (x - at).abs() * fps.den() <= fps.num() && x >= least)
+    };
+    (edits().filter(|&x| x <= at).max()).or_else(|| edits().filter(|&x| x > at).min())
+}
+
+fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[String]) -> Result<()> {
     if by == 0 {
         return Ok(());
     }
@@ -2332,19 +2354,34 @@ pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result
         Edge::Tail => c.end(),
         Edge::Head => c.start + (-by).max(0),
     };
-    let Some(first) = edges
+    let old = |c: &Clip, edge: Edge| match edge {
+        Edge::Tail => c.end(),
+        Edge::Head => c.start,
+    };
+    let Some((first, was, edge)) = edges
         .first()
         .and_then(|(id, _)| taken.iter().find(|(_, c, _)| c.id == *id))
-        .map(|(_, c, e)| from(c, *e))
+        .map(|(_, c, e)| (from(c, *e), old(c, *e), *e))
     else {
         return Ok(());
+    };
+    let least = match edge {
+        Edge::Tail => (-by).max(0),
+        Edge::Head => 0,
     };
     for ti in 0..p.tracks.len() {
         let home = taken.iter().find(|(t, ..)| *t == p.tracks[ti].id);
         if p.tracks[ti].locked || (home.is_none() && !p.tracks[ti].sync_lock) {
             continue;
         }
-        let at = home.map_or(first, |(_, c, e)| from(c, *e));
+        let edit = (home.is_none() && !cut.contains(&p.tracks[ti].id))
+            .then(|| edit_near(p, &p.tracks[ti], was, least))
+            .flatten()
+            .map(|x| match edge {
+                Edge::Tail => x,
+                Edge::Head => x + (-by).max(0),
+            });
+        let at = home.map_or(edit.unwrap_or(first), |(_, c, e)| from(c, *e));
         if by < 0 {
             clear_range(p, ti, at + by, at);
         } else {
@@ -2724,12 +2761,16 @@ pub fn trim_to_across(
             return Ok(None);
         };
         let (group, rest): (Vec<_>, Vec<_>) = moves.into_iter().partition(|m| m.1 == frame);
-        for (.., id, delta) in rest.into_iter().filter(|m| m.3 != 0) {
-            trim(p, &id, edge, delta, Some(false))?;
+        let mut cut = Vec::with_capacity(rest.len());
+        for (.., id, delta) in rest {
+            cut.push(p.tracks[locate(p, &id)?.0].id.clone());
+            if delta != 0 {
+                trim(p, &id, edge, delta, Some(false))?;
+            }
         }
         let edges: Vec<(String, Edge)> = group.into_iter().map(|(.., id, _)| (id, edge)).collect();
         let by = if edge == Edge::Head { -delta } else { delta };
-        trim_across(p, &edges, by)?;
+        ripple_across(p, &edges, by, &cut)?;
         Ok((edge == Edge::Head).then_some(frame))
     })
 }
@@ -3382,23 +3423,16 @@ pub fn extend_to_media_end(p: &mut Project, ids: &[String], ripple: Option<bool>
 
 pub fn set_marks(
     p: &mut Project,
+    part: Option<MarkPart>,
     mark_in: Option<Option<i64>>,
     mark_out: Option<Option<i64>>,
 ) -> Result<()> {
-    let mut marks = p.marks.clone();
-    if let Some(i) = mark_in {
-        marks.mark_in = i;
-    }
-    if let Some(o) = mark_out {
-        marks.mark_out = o;
-    }
-    if let (Some(i), Some(o)) = (marks.mark_in, marks.mark_out)
-        && i >= o
-    {
-        return Err(Error::invalid(format!("In ({i}) must be before Out ({o})")));
-    }
-    if marks.mark_in.is_some_and(|i| i < 0) || marks.mark_out.is_some_and(|o| o < 1) {
-        return Err(Error::invalid("marks must be on the timeline"));
+    let marks = p.marks.with(part, mark_in, mark_out);
+    for pair in [marks.video(), marks.audio()] {
+        ordered(pair)?;
+        if pair.mark_in.is_some_and(|i| i < 0) || pair.mark_out.is_some_and(|o| o < 1) {
+            return Err(Error::invalid("marks must be on the timeline"));
+        }
     }
     p.marks = marks;
     if p.compound_path.is_empty()
@@ -3959,6 +3993,10 @@ fn shift_source(c: &mut Clip, (per, file_by): (crate::time::Rational, i64)) {
     if c.speed.is_some() {
         return;
     }
+    keys_by(c, by);
+}
+
+fn keys_by(c: &mut Clip, by: i64) {
     let shared = c.shares_grade();
     if let Some(picture) = c.picture.as_mut() {
         picture.keeping_grade(shared, |pic| pic.retarget(|f| f + by));
@@ -4107,13 +4145,14 @@ pub fn use_full_extents(p: &mut Project, media: &str) -> Result<()> {
 pub fn set_media_marks(
     p: &mut Project,
     media: &str,
+    part: Option<MarkPart>,
     mark_in: Option<Option<i64>>,
     mark_out: Option<Option<i64>>,
 ) -> Result<()> {
     let m = p
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
-    let marks = merged_marks(&m.marks, mark_in, mark_out, p.clip_limit(m), media)?;
+    let marks = merged_marks(&m.marks, part, mark_in, mark_out, p.clip_limit(m), media)?;
     let m = p.media.iter_mut().find(|m| m.id == media).expect("found");
     m.marks = marks;
     Ok(())
@@ -4121,31 +4160,33 @@ pub fn set_media_marks(
 
 pub(crate) fn merged_marks(
     held: &crate::model::Marks,
+    part: Option<MarkPart>,
     mark_in: Option<Option<i64>>,
     mark_out: Option<Option<i64>>,
     frames: i64,
     what: &str,
 ) -> Result<crate::model::Marks> {
-    let mut marks = held.clone();
-    if let Some(i) = mark_in {
-        marks.mark_in = i;
-    }
-    if let Some(o) = mark_out {
-        marks.mark_out = o;
-    }
-    if let (Some(i), Some(o)) = (marks.mark_in, marks.mark_out)
-        && i >= o
-    {
-        return Err(Error::invalid(format!("In ({i}) must be before Out ({o})")));
-    }
-    if marks.mark_in.is_some_and(|i| i < 0 || i >= frames)
-        || marks.mark_out.is_some_and(|o| o < 1 || o > frames)
-    {
-        return Err(Error::invalid(format!(
-            "source marks must be inside {what} (0..{frames} frames)"
-        )));
+    let marks = held.with(part, mark_in, mark_out);
+    for pair in [marks.video(), marks.audio()] {
+        ordered(pair)?;
+        if pair.mark_in.is_some_and(|i| i < 0 || i >= frames)
+            || pair.mark_out.is_some_and(|o| o < 1 || o > frames)
+        {
+            return Err(Error::invalid(format!(
+                "source marks must be inside {what} (0..{frames} frames)"
+            )));
+        }
     }
     Ok(marks)
+}
+
+fn ordered(pair: crate::model::MarkPair) -> Result<()> {
+    match (pair.mark_in, pair.mark_out) {
+        (Some(i), Some(o)) if i >= o => {
+            Err(Error::invalid(format!("In ({i}) must be before Out ({o})")))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn mirrored_piece(
@@ -4196,6 +4237,7 @@ fn write_mirror(
     set_media_marks(
         p,
         &piece.media,
+        None,
         marks.mark_in.map(|_| Some(a)),
         marks.mark_out.map(|_| Some(b)),
     )
@@ -4266,7 +4308,7 @@ pub fn clear_tape_marks(p: &mut Project, media: Option<&str>) -> Result<()> {
         false
     };
     if !crossed && let Some(media) = media {
-        set_media_marks(p, media, Some(None), Some(None))?;
+        set_media_marks(p, media, None, Some(None), Some(None))?;
     }
     Ok(())
 }
