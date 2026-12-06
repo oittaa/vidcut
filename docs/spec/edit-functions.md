@@ -59,9 +59,15 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - On an empty track with no timeline marks, all of the source goes in (p. 985).
   - It does not ripple (p. 983).
   - F11, the Replace Clip button of the toolbar and the Replace item of the Timeline Viewer overlay make it (p. 984).
-  - vidcut: the source marks do not count.
-  - vidcut: the edit is refused when the source has too few frames on a side of its playhead. It is also refused before frame 0.
-  - vidcut: the playhead stays, and the marks clear.
+  - The source In and Out do not count. The new clip can start before the source In or go past the source Out.
+  - With too few source frames, the new clip stops at the first or the last frame of the source. The rest of the old clip stays, with its own frames.
+    - The picture and the sound change in the same way.
+  - With the playhead in a gap between clips and no timeline marks, the new clip fills only that gap. The clips on each side stay.
+    - With too few source frames, part of the gap stays.
+  - The playhead does not move.
+  - vidcut: a gap before the first clip starts at frame 0. Past the last clip, the new clip has the rest of the source.
+  - vidcut: on an empty track, the edit is refused when the clip would start before frame 0.
+  - vidcut: the marks clear.
   - vidcut: a pool clip dropped on the Replace item gives its In as the source frame. When the Source Viewer shows that clip, its playhead gives the frame.
 - **Append** (Shift+F12; p. 697): it ignores the playhead, and puts the clip after the last clip.
   - On the Edit page, Append at End puts the picture after the last clip of the timeline, on any track (p. 991).
@@ -221,7 +227,11 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Alt with the drag puts in only the picture. Shift puts in only the sound (p. 893).
   - Ctrl+Shift with the drag inserts at the drop point. The clips after it move right (p. 893).
   - vidcut: the insert opens the tracks as Insert (F9) does (§7.2).
-  - vidcut: a clip with a picture dropped on an audio track puts in only its sound. With Alt, a drop on an audio track does nothing.
+  - A clip with picture and sound dropped on an audio track: the sound goes on that track. The picture goes on the video track with the same number. A missing video track is made.
+  - A drop in the empty area above the top video track puts the picture on a new video track.
+    - With no audio track of the same number, the sound goes on one new audio track after the last.
+    - vidcut: with an audio track of the same number, the sound goes on that track ([todo](../todo/edit-page.md)).
+  - vidcut: with Alt, a drop on an audio track does nothing.
   - vidcut: Alt and Shift win over the Video/Audio switch under the Source Viewer.
 
 ### 7.4 Sync Bin (pp. 708–710)

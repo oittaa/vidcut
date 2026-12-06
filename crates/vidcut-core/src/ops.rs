@@ -932,32 +932,32 @@ pub fn replace_clip(p: &mut Project, src: &Source, at: i64, aligned: i64) -> Res
     let ti = home(p, &mut probe, src)?;
     let t = &p.tracks[ti];
     let (a, b) = match (p.marks.mark_in, p.marks.mark_out) {
-        (Some(i), Some(o)) => (i, o),
+        (Some(i), Some(o)) => (Some(i), Some(o)),
         _ => match t.clip_at(at) {
-            Some(ci) => (t.clips[ci].start, t.clips[ci].end()),
-            None => (at - (aligned - lo), at + (hi - aligned)),
+            Some(ci) => (Some(t.clips[ci].start), Some(t.clips[ci].end())),
+            None => gap_around(t, at),
         },
     };
-    let range = (aligned - (at - a), aligned + (b - at));
-    if range.0 < lo {
-        return Err(Error::invalid(
-            "the media has too few frames before source_at",
-        ));
-    }
-    if range.1 > hi {
-        return Err(Error::invalid(
-            "the media has too few frames after source_at",
-        ));
+    let first = a.map_or(lo, |a| (aligned - (at - a)).max(lo));
+    let last = b.map_or(hi, |b| (aligned + (b - at)).min(hi));
+    if last <= first {
+        return Err(Error::invalid("the media has no frames for the range"));
     }
     p.marks = Default::default();
     overwrite_block(
         p,
         &[Source {
-            range,
+            range: (first, last),
             ..src.clone()
         }],
-        a,
+        at - (aligned - first),
     )
+}
+
+fn gap_around(t: &Track, at: i64) -> (Option<i64>, Option<i64>) {
+    let before = t.clips.iter().map(Clip::end).filter(|&e| e <= at).max();
+    let after = t.clips.iter().map(|c| c.start).filter(|&s| s > at).min();
+    (before.or(after.map(|_| 0)), after)
 }
 
 pub fn ripple_overwrite(p: &mut Project, src: &Source, at: i64) -> Result<String> {

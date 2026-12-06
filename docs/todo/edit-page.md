@@ -25,9 +25,9 @@
 - Split marks and preview marks (pp. 973–974, 977).
 - The gap delete of the Edit page ripples only the tracks with Sync Lock on (p. 912).
 - Insert of the Edit page: with both controls off on the destination tracks, V2 and A2 stay, also with their own controls on.
-- Measure a drop on the Edit page of a clip with picture and sound: on an audio track, and above the top video track.
+- Measure more drops above the top video track with an audio track of the number of the new video track.
+- Measure Replace with the playhead before the first clip and after the last clip of a track.
 - Measure a Ctrl+Shift drop: which tracks open. Measure Alt or Shift with the Video/Audio switch on the other kind.
-- Measure Replace with source marks, with too few source frames, on a gap between clips, and the playhead after it.
 - A Ctrl-drag of a timeline clip onto a clip stacked under or over it replaces that clip and copies its grade (pp. 985–986).
 - The Video Only and Audio Only overlays at the bottom of the Source Viewer picture, to drag from (p. 893).
 - Measure a slide past the room of a clip beside a block. A clip can go to no frames and leave the timeline.

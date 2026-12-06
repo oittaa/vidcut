@@ -1218,9 +1218,11 @@ pub enum Request {
     },
     /// Replace (F11): the frame `source_at` of the media goes on the frame
     /// `at` of the timeline. The new clip fills the timeline In–Out, else the
-    /// clip at `at` on the target track, else it has all of the media. The
-    /// source marks do not count. Nothing moves, and the playhead stays. The
-    /// marks clear after the edit.
+    /// clip or the gap between clips at `at` on the target track, else it
+    /// has all of the media. It stops at the first and the last frame of the
+    /// media, and the rest of the range keeps its clips. The source marks do
+    /// not count. Nothing moves, and the playhead stays. The marks clear
+    /// after the edit.
     #[serde(rename = "edit.replace_clip")]
     EditReplaceClip {
         #[serde(flatten)]
