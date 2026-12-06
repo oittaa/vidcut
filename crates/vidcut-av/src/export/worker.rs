@@ -7,6 +7,8 @@ use crate::error::{Error, Result};
 
 pub(crate) const AHEAD: usize = 3;
 
+pub(crate) const DRAW_AHEAD: usize = 2;
+
 enum Message<T> {
     Item(T),
     End,
@@ -27,16 +29,28 @@ impl<T> Inbox<T> {
         match message {
             Ok(Message::Item(item)) => Ok(Some(item)),
             Ok(Message::End) => Ok(None),
-            Ok(Message::Abort) | Err(_) => Err(stopped()),
+            Ok(Message::Abort) => Err(aborted()),
+            Err(_) => Err(stopped()),
         }
     }
 }
+
+const ABORTED: &str = "export aborted";
 
 fn stopped() -> Error {
     Error::Invalid(super::CANCELLED.into())
 }
 
+fn aborted() -> Error {
+    Error::Invalid(ABORTED.into())
+}
+
+fn is_aborted(e: &Error) -> bool {
+    matches!(e, Error::Invalid(m) if m == ABORTED)
+}
+
 pub(crate) struct Worker<T, R> {
+    name: &'static str,
     to: Option<SyncSender<Message<T>>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<Result<R>>>,
@@ -44,6 +58,14 @@ pub(crate) struct Worker<T, R> {
 
 impl<T: Send + 'static, R: Send + 'static> Worker<T, R> {
     pub(crate) fn spawn(
+        holds: usize,
+        work: impl FnOnce(Inbox<T>) -> Result<R> + Send + 'static,
+    ) -> Result<Self> {
+        Self::spawn_named("vidcut-encode", holds, work)
+    }
+
+    pub(crate) fn spawn_named(
+        name: &'static str,
         holds: usize,
         work: impl FnOnce(Inbox<T>) -> Result<R> + Send + 'static,
     ) -> Result<Self> {
@@ -56,14 +78,15 @@ impl<T: Send + 'static, R: Send + 'static> Worker<T, R> {
         let copies = crate::copies::current();
         let yields = crate::first::yields();
         let thread = std::thread::Builder::new()
-            .name("vidcut-encode".into())
+            .name(name.into())
             .spawn(move || {
                 crate::first::set_yields(yields);
                 let _counting = crate::copies::Guard::maybe(copies);
                 work(inbox)
             })
-            .map_err(|e| Error::Invalid(format!("starting the encoder's thread: {e}")))?;
+            .map_err(|e| Error::Invalid(format!("starting {name}: {e}")))?;
         Ok(Self {
+            name,
             to: Some(to),
             stop,
             thread: Some(thread),
@@ -78,7 +101,7 @@ impl<T: Send + 'static, R: Send + 'static> Worker<T, R> {
         }
         match self.join() {
             Some(Err(e)) => Err(e),
-            _ => Err(gone()),
+            _ => Err(gone(self.name)),
         }
     }
 
@@ -86,7 +109,8 @@ impl<T: Send + 'static, R: Send + 'static> Worker<T, R> {
         if let Some(to) = self.to.take() {
             let _ = to.send(Message::End);
         }
-        self.join().unwrap_or_else(|| Err(gone()))
+        let name = self.name;
+        self.join().unwrap_or_else(|| Err(gone(name)))
     }
 
     pub(crate) fn abandon(mut self, why: Error) -> Error {
@@ -96,7 +120,7 @@ impl<T: Send + 'static, R: Send + 'static> Worker<T, R> {
             let _ = to.send(Message::Abort);
         }
         match self.join() {
-            Some(Err(e)) if !super::is_cancelled(&e) => e,
+            Some(Err(e)) if !super::is_cancelled(&e) && !is_aborted(&e) => e,
             _ => why,
         }
     }
@@ -119,8 +143,8 @@ impl<T: Send + 'static, R: Send + 'static> Worker<T, R> {
     }
 }
 
-fn gone() -> Error {
-    Error::Invalid("the encoder's thread ended before the last picture".into())
+fn gone(name: &str) -> Error {
+    Error::Invalid(format!("{name} ended before the last picture"))
 }
 
 impl<T, R> Drop for Worker<T, R> {
@@ -235,5 +259,70 @@ mod tests {
         drop(open);
         job.join().unwrap();
         assert_eq!(taken.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_named_worker_runs_on_a_thread_with_that_name() {
+        let mut work = Worker::spawn_named("vidcut-draw", DRAW_AHEAD, |mut items: Inbox<u32>| {
+            let mut seen = Vec::new();
+            while let Some(item) = items.recv()? {
+                let name = std::thread::current().name().unwrap_or("").to_string();
+                seen.push((item, name));
+            }
+            Ok(seen)
+        })
+        .unwrap();
+        work.send(1).unwrap();
+        work.send(2).unwrap();
+        assert_eq!(
+            work.finish().unwrap(),
+            vec![
+                (1, "vidcut-draw".to_string()),
+                (2, "vidcut-draw".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn two_stages_in_a_row_keep_order_and_earlier_errors() {
+        let mut last = failing_on(1);
+        let mut middle = Worker::spawn_named("vidcut-draw", DRAW_AHEAD, move |mut items| {
+            let sent = (|| -> Result<()> {
+                while let Some(item) = items.recv()? {
+                    last.send(item)?;
+                }
+                Ok(())
+            })();
+            match sent {
+                Ok(()) => last.finish(),
+                Err(e) => Err(last.abandon(e)),
+            }
+        })
+        .unwrap();
+        middle.send(0).unwrap();
+        middle.send(1).unwrap();
+        let err = middle.abandon(Error::Invalid("the decoder failed on item 2".into()));
+        assert_eq!(err.to_string(), "the encoder failed on item 1");
+    }
+
+    #[test]
+    fn two_stages_abandoned_without_downstream_error_return_upstream_error() {
+        let mut last = keeping();
+        let mut middle = Worker::spawn_named("vidcut-draw", DRAW_AHEAD, move |mut items| {
+            let sent = (|| -> Result<()> {
+                while let Some(item) = items.recv()? {
+                    last.send(item)?;
+                }
+                Ok(())
+            })();
+            match sent {
+                Ok(()) => last.finish().map(|_| ()),
+                Err(e) => Err(last.abandon(e)),
+            }
+        })
+        .unwrap();
+        middle.send(0).unwrap();
+        let err = middle.abandon(Error::Invalid("the decoder failed on item 1".into()));
+        assert_eq!(err.to_string(), "the decoder failed on item 1");
     }
 }

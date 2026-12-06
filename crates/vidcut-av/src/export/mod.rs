@@ -12,7 +12,8 @@ pub mod video;
 pub(crate) mod worker;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -391,22 +392,40 @@ pub fn output_light(
     let sizes = (v.drawn_size(timeline), v.written_size(timeline));
     let mut frames = frames_of(plan, &enc, enc.pixel, sizes, burned(subs), decoder)?
         .writing_alpha(v.alpha.then_some(v.alpha_mode));
+    let mut painter = frames.take_painter()?;
     let total = plan.frames;
-    crate::light::made_level(|give| {
+    let mut drawing = Worker::spawn_named(
+        "vidcut-draw",
+        worker::DRAW_AHEAD,
+        move |mut ready: Inbox<video::Ready>| {
+            crate::light::made_level(|give| {
+                while let Some(item) = ready.recv()? {
+                    let (f, _) = painter.draw(item)?;
+                    if !give(f) {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            })
+        },
+    )?;
+    let made = (|| -> Result<()> {
         for j in 0..total {
             if cancel.load(Ordering::Relaxed) {
                 return Err(Error::Invalid(CANCELLED.into()));
             }
-            let f = frames.next_frame()?.ok_or_else(|| {
+            let ready = frames.next_ready()?.ok_or_else(|| {
                 Error::Invalid("plan has fewer video frames than expected".into())
             })?;
-            if !give(f) {
-                return Ok(false);
-            }
+            drawing.send(ready)?;
             progress((j + 1) as f64 / total as f64);
         }
-        Ok(true)
-    })
+        Ok(())
+    })();
+    match made {
+        Ok(()) => drawing.finish(),
+        Err(e) => Err(drawing.abandon(e)),
+    }
 }
 
 fn frames_of(
@@ -880,6 +899,8 @@ fn first_run(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Option<String>> {
     let mut frames = frames_of(plan, enc, enc.pixel, ((w, h), written), burn, decoder)?;
+    let mut painter = frames.take_painter()?;
+    let gpu_frames = Arc::new(AtomicI64::new(0));
     let (name, kind) = (enc.name.clone(), enc.kind);
     let mut passing = Worker::spawn(
         worker::AHEAD,
@@ -908,17 +929,36 @@ fn first_run(
             Ok(stats)
         },
     )?;
+    let drawn = gpu_frames.clone();
+    let mut drawing = Worker::spawn_named(
+        "vidcut-draw",
+        worker::DRAW_AHEAD,
+        move |mut ready: Inbox<(i64, video::Ready)>| -> Result<Option<String>> {
+            let sent = (|| -> Result<()> {
+                while let Some((j, item)) = ready.recv()? {
+                    let (mut f, _) = painter.draw(item)?;
+                    drawn.store(painter.gpu_frames(), Ordering::Relaxed);
+                    f.set_pts(Some(j));
+                    f.set_kind(ffmpeg::picture::Type::None);
+                    passing.send((j, f))?;
+                }
+                Ok(())
+            })();
+            match sent {
+                Ok(()) => passing.finish(),
+                Err(e) => Err(passing.abandon(e)),
+            }
+        },
+    )?;
     let made = (|| -> Result<()> {
         for j in 0..plan.frames {
             if cancel.load(Ordering::Relaxed) {
                 return Err(Error::Invalid(CANCELLED.into()));
             }
-            let mut f = frames.next_frame()?.ok_or_else(|| {
+            let ready = frames.next_ready()?.ok_or_else(|| {
                 Error::Invalid("plan has fewer video frames than expected".into())
             })?;
-            f.set_pts(Some(j));
-            f.set_kind(ffmpeg::picture::Type::None);
-            passing.send((j, f))?;
+            drawing.send((j, ready))?;
             progress(Progress {
                 frames: j + 1,
                 total: plan.frames,
@@ -926,7 +966,7 @@ fn first_run(
                 pass: 1,
                 passes: 2,
                 measuring: false,
-                gpu_frames: frames.gpu_frames(),
+                gpu_frames: gpu_frames.load(Ordering::Relaxed),
                 gpu_decoded: frames.gpu_decoded(),
                 copied: crate::copies::counted(),
                 stage: None,
@@ -935,8 +975,8 @@ fn first_run(
         Ok(())
     })();
     match made {
-        Ok(()) => passing.finish(),
-        Err(e) => Err(passing.abandon(e)),
+        Ok(()) => drawing.finish(),
+        Err(e) => Err(drawing.abandon(e)),
     }
 }
 
@@ -988,17 +1028,188 @@ impl Feed {
 }
 
 impl VideoIn {
-    fn next(&mut self, j: i64) -> Result<(Fed, Vec<Fed>)> {
-        let f = self
-            .frames
-            .next_frame()?
-            .ok_or_else(|| Error::Invalid("plan has fewer video frames than expected".into()))?;
-        let first = self.first.fed(f, j)?;
-        let more = (self.frames.take_more().into_iter().zip(&self.more))
-            .map(|(f, feed)| feed.fed(f, j))
-            .collect::<Result<Vec<_>>>()?;
-        Ok((first, more))
+    fn next_ready(&mut self) -> Result<video::Ready> {
+        self.frames
+            .next_ready()?
+            .ok_or_else(|| Error::Invalid("plan has fewer video frames than expected".into()))
     }
+}
+
+enum DrawIn {
+    Picture { j: i64, ready: video::Ready },
+    Sound(i64, Vec<Vec<f32>>),
+    Cut,
+    Packet { j: i64, packet: ffmpeg::Packet },
+}
+
+#[derive(Default)]
+struct DrawReport {
+    spent: Spent,
+    waiting: Duration,
+    drawing: Duration,
+    feeding: Duration,
+    handing: Duration,
+    parts: video::Drawing,
+    gpu_frames: i64,
+    through_memory: Option<String>,
+    more_through_memory: Vec<Option<String>>,
+}
+
+enum Pipeline {
+    Draw(Worker<DrawIn, DrawReport>),
+    Direct {
+        writing: Worker<Out, Spent>,
+        also: Vec<(Worker<Out, Spent>, bool)>,
+    },
+}
+
+impl Pipeline {
+    fn send_picture(&mut self, j: i64, ready: video::Ready) -> Result<()> {
+        match self {
+            Self::Draw(drawing) => drawing.send(DrawIn::Picture { j, ready }),
+            Self::Direct { .. } => unreachable!("pictures need a draw thread"),
+        }
+    }
+
+    fn send_sound(&mut self, j: i64, samples: Vec<Vec<f32>>) -> Result<()> {
+        match self {
+            Self::Draw(drawing) => drawing.send(DrawIn::Sound(j, samples)),
+            Self::Direct { writing, also } => {
+                for (w, _) in also.iter_mut().filter(|(_, hears)| *hears) {
+                    w.send(Out::Sound(j, samples.clone()))?;
+                }
+                writing.send(Out::Sound(j, samples))
+            }
+        }
+    }
+
+    fn send_cut(&mut self) -> Result<()> {
+        match self {
+            Self::Draw(drawing) => drawing.send(DrawIn::Cut),
+            Self::Direct { writing, .. } => writing.send(Out::Cut),
+        }
+    }
+
+    fn send_packet(&mut self, j: i64, packet: ffmpeg::Packet) -> Result<()> {
+        match self {
+            Self::Draw(drawing) => drawing.send(DrawIn::Packet { j, packet }),
+            Self::Direct { writing, .. } => writing.send(Out::Packet { j, packet }),
+        }
+    }
+
+    fn finish(self) -> Result<DrawReport> {
+        match self {
+            Self::Draw(drawing) => drawing.finish(),
+            Self::Direct { writing, also } => {
+                let spent = writing.finish()?;
+                for (w, _) in also {
+                    w.finish()?;
+                }
+                Ok(DrawReport {
+                    spent,
+                    ..DrawReport::default()
+                })
+            }
+        }
+    }
+
+    fn abandon(self, e: Error) -> Error {
+        match self {
+            Self::Draw(drawing) => drawing.abandon(e),
+            Self::Direct { writing, also } => {
+                let e = also.into_iter().fold(e, |e, (w, _)| w.abandon(e));
+                writing.abandon(e)
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_loop(
+    mut items: Inbox<DrawIn>,
+    mut painter: video::Painter,
+    first: Feed,
+    more: Vec<Feed>,
+    mut writing: Worker<Out, Spent>,
+    mut also: Vec<(Worker<Out, Spent>, bool)>,
+    gpu_frames: Arc<AtomicI64>,
+) -> Result<DrawReport> {
+    let (mut waiting, mut feeding, mut handing) = (Duration::ZERO, Duration::ZERO, Duration::ZERO);
+    let made = (|| -> Result<()> {
+        loop {
+            let clock = Instant::now();
+            let item = items.recv()?;
+            waiting += clock.elapsed();
+            let Some(item) = item else {
+                break;
+            };
+            match item {
+                DrawIn::Picture { j, ready } => {
+                    let (picture, more_pictures) = painter.draw(ready)?;
+                    gpu_frames.store(painter.gpu_frames(), Ordering::Relaxed);
+                    let clock = Instant::now();
+                    let (picture, t35) = first.fed(picture, j)?;
+                    let more_fed = more_pictures
+                        .into_iter()
+                        .zip(&more)
+                        .map(|(f, feed)| feed.fed(f, j))
+                        .collect::<Result<Vec<_>>>()?;
+                    feeding += clock.elapsed();
+                    let clock = Instant::now();
+                    for ((w, _), (picture, t35)) in also.iter_mut().zip(more_fed) {
+                        w.send(Out::Picture { j, picture, t35 })?;
+                    }
+                    writing.send(Out::Picture { j, picture, t35 })?;
+                    handing += clock.elapsed();
+                }
+                DrawIn::Sound(j, samples) => {
+                    let clock = Instant::now();
+                    for (w, _) in also.iter_mut().filter(|(_, hears)| *hears) {
+                        w.send(Out::Sound(j, samples.clone()))?;
+                    }
+                    writing.send(Out::Sound(j, samples))?;
+                    handing += clock.elapsed();
+                }
+                DrawIn::Cut => {
+                    let clock = Instant::now();
+                    writing.send(Out::Cut)?;
+                    handing += clock.elapsed();
+                }
+                DrawIn::Packet { j, packet } => {
+                    let clock = Instant::now();
+                    writing.send(Out::Packet { j, packet })?;
+                    handing += clock.elapsed();
+                }
+            }
+        }
+        Ok(())
+    })();
+    let clock = Instant::now();
+    let spent = match made {
+        Ok(()) => {
+            let spent = writing.finish()?;
+            for (w, _) in also {
+                w.finish()?;
+            }
+            spent
+        }
+        Err(e) => {
+            let e = also.into_iter().fold(e, |e, (w, _)| w.abandon(e));
+            return Err(writing.abandon(e));
+        }
+    };
+    handing += clock.elapsed();
+    Ok(DrawReport {
+        spent,
+        waiting,
+        drawing: painter.spent(),
+        feeding,
+        handing,
+        parts: painter.drawing(),
+        gpu_frames: painter.gpu_frames(),
+        through_memory: painter.through_memory().map(String::from),
+        more_through_memory: painter.more_through_memory(),
+    })
 }
 
 struct VideoOut {
@@ -1732,7 +1943,7 @@ fn encode(
         audio: audio_out,
         subtitles: subtitle_outs,
     };
-    let mut writing = Worker::spawn(holds, move |outs| writer.run(outs))?;
+    let writing = Worker::spawn(holds, move |outs| writer.run(outs))?;
     let mut also = Vec::new();
     let mut facts = Vec::new();
     for MoreMade { writer, facts: f } in more_made {
@@ -1741,14 +1952,35 @@ fn encode(
         also.push((Worker::spawn(holds, move |outs| writer.run(outs))?, hears));
         facts.push(f);
     }
+    let gpu_drawn = Arc::new(AtomicI64::new(0));
+    let mut pipeline = match video.as_mut() {
+        Some(v) => {
+            let painter = v.frames.take_painter()?;
+            let first = std::mem::replace(
+                &mut v.first,
+                Feed {
+                    vaapi: None,
+                    metadata: Default::default(),
+                    hdr10plus: false,
+                },
+            );
+            let more = std::mem::take(&mut v.more);
+            let draw_holds = worker::DRAW_AHEAD * (1 + usize::from(mix.is_some()));
+            let drawn = gpu_drawn.clone();
+            let drawing = Worker::spawn_named("vidcut-draw", draw_holds, move |items| {
+                draw_loop(items, painter, first, more, writing, also, drawn)
+            })?;
+            Pipeline::Draw(drawing)
+        }
+        None => Pipeline::Direct { writing, also },
+    };
     let mut produced = 0i64;
     let runs = video.as_ref().map_or(1, |v| v.passes.runs());
     let looped = Instant::now();
     let (mut sound, mut handing) = (Duration::ZERO, Duration::ZERO);
     let made = (|| -> Result<()> {
         let mut sound_for = |j: i64,
-                             writing: &mut Worker<Out, Spent>,
-                             also: &mut [(Worker<Out, Spent>, bool)],
+                             pipeline: &mut Pipeline,
                              sound: &mut Duration,
                              handing: &mut Duration|
          -> Result<()> {
@@ -1761,10 +1993,7 @@ fn encode(
             *sound += clock.elapsed();
             produced = until;
             let clock = Instant::now();
-            for (w, _) in also.iter_mut().filter(|(_, hears)| *hears) {
-                w.send(Out::Sound(j, samples.clone()))?;
-            }
-            writing.send(Out::Sound(j, samples))?;
+            pipeline.send_sound(j, samples)?;
             *handing += clock.elapsed();
             Ok(())
         };
@@ -1776,7 +2005,7 @@ fn encode(
                 pass: runs,
                 passes: runs,
                 measuring: false,
-                gpu_frames: video.map_or(0, |v| v.frames.gpu_frames()),
+                gpu_frames: gpu_drawn.load(Ordering::Relaxed),
                 gpu_decoded: video.map_or(0, |v| v.frames.gpu_decoded()),
                 copied: crate::copies::counted(),
                 stage: None,
@@ -1797,15 +2026,15 @@ fn encode(
                         return Err(Error::Invalid(CANCELLED.into()));
                     }
                     if !std::mem::replace(&mut cut, true) {
-                        writing.send(Out::Cut)?;
+                        pipeline.send_cut()?;
                     }
                     for (at, packet) in batch.packets {
                         let clock = Instant::now();
-                        writing.send(Out::Packet { j: at, packet })?;
+                        pipeline.send_packet(at, packet)?;
                         handing += clock.elapsed();
                     }
                     while until < batch.covered {
-                        sound_for(until, &mut writing, &mut also, &mut sound, &mut handing)?;
+                        sound_for(until, &mut pipeline, &mut sound, &mut handing)?;
                         tell(until, Some(&*v), progress);
                         until += 1;
                     }
@@ -1813,7 +2042,7 @@ fn encode(
                 let end = c.end(&run);
                 if end > j {
                     while until < end {
-                        sound_for(until, &mut writing, &mut also, &mut sound, &mut handing)?;
+                        sound_for(until, &mut pipeline, &mut sound, &mut handing)?;
                         tell(until, Some(&*v), progress);
                         until += 1;
                     }
@@ -1823,62 +2052,54 @@ fn encode(
                 }
             }
             if let Some(v) = video.as_mut() {
-                let ((picture, t35), more_pictures) = v.next(j)?;
+                let ready = v.next_ready()?;
                 let clock = Instant::now();
-                for ((w, _), (picture, t35)) in also.iter_mut().zip(more_pictures) {
-                    w.send(Out::Picture { j, picture, t35 })?;
-                }
-                writing.send(Out::Picture { j, picture, t35 })?;
+                pipeline.send_picture(j, ready)?;
                 handing += clock.elapsed();
             }
-            sound_for(j, &mut writing, &mut also, &mut sound, &mut handing)?;
+            sound_for(j, &mut pipeline, &mut sound, &mut handing)?;
             tell(j, video.as_ref(), progress);
             j += 1;
         }
         Ok(())
     })();
     let clock = Instant::now();
-    let spent = match made {
-        Ok(()) => {
-            let spent = writing.finish()?;
-            for (w, _) in also {
-                w.finish()?;
-            }
-            spent
-        }
-        Err(e) => {
-            let e = also.into_iter().fold(e, |e, (w, _)| w.abandon(e));
-            return Err(writing.abandon(e));
-        }
+    let report = match made {
+        Ok(()) => pipeline.finish()?,
+        Err(e) => return Err(pipeline.abandon(e)),
     };
     handing += clock.elapsed();
-    let (decoding, drawing) = video.as_ref().map(|v| v.frames.spent()).unwrap_or_default();
-    let parts = video
+    let spent = report.spent;
+    let decoding = video
         .as_ref()
-        .map(|v| v.frames.drawing())
-        .unwrap_or_default();
+        .map_or(Duration::ZERO, |v| v.frames.decoding_time());
+    let parts = report.parts;
     let total = looped.elapsed();
-    let other = total.saturating_sub(decoding + drawing + sound + handing);
+    let other = total.saturating_sub(decoding + sound + handing);
     let s = |d: Duration| d.as_secs_f64();
     crate::debug!(
         "export",
-        "{} frames in {:.2} s. Export thread: decoding {:.2} s, drawing {:.2} s \
-         (picture in {:.2} s, draw {:.2} s, waiting for an output buffer {:.2} s, \
-         output planes {:.2} s), sound {:.2} s, waiting for the encoder's thread {:.2} s, \
-         other {:.2} s. Encoder's thread: waiting for frames {:.2} s, waiting for the draw \
+        "{} frames in {:.2} s. Export thread: decoding {:.2} s, sound {:.2} s, \
+         waiting for the draw thread {:.2} s, other {:.2} s. Draw thread: waiting for frames \
+         {:.2} s, drawing {:.2} s (picture in {:.2} s, draw {:.2} s, waiting for an output \
+         buffer {:.2} s, output planes {:.2} s), upload {:.2} s, waiting for the encoder's \
+         thread {:.2} s. Encoder's thread: waiting for frames {:.2} s, waiting for the draw \
          {:.2} s (the GPU {:.2} s, the copy to the encoder {:.2} s), video {:.2} s, \
          sound {:.2} s, end {:.2} s",
         plan.frames,
         s(total),
         s(decoding),
-        s(drawing),
+        s(sound),
+        s(handing),
+        s(other),
+        s(report.waiting),
+        s(report.drawing),
         s(parts.picture_in),
         s(parts.draw),
         s(parts.buffer),
         s(parts.planes),
-        s(sound),
-        s(handing),
-        s(other),
+        s(report.feeding),
+        s(report.handing),
         s(spent.waiting),
         s(spent.draws),
         s(spent.gpu),
@@ -1895,14 +2116,12 @@ fn encode(
             Some(r)
         })
     });
-    let gpu_frames = video.as_ref().map_or(0, |v| v.frames.gpu_frames());
+    let gpu_frames = report.gpu_frames;
     let gpu_decoded = video.as_ref().map_or(0, |v| v.frames.gpu_decoded());
     let sources = video
         .as_ref()
         .map_or_else(Vec::new, |v| v.frames.sources().to_vec());
-    let more_memory = video
-        .as_ref()
-        .map_or_else(Vec::new, |v| v.frames.more_through_memory());
+    let more_memory = report.more_through_memory;
     let seconds = started.elapsed().as_secs_f64();
     let mut reports = vec![Report {
         output: settings.first_file(output, numbering.first),
@@ -1914,9 +2133,7 @@ fn encode(
         },
         gpu_frames,
         gpu_decoded,
-        through_memory: video
-            .as_ref()
-            .and_then(|v| v.frames.through_memory().map(String::from)),
+        through_memory: report.through_memory,
         tried: tried_encoders,
         sources: sources.clone(),
         passes: video.as_ref().map(|v| v.passes.count()),
