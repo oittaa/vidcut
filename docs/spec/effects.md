@@ -610,8 +610,9 @@
     - The top of an HDR output is 2 nits below its peak.
     - With Max. Output on, Max. Output is the limit of an HDR output. The top of the code stays the top of the curve.
     - In ARRI LogC3 to ARRI LogC3, vidcut gives the top at a code whose decode overflows.
-    - Simple applies a seven-segment highlight rolloff when the input peak exceeds the output peak. It applies the inverse curve scaled by 0.01 when the output peak is higher.
-    - Luminance Mapping and DaVinci apply an odd-symmetric hyperbolic curve anchored at Adaptation between the input and output peaks. DaVinci shifts the anchor output to 0.3 times the square root of the anchor in 100-nit units.
+    - Simple applies a seven-segment highlight rolloff when the input peak exceeds the output peak. When the output peak is higher, it applies the inverse curve, scaled by 0.01 for HDR output.
+    - Luminance Mapping and DaVinci apply an odd-symmetric hyperbolic curve anchored at Adaptation between the input and output peaks.
+    - DaVinci shifts the anchor output to 0.3 times the square root of the anchor in 100-nit units. When the input and output peaks match, the curve leaves the light unchanged.
     - Saturation Preserving applies the DaVinci curve to input-gamut luminance, then blends toward neutral gray from Sat. Rolloff Start to Sat. Rolloff Limit.
   - Saturation Compression runs in output-gamut linear light after the matrix. It compresses channel saturation above Saturation Knee toward Saturation Max. with a two-piece quadratic spline, then restores luminance.
   - Only the curves above, Gamut Mapping and Tone Mapping stop the colors. Nothing else stops them at 0 or 1.

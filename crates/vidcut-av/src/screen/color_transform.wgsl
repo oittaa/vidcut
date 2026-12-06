@@ -248,7 +248,7 @@ fn tone_levels() -> vec4<f32> {
     }
     let v = converting.outward;
     let low_out = decoded(vec3<f32>(0.0), kinds.y, v[0], v[1], v[2]).x;
-    let low = select(0.0, min(low_out, 0.0), in_peak >= out_peak);
+    let low = select(0.0, min(low_out, 0.0), sides.z != 1u || in_peak >= out_peak);
     var limit = NO_TOP;
     if in_peak < out_peak {
         let shown = select(converting.more.z, custom, custom > 0.0) / t.x;
@@ -283,7 +283,7 @@ fn simple_fwd_one(x: f32) -> f32 {
 }
 
 fn simple_inv_one(y_in: f32) -> f32 {
-    let y = clamp(y_in, 0.0, 1.0);
+    let y = max(y_in, 0.0);
     if y <= 0.0747324 {
         return pow(max((y + 0.000036111) / 1.431931206, 0.0), 0.8) - 0.0175;
     }
@@ -332,7 +332,10 @@ fn tone_mapped_scene(lin: vec3<f32>, method: u32, levels: vec4<f32>) -> vec3<f32
         }
         if in_raw < out_raw {
             let inv = vec3<f32>(simple_inv_one(lin.r), simple_inv_one(lin.g), simple_inv_one(lin.b));
-            return max(inv, vec3<f32>(0.0)) * 0.01;
+            if sides.y == HDR_LIGHT {
+                return max(inv, vec3<f32>(0.0)) * 0.01;
+            }
+            return inv;
         }
         return lin;
     }
@@ -340,6 +343,9 @@ fn tone_mapped_scene(lin: vec3<f32>, method: u32, levels: vec4<f32>) -> vec3<f32
     let c_out = converting.more.y;
     let l_in = select(in_raw, select(c_in, hdr_scene(c_in), sides.x == HDR_LIGHT), c_in > 0.0);
     let l_out = select(out_raw, select(c_out, hdr_scene(c_out), sides.y == HDR_LIGHT), c_out > 0.0);
+    if abs(l_in - l_out) < 1e-6 {
+        return lin;
+    }
     let ab = drt_ab(l_in, l_out, converting.drt.y, method != 3u);
     if method == 5u {
         let y_raw = dot(lin, converting.in_luma.xyz);
@@ -415,7 +421,7 @@ fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
         moved = finite(sat_compressed(moved, converting.in_luma.w, converting.out_luma.w, converting.out_luma.xyz));
     }
     var shown = finite(displayed(moved));
-    if toned && levels.w < NO_TOP {
+    if tone_method == 1u && levels.w < NO_TOP {
         shown = clamp(shown, vec3<f32>(0.0), vec3<f32>(levels.w));
     }
     let v = converting.outward;

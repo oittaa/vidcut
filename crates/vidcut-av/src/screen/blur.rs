@@ -3910,4 +3910,58 @@ mod tests {
             (608, 5, 2, [10.0, 0.25, 0.5, 20.0], 0.8, 1.1)
         );
     }
+
+    #[test]
+    fn simple_sdr_to_scene_and_hdr_pack_distinct_output_light_codes() {
+        use vidcut_core::color_spaces::{Curve, IDENTITY, Light};
+        use vidcut_core::model::{TransformGamma, TransformToneMapping};
+        use vidcut_core::place::{Converting, GamutMapping, Toning, Work, Working};
+
+        let pack = |output: Light, to_ootf: bool| {
+            let converting = Converting {
+                input: TransformGamma::Gamma24.curve(),
+                output: Curve::Linear,
+                white: 203.0,
+                matrix: IDENTITY,
+                inverse: None,
+                forward: None,
+                gamut: GamutMapping::None,
+                tone: Some(Toning {
+                    method: TransformToneMapping::Simple,
+                    input: Light::Display,
+                    output,
+                    to_scene: to_ootf,
+                    to_display: to_ootf,
+                    max_input: None,
+                    max_output: None,
+                    adaptation: 9.0,
+                    sat_rolloff_start: 100.0,
+                    sat_rolloff_limit: 10000.0,
+                    in_luma: [0.2126, 0.7152, 0.0722],
+                }),
+            };
+            let working = Working {
+                work: Work::Convert(Box::new(converting)),
+                blend: 1.0,
+                use_alpha: true,
+                masks: Masks::default(),
+            };
+            let bytes = super::convert_bytes(&converting, &working);
+            let u = |k: usize| u32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
+            (u(3), u(136), u(137), u(138))
+        };
+        assert_eq!(
+            (
+                pack(Light::Scene { top: None }, false),
+                pack(
+                    Light::Hdr {
+                        nits: 1000.0,
+                        limit: 1000.0
+                    },
+                    true
+                ),
+            ),
+            ((32, 0, 2, 2), (56, 0, 3, 2))
+        );
+    }
 }

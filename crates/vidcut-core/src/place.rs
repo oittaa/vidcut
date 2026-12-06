@@ -4302,4 +4302,39 @@ mod tests {
             [None, None, Some(1000.0)]
         );
     }
+
+    #[test]
+    fn simple_display_to_scene_skips_ootf_steps() {
+        let t = ColorSpaceTransform {
+            input_gamma: Some(crate::model::TransformGamma::Gamma24),
+            output_gamma: Some(crate::model::TransformGamma::SonySLog3),
+            tone_mapping: Some(TransformToneMapping::Simple),
+            ..ColorSpaceTransform::default()
+        };
+        let tone = Converting::of(&t).tone.expect("tone");
+        assert_eq!(
+            (tone.input, tone.output, tone.to_scene, tone.to_display),
+            (
+                crate::color_spaces::Light::Display,
+                crate::color_spaces::Light::Scene { top: None },
+                false,
+                false
+            )
+        );
+    }
+
+    #[test]
+    fn simple_display_to_hdr_enables_ootf_steps() {
+        let t = ColorSpaceTransform {
+            input_gamma: Some(crate::model::TransformGamma::Gamma24),
+            output_gamma: Some(crate::model::TransformGamma::Rec2100St2084),
+            tone_mapping: Some(TransformToneMapping::Simple),
+            ..ColorSpaceTransform::default()
+        };
+        let tone = Converting::of(&t).tone.expect("tone");
+        assert_eq!(
+            (tone.to_scene, tone.to_display, tone.output.code()),
+            (true, true, 3)
+        );
+    }
 }
