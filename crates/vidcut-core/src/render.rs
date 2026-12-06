@@ -10,9 +10,9 @@ use crate::error::{Error, Result};
 use crate::generators::{Axis, Pattern};
 use crate::model::{
     AlphaMode, BusSend, Chart, Clip, ClipCache, ClipRetime, ClipScaling, ColorSpace, CompositeMode,
-    Compound, DuckDetect, Generator, Grade, Gradient, Hdr, Keyframe, Media, MediaUpscale, Node,
-    Picture, PictureTransition, Project, PushPreset, Retime, Section, Settings, SlidePreset,
-    SmoothMode, TimelineColors, Title, Tool, Track, TrackFormat, TrackKind, Transition, Upscale,
+    Compound, DuckDetect, Generator, Grade, Gradient, Keyframe, Media, MediaUpscale, Node, Picture,
+    PictureTransition, Project, PushPreset, Retime, Section, Settings, SlidePreset, SmoothMode,
+    TimelineColors, TimelineSpace, Title, Tool, Track, TrackFormat, TrackKind, Transition, Upscale,
     VcaLevel,
 };
 use crate::otio::transitions;
@@ -57,10 +57,10 @@ pub struct RenderPlan {
     pub lead: i64,
     /// A name for the output (per-clip exports: the clip's name).
     pub name: String,
-    /// The timeline color space, resolved: its HDR transfer, or none for
-    /// SDR. Every mix happens in it (decision D50).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub colors: Option<Hdr>,
+    /// The timeline color space, resolved. Every mix happens in it
+    /// (decision D50). Left out in SDR.
+    #[serde(default, skip_serializing_if = "TimelineSpace::is_sdr")]
+    pub colors: TimelineSpace,
     /// The `.cube`, `.vlt`, `.clf` or `.xml` file that the whole frame goes
     /// through after its subtitles, before the output's colors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -77,21 +77,24 @@ pub struct RenderPlan {
     pub fields: bool,
 }
 
-pub fn timeline_colors(p: &Project) -> Option<Hdr> {
+pub fn timeline_colors(p: &Project) -> TimelineSpace {
     match p.timeline_colors() {
-        TimelineColors::Sdr => None,
-        TimelineColors::Pq => Some(Hdr::Pq),
-        TimelineColors::Hlg => Some(Hdr::Hlg),
+        TimelineColors::Sdr => TimelineSpace::Sdr,
+        TimelineColors::Pq => TimelineSpace::Pq,
+        TimelineColors::Hlg => TimelineSpace::Hlg,
+        TimelineColors::DaVinciWideGamut => TimelineSpace::DaVinciWideGamut,
         TimelineColors::Auto => auto_colors(p),
     }
 }
 
-pub fn auto_colors(p: &Project) -> Option<Hdr> {
-    let (plan, _) = plan_lanes(p, 0, p.end(), false).ok()?;
+pub fn auto_colors(p: &Project) -> TimelineSpace {
+    let Ok((plan, _)) = plan_lanes(p, 0, p.end(), false) else {
+        return TimelineSpace::Sdr;
+    };
     colors_in(p, &plan)
 }
 
-fn colors_in(p: &Project, plan: &RenderPlan) -> Option<Hdr> {
+fn colors_in(p: &Project, plan: &RenderPlan) -> TimelineSpace {
     let pool = p.pool();
     let share = crate::export::color::picture_share(&plan.video, |piece| {
         let hdr = match piece {
@@ -106,7 +109,7 @@ fn colors_in(p: &Project, plan: &RenderPlan) -> Option<Hdr> {
         };
         crate::export::color::PictureKind { hdr, depth: 0 }
     });
-    share.mostly_hdr().then(|| share.transfer())
+    TimelineSpace::from_hdr(share.mostly_hdr().then(|| share.transfer()))
 }
 
 /// The mix of a track: its own lanes and the strips of the tracks inside its
@@ -4039,7 +4042,7 @@ fn plan_lanes(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec
         range: (a, b),
         lead,
         name: "timeline".into(),
-        colors: None,
+        colors: TimelineSpace::Sdr,
         output_lut: s.output_lut.clone(),
         timeline_grade: p.timeline_grade().cloned(),
         fields: false,
@@ -5548,7 +5551,7 @@ fn tape_plan(
         range: (0, frames),
         lead: 0,
         name: "tape".into(),
-        colors: None,
+        colors: TimelineSpace::Sdr,
         output_lut: None,
         timeline_grade: None,
         fields: false,
@@ -5605,7 +5608,7 @@ pub fn places_sound(p: &Project, rows: &[crate::model::GroupRow]) -> Result<Rend
         range: (0, end),
         lead: 0,
         name: "places".into(),
-        colors: None,
+        colors: TimelineSpace::Sdr,
         output_lut: None,
         timeline_grade: None,
         fields: false,
@@ -6667,5 +6670,45 @@ mod tests {
         assert_eq!((keyed.at / keyed.per_frame).round() as i64, 80);
         assert!((keyed.gain(keyed.at) - 1.0).abs() < 1e-4);
         assert!((keyed.gain(keyed.at + 20.0 * keyed.per_frame) - 0.1).abs() < 1e-4);
+    }
+
+    #[test]
+    fn sdr_timeline_colors_omit_colors_in_json() {
+        let mut f = fixture();
+        f.append("m1", 0, 30);
+        let sdr = flatten(f.editor.project(), 0, 30).unwrap();
+        assert_eq!(sdr.colors, TimelineSpace::Sdr);
+        assert!(serde_json::to_value(&sdr).unwrap().get("colors").is_none());
+    }
+
+    #[test]
+    fn davinci_wide_gamut_project_timeline_colors_resolve_and_serialize() {
+        let mut f = fixture();
+        f.append("m1", 0, 30);
+        req(
+            &mut f,
+            "project.set",
+            json!({"timeline_colors": "davinci_wide_gamut"}),
+        );
+        let dwg = flatten(f.editor.project(), 0, 30).unwrap();
+        assert_eq!(dwg.colors, TimelineSpace::DaVinciWideGamut);
+        assert_eq!(
+            serde_json::to_value(&dwg).unwrap()["colors"],
+            json!("davinci_wide_gamut")
+        );
+    }
+
+    #[test]
+    fn timeline_own_davinci_wide_gamut_overrides_project_sdr() {
+        let mut f = fixture();
+        f.append("m1", 0, 30);
+        let tid = f.editor.project().timelines[0].id.clone();
+        req(
+            &mut f,
+            "timeline.set",
+            json!({"timeline": tid, "own": {"timeline_colors": "davinci_wide_gamut"}}),
+        );
+        let own = flatten(f.editor.project(), 0, 30).unwrap();
+        assert_eq!(own.colors, TimelineSpace::DaVinciWideGamut);
     }
 }

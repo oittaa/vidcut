@@ -294,12 +294,13 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 
 - `VIDCUT_DEBUG=1` prints to stderr what vidcut decodes and draws, and why.
   - The `[export]` line comes at the end of each export. It tells where the time of the frames went, in seconds.
-    - On the export thread: decoding, drawing, mixing the sound, and waiting for the encoder's thread.
+    - On the export thread: decoding, mixing the sound, and waiting for the draw thread.
+    - On the draw thread: waiting for frames, drawing, GPU uploads, and waiting for the encoder's thread.
     - The drawing has four parts: the decoded picture in, the draw, waiting for a free output buffer, and the encoder's planes.
     - On the encoder's thread: waiting for frames, waiting for the draw, encoding the video and the sound, and the end (flush and trailer).
     - The wait for the draw has two parts: the wait for the GPU, and the copy into the encoder's frame.
     - The draw is the CPU's time to record and submit the GPU's work. It does not wait for the GPU.
-    - When NVENC takes the planes in GPU memory, the encoder's thread waits for the GPU. Otherwise, the export thread waits for it in the encoder's planes.
+    - When NVENC takes the planes in GPU memory, the encoder's thread waits for the GPU. Otherwise, the draw thread waits for it in the encoder's planes.
     - The line times only the last pass over the frames. It leaves out the first pass of a two-pass export and the light measurements.
   - The `[upscale]` lines give the time of each step of each AI Fast chunk.
   - The `[flashvsr]` lines give the time of each step of each AI Slow chunk: the input projection, the blocks and the decoder. They also give how many caches are in main memory, how many GB go there and back, and how long AI Slow waits for them.
@@ -343,7 +344,7 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
   - `scripts/saliency-check.py` reads them.
 - `VIDCUT_GPU_CONV` turns off the fast convolution kernels of the GPU layers (`compute::ops`). A different result then shows a fault in a kernel that is off.
   - `direct`: no Winograd convolutions (`WINO_GEMM`).
-  - `plain`: no Winograd convolutions and no `CONV4`. Each convolution uses `CONV`.
+  - `plain`: no Winograd convolutions, no `CONV4`, no 4-wide element kernels and no `attend_fast_source`. Each convolution uses `CONV` or scalar kernels.
 - `VIDCUT_GPU_MATH=ref` turns off 16-bit float, subgroup and cooperative-matrix compute kernels.
 - `VIDCUT_GPU_COOP=0` turns off cooperative-matrix compute kernels.
 - `vidcut models list` prints the catalog of models and speech services. `--json` gives all of it.

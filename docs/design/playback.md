@@ -264,8 +264,8 @@ The audio device:
 - `Viewer::start` gets the GPU pictures from the device alone (`screen::gpu_pictures`). Why: the player needs them before the `Gpu` is ready.
 - Each turn calls `Player::present`, then `Screen::draw` into an RGBA target the size of the viewer's picture in physical pixels.
 - With an SDR timeline and one layer, one render pass of `crates/vidcut-av/src/screen/picture.wgsl` draws it all.
-- With an HDR timeline, the passes draw into a picture of 32-bit floats (`Wide`), in the PQ or HLG code values of the timeline.
-  - Each layer and subtitle goes to linear light, to BT.2020, and to the curve of the timeline.
+- With an HDR or DaVinci Wide Gamut timeline, the passes draw into 32-bit floats (`Wide`), in the code values of the timeline.
+  - Each layer and subtitle goes to linear light, to the primaries of the timeline, and to its curve.
   - Then `fs_screen` converts that picture to the target: BT.709, tone-mapped.
   - Thus the layers and subtitles mix in the code values of the timeline.
 - With an SDR timeline and more than one layer or a composite mode, the passes also draw into `Wide`, in SDR code values. Thus a color above 1 or below 0 stays between the layers and in the composite modes. `fs_screen` then clips each value.

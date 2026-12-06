@@ -237,7 +237,7 @@ impl Screens {
             gpu,
             Some(picture),
             &[],
-            (placed, &[], None),
+            (placed, &[], vidcut_core::model::TimelineSpace::Sdr),
             size[0],
             size[1],
         );

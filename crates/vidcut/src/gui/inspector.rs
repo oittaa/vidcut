@@ -21,13 +21,13 @@ use vidcut_core::model::{
     EbuLevel, Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain,
     FilterMethod, FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha,
     GlowFraming, GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite,
-    GrainPreset, Hdr, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, Keyframe,
-    Mandelbrot, MandelbrotGradient, MappingLevel, MappingType, Mask, MaskChannel, Merge,
-    MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, NumberConnect, NumberOutput,
-    PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType,
-    Plasma, PlasmaOperation, PointOutput, Project, ReferenceTime, Retime, RotationOrder,
-    ShadingElement, ShadingMapping, Sharpen, SortBy, Speed, SubPixel, Subject, TextLayout,
-    TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
+    GrainPreset, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, Keyframe, Mandelbrot,
+    MandelbrotGradient, MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges,
+    MergeOperator, MosaicBlur, Node, NoiseColoring, NumberConnect, NumberOutput, PaintMode,
+    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma,
+    PlasmaOperation, PointOutput, Project, ReferenceTime, Retime, RotationOrder, ShadingElement,
+    ShadingMapping, Sharpen, SortBy, Speed, SubPixel, Subject, TextLayout, TextPlus, Tool,
+    ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
     TransformGamutMapping, TransformSpace, TransformToneMapping, Upscaler, Vignette, VignetteMode,
     VignetteShape, WindowMethod, ZoomBox,
 };
@@ -4383,7 +4383,7 @@ pub struct Inspector {
     effects_seen: Option<(String, Vec<Effect>)>,
     marks: Vec<(usize, Option<Part>, EffectValue, KeyMark)>,
     watched: Option<(std::sync::Weak<Project>, Vec<String>)>,
-    timeline: Option<Hdr>,
+    timeline: vidcut_core::model::TimelineSpace,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

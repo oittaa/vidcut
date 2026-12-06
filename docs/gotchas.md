@@ -1532,12 +1532,14 @@ These facts come from imports in Resolve Studio 21.1.1, by hand and through its 
   - `{\an8}` shows as text. Resolve ignores WebVTT `line`, `align` and color classes.
   - From a TTML file, Resolve Studio 21.2 keeps only the cues of the first region. With no named region, it imports nothing.
   - In 21.2, an italic span in a TTML cue makes the whole cue italic. An italic span after a `<br/>` does not come in italic.
+  - In 21.2, Resolve drops the speaker line of an `.srtx` file on timeline import, and reads uppercase `.SRTX` as plain `.srt`.
   - vidcut does not copy these faults (`subtitles::parse`).
   - It reads UTF-8, UTF-16 and Windows-1252. It reads WebVTT times without hours, and every TTML cue, span and region.
   - It keeps cues that overlap.
   - `{\an8}`, WebVTT `line` and the place of a TTML region put a cue at the top, middle or bottom.
   - WebVTT `align` gives the alignment of the lines.
-  - Italic, bold, underline and colors come in from all three formats, on the words that have them.
+  - Italic, bold, underline and colors come in from all four formats, on the words that have them.
+  - vidcut reads `.srtx` in any letter case, and keeps the speaker line as the cue's speaker.
 - **Resolve takes a broken `.cube` or CLF file with no message.**
   - In Resolve Studio 21.1.2, the script call `SetLUT` returns True on each of these `.cube` files:
     - A lower-case size line gives no LUT.

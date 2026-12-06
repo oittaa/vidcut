@@ -1,6 +1,6 @@
 use super::text::{self, Dialect};
 use super::{Read, Timed, clock};
-use crate::model::SubtitleStyle;
+use crate::model::{Place, SubtitleStyle};
 
 pub fn time(s: &str) -> Option<f64> {
     let s = s.trim();
@@ -46,44 +46,109 @@ fn is_index(line: &str) -> bool {
     !t.is_empty() && t.chars().all(|c| c.is_ascii_digit())
 }
 
+enum Speaker {
+    None,
+    Pending,
+    Named(Option<String>),
+}
+
+struct Pending<'a> {
+    line: usize,
+    start: f64,
+    end: f64,
+    speaker: Speaker,
+    place: Option<Place>,
+    lines: Vec<&'a str>,
+}
+
 pub fn read(source: &str) -> Read {
+    read_lines(source, false)
+}
+
+pub fn read_extended(source: &str) -> Read {
+    read_lines(source, true)
+}
+
+fn finish_cue(c: Option<Pending<'_>>, cues: &mut Vec<Timed>, warnings: &mut Vec<String>) {
+    let Some(p) = c else {
+        return;
+    };
+    let (body, place) = text::markup(&p.lines.join("\n"), Dialect::Srt, &[]);
+    let cleaned = text::clean(&body)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let speaker = match p.speaker {
+        Speaker::Named(name) => name,
+        Speaker::None | Speaker::Pending => None,
+    };
+    if cleaned.is_empty() {
+        if speaker.is_some() {
+            warnings.push(format!(
+                "line {}: cue has only a speaker line and no text, left out",
+                p.line
+            ));
+        }
+        return;
+    }
+    cues.push(Timed {
+        start: p.start,
+        end: p.end,
+        text: cleaned,
+        place: place.or(p.place).unwrap_or_default(),
+        words: Vec::new(),
+        speaker,
+        style: None,
+        word_styles: Vec::new(),
+    });
+}
+
+fn read_lines(source: &str, extended: bool) -> Read {
     let lines: Vec<&str> = source.lines().collect();
     let mut cues = Vec::new();
     let mut warnings = Vec::new();
-    let mut current: Option<(f64, f64, Vec<&str>)> = None;
+    let mut current: Option<Pending<'_>> = None;
     let mut i = 0;
-    let finish = |c: Option<(f64, f64, Vec<&str>)>, cues: &mut Vec<Timed>| {
-        if let Some((start, end, lines)) = c {
-            let (body, place) = text::markup(&lines.join("\n"), Dialect::Srt, &[]);
-            cues.push(Timed {
-                start,
-                end,
-                text: text::clean(&body),
-                place: place.unwrap_or_default(),
-                words: Vec::new(),
-                speaker: None,
-                style: None,
-                word_styles: Vec::new(),
-            });
-        }
-    };
     while i < lines.len() {
         let line = lines[i];
         let next_is_timing = lines.get(i + 1).and_then(|l| timing(l)).is_some();
         if is_index(line) && next_is_timing {
-            finish(current.take(), &mut cues);
+            finish_cue(current.take(), &mut cues, &mut warnings);
             i += 1;
             continue;
         }
         if let Some((start, end)) = timing(line) {
-            finish(current.take(), &mut cues);
-            current = Some((start, end, Vec::new()));
+            finish_cue(current.take(), &mut cues, &mut warnings);
+            current = Some(Pending {
+                line: i + 1,
+                start,
+                end,
+                speaker: if extended {
+                    Speaker::Pending
+                } else {
+                    Speaker::None
+                },
+                place: None,
+                lines: Vec::new(),
+            });
             i += 1;
             continue;
         }
         match current.as_mut() {
-            Some(_) if line.trim().is_empty() => {}
-            Some((_, _, body)) => body.push(line),
+            Some(p) if matches!(p.speaker, Speaker::Pending) => {
+                let (marked, place) = text::markup(line, Dialect::Srt, &[]);
+                let plain = text::plain(&marked);
+                let name = plain.trim();
+                p.speaker = Speaker::Named((!name.is_empty()).then(|| name.to_string()));
+                p.place = place;
+            }
+            Some(_) if line.trim().is_empty() => {
+                if extended {
+                    finish_cue(current.take(), &mut cues, &mut warnings);
+                }
+            }
+            Some(p) => p.lines.push(line),
             None if !line.trim().is_empty() => {
                 warnings.push(format!("line {}: text outside a cue, left out", i + 1));
             }
@@ -91,15 +156,7 @@ pub fn read(source: &str) -> Read {
         }
         i += 1;
     }
-    finish(current.take(), &mut cues);
-    for c in &mut cues {
-        c.text = c
-            .text
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n");
-    }
+    finish_cue(current.take(), &mut cues, &mut warnings);
     Read {
         cues,
         warnings,

@@ -243,7 +243,11 @@ AI Fast (`nanovsr`):
 - It works in chunks on a fixed grid of the file's frames (`nanovsr::FRAMES`). Thus the viewer and an export get the same pictures.
 - It gives the asked frame first. A thread (`vidcut-upscale-rest`) makes the rest of the chunk.
   - Why: the viewer shows the frame after about half the work.
-- Its 3×3 convolutions use Winograd (`wino_shader`). Why: they do most of the work.
+- Its 3×3 convolutions do most of the work.
+  - When the off-screen device has cooperative matrices, `conv3x3_coop_shader` runs them directly on a shared halo tile, and `fusion_coop_shader` runs the 1×1 fusion layer.
+  - Those shaders use 16×16 or 8×8 16-bit float tiles with 32-bit float sums.
+  - Else it runs Winograd (`wino_shader`) and `conv_shader`. With `SHADER_F16`, `last_shader` reads 16-bit float features directly.
+  - `compute::ref_math` (`VIDCUT_GPU_MATH`) turns off 16-bit float shaders and cooperative matrices, and `compute::coop_disabled` (`VIDCUT_GPU_COOP`) turns off cooperative matrices only.
 - While the GPU makes a frame, the CPU reads the frame before it. Why: other GPU work fills the waits.
 
 AI Slow (`flashvsr`):
@@ -253,7 +257,11 @@ AI Slow (`flashvsr`):
 - It looks at the stop flag (`cancel::stop`) before each block. Why: a picture that the viewer no longer needs stops soon.
 - Its KV caches stay on the GPU while they fit in the room (`run::plan`). Else some stay in main memory between chunks (`Keys::Host`).
   - `Stream::fit` measures the room before each chunk. Why: the encoder takes GPU memory after the plan.
-- One matrix multiply shader runs its linear layers and most convolutions (`gemm::run`).
+- One matrix multiply path runs its linear layers and most convolutions (`gemm::run`).
+  - When the off-screen device has cooperative matrices, it runs `coop_source` on 16×16 or 8×8 16-bit float tiles with 32-bit float sums.
+  - Else it falls back to `source`. Both paths accept the same packed 16-bit float weights and feature layouts.
+- Its block-sparse and cross attention (`kernels::attend`) uses `attend_coop16_wide_source`, `attend_coop16_small_source` or `attend_coop8_source` when cooperative matrices and subgroups fit workgroup memory.
+  - Else it runs `attend_half_source` with `SHADER_F16`, or `attend.wgsl` without it. `last_half_source` reads 16-bit float features for the final convolution when `SHADER_F16` is on.
 - After the decoder, a color fix gives each picture the low frequencies of its enlarged input picture (`fix::run`).
   - It is the wavelet color correction of FlashVSR+. That code has it as an option, which is off by default.
   - The blur is linear. Thus the shader blurs only the difference between the two pictures, and adds it to the result.
@@ -293,6 +301,13 @@ The scaler of macOS (`macos`):
 - The last pair stays on the GPU with its features. Why: the frames between one pair share them.
 - AI Fast is RIFE 4.25 (`rife`). AI Slow is EMA-VFI (`ema`). Frame Blend mixes on the same device (`Ops::combine`).
 - EMA-VFI plans its work buffers in a pool (`ops::arena`), and refines in bands of rows (`ema::Pair`).
+- On a device with `SHADER_F16`, EMA-VFI keeps its features, its attention buffers and its UNet layers as 16-bit floats (`tensor_half`, `Carve::half_view`).
+  - Its weights are 16-bit floats too (`ops::conv_f16`, `ops::deconv_f16`). A layer keeps no second copy in 32-bit floats.
+  - The pictures, the warped pictures, the flow, the mask and the made frame stay 32-bit floats. Thus values outside 0..1 keep their full range.
+  - Why: 16-bit features need half the GPU memory, and the cooperative matrices take 16-bit inputs.
+  - When `VIDCUT_GPU_MATH` is `ref`, or without `SHADER_F16`, all its buffers and weights are 32-bit floats.
+- EMA-VFI pads layers with too few channels with zero weights (`pad_weights`). Thus nearly all of its multiplies run on the cooperative matrices.
+- One copy of the two pictures stays on the GPU, as they come (`Pair`). The flipped turn reads it through `Ops::copy_turned` and `Ops::warp_at_turned`.
 - The weights come from the authors' PyTorch files (`weights::Torch`).
 
 On macOS (`interpolate::macos`):
@@ -324,11 +339,17 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 
 `compute::ops` holds the layers of the neural networks that run in the shaders of vidcut. They are the frame interpolation, the slow face model, the model of people and vehicles ([analysis](analysis.md#subjects)), Auto Color (`auto_color::balance`, [export](export.md)) and the Magic Mask ([analysis](analysis.md#subject-masks)).
 
-- A `View` is a part of a buffer of 32-bit floats. The channels of a pixel are next to each other.
+- A `View` is a part of a buffer of 32-bit floats, or of 16-bit floats when its `half` is set. The channels of a pixel are next to each other.
 - `Ops::conv` is a convolution as a matrix multiply. The bias, a residual and the activation are in the same pass.
   - A `Res` adds the residual before the activation or after it. A ResNet block adds it before. A YOLOX bottleneck adds it after.
-  - Aligned 1×1 convolutions of `ops::conv_half` use `conv_coop_source` with `Kernels::with_half` when the off-screen device has `EXPERIMENTAL_COOPERATIVE_MATRIX`.
-  - They read 16-bit floats and keep 32-bit float sums. The Magic Mask uses them, while other models keep 32-bit floats (`ops::conv`).
+  - With `Kernels::with_half` on a device with `EXPERIMENTAL_COOPERATIVE_MATRIX`, convolutions with 16-bit weights run on cooperative matrices (`conv_coop_source`).
+    - The tiles are 16×16 or 8×8, as the device gives.
+    - A 1×1 convolution needs a multiple of 4 channels.
+    - Other convolutions and the parts of `Ops::deconv` need a multiple of two tiles of input channels. They read the input as an implicit matrix, one tap at a time.
+    - Layers with fewer output channels use narrower tiles. Why: wide tiles leave most of their columns empty.
+    - They read and write 16-bit or 32-bit floats, and keep 32-bit float sums.
+  - The Magic Mask uses the 1×1 convolutions of `ops::conv_half`. EMA-VFI uses `ops::conv_f16`. Other models keep 32-bit floats (`ops::conv`).
+  - When `VIDCUT_GPU_COOP` is `0`, the cooperative matrices are off. Then the 16-bit layers run in `CONV4` and `CONV`, with 16-bit loads.
   - `CONV4` loads four channels at a time. `Ops::conv` uses it when the input has a multiple of 16 channels and the output a multiple of 4.
   - Each `View` of a `CONV4` pass starts on a multiple of 4 floats, with a multiple of 4 floats for each pixel. Other convolutions use `CONV`.
 - `ops::layer` makes a `Layer` from the weights of a convolution.
@@ -341,7 +362,12 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 - An `Act` is the activation of a layer: none, leaky ReLU, PReLU, SiLU, GELU or sigmoid.
 - `ops::arena` plans the work buffers of a network. It refuses a buffer that is larger than the GPU takes.
 - `Ops::norm` normalizes across channels. It uses `NORM_SUBGROUP` when the device has `SUBGROUP`.
+- `Ops::copy`, `Ops::norm`, `Ops::windows`, `Ops::warp` and `Ops::dwconv` read 4-value vectors when their views start and step in multiples of 4.
+- `Ops::attend` of EMA-VFI gives each query four threads and an online softmax (`attend_fast_source`).
+  - Each thread reads a quarter of the channels as 4-value vectors.
+  - The four threads add their parts with subgroup shuffles when the device has `SUBGROUP`. Else they add them in workgroup memory.
 - `Kernels` compiles the shaders once for each `compute::Gpu`. The device must have the workgroup memory of `ops::SHARED`.
+  - Cooperative-matrix convolutions require `conv_coop_shared` bytes of workgroup memory, and turn off below it.
 - `compute::Gpu` caches bind groups in an `Lru` of `GROUPS_KEPT` entries. `Gpu::flush` clears it, while `Gpu::flush_keep` keeps it until `Gpu::clear_groups`.
 - A layer never reads and writes one buffer in one pass. Why: wgpu refuses a buffer that is bound as read-only and as writable in one dispatch.
 - `Ops::conv_shuffled` gives a transposed convolution with a stride of 2 as a 1×1 convolution and a pixel shuffle. The Magic Mask uses it.
@@ -465,7 +491,7 @@ How the GPU makes one scope (`scope.wgsl`, `Plots::paint`):
 
 The scales (`marks`):
 
-- `luma_of` takes the weights of the luma from `shader_colors`. They are BT.709 in SDR, and BT.2020 in HDR PQ and HDR HLG.
+- `luma_of` takes the weights of the luma from `timeline_shader`. They are BT.709 in SDR and DaVinci Wide Gamut, and BT.2020 in HDR PQ and HDR HLG.
 - The Waveform and the Parade have the same room above and below the full range (`LOW`, `HIGH`). Thus a value out of range still shows.
 - The marks come from `ScopeScale` (`levels`): 10-bit codes, 12-bit codes, percent, millivolts or nits. Each scale spans the full range.
 - The nits go through `pq_code` on every timeline (`HDR_NITS`).

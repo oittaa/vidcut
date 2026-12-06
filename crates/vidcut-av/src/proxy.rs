@@ -185,14 +185,14 @@ impl ProxyEncoder {
 
     fn cache_encoder(
         &self,
-        hdr: Option<Hdr>,
+        colors: vidcut_core::model::TimelineSpace,
         grade: Option<CacheCodec>,
         alpha: bool,
     ) -> Option<VideoEncoder> {
-        let pixel = match (grade, hdr) {
+        let pixel = match (grade, colors.preserves_hdr()) {
             (Some(g), _) => self.grade_pixel(g),
-            (None, Some(_)) => self.pixel(format::Pixel::YUV420P10LE),
-            (None, None) => self.pixel(format::Pixel::YUV420P),
+            (None, true) => self.pixel(format::Pixel::YUV420P10LE),
+            (None, false) => self.pixel(format::Pixel::YUV420P),
         };
         let pixel = match (alpha, self.name.as_str(), pixel) {
             (false, ..) => pixel,
@@ -200,7 +200,7 @@ impl ProxyEncoder {
             (true, "rawvideo", format::Pixel::GBRPF16LE) => format::Pixel::GBRAPF16LE,
             (true, ..) => return None,
         };
-        if hdr.is_some() && !deep(pixel) {
+        if colors.preserves_hdr() && !deep(pixel) {
             return None;
         }
         let picked = match grade {
@@ -228,7 +228,7 @@ impl ProxyEncoder {
             pixel,
             device: self.device.clone(),
             options,
-            hdr,
+            hdr: colors.hdr(),
             passes: Passes::One,
             metadata: Default::default(),
             dynamic: Default::default(),
@@ -729,7 +729,7 @@ pub(crate) fn encode_plan(
     let mut made = Vec::with_capacity(plan.frames.max(0) as usize);
     let drawing = || -> Result<()> {
         let mut frames =
-            crate::export::video::VideoFrames::new(&plan.video, fps, w, h, pixel, video.hdr)
+            crate::export::video::VideoFrames::new(&plan.video, fps, w, h, pixel, plan.colors)
                 .encode_on(handoff)
                 .with_timeline(plan.colors);
         if let Some(d) = decoder {
@@ -1059,12 +1059,13 @@ fn encode_into(
             let picture = crate::player::Picture::new(made, rotation, None, None)
                 .with_sampling(crate::player::Sampling::Rounded);
             let picture = std::sync::Arc::new(picture);
+            let space = vidcut_core::model::TimelineSpace::from_hdr(target);
             let out = drawer.frame(
                 &picture,
                 &[],
-                (&[], &[], target),
+                (&[], &[], space),
                 size,
-                (pixel, (target, target)),
+                (pixel, (space, space)),
             )?;
             writer.push(out, pts)?;
         }

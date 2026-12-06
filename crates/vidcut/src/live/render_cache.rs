@@ -784,7 +784,7 @@ mod tests {
             range: (0, frames),
             lead: 0,
             name: "plan".into(),
-            colors: None,
+            colors: vidcut_core::model::TimelineSpace::Sdr,
         }
     }
 

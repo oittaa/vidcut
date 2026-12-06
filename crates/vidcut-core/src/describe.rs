@@ -939,6 +939,9 @@ pub fn describe_at(
             format!("Re-time {} to the speech", d.text("track"))
         }
         "subtitles.retime" => "Re-time subtitles to the speech".into(),
+        "subtitles.time_words" if !d.list("cues").is_empty() => {
+            format!("Update Word Timings on {}", d.cues("cues"))
+        }
         "subtitles.time_words" if d.params["track"].is_string() => {
             format!("Synchronize Word Timings on {}", d.text("track"))
         }

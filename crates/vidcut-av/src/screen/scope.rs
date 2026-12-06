@@ -1,12 +1,12 @@
 use vidcut_core::color_spaces::{BT709, D65};
 use vidcut_core::generators::pq_code;
-use vidcut_core::model::Hdr;
+use vidcut_core::model::TimelineSpace;
 use vidcut_core::preferences::{
     ChromaticityMode, HistogramMode, ParadeMode, Scope, ScopeScale, Scopes, WaveformMode,
 };
 
 use super::{Gpu, TARGET, Target, begin, make_target};
-use crate::color::{Colors, Matrix, shader_colors, timeline_from_xyz, timeline_to_xyz};
+use crate::color::{timeline_from_xyz, timeline_shader, timeline_to_xyz};
 
 pub const SMALLEST: u32 = 16;
 
@@ -449,16 +449,8 @@ fn from_top(v: f64) -> f64 {
     (HIGH - v) / (HIGH - LOW)
 }
 
-fn luma_of(colors: Option<Hdr>) -> (f64, f64) {
-    let matrix = match colors {
-        Some(_) => Matrix::Bt2020,
-        None => Matrix::Bt709,
-    };
-    let c = shader_colors(Colors {
-        matrix,
-        full_range: true,
-        hdr: colors,
-    });
+fn luma_of(colors: TimelineSpace) -> (f64, f64) {
+    let c = timeline_shader(colors);
     (c.kr, c.kb)
 }
 
@@ -466,7 +458,7 @@ fn chroma_scales((kr, kb): (f64, f64)) -> (f64, f64) {
     (0.5 / (1.0 - kb), 0.5 / (1.0 - kr))
 }
 
-fn hue_points(colors: Option<Hdr>) -> [(&'static str, [f64; 2]); 6] {
+fn hue_points(colors: TimelineSpace) -> [(&'static str, [f64; 2]); 6] {
     let (kr, kb) = luma_of(colors);
     let kg = 1.0 - kr - kb;
     let (cb, cr) = chroma_scales((kr, kb));
@@ -509,7 +501,11 @@ fn scale_dashed(scope: Scope, prefs: Scopes) -> Vec<f64> {
         .collect()
 }
 
-pub fn marks(scope: Scope, (colors, prefs): (Option<Hdr>, Scopes), size: (u32, u32)) -> Vec<Mark> {
+pub fn marks(
+    scope: Scope,
+    (colors, prefs): (TimelineSpace, Scopes),
+    size: (u32, u32),
+) -> Vec<Mark> {
     match scope {
         Scope::Waveform | Scope::Parade => scale_levels(scope, prefs)
             .into_iter()
@@ -553,7 +549,7 @@ pub fn marks(scope: Scope, (colors, prefs): (Option<Hdr>, Scopes), size: (u32, u
 
 fn params(
     scope: Scope,
-    (colors, prefs): (Option<Hdr>, Scopes),
+    (colors, prefs): (TimelineSpace, Scopes),
     canvas: (u32, u32),
     size: (u32, u32),
 ) -> [[u8; 4]; PARAMS / 4] {
@@ -665,16 +661,21 @@ fn params(
     let skin = SKIN_DEGREES.to_radians();
     bytes.extend([f(skin.cos()), f(-skin.sin()), f(0.0), f(0.0)]);
     bytes.extend(plot_rect(size).map(f));
+    let display_from = match colors {
+        TimelineSpace::DaVinciWideGamut => TimelineSpace::Sdr,
+        other => other,
+    };
     for row in timeline_to_xyz(colors)
         .iter()
-        .chain(&timeline_from_xyz(colors))
+        .chain(&timeline_from_xyz(display_from))
     {
         bytes.extend([f(row[0]), f(row[1]), f(row[2]), f(0.0)]);
     }
     let transfer = match colors {
-        None => 0,
-        Some(Hdr::Pq) => 1,
-        Some(Hdr::Hlg) => 2,
+        TimelineSpace::Sdr => 0,
+        TimelineSpace::Pq => 1,
+        TimelineSpace::Hlg => 2,
+        TimelineSpace::DaVinciWideGamut => 3,
     };
     bytes.extend([
         n(transfer),
@@ -764,7 +765,7 @@ impl Plots {
         &mut self,
         gpu: &Gpu,
         (canvas, canvas_size): (&wgpu::TextureView, (u32, u32)),
-        (colors, draw): (Option<Hdr>, u64),
+        (colors, draw): (TimelineSpace, u64),
         wanted: &[(Scope, (u32, u32))],
         prefs: Scopes,
     ) -> bool {

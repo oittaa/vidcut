@@ -2217,7 +2217,7 @@ pub(crate) fn attend_gemm(
         pad: (0, 0),
         dil: (1, 1),
         cols: cout.next_multiple_of(64),
-        weights,
+        weights: Some(weights),
         weights_f16: None,
         bias: g.zeros.clone(),
         alpha: g.zeros.clone(),

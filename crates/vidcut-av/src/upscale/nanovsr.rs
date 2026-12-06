@@ -27,6 +27,10 @@ const MARGIN: usize = 4;
 const BLOCK: usize = 16;
 const OUT_BLOCK: usize = 64;
 const SHARED: u32 = ((8 * 18 * 18 + 8 * 9 * OUT_BLOCK) * 4) as u32;
+const CONV3X3_COOP16_SHARED: u32 = 31_296;
+const CONV3X3_COOP8_SHARED: u32 = 9_152;
+const FUSION_COOP16_SHARED: u32 = 25_088;
+const FUSION_COOP8_SHARED: u32 = 8_448;
 
 pub fn needed(dir: &Path) -> Vec<Need> {
     [WEIGHTS]
@@ -465,6 +469,386 @@ fn winograd(c: &Conv) -> Vec<f32> {
     u
 }
 
+fn conv3x3_coop_weights(c: &Conv) -> Vec<f32> {
+    let mut w = vec![0f32; 9 * c.cin * c.cout];
+    for co in 0..c.cout {
+        for ci in 0..c.cin {
+            for tap in 0..9 {
+                w[(tap * c.cin + ci) * c.cout + co] = c.weights[(co * c.cin + ci) * 9 + tap];
+            }
+        }
+    }
+    w
+}
+
+fn conv3x3_coop_bn(tile: u32, cout: usize) -> u32 {
+    if tile == 16 {
+        if cout == FEATURES { 96 } else { 128 }
+    } else if cout == FEATURES {
+        48
+    } else {
+        64
+    }
+}
+
+fn conv3x3_coop_shader(tile: u32, cout: usize, act: bool, sum: bool, shuffle: bool) -> String {
+    let raw_w = tile + 2;
+    let raw_h = 10u32;
+    let ck = 2 * tile;
+    let bn = conv3x3_coop_bn(tile, cout);
+    let str_a = ck + 8;
+    let str_b = bn + 8;
+    let sa_elems = raw_w * raw_h * str_a;
+    let sb_elems = ck * str_b;
+    let sc_elems = 8 * tile * tile;
+    let a_cols4 = ck / 4;
+    let a_total = raw_w * raw_h * a_cols4;
+    let b_cols4 = bn / 4;
+    let b_total = ck * b_cols4;
+    let b_loads = b_total.div_ceil(256);
+    let n_tiles = bn / (2 * tile);
+    let tile_sq = tile * tile;
+    let q_lim = tile_sq / 4;
+    let g_lim = tile_sq / 8;
+    let mat = format!("coop_mat{tile}x{tile}");
+    let fetch = if sum {
+        "@group(0) @binding(6) var<storage, read> src2: array<vec4<f16>>;\n\n\
+         fn fetch4(i: u32) -> vec4<f16> {\n    return vec4<f16>(vec4<f32>(src[i]) + vec4<f32>(src2[i]));\n}"
+    } else {
+        "fn fetch4(i: u32) -> vec4<f16> {\n    return src[i];\n}"
+    };
+    let activate = if act {
+        "v = select(v * vec4<f32>(alpha[co], alpha[co + 1u], alpha[co + 2u], alpha[co + 3u]), v, v >= vec4<f32>(0.0));"
+    } else {
+        "_ = alpha[0];"
+    };
+    let mut decl_c = String::new();
+    for tm in 0..2u32 {
+        for tn in 0..n_tiles {
+            decl_c += &format!("    var c{tm}{tn} = {mat}<f32, C>();\n");
+        }
+    }
+    let mut decl_b = String::new();
+    let mut init_b = String::new();
+    let mut store_b = String::new();
+    let mut fetch_b = String::new();
+    for j in 0..b_loads {
+        let off = j * 256;
+        let guarded = (j + 1) * 256 > b_total;
+        let (open, close) = if guarded {
+            (format!("if (be{j} < {b_total}u) {{\n"), "}\n")
+        } else {
+            (String::new(), "")
+        };
+        decl_b += &format!(
+            "    let be{j} = li + {off}u;\n\
+             let br{j} = be{j} / {b_cols4}u;\n\
+             let bc{j} = be{j} % {b_cols4}u;\n\
+             var pb{j} = vec4<f16>(0.0h);\n"
+        );
+        init_b += &format!(
+            "        {open}        pb{j} = weights[(c0 + br{j}) * (COUT / 4u) + n0 / 4u + bc{j}];\n\
+             {close}"
+        );
+        store_b += &format!(
+            "            {open}            let bat{j} = br{j} * STR_B + bc{j} * 4u;\n\
+             sb[bat{j}] = pb{j}.x; sb[bat{j} + 1u] = pb{j}.y; sb[bat{j} + 2u] = pb{j}.z; sb[bat{j} + 3u] = pb{j}.w;\n\
+             {close}"
+        );
+        fetch_b += &format!(
+            "                {open}                pb{j} = weights[(nt * 96u + c0 + br{j}) * (COUT / 4u) + n0 / 4u + bc{j}];\n\
+             {close}"
+        );
+    }
+    let mut mma_step = String::new();
+    for ks in [0u32, tile] {
+        mma_step += &format!(
+            "            {{\n\
+             let a0 = coopLoadT<{mat}<f16, A>>(&sa[((sg_m * 2u + ky) * {raw_w}u + kx) * STR_A + {ks}u], STR_A);\n\
+             let a1 = coopLoadT<{mat}<f16, A>>(&sa[((sg_m * 2u + 1u + ky) * {raw_w}u + kx) * STR_A + {ks}u], STR_A);\n"
+        );
+        for tn in 0..n_tiles {
+            mma_step += &format!(
+                "            let b{tn} = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * STR_B + (sg_n * {n_tiles}u + {tn}u) * TILE], STR_B);\n\
+                 c0{tn} = coopMultiplyAdd(a0, b{tn}, c0{tn});\n\
+                 c1{tn} = coopMultiplyAdd(a1, b{tn}, c1{tn});\n"
+            );
+        }
+        mma_step += "            }\n";
+    }
+    let mut epilogue = String::new();
+    for tm in 0..2u32 {
+        for tn in 0..n_tiles {
+            let tail = if tm == 1 && tn + 1 == n_tiles {
+                ""
+            } else {
+                "    workgroupBarrier();\n"
+            };
+            if shuffle {
+                epilogue += &format!(
+                    r#"    coopStoreT(c{tm}{tn}, &sc[sg * {tile_sq}u], {tile}u);
+    workgroupBarrier();
+    if (lane < {g_lim}u) {{
+        let off = lane * 8u;
+        let px = x0 + off / {tile}u;
+        let py = y0 + sg_m * 2u + {tm}u;
+        let co = n0 + (sg_n * {n_tiles}u + {tn}u) * {tile}u + off % {tile}u;
+        let sb_i = sg * {tile_sq}u + off;
+        let y0v = vec4<f32>(sc[sb_i], sc[sb_i + 1u], sc[sb_i + 2u], sc[sb_i + 3u]);
+        let y1v = vec4<f32>(sc[sb_i + 4u], sc[sb_i + 5u], sc[sb_i + 6u], sc[sb_i + 7u]);
+        place(px, py, co, y0v, y1v);
+    }}
+{tail}"#
+                );
+            } else {
+                epilogue += &format!(
+                    r#"    coopStoreT(c{tm}{tn}, &sc[sg * {tile_sq}u], {tile}u);
+    workgroupBarrier();
+    for (var q = lane; q < {q_lim}u; q += 32u) {{
+        let off = q * 4u;
+        let px = x0 + off / {tile}u;
+        let py = y0 + sg_m * 2u + {tm}u;
+        let co = n0 + (sg_n * {n_tiles}u + {tn}u) * {tile}u + off % {tile}u;
+        let sb_i = sg * {tile_sq}u + off;
+        put(px, py, co, vec4<f32>(sc[sb_i], sc[sb_i + 1u], sc[sb_i + 2u], sc[sb_i + 3u]));
+    }}
+{tail}"#
+                );
+            }
+        }
+    }
+    format!(
+        r#"enable f16;
+enable wgpu_cooperative_matrix;
+
+const TILE: u32 = {tile}u;
+const CK: u32 = {ck}u;
+const BN: u32 = {bn}u;
+const COUT: u32 = {cout}u;
+const STR_A: u32 = {str_a}u;
+const STR_B: u32 = {str_b}u;
+
+struct Size {{ w: u32, h: u32, sw: u32, ox: u32, oy: u32, p0: u32, p1: u32, p2: u32 }}
+@group(0) @binding(0) var<uniform> size: Size;
+@group(0) @binding(1) var<storage, read> src: array<vec4<f16>>;
+@group(0) @binding(2) var<storage, read> weights: array<vec4<f16>>;
+@group(0) @binding(3) var<storage, read> bias: array<f32>;
+@group(0) @binding(4) var<storage, read> alpha: array<f32>;
+@group(0) @binding(5) var<storage, read_write> dst: array<u32>;
+{fetch}
+
+var<workgroup> sa: array<f16, {sa_elems}>;
+var<workgroup> sb: array<f16, {sb_elems}>;
+var<workgroup> sc: array<f32, {sc_elems}>;
+
+fn act4(y: vec4<f32>, co: u32) -> vec4<f32> {{
+    var v = y + vec4<f32>(bias[co], bias[co + 1u], bias[co + 2u], bias[co + 3u]);
+    {activate}
+    return v;
+}}
+
+fn put(px: u32, py: u32, co: u32, y: vec4<f32>) {{
+    if (px < size.w && py < size.h) {{
+        let v = act4(y, co);
+        let o = (py * size.w + px) * (COUT / 2u) + co / 2u;
+        dst[o] = pack2x16float(v.xy);
+        dst[o + 1u] = pack2x16float(v.zw);
+    }}
+}}
+
+fn place(px: u32, py: u32, co: u32, y0: vec4<f32>, y1: vec4<f32>) {{
+    if (px < size.w && py < size.h) {{
+        let a = act4(y0, co);
+        let b = act4(y1, co + 4u);
+        let ow = size.w * 2u;
+        let o = (py * 2u * ow + px * 2u) * (COUT / 8u) + co / 8u;
+        dst[o] = pack2x16float(vec2<f32>(a.x, b.x));
+        dst[o + COUT / 8u] = pack2x16float(vec2<f32>(a.y, b.y));
+        dst[o + ow * (COUT / 8u)] = pack2x16float(vec2<f32>(a.z, b.z));
+        dst[o + (ow + 1u) * (COUT / 8u)] = pack2x16float(vec2<f32>(a.w, b.w));
+    }}
+}}
+
+@compute @workgroup_size(256)
+fn main(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(local_invocation_index) li: u32,
+    @builtin(subgroup_id) sg: u32,
+    @builtin(subgroup_invocation_id) lane: u32,
+) {{
+    let n0 = wg.x * BN;
+    let x0 = wg.y * TILE;
+    let y0 = wg.z * 8u;
+    let sg_m = sg / 2u;
+    let sg_n = sg % 2u;
+{decl_c}{decl_b}    for (var c0 = 0u; c0 < 96u; c0 += CK) {{
+        for (var e = li; e < {a_total}u; e += 256u) {{
+            let px_i = e / {a_cols4}u;
+            let cg = e % {a_cols4}u;
+            let rx = i32(x0 + px_i % {raw_w}u) - 1;
+            let ry = i32(y0 + px_i / {raw_w}u) - 1;
+            var v = vec4<f16>(0.0h);
+            if (rx >= 0 && ry >= 0 && rx < i32(size.w) && ry < i32(size.h)) {{
+                let p_at = ((u32(ry) + size.oy) * size.sw + u32(rx) + size.ox) * 24u + c0 / 4u + cg;
+                v = fetch4(p_at);
+            }}
+            let at = px_i * STR_A + cg * 4u;
+            sa[at] = v.x; sa[at + 1u] = v.y; sa[at + 2u] = v.z; sa[at + 3u] = v.w;
+        }}
+{init_b}        for (var tap = 0u; tap < 9u; tap++) {{
+{store_b}            workgroupBarrier();
+            if (tap + 1u < 9u) {{
+                let nt = tap + 1u;
+{fetch_b}            }}
+            let ky = tap / 3u;
+            let kx = tap % 3u;
+{mma_step}            workgroupBarrier();
+        }}
+    }}
+{epilogue}}}
+"#
+    )
+}
+
+fn fusion_coop_shader(tile: u32) -> String {
+    let bm = 8 * tile;
+    let bk = 2 * tile;
+    let sa_stride = bk + 8;
+    let sb_stride = 96 + 8;
+    let sa_elems = bm * sa_stride;
+    let sb_elems = bk * sb_stride;
+    let sc_elems = 8 * tile * tile;
+    let gk = bk / 4;
+    let a_loads = (bm * gk) / 256;
+    let b_total = bk * 24;
+    let n_tiles = 48 / tile;
+    let tile_sq = tile * tile;
+    let q_lim = tile_sq / 4;
+    let mat = format!("coop_mat{tile}x{tile}");
+    let mut decl_c = String::new();
+    for tm in 0..2u32 {
+        for tn in 0..n_tiles {
+            decl_c += &format!("    var c{tm}{tn} = {mat}<f32, C>();\n");
+        }
+    }
+    let mut load_a = String::new();
+    for j in 0..a_loads {
+        let off = j * 256;
+        load_a += &format!(
+            "        {{\n\
+             let ae = li + {off}u;\n\
+             let ar = ae / {gk}u;\n\
+             let cg = ae % {gk}u;\n\
+             var v = vec4<f16>(0.0h);\n\
+             if (m0 + ar < m_all) {{\n\
+                 if (k0 < 96u) {{\n\
+                     v = src[(m0 + ar) * 24u + k0 / 4u + cg];\n\
+                 }} else {{\n\
+                     v = src2[(m0 + ar) * 24u + (k0 - 96u) / 4u + cg];\n\
+                 }}\n\
+             }}\n\
+             let at = ar * SA_STRIDE + cg * 4u;\n\
+             sa[at] = v.x; sa[at + 1u] = v.y; sa[at + 2u] = v.z; sa[at + 3u] = v.w;\n\
+             }}\n"
+        );
+    }
+    let mut k_step = String::new();
+    for ks in [0u32, tile] {
+        k_step += &format!(
+            "        {{\n\
+             let a0 = coopLoadT<{mat}<f16, A>>(&sa[(sg_m * 2u * TILE) * SA_STRIDE + {ks}u], SA_STRIDE);\n\
+             let a1 = coopLoadT<{mat}<f16, A>>(&sa[((sg_m * 2u + 1u) * TILE) * SA_STRIDE + {ks}u], SA_STRIDE);\n"
+        );
+        for tn in 0..n_tiles {
+            k_step += &format!(
+                "        let b{tn} = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * {n_tiles}u + {tn}u) * TILE], SB_STRIDE);\n\
+                 c0{tn} = coopMultiplyAdd(a0, b{tn}, c0{tn});\n\
+                 c1{tn} = coopMultiplyAdd(a1, b{tn}, c1{tn});\n"
+            );
+        }
+        k_step += "        }\n";
+    }
+    let mut epilogue = String::new();
+    for tm in 0..2u32 {
+        for tn in 0..n_tiles {
+            epilogue += &format!(
+                r#"    coopStoreT(c{tm}{tn}, &sc[sg * {tile_sq}u], {tile}u);
+    workgroupBarrier();
+    for (var q = lane; q < {q_lim}u; q += 32u) {{
+        let off = q * 4u;
+        let rr = off / {tile}u;
+        let cc = off % {tile}u;
+        let m = m0 + (sg_m * 2u + {tm}u) * {tile}u + rr;
+        let co = (sg_n * {n_tiles}u + {tn}u) * {tile}u + cc;
+        if (m < m_all) {{
+            let sb_i = sg * {tile_sq}u + off;
+            let v = vec4<f32>(sc[sb_i], sc[sb_i + 1u], sc[sb_i + 2u], sc[sb_i + 3u])
+                + vec4<f32>(bias[co], bias[co + 1u], bias[co + 2u], bias[co + 3u]);
+            let o = m * 48u + co / 2u;
+            dst[o] = pack2x16float(v.xy);
+            dst[o + 1u] = pack2x16float(v.zw);
+        }}
+    }}
+    workgroupBarrier();
+"#
+            );
+        }
+    }
+    format!(
+        r#"enable f16;
+enable wgpu_cooperative_matrix;
+
+const TILE: u32 = {tile}u;
+const BM: u32 = {bm}u;
+const BK: u32 = {bk}u;
+const SA_STRIDE: u32 = {sa_stride}u;
+const SB_STRIDE: u32 = {sb_stride}u;
+
+struct Size {{ w: u32, h: u32 }}
+@group(0) @binding(0) var<uniform> size: Size;
+@group(0) @binding(1) var<storage, read> src: array<vec4<f16>>;
+@group(0) @binding(2) var<storage, read> weights: array<vec4<f16>>;
+@group(0) @binding(3) var<storage, read> bias: array<f32>;
+@group(0) @binding(4) var<storage, read> alpha: array<f32>;
+@group(0) @binding(5) var<storage, read_write> dst: array<u32>;
+@group(0) @binding(6) var<storage, read> src2: array<vec4<f16>>;
+
+var<workgroup> sa: array<f16, {sa_elems}>;
+var<workgroup> sb: array<f16, {sb_elems}>;
+var<workgroup> sc: array<f32, {sc_elems}>;
+
+@compute @workgroup_size(256)
+fn main(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(num_workgroups) nwg: vec3<u32>,
+    @builtin(local_invocation_index) li: u32,
+    @builtin(subgroup_id) sg: u32,
+    @builtin(subgroup_invocation_id) lane: u32,
+) {{
+    _ = alpha[0];
+    let m_all = size.w * size.h;
+    let g = wg.x + wg.y * nwg.x;
+    if (g < (m_all + BM - 1u) / BM) {{
+    let m0 = g * BM;
+    let sg_m = sg / 2u;
+    let sg_n = sg % 2u;
+{decl_c}    for (var k0 = 0u; k0 < 192u; k0 += BK) {{
+{load_a}        for (var e = li; e < {b_total}u; e += 256u) {{
+            let br = e / 24u;
+            let cg = e % 24u;
+            let wv = weights[(k0 + br) * 24u + cg];
+            let at = br * SB_STRIDE + cg * 4u;
+            sb[at] = wv.x; sb[at + 1u] = wv.y; sb[at + 2u] = wv.z; sb[at + 3u] = wv.w;
+        }}
+        workgroupBarrier();
+{k_step}        workgroupBarrier();
+    }}
+{epilogue}    }}
+}}
+"#
+    )
+}
+
 fn wino_shader(cout: usize, act: bool, sum: bool, shuffle: bool) -> String {
     let mut decl = String::new();
     for k in 0..8 {
@@ -735,40 +1119,59 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 "#;
 
-fn last_shader() -> String {
+fn last_shader(use_f16: bool) -> String {
     let mut body = String::new();
     for ky in 0..3 {
         for j in 0..6usize {
-            body += &format!(
-                "    {{\n    let y = ly + {ky} - 1;\n    let x = lx + {j} - 1;\n    var q = array<vec4<u32>, 4>(vec4<u32>(0u), vec4<u32>(0u), vec4<u32>(0u), vec4<u32>(0u));\n    if (y >= 0 && y < h4 && x >= 0 && x < w4) {{\n        let p = (u32(y) * u32(w4) + u32(x)) * 4u;\n        q = array<vec4<u32>, 4>(src[p], src[p + 1u], src[p + 2u], src[p + 3u]);\n    }}\n"
-            );
-            for word in 0..16 {
+            if use_f16 {
                 body += &format!(
-                    "    let v{word} = unpack2x16float(q[{}].{});\n",
-                    word / 4,
-                    ["x", "y", "z", "w"][word % 4]
+                    "    {{\n    let y = ly + {ky} - 1;\n    let x = lx + {j} - 1;\n    var q = array<vec4<f16>, 8>(vec4<f16>(0.0h), vec4<f16>(0.0h), vec4<f16>(0.0h), vec4<f16>(0.0h), vec4<f16>(0.0h), vec4<f16>(0.0h), vec4<f16>(0.0h), vec4<f16>(0.0h));\n    if (y >= 0 && y < h4 && x >= 0 && x < w4) {{\n        let p = (u32(y) * u32(w4) + u32(x)) * 8u;\n        q = array<vec4<f16>, 8>(src[p], src[p + 1u], src[p + 2u], src[p + 3u], src[p + 4u], src[p + 5u], src[p + 6u], src[p + 7u]);\n    }}\n"
                 );
-            }
-            for k in j.saturating_sub(2)..=j.min(3) {
-                let tap = ky * 3 + j - k;
-                for ci in 0..32 {
+                for k in j.saturating_sub(2)..=j.min(3) {
+                    let tap = ky * 3 + j - k;
+                    for ci in 0..32 {
+                        body += &format!(
+                            "    s{k} = fma(vec3<f32>(f32(q[{}].{})), wts.w[{}].xyz, s{k});\n",
+                            ci / 4,
+                            ["x", "y", "z", "w"][ci % 4],
+                            ci * 9 + tap
+                        );
+                    }
+                }
+            } else {
+                body += &format!(
+                    "    {{\n    let y = ly + {ky} - 1;\n    let x = lx + {j} - 1;\n    var q = array<vec4<u32>, 4>(vec4<u32>(0u), vec4<u32>(0u), vec4<u32>(0u), vec4<u32>(0u));\n    if (y >= 0 && y < h4 && x >= 0 && x < w4) {{\n        let p = (u32(y) * u32(w4) + u32(x)) * 4u;\n        q = array<vec4<u32>, 4>(src[p], src[p + 1u], src[p + 2u], src[p + 3u]);\n    }}\n"
+                );
+                for word in 0..16 {
                     body += &format!(
-                        "    s{k} = fma(vec3<f32>(v{}.{}), wts.w[{}].xyz, s{k});\n",
-                        ci / 2,
-                        ["x", "y"][ci % 2],
-                        ci * 9 + tap
+                        "    let v{word} = unpack2x16float(q[{}].{});\n",
+                        word / 4,
+                        ["x", "y", "z", "w"][word % 4]
                     );
+                }
+                for k in j.saturating_sub(2)..=j.min(3) {
+                    let tap = ky * 3 + j - k;
+                    for ci in 0..32 {
+                        body += &format!(
+                            "    s{k} = fma(vec3<f32>(v{}.{}), wts.w[{}].xyz, s{k});\n",
+                            ci / 2,
+                            ["x", "y"][ci % 2],
+                            ci * 9 + tap
+                        );
+                    }
                 }
             }
             body += "    }\n";
         }
     }
+    let enable = if use_f16 { "enable f16;\n" } else { "" };
+    let src_ty = if use_f16 { "vec4<f16>" } else { "vec4<u32>" };
     format!(
-        r#"
+        r#"{enable}
 struct Place {{ fw: u32, fh: u32, rx: u32, ry: u32, tw: u32, th: u32, cx: u32, cy: u32, cw: u32, ch: u32, p0: u32, p1: u32 }}
 struct Last {{ w: array<vec4<f32>, 288>, b: vec4<f32> }}
 @group(0) @binding(0) var<uniform> place: Place;
-@group(0) @binding(1) var<storage, read> src: array<vec4<u32>>;
+@group(0) @binding(1) var<storage, read> src: array<{src_ty}>;
 @group(0) @binding(2) var<uniform> wts: Last;
 @group(0) @binding(3) var<storage, read> pixels: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read_write> out: array<vec4<f32>>;
@@ -926,6 +1329,8 @@ struct Engine {
     device: wgpu::Device,
     queue: wgpu::Queue,
     id: u64,
+    wino_coop: Option<u32>,
+    fusion_coop: Option<u32>,
     pipelines: Pipelines,
     none: wgpu::Buffer,
     net: Option<Gpu>,
@@ -976,6 +1381,29 @@ impl Engine {
                 on.adapter.name
             ));
         }
+        let (features, shared_bytes, raw_coop) = on.compute_info();
+        let use_f16 = !compute::ref_math() && features.contains(wgpu::Features::SHADER_F16);
+        let coop = if compute::ref_math() || compute::coop_disabled() {
+            None
+        } else {
+            raw_coop
+        };
+        let wino_coop = coop.filter(|&t| {
+            shared_bytes
+                >= if t == 16 {
+                    CONV3X3_COOP16_SHARED
+                } else {
+                    CONV3X3_COOP8_SHARED
+                }
+        });
+        let fusion_coop = coop.filter(|&t| {
+            shared_bytes
+                >= if t == 16 {
+                    FUSION_COOP16_SHARED
+                } else {
+                    FUSION_COOP8_SHARED
+                }
+        });
         let listed = crate::gpus::of(on.adapter.vendor, on.adapter.device);
         super::runs_on(Upscaler::AiFast, on.adapter.name.clone());
         let made = checked(&device, || {
@@ -990,7 +1418,20 @@ impl Engine {
             .into_iter()
             .map(|shape| {
                 let source = if shape.wino {
-                    wino_shader(shape.cout, shape.act, shape.sum, shape.shuffle)
+                    match wino_coop {
+                        Some(tile) => conv3x3_coop_shader(
+                            tile,
+                            shape.cout,
+                            shape.act,
+                            shape.sum,
+                            shape.shuffle,
+                        ),
+                        None => wino_shader(shape.cout, shape.act, shape.sum, shape.shuffle),
+                    }
+                } else if shape.join
+                    && let Some(tile) = fusion_coop
+                {
+                    fusion_coop_shader(tile)
                 } else {
                     conv_shader(shape)
                 };
@@ -1000,7 +1441,7 @@ impl Engine {
             let pipelines = Pipelines {
                 convs,
                 pack: pipeline(&device, PACK.into()),
-                last: pipeline(&device, last_shader()),
+                last: pipeline(&device, last_shader(use_f16)),
             };
             let none = compute::buffer_with(
                 &device,
@@ -1015,6 +1456,8 @@ impl Engine {
             device,
             queue,
             id: on.gpu.id(),
+            wino_coop,
+            fusion_coop,
             pipelines,
             none,
             net: None,
@@ -1057,22 +1500,29 @@ impl Engine {
             3
         };
         let wino = size == 3 && c.cin == FEATURES;
+        let join = c.cin == 2 * FEATURES;
         let (cin, cout, weights, bias) = if wino {
-            (c.cin, c.cout, winograd(c), c.bias.clone())
+            let w = if self.wino_coop.is_some() {
+                conv3x3_coop_weights(c)
+            } else {
+                winograd(c)
+            };
+            (c.cin, c.cout, w, c.bias.clone())
         } else {
             laid_out(c, size)
         };
-        let shape = Shape::new(cin, cout, size, alpha.is_some(), c.cin == 2 * FEATURES, sum);
+        let shape = Shape::new(cin, cout, size, alpha.is_some(), join, sum);
         let pipeline = self
             .pipelines
             .convs
             .iter()
             .position(|(key, _)| *key == shape)
             .expect("a pipeline for each layer");
+        let half_weights = wino || (join && self.fusion_coop.is_some());
         Layer {
             pipeline,
             cout,
-            weights: self.storage(&if wino {
+            weights: self.storage(&if half_weights {
                 halves(&weights)
             } else {
                 bytes(&weights)
@@ -1211,7 +1661,23 @@ impl Engine {
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &bind, &[]);
         let (x, y, z) = if shape.wino {
-            (layer.cout / 32, w.div_ceil(BLOCK), h.div_ceil(BLOCK / 2))
+            if let Some(tile) = self.wino_coop {
+                let bn = conv3x3_coop_bn(tile, layer.cout) as usize;
+                (
+                    layer.cout / bn,
+                    w.div_ceil(tile as usize),
+                    h.div_ceil(BLOCK / 2),
+                )
+            } else {
+                (layer.cout / 32, w.div_ceil(BLOCK), h.div_ceil(BLOCK / 2))
+            }
+        } else if shape.join
+            && let Some(tile) = self.fusion_coop
+        {
+            let bm = 8 * tile as usize;
+            let tiles = (w * h).div_ceil(bm);
+            let gx = tiles.min(65535);
+            (gx, tiles.div_ceil(gx.max(1)), 1)
         } else {
             (
                 w.div_ceil(BLOCK),
@@ -1642,4 +2108,71 @@ pub(crate) fn upscale(
 
 pub(crate) fn settle() {
     ENGINE.started(Engine::finish);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Conv, FEATURES, PACK, PADDED, Shape, conv_shader, conv3x3_coop_shader,
+        conv3x3_coop_weights, fusion_coop_shader, last_shader, wino_shader,
+    };
+
+    fn compiles(full: &str) {
+        let module = naga::front::wgsl::parse_str(full).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
+
+    #[test]
+    fn nanovsr_shaders_compile() {
+        compiles(PACK);
+        compiles(&last_shader(false));
+        compiles(&last_shader(true));
+        compiles(&conv_shader(Shape::new(
+            PADDED, FEATURES, 3, true, false, false,
+        )));
+        compiles(&conv_shader(Shape::new(
+            2 * FEATURES,
+            FEATURES,
+            1,
+            false,
+            true,
+            false,
+        )));
+        compiles(&fusion_coop_shader(16));
+        compiles(&fusion_coop_shader(8));
+        for (cout, sum, shuffle) in [
+            (FEATURES, false, false),
+            (FEATURES, true, false),
+            (4 * FEATURES, false, true),
+            (4 * 32, false, true),
+        ] {
+            compiles(&wino_shader(cout, true, sum, shuffle));
+            compiles(&conv3x3_coop_shader(16, cout, true, sum, shuffle));
+            compiles(&conv3x3_coop_shader(8, cout, true, sum, shuffle));
+        }
+    }
+
+    #[test]
+    fn conv3x3_coop_weights_place_tap_first() {
+        let mut weights = vec![0f32; 2 * 2 * 9];
+        weights[0] = 1.0;
+        weights[17] = 2.0;
+        weights[22] = 4.0;
+        let conv = Conv {
+            cin: 2,
+            cout: 2,
+            weights,
+            bias: vec![0.0; 2],
+        };
+        let laid = conv3x3_coop_weights(&conv);
+        assert_eq!(laid.len(), 36);
+        assert_eq!(laid[0], 1.0);
+        assert_eq!(laid[34], 2.0);
+        assert_eq!(laid[17], 4.0);
+    }
 }

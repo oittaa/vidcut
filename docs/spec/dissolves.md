@@ -173,7 +173,8 @@
   - These rules hold without color management. Deviation X2 tells how they differ with it.
   - Frame i of an n-frame dissolve shows the incoming picture at (i + ½)/n, and the outgoing picture at the rest.
   - The mix is in the code values of the timeline color space, not in linear light.
-  - The timeline color space is a setting of the project: Auto, SDR (BT.709), HDR PQ or HDR HLG.
+  - The timeline color space is a setting of the project: Auto, SDR (BT.709), HDR PQ, HDR HLG or DaVinci Wide Gamut.
+  - DaVinci Wide Gamut uses the DaVinci Wide Gamut primaries and the DaVinci Intermediate curve, with 1.0 in linear light at 203 nits.
   - Auto is HDR when more than half of the timeline's pictures are HDR, by duration. It is HLG when every HDR picture is HLG, else PQ.
   - Each picture is converted into the timeline color space first, with the conversions of D35.
   - Dissolves, wipes, placed pictures, titles and subtitles mix there.

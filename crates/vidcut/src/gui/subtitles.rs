@@ -682,11 +682,12 @@ const PAINTS: [(Option<SpeakerPaint>, &str); 4] = [
 
 pub(crate) type SubtitlesKey = (u64, Option<String>, Vec<Typing>, Option<SubtitleStyle>);
 
-pub(super) fn format_name(f: vidcut_core::request::SubtitleFormat) -> &'static str {
+pub(super) fn format_name(f: vidcut_core::model::SubtitleFileFormat) -> &'static str {
     match f {
-        vidcut_core::request::SubtitleFormat::Srt => "SRT",
-        vidcut_core::request::SubtitleFormat::Vtt => "WebVTT",
-        vidcut_core::request::SubtitleFormat::Ttml => "TTML",
+        vidcut_core::model::SubtitleFileFormat::Srt => "SRT",
+        vidcut_core::model::SubtitleFileFormat::Srtx => "SRTX",
+        vidcut_core::model::SubtitleFileFormat::Vtt => "WebVTT",
+        vidcut_core::model::SubtitleFileFormat::Ttml => "TTML",
     }
 }
 
@@ -1233,7 +1234,7 @@ impl Workspace {
                 ui.label(dim("Adding…"));
             }
         }
-        let before = d.state();
+        let mut before = d.state();
         let out = egui::TextEdit::multiline(&mut d.text)
             .desired_rows(3)
             .desired_width(f32::INFINITY)
@@ -1258,6 +1259,30 @@ impl Workspace {
             ui,
             "<i>, <b>, <u> and <font color=\"#ffcc00\"> around words style them",
         );
+        let words = vidcut_core::subtitles::words(&d.text);
+        let locked = found.is_some_and(|(t, _)| t.locked);
+        let can_time = found.is_some() && !locked && !words.is_empty();
+        if ui
+            .add_enabled(
+                can_time,
+                egui::Button::new("Update Word Timings")
+                    .min_size(egui::vec2(ui.available_width(), 0.0)),
+            )
+            .clicked()
+        {
+            let sent = self.save_cue(&mut d);
+            if d.error.is_empty() {
+                d.pending.sent.extend(sent);
+                d.dirty = false;
+                before = d.state();
+                if let Some((track, _)) = found {
+                    self.update_word_timings(&track.id, &d.cue);
+                }
+            }
+        }
+        if locked {
+            dialog::why(ui, "track is locked");
+        }
         let style = found.map(|(t, _)| t.style.clone()).unwrap_or_default();
         dialog::form(ui, "cue-form", |ui| {
             dialog::row(ui, "Speaker", |ui| {
@@ -1347,7 +1372,6 @@ impl Workspace {
                     }
                 });
             });
-            let words = vidcut_core::subtitles::words(&d.text);
             if d.word.is_some_and(|i| i >= words.len()) {
                 d.word = None;
                 let kept = d.kept.clone();
@@ -1891,7 +1915,7 @@ impl Workspace {
             dialogs.pick_file(
                 "Import Subtitle",
                 &folder,
-                &["srt", "vtt", "ttml", "dfxp", "xml"],
+                vidcut_core::folder::SUBTITLE_TYPES,
             )
         })));
     }

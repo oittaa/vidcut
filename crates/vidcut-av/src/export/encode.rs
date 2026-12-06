@@ -869,6 +869,9 @@ pub(crate) struct Upload {
     pub(crate) frames: *mut ffi::AVBufferRef,
 }
 
+// SAFETY: FFmpeg's hardware device and frames contexts are reference-counted and thread-safe.
+unsafe impl Send for Upload {}
+
 impl Drop for Upload {
     fn drop(&mut self) {
         unsafe {

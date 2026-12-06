@@ -8,7 +8,7 @@ use vidcut_core::export::AlphaOut;
 use vidcut_core::generators::Pattern;
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
-    AlphaMode, ColorSpace, Grade, Hdr, Retime, SubtitleStyle, Upscale, Upscaler,
+    AlphaMode, ColorSpace, Grade, Retime, SubtitleStyle, TimelineSpace, Upscale, Upscaler,
 };
 use vidcut_core::place::Placing;
 use vidcut_core::render::{Generated, Image, Placed, Shape, ShownTitle, Smooth, VideoPiece, WHOLE};
@@ -106,22 +106,22 @@ const GENERATED_KEPT: usize = 2;
 
 const TITLES_KEPT: usize = 2;
 
-pub(crate) type Form = (crate::screen::held::Depth, Option<Hdr>);
+pub(crate) type Form = (crate::screen::held::Depth, TimelineSpace);
 
-const PLAIN: Form = (crate::screen::held::Depth::Eight, None);
+const PLAIN: Form = (crate::screen::held::Depth::Eight, TimelineSpace::Sdr);
 
 fn form_of(f: &frame::Video) -> Form {
     (
         crate::screen::held::Depth::of(f),
-        crate::color::Source::of(f).hdr,
+        crate::color::Source::of(f).timeline_space(),
     )
 }
 
-fn upscale_form(upscaler: Upscaler, timeline: Option<Hdr>) -> Form {
+fn upscale_form(upscaler: Upscaler, timeline: TimelineSpace) -> Form {
     use crate::screen::held::Depth;
     match upscaler {
         Upscaler::AiFast | Upscaler::Macos => (Depth::Float, timeline),
-        Upscaler::AiSlow => (Depth::Float, None),
+        Upscaler::AiSlow => (Depth::Float, TimelineSpace::Sdr),
         _ => (Depth::Sixteen, timeline),
     }
 }
@@ -353,11 +353,16 @@ impl Source {
         reading: Reading,
         measure: bool,
         (color_space, upscale): (ColorSpace, Upscale),
+        wide_timeline: bool,
     ) -> Result<Source> {
         let video = pictures == Pictures::Video;
         let mut reader =
             VideoReader::open_as(input, decoder.filter(|_| video), pictures.reading(reading))?;
         reader.set_color_space(color_space);
+        let kept = crate::render_cache::kept(input);
+        if kept.is_some() && wide_timeline {
+            reader.set_wide_gamut(true);
+        }
         reader.keep_fields();
         let ahead_gpu = decoder.filter(|_| video).cloned();
         let fitting = Fitting::none();
@@ -408,7 +413,7 @@ impl Source {
             made: Lru::new(),
             how: Made::Source(None),
             upscaled: None,
-            kept: crate::render_cache::kept(input),
+            kept,
             skipped: false,
         };
         if pictures == Pictures::Still {
@@ -427,10 +432,14 @@ impl Source {
         decoder: Option<&crate::hw::GpuDecoder>,
         reading: Reading,
         measure: bool,
-        color_space: ColorSpace,
+        (color_space, wide_timeline): (ColorSpace, bool),
     ) -> Result<Source> {
         let mut reader = VideoReader::open_as(input, decoder, pictures.reading(reading))?;
         reader.set_color_space(color_space);
+        let kept = crate::render_cache::kept(input);
+        if kept.is_some() && wide_timeline {
+            reader.set_wide_gamut(true);
+        }
         reader.keep_fields();
         let ahead_gpu = decoder.cloned();
         let decoder = reader.gpu();
@@ -480,9 +489,37 @@ impl Source {
             made: Lru::new(),
             how: Made::Source(None),
             upscaled: None,
-            kept: crate::render_cache::kept(input),
+            kept,
             skipped: false,
         })
+    }
+
+    fn set_wide_gamut(&mut self, wide: bool) {
+        let wide = wide && self.kept.is_some();
+        if self.reader.wide_gamut() == wide {
+            return;
+        }
+        self.reader.set_wide_gamut(wide);
+        if let Some(r) = self.ahead.as_mut() {
+            r.set_wide_gamut(wide);
+        }
+        self.made.clear();
+        self.rgb.clear();
+        if let Some((f, _)) = self.current.as_mut() {
+            crate::color::mark_wide_gamut(f, wide);
+        }
+        if let Some((f, _)) = self.prev.as_mut() {
+            crate::color::mark_wide_gamut(f, wide);
+        }
+        if let Some((f, _)) = self.prev2.as_mut() {
+            crate::color::mark_wide_gamut(f, wide);
+        }
+        if let Some(f) = self.normalized.as_mut() {
+            crate::color::mark_wide_gamut(f, wide);
+        }
+        for f in &mut self.queued {
+            crate::color::mark_wide_gamut(f, wide);
+        }
     }
 
     fn seek(&mut self, target: f64) -> Result<()> {
@@ -642,7 +679,7 @@ impl Source {
     fn lut_on_drawing(
         &self,
         upscaled: Option<Upscaler>,
-        timeline: Option<Hdr>,
+        timeline: TimelineSpace,
     ) -> Option<crate::screen::Lut> {
         match upscaled {
             Some(u) if upscale_form(u, timeline).1 == timeline => None,
@@ -680,7 +717,7 @@ impl Source {
             .rgb
             .peek(&pts)
             .and_then(|d| d.colors.as_ref())
-            .filter(|(l, _)| l.plain(size) && l.form.1.is_none())
+            .filter(|(l, _)| l.plain(size) && l.form.1.is_sdr())
             .map(|(_, rgb)| frame_ref(rgb))
             .transpose()?;
         let held = match held {
@@ -1136,9 +1173,11 @@ impl Source {
             self.reader.first_pts().unwrap_or(0) as f64 * self.tick + (first as f64 - 0.5) / fps;
         let input = self.reader.input().clone();
         let space = self.reader.color_space();
+        let wide = self.reader.wide_gamut();
         if self.ahead.is_none() {
             let mut r = VideoReader::open_as(&input, self.gpu.as_ref(), reading)?;
             r.set_color_space(space);
+            r.set_wide_gamut(wide);
             r.keep_fields();
             self.ahead = Some(r);
         }
@@ -1154,7 +1193,7 @@ impl Source {
         prev: bool,
         target: (u32, u32),
         reading: Reading,
-        (upscaler, timeline): (Upscaler, Option<Hdr>),
+        (upscaler, timeline): (Upscaler, TimelineSpace),
     ) -> Result<Option<frame::Video>> {
         let rotation = self.reader.rotation();
         let (frame, _) = match prev {
@@ -1165,7 +1204,7 @@ impl Source {
         let Some((size, made)) = enlarged(shape_of(frame, rotation), target, upscaler) else {
             return Ok(None);
         };
-        let hdr = crate::color::Source::of(frame).hdr.is_some() && timeline.is_some();
+        let hdr = crate::color::Source::of(frame).hdr.is_some() && timeline.preserves_hdr();
         let path = self.reader.path();
         let file = path.file_name().unwrap_or(path.as_os_str()).display();
         if let Some(e) = crate::upscale::refusal(upscaler, size, hdr, &file.to_string()) {
@@ -1736,7 +1775,7 @@ impl FlatSide {
         }
     }
 
-    fn frame(&mut self, at: i64, colors: Option<Hdr>) -> Result<frame::Video> {
+    fn frame(&mut self, at: i64, colors: TimelineSpace) -> Result<frame::Video> {
         if let Some((_, f)) = self.last.as_ref().filter(|(k, _)| *k == at) {
             return frame_ref(f);
         }
@@ -1799,12 +1838,12 @@ impl ColorSides {
     fn picture(
         &mut self,
         pattern: Pattern,
-        colors: Option<Hdr>,
+        colors: TimelineSpace,
         look: &Look,
     ) -> Result<frame::Video> {
         self.on_this_gpu();
         let mut hash = std::hash::DefaultHasher::new();
-        (pattern, colors.is_some()).hash(&mut hash);
+        (pattern, colors).hash(&mut hash);
         let key = Some(hash.finish() as i64);
         let drawn = &mut self.drawn;
         let filled = || filled_generator(pattern, look.size, colors);
@@ -1844,8 +1883,8 @@ pub struct VideoFrames {
         std::collections::HashMap<std::path::PathBuf, std::sync::Arc<crate::light::LightAnalysis>>,
     last_dolby_vision: frame::Video,
     sources: Vec<super::SourceNote>,
-    out: (format::Pixel, Option<Hdr>),
-    timeline: Option<Hdr>,
+    out: (format::Pixel, TimelineSpace),
+    timeline: TimelineSpace,
     titled: Lru<crate::player::titles::Placing, (frame::Video, [i32; 2]), TITLES_KEPT>,
     subtitles: crate::player::Subtitles,
     timeline_height: u32,
@@ -1868,14 +1907,127 @@ pub struct VideoFrames {
     kept: crate::hdr::Dynamic,
     more: Vec<MoreOut>,
     more_kept: Vec<crate::hdr::Dynamic>,
-    made_more: Vec<frame::Video>,
+    max_texture: Option<u32>,
 }
 
 const INPUT_LUTS_KEPT: usize = 4;
 
+pub(crate) struct Ready {
+    picture: std::sync::Arc<crate::player::Picture>,
+    dolby_vision: Option<frame::Video>,
+    light: Option<crate::hdr::Hdr10Plus>,
+    j: i64,
+    placed: Vec<Vec<Placed>>,
+    kernels: Vec<u32>,
+    timeline_grade: Option<Grade>,
+}
+
+struct DrawConfig {
+    size: (u32, u32),
+    fps: f64,
+    timeline_height: u32,
+    out: (format::Pixel, TimelineSpace),
+    timeline: TimelineSpace,
+    kept: crate::hdr::Dynamic,
+    more_kept: Vec<crate::hdr::Dynamic>,
+}
+
+pub(crate) struct Painter {
+    drawer: Drawer,
+    subtitles: crate::player::Subtitles,
+    config: DrawConfig,
+    gpu_made: i64,
+    spent: Duration,
+}
+
+impl Painter {
+    pub(crate) fn draw(&mut self, ready: Ready) -> Result<(frame::Video, Vec<frame::Video>)> {
+        let clock = Instant::now();
+        let out = draw_with(&mut self.drawer, &self.subtitles, &self.config, ready)?;
+        self.gpu_made += 1;
+        self.spent += clock.elapsed();
+        Ok(out)
+    }
+
+    pub(crate) fn gpu_frames(&self) -> i64 {
+        self.gpu_made
+    }
+
+    pub(crate) fn spent(&self) -> Duration {
+        self.spent
+    }
+
+    pub(crate) fn drawing(&self) -> Drawing {
+        self.drawer.spent()
+    }
+
+    pub(crate) fn through_memory(&self) -> Option<&str> {
+        self.drawer.through_memory()
+    }
+
+    pub(crate) fn more_through_memory(&self) -> Vec<Option<String>> {
+        self.drawer.more_through_memory()
+    }
+}
+
+fn draw_with(
+    drawer: &mut Drawer,
+    subtitles: &crate::player::Subtitles,
+    config: &DrawConfig,
+    ready: Ready,
+) -> Result<(frame::Video, Vec<frame::Video>)> {
+    if let Some(grade) = ready.timeline_grade.as_ref() {
+        drawer.screen.set_timeline_grade(Some(grade));
+    }
+    subtitles.hold_at(config.fps, config.size, config.timeline_height, ready.j);
+    let titles = subtitles
+        .shown_at(config.fps, config.size, config.timeline_height, ready.j)
+        .0;
+    let mut out = drawer.frame(
+        &ready.picture,
+        &titles,
+        (&ready.placed, &ready.kernels, config.timeline),
+        config.size,
+        (config.out.0, (config.timeline, config.out.1)),
+    )?;
+    let mut more = drawer.more_frames(config.timeline)?;
+    let (like, light) = (ready.dolby_vision.as_ref(), ready.light.as_ref());
+    dress(&mut out, config.kept, like, light)?;
+    for (f, &dynamic) in more.iter_mut().zip(&config.more_kept) {
+        dress(f, dynamic, like, light)?;
+    }
+    Ok((out, more))
+}
+
+fn dress(
+    out: &mut frame::Video,
+    dynamic: crate::hdr::Dynamic,
+    like: Option<&frame::Video>,
+    light: Option<&crate::hdr::Hdr10Plus>,
+) -> Result<()> {
+    if dynamic.dolby_vision
+        && let Some(from) = like
+    {
+        let dv = crate::hdr::Dynamic {
+            hdr10plus: false,
+            dolby_vision: true,
+        };
+        crate::hdr::copy_dynamic(from, out, dv)?;
+    }
+    if dynamic.hdr10plus {
+        match light {
+            Some(light) => light.attach(out)?,
+            None => crate::light::FrameLight::default()
+                .hdr10plus()
+                .attach(out)?,
+        }
+    }
+    Ok(())
+}
+
 pub(crate) struct MoreOut {
     pub(crate) pixel: format::Pixel,
-    pub(crate) target: Option<Hdr>,
+    pub(crate) target: TimelineSpace,
     pub(crate) written: Option<(u32, u32)>,
     pub(crate) alpha: Option<AlphaOut>,
     pub(crate) handoff: Option<Handoff>,
@@ -1884,7 +2036,7 @@ pub(crate) struct MoreOut {
 
 struct DrawnMore {
     pixel: format::Pixel,
-    target: Option<Hdr>,
+    target: TimelineSpace,
     encoder: Option<Handoff>,
     writing: crate::screen::Writing,
     through_memory: Option<String>,
@@ -1979,7 +2131,7 @@ impl Drawer {
         titles: &[crate::player::TitleOver],
         layers: crate::screen::Layers<'_>,
         (w, h): (u32, u32),
-        (pixel, colors): (format::Pixel, (Option<Hdr>, Option<Hdr>)),
+        (pixel, colors): (format::Pixel, (TimelineSpace, TimelineSpace)),
     ) -> Result<frame::Video> {
         let clock = Instant::now();
         self.screen
@@ -1994,7 +2146,7 @@ impl Drawer {
     fn planes(
         &mut self,
         pixel: format::Pixel,
-        colors: (Option<Hdr>, Option<Hdr>),
+        colors: (TimelineSpace, TimelineSpace),
     ) -> Result<frame::Video> {
         let to = Planes {
             writing: None,
@@ -2004,7 +2156,7 @@ impl Drawer {
         to.made(&self.on.gpu, &mut self.screen, pixel, colors)
     }
 
-    pub(crate) fn more_frames(&mut self, timeline: Option<Hdr>) -> Result<Vec<frame::Video>> {
+    pub(crate) fn more_frames(&mut self, timeline: TimelineSpace) -> Result<Vec<frame::Video>> {
         let clock = Instant::now();
         let (gpu, screen) = (&self.on.gpu, &mut self.screen);
         let out = (self.more.iter_mut())
@@ -2038,7 +2190,7 @@ impl Planes<'_> {
         gpu: &crate::screen::Gpu,
         screen: &mut crate::screen::Screen,
         pixel: format::Pixel,
-        colors: (Option<Hdr>, Option<Hdr>),
+        colors: (TimelineSpace, TimelineSpace),
     ) -> Result<frame::Video> {
         let handed = match (self.encoder, &self.through_memory) {
             (Some(Handoff::Cuda(device, frames)), None) => Some(screen.encoded_in(
@@ -2120,9 +2272,14 @@ impl Single {
             .with_alpha_mode(alpha)
             .with_lut(lut.cloned());
         let picture = std::sync::Arc::new(picture);
-        let layers = (&[][..], &[][..], None);
-        self.drawer
-            .frame(&picture, &[], layers, size, (pixel, (None, None)))
+        let layers = (&[][..], &[][..], TimelineSpace::Sdr);
+        self.drawer.frame(
+            &picture,
+            &[],
+            layers,
+            size,
+            (pixel, (TimelineSpace::Sdr, TimelineSpace::Sdr)),
+        )
     }
 
     fn on_offscreen(&self) -> bool {
@@ -2239,7 +2396,7 @@ impl VideoFrames {
         width: u32,
         height: u32,
         pixel: format::Pixel,
-        target: Option<Hdr>,
+        target: TimelineSpace,
     ) -> Self {
         Self {
             pieces: pieces.to_vec(),
@@ -2273,7 +2430,7 @@ impl VideoFrames {
             last_dolby_vision: frame::Video::empty(),
             sources: Vec::new(),
             out: (pixel, target),
-            timeline: None,
+            timeline: TimelineSpace::Sdr,
             titled: Lru::new(),
             subtitles: Default::default(),
             timeline_height: height,
@@ -2296,7 +2453,7 @@ impl VideoFrames {
             kept: Default::default(),
             more: Vec::new(),
             more_kept: Vec::new(),
-            made_more: Vec::new(),
+            max_texture: None,
         }
     }
 
@@ -2315,15 +2472,6 @@ impl VideoFrames {
         self
     }
 
-    pub(crate) fn take_more(&mut self) -> Vec<frame::Video> {
-        std::mem::take(&mut self.made_more)
-    }
-
-    pub(crate) fn more_through_memory(&self) -> Vec<Option<String>> {
-        let drawer = self.drawer.as_ref();
-        drawer.map_or_else(Vec::new, Drawer::more_through_memory)
-    }
-
     pub(crate) fn written_at(mut self, size: (u32, u32)) -> Self {
         let (w, h, _) = self.maker.out();
         self.written = (size != (w, h)).then_some(size);
@@ -2334,7 +2482,7 @@ impl VideoFrames {
         self.drawer.as_ref().and_then(Drawer::through_memory)
     }
 
-    pub fn with_timeline(mut self, timeline: Option<Hdr>) -> Self {
+    pub fn with_timeline(mut self, timeline: TimelineSpace) -> Self {
         self.timeline = timeline;
         self
     }
@@ -2373,8 +2521,7 @@ impl VideoFrames {
 
     fn whole_of(&self, placed: &[Vec<Placed>]) -> Option<(u32, u32)> {
         let (w, h, _) = self.maker.out();
-        let most = self.drawer.as_ref()?.on.gpu.device.limits();
-        let most = most.max_texture_dimension_2d;
+        let most = self.max_texture?;
         self.frame_size.filter(|&(fw, fh)| {
             let sized = (f64::from(fw), f64::from(fh));
             let fits = fw <= most && fh <= most;
@@ -2396,7 +2543,16 @@ impl VideoFrames {
         style: SubtitleStyle,
         timeline_height: u32,
     ) -> Self {
-        self.subtitles.burned(&cues, &style);
+        let (w, h, _) = self.maker.out();
+        let frames = self.pieces.iter().map(VideoPiece::frames).sum();
+        self.subtitles.burn_ahead(
+            &cues,
+            &style,
+            self.fps.as_f64(),
+            (w, h),
+            timeline_height,
+            frames,
+        );
         self.timeline_height = timeline_height;
         self
     }
@@ -2500,12 +2656,8 @@ impl VideoFrames {
         self.fps
     }
 
-    pub(crate) fn spent(&self) -> (Duration, Duration) {
-        self.spent
-    }
-
-    pub(crate) fn drawing(&self) -> Drawing {
-        self.drawer.as_ref().map(Drawer::spent).unwrap_or_default()
+    pub(crate) fn decoding_time(&self) -> Duration {
+        self.spent.0
     }
 
     pub fn next_frame(&mut self) -> Result<Option<frame::Video>> {
@@ -2526,11 +2678,43 @@ impl VideoFrames {
                 .screen
                 .set_timeline_grade(self.timeline_grade.as_ref());
             drawer.screen.set_frame_size(self.frame_size);
+            self.max_texture = Some(drawer.on.gpu.device.limits().max_texture_dimension_2d);
             let (out, reading) = (self.maker.out(), self.maker.reading());
             self.maker = Maker::new(out, drawer.keeps(), reading).holding().drawing();
             self.drawer = Some(drawer);
         }
         Ok(())
+    }
+
+    pub(crate) fn take_painter(&mut self) -> Result<Painter> {
+        self.start_drawing()?;
+        let drawer = self.drawer.take().expect("made above");
+        let (w, h, _) = self.maker.out();
+        Ok(Painter {
+            drawer,
+            subtitles: std::mem::take(&mut self.subtitles),
+            config: DrawConfig {
+                size: (w, h),
+                fps: self.fps.as_f64(),
+                timeline_height: self.timeline_height,
+                out: self.out,
+                timeline: self.timeline,
+                kept: self.kept,
+                more_kept: std::mem::take(&mut self.more_kept),
+            },
+            gpu_made: 0,
+            spent: Duration::ZERO,
+        })
+    }
+
+    pub(crate) fn next_ready(&mut self) -> Result<Option<Ready>> {
+        let clock = Instant::now();
+        let layers = self.next_layers()?;
+        self.spent.0 += clock.elapsed();
+        let Some(layers) = layers else {
+            return Ok(None);
+        };
+        Ok(Some(self.prepare_ready(layers)?))
     }
 
     pub(crate) fn next_kept(
@@ -2552,9 +2736,10 @@ impl VideoFrames {
             .map(|p| p.origin().cloned())
             .collect();
         let clock = Instant::now();
-        let out = self.drawn(picture, None, None);
+        let ready = self.ready_picture(picture.clone(), None, None);
+        let out = self.draw_ready(ready);
         self.spent.1 += clock.elapsed();
-        Ok(out?.map(|f| (f, origins)))
+        Ok(Some((out?, origins)))
     }
 
     pub(crate) fn next_made(&mut self) -> Result<Option<(frame::Video, Vec<Option<Origin>>)>> {
@@ -2567,99 +2752,91 @@ impl VideoFrames {
         };
         let origins = layers.iter().map(|l| l.origin.clone()).collect();
         let clock = Instant::now();
-        let out = self.drawn_frame(layers);
+        let ready = self.prepare_ready(layers)?;
+        let out = self.draw_ready(ready);
         self.spent.1 += clock.elapsed();
-        Ok(out?.map(|f| (f, origins)))
+        Ok(Some((out?, origins)))
     }
 
-    fn drawn_frame(&mut self, layers: Vec<Layer>) -> Result<Option<frame::Video>> {
+    fn prepare_ready(&mut self, layers: Vec<Layer>) -> Result<Ready> {
         let shown = heaviest(&layers);
-        let like = layers[shown].frame.as_ref().map(frame_ref).transpose()?;
-        let light = layers
-            .iter()
-            .filter_map(|l| l.frame.as_ref())
-            .filter_map(crate::hdr::Hdr10Plus::of_frame)
-            .reduce(|a, b| a.brightest(&b));
+        let dv = self
+            .dynamic
+            .dolby_vision
+            .then(|| {
+                let from = layers[shown]
+                    .frame
+                    .as_ref()
+                    .unwrap_or(&self.last_dolby_vision);
+                dolby_vision(from)
+            })
+            .transpose()?;
+        let light = self
+            .dynamic
+            .hdr10plus
+            .then(|| {
+                layers
+                    .iter()
+                    .filter_map(|l| l.frame.as_ref())
+                    .filter_map(crate::hdr::Hdr10Plus::of_frame)
+                    .reduce(|a, b| a.brightest(&b))
+            })
+            .flatten();
         let picture = std::sync::Arc::new(crate::player::picture(layers));
-        self.drawn(&picture, like, light)
+        Ok(self.ready_picture(picture, dv, light))
     }
 
-    fn drawn(
+    fn ready_picture(
         &mut self,
-        picture: &std::sync::Arc<crate::player::Picture>,
-        like: Option<frame::Video>,
+        picture: std::sync::Arc<crate::player::Picture>,
+        dolby_vision: Option<frame::Video>,
         light: Option<crate::hdr::Hdr10Plus>,
-    ) -> Result<Option<frame::Video>> {
+    ) -> Ready {
         let k = (self.k - 1).max(0);
-        let piece = self.pieces.get(self.piece).cloned();
-        let (w, h, _) = self.maker.out();
+        let piece = self.pieces.get(self.piece);
         let j = self.drawn;
         self.drawn += 1;
-        if let Some(g) = self.timeline_grade.as_ref().filter(|g| g.is_keyed())
-            && let Some(drawer) = &mut self.drawer
-        {
-            let now = g.at((self.graded_from + j) as f64);
-            drawer.screen.set_timeline_grade(Some(&now));
-        }
-        let timeline = self.timeline_height;
-        let fps = self.fps.as_f64();
-        self.subtitles.hold_at(fps, (w, h), timeline, j);
-        let titles = self.subtitles.shown_at(fps, (w, h), timeline, j).0;
-        let placed = piece
+        let timeline_grade = self
+            .timeline_grade
             .as_ref()
+            .filter(|g| g.is_keyed())
+            .map(|g| g.at((self.graded_from + j) as f64).into_owned());
+        let placed = piece
             .filter(|_| !self.colors)
             .map(|p| crate::player::placed_of(p, k, &[]))
             .unwrap_or_default();
         let kernels: Vec<u32> = piece
-            .as_ref()
             .map(crate::player::scales_of)
             .unwrap_or_default()
             .into_iter()
             .map(crate::screen::kernel)
             .collect();
-        let drawer = self.drawer.as_mut().expect("made above");
-        let mut out = drawer.frame(
+        Ready {
             picture,
-            &titles,
-            (&placed, &kernels, self.timeline),
-            (w, h),
-            (self.out.0, (self.timeline, self.out.1)),
-        )?;
-        let mut more = drawer.more_frames(self.timeline)?;
-        self.gpu_made += 1;
-        let (like, light) = (like.as_ref(), light.as_ref());
-        self.dress(&mut out, self.kept, like, light)?;
-        for (f, &dynamic) in more.iter_mut().zip(&self.more_kept) {
-            self.dress(f, dynamic, like, light)?;
+            dolby_vision,
+            light,
+            j,
+            placed,
+            kernels,
+            timeline_grade,
         }
-        self.made_more = more;
-        Ok(Some(out))
     }
 
-    fn dress(
-        &self,
-        out: &mut frame::Video,
-        dynamic: crate::hdr::Dynamic,
-        like: Option<&frame::Video>,
-        light: Option<&crate::hdr::Hdr10Plus>,
-    ) -> Result<()> {
-        if dynamic.dolby_vision {
-            let dv = crate::hdr::Dynamic {
-                hdr10plus: false,
-                dolby_vision: true,
-            };
-            let from = like.unwrap_or(&self.last_dolby_vision);
-            crate::hdr::copy_dynamic(from, out, dv)?;
-        }
-        if dynamic.hdr10plus {
-            match light {
-                Some(light) => light.attach(out)?,
-                None => crate::light::FrameLight::default()
-                    .hdr10plus()
-                    .attach(out)?,
-            }
-        }
-        Ok(())
+    fn draw_ready(&mut self, ready: Ready) -> Result<frame::Video> {
+        let (w, h, _) = self.maker.out();
+        let config = DrawConfig {
+            size: (w, h),
+            fps: self.fps.as_f64(),
+            timeline_height: self.timeline_height,
+            out: self.out,
+            timeline: self.timeline,
+            kept: self.kept,
+            more_kept: self.more_kept.clone(),
+        };
+        let drawer = self.drawer.as_mut().expect("made above");
+        let (out, _) = draw_with(drawer, &self.subtitles, &config, ready)?;
+        self.gpu_made += 1;
+        Ok(out)
     }
 
     pub(crate) fn next_layers(&mut self) -> Result<Option<Vec<Layer>>> {
@@ -2699,6 +2876,9 @@ impl VideoFrames {
     pub fn skip_frame(&mut self) -> Result<bool> {
         let skipped = self.next(Take::Pass)?.is_some();
         self.drawn += i64::from(skipped);
+        if skipped {
+            self.subtitles.skip_to(self.drawn);
+        }
         Ok(skipped)
     }
 
@@ -2710,6 +2890,9 @@ impl VideoFrames {
                 ));
             }
             self.drawn += 1;
+        }
+        if frames > 0 {
+            self.subtitles.skip_to(self.drawn);
         }
         Ok(())
     }
@@ -3002,7 +3185,7 @@ impl VideoFrames {
     fn generated_frame(&mut self, pattern: Pattern) -> Result<frame::Video> {
         let colors = self.timeline;
         let mut out = match (pattern, colors) {
-            (Pattern::SolidColor(color), None) => frame_ref(self.colored(color))?,
+            (Pattern::SolidColor(color), TimelineSpace::Sdr) => frame_ref(self.colored(color))?,
             _ => {
                 let key = (pattern, self.made_size());
                 if !self.generated.contains(&key) {
@@ -3086,7 +3269,7 @@ impl VideoFrames {
                     self.decoder.as_ref(),
                     self.maker.reading(),
                     self.measures(&input),
-                    *color_space,
+                    (*color_space, self.timeline.is_wide()),
                 )?;
                 self.open.push(bare);
                 self.open.len() - 1
@@ -3117,7 +3300,7 @@ impl VideoFrames {
             let mut f = frame::Video::new(format::Pixel::YUVA444P12LE, w, h);
             fill_black(&mut f)?;
             f.data_mut(3).fill(0);
-            crate::color::tag_frame(&mut f, None);
+            crate::color::tag_frame(&mut f, TimelineSpace::Sdr);
             self.clear = Some(f);
         }
         Ok(self.clear.as_ref().expect("just set"))
@@ -3128,7 +3311,7 @@ impl VideoFrames {
             let (w, h, pix) = self.maker.out();
             let mut f = frame::Video::new(pix, w, h);
             fill_black(&mut f)?;
-            crate::color::tag_frame(&mut f, None);
+            crate::color::tag_frame(&mut f, TimelineSpace::Sdr);
             self.black = Some(f);
         }
         Ok(self.black.as_ref().expect("just set"))
@@ -3225,6 +3408,7 @@ impl VideoFrames {
                                 self.maker.reading(),
                                 self.measures(&input),
                                 (*color_space, *upscale),
+                                self.timeline.is_wide(),
                             )?,
                         },
                     };
@@ -3234,6 +3418,7 @@ impl VideoFrames {
                 }
             };
             taken[s] = true;
+            self.open[s].set_wide_gamut(self.timeline.is_wide());
             self.open[s].set_retime(*retime);
             self.open[s].set_lut(lut, *alpha_mode == AlphaMode::Premultiplied);
             if !(pace.speed() < 0.0 && !still) {
@@ -3352,6 +3537,7 @@ impl VideoFrames {
                 });
                 return;
             }
+            let wide = self.timeline.is_wide();
             self.ahead.start(slot(j, i), key, move || {
                 Source::open(
                     &input,
@@ -3363,6 +3549,7 @@ impl VideoFrames {
                     reading,
                     measure,
                     (color_space, upscale),
+                    wide,
                 )
             });
             return;
@@ -3964,7 +4151,7 @@ impl VideoFrames {
                 let sides = &mut self.color_sides;
                 let mut alpha = |flat: Option<&frame::Video>| match flat {
                     Some(f) => sides.flat(f, &through),
-                    None => sides.picture(Pattern::SolidColor([255; 3]), None, &look),
+                    None => sides.picture(Pattern::SolidColor([255; 3]), TimelineSpace::Sdr, &look),
                 };
                 let (ma, mb) = (alpha(fa.as_ref())?, alpha(fb.as_ref())?);
                 let by = Retime::FrameBlend;
@@ -4209,12 +4396,12 @@ fn filled(color: [u8; 3], (w, h): (u32, u32)) -> frame::Video {
         let n = row.len().min(line.len());
         line[..n].copy_from_slice(&row[..n]);
     }
-    crate::color::tag_frame(&mut f, None);
+    crate::color::tag_frame(&mut f, TimelineSpace::Sdr);
     f
 }
 
-fn filled_generator(pattern: Pattern, (w, h): (u32, u32), colors: Option<Hdr>) -> frame::Video {
-    if let (Pattern::SolidColor(color), None) = (pattern, colors) {
+fn filled_generator(pattern: Pattern, (w, h): (u32, u32), colors: TimelineSpace) -> frame::Video {
+    if let (Pattern::SolidColor(color), TimelineSpace::Sdr) = (pattern, colors) {
         return filled(color, (w, h));
     }
     let mut f = frame::Video::new(format::Pixel::RGBAF32LE, w, h);
@@ -4299,7 +4486,7 @@ pub(crate) fn fill_black(f: &mut frame::Video) -> Result<()> {
 mod tests {
     use std::time::Duration;
 
-    use vidcut_core::model::{Hdr, Upscaler};
+    use vidcut_core::model::{TimelineSpace, Upscaler};
 
     use super::{fill_black, staying, upscale_form};
     use crate::ffmpeg::{format::Pixel, frame};
@@ -4308,24 +4495,36 @@ mod tests {
     #[test]
     fn ai_fast_upscales_in_the_timeline_colors_in_float() {
         assert_eq!(
-            upscale_form(Upscaler::AiFast, Some(Hdr::Pq)),
-            (Depth::Float, Some(Hdr::Pq))
+            upscale_form(Upscaler::AiFast, TimelineSpace::Pq),
+            (Depth::Float, TimelineSpace::Pq)
         );
     }
 
     #[test]
     fn the_macos_scaler_upscales_in_the_timeline_colors_in_float() {
         assert_eq!(
-            upscale_form(Upscaler::Macos, Some(Hdr::Pq)),
-            (Depth::Float, Some(Hdr::Pq))
+            upscale_form(Upscaler::Macos, TimelineSpace::Pq),
+            (Depth::Float, TimelineSpace::Pq)
         );
     }
 
     #[test]
     fn ai_slow_upscales_sdr_in_float() {
         assert_eq!(
-            upscale_form(Upscaler::AiSlow, Some(Hdr::Pq)),
-            (Depth::Float, None)
+            upscale_form(Upscaler::AiSlow, TimelineSpace::Pq),
+            (Depth::Float, TimelineSpace::Sdr)
+        );
+        assert_eq!(
+            upscale_form(Upscaler::AiSlow, TimelineSpace::DaVinciWideGamut),
+            (Depth::Float, TimelineSpace::Sdr)
+        );
+    }
+
+    #[test]
+    fn ai_fast_upscales_davinci_wide_gamut_in_float() {
+        assert_eq!(
+            upscale_form(Upscaler::AiFast, TimelineSpace::DaVinciWideGamut),
+            (Depth::Float, TimelineSpace::DaVinciWideGamut)
         );
     }
 

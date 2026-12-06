@@ -526,6 +526,7 @@ fn work(gpu: &Gpu, net: &Net<Gpu>, (w, h): (u32, u32)) -> Work {
         c: wide,
         stride: wide,
         at: 0,
+        half: false,
     };
     Work {
         input: at(1, 3),

@@ -8,7 +8,7 @@ use crate::cuda::{CudaDevice, PlaneCopy};
 use crate::hw::Kind;
 use crate::player::{AlphaUse, Layout, Picture, Sampling, TitleOver, TitlePicture};
 use crate::thumbs::Image;
-use vidcut_core::model::{AlphaMode, CompositeMode, Grade, Hdr};
+use vidcut_core::model::{AlphaMode, CompositeMode, Grade, Hdr, TimelineSpace};
 use vidcut_core::place::{
     Extent, Level, Mix, MixPart, Mixes, Placing, Program, Working, chain, frame_back, lettered,
 };
@@ -972,14 +972,14 @@ struct Target {
 
 struct Wide {
     size: (u32, u32),
-    hdr: Option<Hdr>,
+    colors: TimelineSpace,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     bind: wgpu::BindGroup,
 }
 
 impl Wide {
-    fn new(gpu: &Gpu, size: (u32, u32), hdr: Option<Hdr>) -> Self {
+    fn new(gpu: &Gpu, size: (u32, u32), space: TimelineSpace) -> Self {
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("vidcut timeline"),
             size: wgpu::Extent3d {
@@ -998,18 +998,14 @@ impl Wide {
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
-        let colors = shader_colors(crate::color::Colors {
-            matrix: crate::color::Matrix::Bt2020,
-            full_range: false,
-            hdr,
-        });
+        let colors = crate::color::timeline_shader(space);
         let g = colors.gamut;
         let floats: [[f64; 4]; 5] = [
             colors.tone,
             [g[0][0], g[0][1], g[0][2], 0.0],
             [g[1][0], g[1][1], g[1][2], 0.0],
             [g[2][0], g[2][1], g[2][2], 0.0],
-            [transfer_of(hdr), colors.linear_scale, 0.0, 0.0],
+            [transfer_of(space), colors.linear_scale, 0.0, 0.0],
         ];
         let bytes: Vec<u8> = floats
             .iter()
@@ -1039,7 +1035,7 @@ impl Wide {
         });
         Self {
             size,
-            hdr,
+            colors: space,
             texture,
             view,
             bind,
@@ -1093,11 +1089,12 @@ impl Below {
     }
 }
 
-fn transfer_of(colors: Option<Hdr>) -> f64 {
+fn transfer_of(colors: TimelineSpace) -> f64 {
     match colors {
-        None => 0.0,
-        Some(Hdr::Pq) => 1.0,
-        Some(Hdr::Hlg) => 2.0,
+        TimelineSpace::Sdr => 0.0,
+        TimelineSpace::Pq => 1.0,
+        TimelineSpace::Hlg => 2.0,
+        TimelineSpace::DaVinciWideGamut => 3.0,
     }
 }
 
@@ -1105,7 +1102,7 @@ fn transfer_of(colors: Option<Hdr>) -> f64 {
 pub struct Screen {
     target: Option<Target>,
     wide: Option<Wide>,
-    drawn_colors: Option<Hdr>,
+    drawn_colors: TimelineSpace,
     moves: Vec<Moves>,
     below: Option<Below>,
     mattes: Vec<[Below; 2]>,
@@ -1224,7 +1221,7 @@ impl Moves {
 
 const MOVING: usize = 8 * 16;
 
-fn motion_bytes(m: &Moving, size: (u32, u32), colors: Option<Hdr>) -> Vec<u8> {
+fn motion_bytes(m: &Moving, size: (u32, u32), colors: TimelineSpace) -> Vec<u8> {
     let Shift {
         upper_in,
         upper,
@@ -1485,7 +1482,7 @@ struct MixDraw<'a, 'm> {
     mattes: &'a [[Below; 2]],
     size: (u32, u32),
     moves: &'a mut std::slice::Iter<'m, Moves>,
-    colors: Option<Hdr>,
+    colors: TimelineSpace,
     kernel: u32,
 }
 
@@ -1720,7 +1717,7 @@ impl Letters {
         }
     }
 
-    fn place(&self, gpu: &Gpu, size: (u32, u32), t: &TitleOver, colors: Option<Hdr>) {
+    fn place(&self, gpu: &Gpu, size: (u32, u32), t: &TitleOver, colors: TimelineSpace) {
         let p = &self.picture;
         let (fw, fh) = (f64::from(p.frame.0.max(1)), f64::from(p.frame.1.max(1)));
         let (sx, sy) = (f64::from(size.0) / fw, f64::from(size.1) / fh);
@@ -1878,7 +1875,7 @@ struct Slot {
     rgb: Option<wgpu::Buffer>,
     rgb_matte: Option<wgpu::Buffer>,
     converted: Option<(wgpu::Texture, (u32, u32, u32))>,
-    converted_from: Option<(std::sync::Weak<Picture>, Option<Hdr>, Program)>,
+    converted_from: Option<(std::sync::Weak<Picture>, TimelineSpace, Program)>,
     composer: Option<blur::Composer>,
     composed_params: Option<wgpu::Buffer>,
     own: Option<wgpu::Texture>,
@@ -1906,7 +1903,7 @@ type D3d11Formats = (
     wgpu::TextureFormat,
 );
 
-pub type Layers<'a> = (&'a [Vec<Placed>], &'a [u32], Option<Hdr>);
+pub type Layers<'a> = (&'a [Vec<Placed>], &'a [u32], TimelineSpace);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drawn {
@@ -2240,7 +2237,7 @@ impl Screen {
         let need_mattes = top_matte_base + mix_mattes_need;
         let floats = self.exported
             || self.scoping
-            || colors.is_some()
+            || !colors.is_sdr()
             || blending
             || has_adj
             || n > 1
@@ -2254,7 +2251,7 @@ impl Screen {
         } else if self
             .wide
             .as_ref()
-            .is_none_or(|w| w.size != size || w.hdr != colors)
+            .is_none_or(|w| w.size != size || w.colors != colors)
         {
             self.wide = Some(Wide::new(gpu, size, colors));
         }
@@ -2537,7 +2534,7 @@ impl Screen {
             };
             let layer = source.as_ref().and_then(|s| s.layer);
             let mattes = layer.map_or(&[][..], |i| self.blurred.layer_mattes(i));
-            self.shots.draw(gpu, source, mattes, &mut encoder);
+            self.shots.draw(gpu, source, mattes, colors, &mut encoder);
         }
         self.shots.settle();
         if let (Some(w), Some(work)) = (wide, &graded) {
@@ -2622,7 +2619,7 @@ impl Screen {
         if self
             .wide
             .as_ref()
-            .is_none_or(|w| w.size != size || w.hdr != colors)
+            .is_none_or(|w| w.size != size || w.colors != colors)
         {
             self.wide = Some(Wide::new(gpu, size, colors));
         }
@@ -2669,7 +2666,13 @@ impl Screen {
         drawn
     }
 
-    fn lettered(&mut self, gpu: &Gpu, titles: &[TitleOver], size: (u32, u32), colors: Option<Hdr>) {
+    fn lettered(
+        &mut self,
+        gpu: &Gpu,
+        titles: &[TitleOver],
+        size: (u32, u32),
+        colors: TimelineSpace,
+    ) {
         self.letters.retain(|l| titles.iter().any(|t| l.shows(t)));
         for t in titles {
             if !self.letters.iter().any(|l| l.shows(t)) {
@@ -2683,7 +2686,7 @@ impl Screen {
         }
     }
 
-    fn keep_after(&mut self, gpu: &Gpu, size: (u32, u32), colors: Option<Hdr>) {
+    fn keep_after(&mut self, gpu: &Gpu, size: (u32, u32), colors: TimelineSpace) {
         if self.output_lut.is_none() {
             self.looked_up = None;
         } else if self.looked_up.as_ref().is_none_or(|l| l.size != size) {
@@ -2751,13 +2754,13 @@ fn keep_canvas(
     kept: &mut Option<Wide>,
     on: bool,
     gpu: &Gpu,
-    (size, colors): ((u32, u32), Option<Hdr>),
+    (size, colors): ((u32, u32), TimelineSpace),
 ) {
     if !on {
         *kept = None;
     } else if kept
         .as_ref()
-        .is_none_or(|d| d.size != size || d.hdr != colors)
+        .is_none_or(|d| d.size != size || d.colors != colors)
     {
         *kept = Some(Wide::new(gpu, size, colors));
     }
@@ -2780,7 +2783,7 @@ fn looked_up(
 fn within(
     layers: &[(&Arc<Picture>, Option<f64>)],
     given: &[Vec<Placed>],
-    timeline: Option<Hdr>,
+    timeline: TimelineSpace,
 ) -> Vec<Vec<Placed>> {
     let n = layers.len().max(given.len());
     (0..n)
@@ -2799,7 +2802,7 @@ fn within(
 
 fn on_timeline<'a>(
     placed: impl IntoIterator<Item = &'a Placed>,
-    timeline: Option<Hdr>,
+    timeline: TimelineSpace,
 ) -> Vec<Placed> {
     placed
         .into_iter()
@@ -2869,7 +2872,7 @@ impl Slot {
         gpu: &Gpu,
         picture: &Arc<Picture>,
         size: (u32, u32),
-        how: (Option<&(Placing, f64)>, u32, Option<Hdr>, f64),
+        how: (Option<&(Placing, f64)>, u32, TimelineSpace, f64),
         encoder: &mut wgpu::CommandEncoder,
     ) -> wgpu::BindGroup {
         self.prepare_with(gpu, picture, size, how, encoder, true)
@@ -2879,7 +2882,7 @@ impl Slot {
         &mut self,
         gpu: &Gpu,
         picture: &Arc<Picture>,
-        timeline: Option<Hdr>,
+        timeline: TimelineSpace,
         encoder: &mut wgpu::CommandEncoder,
     ) -> wgpu::TextureView {
         let size = (picture.width(), picture.height());
@@ -2894,7 +2897,7 @@ impl Slot {
         gpu: &Gpu,
         picture: &Arc<Picture>,
         size: (u32, u32),
-        how: (Option<&(Placing, f64)>, u32, Option<Hdr>, f64),
+        how: (Option<&(Placing, f64)>, u32, TimelineSpace, f64),
         encoder: &mut wgpu::CommandEncoder,
         weave: bool,
     ) -> wgpu::BindGroup {
@@ -4507,7 +4510,7 @@ const KEEP_ALL: [f64; 4] = [-1e6, -1e6, 1e6, 1e6];
 fn halvings(
     picture: &Picture,
     size: (u32, u32),
-    (placing, kernel, ..): (Option<&(Placing, f64)>, u32, Option<Hdr>, f64),
+    (placing, kernel, ..): (Option<&(Placing, f64)>, u32, TimelineSpace, f64),
 ) -> u32 {
     if kernel & WIDENS == 0 || kernel & 7 == 0 {
         return 0;
@@ -4588,7 +4591,7 @@ fn level_floats(level: Option<&Level>) -> Vec<f64> {
     floats
 }
 
-fn lettering_of(map: [f64; 8], keep: [f64; 4], alpha: f64, colors: Option<Hdr>) -> Vec<u8> {
+fn lettering_of(map: [f64; 8], keep: [f64; 4], alpha: f64, colors: TimelineSpace) -> Vec<u8> {
     let [a, b, e, c, d, f, g, h] = map;
     let transfer = transfer_of(colors);
     let mut floats = vec![a, b, e, alpha, c, d, f, 0.0, g, h, transfer, 0.0];
@@ -4751,7 +4754,7 @@ fn params_of(
     size: (u32, u32),
     wide: bool,
     cover: (f64, f64),
-    (placing, kernel, timeline, adds): (Option<&(Placing, f64)>, u32, Option<Hdr>, f64),
+    (placing, kernel, timeline, adds): (Option<&(Placing, f64)>, u32, TimelineSpace, f64),
     (halvings, alpha): (u32, u32),
 ) -> Vec<u8> {
     let colors = shader_colors(picture.colors());
@@ -4776,15 +4779,16 @@ fn params_of(
     let c_off = 128.0 * unit;
     let range = [y_off / code, code / y_span, c_off / code, code / c_span];
     let kg = 1.0 - colors.kr - colors.kb;
-    let hdr = match colors.hdr {
-        None => 0u32,
-        Some(Hdr::Pq) => 1,
-        Some(Hdr::Hlg) => 2,
+    let hdr = if colors.wide_gamut {
+        3u32
+    } else {
+        match colors.hdr {
+            None => 0u32,
+            Some(Hdr::Pq) => 1,
+            Some(Hdr::Hlg) => 2,
+        }
     };
-    let g = match timeline {
-        Some(_) => crate::color::to_bt2020(picture.colors()),
-        None => colors.gamut,
-    };
+    let g = crate::color::to_timeline(picture.colors(), timeline);
     let floats: [[f64; 4]; 8] = [
         place,
         [f64::from(upright.0), f64::from(upright.1), cover.0, cover.1],

@@ -257,6 +257,7 @@ fn half_rows(gpu: &Gpu, n: u32, c: u32) -> View {
         c,
         stride: c,
         at: 0,
+        half: true,
     }
 }
 

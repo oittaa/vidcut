@@ -16,9 +16,10 @@ flowchart TD
   media --> prepare["export::prepare<br>Prepared: outputs and plans"]
   prepare --> colors["as_preferred, availability<br>choose_colors"]
   colors --> run["export::run<br>run_decoding_on per output"]
-  run --> frames["VideoFrames, AudioMix<br>decode, fit, mix"]
+  run --> frames["VideoFrames, AudioMix<br>decode, mix"]
   ahead["vidcut-open<br>next source, opened ahead"] --> frames
-  frames -->|"Out::Picture, Out::Sound"| writer["Writer on vidcut-encode<br>encode, mux, trailer"]
+  frames -->|"DrawIn::Picture, DrawIn::Sound"| painter["Painter on vidcut-draw<br>draw, planes, upload"]
+  painter -->|"Out::Picture, Out::Sound"| writer["Writer on vidcut-encode<br>encode, mux, trailer"]
   writer -->|"rename"| out["output file"]
 ```
 
@@ -82,8 +83,9 @@ GPU preferences:
 Colors:
 
 - `export::choose_colors` picks the dynamic range and the bit depth that the settings leave open (spec D44).
-- The dynamic range follows the timeline color space of the plan (`RenderPlan::colors`).
+- The dynamic range follows the timeline color space of the plan (`RenderPlan::colors`, `TimelineSpace`).
   - With Auto, 8 bits that are set, or that the codec or profile fixes, make the export SDR.
+  - On `TimelineSpace::DaVinciWideGamut`, Auto exports HDR when most of the picture is HDR, else SDR.
 - `render::timeline_colors` resolves the timeline color space. With Auto, the timeline is HDR when most of its picture is HDR.
   - A plan of the whole timeline counts its own pictures. For a plan of a range, `render::auto_colors` counts the pictures of the whole timeline.
 - The bit depth:
@@ -155,8 +157,11 @@ The plan:
 - With GPU decoding on, the export has a GPU decoder of its own (`GpuDecoding::own_decoder`).
 - The export writes a hidden file beside the output (`temp::file`), and renames it on success. An error or a cancel removes the hidden file ([model](model.md#the-vidcut-file)).
 - `encode` opens the muxer and both encoders. It starts the `Writer` on `vidcut-encode`, behind a bounded channel.
-  - Why: an encoder that waits on the GPU does not hold up the decoding of the next pictures.
-- The export thread loops over the frames. `VideoFrames::next_frame` gives the picture, and `AudioMix::read` gives the samples of that frame.
+  - Why: an encoder that waits on the GPU does not hold up the drawing of the next pictures.
+- With video, `encode` moves the `Painter` onto `vidcut-draw`, behind a bounded channel (`DRAW_AHEAD`). `first_run` and `output_light` do the same.
+  - Why: the export thread decodes the next frame while `vidcut-draw` draws the current frame and reads its planes.
+- The export thread loops over the frames. `VideoFrames::next_ready` decodes the layers, and `AudioMix::read_tracks` mixes the sound.
+- `draw_loop` draws each picture, runs `Feed::fed` and forwards pictures, sound and copied packets to `Writer` in order.
 - The writer encodes, puts the HDR metadata into the packets, and interleaves them. At the end, it flushes the encoders and writes the trailer.
 
 **HDR metadata:**
@@ -273,7 +278,7 @@ One render writes all outputs:
   - Each output has its own `Writing`: the alpha layout, the written size, the scaled picture and the `Encoded` buffers.
   - Why: the buffers of one output are not made again for each frame of another output.
 - `VideoFrames` keeps the dynamic metadata of all outputs. `dress` gives each frame only the HDR10+ and Dolby Vision of its own output.
-- Each output has its own `Writer` on its own `vidcut-encode` thread. The export thread sends each picture to each writer, and the samples to each writer with audio.
+- Each output has its own `Writer` on its own `vidcut-encode` thread. `draw_loop` sends each picture to each writer, and the samples to each writer with audio.
 - `encode` returns a `Report` for each file. `export::run` puts them all in the report of the export.
 - The job gives the files of the additional outputs in `JobOutput::more`. The job details show a Writes row for each. The other notes and details are those of output 1.
 
@@ -319,7 +324,7 @@ One render writes all outputs:
 
 **The encoder:**
 
-- The export thread sends `Out::Cut` before a run, and `Out::Packet` for each copied packet. It sends the sound of each frame as before.
+- The export thread sends `DrawIn::Cut` before a run, and `DrawIn::Packet` for each copied packet. `draw_loop` forwards them as `Out::Cut` and `Out::Packet`, with the sound of each frame in order.
 - `VideoFrames::skip` moves the decoders past the copied frames.
 - At `Out::Cut`, the writer drains the encoder and drops it. An encoder that got no frame is dropped without a drain.
 - The next picture opens a new encoder (`Reopen`) with the same settings and GPU frames. Thus each encoded run starts with an IDR ([gotchas](../gotchas.md#ffmpeg-encoding-and-muxing)).
@@ -819,9 +824,11 @@ Cancel:
   - Titles and Text+ share these fonts.
 - `burn::paint` draws one picture for each run of cues that share a place and a style. A popping word is a picture of its own over it.
 - `SubtitleStyle::block_box` places the block. The point of the longest line that `anchor` names goes to the `position`, else to the middle of the picture. Without an anchor, it is the middle. The width comes from the `widest` field of `Laid`. The alignment moves only the shorter lines.
-- The last lines laid out stay in a `ByBytes` with a fixed limit (`laid_line`, `LINES_BYTES`). Why: exports use them, also with no viewer.
+- The last lines laid out stay in a `ByBytes` with a fixed limit (`laid_line`, `LINES_BYTES`). Why: exports use them, also with no viewer. Workers that need the same line wait on the first one instead of drawing it twice.
+- In an export, `Subtitles::burn_ahead` starts `vidcut-burn-N` worker threads that paint up to `BURN_AHEAD` distinct upcoming subtitle keys ahead of the frame loop.
+- Each worker keeps its pictures in `store::global`, and `Subtitles::hold_at` takes the ready pictures for the frame. If no worker has started that frame yet, the caller paints it.
 - The player's `Subtitles` keeps the pictures while the same pieces show (`Subtitles::burned`). Thus a pop draws only its word again.
-- The pictures go onto the frame in the draw of the viewer ([todo](../todo/burn-in-ahead.md)).
+- The pictures go onto the frame in the draw of the viewer.
 
 ## Titles
 

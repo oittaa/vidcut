@@ -72,7 +72,8 @@ pub fn run(
     let codings = [Some(hdr.unwrap_or(Hdr::Pq)), None];
     let sharp = crate::screen::kernel(Some(Sharpness::Medium));
     for coding in codings {
-        let form = (Depth::Sixteen, coding);
+        let space = vidcut_core::model::TimelineSpace::from_hdr(coding);
+        let form = (Depth::Sixteen, space);
         let refs = draw_all(&mut drawn, &source, &clip.path, FULL, (0, form))?;
         let truth = refs.iter().map(bytes).collect::<Result<Vec<_>>>()?;
         let small = match upscalers.is_empty() {
@@ -85,7 +86,7 @@ pub fn run(
                 &source,
                 &clip.path,
                 SMALL,
-                (0, (Depth::Float, coding)),
+                (0, (Depth::Float, space)),
             )?,
             false => Vec::new(),
         };
@@ -126,7 +127,7 @@ pub fn run(
             &source,
             &clip.path,
             FULL,
-            (0, (Depth::Float, coding)),
+            (0, (Depth::Float, space)),
         )?;
         let made_by = |r: Retime| {
             pairs
@@ -168,7 +169,7 @@ pub fn pictures(
     let hdr = crate::color::Source::of(&source[0]).hdr;
     let form = (
         crate::screen::held::Depth::Sixteen,
-        Some(hdr.unwrap_or(Hdr::Pq)),
+        vidcut_core::model::TimelineSpace::from_hdr(Some(hdr.unwrap_or(Hdr::Pq))),
     );
     let mut drawn = None;
     let path = clip.path.as_path();
@@ -409,7 +410,7 @@ pub fn speed(
             Model::Upscaler(u) => upscale_depth(u),
             Model::Retime(_) => crate::screen::held::Depth::Float,
         },
-        coding,
+        vidcut_core::model::TimelineSpace::from_hdr(coding),
     );
     let size = match model {
         Model::Upscaler(_) => SMALL,
@@ -628,7 +629,7 @@ fn float_frame_from(size: (u32, u32), pixel_at: impl Fn(u32, u32) -> f32) -> fra
 fn rgb_float_frame_from(size: (u32, u32), pixel_at: impl Fn(u32, u32) -> [f32; 3]) -> frame::Video {
     let (w, h) = size;
     let mut f = frame::Video::new(crate::ffmpeg::format::Pixel::GBRPF32LE, w, h);
-    crate::screen::held::tag(&mut f, None);
+    crate::screen::held::tag(&mut f, vidcut_core::model::TimelineSpace::Sdr);
     for (plane, channel) in [1, 2, 0].into_iter().enumerate() {
         let stride = f.stride(plane);
         let data = f.data_mut(plane);
@@ -727,7 +728,7 @@ fn round_trip_exr(
         held_f,
         &key_path,
         size,
-        (0, (Depth::Float, None)),
+        (0, (Depth::Float, vidcut_core::model::TimelineSpace::Sdr)),
     )?;
     let rt_px = rgba_floats(&rgb(&round_trip)?);
     let plane_len = (size.0 * size.1) as usize * 4;
@@ -831,7 +832,7 @@ pub fn check_sharing() -> Result<()> {
         Held::new(buffer, (device, queue), on.gpu.id()),
         SIZE,
         Some(0),
-        (Depth::Float, None),
+        (Depth::Float, vidcut_core::model::TimelineSpace::Sdr),
     )?;
     let (adapter, viewer, viewer_queue) =
         crate::screen::device("vidcut share check", crate::gpus::in_use().as_ref())
@@ -950,7 +951,13 @@ pub fn check_macos(dir: &Path, clip: &Clip) -> Result<()> {
             1 => SIDES.1,
             b => LEVELS[b as usize],
         });
-        let picture = rgb_picture(&mut drawn, &bands, &path, small, (0, (Depth::Float, None)))?;
+        let picture = rgb_picture(
+            &mut drawn,
+            &bands,
+            &path,
+            small,
+            (0, (Depth::Float, vidcut_core::model::TimelineSpace::Sdr)),
+        )?;
         let frames = (0..FRAMES)
             .map(|_| crate::export::video::frame_ref(&picture))
             .collect::<Result<Vec<_>>>()?;
@@ -1022,7 +1029,13 @@ fn check_macos_clip(clip: &Clip) -> Result<()> {
                 f,
                 &clip.path,
                 size,
-                (0, (Depth::Float, Some(coding))),
+                (
+                    0,
+                    (
+                        Depth::Float,
+                        vidcut_core::model::TimelineSpace::from_hdr(Some(coding)),
+                    ),
+                ),
             )?;
             Ok(rgba_floats(&rgb(&p)?)
                 .into_iter()
@@ -1034,7 +1047,13 @@ fn check_macos_clip(clip: &Clip) -> Result<()> {
     let mut fed = None;
     let mut held = |px: &[[f32; 3]], keep: fn(f32) -> f32| {
         let f = rgb_float_frame_from(size, |x, y| px[(y * size.0 + x) as usize].map(keep));
-        rgb_picture(&mut fed, &f, &path, size, (0, (Depth::Float, None)))
+        rgb_picture(
+            &mut fed,
+            &f,
+            &path,
+            size,
+            (0, (Depth::Float, vidcut_core::model::TimelineSpace::Sdr)),
+        )
     };
     let ends: Vec<&[[f32; 3]]> = gained.iter().step_by(2).map(Vec::as_slice).collect();
     let inputs = ends
@@ -1152,7 +1171,7 @@ fn check_macos_retime(
     crate::interpolate::get_ready(dir, r, false)?;
     let name = crate::interpolate::name(r);
     let size = FULL;
-    let float = (0, (Depth::Float, None));
+    let float = (0, (Depth::Float, vidcut_core::model::TimelineSpace::Sdr));
     let rows = size.1 / LEVELS.len() as u32;
     let bands = float_frame_from(size, |_, y| LEVELS[(y / rows).min(3) as usize]);
     let bars = |shift: u32| {
@@ -1232,7 +1251,7 @@ pub fn check_float(dir: &Path) -> Result<()> {
         &bands,
         &key_path,
         size,
-        (0, (Depth::Float, None)),
+        (0, (Depth::Float, vidcut_core::model::TimelineSpace::Sdr)),
     )?;
     let moving_a = float_frame_from(size, |x, _| {
         if (64..96).contains(&x) {
@@ -1257,14 +1276,14 @@ pub fn check_float(dir: &Path) -> Result<()> {
         &moving_a,
         &key_path,
         size,
-        (0, (Depth::Float, None)),
+        (0, (Depth::Float, vidcut_core::model::TimelineSpace::Sdr)),
     )?;
     let mov_b_gpu = rgb_picture(
         &mut drawn,
         &moving_b,
         &key_path,
         size,
-        (0, (Depth::Float, None)),
+        (0, (Depth::Float, vidcut_core::model::TimelineSpace::Sdr)),
     )?;
     if !is_float(&bands_gpu) || !is_float(&mov_a_gpu) || !is_float(&mov_b_gpu) {
         return Err(Error::Invalid(
@@ -1330,7 +1349,12 @@ pub fn check_float(dir: &Path) -> Result<()> {
                 0.5,
             )?;
             let Picture::Held(h) = held_out;
-            exr_frame = Some(picture(h, size, None, (Depth::Float, None))?);
+            exr_frame = Some(picture(
+                h,
+                size,
+                None,
+                (Depth::Float, vidcut_core::model::TimelineSpace::Sdr),
+            )?);
         }
     }
 
@@ -1350,7 +1374,7 @@ pub fn check_float(dir: &Path) -> Result<()> {
                 &small_bands,
                 &key_path,
                 small_size,
-                (0, (Depth::Float, None)),
+                (0, (Depth::Float, vidcut_core::model::TimelineSpace::Sdr)),
             )
         })
         .collect::<Result<Vec<_>>>()?;
@@ -1409,7 +1433,12 @@ pub fn check_float(dir: &Path) -> Result<()> {
             scale_bands[2],
             scale_bands[3]
         );
-        let exr_scale_f = picture(first_held, size, None, (Depth::Float, None))?;
+        let exr_scale_f = picture(
+            first_held,
+            size,
+            None,
+            (Depth::Float, vidcut_core::model::TimelineSpace::Sdr),
+        )?;
         let exr_scale_bands = round_trip_exr(&exr_scale_f, size, &LEVELS, exr_name)?;
         println!(
             "  OpenEXR round-trip ({short_label}) bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
@@ -1539,6 +1568,7 @@ fn check_float_clips(dir: &Path) -> Result<()> {
         matrix: crate::color::Matrix::Bt709,
         full_range: true,
         hdr: None,
+        wide_gamut: false,
     });
     let mul3 = |m: [[f64; 3]; 3], c: [f64; 3]| -> [f64; 3] {
         [
@@ -1549,7 +1579,7 @@ fn check_float_clips(dir: &Path) -> Result<()> {
     };
     let to_float_frame = |pixels: &[[f32; 3]]| -> frame::Video {
         let mut f = frame::Video::new(crate::ffmpeg::format::Pixel::GBRPF32LE, w, h);
-        crate::screen::held::tag(&mut f, None);
+        crate::screen::held::tag(&mut f, vidcut_core::model::TimelineSpace::Sdr);
         for (plane, src_ch) in [(0usize, 1usize), (1, 2), (2, 0)] {
             let stride = f.stride(plane);
             let data = f.data_mut(plane);
@@ -1626,9 +1656,18 @@ fn check_float_clips(dir: &Path) -> Result<()> {
             &raw,
             &path,
             size,
-            (0, (Depth::Sixteen, Some(coding))),
+            (
+                0,
+                (
+                    Depth::Sixteen,
+                    vidcut_core::model::TimelineSpace::from_hdr(Some(coding)),
+                ),
+            ),
         )?;
-        let gamut_pq_to_709 = crate::color::output_gamut(Some(coding), None);
+        let gamut_pq_to_709 = crate::color::output_gamut(
+            vidcut_core::model::TimelineSpace::from_hdr(Some(coding)),
+            vidcut_core::model::TimelineSpace::Sdr,
+        );
         let mut seq = Vec::with_capacity(count);
         for f in &rgbs {
             let b = crate::screen::held::rgb(f)?;
@@ -1654,7 +1693,13 @@ fn check_float_clips(dir: &Path) -> Result<()> {
                         px.clone()
                     };
                     let f = to_float_frame(&src);
-                    rgb_picture(&mut d, &f, &key_path, size, (0, (Depth::Float, None)))
+                    rgb_picture(
+                        &mut d,
+                        &f,
+                        &key_path,
+                        size,
+                        (0, (Depth::Float, vidcut_core::model::TimelineSpace::Sdr)),
+                    )
                 })
                 .collect()
         };
@@ -1739,21 +1784,24 @@ fn check_float_clips(dir: &Path) -> Result<()> {
             &gpu_full,
             &PathBuf::from(format!("{name}-small-full")),
             small_size,
-            (0, (Depth::Float, None)),
+            (0, (Depth::Float, vidcut_core::model::TimelineSpace::Sdr)),
         )?;
         let small_clamp = draw_all(
             &mut down_drawn,
             &gpu_clamp,
             &PathBuf::from(format!("{name}-small-clamp")),
             small_size,
-            (0, (Depth::Float, None)),
+            (0, (Depth::Float, vidcut_core::model::TimelineSpace::Sdr)),
         )?;
         let classic_frames = draw_all(
             &mut down_drawn,
             &small_full,
             &PathBuf::from(format!("{name}-classic")),
             size,
-            (sharp, (Depth::Float, None)),
+            (
+                sharp,
+                (Depth::Float, vidcut_core::model::TimelineSpace::Sdr),
+            ),
         )?;
         let classic_px = classic_frames
             .iter()

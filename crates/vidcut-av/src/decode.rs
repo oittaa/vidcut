@@ -422,6 +422,7 @@ pub struct VideoReader {
     decoding: Arc<Decoding>,
     standalone: Option<standalone::Standalone>,
     color_space: vidcut_core::model::ColorSpace,
+    wide_gamut: bool,
     _open: Opened,
 }
 
@@ -1232,6 +1233,7 @@ impl VideoReader {
             decoding: Arc::default(),
             standalone,
             color_space: Default::default(),
+            wide_gamut: false,
             _open: open,
         })
     }
@@ -1313,6 +1315,17 @@ impl VideoReader {
         self.color_space
     }
 
+    pub fn set_wide_gamut(&mut self, wide: bool) {
+        self.wide_gamut = wide;
+        if let Some(f) = self.pending.as_mut() {
+            crate::color::mark_wide_gamut(f, wide);
+        }
+    }
+
+    pub fn wide_gamut(&self) -> bool {
+        self.wide_gamut
+    }
+
     pub fn reading(&self) -> Reading {
         self.reading
     }
@@ -1326,12 +1339,18 @@ impl VideoReader {
                 (Some(min), Some(pts)) if pts < min => {
                     if self.interlaced && self.deinterlacer.is_none() {
                         crate::color::retag(&mut frame, self.color_space);
+                        if self.wide_gamut {
+                            crate::color::mark_wide_gamut(&mut frame, true);
+                        }
                         self.skipped = Some(frame);
                     }
                     continue;
                 }
                 _ => {
                     crate::color::retag(&mut frame, self.color_space);
+                    if self.wide_gamut {
+                        crate::color::mark_wide_gamut(&mut frame, true);
+                    }
                     return Ok(Some(frame));
                 }
             }
