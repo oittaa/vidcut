@@ -146,13 +146,19 @@
   - View > Show Preview Marks turns them on and off (p. 973).
   - A preview mark is a light blue I-beam (p. 974).
   - Shift+I and Shift+O go to a preview mark (p. 974).
+    - Shift+I goes to the first frame of the edit. Shift+O goes to the frame after the last frame of the edit.
   - A drag of a preview mark changes the opposite point (p. 974).
     - Example: a source In, and a timeline In and Out. A drag of the source preview Out to the left moves the timeline Out with it.
+    - The timeline preview Out changes the source Out. The timeline preview In changes the source In. The source preview In changes the timeline In.
+    - A drag away from the other mark stops at the start or the end of the media, or at the start of the timeline.
+    - A drag toward the other mark stops at a range of 1 frame. The changed mark is then on the frame of the other mark.
+    - One undo takes back a drag.
+  - An implied source Out after the end of the media shows no preview mark. Shift+O goes to the last frame of the media.
+  - An implied timeline In before frame 0 shows no preview mark. Shift+I goes to frame 0.
   - vidcut: Show Preview Marks is on by default ([todo](../todo/edit-page.md)).
-  - vidcut: a drag of a preview mark keeps one frame at least and stops at the ends of the media. It is one undo step.
-  - vidcut: with too little media for the timeline range, the preview mark in the jog bar is at the end of the media. The edit also ends there.
+  - vidcut: an implied source In before the start of the media shows no preview mark. Shift+I goes to the first frame of the media.
+  - vidcut: with too little media for the timeline range, the edit ends at the end of the media. An edit with an implied timeline In before frame 0 is refused.
   - vidcut: a timeline clip in the Source Viewer gives no preview mark.
-  - vidcut: a timeline Out with too few frames before it for the source marks gives no preview mark. The edit is refused.
   - vidcut: in the jog bar, a drag takes the preview mark before an In or Out handle at the same distance.
   - vidcut: `marks.get` with `media` gives the preview mark. `gui.timeline` with `preview_marks` turns the preview marks off and on.
 - **Duration field:**

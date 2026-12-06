@@ -33,8 +33,9 @@
 - Measure timeline split Outs: the end of each part, and the lines on the Timeline Ruler.
 - Measure a drop with split marks where the other part would start before frame 0.
 - Measure preview marks with split marks.
-- Measure Show Preview Marks in a new project, the stops of a preview mark drag, and a preview mark with too little media.
-- Measure the preview mark of a timeline Out with too few frames before it.
+- Measure Show Preview Marks in a new project.
+- Measure an edit with an implied timeline In before frame 0.
+- Measure the preview mark of an implied source In before the start of the media.
 - The gap delete of the Edit page ripples only the tracks with Sync Lock on (p. 912).
 - Insert of the Edit page: with both controls off on the destination tracks, V2 and A2 stay, also with their own controls on.
 - Measure more drops above the top video track with an audio track of the number of the new video track.

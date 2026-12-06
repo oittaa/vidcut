@@ -1052,7 +1052,7 @@ impl Workspace {
         })
     }
 
-    pub(super) fn implied_mark(&self, p: &Project) -> Option<(String, Implied)> {
+    fn implied_media<'a>(&self, p: &'a Project) -> Option<&'a vidcut_core::model::Media> {
         let s = &self.snap;
         let mode = match s.viewer.is_source() {
             true => s.viewer,
@@ -1063,9 +1063,13 @@ impl Workspace {
         if self.effects_page.page != Page::Edit || mode != ViewerMode::SourceClip || opened {
             return None;
         }
-        let m = p.media(media)?;
+        p.media(media)
+    }
+
+    pub(super) fn implied_mark(&self, p: &Project) -> Option<(String, Implied)> {
+        let m = self.implied_media(p)?;
         let implied = vidcut_core::ops::implied::implied(p, m, &m.marks)?;
-        Some((media.to_string(), implied))
+        Some((m.id.clone(), implied))
     }
 
     pub(super) fn preview_mark(&self, p: &Project) -> Option<(String, Implied)> {
@@ -2825,7 +2829,9 @@ impl Workspace {
     }
 
     fn implied_frame(&self, is_in: bool, on_timeline: bool) -> Option<i64> {
-        let (_, i) = self.implied_mark(self.project()?)?;
+        let p = self.project()?;
+        let m = self.implied_media(p)?;
+        let i = vidcut_core::ops::implied::reached(p, m, &m.marks)?;
         (i.is_in() == is_in && i.on_timeline() == on_timeline).then_some(i.frame())
     }
 
@@ -2864,9 +2870,7 @@ impl Workspace {
                 let mark = if is_in {
                     m.marks.mark_in.or_else(|| self.implied_frame(true, false))
                 } else {
-                    (m.marks.mark_out)
-                        .or_else(|| self.implied_frame(false, false))
-                        .map(|o| o - 1)
+                    (m.marks.mark_out.map(|o| o - 1)).or_else(|| self.implied_frame(false, false))
                 };
                 let tape = matches!(
                     self.snap.viewer,
@@ -2882,9 +2886,7 @@ impl Workspace {
                 let mark = if is_in {
                     marks.mark_in.or_else(|| self.implied_frame(true, true))
                 } else {
-                    (marks.mark_out)
-                        .or_else(|| self.implied_frame(false, true))
-                        .map(|o| o - 1)
+                    (marks.mark_out.map(|o| o - 1)).or_else(|| self.implied_frame(false, true))
                 };
                 if let Some(f) = mark {
                     self.seek(PlayerId::Timeline, f, false);
