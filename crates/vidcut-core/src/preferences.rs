@@ -995,8 +995,9 @@ impl Default for Cache {
     }
 }
 
-/// The LUTs that the menus list: the `.cube` and `.vlt` files in vidcut's LUT
-/// folder (`luts.list` names it) and in these folders, with their subfolders.
+/// The LUTs that the menus list: the `.cube`, `.vlt`, `.clf` and `.xml` files
+/// in vidcut's LUT folder (`luts.list` names it) and in these folders, with
+/// their subfolders.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct LutPrefs {

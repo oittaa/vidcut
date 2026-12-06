@@ -808,18 +808,20 @@ pub struct Settings {
     /// What the render cache makes for the viewer; left out when `off`.
     #[serde(default, skip_serializing_if = "RenderCache::is_off")]
     pub render_cache: RenderCache,
-    /// The `.cube` or `.vlt` file that the pictures of each clip go through
-    /// just after their conversion into the timeline color space, when its
-    /// media has no input LUT of its own. Left out when there is none.
+    /// The `.cube`, `.vlt`, `.clf` or `.xml` file that the pictures of each
+    /// clip go through just after their conversion into the timeline color
+    /// space, when its media has no input LUT of its own. Left out when there
+    /// is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_lut: Option<PathBuf>,
-    /// The `.cube` or `.vlt` file that the whole timeline goes through after
-    /// its subtitles, before each output's colors. Left out when there is none.
+    /// The `.cube`, `.vlt`, `.clf` or `.xml` file that the whole timeline goes
+    /// through after its subtitles, before each output's colors. Left out when
+    /// there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_lut: Option<PathBuf>,
-    /// The `.cube` or `.vlt` file that the monitored picture goes through after
-    /// every other step. It is only for monitoring: no export gets it. Left out
-    /// when there is none.
+    /// The `.cube`, `.vlt`, `.clf` or `.xml` file that the monitored picture
+    /// goes through after every other step. It is only for monitoring: no
+    /// export gets it. Left out when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_monitor_lut: Option<PathBuf>,
     /// The LUT that the viewer of the Color page goes through after every
@@ -980,7 +982,7 @@ pub enum MonitorLut {
     /// No LUT.
     #[default]
     None,
-    /// This `.cube` or `.vlt` file.
+    /// This `.cube`, `.vlt`, `.clf` or `.xml` file.
     File(PathBuf),
 }
 
@@ -1319,10 +1321,10 @@ pub struct Media {
     /// says in their place, for a file whose tags are wrong.
     #[serde(default, skip_serializing_if = "ColorSpace::is_tagged")]
     pub color_space: ColorSpace,
-    /// The `.cube` or `.vlt` file that its pictures go through just after their
-    /// conversion into the timeline color space. Each of its clips on the
-    /// timeline gets it in place of the project's input LUT. Left out when
-    /// there is none.
+    /// The `.cube`, `.vlt`, `.clf` or `.xml` file that its pictures go through
+    /// just after their conversion into the timeline color space. Each of its
+    /// clips on the timeline gets it in place of the project's input LUT. Left
+    /// out when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_lut: Option<PathBuf>,
     /// How the alpha channel of its pictures is read. Left out while it is

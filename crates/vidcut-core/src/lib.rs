@@ -3,6 +3,7 @@ pub mod auto_color;
 pub mod automation;
 pub mod catalog;
 pub mod change;
+pub mod clf;
 pub mod color_spaces;
 pub mod composition;
 pub mod compressor;
