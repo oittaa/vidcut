@@ -836,7 +836,7 @@ pub enum Request {
 
     /// Tracks with their clips and gaps (frames plus timecodes). A clip of a
     /// link group gives its `link` number, and a clip of a multicam clip its
-    /// `angle`.
+    /// `angle`. A changed Output Sizing gives `output_sizing`.
     #[serde(rename = "timeline.get")]
     TimelineGet {
         #[serde(default)]
@@ -4319,7 +4319,7 @@ pub enum Request {
     },
     /// Put the grade of clips, or with `timeline` the timeline grade, back
     /// at its usual value: one corrector at its usual values, with no
-    /// keyframes. With `node`, only that corrector goes back to its usual
+    /// keyframes. The timeline grade takes its Output Sizing with it. With `node`, only that corrector goes back to its usual
     /// values and its usual Key Output. With `keep_nodes`, each corrector
     /// does, and the nodes and their links stay. With `node` or
     /// `keep_nodes`, the keyframes stay, and the values go back where
@@ -4351,9 +4351,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         all_layers: bool,
         /// With `node`: only the values of this palette go back. Left out:
-        /// all of them. `sizing` takes no `node`: the Input Sizing of the
-        /// clips goes back to its usual values, at the keyframe on or before
-        /// `at` when it has keyframes.
+        /// all of them. `sizing` resets a sizing to its usual values, at the
+        /// keyframe on or before `at` when it has keyframes: the Input
+        /// Sizing of the clips, with `timeline` the Output Sizing and its
+        /// blanking, or with `node` the Node Sizing and Key Lock of that
+        /// corrector.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         palette: Option<GradePalette>,
         /// With `node`, in place of `palette`: only the Auto Color tool of
@@ -4831,18 +4833,42 @@ pub enum Request {
         node: u32,
         with: u32,
     },
-    /// Change the Input Sizing of a clip: a transform of its picture after
-    /// its transform and its stabilization, before its effects and its
-    /// grade. With keyframes, the change goes to the keyframe on or before
-    /// `at`. Before the first keyframe, it goes to the values of the clip.
-    /// Without keyframes, `at` changes nothing.
+    /// Change a sizing of the Sizing palette. Input Sizing, of a `clip`:
+    /// a transform of its picture after its transform and its
+    /// stabilization, before its effects and its grade. Output Sizing,
+    /// with `timeline`: a transform of the whole picture of the open
+    /// timeline after the subtitles, and its blanking. Node Sizing, with
+    /// `node`: a transform of the result of that corrector. With
+    /// keyframes, the change goes to the keyframe on or before `at`.
+    /// Before the first keyframe, it goes to the values of its own. Without
+    /// keyframes, `at` changes nothing.
     #[serde(rename = "grade.sizing.set")]
     GradeSizingSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         clip: Option<ClipRef>,
+        /// The Output Sizing of the open timeline, in place of a clip. With
+        /// `node`, the Node Sizing of a corrector of the timeline grade.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
+        /// With `node`: the node stack layer of the clip grade, from 1 to
+        /// the project's `node_stack_layers` count. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// With `node`: the Pre-Clip or Post-Clip grade of the color group
+        /// of the clip, in place of its clip grade.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<GroupGrade>,
+        /// The Node Sizing of this corrector, from 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
         /// Left out: the playhead. Needed with keyframes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
+        /// An Input Sizing preset of the clip, or an Output Sizing preset
+        /// with `timeline` (see `sizing.presets.list`). Its values go in
+        /// first. The other values of the request change them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preset: Option<String>,
         /// How far the picture moves to the right, in widths of the frame,
         /// from -4 to 4.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4867,6 +4893,40 @@ pub enum Request {
         flip_horizontal: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         flip_vertical: Option<bool>,
+        /// With `node`: Key Lock. Off, the key of the node moves with the
+        /// picture. On, the key stays, and other parts of the frame move
+        /// into it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key_lock: Option<bool>,
+        /// With `timeline`: the blanking bar at the top, in pixels of the
+        /// timeline, from 0 to its height.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        top: Option<f64>,
+        /// With `timeline`: the blanking bar at the right, in pixels of the
+        /// timeline, from 0 to its width.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        right: Option<f64>,
+        /// With `timeline`: the blanking bar at the bottom, in pixels of the
+        /// timeline, from 0 to its height.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bottom: Option<f64>,
+        /// With `timeline`: the blanking bar at the left, in pixels of the
+        /// timeline, from 0 to its width.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left: Option<f64>,
+        /// With `timeline`: Smooth. On, a pixel on the edge of a bar is black
+        /// by the part of it that the bar covers.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        smooth: Option<bool>,
+    },
+    /// Timeline > Output Blanking: set the blanking of the Output Sizing of
+    /// the open timeline to bars that give the picture the `ratio`. The
+    /// bars go on the long sides only. Left out: Reset, no bars.
+    #[serde(rename = "timeline.blanking")]
+    TimelineBlanking {
+        /// 1.33, 1.66, 1.77, 1.85, 2.00, 2.35, 2.39 or 2.40.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ratio: Option<f64>,
     },
     /// Add a keyframe at `at` to a corrector or a key mixer of the grade of
     /// a clip, or with `timeline` of the timeline grade. On a clip, it goes
@@ -4898,9 +4958,10 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
-        /// The Input Sizing keyframes of the clip, in the Sizing track, in
-        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
-        /// `node` or `window`.
+        /// The keyframes of a sizing, in place of the keyframes of the
+        /// nodes: the Input Sizing track of the clip, with `timeline` the
+        /// Output Sizing track, or with `node` the Node Format track of
+        /// that corrector. Not with `window`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         sizing: bool,
         /// Left out: the playhead.
@@ -4939,9 +5000,10 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
-        /// The Input Sizing keyframes of the clip, in the Sizing track, in
-        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
-        /// `node` or `window`.
+        /// The keyframes of a sizing, in place of the keyframes of the
+        /// nodes: the Input Sizing track of the clip, with `timeline` the
+        /// Output Sizing track, or with `node` the Node Format track of
+        /// that corrector. Not with `window`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
@@ -4983,9 +5045,10 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
-        /// The Input Sizing keyframes of the clip, in the Sizing track, in
-        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
-        /// `node` or `window`.
+        /// The keyframes of a sizing, in place of the keyframes of the
+        /// nodes: the Input Sizing track of the clip, with `timeline` the
+        /// Output Sizing track, or with `node` the Node Format track of
+        /// that corrector. Not with `window`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
@@ -5023,9 +5086,10 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
-        /// The Input Sizing keyframes of the clip, in the Sizing track, in
-        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
-        /// `node` or `window`.
+        /// The keyframes of a sizing, in place of the keyframes of the
+        /// nodes: the Input Sizing track of the clip, with `timeline` the
+        /// Output Sizing track, or with `node` the Node Format track of
+        /// that corrector. Not with `window`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
@@ -6640,6 +6704,35 @@ pub enum Request {
     /// Delete one of your looks. Built-in looks can't be deleted.
     #[serde(rename = "looks.delete")]
     LooksDelete { kind: LookKind, name: String },
+    /// Your Input Sizing and Output Sizing presets, `kind`'s only if given.
+    /// They are TOML files in the folder `sizing` of the config folder, the
+    /// same in each project. A file that can't be read is left out and
+    /// listed in `refused` with why. `grade.sizing.set` with `preset`
+    /// applies one.
+    #[serde(rename = "sizing.presets.list")]
+    SizingPresetsList {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<crate::sizing_presets::SizingPresetKind>,
+    },
+    /// Save a Sizing preset: Save As New Preset, or with `overwrite` Update
+    /// Preset.
+    #[serde(rename = "sizing.presets.save")]
+    SizingPresetsSave {
+        kind: crate::sizing_presets::SizingPresetKind,
+        /// Not empty, and without / \ : * ? " < > |.
+        name: String,
+        #[serde(flatten)]
+        preset: crate::sizing_presets::SizingPreset,
+        /// Replace your preset of that name.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        overwrite: bool,
+    },
+    /// Delete one of your Sizing presets.
+    #[serde(rename = "sizing.presets.delete")]
+    SizingPresetsDelete {
+        kind: crate::sizing_presets::SizingPresetKind,
+        name: String,
+    },
     /// Which GPU encoders work here (cached; `refresh` re-tests).
     #[serde(rename = "encoders.list")]
     EncodersList {
@@ -7482,6 +7575,9 @@ pub enum Request {
         /// of the Hue and Sat curves. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         curve_mode: Option<CurveMode>,
+        /// The mode of the Sizing palette. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sizing_mode: Option<SizingMode>,
         /// The window that the Window palette shows, from 0. Left out, it
         /// stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8172,6 +8268,21 @@ pub enum CurveEdit {
     Green,
     /// The link is off, and the blue curve changes alone.
     Blue,
+}
+
+/// The mode of the Sizing palette: what its controls change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SizingMode {
+    /// The transform of the clip in the Inspector (`picture.set`).
+    Edit,
+    /// The Input Sizing of the clip.
+    #[default]
+    Input,
+    /// The Output Sizing of the timeline and its blanking.
+    Output,
+    /// The Node Sizing of the current node.
+    Node,
 }
 
 /// The curve that the Curves palette shows.
@@ -12845,6 +12956,9 @@ impl Request {
                 | Self::LooksList { .. }
                 | Self::LooksSave { .. }
                 | Self::LooksDelete { .. }
+                | Self::SizingPresetsList { .. }
+                | Self::SizingPresetsSave { .. }
+                | Self::SizingPresetsDelete { .. }
                 | Self::LutsList {}
                 | Self::EncodersList { .. }
                 | Self::DecodersList {}
@@ -12958,6 +13072,9 @@ impl Request {
                     | Self::LooksList { .. }
                     | Self::LooksSave { .. }
                     | Self::LooksDelete { .. }
+                    | Self::SizingPresetsList { .. }
+                    | Self::SizingPresetsSave { .. }
+                    | Self::SizingPresetsDelete { .. }
                     | Self::LutsList {}
                     | Self::EncodersList { .. }
                     | Self::DecodersList {}

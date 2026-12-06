@@ -586,22 +586,31 @@ pub fn describe_at(
             group_grade(&d).unwrap_or_default(),
             d.clips("clips")
         ),
-        "grade.sizing.set" => format!("Change the Input Sizing of {}", d.clips("clip")),
+        "grade.sizing.set" if d.params["preset"].is_string() => {
+            format!(
+                "Apply the preset {} to {}",
+                d.text("preset"),
+                sized(&d, "clip")
+            )
+        }
+        "grade.sizing.set" => format!("Change {}", sized(&d, "clip")),
         "grade.keys.add" if d.flag("sizing") => {
-            format!("Add an Input Sizing keyframe to {}", d.clips("clip"))
+            format!("Add a keyframe to {}", sized(&d, "clip"))
         }
         "grade.keys.set" if d.flag("sizing") => {
-            format!("Change Input Sizing keyframes of {}", d.clips("clip"))
+            format!("Change keyframes of {}", sized(&d, "clip"))
         }
-        "grade.keys.move" if d.flag("sizing") => {
-            format!("Move Input Sizing keyframes of {}", d.clips("clip"))
-        }
+        "grade.keys.move" if d.flag("sizing") => format!("Move keyframes of {}", sized(&d, "clip")),
         "grade.keys.remove" if d.flag("sizing") => {
-            format!("Remove Input Sizing keyframes of {}", d.clips("clip"))
+            format!("Remove keyframes of {}", sized(&d, "clip"))
         }
         "grade.clear" if d.params["palette"] == "sizing" => {
-            format!("Reset the Input Sizing of {}", d.clips("clips"))
+            format!("Reset {}", sized(&d, "clips"))
         }
+        "timeline.blanking" if d.params["ratio"].is_number() => {
+            format!("Set the Output Blanking to {}", d.text("ratio"))
+        }
+        "timeline.blanking" => "Reset the Output Blanking".into(),
         "grade.set" => format!("Change the grade of {}", d.clips("clips")),
         "grade.clear" if d.flag("auto_color") => {
             format!("Reset the Auto Color of {}", d.clips("clips"))
@@ -1097,6 +1106,15 @@ fn asked(d: &Words) -> (&'static str, &'static str) {
         Some("slide") => ("a slide", "slides"),
         Some("smooth_cut") => ("a smooth cut", "smooth cuts"),
         _ => ("a dissolve", "dissolves"),
+    }
+}
+
+fn sized(d: &Words, key: &str) -> String {
+    match (d.params["node"].as_u64(), d.flag("timeline")) {
+        (Some(n), true) => format!("the Node Sizing of node {n} of the timeline grade"),
+        (Some(n), false) => format!("the Node Sizing of node {n} of {}", d.clips(key)),
+        (None, true) => "the Output Sizing".into(),
+        (None, false) => format!("the Input Sizing of {}", d.clips(key)),
     }
 }
 

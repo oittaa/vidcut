@@ -663,7 +663,7 @@ fn work(n: usize, queue: &Queue, done: &Sender<(TileKey, u64, Image)>, ctx: &egu
                         piece,
                         job.fps,
                         (job.width, job.key.height),
-                        (None, None, None),
+                        (None, None, None, None),
                     )
                     .ok()
             });

@@ -597,6 +597,7 @@ pub struct Shown {
     pub colors: Option<vidcut_core::model::Hdr>,
     pub output_lut: Option<crate::screen::Lut>,
     pub timeline_grade: Option<vidcut_core::model::Grade>,
+    pub output_sizing: Option<vidcut_core::model::OutputSizing>,
     pub size: (u32, u32),
 }
 

@@ -55,6 +55,7 @@ pub mod rich;
 pub mod sequence;
 pub mod shared;
 pub mod shortcuts;
+pub mod sizing_presets;
 pub mod slate;
 pub mod speakers;
 pub mod stabilize;

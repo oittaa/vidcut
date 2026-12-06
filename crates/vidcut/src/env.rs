@@ -610,7 +610,7 @@ impl Env for AvEnv {
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
         let size = (plan.width, plan.height);
-        let colors = (plan.colors, None, None);
+        let colors = (plan.colors, None, None, None);
         let (w, h, pixels) =
             vidcut_av::export::still::floats_sized(piece, plan.fps, size, colors, decoder.as_ref())
                 .map_err(av_error)?;
@@ -647,7 +647,7 @@ impl Env for AvEnv {
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
         let size = (plan.width, plan.height);
-        let colors = (plan.colors, None, None);
+        let colors = (plan.colors, None, None, None);
         let (w, h, pixels) =
             vidcut_av::export::still::floats_sized(piece, plan.fps, size, colors, decoder.as_ref())
                 .map_err(av_error)?;
@@ -829,7 +829,7 @@ impl Env for AvEnv {
             .first()
             .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
-        let colors = (plan.colors, None, None);
+        let colors = (plan.colors, None, None, None);
         let (w, h, pixels) = vidcut_av::export::still::floats_sized(
             piece,
             plan.fps,
@@ -1032,6 +1032,13 @@ impl Env for AvEnv {
 
     fn looks(&self, kind: vidcut_core::looks::LookKind) -> vidcut_core::looks::Listing {
         vidcut_core::looks::read(&vidcut_core::looks::dir(), kind)
+    }
+
+    fn sizing_presets(
+        &self,
+        kind: vidcut_core::sizing_presets::SizingPresetKind,
+    ) -> vidcut_core::sizing_presets::Listing {
+        vidcut_core::sizing_presets::read(&vidcut_core::sizing_presets::dir(), kind)
     }
 
     fn proxy_rules(&self) -> vidcut_core::preferences::Proxies {

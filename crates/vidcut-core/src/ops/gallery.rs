@@ -404,6 +404,9 @@ fn held(d: &mut GradeNode, frame: i64) {
 
 fn frozen(p: &Project, mut g: Grade, frame: i64) -> Grade {
     let profile = p.settings.dynamics_profile;
+    for d in nodes_mut(&mut g).filter(|d| d.shared.is_none()) {
+        d.sizing.track = d.sizing.track.sampled(frame as f64);
+    }
     for d in nodes_mut(&mut g).filter(|d| d.shared.is_none() && !d.key_frames().is_empty()) {
         let k = d.key_here(frame, GradeKeyKind::Static, profile);
         for w in &mut d.windows {
@@ -460,6 +463,16 @@ fn placed(g: &mut Grade, from: &StillSource, to: &StillSource, by: Option<i64>) 
                     w.track = w.track.as_ref().and_then(|t| t.held(from.at));
                 }
             }
+        }
+    }
+    for d in nodes_mut(g) {
+        let s = &mut d.sizing.track;
+        match by {
+            Some(by) => s.map_key_frames(|f| f + by),
+            None => *s = s.sampled(from.at as f64),
+        }
+        if !(s.keys.iter()).any(|k| (to.first..=to.last).contains(&k.frame)) {
+            *s = s.sampled(to.first as f64);
         }
     }
     for d in nodes_mut(g).filter(|d| !d.key_frames().is_empty()) {

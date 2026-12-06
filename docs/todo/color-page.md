@@ -7,8 +7,8 @@
 - The qualifier picker: measure if it reads the input or the output of the node.
 - Find why the LUM picker of Resolve sets Lum up to 0.001 higher than vidcut in 3 of 5 cases.
 - Find why a channel value exactly on a hard RGB edge gives the key 1 in one case and 0 in another.
-- Pitch and Yaw of Input Sizing. Measure their result first.
-- The other modes of the Sizing palette: Edit, Output, Node and Reference Sizing, and the Input Sizing presets.
+- Pitch and Yaw of Input, Output and Node Sizing. Measure their result first.
+- Override input scaling and Override output scaling of Image Scaling, and the Input Sizing Preset of Clip Attributes.
 - Measure the order of Width, Height and the flips against Rotate in Input Sizing.
 - Measure the filter of Input Sizing, and the place of a stabilization between Edit Sizing and Input Sizing.
 - Measure the blend between two Input Sizing keyframes.

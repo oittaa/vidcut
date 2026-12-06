@@ -156,6 +156,7 @@ pub(super) struct Pipes {
     key_levels: wgpu::RenderPipeline,
     mask_tint: wgpu::RenderPipeline,
     shot: wgpu::RenderPipeline,
+    blank: wgpu::RenderPipeline,
 }
 
 impl Pipes {
@@ -291,6 +292,7 @@ impl Pipes {
             key_levels: pipeline(&plain, "fs_key_levels"),
             mask_tint: pipeline(&plain, "fs_mask_tint"),
             shot: pipeline(&plain, "fs_shot"),
+            blank: pipeline(&plain, "fs_blank"),
             layout,
             reading,
         }
@@ -3333,7 +3335,74 @@ fn pass_into(
             (&scratch[0], [MIX_CLEAR, f64::from(*channel), 1.0], None),
             encoder,
         ),
+        GradePass::Size { on, sizing } => {
+            let size = at[*on].texture.size();
+            let size = (size.width, size.height);
+            let to = (&scratch[0].view, wgpu::Color::TRANSPARENT);
+            sized_into(gpu, (&at[*on].view, size), to, sizing, encoder);
+            encoder.copy_texture_to_texture(
+                scratch[0].texture.as_image_copy(),
+                at[*on].texture.as_image_copy(),
+                at[*on].texture.size(),
+            );
+        }
+        GradePass::Fill { to, value } => {
+            let v = *value;
+            let fill = wgpu::Color {
+                r: v,
+                g: v,
+                b: v,
+                a: v,
+            };
+            drop(begin(encoder, &at[*to].view, Some(fill)));
+        }
     }
+}
+
+pub(super) fn sized_into(
+    gpu: &Gpu,
+    (from, (w, h)): (&wgpu::TextureView, (u32, u32)),
+    (to, clear): (&wgpu::TextureView, wgpu::Color),
+    sizing: &vidcut_core::model::Sizing,
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let (fw, fh) = (f64::from(w), f64::from(h));
+    let [a, b, e, c, d, f, ..] = vidcut_core::place::sized_back(sizing, (fw, fh));
+    let level = Level {
+        back: [a / fw, b / fw, e / fw, c / fh, d / fh, f / fh, 0.0, 0.0],
+        ..Level::centered((w, h), (w, h))
+    };
+    let bind = whole_bind(gpu, from, (w, h), level, super::RESIZE | super::WIDENS);
+    let mut pass = begin(encoder, to, Some(clear));
+    pass.set_pipeline(&gpu.wide_drawing.placed);
+    pass.set_bind_group(0, &bind, &[]);
+    pass.draw(0..3, 0..1);
+}
+
+pub(super) fn blanked_into(
+    gpu: &Gpu,
+    (from, to): (&wgpu::TextureView, &wgpu::TextureView),
+    (b, [x, y]): (&vidcut_core::model::Blanking, [f64; 2]),
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let bars = [b.top * y, b.right * x, b.bottom * y, b.left * x];
+    let bytes = float_bytes(&[
+        bars[0],
+        bars[1],
+        bars[2],
+        bars[3],
+        flag(b.smooth),
+        0.0,
+        0.0,
+        0.0,
+    ]);
+    draw_step(
+        gpu,
+        (&gpu.blur().blank, &bytes[..]),
+        Views::same(from),
+        to,
+        encoder,
+    );
 }
 
 fn graded_into(

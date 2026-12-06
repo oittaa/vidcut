@@ -6512,14 +6512,15 @@ fn speed_section(
 
 impl Workspace {
     fn chosen(&self) -> Vec<Chosen> {
+        self.chosen_of(&self.snap.selection.clips)
+    }
+
+    fn chosen_of(&self, ids: &[String]) -> Vec<Chosen> {
         let Some(p) = self.project_shared() else {
             return Vec::new();
         };
         let wanted = self.picture_wanted();
-        self.snap
-            .selection
-            .clips
-            .iter()
+        ids.iter()
             .filter_map(|id| {
                 let (ti, ci) = p.find_clip(id)?;
                 let c = &p.tracks[ti].clips[ci];
@@ -8166,6 +8167,20 @@ impl Workspace {
             self.close_forms();
         }
         self.inspector.seen = Some(now);
+    }
+
+    pub(super) fn edit_sizing(&mut self, ui: &mut egui::Ui, id: &str) {
+        let chosen = self.chosen_of(&[id.to_string()]);
+        let Some(p) = self.project_shared().filter(|_| !chosen.is_empty()) else {
+            ui.label(dim("No Clip at the Playhead"));
+            return;
+        };
+        let at = self.snap.timeline.position;
+        let mut acts = Vec::new();
+        transform(ui, &self.inspector, &p, at, &chosen, &mut acts);
+        for act in acts {
+            self.inspect(act, (&chosen, &[], &[]));
+        }
     }
 
     pub(super) fn inspector_commits(&self) -> bool {

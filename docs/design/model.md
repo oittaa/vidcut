@@ -1189,6 +1189,15 @@ Writing:
 - The editor reads looks through `Env::looks`, which only `AvEnv` fills. Thus tests give their own folder.
 - `looks.list`, `looks.save` and `looks.delete` are projectless. `track.set`, `titles.add`, `titles.set` and `subtitles.transcribe` take a `look` by name.
 
+## Sizing presets
+
+- Sizing presets are named values of Input Sizing or Output Sizing ([spec §8.35](../spec/framing.md#835-sizing-pp-148-295296-3404-3455-34593460-34983502)). They are not in the project.
+- `SizingPreset` holds a `Sizing`, and for Output Sizing a `Blanking`. `sizing_presets::checked` checks them as `grade.sizing.set` does.
+- The presets are TOML files under `sizing_presets::dir`, one folder for each `SizingPresetKind`.
+- `sizing_presets::read` lists the presets of a folder. A file that fails to parse or check goes in `Listing::refused`, with the reason.
+- The editor reads presets through `Env::sizing_presets`, which only `AvEnv` fills.
+- `sizing.presets.list`, `sizing.presets.save` and `sizing.presets.delete` are projectless. `grade.sizing.set` takes a `preset` by name.
+
 ## OpenTimelineIO
 
 ```mermaid

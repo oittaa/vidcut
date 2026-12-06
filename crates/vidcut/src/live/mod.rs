@@ -112,6 +112,7 @@ pub enum GuiChange {
     Primaries(PrimariesView),
     Curve(vidcut_core::request::CurveEdit),
     CurveMode(vidcut_core::request::CurveMode),
+    SizingMode(vidcut_core::request::SizingMode),
     Window(usize),
     TrackerFinds(Vec<vidcut_core::model::WindowFind>),
     TrackerFrame(bool),
@@ -227,6 +228,7 @@ pub struct GuiState {
     pub primaries: PrimariesView,
     pub curve: vidcut_core::request::CurveEdit,
     pub curve_mode: vidcut_core::request::CurveMode,
+    pub sizing_mode: vidcut_core::request::SizingMode,
     pub window: usize,
     pub tracker_finds: Vec<vidcut_core::model::WindowFind>,
     pub tracker_frame: bool,
@@ -3133,6 +3135,7 @@ impl Live {
                     | "presets.list"
                     | "presets.get"
                     | "looks.list"
+                    | "sizing.presets.list"
                     | "luts.list"
                     | "encoders.list"
                     | "jobs.list"
@@ -4179,6 +4182,7 @@ impl Live {
                 primaries,
                 curve,
                 curve_mode,
+                sizing_mode,
                 window,
                 tracker_finds,
                 tracker_frame,
@@ -4200,6 +4204,7 @@ impl Live {
                     .chain(primaries.map(GuiChange::Primaries))
                     .chain(curve.map(GuiChange::Curve))
                     .chain(curve_mode.map(GuiChange::CurveMode))
+                    .chain(sizing_mode.map(GuiChange::SizingMode))
                     .chain(window.map(GuiChange::Window))
                     .chain(tracker_finds.map(GuiChange::TrackerFinds))
                     .chain(tracker_frame.map(GuiChange::TrackerFrame))

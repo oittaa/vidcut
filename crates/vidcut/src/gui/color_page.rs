@@ -5,9 +5,9 @@ use egui_phosphor::regular as icon;
 use serde_json::{Map, Value, json};
 use vidcut_av::screen::{ShotsOf, ShotsWanted};
 use vidcut_core::model::{
-    BlendMode, Corrector, Grade, GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix,
-    KeyOutput, MATTE_KEYS, Picture, Project, Qualifier, QualifierMode, Settings, SharedNode,
-    Sizing, WindowKind, WindowMove,
+    Blanking, BlendMode, Corrector, Grade, GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput,
+    KeyMix, KeyOutput, MATTE_KEYS, Picture, Project, Qualifier, QualifierMode, Settings,
+    SharedNode, Sizing, WindowKind, WindowMove,
 };
 use vidcut_core::ops::color_groups;
 use vidcut_core::ops::grade::{GradeOf, checked, corrector_checked, printed, taken_out};
@@ -15,9 +15,10 @@ use vidcut_core::ops::grade_mattes::{self, Choices};
 use vidcut_core::preferences::SwitchingClips;
 use vidcut_core::request::{
     CurveMode, GradeAdd, GradeLevel, GradeMixer, GradePalette, GroupGrade, NodeZoom, Page,
-    PrimariesView, PrinterColor,
+    PrimariesView, PrinterColor, SizingMode,
 };
 use vidcut_core::shortcuts::{Action, Bindings, Panel};
+use vidcut_core::sizing_presets::{SizingPreset, SizingPresetKind};
 
 use super::grade_curves;
 use super::grade_windows::{self, WindowAct};
@@ -1724,6 +1725,22 @@ fn layer_dots(ui: &mut Ui, room: Rect, choice: &GradeChoice) -> Option<(GradeLev
     picked
 }
 
+const SIZING_MODES: [SizingMode; 4] = [
+    SizingMode::Edit,
+    SizingMode::Input,
+    SizingMode::Output,
+    SizingMode::Node,
+];
+
+fn sizing_mode_name(m: SizingMode) -> &'static str {
+    match m {
+        SizingMode::Edit => "Edit Sizing",
+        SizingMode::Input => "Input Sizing",
+        SizingMode::Output => "Output Sizing",
+        SizingMode::Node => "Node Sizing",
+    }
+}
+
 fn palette_bar(ui: &mut Ui, palette: GradePalette) -> Option<GradePalette> {
     let mut picked = None;
     for (p, text) in [
@@ -2420,41 +2437,154 @@ impl Workspace {
     }
 
     fn sizing_palette(&mut self, ui: &mut Ui) {
-        let id = self.color_clip();
-        let shown = (self.project()).zip(id.as_deref()).and_then(|(p, id)| {
-            let c = p.clip(id)?;
-            let s = c.picture.as_ref().and_then(|pic| pic.input_sizing.as_ref());
-            let at = c.content_at(self.snap.timeline.position) as f64;
-            let [w, h] = p.frame_size();
-            Some((s.map_or_else(Sizing::default, |s| s.at(at)), (w, h)))
-        });
+        let mode = self.effects_page.sizing_mode;
         let mut picked = None;
+        let mut moved = None;
         let mut reset = false;
         ui.horizontal(|ui| {
-            ui.strong("Input Sizing");
-            ui.separator();
             picked = palette_bar(ui, GradePalette::Sizing);
             ui.separator();
-            if shown.is_some() {
+            egui::ComboBox::from_id_salt("sizing-mode")
+                .selected_text(sizing_mode_name(mode))
+                .show_ui(ui, |ui| {
+                    for m in SIZING_MODES {
+                        if ui
+                            .selectable_label(m == mode, sizing_mode_name(m))
+                            .clicked()
+                        {
+                            moved = Some(m);
+                        }
+                    }
+                });
+            if mode != SizingMode::Edit {
                 reset = ui.button("Reset").clicked();
             }
         });
         if let Some(p) = picked {
             self.send("gui.page", json!({"page": Page::Color, "palette": p}));
         }
+        if let Some(m) = moved.filter(|m| *m != mode) {
+            self.send("gui.page", json!({"page": Page::Color, "sizing_mode": m}));
+        }
+        let at = self.snap.timeline.position;
+        match mode {
+            SizingMode::Edit => match self.color_clip() {
+                Some(id) => self.edit_sizing(ui, &id),
+                None => {
+                    ui.label("No Clip at the Playhead");
+                }
+            },
+            SizingMode::Input => self.input_sizing(ui, reset, at),
+            SizingMode::Output => self.output_sizing(ui, reset, at),
+            SizingMode::Node => self.node_sizing(ui, reset, at),
+        }
+    }
+
+    fn input_sizing(&mut self, ui: &mut Ui, reset: bool, at: i64) {
+        let id = self.color_clip();
+        let shown = (self.project()).zip(id.as_deref()).and_then(|(p, id)| {
+            let c = p.clip(id)?;
+            let s = c.picture.as_ref().and_then(|pic| pic.input_sizing.as_ref());
+            let frame = c.content_at(at) as f64;
+            let [w, h] = p.frame_size();
+            Some((s.map_or_else(Sizing::default, |s| s.at(frame)), (w, h)))
+        });
         let (Some(id), Some((values, size))) = (id, shown) else {
             ui.label("No Clip at the Playhead");
             return;
         };
-        let at = self.snap.timeline.position;
         if reset {
             let params = json!({"clips": [id], "palette": GradePalette::Sizing, "at": at});
             self.send("grade.clear", params);
             return;
         }
-        let mut change = super::input_sizing::body(ui, &values, size);
+        let now = SizingPreset {
+            sizing: values,
+            blanking: Blanking::default(),
+        };
+        let preset = self.sizing_presets_row(ui, SizingPresetKind::Input, now);
+        let mut change = super::sizing::body(ui, &values, size);
+        if let Some(name) = preset {
+            change.insert("preset".into(), json!(name));
+        }
         if !change.is_empty() {
             change.insert("clip".into(), json!(id));
+            change.insert("at".into(), json!(at));
+            self.send("grade.sizing.set", Value::Object(change));
+        }
+    }
+
+    fn output_sizing(&mut self, ui: &mut Ui, reset: bool, at: i64) {
+        let shown = self.project().and_then(|p| {
+            let t = p.timeline().filter(|_| p.compound_path.is_empty())?;
+            let [w, h] = p.frame_size();
+            Some((t.output_sizing.at(at as f64), (w, h)))
+        });
+        let Some((values, size)) = shown else {
+            ui.label("No Timeline");
+            return;
+        };
+        if reset {
+            let params = json!({"timeline": true, "palette": GradePalette::Sizing, "at": at});
+            self.send("grade.clear", params);
+            return;
+        }
+        let now = SizingPreset {
+            sizing: values.track.values,
+            blanking: values.blanking,
+        };
+        let preset = self.sizing_presets_row(ui, SizingPresetKind::Output, now);
+        let mut change = super::sizing::body(ui, &values.track.values, size);
+        ui.separator();
+        change.extend(super::sizing::blanking(ui, &values.blanking, size));
+        if let Some(name) = preset {
+            change.insert("preset".into(), json!(name));
+        }
+        if !change.is_empty() {
+            change.insert("timeline".into(), json!(true));
+            change.insert("at".into(), json!(at));
+            self.send("grade.sizing.set", Value::Object(change));
+        }
+    }
+
+    fn node_sizing(&mut self, ui: &mut Ui, reset: bool, at: i64) {
+        let Some((of, _, stored)) = self.grade_shown() else {
+            ui.label(match self.shown_level() {
+                GradeLevel::Timeline => "No Timeline",
+                _ => "No Clip at the Playhead",
+            });
+            return;
+        };
+        let node = (self.current_grade_node(&stored))
+            .and_then(|n| Some((n, stored.node(n)?)))
+            .filter(|(_, d)| matches!(d.tool, GradeTool::Corrector(_)));
+        let Some((n, d)) = node else {
+            ui.label("Select a Corrector Node");
+            return;
+        };
+        let frame = self.grade_frame(&of) as f64;
+        let values = d.sizing.track.at(frame);
+        let key_lock = d.sizing.key_lock;
+        let size = self.project().map_or((1.0, 1.0), |p| {
+            let [w, h] = p.frame_size();
+            (w, h)
+        });
+        if reset {
+            let mut params = of.fields("clips");
+            params.insert("node".into(), json!(n));
+            params.insert("palette".into(), json!(GradePalette::Sizing));
+            params.insert("at".into(), json!(at));
+            self.send("grade.clear", Value::Object(params));
+            return;
+        }
+        let mut change = super::sizing::body(ui, &values, size);
+        let mut lock = key_lock;
+        if ui.checkbox(&mut lock, "Key Lock").changed() {
+            change.insert("key_lock".into(), json!(lock));
+        }
+        if !change.is_empty() {
+            change.extend(of.fields("clip"));
+            change.insert("node".into(), json!(n));
             change.insert("at".into(), json!(at));
             self.send("grade.sizing.set", Value::Object(change));
         }

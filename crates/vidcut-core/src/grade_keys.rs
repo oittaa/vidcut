@@ -4,7 +4,7 @@ use crate::curves;
 use crate::grade::{CURVE_STEPS, HSL_STEPS};
 use crate::model::{
     Corrector, DynamicsProfile, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, GradeWindow,
-    HslCurve, InputSizing, KeyInput, KeyMix, KeyOutput, Qualifier, Sizing, SizingKey, WindowKey,
+    HslCurve, KeyInput, KeyMix, KeyOutput, Qualifier, Sizing, SizingKey, SizingTrack, WindowKey,
     WindowMove, WindowShape,
 };
 use crate::window_key::{circle_scale, circle_size, linear_scale, linear_size};
@@ -1133,7 +1133,16 @@ impl Sizing {
     }
 }
 
-impl InputSizing {
+impl crate::model::OutputSizing {
+    pub fn at(&self, frame: f64) -> Self {
+        Self {
+            track: self.track.sampled(frame),
+            blanking: self.blanking,
+        }
+    }
+}
+
+impl SizingTrack {
     pub fn at(&self, frame: f64) -> Sizing {
         match span(&self.keys, frame) {
             None => self.values,
@@ -1569,8 +1578,11 @@ impl GradeNode {
 
 impl Grade {
     pub fn is_keyed(&self) -> bool {
-        let keyed =
-            |d: &GradeNode| !d.keys.is_empty() || d.windows.iter().any(|w| !w.keys.is_empty());
+        let keyed = |d: &GradeNode| {
+            !d.keys.is_empty()
+                || d.windows.iter().any(|w| !w.keys.is_empty())
+                || !d.sizing.track.keys.is_empty()
+        };
         self.nodes.iter().any(keyed) || self.layers.iter().any(Grade::is_keyed)
     }
 
@@ -1617,6 +1629,7 @@ impl Grade {
                     ..own.placed_at(frame).bounded()
                 })
                 .collect();
+            d.sizing.track = from.sizing.track.sampled(frame);
             d.keys.clear();
             d.animated = false;
         }
@@ -1630,6 +1643,7 @@ impl Grade {
         for d in &mut self.nodes {
             d.keys.clear();
             d.animated = false;
+            d.sizing.track.keys.clear();
             for w in &mut d.windows {
                 w.keys.clear();
             }
@@ -1657,6 +1671,7 @@ impl Grade {
             }
             d.keys.sort_by_key(|k| k.frame);
             d.keys.dedup_by_key(|k| k.frame);
+            d.sizing.track.map_key_frames(map);
             for w in &mut d.windows {
                 for k in &mut w.keys {
                     k.frame = map(k.frame);

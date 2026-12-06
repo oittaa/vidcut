@@ -595,6 +595,12 @@ pub fn checked(g: &Grade) -> Result<()> {
     for (n, k) in g.nodes.iter().zip(1..) {
         links_checked(g, n, k)?;
         finite(&n.place, "place")?;
+        super::sizing::node_checked(&n.sizing)?;
+        if !n.sizing.is_usual() && !matches!(n.tool, GradeTool::Corrector(_)) {
+            return Err(Error::invalid(format!(
+                "node {k} is not a corrector: only a corrector has Node Sizing"
+            )));
+        }
         match &n.tool {
             GradeTool::Corrector(c) => {
                 if n.inputs.len() != 1 {
@@ -825,7 +831,7 @@ pub(super) fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> 
             let gid = super::color_groups::of_clip(p, id)?.id.clone();
             let mut own = grade.layer(1, frame);
             super::shared::current(p, &mut own);
-            if own.every_node().any(|d| !d.keys.is_empty()) {
+            if (own.every_node()).any(|d| !d.keys.is_empty() || !d.sizing.track.keys.is_empty()) {
                 return Err(Error::invalid("a group grade has no keyframes"));
             }
             let own = (!own.is_usual(frame)).then_some(own);

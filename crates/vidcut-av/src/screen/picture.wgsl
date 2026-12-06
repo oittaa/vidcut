@@ -3442,6 +3442,34 @@ fn fs_grade(in: Out) -> @location(0) vec4<f32> {
     return effect_mixed(px, vec4<f32>(made, was.a), grading.boost.y, 0.0);
 }
 
+struct Blanking {
+    bars: vec4<f32>,
+    how: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> blanking: Blanking;
+
+fn blank_kept(lo: f32, size: f32, near: f32, far: f32, soft: bool) -> f32 {
+    if soft {
+        return clamp(min(lo + 1.0, size - far) - max(lo, near), 0.0, 1.0);
+    }
+    let c = lo + 0.5;
+    return select(0.0, 1.0, c >= round(near) && c < size - round(far));
+}
+
+@fragment
+fn fs_blank(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let was = textureLoad(blur_source, px, 0);
+    let size = vec2<f32>(textureDimensions(blur_source));
+    let lo = floor(in.position.xy);
+    let b = blanking.bars;
+    let soft = blanking.how.x > 0.5;
+    let across = blank_kept(lo.x, size.x, b.w, b.y, soft);
+    let down = blank_kept(lo.y, size.y, b.x, b.z, soft);
+    return mix(vec4<f32>(0.0, 0.0, 0.0, 1.0), was, across * down);
+}
+
 struct GradeMix {
     how: vec4<f32>,
 };

@@ -1860,6 +1860,7 @@ pub struct VideoFrames {
     written: Option<(u32, u32)>,
     output_lut: Option<crate::screen::Lut>,
     timeline_grade: Option<Grade>,
+    output_sizing: Option<vidcut_core::model::OutputSizing>,
     graded_from: i64,
     fields: bool,
     frame_size: Option<(u32, u32)>,
@@ -2288,6 +2289,7 @@ impl VideoFrames {
             written: None,
             output_lut: None,
             timeline_grade: None,
+            output_sizing: None,
             graded_from: 0,
             fields: false,
             frame_size: None,
@@ -2358,6 +2360,18 @@ impl VideoFrames {
         self.timeline_grade = grade.cloned();
         if let Some(drawer) = &mut self.drawer {
             drawer.screen.set_timeline_grade(grade);
+        }
+    }
+
+    pub fn with_output_sizing(mut self, sizing: Option<&vidcut_core::model::OutputSizing>) -> Self {
+        self.set_output_sizing(sizing);
+        self
+    }
+
+    pub fn set_output_sizing(&mut self, sizing: Option<&vidcut_core::model::OutputSizing>) {
+        self.output_sizing = sizing.cloned();
+        if let Some(drawer) = &mut self.drawer {
+            drawer.screen.set_output_sizing(sizing);
         }
     }
 
@@ -2525,6 +2539,7 @@ impl VideoFrames {
             drawer
                 .screen
                 .set_timeline_grade(self.timeline_grade.as_ref());
+            drawer.screen.set_output_sizing(self.output_sizing.as_ref());
             drawer.screen.set_frame_size(self.frame_size);
             let (out, reading) = (self.maker.out(), self.maker.reading());
             self.maker = Maker::new(out, drawer.keeps(), reading).holding().drawing();
@@ -2600,6 +2615,12 @@ impl VideoFrames {
         {
             let now = g.at((self.graded_from + j) as f64);
             drawer.screen.set_timeline_grade(Some(&now));
+        }
+        if let Some(s) = (self.output_sizing.as_ref()).filter(|s| !s.track.keys.is_empty())
+            && let Some(drawer) = &mut self.drawer
+        {
+            let now = s.at((self.graded_from + j) as f64);
+            drawer.screen.set_output_sizing(Some(&now));
         }
         let timeline = self.timeline_height;
         let fps = self.fps.as_f64();

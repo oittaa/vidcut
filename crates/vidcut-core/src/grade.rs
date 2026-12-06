@@ -813,6 +813,14 @@ pub enum Pass {
         to: usize,
         key: Key,
     },
+    Size {
+        on: usize,
+        sizing: crate::model::Sizing,
+    },
+    Fill {
+        to: usize,
+        value: f64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1025,15 +1033,22 @@ impl Uses {
         }
     }
 
+    fn sized(&self, node: &GradeNode, k: usize) -> bool {
+        let none = matches!(self.shapes[k], Shape::Flat(v) if v == 0.0);
+        node.on && !node.sizing.track.values.is_usual() && !none
+    }
+
     fn twice(&self, node: &GradeNode, c: &Corrector, k: usize) -> bool {
         let seen = self.kept(k) > 0 || self.tapped;
-        node.on && !c.changes_nothing() && self.over[k] > 0 && seen && self.partial(k)
+        let shown = node.on && !c.changes_nothing() && self.over[k] > 0;
+        shown && seen && self.partial(k) && !self.sized(node, k)
     }
 
     fn own(&self, node: &GradeNode, k: usize) -> usize {
         match &node.tool {
             GradeTool::Corrector(c) if node.on => {
-                let own = !c.changes_nothing() && (self.twice(node, c, k) || self.over[k] == 0);
+                let changes = !c.changes_nothing() && (self.twice(node, c, k) || self.over[k] == 0);
+                let own = changes || self.sized(node, k);
                 usize::from(own) + self.over[k] + usize::from(self.tapped)
             }
             _ => 0,
@@ -1192,9 +1207,49 @@ fn corrected(
     }
     let key = uses.keys[k].clone();
     let none = key == Key::Flat(0.0);
-    if c.changes_nothing() || none {
+    if none || (c.changes_nothing() && !uses.sized(node, k)) {
         r.alias(k, x, uses.all[k]);
         (!none).then_some(r.holder[k])
+    } else if uses.sized(node, k) {
+        let sizing = node.sizing.track.values;
+        let mix = r.take(x, passes);
+        let on = r.take(x, passes);
+        if !c.changes_nothing() {
+            passes.push(Pass::Correct {
+                on,
+                grading: grading(),
+                key: Key::Flat(1.0),
+            });
+        }
+        passes.push(Pass::Size { on, sizing });
+        let moved = match (node.sizing.key_lock, &key) {
+            (true, _) => key.clone(),
+            (false, Key::Map(from)) => {
+                let to = r.kept(1);
+                passes.push(Pass::Copy { from: *from, to });
+                passes.push(Pass::Size { on: to, sizing });
+                r.used(&key);
+                Key::Map(to)
+            }
+            (false, Key::Flat(value)) => {
+                let to = r.kept(1);
+                passes.push(Pass::Fill { to, value: *value });
+                passes.push(Pass::Size { on: to, sizing });
+                Key::Map(to)
+            }
+        };
+        passes.push(Pass::Layer {
+            on: mix,
+            top: on,
+            mode: BlendMode::Normal,
+            key: moved.clone(),
+        });
+        r.used(&moved);
+        r.hold(k, mix, uses.kept(k));
+        let whole = uses.all.len() + k;
+        r.hold(whole, on, uses.over[k]);
+        uses.whole[k] = whole;
+        Some(mix)
     } else if uses.twice(node, c, k) {
         let mix = r.take(x, passes);
         let on = r.take(x, passes);
@@ -1357,6 +1412,7 @@ fn keys_only(p: &Pass) -> bool {
             | Pass::Luma { .. }
             | Pass::Qualify { .. }
             | Pass::Mask { .. }
+            | Pass::Fill { .. }
     )
 }
 
@@ -1461,7 +1517,7 @@ impl Graded {
                 uses.all[0] += 1;
             }
             if let (GradeTool::Corrector(c), Some(Some(x))) = (&node.tool, node.inputs.first())
-                && uses.twice(node, c, k)
+                && (uses.twice(node, c, k) || uses.sized(node, k))
             {
                 uses.all[picture_of(*x, count)] += 1;
             }

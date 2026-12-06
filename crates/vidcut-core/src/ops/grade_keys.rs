@@ -18,13 +18,13 @@ pub struct KindChange {
     pub end: Option<u8>,
 }
 
-enum Clock {
+pub(super) enum Clock {
     Timeline,
     Clip(Box<Clip>),
 }
 
 impl Clock {
-    fn of(p: &Project, of: &GradeOf) -> Result<Self> {
+    pub(super) fn of(p: &Project, of: &GradeOf) -> Result<Self> {
         Ok(match of {
             GradeOf::Timeline => Self::Timeline,
             GradeOf::Clip(id, _) | GradeOf::Group(id, _) => {
@@ -34,21 +34,21 @@ impl Clock {
         })
     }
 
-    fn frame(&self, t: i64) -> i64 {
+    pub(super) fn frame(&self, t: i64) -> i64 {
         match self {
             Self::Timeline => t,
             Self::Clip(c) => c.content_at(t),
         }
     }
 
-    fn time(&self, frame: i64) -> i64 {
+    pub(super) fn time(&self, frame: i64) -> i64 {
         match self {
             Self::Timeline => frame,
             Self::Clip(c) => c.key_time(frame).round() as i64,
         }
     }
 
-    fn moved(&self, frame: i64, by: i64) -> i64 {
+    pub(super) fn moved(&self, frame: i64, by: i64) -> i64 {
         match self {
             Self::Timeline => frame + by,
             Self::Clip(c) => c.key_at(c.key_time(frame) + by as f64).round() as i64,

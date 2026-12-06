@@ -2,9 +2,11 @@ use egui::{Color32, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use egui_phosphor::regular as icon;
 use serde_json::{Value, json};
 use vidcut_core::grade_keys::{Dissolve, LAST_PROFILE};
-use vidcut_core::model::{Clip, Grade, GradeKeyKind, GradeNode, InputSizing, Project};
+use vidcut_core::model::{
+    Clip, Grade, GradeKeyKind, GradeNode, GradeTool, Project, SizingKey, SizingTrack,
+};
 use vidcut_core::ops::grade::GradeOf;
-use vidcut_core::request::{GradeLevel, Page};
+use vidcut_core::request::{GradeLevel, Page, SizingMode};
 use vidcut_core::shortcuts::Action;
 
 use super::keyframe_editor::{KeyCmd, diamond, dot};
@@ -33,6 +35,8 @@ const COLOR_BAR: Color32 = Color32::from_rgb(70, 190, 110);
 const SIZING_BAR: Color32 = Color32::from_rgb(70, 130, 230);
 
 const SIZING: u32 = u32::MAX;
+
+const FORMAT: u32 = 1 << 30;
 
 const PICKED: Color32 = Color32::from_rgb(230, 50, 50);
 
@@ -135,7 +139,7 @@ struct Span {
     lo: f64,
     hi: f64,
     clip: Option<Clip>,
-    sizing: Option<InputSizing>,
+    sizing: Option<SizingTrack>,
 }
 
 impl Span {
@@ -143,9 +147,11 @@ impl Span {
         match of.clip() {
             Some(id) => {
                 let c = p.clip(id)?;
-                let sizing = (c.picture.as_ref())
-                    .and_then(|x| x.input_sizing.clone())
-                    .filter(|_| matches!(of, GradeOf::Clip(..)));
+                let sizing = matches!(of, GradeOf::Clip(..)).then(|| {
+                    (c.picture.as_ref())
+                        .and_then(|x| x.input_sizing.clone())
+                        .unwrap_or_default()
+                });
                 Some(Self {
                     lo: c.start as f64,
                     hi: c.end() as f64,
@@ -157,7 +163,9 @@ impl Span {
                 lo: 0.0,
                 hi: p.end().max(1) as f64,
                 clip: None,
-                sizing: None,
+                sizing: (p.timeline())
+                    .filter(|_| p.compound_path.is_empty())
+                    .map(|t| t.output_sizing.track.clone()),
             }),
         }
     }
@@ -168,7 +176,7 @@ impl Span {
             .map_or(frame as f64, |c| c.key_time(frame))
     }
 
-    fn sizing(&self) -> Option<&InputSizing> {
+    fn sizing(&self) -> Option<&SizingTrack> {
         self.sizing.as_ref()
     }
 }
@@ -206,22 +214,73 @@ fn with_fields(mut to: serde_json::Map<String, Value>, more: Value) -> Value {
     Value::Object(to)
 }
 
+fn format_of(track: Option<u32>) -> Option<u32> {
+    track
+        .filter(|t| *t != SIZING && t & FORMAT != 0)
+        .map(|t| t & !FORMAT)
+}
+
 fn with_node(node: Option<u32>, more: Value) -> Value {
     let mut more = more;
-    match node {
-        Some(SIZING) => more["sizing"] = json!(true),
-        Some(n) => more["node"] = json!(n),
-        None => {}
+    match (node, format_of(node)) {
+        (Some(SIZING), _) => more["sizing"] = json!(true),
+        (_, Some(n)) => {
+            more["sizing"] = json!(true);
+            more["node"] = json!(n);
+        }
+        (Some(n), None) => more["node"] = json!(n),
+        (None, None) => {}
     }
     more
 }
 
-fn sizing_frames(s: Option<&InputSizing>) -> Vec<i64> {
+fn sizing_frames(s: Option<&SizingTrack>) -> Vec<i64> {
     s.map_or_else(Vec::new, |s| s.keys.iter().map(|k| k.frame).collect())
 }
 
+fn sized_nodes(g: &Grade) -> Vec<u32> {
+    (g.nodes.iter().zip(1u32..))
+        .filter(|(d, _)| !d.sizing.track.is_usual())
+        .map(|(_, n)| n)
+        .collect()
+}
+
+fn format_frames(g: &Grade) -> Vec<i64> {
+    let mut frames: Vec<i64> = (g.nodes.iter())
+        .flat_map(|d| d.sizing.track.keys.iter().map(|k| k.frame))
+        .collect();
+    frames.sort_unstable();
+    frames.dedup();
+    frames
+}
+
+fn all_frames(g: &Grade, s: Option<&SizingTrack>) -> Vec<i64> {
+    let mut frames = g.key_frames();
+    frames.extend(sizing_frames(s));
+    frames.extend(format_frames(g));
+    frames.sort_unstable();
+    frames.dedup();
+    frames
+}
+
+fn track_keys<'a>(
+    g: &'a Grade,
+    s: Option<&'a SizingTrack>,
+    track: Option<u32>,
+) -> Vec<&'a SizingKey> {
+    let input = s.into_iter().flat_map(|s| &s.keys);
+    let nodes = (g.nodes.iter().zip(1u32..))
+        .flat_map(|(d, n)| d.sizing.track.keys.iter().map(move |k| (n, k)));
+    match (track, format_of(track)) {
+        (Some(SIZING), _) => input.collect(),
+        (_, Some(n)) => nodes.filter(|(m, _)| *m == n).map(|(_, k)| k).collect(),
+        (Some(_), None) => Vec::new(),
+        (None, None) => input.chain(nodes.map(|(_, k)| k)).collect(),
+    }
+}
+
 fn key_commands(
-    (of, g, s): (&GradeOf, &Grade, Option<&InputSizing>),
+    (of, g, s): (&GradeOf, &Grade, Option<&SizingTrack>),
     (method, track): (&str, Option<u32>),
     frames: Option<&[i64]>,
     more: &Value,
@@ -234,13 +293,19 @@ fn key_commands(
             let nodes: Option<Vec<i64>> = keep(&g.key_frames());
             let sized: Option<Vec<i64>> = keep(&sizing_frames(s));
             let wanted = |f: &Option<Vec<i64>>| f.as_ref().is_none_or(|f| !f.is_empty());
-            let clip = matches!(of, GradeOf::Clip(..));
             let mut out = Vec::new();
             if !keyed_nodes(g).is_empty() && wanted(&nodes) {
                 out.push((None, nodes));
             }
-            if clip && wanted(&sized) {
+            if s.is_some() && wanted(&sized) {
                 out.push((Some(SIZING), sized));
+            }
+            for n in sized_nodes(g) {
+                let d = g.node(n).map(|d| &d.sizing.track);
+                let formats = keep(&sizing_frames(d));
+                if wanted(&formats) {
+                    out.push((Some(FORMAT | n), formats));
+                }
             }
             out
         }
@@ -263,13 +328,15 @@ fn keyed_nodes(g: &Grade) -> Vec<u32> {
         .collect()
 }
 
-fn keys_of(g: &Grade, s: Option<&InputSizing>, track: Option<u32>) -> Vec<(i64, bool)> {
-    match track {
-        Some(SIZING) => s.map_or_else(Vec::new, InputSizing::marks),
-        Some(n) => g.node(n).map_or(Vec::new(), GradeNode::marks),
-        None => {
+fn keys_of(g: &Grade, s: Option<&SizingTrack>, track: Option<u32>) -> Vec<(i64, bool)> {
+    match (track, format_of(track)) {
+        (Some(SIZING), _) => s.map_or_else(Vec::new, SizingTrack::marks),
+        (_, Some(n)) => g.node(n).map_or(Vec::new(), |d| d.sizing.track.marks()),
+        (Some(n), None) => g.node(n).map_or(Vec::new(), GradeNode::marks),
+        (None, None) => {
             let mut marks: Vec<(i64, bool)> = (g.nodes.iter().flat_map(GradeNode::marks))
-                .chain(s.map_or_else(Vec::new, InputSizing::marks))
+                .chain(s.map_or_else(Vec::new, SizingTrack::marks))
+                .chain(g.nodes.iter().flat_map(|d| d.sizing.track.marks()))
                 .collect();
             marks.sort_unstable_by_key(|m| (m.0, !m.1));
             marks.dedup_by_key(|m| m.0);
@@ -290,10 +357,11 @@ fn paint_glyph(painter: &Painter, at: Pos2, glyph: &str, tint: Color32) {
 }
 
 fn track_name(track: Option<u32>) -> String {
-    match track {
-        Some(SIZING) => "Sizing".into(),
-        Some(n) => format!("Node {n:02}"),
-        None => "Master".into(),
+    match (track, format_of(track)) {
+        (Some(SIZING), _) => "Sizing".into(),
+        (_, Some(n)) => format!("Node {n:02} Format"),
+        (Some(n), None) => format!("Node {n:02}"),
+        (None, None) => "Master".into(),
     }
 }
 
@@ -343,11 +411,20 @@ fn curve(ui: &mut Ui, start: u8, end: u8) {
 
 impl Workspace {
     fn grade_key_node(&self, of: &GradeOf, g: &Grade) -> Result<Option<u32>, &'static str> {
-        let clip = matches!(of, GradeOf::Clip(..));
+        let sized = !matches!(of, GradeOf::Group(..));
+        let corrector = self.current_grade_node(g).filter(|n| {
+            g.node(*n)
+                .is_some_and(|d| matches!(d.tool, GradeTool::Corrector(_)))
+        });
         match self.effects_page.grade_keys.mode {
-            KeyMode::All if keyed_nodes(g).is_empty() && !clip => Err("The grade has no corrector"),
+            KeyMode::All if keyed_nodes(g).is_empty() && !sized => {
+                Err("The grade has no corrector")
+            }
             KeyMode::All => Ok(None),
-            KeyMode::Sizing if !clip => Err("Move the playhead over a clip"),
+            KeyMode::Sizing if self.effects_page.sizing_mode == SizingMode::Node => corrector
+                .map(|n| Some(FORMAT | n))
+                .ok_or("Select a corrector"),
+            KeyMode::Sizing if !sized => Err("Move the playhead over a clip"),
             KeyMode::Sizing => Ok(Some(SIZING)),
             KeyMode::Color => self
                 .current_grade_node(g)
@@ -375,8 +452,7 @@ impl Workspace {
             return Some(self.no_grade());
         };
         let play = self.snap.timeline.position as f64;
-        let mut frames = g.key_frames();
-        frames.extend(sizing_frames(span.sizing()));
+        let frames = all_frames(&g, span.sizing());
         match cmd {
             KeyCmd::Add => self.grade_key_node(&of, &g).err(),
             KeyCmd::Delete if !frames.iter().any(|f| span.time(*f).round() == play) => {
@@ -393,8 +469,7 @@ impl Workspace {
         }
         let (of, _, g) = self.grade_shown()?;
         let span = Span::of(self.project()?, &of)?;
-        let mut times: Vec<i64> = (g.key_frames().into_iter())
-            .chain(sizing_frames(span.sizing()))
+        let mut times: Vec<i64> = (all_frames(&g, span.sizing()).into_iter())
             .map(|f| span.time(f).round())
             .filter(|t| (span.lo..span.hi).contains(t))
             .map(|t| t as i64)
@@ -414,10 +489,7 @@ impl Workspace {
         let Some(span) = self.project().and_then(|p| Span::of(p, &of)) else {
             return;
         };
-        let mut frames = g.key_frames();
-        frames.extend(sizing_frames(span.sizing()));
-        frames.sort_unstable();
-        frames.dedup();
+        let frames = all_frames(&g, span.sizing());
         let play = self.snap.timeline.position as f64;
         let chosen: Vec<i64> = match cmd {
             KeyCmd::Add => return self.add_grade_key(GradeKeyKind::Dynamic),
@@ -508,16 +580,21 @@ impl Workspace {
         let current = self
             .current_grade_node(&g)
             .filter(|n| g.node(*n).is_some_and(GradeNode::takes_keyframes));
-        let sizing = matches!(of, GradeOf::Clip(..)).then_some(Some(SIZING));
+        let sizing = span.sizing().map(|_| Some(SIZING));
+        let formats = sized_nodes(&g);
         let tracks: Vec<Option<u32>> = std::iter::once(None)
-            .chain(keyed_nodes(&g).into_iter().map(Some))
+            .chain(keyed_nodes(&g).into_iter().flat_map(|n| {
+                let format = formats.contains(&n).then_some(Some(FORMAT | n));
+                std::iter::once(Some(n)).chain(format)
+            }))
             .chain(sizing)
             .collect();
+        let target = self.grade_key_node(&of, &g).ok().flatten();
         let mut act = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                act = self.key_tracks(ui, (&of, &g, &span), &tracks, current);
+                act = self.key_tracks(ui, (&of, &g, &span), &tracks, (current, target));
             });
         if let Some(act) = act {
             self.grade_key_act((&of, &g, span.sizing()), act);
@@ -529,7 +606,7 @@ impl Workspace {
         ui: &mut Ui,
         (of, g, span): (&GradeOf, &Grade, &Span),
         tracks: &[Option<u32>],
-        current: Option<u32>,
+        (current, target): (Option<u32>, Option<u32>),
     ) -> Option<KeyAct> {
         let c = theme::colors();
         let height = RULER + ROW * tracks.len() as f32;
@@ -590,7 +667,7 @@ impl Workspace {
             painter.line_segment([row.left_top(), row.right_top()], Stroke::new(1.0, c.line));
             let bar = match (self.effects_page.grade_keys.mode, track) {
                 (KeyMode::All, None) => Some(ALL_BAR),
-                (KeyMode::Sizing, Some(SIZING)) => Some(SIZING_BAR),
+                (KeyMode::Sizing, Some(t)) if Some(t) == target => Some(SIZING_BAR),
                 (KeyMode::Color, Some(n)) if Some(n) == current => Some(COLOR_BAR),
                 _ => None,
             };
@@ -764,7 +841,8 @@ impl Workspace {
             }
             let aim = keys_state.aim;
             let frames = keys_state.frames_in(track);
-            let marks = timeline.then(|| has_marks(g, track));
+            let marks = (timeline && track != Some(SIZING) && format_of(track).is_none())
+                .then(|| has_marks(g, track));
             r.context_menu(|ui| {
                 let chosen = match aim {
                     Some(Aim::Key(k)) if k.node == track => {
@@ -789,7 +867,7 @@ impl Workspace {
         act
     }
 
-    fn grade_key_act(&mut self, parts: (&GradeOf, &Grade, Option<&InputSizing>), act: KeyAct) {
+    fn grade_key_act(&mut self, parts: (&GradeOf, &Grade, Option<&SizingTrack>), act: KeyAct) {
         let (of, g, sized) = parts;
         let (method, more) = match act {
             KeyAct::Add(node, kind) => {
@@ -824,8 +902,7 @@ impl Workspace {
                 return;
             }
             KeyAct::Attributes(k) => {
-                let sizing_key = (sized.into_iter().flat_map(|s| &s.keys))
-                    .filter(|_| k.node.is_none_or(|m| m == SIZING))
+                let sizing_key = (track_keys(g, sized, k.node).into_iter())
                     .find(|key| key.frame == k.frame)
                     .map(|key| (key.kind, key.start, key.end));
                 let key = (g.nodes.iter().zip(1u32..))
@@ -886,12 +963,11 @@ impl Workspace {
 
 fn key_menu(
     ui: &mut Ui,
-    (g, s): (&Grade, Option<&InputSizing>),
+    (g, s): (&Grade, Option<&SizingTrack>),
     k: Picked,
     frames: &[i64],
 ) -> Option<KeyAct> {
-    let sized = (s.into_iter().flat_map(|s| &s.keys))
-        .filter(|_| k.node.is_none_or(|m| m == SIZING))
+    let sized = (track_keys(g, s, k.node).into_iter())
         .filter(|key| frames.contains(&key.frame))
         .map(|key| key.kind == GradeKeyKind::Static);
     let kinds: Vec<bool> = (g.nodes.iter().zip(1u32..))

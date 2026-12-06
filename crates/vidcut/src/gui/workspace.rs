@@ -115,6 +115,7 @@ pub struct Workspace {
     pub(super) effects_tab: EffectsTab,
     pub(super) effects_search: super::effects_search::EffectsSearch,
     pub(super) looks: super::looks::Looks,
+    pub(super) sizing_presets: super::sizing::Presets,
     pub(super) scrub: Option<(PlayerId, i64)>,
     pub(super) recent: Vec<PathBuf>,
     pub(super) flash: Option<(String, std::time::Instant)>,
@@ -275,6 +276,7 @@ impl Workspace {
             effects_tab: Default::default(),
             effects_search: Default::default(),
             looks: Default::default(),
+            sizing_presets: Default::default(),
             scrub: None,
             recent: recent_projects(),
             flash: None,
@@ -537,6 +539,7 @@ impl Workspace {
                 live::GuiChange::Primaries(view) => self.effects_page.primaries = view,
                 live::GuiChange::Curve(edit) => self.effects_page.curve = edit,
                 live::GuiChange::CurveMode(mode) => self.effects_page.curve_mode = mode,
+                live::GuiChange::SizingMode(mode) => self.effects_page.sizing_mode = mode,
                 live::GuiChange::Window(w) => self.effects_page.window = w,
                 live::GuiChange::TrackerFinds(finds) => {
                     self.effects_page.tracker.finds = WindowFind::ALL.map(|f| finds.contains(&f));
@@ -790,6 +793,7 @@ impl Workspace {
             primaries: self.effects_page.primaries,
             curve: self.effects_page.curve,
             curve_mode: self.effects_page.curve_mode,
+            sizing_mode: self.effects_page.sizing_mode,
             window: self.effects_page.window,
             tracker_finds: self.effects_page.tracker.chosen(),
             tracker_frame: self.effects_page.tracker.frame_mode,
@@ -1669,6 +1673,9 @@ impl Workspace {
                         ui.menu_button("AI Tools", |ui| self.speech_item(ui));
                         ui.menu_button("Select Clips By Flag Color", |ui| {
                             self.select_by_flag_menu(ui, &p);
+                        });
+                        ui.menu_button("Output Blanking", |ui| {
+                            self.output_blanking_menu(ui, &p);
                         });
                         ui.separator();
                         self.timeline_actions_menu(ui, &p, false);

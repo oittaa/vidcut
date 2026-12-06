@@ -1,4 +1,4 @@
-# Stabilization, Smart Reframe and Input Sizing
+# Stabilization, Smart Reframe and Sizing
 
 ### 8.27 Stabilization (pp. 295, 737–738, 769, 923–924, 1209–1210, 3502–3503)
 
@@ -165,18 +165,25 @@
   - An OpenTimelineIO export writes the keyframes as the Pan and Tilt keyframes of the Transform, as for other Position keyframes.
   - [design](../design/analysis.md#smart-reframe) gives the method.
 
-### 8.35 Input Sizing (pp. 295, 3455, 3460, 3498–3500)
+### 8.35 Sizing (pp. 148, 295–296, 3404, 3455, 3459–3460, 3498–3502)
 
 - The Sizing palette of the Color page has five modes: Edit, Input, Output, Node and Reference Sizing (p. 3498).
-- Input Sizing transforms each clip on its own, for pan and scan (p. 3498).
-  - It is apart from the transform of the Inspector (p. 295).
-  - It comes before the node graph (p. 3498).
+  - Edit Sizing has the controls of the Inspector of the Edit page.
+  - Input Sizing transforms each clip on its own, for pan and scan.
+  - Output Sizing has nearly the same controls. It transforms every clip of the timeline at once.
+  - Node Sizing transforms the picture at one node of the grade. Windows, qualifiers and splitter nodes limit it.
+  - Reference Sizing moves the still of a wipe. It works only with a wipe on.
+- **The order** (pp. 295, 3498):
+  - Input Sizing is apart from the transform of the Inspector (p. 295).
+  - Input Sizing comes before the node graph, also before Node Sizing (p. 3498).
+  - Output Sizing comes after the node graph (p. 3498).
 - **The palette**:
   - The header shows "Sizing - Input Sizing". The second of the five mode buttons is on.
   - The fields and their usual values: Pan 0.000, Tilt 0.000, Zoom 1.000, Rotate 0.000, Width 1.000, Height 1.000, Pitch 0.000, Yaw 0.000.
   - Two buttons flip the picture: Flip Horizontal and Flip Vertical (p. 3499).
-  - The Blanking group is gray in this mode.
+  - The Blanking group is gray in Input Sizing mode.
   - Zoom, Width and Height go from 0.250 to 4.000 (p. 3499).
+  - Lens Correction is in Edit Sizing only. Key Lock is in Node Sizing only (p. 3499).
   - The reset button at the top right resets every control of the palette (p. 3500).
 - **The transform**:
   - Pan and Tilt are in pixels of the timeline. Plus Pan moves the picture to the right, and plus Tilt moves it up (p. 3498).
@@ -187,26 +194,82 @@
 - **With Edit Sizing:**
   - Input Sizing acts on the result of Edit Sizing.
   - The two make one transform of the source (p. 295). The picture that Edit Sizing puts outside the frame is not lost.
+- **Blanking** (pp. 296, 3499–3500):
+  - Output Sizing mode has a Blanking group: Top, Right, Bottom, Left and Smooth (p. 3499).
+  - Blanking adds letterbox and pillarbox bars. It is added last, and the color controls do not change it (p. 3499).
+  - Smooth turns on the anti-aliasing of the edges of the bars. It overrides the Anti-alias Edges setting of Image Scaling (p. 3499).
+  - Timeline > Output Blanking sets the bars for a ratio: 1.33, 1.66, 1.77, 1.85, 2.00, 2.35, 2.39 and 2.40 (p. 3500).
+  - Reset in that menu gives the picture its own ratio again (p. 3500).
+  - Reset All Grades and Nodes on the timeline grade also resets the Output Sizing (p. 3404).
+- **Node Sizing** (pp. 3499, 3501–3502):
+  - Each node has its own Node Sizing. The Node Sizing of the nodes of a grade adds up (p. 3501).
+  - Key Lock off: the transform moves the windowed part to another place, and that part shows twice (p. 3499).
+  - Key Lock on: the transform moves other parts of the frame into the window, and they cover it (p. 3499).
+  - The example on p. 3502 turns Key Lock on to copy a windowed part over a blemish. This conflicts with p. 3499.
+  - With a splitter and a combiner, the Node Sizing of one channel moves that channel only (p. 3501).
+- **Presets** (pp. 148, 3500):
+  - The Preset menu holds the saved presets of the current project library (p. 3500).
+  - The plus button opens the Format Preset dialog. It has a name, Save and Update (p. 3500).
+  - The trash button deletes the preset of the menu, after OK (p. 3500).
+  - Input Sizing and Output Sizing save different presets (p. 3500).
+  - "Override input scaling" and "Override output scaling" of Image Scaling list them (pp. 148, 3500).
 - **Keyframes:**
   - The Sizing track of the Keyframe Editor animates pan and scan apart from the color controls (pp. 3455, 3460).
   - Its Input Sizing track holds the Input Sizing values (p. 3460).
+  - The Node Format track of a node holds its Node Sizing values (pp. 3460, 3501).
   - In Sizing mode, a new keyframe goes on the Sizing track only. A blue bar marks the track (p. 3455).
   - All mode adds a keyframe to every track, also the Sizing track (p. 3455).
   - The Keyframes panel shows the tracks Master, Corrector 1 and Sizing. Sizing has Edge Blend, Input Sizing, Convergence, Float Window and Auto Align.
   - The Input Sizing track has no expand arrow.
-- **vidcut:**
-  - The Sizing palette shows Input Sizing only. It has no mode buttons and no Pitch or Yaw ([todo](../todo/color-page.md)).
+- **vidcut, the palette:**
+  - A menu at the top of the palette has Edit Sizing, Input Sizing, Output Sizing and Node Sizing. `gui.page` with `sizing_mode` sets it.
+  - Reference Sizing comes with the still wipe ([todo](../todo/color-gallery.md)).
+  - No mode has Pitch or Yaw, other than Edit Sizing ([todo](../todo/color-page.md)).
+  - Edit Sizing shows the Transform group of the Inspector for the clip at the playhead. A change there is a `picture.set`, as in the Inspector.
   - The palette shows Pan and Tilt in pixels of the timeline. A request gives them in widths and heights of the frame, as Edit Sizing does.
   - Flip Horizontal and Flip Vertical are the two buttons of the Flip row.
+  - Reset resets the mode on show. In Output Sizing, it also resets the blanking. In Node Sizing, it resets the current node.
+- **vidcut, Input Sizing:**
   - The order is the flips, then Width and Height, then Zoom, then Rotate, then Pan and Tilt.
   - The transform goes into the map from the frame to the source, after the Edit Sizing. The picture is sampled once.
   - A window of the grade moves with the Input Sizing, as it moves with the Edit Sizing.
-  - The Keyframes panel has a Sizing track under the node tracks, on the grade of a clip. A group grade has no Sizing track.
-  - The switch at the top of the Keyframes panel has All, Color and Sizing.
-  - A keyframe of the Sizing track holds every Input Sizing value. Between two keyframes, the numbers blend as the values of a corrector do. The flips change on the frame of the next keyframe.
-  - In All mode, the panel adds, moves and deletes the keyframes of the nodes and of the Sizing track in one undo step.
-  - A request with `sizing` acts on the Sizing track only. A request without it acts on the nodes only.
   - The timeline filter Input Sizing shows the clips with a changed Input Sizing.
   - The resets of the Inspector (`picture.clear`) keep the Input Sizing and its keyframes.
+- **vidcut, Output Sizing:**
+  - Each timeline has its own Output Sizing. A new timeline has none. With a compound clip open, the timeline shows no Output Sizing.
+  - It transforms the whole picture after the subtitles. The blanking follows it, and the output LUT comes after both ([§13](order-of-operations.md#13-order-of-operations-pp-287296-3407)).
+  - The transform has the order and the units of Input Sizing. The edges that it opens are black, or transparent in an export with alpha.
+  - The bars are in pixels of the timeline. They are black, with full alpha.
+  - With Smooth, an edge pixel of a bar covers the picture by the part of it that the bar covers. Without Smooth, a bar ends on whole pixels.
+  - Timeline > Output Blanking puts bars on the long sides only. It marks the ratio that the bars give. Reset removes the bars.
+  - The blanking has no keyframes.
+  - A `grade.clear` of the whole timeline grade also clears the Output Sizing and its blanking.
+- **vidcut, Node Sizing:**
+  - Only a corrector has Node Sizing.
+  - It acts on the result of the corrections of the node.
+  - Key Lock off: the result is the input of the node, mixed with the moved result by the moved key.
+  - Key Lock on: the result is the input of the node, mixed with the moved result by the key that did not move.
+  - With no window and no qualifier, the key is 1 on the whole frame. Key Lock off then shows the input of the node where the move opens the edge. Key Lock on shows black there.
+  - A Layer Mixer takes the moved result, with the key that did not move.
+- **vidcut, presets:**
+  - A preset is a TOML file in the `sizing/input` or `sizing/output` folder of the vidcut config folder. All projects see it.
+  - A preset holds the values of the mode, and an Output Sizing preset also holds the blanking. It holds no keyframes.
+  - A preset from the menu sets its values as a change in the palette does. They go on the keyframe at the playhead, or else on the values.
+  - The plus button shows a name field with Save, or Update for a name that is there. The trash button shows OK and Cancel.
+  - A save and a delete of a preset change no project, and they have no undo. A preset set on a clip or a timeline has undo.
+- **vidcut, keyframes:**
+  - The Keyframes panel has a Sizing track under the node tracks, on the grade of a clip and on the timeline grade. A group grade has no Sizing track.
+  - On the grade of a clip, the Sizing track holds the Input Sizing. On the timeline grade, it holds the Output Sizing.
+  - A corrector with a changed Node Sizing has a Node Format track under its node track.
+  - The switch at the top of the Keyframes panel has All, Color and Sizing.
+  - In Sizing mode, a new keyframe goes on the Sizing track. With Node Sizing in the palette, it goes on the Node Format track of the current node.
+  - A keyframe of a sizing track holds every value of the mode. Between two keyframes, the numbers blend as the values of a corrector do. The flips change on the frame of the next keyframe.
+  - Key Lock has no keyframes.
+  - In All mode, the panel adds, moves and deletes the keyframes of the nodes and of the sizing tracks in one undo step.
+  - A request with `sizing` acts on a sizing track only. A request without it acts on the nodes only.
+- **vidcut, OpenTimelineIO:** an OTIO file of vidcut keeps the Output Sizing in the vidcut metadata of the timeline. The Node Sizing goes with the grade. Resolve reads neither.
+- **vidcut, export:** vidcut has no Disable sizing and blanking output setting ([todo](../todo/gaps.md)).
 
-Requests: `grade.sizing.set`, `grade.clear` with `palette` `sizing`, and `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.remove` with `sizing`. `picture.get` gives `input_sizing`.
+Requests: `grade.sizing.set`, `timeline.blanking`, `sizing.presets.list`, `sizing.presets.save`, `sizing.presets.delete` and `grade.clear` with `palette` `sizing`.
+The keyframe requests take `sizing`: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.remove`.
+`picture.get` gives `input_sizing`, and `timeline.get` gives `output_sizing`.

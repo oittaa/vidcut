@@ -772,8 +772,12 @@ The bar and the Jobs button:
   - Primaries, Curves, Qualifier, Window, AI Magic Mask 2, Key and Sizing at the top select the palette (`GradePalette`, `palette_bar`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
   - The Qualifier palette draws the mode switch and the values of the mode (`qualifier_body`). In LUM, the Hue and Sat rows are gray.
   - In RGB and LUM, a click on the viewer sends `grade.qualifier.pick` with the place of the click on the frame (`Workspace::qualifier_controls`). `Live::measuring` renders the frame on a worker thread first, as for Auto Color.
-  - The Sizing palette (`Workspace::sizing_palette`) draws the Input Sizing of the clip at the playhead, with no node (`input_sizing::body`).
+  - The Sizing palette (`Workspace::sizing_palette`) has a menu of modes (`SizingMode`). A pick sends `gui.page` with `sizing_mode`.
+    - Edit Sizing draws the Transform group of the Inspector for the clip at the playhead (`Workspace::edit_sizing`).
+    - Input, Output and Node Sizing draw their values with `sizing::body`. Output Sizing adds the Blanking group (`sizing::blanking`), and Node Sizing adds Key Lock.
     - A field sends `grade.sizing.set` at the end of a drag, or after a typed value, as the Inspector does. Reset sends `grade.clear` with `palette` `sizing`.
+    - The Preset row (`Workspace::sizing_presets_row`) reads the presets itself (`Presets`), again after a short time and after a save or a delete. A pick sends `grade.sizing.set` with `preset`.
+  - Timeline > Output Blanking sends `timeline.blanking` (`Workspace::output_blanking_menu`).
   - The Curves palette draws a row of modes (`grade_curves::modes`). The shown mode (`CurveMode`) is in `EffectsPage`, and a click sends `gui.page` with `curve_mode`.
   - In the Custom mode, the palette draws the Custom curves and their Intensity values (`grade_curves::custom`).
     - The curve editor (`grade_curves::editor`) changes the anchors of the shown curve: `curves::added` adds one, and `curves::moved` keeps it between its neighbors.

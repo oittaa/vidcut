@@ -50,7 +50,7 @@ Then the compositing of the Fusion page.
 
 The display LUT of the Color page is on a branch after Data Burn-In. The output of the Deliver page does not get it.
 
-vidcut runs the timeline grade, then the burned-in subtitles, then the output LUT. The viewer of the Color page then runs the display LUT on its own branch ([the display LUTs](#the-lut-tables)). [§8.20](color-correction.md#820-primaries-palette-pp-118-31413159) gives the facts of the timeline grade.
+vidcut runs the timeline grade, then the burned-in subtitles, then the Output Sizing and its blanking, then the output LUT. The viewer of the Color page then runs the display LUT on its own branch ([the display LUTs](#the-lut-tables)). [§8.20](color-correction.md#820-primaries-palette-pp-118-31413159) gives the facts of the timeline grade.
 
 **Sizing:**
 

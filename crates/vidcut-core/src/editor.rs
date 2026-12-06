@@ -378,6 +378,14 @@ pub trait Env {
         crate::looks::Listing::default()
     }
 
+    fn sizing_presets(
+        &self,
+        kind: crate::sizing_presets::SizingPresetKind,
+    ) -> crate::sizing_presets::Listing {
+        let _ = kind;
+        crate::sizing_presets::Listing::default()
+    }
+
     fn remove_proxy_file(&self, path: &Path) -> Result<()> {
         match std::fs::remove_file(path) {
             Ok(()) => Ok(()),
@@ -3030,23 +3038,61 @@ fn grade_of(
     }
 }
 
-type SizingTarget = (bool, Option<usize>, Option<u32>, Option<usize>);
+type SizingTarget = (
+    bool,
+    Option<usize>,
+    Option<crate::request::GroupGrade>,
+    Option<u32>,
+    Option<usize>,
+);
 
-fn sizing_clip(
+fn sizing_of(
     p: &Project,
     clip: &Option<ClipRef>,
-    (timeline, layer, node, window): SizingTarget,
+    (timeline, layer, group, node, window): SizingTarget,
     playhead: Option<i64>,
-) -> Result<String> {
-    if timeline || layer.is_some() || node.is_some() || window.is_some() {
+) -> Result<ops::sizing::SizingOf> {
+    if window.is_some() {
+        return Err(Error::usage("a sizing track takes no `window`"));
+    }
+    if let Some(n) = node {
+        let of = grade_of(p, clip, (timeline, layer, group), playhead)?;
+        return Ok(ops::sizing::SizingOf::Node(of, n));
+    }
+    if layer.is_some() || group.is_some() {
         return Err(Error::usage(
-            "the Input Sizing takes no `timeline`, `layer`, `node` or `window`",
+            "`layer` and `group` go with `node`: the Input and Output Sizing are not in a grade",
         ));
     }
-    let Some(r) = clip else {
-        return Err(Error::usage("give the `clip` of the Input Sizing"));
+    match (clip, timeline) {
+        (Some(_), true) => Err(Error::usage("give `clip` or `timeline`, not both")),
+        (None, true) => Ok(ops::sizing::SizingOf::Output),
+        (None, false) => Err(Error::usage(
+            "give the `clip` of the Input Sizing, `timeline` for the Output Sizing, or `node`",
+        )),
+        (Some(r), false) => Ok(ops::sizing::SizingOf::Input(resolve_clip(p, r, playhead)?)),
+    }
+}
+
+fn sizing_preset(
+    env: &dyn Env,
+    of: &ops::sizing::SizingOf,
+    name: &str,
+) -> Result<(ops::sizing::SizingChange, ops::sizing::BlankingChange)> {
+    use crate::sizing_presets::{SizingPresetKind, find};
+    let kind = match of {
+        ops::sizing::SizingOf::Input(_) => SizingPresetKind::Input,
+        ops::sizing::SizingOf::Output => SizingPresetKind::Output,
+        ops::sizing::SizingOf::Node(..) => {
+            return Err(Error::usage("the Node Sizing has no presets"));
+        }
     };
-    resolve_clip(p, r, playhead)
+    let preset = find(&env.sizing_presets(kind), kind, name)?;
+    let blanking = match kind {
+        SizingPresetKind::Input => ops::sizing::BlankingChange::default(),
+        SizingPresetKind::Output => ops::sizing::BlankingChange::whole(&preset.blanking),
+    };
+    Ok((ops::sizing::SizingChange::whole(&preset.sizing), blanking))
 }
 
 fn shaped_keys(
@@ -6723,18 +6769,44 @@ fn edited(
                 ));
             }
             if *palette == Some(crate::request::GradePalette::Sizing) {
-                let others = *timeline || *keep_nodes || *all_layers || *auto_color;
-                if others || layer.is_some() || group.is_some() || node.is_some() {
+                if *keep_nodes || *all_layers || *auto_color {
                     return Err(Error::usage(
-                        "the `sizing` palette takes only `clips` and `at`",
+                        "the `sizing` palette takes no `keep_nodes`, `all_layers` or `auto_color`",
                     ));
                 }
-                let of = grades_of(p, clips, (false, None, None), playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
-                for one in &of {
-                    if let ops::grade::GradeOf::Clip(id, _) = one {
-                        ops::input_sizing::reset(p, id, at)?;
+                let of: Vec<ops::sizing::SizingOf> = match (node, timeline) {
+                    (Some(n), _) => grades_of(p, clips, (*timeline, *layer, *group), playhead)?
+                        .into_iter()
+                        .map(|g| ops::sizing::SizingOf::Node(g, *n))
+                        .collect(),
+                    (None, true) => {
+                        if clips.is_some() || layer.is_some() || group.is_some() {
+                            return Err(Error::usage(
+                                "the Output Sizing takes no `clips`, `layer` or `group`",
+                            ));
+                        }
+                        need_timeline(p)?;
+                        vec![ops::sizing::SizingOf::Output]
                     }
+                    (None, false) => {
+                        if layer.is_some() || group.is_some() {
+                            return Err(Error::usage(
+                                "`layer` and `group` go with `node`: the Input Sizing is not in a grade",
+                            ));
+                        }
+                        (grades_of(p, clips, (false, None, None), playhead)?.into_iter())
+                            .filter_map(|g| match g {
+                                ops::grade::GradeOf::Clip(id, _) => {
+                                    Some(ops::sizing::SizingOf::Input(id))
+                                }
+                                _ => None,
+                            })
+                            .collect()
+                    }
+                };
+                for one in &of {
+                    ops::sizing::reset(p, one, at)?;
                 }
                 return Ok(Value::Null);
             }
@@ -6754,6 +6826,10 @@ fn edited(
             match auto_color {
                 true => ops::grade::auto_color_removed(p, &of, (*node, *palette), at)?,
                 false => ops::grade::clear(p, &of, (*node, *keep_nodes, *palette), at)?,
+            }
+            let whole = node.is_none() && !*keep_nodes && palette.is_none() && !*auto_color;
+            if whole && of.contains(&ops::grade::GradeOf::Timeline) {
+                ops::sizing::output_cleared(p)?;
             }
             Value::Null
         }
@@ -7239,7 +7315,12 @@ fn edited(
         }
         Request::GradeSizingSet {
             clip,
+            timeline,
+            layer,
+            group,
+            node,
             at,
+            preset,
             pan,
             tilt,
             zoom,
@@ -7248,10 +7329,19 @@ fn edited(
             height,
             flip_horizontal,
             flip_vertical,
+            key_lock,
+            top,
+            right,
+            bottom,
+            left,
+            smooth,
         } => {
-            let id = sizing_clip(p, clip, (false, None, None, None), playhead)?;
+            if *timeline {
+                need_timeline(p)?;
+            }
+            let of = sizing_of(p, clip, (*timeline, *layer, *group, *node, None), playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
-            let change = ops::input_sizing::SizingChange {
+            let mut change = ops::sizing::SizingChange {
                 pan: *pan,
                 tilt: *tilt,
                 zoom: *zoom,
@@ -7261,7 +7351,24 @@ fn edited(
                 flip_horizontal: *flip_horizontal,
                 flip_vertical: *flip_vertical,
             };
-            ops::input_sizing::set(p, &id, at, &change)?;
+            let mut blanking = ops::sizing::BlankingChange {
+                top: *top,
+                right: *right,
+                bottom: *bottom,
+                left: *left,
+                smooth: *smooth,
+            };
+            if let Some(name) = preset {
+                let (values, bars) = sizing_preset(env, &of, name)?;
+                change = change.over(values);
+                blanking = blanking.over(bars);
+            }
+            ops::sizing::set(p, &of, at, (&change, &blanking, *key_lock))?;
+            Value::Null
+        }
+        Request::TimelineBlanking { ratio } => {
+            need_timeline(p)?;
+            ops::sizing::blanking_for(p, *ratio)?;
             Value::Null
         }
         Request::GradeKeysAdd {
@@ -7276,13 +7383,13 @@ fn edited(
             edl,
         } => {
             if *sizing {
-                let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+                let of = sizing_of(p, clip, (*timeline, *layer, None, *node, *window), playhead)?;
                 if *edl {
                     return Err(Error::usage("`edl` takes no `sizing`"));
                 }
                 let at = time_or_playhead(p, at.as_ref(), playhead)?
                     .ok_or_else(|| Error::usage("give `at`: there is no playhead"))?;
-                return ops::input_sizing::add_key(p, &id, at, *kind);
+                return ops::sizing::add_key(p, &of, at, *kind);
             }
             let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             if *edl && window.is_some() {
@@ -7324,8 +7431,9 @@ fn edited(
             };
             match sizing {
                 true => {
-                    let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
-                    ops::input_sizing::set_keys(p, &id, &pick, &change)?;
+                    let target = (*timeline, *layer, None, *node, *window);
+                    let of = sizing_of(p, clip, target, playhead)?;
+                    ops::sizing::set_keys(p, &of, &pick, &change)?;
                 }
                 false => {
                     let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
@@ -7350,8 +7458,9 @@ fn edited(
             let to = to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
             match sizing {
                 true => {
-                    let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
-                    ops::input_sizing::shift_keys(p, &id, &pick, (*by, to))?;
+                    let target = (*timeline, *layer, None, *node, *window);
+                    let of = sizing_of(p, clip, target, playhead)?;
+                    ops::sizing::shift_keys(p, &of, &pick, (*by, to))?;
                 }
                 false => {
                     let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
@@ -7372,12 +7481,12 @@ fn edited(
             edl,
         } => {
             if *sizing {
-                let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+                let of = sizing_of(p, clip, (*timeline, *layer, None, *node, *window), playhead)?;
                 if *edl {
                     return Err(Error::usage("`edl` takes no `sizing`"));
                 }
                 let pick = key_pick(p, frames, at, playhead)?;
-                ops::input_sizing::remove_keys(p, &id, &pick)?;
+                ops::sizing::remove_keys(p, &of, &pick)?;
                 return Ok(Value::Null);
             }
             let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
@@ -10234,6 +10343,12 @@ fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -> Result<Va
             {
                 open.grade = Some(grade);
             }
+            if let Some(sizing) = t.output_sizing.clone()
+                && ops::sizing::blanking_checked(&sizing.blanking, p.frame_size()).is_ok()
+                && let Some(open) = p.timeline_mut()
+            {
+                open.output_sizing = sizing;
+            }
             if let Some(buses) = t.buses.clone()
                 && let Some(open) = p.timeline_mut()
             {
@@ -11031,6 +11146,7 @@ fn solo_render(
     }
     let mut plan = crate::render::flatten(&solo, t0, t1)?;
     plan.timeline_grade = None;
+    plan.output_sizing = None;
     Ok(plan)
 }
 
@@ -14127,6 +14243,9 @@ pub fn query(
         | Request::LooksList { .. }
         | Request::LooksSave { .. }
         | Request::LooksDelete { .. }
+        | Request::SizingPresetsList { .. }
+        | Request::SizingPresetsSave { .. }
+        | Request::SizingPresetsDelete { .. }
         | Request::LutsList {}
         | Request::EncodersList { .. }
         | Request::DecodersList {}
@@ -15259,6 +15378,9 @@ fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
     v["tracks"] = Value::Array(tracks);
     if !p.compound_path.is_empty() {
         v["compound_path"] = json!(ops::compound::breadcrumbs(p));
+    }
+    if let Some(s) = p.output_sizing() {
+        v["output_sizing"] = ops::sizing::output_shown(s);
     }
     v
 }

@@ -528,6 +528,7 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
         screen.set_display_lut(display);
         screen.set_scopes_lut(scoped);
         screen.set_timeline_grade(shown.as_ref().and_then(|s| s.timeline_grade.as_ref()));
+        screen.set_output_sizing(shown.as_ref().and_then(|s| s.output_sizing.as_ref()));
         screen.set_frame_size(shown.as_ref().map(|s| s.size));
         screen.scoping(!scopes.is_empty());
         screen.set_shots(shots);
@@ -651,6 +652,7 @@ fn draw_prepared(
     screen.set_output_lut(shown.output_lut.clone());
     screen.set_display_lut(luts.shown[0].clone());
     screen.set_timeline_grade(shown.timeline_grade.as_ref());
+    screen.set_output_sizing(shown.output_sizing.as_ref());
     screen.set_frame_size(Some(shown.size));
     Some(screen.draw(
         gpu,

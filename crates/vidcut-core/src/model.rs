@@ -246,6 +246,11 @@ pub struct Timeline {
     /// before the subtitles. Left out at its usual value.
     #[serde(default)]
     pub grade: Option<Grade>,
+    /// The Output Sizing of the timeline and its blanking: a transform of
+    /// the whole picture after the subtitles, before the output LUT. Left
+    /// out at its usual value.
+    #[serde(default)]
+    pub output_sizing: OutputSizing,
     /// What the Export page renders of it. Left out when it is `entire`.
     #[serde(default)]
     pub render: RenderRange,
@@ -579,6 +584,8 @@ struct TimelineOut<'a> {
     own: Option<TimelineSettings>,
     #[serde(skip_serializing_if = "Option::is_none")]
     grade: Option<&'a Grade>,
+    #[serde(skip_serializing_if = "OutputSizing::is_usual")]
+    output_sizing: &'a OutputSizing,
     #[serde(skip_serializing_if = "RenderRange::is_entire")]
     render: RenderRange,
     #[serde(skip_serializing_if = "ClipFilter::is_all")]
@@ -611,6 +618,7 @@ impl<'a> TimelineOut<'a> {
             start_tc: t.start_tc,
             own: t.own,
             grade: t.grade.as_ref(),
+            output_sizing: &t.output_sizing,
             render: t.render,
             clip_filter: &t.clip_filter,
             buses: t.buses.as_deref(),
@@ -5541,7 +5549,7 @@ pub struct Picture {
     /// after its transform and its stabilization, before its effects and
     /// its grade. Left out at the usual values with no keyframes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input_sizing: Option<InputSizing>,
+    pub input_sizing: Option<SizingTrack>,
     /// The Pre-Clip grade of the color group of the clip, before its
     /// effects. Only a render plan has it, from the group: a clip leaves it
     /// out.
@@ -5747,19 +5755,20 @@ impl Stabilization {
     }
 }
 
-/// The Input Sizing of a clip's picture: its values and its keyframes.
+/// A sizing and its keyframes: the Input Sizing of a clip, the Output
+/// Sizing of a timeline or the Node Sizing of a corrector.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct InputSizing {
+pub struct SizingTrack {
     /// The values before the first keyframe, and with no keyframes.
     #[serde(flatten)]
     pub values: Sizing,
-    /// The keyframes of the Sizing track, sorted, one on a frame at most.
-    /// Each holds every value. Left out when there are none.
+    /// The keyframes of its track, sorted, one on a frame at most. Each
+    /// holds every value. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<SizingKey>,
 }
 
-/// The values of an Input Sizing. Each is left out at its usual value.
+/// The values of a sizing. Each is left out at its usual value.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Sizing {
     /// How far the picture moves to the right, in widths of the frame,
@@ -5828,10 +5837,12 @@ impl Sizing {
     }
 }
 
-/// A keyframe of the Input Sizing: every value on one frame.
+/// A keyframe of a sizing: every value on one frame.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SizingKey {
-    /// The source frame, counted as the `frame` of a `Keyframe` is.
+    /// On a clip, the source frame, counted as the `frame` of a `Keyframe`
+    /// is. On the timeline and on the timeline grade, the frame of the
+    /// timeline.
     pub frame: i64,
     pub kind: GradeKeyKind,
     /// How the blend to the next keyframe starts, from 0 to 10, as the
@@ -5846,7 +5857,138 @@ pub struct SizingKey {
     pub values: Sizing,
 }
 
-impl InputSizing {
+/// The Output Sizing of a timeline: a sizing of the whole picture, and the
+/// blanking after it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct OutputSizing {
+    #[serde(flatten)]
+    pub track: SizingTrack,
+    /// Left out at its usual value.
+    #[serde(default, skip_serializing_if = "Blanking::is_usual")]
+    pub blanking: Blanking,
+}
+
+impl OutputSizing {
+    pub fn is_usual(&self) -> bool {
+        self.track.is_usual() && self.blanking.is_usual()
+    }
+}
+
+/// Black bars on the edges of the frame, over the picture. Each width is
+/// in pixels of the timeline. Each is left out at its usual value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Blanking {
+    /// The bar at the top. Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub top: f64,
+    /// The bar at the right. Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub right: f64,
+    /// The bar at the bottom. Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub bottom: f64,
+    /// The bar at the left. Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub left: f64,
+    /// On, a pixel on the edge of a bar is black by the part of it that the
+    /// bar covers. Off, each bar ends on a whole pixel. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth: bool,
+}
+
+impl Blanking {
+    pub const RATIOS: [f64; 8] = [1.33, 1.66, 1.77, 1.85, 2.0, 2.35, 2.39, 2.4];
+
+    pub fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn is_bare(&self) -> bool {
+        self.top <= 0.0 && self.right <= 0.0 && self.bottom <= 0.0 && self.left <= 0.0
+    }
+
+    pub fn for_ratio(ratio: f64, (w, h): (f64, f64)) -> Self {
+        let tall = ((h - w / ratio) / 2.0).max(0.0);
+        let wide = ((w - h * ratio) / 2.0).max(0.0);
+        Self {
+            top: tall,
+            bottom: tall,
+            left: wide,
+            right: wide,
+            smooth: false,
+        }
+    }
+
+    pub fn ratio(&self, (w, h): (f64, f64)) -> Option<f64> {
+        Self::RATIOS.into_iter().find(|r| {
+            let b = Self::for_ratio(*r, (w, h));
+            let near = |a: f64, b: f64| (a - b).abs() < 0.5;
+            near(b.top, self.top)
+                && near(b.bottom, self.bottom)
+                && near(b.left, self.left)
+                && near(b.right, self.right)
+                && !b.is_bare()
+        })
+    }
+}
+
+/// The mode of the Sizing palette that a preset is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SizingPresetKind {
+    Input,
+    Output,
+}
+
+impl SizingPresetKind {
+    pub const ALL: [Self; 2] = [Self::Input, Self::Output];
+
+    pub fn folder(self) -> &'static str {
+        match self {
+            Self::Input => "input",
+            Self::Output => "output",
+        }
+    }
+
+    pub fn mode(self) -> &'static str {
+        match self {
+            Self::Input => "Input",
+            Self::Output => "Output",
+        }
+    }
+}
+
+/// The values of a Sizing preset.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SizingPreset {
+    /// Left out at its usual value.
+    #[serde(default, skip_serializing_if = "Sizing::is_usual")]
+    pub sizing: Sizing,
+    /// The blanking of an Output Sizing preset. Left out at its usual value,
+    /// and in an Input Sizing preset.
+    #[serde(default, skip_serializing_if = "Blanking::is_usual")]
+    pub blanking: Blanking,
+}
+
+/// The Node Sizing of a corrector: a sizing of the result of the node.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct NodeSizing {
+    #[serde(flatten)]
+    pub track: SizingTrack,
+    /// Key Lock. Off, the key of the node moves with the picture, and the
+    /// part that it holds goes to another place in the frame. On, the key
+    /// stays, and other parts of the frame move into it. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub key_lock: bool,
+}
+
+impl NodeSizing {
+    pub fn is_usual(&self) -> bool {
+        self.track.is_usual() && !self.key_lock
+    }
+}
+
+impl SizingTrack {
     pub fn is_usual(&self) -> bool {
         self.values.is_usual() && self.keys.is_empty()
     }
@@ -6243,6 +6385,10 @@ pub struct GradeNode {
     /// Left out when it is not a copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared: Option<u64>,
+    /// The Node Sizing of a corrector. Its keyframes are on the Node Format
+    /// track of the node. Left out at its usual value.
+    #[serde(default, skip_serializing_if = "NodeSizing::is_usual")]
+    pub sizing: NodeSizing,
 }
 
 impl GradeNode {
@@ -6264,6 +6410,7 @@ impl GradeNode {
             windows: GradeWindow::fixed(frame),
             magic_mask: None,
             shared: None,
+            sizing: NodeSizing::default(),
         }
     }
 
@@ -6308,6 +6455,7 @@ impl GradeNode {
             windows: Vec::new(),
             magic_mask: None,
             shared: None,
+            sizing: NodeSizing::default(),
         }
     }
 
@@ -14640,6 +14788,7 @@ impl Project {
             start_tc: self.settings.first_hour(),
             own: None,
             grade: None,
+            output_sizing: OutputSizing::default(),
             render: RenderRange::Entire,
             clip_filter: ClipFilter::All,
             buses: None,
@@ -14750,6 +14899,15 @@ impl Project {
             return None;
         }
         self.timeline().and_then(|t| t.grade.as_ref())
+    }
+
+    pub fn output_sizing(&self) -> Option<&OutputSizing> {
+        if !self.compound_path.is_empty() {
+            return None;
+        }
+        self.timeline()
+            .map(|t| &t.output_sizing)
+            .filter(|s| !s.is_usual())
     }
 
     pub fn set_start_tc(&mut self, frames: i64) {

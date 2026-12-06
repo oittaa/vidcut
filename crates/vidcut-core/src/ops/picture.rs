@@ -39,7 +39,7 @@ pub fn checked(p: &Picture) -> Result<Option<Shared<Picture>>> {
         None => None,
     };
     let input_sizing = match &p.input_sizing {
-        Some(s) => super::input_sizing::checked(s)?,
+        Some(s) => super::sizing::checked(s, "Input")?,
         None => None,
     };
     if let Some(why) = crate::keyframes::picture_problem(p) {
@@ -2200,7 +2200,7 @@ pub fn shown(c: &Clip) -> Value {
         "opacity": p.opaque(),
         "scaling": p.scaling,
         "stabilization": stabilization_shown(p.stabilization.as_ref()),
-        "input_sizing": super::input_sizing::shown(p.input_sizing.as_ref()),
+        "input_sizing": super::sizing::shown(p.input_sizing.as_ref().unwrap_or(&Default::default())),
         "effects": p.effects.iter().map(effect_shown).collect::<Vec<_>>(),
     })
 }

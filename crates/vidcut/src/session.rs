@@ -239,6 +239,45 @@ pub fn run_with(
                 looks::save(&looks::dir(), name, &styled, *overwrite, envelope.dry_run)?;
             answer(json!({ "look": look.json(), "path": path }))
         }
+        Request::SizingPresetsList { kind } => {
+            let dir = vidcut_core::sizing_presets::dir();
+            let kinds = match kind {
+                Some(k) => vec![*k],
+                None => vidcut_core::sizing_presets::SizingPresetKind::ALL.to_vec(),
+            };
+            let (mut presets, mut refused) = (Vec::new(), Vec::new());
+            for k in kinds {
+                let l = vidcut_core::sizing_presets::read(&dir, k);
+                presets.extend(l.presets.iter().map(|n| n.json()));
+                refused.extend(
+                    l.refused.into_iter().map(
+                        |r| json!({ "kind": k, "name": r.name, "path": r.path, "why": r.why }),
+                    ),
+                );
+            }
+            answer(json!({ "presets": presets, "refused": refused }))
+        }
+        Request::SizingPresetsSave {
+            kind,
+            name,
+            preset,
+            overwrite,
+        } => {
+            let named = vidcut_core::sizing_presets::Named {
+                name: name.clone(),
+                kind: *kind,
+                preset: *preset,
+            };
+            let dir = vidcut_core::sizing_presets::dir();
+            let (named, path) =
+                vidcut_core::sizing_presets::save(&dir, named, *overwrite, envelope.dry_run)?;
+            answer(json!({ "preset": named.json(), "path": path }))
+        }
+        Request::SizingPresetsDelete { kind, name } => {
+            let dir = vidcut_core::sizing_presets::dir();
+            let path = vidcut_core::sizing_presets::delete(&dir, *kind, name, envelope.dry_run)?;
+            answer(json!({ "deleted": name.trim(), "kind": kind, "path": path }))
+        }
         Request::LooksDelete { kind, name } => {
             let path = looks::delete(&looks::dir(), *kind, name, envelope.dry_run)?;
             answer(json!({ "deleted": name.trim(), "kind": kind, "path": path }))

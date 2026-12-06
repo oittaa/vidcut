@@ -66,6 +66,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("timeline.open", &["timeline"]),
     ("timeline.rename", &["timeline", "name"]),
     ("timeline.duplicate", &["timeline"]),
+    ("timeline.blanking", &["ratio"]),
     ("timeline.delete", &["timeline"]),
     ("compound.open", &["clip"]),
     ("compound.close", &["to"]),
@@ -168,6 +169,9 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("grade.keys.move", &["clip"]),
     ("grade.keys.remove", &["clip"]),
     ("grade.sizing.set", &["clip"]),
+    ("sizing.presets.list", &["kind"]),
+    ("sizing.presets.save", &["kind", "name"]),
+    ("sizing.presets.delete", &["kind", "name"]),
     ("grade.window.add", &["shape", "clip"]),
     ("grade.window.set", &["window", "clip"]),
     ("grade.window.remove", &["window", "clip"]),
@@ -390,7 +394,7 @@ const GROUPS: &[(&str, &str)] = &[
     ),
     (
         "grade.sizing",
-        "The Input Sizing of a clip: its pan, tilt, zoom and rotation",
+        "Input, Output and Node Sizing: pan, tilt, zoom, rotation and blanking",
     ),
     (
         "grade.version",
@@ -467,6 +471,8 @@ const GROUPS: &[(&str, &str)] = &[
         "Application preferences (~/.config/vidcut/preferences.toml; on Windows in %APPDATA%\\vidcut, on macOS in ~/Library/Application Support/vidcut)",
     ),
     ("presets", "Export presets: built-in and your own"),
+    ("sizing", "Your Input and Output Sizing presets"),
+    ("sizing.presets", "Your Input and Output Sizing presets"),
     ("project", "Project files and settings"),
     (
         "proxy",

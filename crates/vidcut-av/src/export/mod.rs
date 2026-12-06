@@ -423,6 +423,7 @@ fn frames_of(
         .with_timeline(plan.colors)
         .with_output_lut(plan.output_lut.as_deref())?
         .with_timeline_grade(plan.timeline_grade.as_ref())
+        .with_output_sizing(plan.output_sizing.as_ref())
         .with_fields(plan.fields)
         .grading_from(plan.range.0)
         .with_dynamic(enc.dynamic)
@@ -2265,6 +2266,8 @@ fn plan_copies(
         Some("the timeline has an output LUT")
     } else if (plan.timeline_grade.as_ref()).is_some_and(Grade::is_active) {
         Some("the timeline has a grade")
+    } else if plan.output_sizing.is_some() {
+        Some("the timeline has an Output Sizing")
     } else if enc.dynamic.hdr10plus || enc.dynamic.dolby_vision {
         Some("the output gets HDR10+ or Dolby Vision metadata")
     } else if plan.colors != enc.hdr {

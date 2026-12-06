@@ -71,6 +71,7 @@ flowchart TD
   fx["The effects and the grade work on it<br>fs_blur, fs_mosaic, fs_vignette, fs_sharpen, fs_color_transform, fs_grade"]
   mix["The layers are on the canvas<br>Screen::draw"]
   graded["The timeline grade, then the burned subtitles<br>fs_grade, fs_title"]
+  sized["The Output Sizing, then its blanking<br>Screen::output_sized, fs_blank"]
   looked["The output LUT<br>fs_lut"]
   show["The viewer shows this frame"]
   mapped["Fitted to the display<br>fs_screen"]
@@ -97,6 +98,13 @@ flowchart TD
   place --> mix
   fx --> mix
   mix --> graded
+  graded --> sized
+  mix --> sized
+  sized --> looked
+  sized --> show
+  sized --> mapped
+  sized --> file
+  sized --> scopes
   graded --> looked
   graded --> show
   graded --> mapped
@@ -141,7 +149,8 @@ A clip skips each step that it does not use. The steps run in this order:
     - The outline of a grade window in the viewer uses `Placed::for_effects` too. Thus it is where the window grades.
 - The timeline grade works on the whole canvas after the last layer and title (`fs_grade`, [export](export.md#the-grade)).
 - The burned subtitles then go on the canvas (`fs_title`, [export](export.md#subtitles)).
-- `fs_lut` runs the output LUT of the project on the whole canvas, after the titles and subtitles.
+- `Screen::output_sized` then runs the Output Sizing of the timeline and its blanking on the whole canvas ([export](export.md#the-grade)).
+- `fs_lut` runs the output LUT of the project on the whole canvas, after the titles, the subtitles and the Output Sizing.
 - The viewer shows the canvas. A wide canvas goes through `fs_screen` first ([playback](playback.md#the-viewer-thread)).
 - The scopes read the canvas after `fs_lut` and before `fs_screen` ([gpu](gpu.md#the-scopes)).
 - An export encodes that canvas (`Screen::encoded`) and skips `fs_screen` ([export](export.md#timeline-colors)).
@@ -154,7 +163,7 @@ The AI stages get the picture in the timeline color space (`Single`).
 vidcut has none of the other stages of the spec:
 
 - Camera Raw, Lens Correction and Fusion;
-- Open FX, the Resolve FX other than Gaussian Blur, Mosaic Blur, Glow, Film Grain, Vignette and Sharpen, Output Sizing and Data Burn-In.
+- Open FX, the Resolve FX other than Gaussian Blur, Mosaic Blur, Glow, Film Grain, Vignette and Sharpen, and Data Burn-In.
 
 ### LUT files
 

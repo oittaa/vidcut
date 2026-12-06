@@ -70,6 +70,11 @@ pub struct RenderPlan {
     /// there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline_grade: Option<Grade>,
+    /// The Output Sizing of the timeline: a sizing of the whole frame after
+    /// its subtitles, before the output LUT, and its blanking. Left out when
+    /// there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_sizing: Option<crate::model::OutputSizing>,
     /// Each field of an interlaced source is a frame of its own: an
     /// interlaced picture shows its second field in the later half of its
     /// frame. Left out when false.
@@ -4007,6 +4012,7 @@ fn plan_lanes(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec
         colors: None,
         output_lut: s.output_lut.clone(),
         timeline_grade: p.timeline_grade().cloned(),
+        output_sizing: p.output_sizing().cloned(),
         fields: false,
     };
     Ok((plan, lanes))
@@ -5130,6 +5136,9 @@ pub fn flatten_clip(p: &Project, clip: &str) -> Result<RenderPlan> {
     if let (Some(r), Some(g)) = (rates, plan.timeline_grade.as_mut()) {
         g.map_key_frames(|f| r.frame(f));
     }
+    if let (Some(r), Some(s)) = (rates, plan.output_sizing.as_mut()) {
+        s.track.map_key_frames(|f| r.frame(f));
+    }
     plan.colors = timeline_colors(p);
     plan.fields = fields;
     plan.name = c
@@ -5187,6 +5196,7 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
     let mut plan = flatten(&alone, a, b)?;
     plan.colors = timeline_colors(p);
     plan.timeline_grade = None;
+    plan.output_sizing = None;
     plan.name = crate::generators::name(generator).to_string();
     Ok(plan)
 }
@@ -5203,6 +5213,7 @@ pub fn compound_tape(p: &Project, id: &str) -> Result<RenderPlan> {
     }
     let mut plan = flatten(&alone, 0, frames)?;
     plan.timeline_grade = None;
+    plan.output_sizing = None;
     plan.name = name;
     Ok(plan)
 }
@@ -5458,6 +5469,7 @@ fn tape_plan(
         colors: None,
         output_lut: None,
         timeline_grade: None,
+        output_sizing: None,
         fields: false,
     }
 }
@@ -5515,6 +5527,7 @@ pub fn places_sound(p: &Project, rows: &[crate::model::GroupRow]) -> Result<Rend
         colors: None,
         output_lut: None,
         timeline_grade: None,
+        output_sizing: None,
         fields: false,
     })
 }

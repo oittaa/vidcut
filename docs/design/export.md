@@ -888,9 +888,9 @@ The pictures:
 
 - `VideoFrames` decodes a placed layer as the player does. The shader places it at the size that it shows.
 - `place::Placing` maps each pixel of its frame back to the picture (`Placing::level`).
-  - `place::sized_back` maps a pixel back through the Input Sizing of the picture (`InputSizing`). `place::chain` puts it in front of the map of the Edit Sizing.
-  - Why one map: the two make one transform of the source ([spec §8.35](../spec/framing.md#835-input-sizing-pp-295-3455-3460-34983500)). A crop between them would lose the picture outside the frame.
-  - `Picture::sampled` gives the Input Sizing of the frame (`InputSizing::at`). Its keyframes (`SizingKey`) blend as the keyframes of a corrector do, with `Dissolve::at`.
+  - `place::sized_back` maps a pixel back through the Input Sizing of the picture (`SizingTrack`). `place::chain` puts it in front of the map of the Edit Sizing.
+  - Why one map: the two make one transform of the source ([spec §8.35](../spec/framing.md#835-sizing-pp-148-295296-3404-3455-34593460-34983502)). A crop between them would lose the picture outside the frame.
+  - `Picture::sampled` gives the Input Sizing of the frame (`SizingTrack::at`). Its keyframes (`SizingKey`) blend as the keyframes of a corrector do, with `Dissolve::at`.
   - `Sizing` holds Pan and Tilt in widths and heights of the frame. Why: a placement does not know the size of the timeline, and the draw can be smaller.
 - The coverage of a pixel is the product of the smoothed edges, the soft crop edges and the opacity (`place::Placing::at`).
   - The shader finds the distance of each edge in pixels (`cut`). A coverage that is not more than the rounding error of these numbers is 0.
@@ -948,7 +948,7 @@ Dynamic Zoom and keyframes (D75):
 - `Placed` also holds the keyframe frame of the piece (`source`). On a clip with a speed, it is a frame of the retimed source.
 - `Picture::sampled` reads each keyed value of the picture at that frame.
 - `Effect::sampled` reads each keyed value of an effect at that frame. `Working::of` then builds the work of the effect from plain values.
-- `layer_size` fits the layer for the closer Dynamic Zoom box (`DynamicZoom::closest`), the largest zoom key, the largest Input Sizing scale (`InputSizing::largest_scale`) and the map (`place::detail`).
+- `layer_size` fits the layer for the closer Dynamic Zoom box (`DynamicZoom::closest`), the largest zoom key, the largest Input Sizing scale (`SizingTrack::largest_scale`) and the map (`place::detail`).
 - The viewer and the export both take this `Placing`. Thus there is one draw path.
 - The composition of a `Placed` picture holds the motion paths of its patterns ([model](model.md#motion-paths)).
   - `place::Placing` takes the keyframe frame to the frame of the file with the clock of the piece (`Placed.clock`, `FileClock::frame`). `Pattern::area_at` then gives the box of the pattern there.
@@ -1270,6 +1270,12 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - A Layer Mixer that is off mixes in Normal. A Parallel Mixer that is off mixes as when on.
   - An input with no link gives no pass.
   - The last pass copies the output to texture 0.
+- A corrector with a Node Sizing (`NodeSizing`, `Uses::sized`) also gets two textures.
+  - `Pass::Correct` gives the whole change of the node, and `Pass::Size` moves it (`sized_into`). The part that the move opens is empty.
+  - With Key Lock off, the key moves too: `Pass::Copy` and `Pass::Size` for a key map, `Pass::Fill` and `Pass::Size` for a flat key.
+  - A `Layer` pass in Normal then mixes the moved change over the input of the node, by that key.
+  - The `Layer` pass keeps the alpha of its input. Key Lock off then shows the input at an open edge, and Key Lock on shows black.
+  - The Layer Mixers read the moved change (`Uses::whole`), with the key that did not move.
 - `Graded::tapped` makes the same passes for the node thumbnails ([gpu](gpu.md#the-node-thumbnails)). Each `Tap` names the texture with the output of a corrector, after its passes.
   - A corrector that a Layer Mixer reads, with a key above 0 and below 1, then always gets two textures (`Uses::twice`). One holds its output for the thumbnail.
   - A corrector that is off taps the texture of its input, with a key of 1. Thus the later thumbnails do not show its change.
@@ -1369,6 +1375,18 @@ The timeline grade (`Timeline::grade`, `grade.set` with `timeline`, the Timeline
 - An export with a timeline grade copies no frame ([bypass re-encode](#bypass-re-encode)). A grade that draws nothing does not count (`Grade::is_active`).
 - An OTIO file of vidcut keeps the grade in the vidcut metadata of the timeline (`otio::Imported`).
 
+The Output Sizing (`Timeline::output_sizing`, `OutputSizing`, `grade.sizing.set` with `timeline`):
+
+- `RenderPlan::output_sizing` holds the Output Sizing of the open timeline, with its keyframes. A plan of a source, of a generator or of the render cache has none.
+- `Screen::output_sized` runs it on `Wide` after the burned subtitles and before `fs_lut` (`Screen::after_timeline`).
+  - `sized_into` resamples the canvas with the resize filter of the project. The edges that it opens are black, or transparent with alpha.
+  - `blanked_into` then draws the bars with `fs_blank`. The bars scale with the canvas when the canvas is larger than the frame.
+  - One call in `Screen::after_timeline` sets the place of the stage. A move of the blanking to the other side of the output LUT changes that call only.
+- The player samples the keyframes at its frame (`OutputSizing::at`). An export samples them for each frame (`VideoFrames::with_output_sizing`).
+- `frame.render`, the storyboard and `FrameReader` get it in `Finish`.
+- An export with an Output Sizing copies no frame ([bypass re-encode](#bypass-re-encode)). The render cache holds no Output Sizing.
+- An OTIO file of vidcut keeps it in the vidcut metadata of the timeline (`otio::Imported`).
+
 The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes panel of the Color page):
 
 - `GradeNode::keys` holds the keyframes of a corrector or a Key Mixer (`GradeNode::takes_keyframes`), in the order of their frames.
@@ -1426,9 +1444,11 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - A new keyframe of a window takes the window on its frame with its Frame mode keyframes (`GradeWindow::placed_at`).
   - `window` limits a request to the keyframes of one window. Without it, a request acts on the node and on each window (`ops::grade_keys`).
   - The Keyframes panel shows one row for each node, with the keyframes of the node and of its windows (`GradeNode::marks`).
-  - `ops::input_sizing` changes the Input Sizing keyframes for a request with `sizing`. They are on the picture of the clip, not in the grade (`InputSizing::keys`).
+  - `ops::sizing` changes the sizing keyframes for a request with `sizing` (`SizingOf`). The Input Sizing keyframes are on the picture of the clip, not in the grade (`SizingTrack::keys`).
+  - The Output Sizing keyframes are on the timeline (`OutputSizing`). The Node Sizing keyframes are on their node (`NodeSizing`).
   - Why not in the grade: a color group makes a new grade from the clip grade (`ops::color_groups::graded`). The Input Sizing stays with the clip.
-  - The Sizing track of the panel has the number `SIZING`. In All mode, `key_commands` sends a request for the nodes and one for the Sizing track, in one `apply`.
+  - The Sizing track of the panel has the number `SIZING`. A Node Format track has `FORMAT` with the number of its node (`format_of`).
+  - In All mode, `key_commands` sends a request for the nodes and one for each sizing track, in one `apply`.
 - `grade.set` and `grade.printer` change the values with `GradeNode::change_at`:
   - The keyframe on or before `at` changes (`GradeNode::changed_key`). Before the first keyframe, the corrector itself changes.
   - A Static keyframe, or the corrector itself, and the Dynamic keyframe right after it are a pair.

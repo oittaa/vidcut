@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Bus, Clip, ClipAudio, Compound, Grade, ImageSequence, Kept, Keyframe, Marks, Media, Picture,
-    Project, Section, Settings, Speed, Title, TrackKind,
+    Bus, Clip, ClipAudio, Compound, Grade, ImageSequence, Kept, Keyframe, Marks, Media,
+    OutputSizing, Picture, Project, Section, Settings, Speed, Title, TrackKind,
 };
 use crate::store::{absolute_elsewhere, is_drive, windows_absolute};
 use crate::time::Rational;
@@ -1229,6 +1229,9 @@ fn export_with(
     if let Some(grade) = p.timeline_grade() {
         ours["grade"] = json!(grade);
     }
+    if let Some(sizing) = p.output_sizing() {
+        ours["output_sizing"] = json!(sizing);
+    }
     if let Some(buses) = (p.timeline())
         .filter(|_| p.compound_path.is_empty())
         .and_then(|t| t.buses.as_ref())
@@ -2034,6 +2037,7 @@ pub struct Imported {
     pub markers: Vec<ImportedMarker>,
     pub marks: Marks,
     pub grade: Option<Grade>,
+    pub output_sizing: Option<OutputSizing>,
     pub buses: Option<Vec<Bus>>,
     pub monitor: Option<String>,
     pub vcas: Vec<crate::model::Vca>,
@@ -2981,6 +2985,10 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         .get("grade")
         .and_then(|v| serde_json::from_value::<Grade>(v.clone()).ok())
         .filter(|g| crate::ops::grade::checked(g).is_ok());
+    let output_sizing = tl["metadata"][VIDCUT]
+        .get("output_sizing")
+        .and_then(|v| serde_json::from_value::<OutputSizing>(v.clone()).ok())
+        .filter(|s| crate::ops::sizing::checked(&s.track, "Output").is_ok());
     let mut buses = tl["metadata"][VIDCUT]
         .get("buses")
         .and_then(|v| serde_json::from_value::<Vec<Bus>>(v.clone()).ok())
@@ -3032,6 +3040,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         markers,
         marks,
         grade,
+        output_sizing,
         buses,
         monitor,
         vcas,

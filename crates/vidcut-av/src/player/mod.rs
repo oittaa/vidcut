@@ -1117,6 +1117,7 @@ impl Player {
                 true => g.at(pos as f64).into_owned(),
                 false => g,
             });
+        let output_sizing = (plan.plan.output_sizing.as_ref()).map(|s| s.at(pos as f64));
         let (titles, drawn) = self.shared.subtitles.shown(&plan, pos);
         let picture = self.shared.store.get(&id);
         let landed = lock(&self.shared.landed).clone();
@@ -1140,6 +1141,7 @@ impl Player {
                     colors,
                     output_lut,
                     timeline_grade,
+                    output_sizing,
                     size,
                 };
                 p.shown = Some(shown.clone());
@@ -1164,6 +1166,7 @@ impl Player {
                         colors,
                         output_lut: output_lut.clone(),
                         timeline_grade: timeline_grade.clone(),
+                        output_sizing: output_sizing.clone(),
                         size,
                     });
                 }
@@ -1176,6 +1179,7 @@ impl Player {
                     colors,
                     output_lut,
                     timeline_grade,
+                    output_sizing,
                     size,
                     ..s
                 })
@@ -1196,6 +1200,7 @@ impl Player {
             true => g.at(pos as f64).into_owned(),
             false => g,
         });
+        let output_sizing = (plan.plan.output_sizing.as_ref()).map(|s| s.at(pos as f64));
         Some(Shown {
             frame: pos,
             picture,
@@ -1206,6 +1211,7 @@ impl Player {
             colors: plan.plan.colors,
             output_lut: plan.output_lut().as_ref().ok().cloned().flatten(),
             timeline_grade,
+            output_sizing,
             size: plan.size(),
         })
     }
@@ -1505,6 +1511,7 @@ mod tests {
             colors: None,
             output_lut: None,
             timeline_grade: None,
+            output_sizing: None,
             fields: false,
         };
         let config = Config {
@@ -1578,6 +1585,7 @@ mod tests {
             colors: None,
             output_lut: None,
             timeline_grade: None,
+            output_sizing: None,
             fields: false,
         }
     }

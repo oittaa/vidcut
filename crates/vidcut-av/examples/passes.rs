@@ -64,6 +64,7 @@ fn main() {
     let plan = RenderPlan {
         output_lut: None,
         timeline_grade: None,
+        output_sizing: None,
         fields: false,
         fps,
         width: v.width,

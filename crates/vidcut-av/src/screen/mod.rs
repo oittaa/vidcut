@@ -1136,6 +1136,9 @@ pub struct Screen {
     scoped: Option<Wide>,
     timeline_grade: Option<Grade>,
     drawn_timeline_grade: Option<Grade>,
+    output_sizing: Option<vidcut_core::model::OutputSizing>,
+    drawn_output_sizing: Option<vidcut_core::model::OutputSizing>,
+    resized: Option<Wide>,
     frame: Option<(u32, u32)>,
     looked_up: Option<lut::LookedUp>,
     scoping: bool,
@@ -1960,6 +1963,12 @@ impl Screen {
         self.shots.timeline = grade.cloned();
     }
 
+    pub fn set_output_sizing(&mut self, sizing: Option<&vidcut_core::model::OutputSizing>) {
+        self.output_sizing = sizing
+            .filter(|s| !s.track.values.is_usual() || !s.blanking.is_bare())
+            .cloned();
+    }
+
     pub fn set_shots(&mut self, wanted: Option<ShotsWanted>) {
         self.shots.wanted = wanted.map(|w| ShotsWanted {
             height: shots::sized(w.height),
@@ -2008,6 +2017,7 @@ impl Screen {
                 && self.drawn_display_lut == self.display_lut
                 && self.drawn_scopes_lut == self.scopes_lut
                 && self.drawn_timeline_grade == self.timeline_grade
+                && self.drawn_output_sizing == self.output_sizing
                 && self.drawn_scoping == self.scoping
                 && !self.shots.stale();
             if same {
@@ -2248,6 +2258,7 @@ impl Screen {
             || self.output_lut.is_some()
             || self.display_lut.is_some()
             || graded.is_some()
+            || self.output_sizing.is_some()
             || self.part;
         if !floats {
             self.wide = None;
@@ -2694,12 +2705,46 @@ impl Screen {
         let shares = displaying && self.scopes_lut == self.display_lut;
         let scoping = self.scopes_lut.is_some() && self.scoping && !self.exported && !shares;
         keep_canvas(&mut self.scoped, scoping, gpu, (size, colors));
+        let sizing = self.output_sizing.is_some();
+        keep_canvas(&mut self.resized, sizing, gpu, (size, colors));
+    }
+
+    fn output_sized(&self, gpu: &Gpu, w: &Wide, encoder: &mut wgpu::CommandEncoder) {
+        let (Some(s), Some(room)) = (&self.output_sizing, &self.resized) else {
+            return;
+        };
+        let copied = |encoder: &mut wgpu::CommandEncoder| {
+            encoder.copy_texture_to_texture(
+                room.texture.as_image_copy(),
+                w.texture.as_image_copy(),
+                w.texture.size(),
+            );
+        };
+        if !s.track.values.is_usual() {
+            let clear = match self.alpha {
+                true => wgpu::Color::TRANSPARENT,
+                false => wgpu::Color::BLACK,
+            };
+            let to = (&room.view, clear);
+            blur::sized_into(gpu, (&w.view, w.size), to, &s.track.values, encoder);
+            copied(encoder);
+        }
+        if !s.blanking.is_bare() {
+            let (fw, fh) = self.frame.unwrap_or(w.size);
+            let by = [
+                f64::from(w.size.0) / f64::from(fw.max(1)),
+                f64::from(w.size.1) / f64::from(fh.max(1)),
+            ];
+            blur::blanked_into(gpu, (&w.view, &room.view), (&s.blanking, by), encoder);
+            copied(encoder);
+        }
     }
 
     fn after_timeline(&self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) {
         let (Some(w), Some(target)) = (self.wide.as_ref(), self.target.as_ref()) else {
             return;
         };
+        self.output_sized(gpu, w, encoder);
         if let (Some(table), Some(out)) = (&self.output_lut, &self.looked_up) {
             looked_up(gpu, encoder, (&w.bind, table), &out.view);
             encoder.copy_texture_to_texture(
@@ -2742,6 +2787,7 @@ impl Screen {
         self.drawn_display_lut = self.display_lut.clone();
         self.drawn_scopes_lut = self.scopes_lut.clone();
         self.drawn_timeline_grade = self.timeline_grade.clone();
+        self.drawn_output_sizing = self.output_sizing.clone();
         self.drawn_scoping = self.scoping;
         self.draws += 1;
     }
