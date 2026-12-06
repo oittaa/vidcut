@@ -1,4 +1,4 @@
-pub const PUBLIC_HEADER_HASH: &str = "f99ad4169374b8f3";
+pub const PUBLIC_HEADER_HASH: &str = "d550d6960224e260";
 
 pub const TRANSCRIBE_BACKEND_MASK_CPU: u32 = 1;
 pub const TRANSCRIBE_BACKEND_MASK_METAL: u32 = 2;
@@ -91,6 +91,10 @@ impl transcribe_abi_struct {
     pub const TRANSCRIBE_ABI_VAD_PARAMS: transcribe_abi_struct = transcribe_abi_struct(26);
     pub const TRANSCRIBE_ABI_VAD_RESULT: transcribe_abi_struct = transcribe_abi_struct(27);
     pub const TRANSCRIBE_ABI_VAD_SEGMENT: transcribe_abi_struct = transcribe_abi_struct(28);
+    pub const TRANSCRIBE_ABI_TURN_INFO: transcribe_abi_struct = transcribe_abi_struct(29);
+    pub const TRANSCRIBE_ABI_TURN_SESSION_PARAMS: transcribe_abi_struct = transcribe_abi_struct(30);
+    pub const TRANSCRIBE_ABI_TURN_PARAMS: transcribe_abi_struct = transcribe_abi_struct(31);
+    pub const TRANSCRIBE_ABI_TURN_RESULT: transcribe_abi_struct = transcribe_abi_struct(32);
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -351,10 +355,11 @@ pub struct transcribe_device_info {
     pub memory_total: u64,
     pub memory_free: u64,
     pub device_type: transcribe_device_type,
+    pub device_uuid: *const ::std::os::raw::c_char,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of transcribe_device_info"][::std::mem::size_of::<transcribe_device_info>() - 64usize];
+    ["Size of transcribe_device_info"][::std::mem::size_of::<transcribe_device_info>() - 72usize];
     ["Alignment of transcribe_device_info"]
         [::std::mem::align_of::<transcribe_device_info>() - 8usize];
     ["Offset of field: transcribe_device_info::struct_size"]
@@ -373,6 +378,8 @@ const _: () = {
         [::std::mem::offset_of!(transcribe_device_info, memory_free) - 48usize];
     ["Offset of field: transcribe_device_info::device_type"]
         [::std::mem::offset_of!(transcribe_device_info, device_type) - 56usize];
+    ["Offset of field: transcribe_device_info::device_uuid"]
+        [::std::mem::offset_of!(transcribe_device_info, device_uuid) - 64usize];
 };
 pub unsafe fn transcribe_device_info_init(p: *mut transcribe_device_info) {
     unsafe {
@@ -585,6 +592,7 @@ impl transcribe_role {
     pub const TRANSCRIBE_ROLE_DIARIZE: transcribe_role = transcribe_role(2);
     pub const TRANSCRIBE_ROLE_LANGID: transcribe_role = transcribe_role(4);
     pub const TRANSCRIBE_ROLE_VAD: transcribe_role = transcribe_role(8);
+    pub const TRANSCRIBE_ROLE_TURN: transcribe_role = transcribe_role(16);
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -2092,6 +2100,254 @@ pub unsafe fn transcribe_sortformer_diarize_ext_init(ext: *mut transcribe_sortfo
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
+pub struct transcribe_turn_session {
+    _unused: [u8; 0],
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct transcribe_turn_info {
+    pub struct_size: u64,
+    pub sample_rate: i32,
+    pub max_audio_ms: i32,
+    pub frame_samples: i32,
+    pub has_speech: bool,
+    pub threshold: f64,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of transcribe_turn_info"][::std::mem::size_of::<transcribe_turn_info>() - 32usize];
+    ["Alignment of transcribe_turn_info"][::std::mem::align_of::<transcribe_turn_info>() - 8usize];
+    ["Offset of field: transcribe_turn_info::struct_size"]
+        [::std::mem::offset_of!(transcribe_turn_info, struct_size) - 0usize];
+    ["Offset of field: transcribe_turn_info::sample_rate"]
+        [::std::mem::offset_of!(transcribe_turn_info, sample_rate) - 8usize];
+    ["Offset of field: transcribe_turn_info::max_audio_ms"]
+        [::std::mem::offset_of!(transcribe_turn_info, max_audio_ms) - 12usize];
+    ["Offset of field: transcribe_turn_info::frame_samples"]
+        [::std::mem::offset_of!(transcribe_turn_info, frame_samples) - 16usize];
+    ["Offset of field: transcribe_turn_info::has_speech"]
+        [::std::mem::offset_of!(transcribe_turn_info, has_speech) - 20usize];
+    ["Offset of field: transcribe_turn_info::threshold"]
+        [::std::mem::offset_of!(transcribe_turn_info, threshold) - 24usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct transcribe_turn_session_params {
+    pub struct_size: u64,
+    pub n_threads: i32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of transcribe_turn_session_params"]
+        [::std::mem::size_of::<transcribe_turn_session_params>() - 16usize];
+    ["Alignment of transcribe_turn_session_params"]
+        [::std::mem::align_of::<transcribe_turn_session_params>() - 8usize];
+    ["Offset of field: transcribe_turn_session_params::struct_size"]
+        [::std::mem::offset_of!(transcribe_turn_session_params, struct_size) - 0usize];
+    ["Offset of field: transcribe_turn_session_params::n_threads"]
+        [::std::mem::offset_of!(transcribe_turn_session_params, n_threads) - 8usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct transcribe_turn_params {
+    pub struct_size: u64,
+    pub threshold: f64,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of transcribe_turn_params"][::std::mem::size_of::<transcribe_turn_params>() - 16usize];
+    ["Alignment of transcribe_turn_params"]
+        [::std::mem::align_of::<transcribe_turn_params>() - 8usize];
+    ["Offset of field: transcribe_turn_params::struct_size"]
+        [::std::mem::offset_of!(transcribe_turn_params, struct_size) - 0usize];
+    ["Offset of field: transcribe_turn_params::threshold"]
+        [::std::mem::offset_of!(transcribe_turn_params, threshold) - 8usize];
+};
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct transcribe_turn_result {
+    pub struct_size: u64,
+    pub p: f32,
+    pub ended: bool,
+    pub n_probs: i32,
+    pub first_frame: i64,
+    pub n_speech_probs: i32,
+    pub speech_first_frame: i64,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of transcribe_turn_result"][::std::mem::size_of::<transcribe_turn_result>() - 48usize];
+    ["Alignment of transcribe_turn_result"]
+        [::std::mem::align_of::<transcribe_turn_result>() - 8usize];
+    ["Offset of field: transcribe_turn_result::struct_size"]
+        [::std::mem::offset_of!(transcribe_turn_result, struct_size) - 0usize];
+    ["Offset of field: transcribe_turn_result::p"]
+        [::std::mem::offset_of!(transcribe_turn_result, p) - 8usize];
+    ["Offset of field: transcribe_turn_result::ended"]
+        [::std::mem::offset_of!(transcribe_turn_result, ended) - 12usize];
+    ["Offset of field: transcribe_turn_result::n_probs"]
+        [::std::mem::offset_of!(transcribe_turn_result, n_probs) - 16usize];
+    ["Offset of field: transcribe_turn_result::first_frame"]
+        [::std::mem::offset_of!(transcribe_turn_result, first_frame) - 24usize];
+    ["Offset of field: transcribe_turn_result::n_speech_probs"]
+        [::std::mem::offset_of!(transcribe_turn_result, n_speech_probs) - 32usize];
+    ["Offset of field: transcribe_turn_result::speech_first_frame"]
+        [::std::mem::offset_of!(transcribe_turn_result, speech_first_frame) - 40usize];
+};
+pub unsafe fn transcribe_turn_info_init(out: *mut transcribe_turn_info) {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_info_init
+            .expect("transcribe_turn_info_init"))(out)
+    }
+}
+pub unsafe fn transcribe_turn_session_params_init(params: *mut transcribe_turn_session_params) {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_session_params_init
+            .expect("transcribe_turn_session_params_init"))(params)
+    }
+}
+pub unsafe fn transcribe_turn_params_init(params: *mut transcribe_turn_params) {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_params_init
+            .expect("transcribe_turn_params_init"))(params)
+    }
+}
+pub unsafe fn transcribe_turn_result_init(out: *mut transcribe_turn_result) {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_result_init
+            .expect("transcribe_turn_result_init"))(out)
+    }
+}
+pub unsafe fn transcribe_turn_get_info(
+    model: *const transcribe_model,
+    out: *mut transcribe_turn_info,
+) -> transcribe_status {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_get_info
+            .expect("transcribe_turn_get_info"))(model, out)
+    }
+}
+pub unsafe fn transcribe_turn_session_init(
+    model: *mut transcribe_model,
+    params: *const transcribe_turn_session_params,
+    out_session: *mut *mut transcribe_turn_session,
+) -> transcribe_status {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_session_init
+            .expect("transcribe_turn_session_init"))(model, params, out_session)
+    }
+}
+pub unsafe fn transcribe_turn_session_free(session: *mut transcribe_turn_session) {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_session_free
+            .expect("transcribe_turn_session_free"))(session)
+    }
+}
+pub unsafe fn transcribe_turn_set_abort_callback(
+    session: *mut transcribe_turn_session,
+    cb: transcribe_abort_callback,
+    user_data: *mut ::std::os::raw::c_void,
+) {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_set_abort_callback
+            .expect("transcribe_turn_set_abort_callback"))(session, cb, user_data)
+    }
+}
+pub unsafe fn transcribe_turn_run(
+    session: *mut transcribe_turn_session,
+    pcm: *const f32,
+    n_samples: ::std::os::raw::c_int,
+    params: *const transcribe_turn_params,
+) -> transcribe_status {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_run
+            .expect("transcribe_turn_run"))(session, pcm, n_samples, params)
+    }
+}
+pub unsafe fn transcribe_turn_stream_feed(
+    session: *mut transcribe_turn_session,
+    pcm: *const f32,
+    n_samples: ::std::os::raw::c_int,
+) -> transcribe_status {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_stream_feed
+            .expect("transcribe_turn_stream_feed"))(session, pcm, n_samples)
+    }
+}
+pub unsafe fn transcribe_turn_stream_feed_batch(
+    sessions: *const *mut transcribe_turn_session,
+    pcm: *const *const f32,
+    n_samples: *const ::std::os::raw::c_int,
+    n: ::std::os::raw::c_int,
+) -> transcribe_status {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_stream_feed_batch
+            .expect("transcribe_turn_stream_feed_batch"))(sessions, pcm, n_samples, n)
+    }
+}
+pub unsafe fn transcribe_turn_stream_flush(
+    session: *mut transcribe_turn_session,
+) -> transcribe_status {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_stream_flush
+            .expect("transcribe_turn_stream_flush"))(session)
+    }
+}
+pub unsafe fn transcribe_turn_stream_reset(session: *mut transcribe_turn_session) {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_stream_reset
+            .expect("transcribe_turn_stream_reset"))(session)
+    }
+}
+pub unsafe fn transcribe_turn_get_result(
+    session: *const transcribe_turn_session,
+    out: *mut transcribe_turn_result,
+) -> transcribe_status {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_get_result
+            .expect("transcribe_turn_get_result"))(session, out)
+    }
+}
+pub unsafe fn transcribe_turn_probs(session: *const transcribe_turn_session) -> *const f32 {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_probs
+            .expect("transcribe_turn_probs"))(session)
+    }
+}
+pub unsafe fn transcribe_turn_speech_probs(session: *const transcribe_turn_session) -> *const f32 {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_speech_probs
+            .expect("transcribe_turn_speech_probs"))(session)
+    }
+}
+pub unsafe fn transcribe_turn_get_timings(
+    session: *const transcribe_turn_session,
+    out: *mut transcribe_timings,
+) -> transcribe_status {
+    unsafe {
+        (crate::api()
+            .transcribe_turn_get_timings
+            .expect("transcribe_turn_get_timings"))(session, out)
+    }
+}
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
 pub struct transcribe_vad_session {
     _unused: [u8; 0],
 }
@@ -3009,6 +3265,76 @@ pub struct Api {
         Option<unsafe extern "C" fn(ext: *mut transcribe_parakeet_buffered_stream_ext)>,
     transcribe_sortformer_diarize_ext_init:
         Option<unsafe extern "C" fn(ext: *mut transcribe_sortformer_diarize_ext)>,
+    transcribe_turn_info_init: Option<unsafe extern "C" fn(out: *mut transcribe_turn_info)>,
+    transcribe_turn_session_params_init:
+        Option<unsafe extern "C" fn(params: *mut transcribe_turn_session_params)>,
+    transcribe_turn_params_init: Option<unsafe extern "C" fn(params: *mut transcribe_turn_params)>,
+    transcribe_turn_result_init: Option<unsafe extern "C" fn(out: *mut transcribe_turn_result)>,
+    transcribe_turn_get_info: Option<
+        unsafe extern "C" fn(
+            model: *const transcribe_model,
+            out: *mut transcribe_turn_info,
+        ) -> transcribe_status,
+    >,
+    transcribe_turn_session_init: Option<
+        unsafe extern "C" fn(
+            model: *mut transcribe_model,
+            params: *const transcribe_turn_session_params,
+            out_session: *mut *mut transcribe_turn_session,
+        ) -> transcribe_status,
+    >,
+    transcribe_turn_session_free:
+        Option<unsafe extern "C" fn(session: *mut transcribe_turn_session)>,
+    transcribe_turn_set_abort_callback: Option<
+        unsafe extern "C" fn(
+            session: *mut transcribe_turn_session,
+            cb: transcribe_abort_callback,
+            user_data: *mut ::std::os::raw::c_void,
+        ),
+    >,
+    transcribe_turn_run: Option<
+        unsafe extern "C" fn(
+            session: *mut transcribe_turn_session,
+            pcm: *const f32,
+            n_samples: ::std::os::raw::c_int,
+            params: *const transcribe_turn_params,
+        ) -> transcribe_status,
+    >,
+    transcribe_turn_stream_feed: Option<
+        unsafe extern "C" fn(
+            session: *mut transcribe_turn_session,
+            pcm: *const f32,
+            n_samples: ::std::os::raw::c_int,
+        ) -> transcribe_status,
+    >,
+    transcribe_turn_stream_feed_batch: Option<
+        unsafe extern "C" fn(
+            sessions: *const *mut transcribe_turn_session,
+            pcm: *const *const f32,
+            n_samples: *const ::std::os::raw::c_int,
+            n: ::std::os::raw::c_int,
+        ) -> transcribe_status,
+    >,
+    transcribe_turn_stream_flush:
+        Option<unsafe extern "C" fn(session: *mut transcribe_turn_session) -> transcribe_status>,
+    transcribe_turn_stream_reset:
+        Option<unsafe extern "C" fn(session: *mut transcribe_turn_session)>,
+    transcribe_turn_get_result: Option<
+        unsafe extern "C" fn(
+            session: *const transcribe_turn_session,
+            out: *mut transcribe_turn_result,
+        ) -> transcribe_status,
+    >,
+    transcribe_turn_probs:
+        Option<unsafe extern "C" fn(session: *const transcribe_turn_session) -> *const f32>,
+    transcribe_turn_speech_probs:
+        Option<unsafe extern "C" fn(session: *const transcribe_turn_session) -> *const f32>,
+    transcribe_turn_get_timings: Option<
+        unsafe extern "C" fn(
+            session: *const transcribe_turn_session,
+            out: *mut transcribe_timings,
+        ) -> transcribe_status,
+    >,
     transcribe_vad_info_init: Option<unsafe extern "C" fn(out: *mut transcribe_vad_info)>,
     transcribe_vad_session_params_init:
         Option<unsafe extern "C" fn(params: *mut transcribe_vad_session_params)>,
@@ -3417,6 +3743,59 @@ impl Api {
                     .map(|s| *s),
                 transcribe_sortformer_diarize_ext_init: lib
                     .get(c"transcribe_sortformer_diarize_ext_init")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_turn_info_init: lib.get(c"transcribe_turn_info_init").ok().map(|s| *s),
+                transcribe_turn_session_params_init: lib
+                    .get(c"transcribe_turn_session_params_init")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_turn_params_init: lib
+                    .get(c"transcribe_turn_params_init")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_turn_result_init: lib
+                    .get(c"transcribe_turn_result_init")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_turn_get_info: lib.get(c"transcribe_turn_get_info").ok().map(|s| *s),
+                transcribe_turn_session_init: lib
+                    .get(c"transcribe_turn_session_init")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_turn_session_free: lib
+                    .get(c"transcribe_turn_session_free")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_turn_set_abort_callback: lib
+                    .get(c"transcribe_turn_set_abort_callback")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_turn_run: lib.get(c"transcribe_turn_run").ok().map(|s| *s),
+                transcribe_turn_stream_feed: lib
+                    .get(c"transcribe_turn_stream_feed")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_turn_stream_feed_batch: lib
+                    .get(c"transcribe_turn_stream_feed_batch")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_turn_stream_flush: lib
+                    .get(c"transcribe_turn_stream_flush")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_turn_stream_reset: lib
+                    .get(c"transcribe_turn_stream_reset")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_turn_get_result: lib.get(c"transcribe_turn_get_result").ok().map(|s| *s),
+                transcribe_turn_probs: lib.get(c"transcribe_turn_probs").ok().map(|s| *s),
+                transcribe_turn_speech_probs: lib
+                    .get(c"transcribe_turn_speech_probs")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_turn_get_timings: lib
+                    .get(c"transcribe_turn_get_timings")
                     .ok()
                     .map(|s| *s),
                 transcribe_vad_info_init: lib.get(c"transcribe_vad_info_init").ok().map(|s| *s),

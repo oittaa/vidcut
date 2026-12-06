@@ -267,12 +267,14 @@ rustfft = "6.4"
 # serve). Apache-2.0; needs libasound2-dev to build.
 cpal = "0.18"
 # Speech to text on this computer: transcribe.cpp on ggml. MIT. Exact
-# version: its library checks the binding's version at load. Nothing of it
-# is built: crates/transcribe-cpp-sys (patched in below) calls the prebuilt
-# library transcribe.cpp publishes for each system, which vidcut downloads
-# on first use, on Vulkan (Windows, Linux) or Metal (macOS).
-transcribe-cpp = { version = "=0.4.2", default-features = false }
-transcribe-cpp-sys = { path = "crates/transcribe-cpp-sys", version = "=0.4.2" }
+# version: its library checks the binding's version at load. Nothing native
+# of it is built: crates/transcribe-cpp-sys (patched in below) calls the
+# prebuilt library transcribe.cpp publishes for each system, which vidcut
+# downloads on first use, on Vulkan (Windows, Linux) or Metal (macOS). Its
+# plain-data types come in transcribe-cpp-types, pure Rust with no build
+# script.
+transcribe-cpp = { version = "=0.5.2", default-features = false }
+transcribe-cpp-sys = { path = "crates/transcribe-cpp-sys", version = "=0.5.2" }
 # Unpacking that library's .tar.gz on first use, with zlib-rs as zip does.
 # MIT or Apache-2.0.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
