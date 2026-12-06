@@ -198,6 +198,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("grade.version.add", &["clips"]),
     ("grade.version.load", &["clips", "version"]),
     ("grade.version.rename", &["clips", "version", "name"]),
+    ("grade.version.set", &["clips", "version"]),
     ("grade.version.remove", &["clips"]),
     ("grade.version.next", &["clips"]),
     ("grade.version.previous", &["clips"]),

@@ -372,6 +372,7 @@ mod tests {
             compression_level: None,
             bypass_reencode: false,
             use_proxy_media: false,
+            flat_pass: Default::default(),
         }
     }
 

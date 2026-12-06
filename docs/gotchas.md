@@ -802,6 +802,9 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **Use Local Grades and Copy Remote Grades To Local are not undo steps.**
   - The manual says so (p. 3356).
   - vidcut: `grade.version.use` and `grade.version.copy` are each one undo step ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
+- **A change of Render Disabled or Enable Flat Pass is not an undo step.**
+  - Ctrl+Z and Edit > Undo left the tick as it was.
+  - vidcut: `grade.version.set` is one undo step ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
 - **A copy of a shared node in the timeline grade does not show a change from a clip.**
   - A copy in a clip was turned off. The node of the timeline grade did not turn grey.
   - Ctrl+D on that node then turned the copies in the clips on. Thus the node was off, and only its drawing was old.
@@ -1115,6 +1118,9 @@ These facts come from measurements in Resolve Studio 21.2, on the floating Scope
 
 These facts come from renders in Resolve Studio 21.2. The picture renders are float, without color management.
 
+- **A render with Use commercial workflow changes the version in use of each clip.**
+  - After the render, each clip uses the last version that rendered. The Color page and the scripting API show it.
+  - vidcut: an export leaves each clip on its version in use ([spec §10.1](spec/export.md#101-export-page-pp-41034132)).
 - **Resolve reads some curve tables of the Color page half a step off.**
   - Shadows, Highlights and Midtone Detail share one table. In 0..1, it moves a value by up to 1/1023 where the curve makes no change.
   - With Shadows 100, the ratio of the curve to the smoothed luma enlarges this move near black. Dark colored pixels then move by up to 0.061.

@@ -3547,7 +3547,7 @@ pub struct Clip {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<u32>,
     /// The versions of its grade. Left out while it has one version with no
-    /// name.
+    /// name and no flag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub versions: Option<GradeVersions>,
     /// Its takes: it is a take selector, and it shows the take in use. Left
@@ -3688,6 +3688,14 @@ pub struct GradeVersion {
     /// clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade: Option<Grade>,
+    /// Render Disabled: Commercial Workflow leaves this version out. Left
+    /// out while off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub render_disabled: bool,
+    /// Enable Flat Pass: with `video.flat_pass` `clip`, a clip renders with
+    /// no grade while it uses this version. Left out while off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flat_pass: bool,
 }
 
 impl GradeVersion {
