@@ -13502,10 +13502,14 @@ impl Clip {
     pub fn heard(&self) -> std::borrow::Cow<'_, Clip> {
         let off = self.audio.as_ref().is_some_and(|a| a.elastic_wave.is_off());
         let keyed = self.speed.as_ref().is_some_and(|s| s.sections.len() > 1);
+        let Some(skip) = self.speed.as_ref().map(|s| s.skip as f64) else {
+            return std::borrow::Cow::Borrowed(self);
+        };
         if !off || !keyed || self.video || self.is_block() {
             return std::borrow::Cow::Borrowed(self);
         }
-        let at = self.sound_at(self.start as f64);
+        let pace = self.pace();
+        let at = self.sound_at(self.start as f64) + pace.position(0.0) - pace.position(skip) + skip;
         let mut n = self.clone();
         n.speed = None;
         n.source_in = at.floor() as i64;

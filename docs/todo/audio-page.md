@@ -87,3 +87,10 @@
 - Measure the sound tracks of 5.1 streams from cameras and phones, and of AAC 7.1 from another encoder.
 - The Pitch and the Music Remixer of a clip in the Inspector.
 - Measure whether Pitch Correction off in the speed menu changes the sound of Elastic Wave.
+- Measure on more timelines whether Elastic View goes off after a switch of timelines and after a reopen of the project.
+- Measure the pitch of Varispeed on a third timeline.
+- Measure on more timelines whether a drag of a speed keyframe stops at the end of the clip.
+- Measure on more timelines whether an edge drag with Elastic View off is a trim.
+- Measure where the next clip goes after an end drag with the audio layers shown, on more timelines.
+- Measure on a third timeline whether the linked picture retimes with the sound, and an unlinked clip alone.
+- Measure Ctrl+drag of a speed keyframe on the waveform (p. 4003).

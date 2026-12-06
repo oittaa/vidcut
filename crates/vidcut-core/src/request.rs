@@ -2090,8 +2090,8 @@ pub enum Request {
     /// An edge changes the speed of the whole clip. Each speed keyframe
     /// keeps its source frame, and its time scales with the clip's length.
     /// The clip cuts the clips that it reaches, with no ripple. After a move
-    /// of the end, a linked picture clip keeps its length. First, the speed
-    /// keyframes outside the clip go.
+    /// of the end, a linked picture clip that is not in `clips` keeps its
+    /// length. First, the speed keyframes outside the clip go.
     #[serde(rename = "speed.move")]
     SpeedMove {
         clips: OneOrMany<ClipRef>,

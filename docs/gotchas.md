@@ -937,9 +937,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Delete All Keyframes removes only the keyframes of the selected rows. A value with no keyframes keeps its value.
 - **Elastic Wave after Off does not retime the sound.**
   - On the Fairlight page, a pick of Off and then of a mode brings back the controls and the speed curve.
-  - The render still plays the sound at 100%. An undo of Off can do the same.
-  - A change from Voice to Varispeed on a clip with speed keyframes renders at the old pitch.
-  - An undo, or a drag of a speed keyframe, makes the render follow the curve again.
+  - The render still plays the sound at 100%.
+  - In one check, a change from Voice to Varispeed on a clip with speed keyframes rendered at the old pitch.
+  - In one check, a drag of a speed keyframe made the render follow the curve again.
+  - An undo gave each result in one check: the render followed the curve again, or it stayed at 100%.
   - vidcut: a pick of a mode after Off plays the speed keyframes at once. The clip gets the length of its speed keyframes again ([§9.5](spec/audio-page.md#95-elastic-wave-pp-40014003)).
 - **A drag of the start with Elastic View cuts the next clip.**
   - The start of the sound clip moves, and its end stays. The head of the next clip is cut at the old end plus the drag.
@@ -947,7 +948,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - vidcut: a drag of the start cuts only the clips that the sound clip reaches.
 - **A drag of the start with Elastic View leaves the linked picture out of sync.**
   - The linked picture clip gets the new speed, but keeps its start and its length.
-  - After a drag to the right, the picture plays ahead of the sound by the length of the drag. After a drag to the left, it plays behind.
+  - At the start of the clips, the picture is off from the sound by the length of the drag.
   - vidcut: the linked picture clip gets the same edit as the sound clip.
 - **An undo of Clear Timing Points gives Voice.**
   - The undo brings back the speed keyframes, but the mode is Voice and not the mode before.

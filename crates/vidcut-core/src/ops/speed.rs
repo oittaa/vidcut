@@ -788,6 +788,18 @@ pub fn relength(p: &mut Project, id: &str, off: bool) -> Result<()> {
     };
     let mut n = c.clone();
     n.duration = len.max(1);
+    if let Some(s) = n.speed.as_mut().filter(|_| off) {
+        let skip = s.skip;
+        s.sections = s
+            .sections
+            .iter()
+            .map(|x| Section {
+                at: x.at - skip,
+                ..*x
+            })
+            .collect();
+        s.skip = 0;
+    }
     placed(p, &c, n, "with this mode")?;
     Ok(())
 }
@@ -805,7 +817,8 @@ pub fn clear(p: &mut Project, ids: &[String]) -> Result<()> {
         return Err(Error::invalid(format!("{id} has no speed keyframes")));
     }
     for c in keyed {
-        let (a, b) = (c.sound_at(c.start as f64), c.sound_at(c.end() as f64));
+        let h = c.heard();
+        let (a, b) = (h.sound_at(h.start as f64), h.sound_at(h.end() as f64));
         let lo = a.min(b);
         let mut n = c.clone();
         n.speed = None;

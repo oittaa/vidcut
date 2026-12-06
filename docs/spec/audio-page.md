@@ -566,23 +566,21 @@ The Audio page follows the Fairlight page of the manual.
   - One clip at a time shows the controls. When a clip gets Elastic View, the clip before it loses it.
   - The close button at the top left of the controls hides them (p. 4003). It only removes the tick of Elastic View.
   - Elastic View and the close button make no history step.
-  - Elastic View goes off after a switch of timelines and after a reopen of the project.
   - Cmd+click on the clip adds a speed keyframe (p. 4001). On Windows, it is Ctrl+click.
 - **Modes:**
   - Voice and General Purpose keep the pitch.
-  - Varispeed changes the pitch with the speed. The pitch is the pitch of the source times the speed.
   - With the mode at Off, the speed keyframes stay. The sound does not play them: it plays at 100%. The linked picture still plays them.
   - A pick of Off gives the sound clip the length of its source, from its start. It cuts the head of the next clip. At Off, the waveform shows no retime.
-  - A speed change on the Edit page with speed points gives the linked sound clip the mode Voice. The sound then follows the curve at the same pitch.
+  - A speed change on the Edit page with speed points gives the linked sound clip the mode Voice.
 - **Edits:**
   - A drag of a speed keyframe makes the sound faster on one side and slower on the other side (p. 4002). The change stops at the speed keyframes next to it.
     - The speed keyframe keeps its source frame, and the clip keeps its length.
-    - It stops at the time of the speed keyframe next to it, or at the end of the clip. The source then jumps at that time.
-  - A drag of the start or the end of the clip retimes the clip (p. 4002). It retimes only while the controls show. Otherwise, it is a trim.
+    - It stops at the time of the speed keyframe next to it (p. 4002). The source then jumps at that time.
+  - A drag of the start or the end of the clip retimes the clip (p. 4002).
     - p. 4002 names only the part up to the next speed keyframe. The drag retimes the whole clip.
     - Each speed keyframe keeps its source frame, and its time scales with the length of the clip.
     - A clip with no speed keyframes gets one speed for the whole clip. The clip keeps its source span.
-    - The next clip does not stop the drag of the end. It goes whole to a layer above, or with the layers hidden and Layered Audio Editing off, the drag cuts its head.
+    - The next clip does not stop the drag of the end. With the layers hidden and Layered Audio Editing off, the drag cuts its head.
     - The clip before does not stop a drag of the start to the left. With the layers hidden and Layered Audio Editing off, the drag cuts its tail.
     - After a drag of the end, the linked picture clip gets the new speed keyframes, and keeps its length.
     - After a drag of the start, the linked picture clip gets the new speed, and keeps its start and its length ([gotchas](../gotchas.md#resolves-edits)).
@@ -593,7 +591,6 @@ The Audio page follows the Fairlight page of the manual.
     - It removes the speed keyframes from the clip and from its linked clip. The mode goes to Off.
     - The clip plays its source at 100% from its start, for the length of the source that it played.
     - It cuts the head of the next clip. Nothing moves, and no layer is made.
-  - The linked picture clip retimes with the sound. A clip that is not linked retimes alone.
   - The Edit page shows the retiming as a variable speed in the Retime controls (p. 4003).
 - **OTIO:**
   - The export writes the speed keyframes as on the Edit page ([D48](editing.md#decisions)). It writes nothing for the mode. A clip at Off is written as a clip with a mode on.
@@ -606,6 +603,11 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a pick of a mode after Off gives the clip the length of its speed keyframes again ([gotchas](../gotchas.md#resolves-edits)).
   - vidcut: Voice keeps the pitch with a stretch. General Purpose uses a longer window. A clip at Off with one speed uses the stretch of Voice.
   - vidcut: the controls are a strip at the top of the clip on the Audio page, with the speed keyframes and a close button.
+  - vidcut: Elastic View goes off after a switch of timelines and after a reopen of the project.
+  - vidcut: Varispeed changes the pitch with the speed. The pitch is the pitch of the source times the speed.
+  - vidcut: a drag of a speed keyframe also stops at the end of the clip.
+  - vidcut: a drag of the start or the end retimes only while the controls show. Otherwise, it is a trim.
+  - vidcut: the linked picture clip retimes with the sound. A clip that is not linked retimes alone.
   - vidcut: `gui.elastic_view` with `clip` shows the controls on that clip. Without `clip`, no clip shows them. `gui.state` gives the clip as `elastic_view`.
   - vidcut: on a Mac, Ctrl+click and Ctrl+drag are Cmd+click and Cmd+drag.
   - vidcut: a drag of a speed keyframe sends `speed.move`. Ctrl+drag sends it with `slide`. The speed keyframe then gets the source frame that plays on its new frame.

@@ -378,6 +378,10 @@ Speeds ([spec D48](../spec/editing.md#decisions)):
 - The sound of a clip at `ElasticWave::Off` with speed keyframes plays at 100% (`Clip::heard`). The picture plays the speed keyframes.
   - The source checks of such a sound clip use `Clip::heard`.
   - A change to or from `Off` sets the length of the sound clip (`ops::speed::relength`).
+  - `Clip::heard` starts the 100% sound at the curve's position at frame 0 of the retimed source, plus `skip`.
+  - A change to `Off` moves the `sections` so that `skip` is 0. A split or a trim then keeps the sound of each frame.
+  - From `Off` to a mode, `relength` finds the frame whose source span is nearest to the clip's length. It searches between the speed keyframes and the ease ends.
+  - `placed` finds the length that the media holds (`ops::fitting`) before it cuts the next clip.
 - `freeze_from` makes the freeze frame of a speed under `Speed::RANGE`. `ops::split_clip` cuts the clip, and `ops::change_speed` freezes the right part.
   - Why two clips: the spec gives two clips, one after the other. `speed.freeze` gives one clip with a freeze section.
 - A compound clip takes speed keyframes as a plain clip does. `linked::with_ties` gives the edit to its picture block and its sound block.
