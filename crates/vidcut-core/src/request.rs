@@ -6782,9 +6782,10 @@ pub enum Request {
     /// `media.marks.set` sets them. A timeline clip's marks are its ends: a
     /// new In or Out trims the clip, as `edit.trim` does. Without `ripple`,
     /// the clip keeps its place, so a gap opens or the next clip is
-    /// overwritten. A linked clip on a locked track stays as it is. An In
-    /// that would start the clip or a linked clip before 0 changes nothing.
-    /// The answer gives the marks after the trim.
+    /// overwritten. A linked clip on a locked track stays as it is, also
+    /// with `ripple`. An In that would start the clip or a linked clip
+    /// before 0 stops where the earliest of them starts at 0. The answer
+    /// gives the marks after the trim.
     #[serde(rename = "viewer.marks.set")]
     ViewerMarksSet {
         #[serde(rename = "in", default)]
@@ -6797,7 +6798,7 @@ pub enum Request {
         #[serde(default)]
         duration: Option<DurationSpec>,
         /// With a timeline clip: the trim ripples the clips after it, as the
-        /// Trim tool does. Not with `slip`.
+        /// Trim tool does: `edit.trim` with `across`. Not with `slip`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ripple: bool,
         /// With a timeline clip: both marks move by the change of the one

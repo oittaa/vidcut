@@ -62,8 +62,6 @@
 - Measure one side with a Ctrl+clicked edit on each page.
 - Measure `,` and `.` with a clip selected next to a locked track, with several clips selected, and with a dissolve on the clip.
 - Measure `,` and `.` on the Cut page with a clip of another track over the moved clip. Link that clip to another Track 1 clip.
-- Measure Backspace and Shift+Backspace on an edit and on a gap, on each page.
-- Measure Delete with edits selected on two tracks, and with a gap next to a locked track.
 - Measure Delete on the Cut page with clips of other tracks over both ends of the gap, and over all of it.
 - Measure Shift+`,` as a key on each page, with a US keyboard layout.
 - Measure Delete on a through edit whose parts have another speed, other settings or a dissolve.
@@ -71,19 +69,15 @@
 - Measure a lift and a delete with Ripple On off of a clip with a part on a locked track.
 - Select several tracks on the Audio page with Ctrl+click, and remove them with Delete Tracks.
 - Measure Delete Track on a locked track and on a pair with a locked track, on each page.
-- Measure a double-click on a clip on the Edit page, with the lined-up source frame after the end of the media.
 - Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
-- The Trim tool of the Edit page sends the ripple of a new In or Out in the Source Viewer (p. 948).
 - A clip at another speed in the Source Viewer: Left and Right step one timeline frame, and a new In or Out trims the clip.
-- Measure an In from the Source Viewer that would start the clip 1 frame before the timeline start.
-- Measure the Trim tool ripple from the Source Viewer with a locked track, and on a clip that is not on V1.
-- Measure a still clip in the timeline that is longer than the Source Viewer shows the still.
+- Measure a Trim tool ripple on a track with a clip over the trimmed frames. From the Source Viewer, that clip kept its frames, and the frames came out at the next edit of its track.
+- The Source Viewer of a timeline still covers many hours. Then each still clip takes a trim from the viewer. An In after the Out makes the still one frame long.
 - Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
 - Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
-- Measure a plain click on a clip or an edit of a selection of several, on each page.
 - Measure Smart Insert, Place On Top, Ripple Overwrite and Append with a lone timeline In or Out on the Cut page.
 - Measure the timeline marks after Ripple Overwrite of the Timeline Viewer overlay. vidcut keeps them.
 - Cut page ruler: an orange chevron at the timeline In, no mark at the Out, and the range bar at the top (spec §7.1).
 - Measure Insert and Place On Top with a lone timeline Out and more picture-only files.
 - Measure Place On Top on the Cut page with another timeline zoom, and with two edits within 5 frames of the playhead.
-- Measure Ctrl+Up and Ctrl+Down with two video clips and one audio clip selected, with linked clips, and on the Cut page.
+- The Edit page timeline scrolls to show the clip that Ctrl+Up or Ctrl+Down selects.

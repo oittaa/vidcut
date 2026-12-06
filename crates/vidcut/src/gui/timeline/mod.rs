@@ -4164,9 +4164,12 @@ impl Workspace {
                 Hit::Clip(id) | Hit::Slip(id) => self.click_clip(id, mods, p),
                 Hit::Edge(..) | Hit::Roll { .. } | Hit::AudioEdit { .. } => {
                     if let Some(e) = hit_edit(p, &what) {
+                        let held = self.timeline.selected_edits();
+                        let kept =
+                            !mods.shift && held.iter().any(|x| x.same(&e) && x.side == e.side);
                         if mods.command {
                             self.timeline.toggle_edit(e);
-                        } else {
+                        } else if !kept {
                             self.timeline.set_edit(Some(e));
                         }
                     }
@@ -4451,23 +4454,42 @@ impl Workspace {
         };
     }
 
-    pub(crate) fn delete_edit(&self, lift: bool) -> bool {
-        let Some(e) = self.timeline.lead_edit() else {
+    pub(crate) fn delete_edit(&mut self, lift: bool, clears: bool) -> bool {
+        let edits = self.timeline.selected_edits();
+        if edits.is_empty() {
             return false;
+        }
+        let both: Vec<EditSel> = edits.into_iter().filter(|e| e.side == Side::Both).collect();
+        if both.is_empty() && clears && !lift {
+            self.timeline.edit = None;
+            self.timeline.edits.clear();
+        }
+        let Some(p) = self.project_shared().filter(|_| !lift) else {
+            return true;
         };
-        if e.side == Side::Both
-            && !lift
-            && let Some(p) = self.project()
-            && let Some(t) = p.track(&e.track.id())
-        {
-            let clips: Vec<&str> = t
+        let join = |q: &Project, e: &EditSel| {
+            let t = q.track(&e.track.id())?;
+            let clips = t
                 .clips
                 .iter()
-                .filter(|c| c.end() == e.at || c.start == e.at)
-                .map(|c| c.id.as_str())
-                .collect();
-            self.send("edit.join", json!({ "at": e.at, "clips": clips }));
+                .filter(|c| c.end() == e.at || c.start == e.at);
+            let clips: Vec<String> = clips.map(|c| c.id.clone()).collect();
+            Some(json!({ "at": e.at, "clips": clips }))
+        };
+        let mut q = (*p).clone();
+        let mut joins = Vec::new();
+        for e in &both {
+            let Some(params) = join(&q, e) else { continue };
+            let clips: Vec<String> =
+                serde_json::from_value(params["clips"].clone()).unwrap_or_default();
+            if vidcut_core::ops::join(&mut q, Some(e.at), &clips).is_ok() {
+                joins.push(params);
+            }
         }
+        if joins.is_empty() {
+            joins.extend(both.last().and_then(|e| join(&p, e)));
+        }
+        self.send_each("edit.join", joins);
         true
     }
 
@@ -4517,7 +4539,7 @@ impl Workspace {
                     .map(|s| s.to_string())
                     .collect();
             }
-        } else {
+        } else if !sel.iter().any(|c| c == id) {
             sel = vec![id.to_string()];
         }
         self.timeline.set_edit(None);
