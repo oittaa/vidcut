@@ -165,7 +165,8 @@
   - This changes their cues, the speakers of the files, and the words that were theirs.
   - Apply to All of the person's gives the color of the person to the cue. It also gives the position of the cue to all their cues on the track.
   - The block of a cue on the timeline has a stripe in its color.
-  - WebVTT files carry the speaker as a voice (`<v Nikki>`), and `.srtx` files carry it on the line before the text. vidcut reads both back.
+  - WebVTT files carry the speaker as a voice (`<v Nikki>`). vidcut reads it back.
+  - vidcut: `.srtx` files carry the speaker on the line before the text of each cue, and vidcut reads it.
 - **Re-timing to speech:** vidcut moves the cues of a subtitle track to the speech of the timeline.
   - Re-time to Speech is in the right-click menu of a subtitle track.
   - Re-time Subtitles to Speech in Timeline Actions does the same for the shown track. The request is `subtitles.retime`.
@@ -480,7 +481,7 @@
   - Else the words are spread over the cue by their characters.
   - Synchronize Word Timings (`subtitles.time_words`, in the menu of a subtitle track header) hears the speech as Create Subtitles from Audio does.
   - Update Word Timings (`subtitles.time_words` with `cues`, below the text box in the Subtitle section) does the same for one cue.
-  - Pressing it saves any edit to the cue first. Naming `cues` finds their track and ignores In–Out marks unless `range` is also given.
+  - When you press it, vidcut saves any edit to the cue first. With `cues` named, it finds their track and ignores In–Out marks unless `range` is also given.
   - It matches the words of the cues to the speech in order, across all the cues timed, as Re-time does.
   - Captions that are off from the speech still find their words.
   - A matched word starts where it was heard, kept inside its cue.

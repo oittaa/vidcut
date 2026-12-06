@@ -3877,7 +3877,8 @@ pub enum Request {
         /// `range` is also given. Default: the track's cues in `range`.
         #[serde(default)]
         cues: Option<OneOrMany<String>>,
-        /// Default: In–Out when both are set, else everything.
+        /// Limit to cues in this range. When `cues` is omitted, default:
+        /// In–Out when both are set, else everything.
         #[serde(default)]
         range: Option<RangeSpec>,
         /// The tracks heard, such as `["A1"]`, muted or not; the others

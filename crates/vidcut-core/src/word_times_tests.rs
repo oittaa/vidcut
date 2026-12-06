@@ -255,6 +255,26 @@ fn updating_cues_on_different_tracks_without_track_is_refused() {
 }
 
 #[test]
+fn updating_a_cue_not_on_the_named_track_is_refused() {
+    let mut f = spoken_fixture();
+    f.ok(req("track.add", json!({"kind": "subtitle"})));
+    f.ok(req("track.add", json!({"kind": "subtitle"})));
+    f.ok(req(
+        "subtitles.add",
+        json!({"track": "S1", "text": "one two", "at": "0f", "duration": "50f"}),
+    ));
+    f.ok(req(
+        "subtitles.add",
+        json!({"track": "S2", "text": "three four", "at": "50f", "duration": "50f"}),
+    ));
+    let e = f.err(req(
+        "subtitles.time_words",
+        json!({"track": "S1", "cues": ["q1", "q2"]}),
+    ));
+    assert_eq!(e.message, "q2 is not on S1");
+}
+
+#[test]
 fn updating_one_cue_on_a_locked_track_is_refused() {
     let mut f = spoken_fixture();
     f.ok(req(
@@ -267,19 +287,31 @@ fn updating_one_cue_on_a_locked_track_is_refused() {
 }
 
 #[test]
-fn describe_names_update_word_timings_for_cues_and_synchronize_for_tracks() {
+fn describe_names_update_word_timings_when_cues_are_given() {
     let mut f = Fixture::new(&[]);
     f.ok(req(
         "subtitles.add",
         json!({"text": "one two", "at": "0f", "duration": "50f"}),
     ));
-    let p = f.editor.project();
     assert_eq!(
-        crate::describe::describe("subtitles.time_words", &json!({"cues": ["q1"]}), Some(p)),
+        crate::describe::describe(
+            "subtitles.time_words",
+            &json!({"cues": ["q1"]}),
+            Some(f.editor.project())
+        ),
         "Update Word Timings on \u{201c}one two\u{201d}"
     );
+}
+
+#[test]
+fn describe_names_synchronize_word_timings_for_a_track() {
+    let f = Fixture::new(&[]);
     assert_eq!(
-        crate::describe::describe("subtitles.time_words", &json!({"track": "S1"}), Some(p)),
+        crate::describe::describe(
+            "subtitles.time_words",
+            &json!({"track": "S1"}),
+            Some(f.editor.project())
+        ),
         "Synchronize Word Timings on S1"
     );
 }

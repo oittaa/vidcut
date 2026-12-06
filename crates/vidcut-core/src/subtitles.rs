@@ -55,12 +55,11 @@ pub fn clock(secs: f64, separator: char) -> String {
 }
 
 pub fn format_of(path: &Path) -> Option<SubtitleFormat> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    match ext.as_str() {
-        "srt" => Some(SubtitleFormat::Srt),
-        "vtt" | "webvtt" => Some(SubtitleFormat::Vtt),
-        "ttml" | "dfxp" | "xml" => Some(SubtitleFormat::Ttml),
-        _ => None,
+    match read_format(path)? {
+        SubtitleFileFormat::Srt => Some(SubtitleFormat::Srt),
+        SubtitleFileFormat::Srtx => None,
+        SubtitleFileFormat::Vtt => Some(SubtitleFormat::Vtt),
+        SubtitleFileFormat::Ttml => Some(SubtitleFormat::Ttml),
     }
 }
 
@@ -76,11 +75,11 @@ pub fn read_format(path: &Path) -> Option<SubtitleFileFormat> {
 }
 
 pub fn extension(format: SubtitleFormat) -> &'static str {
-    match format {
-        SubtitleFormat::Srt => "srt",
-        SubtitleFormat::Vtt => "vtt",
-        SubtitleFormat::Ttml => "ttml",
-    }
+    read_extension(match format {
+        SubtitleFormat::Srt => SubtitleFileFormat::Srt,
+        SubtitleFormat::Vtt => SubtitleFileFormat::Vtt,
+        SubtitleFormat::Ttml => SubtitleFileFormat::Ttml,
+    })
 }
 
 pub fn read_extension(format: SubtitleFileFormat) -> &'static str {
@@ -378,13 +377,17 @@ mod tests {
     }
 
     #[test]
-    fn srtx_leaves_out_a_cue_with_only_a_speaker_line() {
+    fn srtx_leaves_out_and_warns_for_a_cue_with_only_a_speaker_line() {
         let raw = "1\n00:00:01,000 --> 00:00:02,000\nSpeaker 1\n\n\
                    2\n00:00:03,000 --> 00:00:04,000\nSpeaker 2\nHello\n";
         let (read, _, _) = parse(raw.as_bytes(), Path::new("a.srtx")).unwrap();
         assert_eq!(read.cues.len(), 1);
         assert_eq!(read.cues[0].speaker.as_deref(), Some("Speaker 2"));
         assert_eq!(read.cues[0].text, "Hello");
+        assert_eq!(
+            read.warnings,
+            vec!["line 2: cue has only a speaker line and no text, left out"]
+        );
     }
 
     #[test]
@@ -396,12 +399,41 @@ mod tests {
     }
 
     #[test]
-    fn srtx_reads_uppercase_extension_with_markup_and_place() {
-        let raw = "1\n00:00:01,000 --> 00:00:02,500\nNikki\n{\\an8}<i>Hi</i>\n";
+    fn srtx_reads_uppercase_extension() {
+        let raw = "1\n00:00:01,000 --> 00:00:02,500\nNikki\nHello\n";
         let (read, format, _) = parse(raw.as_bytes(), Path::new("SHOW.SRTX")).unwrap();
         assert_eq!(format, SubtitleFileFormat::Srtx);
         assert_eq!(read.cues[0].speaker.as_deref(), Some("Nikki"));
+        assert_eq!(read.cues[0].text, "Hello");
+    }
+
+    #[test]
+    fn srtx_keeps_markup_in_cue_text() {
+        let raw = "1\n00:00:01,000 --> 00:00:02,500\nNikki\n<i>Hi</i>\n";
+        let (read, _, _) = parse(raw.as_bytes(), Path::new("a.srtx")).unwrap();
         assert_eq!(read.cues[0].text, "<i>Hi</i>");
+    }
+
+    #[test]
+    fn srtx_reads_ass_place_in_cue_text() {
+        let raw = "1\n00:00:01,000 --> 00:00:02,500\nNikki\n{\\an8}Hi\n";
+        let (read, _, _) = parse(raw.as_bytes(), Path::new("a.srtx")).unwrap();
+        assert_eq!(read.cues[0].text, "Hi");
+        assert_eq!(read.cues[0].place, Place::Top);
+    }
+
+    #[test]
+    fn srtx_strips_markup_from_the_speaker_line() {
+        let raw = "1\n00:00:01,000 --> 00:00:02,500\n<i>Nikki</i>\nHi\n";
+        let (read, _, _) = parse(raw.as_bytes(), Path::new("a.srtx")).unwrap();
+        assert_eq!(read.cues[0].speaker.as_deref(), Some("Nikki"));
+    }
+
+    #[test]
+    fn srtx_reads_ass_place_from_the_speaker_line() {
+        let raw = "1\n00:00:01,000 --> 00:00:02,500\n{\\an8}Nikki\nHi\n";
+        let (read, _, _) = parse(raw.as_bytes(), Path::new("a.srtx")).unwrap();
+        assert_eq!(read.cues[0].speaker.as_deref(), Some("Nikki"));
         assert_eq!(read.cues[0].place, Place::Top);
     }
 
@@ -413,14 +445,18 @@ mod tests {
     }
 
     #[test]
-    fn srtx_pool_item_and_import_keep_format_and_speaker() {
+    fn srtx_pool_item_reports_srtx_format_and_first_cue() {
         let raw = "1\n00:00:01,000 --> 00:00:02,000\nNikki\nHello there\n";
-        let path = Path::new("talk.srtx");
-        let (info, file) = pool_item(raw.as_bytes(), path).unwrap();
+        let (info, file) = pool_item(raw.as_bytes(), Path::new("talk.srtx")).unwrap();
         assert_eq!(info.format, "srtx");
         assert_eq!(file.format, SubtitleFileFormat::Srtx);
         assert_eq!(file.first, "Hello there");
-        let (read, _, _) = parse(raw.as_bytes(), path).unwrap();
+    }
+
+    #[test]
+    fn importing_srtx_sets_each_cues_speaker() {
+        let raw = "1\n00:00:01,000 --> 00:00:02,000\nNikki\nHello there\n";
+        let (read, _, _) = parse(raw.as_bytes(), Path::new("talk.srtx")).unwrap();
         let mut p = Fixture::new(&[]).editor.project().clone();
         import(&mut p, read, None, None, None, None).unwrap();
         assert_eq!(p.subtitles[0].cues[0].speaker.as_deref(), Some("Nikki"));

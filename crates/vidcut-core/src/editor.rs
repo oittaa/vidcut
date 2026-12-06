@@ -8338,7 +8338,19 @@ fn edited(
                 None => None,
             };
             let ti = match (track, &named) {
-                (Some(id), _) => p
+                (Some(id), Some(ids)) => {
+                    let ti = p
+                        .subtitle_index(id)
+                        .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?;
+                    if let Some(other) = ids
+                        .iter()
+                        .find(|cid| p.find_cue(cid).map(|(t, _)| t) != Some(ti))
+                    {
+                        return Err(Error::invalid(format!("{other} is not on {id}")));
+                    }
+                    ti
+                }
+                (Some(id), None) => p
                     .subtitle_index(id)
                     .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
                 (None, Some(ids)) => {
