@@ -330,7 +330,7 @@ pub fn placeable(p: &Project, id: &str) -> Result<i64> {
     let item = p
         .pooled_compound(id)
         .ok_or_else(|| Error::not_found(format!("no compound clip {id}")))?;
-    let open_ids: HashSet<String> = p.compound_path.iter().map(|c| c.compound.clone()).collect();
+    let open_ids = open_ids(p);
     let open_seq = open_sequence_ids(p);
     if (!open_ids.is_empty() || !open_seq.is_empty())
         && holds_compound(p, &item.id, &open_ids, &open_seq)
@@ -539,6 +539,8 @@ fn put_back(
     made: &mut Vec<String>,
 ) {
     let mut renamed = HashMap::new();
+    let fresh = (parts.first().and_then(|c| c.compound.as_deref()))
+        .is_some_and(|id| super::nested::is_nested(p, id));
     for (x, part) in inner
         .clips
         .iter()
@@ -547,7 +549,7 @@ fn put_back(
         let Some((mut y, _)) = crate::render::inside(x, part) else {
             continue;
         };
-        if p.clip(&y.id).is_some() {
+        if fresh || p.clip(&y.id).is_some() {
             let id = p.alloc_clip_id();
             renamed.insert(y.id.clone(), id.clone());
             y.id = id;
@@ -566,10 +568,11 @@ fn put_back(
                 side.clone_from(id);
             }
         }
-        if p.tracks
-            .iter()
-            .flat_map(|t| &t.transitions)
-            .any(|t| t.id == x.id)
+        if fresh
+            || p.tracks
+                .iter()
+                .flat_map(|t| &t.transitions)
+                .any(|t| t.id == x.id)
         {
             x.id = p.alloc_transition_id();
         }
@@ -687,10 +690,17 @@ fn spread(
     Ok(made)
 }
 
-fn open_sequence_ids(p: &Project) -> HashSet<String> {
-    p.compound_path
-        .iter()
-        .filter_map(|oc| p.compound(&oc.compound).map(|k| k.sequence_id.clone()))
+fn path_ids(p: &Project) -> impl Iterator<Item = String> + '_ {
+    p.compound_path.iter().map(|c| c.compound.clone())
+}
+
+pub(crate) fn open_ids(p: &Project) -> HashSet<String> {
+    path_ids(p).chain(p.open_id().map(str::to_string)).collect()
+}
+
+pub(crate) fn open_sequence_ids(p: &Project) -> HashSet<String> {
+    path_ids(p)
+        .filter_map(|id| p.compound(&id).map(|k| k.sequence_id.clone()))
         .collect()
 }
 
@@ -731,7 +741,7 @@ pub(crate) fn holds_compound(
 }
 
 pub(crate) fn check_no_cycle(p: &Project, clips: &[crate::model::TrackClip]) -> Result<()> {
-    let open_ids: HashSet<String> = p.compound_path.iter().map(|c| c.compound.clone()).collect();
+    let open_ids = open_ids(p);
     let open_seq = open_sequence_ids(p);
     if open_ids.is_empty() && open_seq.is_empty() {
         return Ok(());
@@ -747,7 +757,7 @@ pub(crate) fn check_no_cycle(p: &Project, clips: &[crate::model::TrackClip]) -> 
 }
 
 pub(crate) fn check_clips_no_cycle(p: &Project, clip_ids: &[String]) -> Result<()> {
-    let open_ids: HashSet<String> = p.compound_path.iter().map(|c| c.compound.clone()).collect();
+    let open_ids = open_ids(p);
     let open_seq = open_sequence_ids(p);
     if open_ids.is_empty() && open_seq.is_empty() {
         return Ok(());
@@ -764,7 +774,7 @@ pub(crate) fn check_clips_no_cycle(p: &Project, clip_ids: &[String]) -> Result<(
 }
 
 pub(crate) fn check_imported_no_cycle(p: &Project, clips: &[otio::ImportedClip]) -> Result<()> {
-    let open_ids: HashSet<String> = p.compound_path.iter().map(|c| c.compound.clone()).collect();
+    let open_ids: HashSet<String> = path_ids(p).collect();
     let open_seq = open_sequence_ids(p);
     if open_ids.is_empty() && open_seq.is_empty() {
         return Ok(());
@@ -1109,8 +1119,12 @@ fn push_open(p: &mut Project, cid: String, target: CompoundTarget, missing: &str
 
 pub fn open_clip(p: &mut Project, id: &str) -> Result<Value> {
     let (ti, ci) = locate(p, id)?;
-    if p.tracks[ti].clips[ci].compound.is_none() {
+    let Some(held) = p.tracks[ti].clips[ci].compound.clone() else {
         return Err(Error::invalid(format!("{id} isn't a compound clip")));
+    };
+    if super::nested::is_nested(p, &held) {
+        super::timelines::open(p, &held)?;
+        return Ok(path_json(p));
     }
     let mut all_ids = vec![id.to_string()];
     all_ids.extend(p.tied(id));
@@ -1268,6 +1282,11 @@ pub fn set(
                 .ok_or_else(|| Error::invalid(format!("{query_id} isn't a compound clip")))?
         }
     };
+    if super::nested::is_nested(p, &cid) {
+        return Err(Error::invalid(
+            "a nested timeline takes its name and timecode from its timeline",
+        ));
+    }
     let k = p
         .compound(&cid)
         .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;

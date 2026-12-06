@@ -24,6 +24,7 @@ pub struct Project {
     pub media: SharedVec<Media>,
     pub tracks: SharedVec<Track>,
     pub compounds: SharedVec<Compound>,
+    pub nested: SharedVec<Compound>,
     pub compound_path: Vec<OpenCompound>,
     pub marks: Marks,
     pub tape_marks: TapeMarks,
@@ -200,6 +201,7 @@ impl From<ProjectFile> for Project {
             media: f.media.into(),
             tracks: SharedVec::new(),
             compounds: f.compounds.into(),
+            nested: SharedVec::new(),
             compound_path: f.compound_path,
             marks: Marks::default(),
             tape_marks: f.tape_marks,
@@ -219,6 +221,7 @@ impl From<ProjectFile> for Project {
             memories: f.memories,
         };
         p.check_out();
+        crate::ops::nested::synced(&mut p);
         p
     }
 }
@@ -265,6 +268,11 @@ pub struct Timeline {
     /// automation points of its audio tracks. Left out when it is off.
     #[serde(default)]
     pub automation: bool,
+    /// The end of the timeline before it got shorter while a nested clip
+    /// held it, in its frames. Its nested clips can trim out to there. Left
+    /// out when no nested clip holds it, or when it did not get shorter.
+    #[serde(default)]
+    pub nested_end: Option<i64>,
     /// Video tracks `V1…` first, then audio tracks `A1…`.
     pub tracks: SharedVec<Track>,
     /// Timeline In/Out marks.
@@ -583,6 +591,8 @@ struct TimelineOut<'a> {
     vcas: &'a [Vca],
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     automation: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nested_end: Option<i64>,
     tracks: &'a [Track],
     #[serde(skip_serializing_if = "Marks::is_empty")]
     marks: &'a Marks,
@@ -607,6 +617,7 @@ impl<'a> TimelineOut<'a> {
             monitor: t.monitor.as_deref(),
             vcas: &t.vcas,
             automation: t.automation,
+            nested_end: t.nested_end,
             tracks: s.tracks,
             marks: s.marks,
             markers: s.markers,
@@ -3491,9 +3502,10 @@ pub struct Clip {
     /// flipped and cropped. Left out, it fills the frame as it always has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Shared<Picture>>,
-    /// The id of a compound clip definition in [`Project::compounds`].
-    /// It is a block with no media and no audio of its own. On an audio
-    /// track it stands for the sound of what it holds (`video` false).
+    /// The id of a compound clip definition in [`Project::compounds`], or of
+    /// a timeline (`t<N>`) for a nested timeline. It is a block with no
+    /// media and no audio of its own. On an audio track it stands for the
+    /// sound of what it holds (`video` false).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compound: Option<String>,
     /// Its speed, when not 100% forward: one speed, or sections between
@@ -14271,6 +14283,7 @@ impl Project {
             media: SharedVec::new(),
             tracks: Self::fresh_tracks(),
             compounds: SharedVec::new(),
+            nested: SharedVec::new(),
             compound_path: Vec::new(),
             marks: Marks::default(),
             tape_marks: TapeMarks::default(),
@@ -14335,7 +14348,9 @@ impl Project {
     }
 
     pub fn compound(&self, id: &str) -> Option<&Compound> {
-        self.compounds.iter().find(|k| k.id == id)
+        (self.compounds.iter())
+            .chain(self.nested.iter())
+            .find(|k| k.id == id)
     }
 
     pub fn compound_mut(&mut self, id: &str) -> Option<&mut Compound> {
@@ -14347,6 +14362,10 @@ impl Project {
     }
 
     pub fn pooled_compound(&self, id: &str) -> Option<&Compound> {
+        self.pool_compounds().find(|k| k.id == id)
+    }
+
+    pub fn source_compound(&self, id: &str) -> Option<&Compound> {
         self.compound(id).filter(|k| !k.removed)
     }
 
@@ -14384,9 +14403,18 @@ impl Project {
     }
 
     pub fn compound_sheet<'a>(&'a self, k: &'a Compound) -> Sheet<'a> {
-        match self.checked_out_compound() == Some(k.id.as_str()) {
-            true => self.sheet(),
-            false => k.sheet(),
+        let id = Some(k.id.as_str());
+        match (
+            self.checked_out_compound() == id,
+            self.checked_out_timeline() == id,
+        ) {
+            (true, _) => self.sheet(),
+            (false, true) => Sheet {
+                marks: &k.marks,
+                subtitles: &[],
+                ..self.sheet()
+            },
+            (false, false) => k.sheet(),
         }
     }
 
@@ -14618,6 +14646,7 @@ impl Project {
             monitor: None,
             vcas: Vec::new(),
             automation: false,
+            nested_end: None,
             tracks: Self::fresh_tracks(),
             marks: Marks::default(),
             markers: Vec::new(),

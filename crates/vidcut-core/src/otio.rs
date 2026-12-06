@@ -22,6 +22,7 @@ pub mod transitions;
 const VIDCUT: &str = "vidcut";
 const EDITOR: &str = "Resolve_OTIO";
 const MULTICAM: &str = "Multicam Clip";
+const TIMELINE_CLIP: &str = "Timeline Clip";
 pub const COMPOUNDS_KEPT: &str =
     "compound clips and nested timelines kept as blocks, playing their clips";
 const EFFECTS_KEPT: &str = "clip effects kept on their clips but not shown or played";
@@ -1434,6 +1435,7 @@ fn stack_for(
         .filter(|other| other.id != k.id)
         .cloned()
         .collect();
+    inner.nested = p.nested.clone();
     let mut stack = if !tracks.is_empty() && frames > 0 {
         export_with(
             &inner,
@@ -1462,7 +1464,7 @@ fn stack_for(
         .unwrap_or_default();
     meta.remove(VIDCUT);
     stack["metadata"] = Value::Object(meta);
-    stack["metadata"][EDITOR]["Sequence Type"] = json!(compound_kind(k));
+    stack["metadata"][EDITOR]["Sequence Type"] = json!(compound_kind(p, k));
     stack["metadata"][EDITOR]["Sequence Fps"] = json!(k.fps.as_f64());
     if let Some(o) = stack.as_object_mut() {
         for key in ["source_range", "effects", "markers"] {
@@ -1638,9 +1640,14 @@ fn tie(it: &mut Value, k: &Compound, group: Option<i64>) {
     }
 }
 
-pub fn compound_kind(k: &Compound) -> String {
+pub(crate) fn is_timeline_stack(v: &Value) -> bool {
+    v["metadata"][EDITOR]["Sequence Type"] == TIMELINE_CLIP
+}
+
+pub fn compound_kind(p: &Project, k: &Compound) -> String {
     match &k.kept_otio {
         _ if k.multicam => MULTICAM,
+        _ if p.nested.iter().any(|n| n.id == k.id) => TIMELINE_CLIP,
         Some(kept) => kept["metadata"][EDITOR]["Sequence Type"]
             .as_str()
             .filter(|n| !n.is_empty())

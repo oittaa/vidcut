@@ -33,7 +33,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - [Transform and Crop](transform.md): §8.15
 - [Effects](effects.md): §8.16
 - [Generators](generators.md): §8.17
-- [Compound clips and take selectors](compound-clips.md): §8.18, §8.37
+- [Compound clips, take selectors and nested timelines](compound-clips.md): §8.18, §8.37, §8.38
 - [Compositions](compositions.md): §8.19, part 1
 - [Compositions: the tools](compositions-tools.md): §8.19, part 2
 - [Compositions: the Effects page](compositions-page.md): §8.19, part 3
@@ -73,6 +73,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - generators: the twelve kinds of the Generators section (§8.17)
 - compound clips (§8.18)
 - take selectors (§8.37)
+- nested timelines (§8.38)
 - adjustment clips (§8.24)
 - compositions of nodes on the Effects page: Blur, the six effects, and Ellipse, Rectangle and Polygon masks (§8.19)
 - the input LUT of a media item and of the project, and the output LUT, from a `.cube` or `.vlt` file ([§13](order-of-operations.md#the-lut-tables))
@@ -163,6 +164,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Titles, generators, effects | yes (pp. 762–766) | yes (pp. 1143–1156, 1175–1197) | §8.14, §8.16, §8.17 | Cut page |
 | Compound clips | New Compound Clip only; Open in Timeline and Decompose in Place are gray | yes (pp. 1051–1055) | §8.18 | New Compound Clip: both pages; Open in Timeline and Decompose in Place: Edit page and Audio page |
 | Take selectors | not in the manual | yes (pp. 1050–1051, 4342) | §8.37 | Edit page |
+| Nested timelines | not in the manual | yes (pp. 1055–1058) | §8.38 | Edit page |
 | The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | both pages |
 | The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | both pages |
 | The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2, §2.1 | both pages; the window on the Edit page |

@@ -51,7 +51,9 @@ pub(crate) fn overlay_source(g: &Gesture) -> Option<Value> {
             "media": media,
             "range": format!("{}f..{}f", range.0, range.1),
         })),
-        Gesture::Compound { compound, .. } => Some(json!({ "compound": compound })),
+        Gesture::Compound {
+            compound, nested, ..
+        } => Some(super::timeline::gesture::compound_source(compound, *nested)),
         _ => None,
     }
 }
