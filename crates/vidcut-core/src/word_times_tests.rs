@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
@@ -6,7 +7,7 @@ use crate::retime::{Spoken, word_starts};
 use crate::subtitles::{fill_times, parse};
 use crate::test_support::Fixture;
 use crate::time::Rational;
-use crate::transcript::{Layout, Said, Word, cues};
+use crate::transcript::{Layout, Said, Speech, Timing, Word, cues};
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
@@ -146,4 +147,171 @@ fn a_reversed_webvtt_cue_keeps_its_word_time_inside_the_span() {
     let vtt = "WEBVTT\n\n00:00:02.000 --> 00:00:01.000\nhello <00:00:01.500>world\n";
     let (read, _, _) = parse(vtt.as_bytes(), Path::new("a.vtt")).unwrap();
     assert_eq!(read.cues[0].words, vec![1.0, 1.5]);
+}
+
+fn kept_speech(f: &mut Fixture) {
+    let said = vec![
+        Said {
+            start: 0.2,
+            end: 1.0,
+            text: "one two".into(),
+            words: vec![word("one", 0.2, 0.5), word("two", 0.6, 1.0)],
+            speech: vec![(0.2, 1.0)],
+        },
+        Said {
+            start: 2.2,
+            end: 3.0,
+            text: "three four".into(),
+            words: vec![word("three", 2.2, 2.5), word("four", 2.6, 3.0)],
+            speech: vec![(2.2, 3.0)],
+        },
+    ];
+    let speech = Speech {
+        model: "Parakeet Ultra".into(),
+        device: "CPU".into(),
+        language: Some("en".into()),
+        timing: Timing::Words,
+        pieces: 1,
+        longest_piece: 10.0,
+        said,
+        warnings: Vec::new(),
+        found: Default::default(),
+        sound_db: None,
+        speakers: None,
+        speakers_by: None,
+        notes: Vec::new(),
+    };
+    f.env
+        .transcripts
+        .insert("/media/1.mp4".into(), Arc::new(speech));
+}
+
+fn spoken_fixture() -> Fixture {
+    let mut f = Fixture::new(&[(10.0, true)]);
+    f.append("m1", 0, 250);
+    kept_speech(&mut f);
+    f
+}
+
+#[test]
+fn updating_word_timings_for_one_cue_leaves_other_cues_alone() {
+    let mut f = spoken_fixture();
+    f.ok(req(
+        "subtitles.add",
+        json!({"text": "one two", "at": "0f", "duration": "50f"}),
+    ));
+    f.ok(req(
+        "subtitles.add",
+        json!({"text": "three four", "at": "50f", "duration": "50f"}),
+    ));
+    let r = f.ok(req("subtitles.time_words", json!({"cues": "q2"})));
+    assert_eq!(r.result["cues"], 1);
+    assert_eq!(r.result["matched"], 2);
+    assert_eq!(words_of(&f, "q1"), Vec::<i64>::new());
+    assert_eq!(words_of(&f, "q2"), vec![5, 15]);
+}
+
+#[test]
+fn updating_one_cue_finds_its_hidden_track_without_naming_track() {
+    let mut f = spoken_fixture();
+    f.ok(req("track.add", json!({"kind": "subtitle"})));
+    f.ok(req("track.add", json!({"kind": "subtitle"})));
+    f.ok(req(
+        "subtitles.add",
+        json!({"track": "S2", "text": "one two", "at": "0f", "duration": "50f"}),
+    ));
+    let r = f.ok(req("subtitles.time_words", json!({"cues": "q1"})));
+    assert_eq!(r.result["track"], "S2");
+    assert_eq!(words_of(&f, "q1"), vec![5, 15]);
+}
+
+#[test]
+fn updating_one_cue_ignores_in_out_marks_when_range_is_omitted() {
+    let mut f = spoken_fixture();
+    f.ok(req(
+        "subtitles.add",
+        json!({"text": "three four", "at": "50f", "duration": "50f"}),
+    ));
+    f.ok(req("marks.set", json!({"in": "0f", "out": "25f"})));
+    f.ok(req("subtitles.time_words", json!({"cues": "q1"})));
+    assert_eq!(words_of(&f, "q1"), vec![5, 15]);
+}
+
+#[test]
+fn updating_cues_on_different_tracks_without_track_is_refused() {
+    let mut f = spoken_fixture();
+    f.ok(req("track.add", json!({"kind": "subtitle"})));
+    f.ok(req("track.add", json!({"kind": "subtitle"})));
+    f.ok(req(
+        "subtitles.add",
+        json!({"track": "S1", "text": "one two", "at": "0f", "duration": "50f"}),
+    ));
+    f.ok(req(
+        "subtitles.add",
+        json!({"track": "S2", "text": "three four", "at": "50f", "duration": "50f"}),
+    ));
+    let e = f.err(req("subtitles.time_words", json!({"cues": ["q1", "q2"]})));
+    assert_eq!(e.message, "the cues to time are on different tracks");
+}
+
+#[test]
+fn updating_a_cue_not_on_the_named_track_is_refused() {
+    let mut f = spoken_fixture();
+    f.ok(req("track.add", json!({"kind": "subtitle"})));
+    f.ok(req("track.add", json!({"kind": "subtitle"})));
+    f.ok(req(
+        "subtitles.add",
+        json!({"track": "S1", "text": "one two", "at": "0f", "duration": "50f"}),
+    ));
+    f.ok(req(
+        "subtitles.add",
+        json!({"track": "S2", "text": "three four", "at": "50f", "duration": "50f"}),
+    ));
+    let e = f.err(req(
+        "subtitles.time_words",
+        json!({"track": "S1", "cues": ["q1", "q2"]}),
+    ));
+    assert_eq!(e.message, "q2 is not on S1");
+}
+
+#[test]
+fn updating_one_cue_on_a_locked_track_is_refused() {
+    let mut f = spoken_fixture();
+    f.ok(req(
+        "subtitles.add",
+        json!({"text": "one two", "at": "0f", "duration": "50f"}),
+    ));
+    f.ok(req("track.set", json!({"track": "S1", "locked": true})));
+    let e = f.err(req("subtitles.time_words", json!({"cues": "q1"})));
+    assert_eq!(e.message, "subtitle track S1 is locked");
+}
+
+#[test]
+fn describe_names_update_word_timings_when_cues_are_given() {
+    let mut f = Fixture::new(&[]);
+    f.ok(req(
+        "subtitles.add",
+        json!({"text": "one two", "at": "0f", "duration": "50f"}),
+    ));
+    assert_eq!(
+        crate::describe::describe(
+            "subtitles.time_words",
+            &json!({"cues": ["q1"]}),
+            Some(f.editor.project())
+        ),
+        "Update Word Timings on \u{201c}one two\u{201d}"
+    );
+}
+
+#[test]
+fn describe_names_synchronize_word_timings_for_a_track() {
+    let f = Fixture::new(&[]);
+    assert_eq!(
+        crate::describe::describe(
+            "subtitles.time_words",
+            &json!({"track": "S1"}),
+            Some(f.editor.project())
+        ),
+        "Synchronize Word Timings on S1"
+    );
 }

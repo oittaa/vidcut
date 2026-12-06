@@ -792,7 +792,7 @@ flowchart TD
 - `transcript::cues` breaks the words into sentences and at pauses. It splits a sentence that is too long for one cue into even parts, and wraps the lines.
 - Words carry the times of the model. For a model without times, `transcript::spread` spreads its text over the speech of its piece ([spec D62](../spec/subtitles.md#decisions)).
 - `transcript::cues` keeps the start of each word in its cue (`Made`).
-- Synchronize Word Timings (`subtitles.time_words`) hears the span of the cues, as Create Subtitles from Audio does.
+- `subtitles.time_words` (Synchronize Word Timings and Update Word Timings) hears the span of the cues ([spec D70](../spec/subtitles.md#decisions)).
   - `retime::word_starts` matches the words of the cues to the words heard, in order, by their longest common runs.
   - `subtitles::fill_times` spreads the words left between their matched neighbors, by characters.
 - `subtitles.set` can give new text with another number of words. Then its words come again from the transcripts of the files of the clips (`clip_speech`, without a new transcription). Else they spread ([spec D70](../spec/subtitles.md#decisions)).

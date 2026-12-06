@@ -96,7 +96,9 @@
     - With Snapping on, the first cue can move to the edge of a cue near it.
     - One undo takes back each insert and each drop.
   - vidcut:
-    - Import Media, Import Media Folder and File > Import Subtitle bring in SRT, WebVTT and TTML files. vidcut does not read `.srtx`.
+    - Import Media, Import Media Folder and File > Import Subtitle bring in SRT, SRTX, WebVTT and TTML files.
+    - In an `.srtx` file, the first line after each timecode is the speaker name. The lines after it are the text of the cue.
+    - A blank speaker line leaves the cue with no speaker. A blank line after the speaker line ends the cue.
     - A subtitle item in the pool shows the text of its first cue, and how many cues it holds.
     - `subtitles.import` with `media` is Insert Selected Subtitles to Timeline Using Timecode. With no cue to put, it makes no track.
     - Without `track`, it puts the cues on the shown track. With no shown track, it makes a new track, and that track shows (D56).
@@ -164,6 +166,7 @@
   - Apply to All of the person's gives the color of the person to the cue. It also gives the position of the cue to all their cues on the track.
   - The block of a cue on the timeline has a stripe in its color.
   - WebVTT files carry the speaker as a voice (`<v Nikki>`). vidcut reads it back.
+  - vidcut: `.srtx` files carry the speaker on the line before the text of each cue, and vidcut reads it.
 - **Re-timing to speech:** vidcut moves the cues of a subtitle track to the speech of the timeline.
   - Re-time to Speech is in the right-click menu of a subtitle track.
   - Re-time Subtitles to Speech in Timeline Actions does the same for the shown track. The request is `subtitles.retime`.
@@ -241,6 +244,7 @@
   - vidcut: the animation is part of the style of a track (D69). The Subtitle Track section of the Inspector and `track.set` set it.
   - vidcut: the looks of Create Subtitles from Audio put the speech on a new track that is already animated.
   - vidcut: word times follow edits and new text (D70).
+  - vidcut: Update Word Timings, in the Subtitle section of the Inspector, times one cue's words to the speech (D70).
   - Details: D69, D70.
 - **Style presets** (pp. 1239–1240):
   - The option menu of the Subtitle Inspector saves the style of a track under a name.
@@ -476,6 +480,8 @@
   - With another number of words, the times are read again from the words kept for the files of the clips under the cue.
   - Else the words are spread over the cue by their characters.
   - Synchronize Word Timings (`subtitles.time_words`, in the menu of a subtitle track header) hears the speech as Create Subtitles from Audio does.
+  - Update Word Timings (`subtitles.time_words` with `cues`, below the text box in the Subtitle section) does the same for one cue.
+  - When you press it, vidcut saves any edit to the cue first. With `cues` named, it finds their track and ignores In–Out marks unless `range` is also given.
   - It matches the words of the cues to the speech in order, across all the cues timed, as Re-time does.
   - Captions that are off from the speech still find their words.
   - A matched word starts where it was heard, kept inside its cue.

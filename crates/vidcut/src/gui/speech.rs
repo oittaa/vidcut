@@ -583,11 +583,30 @@ impl Hear {
     }
 }
 
+#[derive(Debug, Clone)]
+struct WordTimes {
+    track: String,
+    cue: Option<String>,
+}
+
+impl WordTimes {
+    fn params(&self, download: bool) -> serde_json::Value {
+        let mut params = json!({ "track": self.track });
+        if let Some(cue) = &self.cue {
+            params["cues"] = json!([cue]);
+        }
+        if download {
+            params["download"] = json!(true);
+        }
+        params
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct SpeechUi {
     dialog: Option<Dialog>,
     last: Option<Settings>,
-    word_times: Option<String>,
+    word_times: Option<WordTimes>,
     tiles: Tiles,
 }
 
@@ -869,32 +888,42 @@ impl Workspace {
     }
 
     pub(crate) fn time_words(&mut self, track: &str) {
+        self.request_word_times(WordTimes {
+            track: track.to_string(),
+            cue: None,
+        });
+    }
+
+    pub(crate) fn update_word_timings(&mut self, track: &str, cue: &str) {
+        self.request_word_times(WordTimes {
+            track: track.to_string(),
+            cue: Some(cue.to_string()),
+        });
+    }
+
+    fn request_word_times(&mut self, target: WordTimes) {
         let dir = crate::paths::models_dir();
         if transcribe::needed(&dir, &[&transcribe::PARAKEET_ULTRA]).is_empty() {
-            self.send("subtitles.time_words", json!({ "track": track }));
+            self.send("subtitles.time_words", target.params(false));
             self.export.show_jobs = true;
         } else {
-            self.speech.word_times = Some(track.to_string());
+            self.speech.word_times = Some(target);
         }
     }
 
     fn word_times_window(&mut self, ctx: &egui::Context) {
-        let Some(track) = self.speech.word_times.clone() else {
+        let Some(target) = self.speech.word_times.clone() else {
             return;
         };
         let dir = crate::paths::models_dir();
         let needs = transcribe::needed(&dir, &[&transcribe::PARAKEET_ULTRA]);
-        match ask_download(
-            ctx,
-            "word-times-download",
-            &needs,
-            "Download and Synchronize",
-        ) {
+        let go = match target.cue {
+            Some(_) => "Download and Update",
+            None => "Download and Synchronize",
+        };
+        match ask_download(ctx, "word-times-download", &needs, go) {
             Some(true) => {
-                self.send(
-                    "subtitles.time_words",
-                    json!({ "track": track, "download": true }),
-                );
+                self.send("subtitles.time_words", target.params(true));
                 self.export.show_jobs = true;
                 self.speech.word_times = None;
             }

@@ -4728,6 +4728,9 @@ impl Live {
                         .map(drop)
                 };
                 let (title, kind) = match &envelope.request {
+                    Request::SubtitlesTimeWords { cues: Some(_), .. } => {
+                        ("Update Word Timings", "word_times")
+                    }
                     Request::SubtitlesTimeWords { .. } => {
                         ("Synchronize Word Timings", "word_times")
                     }
@@ -7479,6 +7482,9 @@ fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> Envelope {
     if let Request::SubtitlesTranscribe {
         range: Some(range), ..
     }
+    | Request::SubtitlesTimeWords {
+        range: Some(range), ..
+    }
     | Request::AnalyzeWords {
         range: Some(range), ..
     }
@@ -7492,7 +7498,38 @@ fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> Envelope {
             end: vidcut_core::time::RangeEnd::At(TimeSpec::Frames(b)),
         };
     }
+    if let Request::SubtitlesTimeWords {
+        cues: Some(cues), ..
+    } = &mut envelope.request
+    {
+        match cues {
+            vidcut_core::request::OneOrMany::One(c) => bind_cue(c, context),
+            vidcut_core::request::OneOrMany::Many(cs) => {
+                for c in cs {
+                    bind_cue(c, context);
+                }
+            }
+        }
+    }
     envelope
+}
+
+fn bind_cue(cue: &mut String, context: &TimeContext) {
+    let Some((track, at)) = cue.split_once('@') else {
+        return;
+    };
+    let Ok(spec) = TimeSpec::parse(at) else {
+        return;
+    };
+    if let Some(playhead) = context.playhead
+        && matches!(
+            spec,
+            TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
+        )
+        && let Ok(f) = context.resolve_from(&spec, playhead)
+    {
+        *cue = format!("{track}@{f}f");
+    }
 }
 
 fn folder_notice(result: &Value) -> String {
@@ -7760,5 +7797,28 @@ mod tests {
     fn a_split_does_not_run_long() {
         let r = request("edit.split", json!({"at": "10f"}));
         assert!(!runs_long(&r));
+    }
+
+    #[test]
+    fn time_words_binds_playhead_in_a_cue_reference() {
+        let env = Envelope::from_json(json!({
+            "method": "subtitles.time_words",
+            "params": {"cues": "S1@playhead"}
+        }))
+        .unwrap();
+        let ctx = TimeContext {
+            fps: vidcut_core::time::Rational::new(25, 1).unwrap(),
+            start_tc: 0,
+            drop_frame: false,
+            end: 250,
+            mark_in: None,
+            mark_out: None,
+            playhead: Some(40),
+        };
+        let bound = bind_playhead(env, &ctx);
+        assert_eq!(
+            bound.request,
+            request("subtitles.time_words", json!({"cues": "S1@40f"}))
+        );
     }
 }

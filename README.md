@@ -13,7 +13,7 @@ vidcut is a video editor for Linux, Windows and macOS. Each action in its window
 - Transform, crop, Dynamic Zoom, opacity and composite modes, with keyframes.
 - Titles and the Solid Color generator.
 - The Mixer, volume keyframes and Voice Isolation.
-- Subtitles from speech. SRT, WebVTT and TTML in and out.
+- Subtitles from speech. SRT, WebVTT and TTML in and out, and SRTX in.
 - Ripple Delete Silence and Detect Scene Cuts.
 - Export with GPU encoding and HDR.
 - OpenTimelineIO in and out.

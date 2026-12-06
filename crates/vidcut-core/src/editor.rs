@@ -8327,23 +8327,58 @@ fn edited(
             find,
             sound_db,
         } => {
-            let ti = match track {
-                Some(id) => p
+            let named = match cues {
+                Some(c) => {
+                    let ids = resolve_cues(p, &c.to_vec(), playhead)?;
+                    if ids.is_empty() {
+                        return Err(Error::usage("cues: name at least one cue"));
+                    }
+                    Some(ids)
+                }
+                None => None,
+            };
+            let ti = match (track, &named) {
+                (Some(id), Some(ids)) => {
+                    let ti = p
+                        .subtitle_index(id)
+                        .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?;
+                    if let Some(other) = ids
+                        .iter()
+                        .find(|cid| p.find_cue(cid).map(|(t, _)| t) != Some(ti))
+                    {
+                        return Err(Error::invalid(format!("{other} is not on {id}")));
+                    }
+                    ti
+                }
+                (Some(id), None) => p
                     .subtitle_index(id)
                     .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
-                None => ops::subtitles::shown(p)?,
+                (None, Some(ids)) => {
+                    let first = p
+                        .find_cue(&ids[0])
+                        .ok_or_else(|| Error::not_found(format!("no cue {}", ids[0])))?
+                        .0;
+                    if ids
+                        .iter()
+                        .any(|id| p.find_cue(id).map(|(t, _)| t) != Some(first))
+                    {
+                        return Err(Error::invalid("the cues to time are on different tracks"));
+                    }
+                    first
+                }
+                (None, None) => ops::subtitles::shown(p)?,
             };
             ops::subtitles::unlocked(p, ti)?;
-            let (a, b) = transcribed_range(p, range.as_ref(), playhead)?;
-            let named = match cues {
-                Some(c) => Some(resolve_cues(p, &c.to_vec(), playhead)?),
-                None => None,
+            let span = match (range.as_ref(), named.is_some()) {
+                (Some(r), _) => Some(transcribed_range(p, Some(r), playhead)?),
+                (None, false) => Some(transcribed_range(p, None, playhead)?),
+                (None, true) => None,
             };
             let which: Vec<usize> = p.subtitles[ti]
                 .cues
                 .iter()
                 .enumerate()
-                .filter(|(_, c)| c.start < b && c.end() > a)
+                .filter(|(_, c)| span.is_none_or(|(a, b)| c.start < b && c.end() > a))
                 .filter(|(_, c)| named.as_ref().is_none_or(|n| n.contains(&c.id)))
                 .map(|(i, _)| i)
                 .collect();
@@ -8353,7 +8388,7 @@ fn edited(
                     p.subtitles[ti].id
                 )));
             }
-            let (a, b) = which.iter().fold((b, a), |(lo, hi), &i| {
+            let (a, b) = which.iter().fold((i64::MAX, i64::MIN), |(lo, hi), &i| {
                 let c = &p.subtitles[ti].cues[i];
                 (lo.min(c.start), hi.max(c.end()))
             });

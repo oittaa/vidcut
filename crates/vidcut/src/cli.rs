@@ -505,7 +505,7 @@ const GROUPS: &[(&str, &str)] = &[
     ("storyboard", "Storyboards: a labeled picture of every shot"),
     (
         "subtitles",
-        "Subtitle cues: transcribe the speech, import and export SRT, WebVTT and TTML, add and change cues",
+        "Subtitle cues: transcribe the speech, import SRT, SRTX, WebVTT and TTML, export SRT, WebVTT and TTML, add and change cues",
     ),
     ("tape", "The Source Tape"),
     ("tape.marks", "The Source Tape's In and Out marks"),
