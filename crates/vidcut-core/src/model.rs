@@ -1725,60 +1725,73 @@ pub enum AngleStep {
     Previous,
 }
 
-/// How many angles the multicam grid shows at once: `1x1`, `1x2` (two side
-/// by side), `2x2`, `3x3` or `4x4`.
+/// How many angles the multicam grid shows at once. `default` is the
+/// smallest square grid that holds all the angles, up to 5x5. `1x2` shows two
+/// angles side by side.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub enum MulticamGrid {
+    #[default]
+    #[serde(rename = "default")]
+    Fit,
     #[serde(rename = "1x1")]
     One,
     #[serde(rename = "1x2")]
     Two,
-    #[default]
     #[serde(rename = "2x2")]
     Four,
     #[serde(rename = "3x3")]
     Nine,
     #[serde(rename = "4x4")]
     Sixteen,
+    #[serde(rename = "5x5")]
+    TwentyFive,
 }
 
 impl MulticamGrid {
-    pub const ALL: [Self; 5] = [Self::One, Self::Two, Self::Four, Self::Nine, Self::Sixteen];
+    pub const ALL: [Self; 7] = [
+        Self::Fit,
+        Self::One,
+        Self::Two,
+        Self::Four,
+        Self::Nine,
+        Self::Sixteen,
+        Self::TwentyFive,
+    ];
 
-    pub fn columns(self) -> usize {
+    pub fn shape(self, angles: u32) -> (usize, usize) {
         match self {
-            Self::One => 1,
-            Self::Two | Self::Four => 2,
-            Self::Nine => 3,
-            Self::Sixteen => 4,
+            Self::Fit => {
+                let n = (1..=5).find(|n| n * n >= angles as usize).unwrap_or(5);
+                (n, n)
+            }
+            Self::One => (1, 1),
+            Self::Two => (2, 1),
+            Self::Four => (2, 2),
+            Self::Nine => (3, 3),
+            Self::Sixteen => (4, 4),
+            Self::TwentyFive => (5, 5),
         }
     }
 
-    pub fn rows(self) -> usize {
-        match self {
-            Self::One | Self::Two => 1,
-            Self::Four => 2,
-            Self::Nine => 3,
-            Self::Sixteen => 4,
-        }
-    }
-
-    pub fn cells(self) -> usize {
-        self.columns() * self.rows()
+    pub fn cells(self, angles: u32) -> usize {
+        let (columns, rows) = self.shape(angles);
+        columns * rows
     }
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::Fit => "Default",
             Self::One => "1x1",
             Self::Two => "1x2",
             Self::Four => "2x2",
             Self::Nine => "3x3",
             Self::Sixteen => "4x4",
+            Self::TwentyFive => "5x5",
         }
     }
 
     pub fn pages(self, angles: u32) -> u32 {
-        (angles as usize).div_ceil(self.cells()).max(1) as u32
+        (angles as usize).div_ceil(self.cells(angles)).max(1) as u32
     }
 }
 

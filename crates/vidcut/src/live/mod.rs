@@ -802,6 +802,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         angle_tracks: Default::default(),
         multicam_grid: Default::default(),
         multicam_page: 1,
+        multicam_held: None,
         multi_bin: None,
         multi_position: 0,
         multi_media: None,
@@ -1156,6 +1157,7 @@ struct Live {
     angle_tracks: vidcut_core::model::AngleTracks,
     multicam_grid: vidcut_core::model::MulticamGrid,
     multicam_page: u32,
+    multicam_held: Option<String>,
     multi_bin: Option<String>,
     multi_position: i64,
     multi_media: Option<String>,
@@ -1913,6 +1915,7 @@ impl Live {
         if !self.dirty {
             return;
         }
+        self.follow_page();
         self.dirty = false;
         self.seq += 1;
         let snap = Snapshot {
@@ -3652,9 +3655,10 @@ impl Live {
                     mode = mode.or(on.then_some(ViewerMode::Timeline));
                 }
                 if let Some(g) = multicam_grid {
-                    let first = (self.shown_page() - 1) as usize * self.multicam_grid.cells();
+                    let angles = self.grid_angles();
+                    let first = (self.shown_page() - 1) as usize * self.multicam_grid.cells(angles);
                     self.multicam_grid = g;
-                    self.multicam_page = (first / g.cells()) as u32 + 1;
+                    self.multicam_page = (first / g.cells(angles)) as u32 + 1;
                 }
                 if let Some(c) = multicam_page {
                     let (shown, pages) = (self.shown_page(), self.grid_pages());
@@ -6961,14 +6965,29 @@ impl Live {
         answer(v)
     }
 
-    fn grid_pages(&self) -> u32 {
-        let angles = self.project.as_ref().map_or(0, |o| {
+    fn grid_angles(&self) -> u32 {
+        self.project.as_ref().map_or(0, |o| {
             let p = o.project();
             vidcut_core::multicam::multicam_at(p, self.player.position(TIMELINE))
                 .and_then(|c| vidcut_core::multicam::angle_count(p, c))
                 .unwrap_or(0)
+        })
+    }
+
+    fn grid_pages(&self) -> u32 {
+        self.multicam_grid.pages(self.grid_angles())
+    }
+
+    fn follow_page(&mut self) {
+        let held = self.project.as_ref().and_then(|o| {
+            let p = o.project();
+            vidcut_core::multicam::multicam_at(p, self.player.position(TIMELINE))
+                .and_then(|c| c.compound.clone())
         });
-        self.multicam_grid.pages(angles)
+        if held != self.multicam_held {
+            self.multicam_held = held;
+            self.multicam_page = 1;
+        }
     }
 
     fn shown_page(&self) -> u32 {

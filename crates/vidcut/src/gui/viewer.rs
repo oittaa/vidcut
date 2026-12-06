@@ -291,6 +291,9 @@ impl Workspace {
                     Header::FullScreen,
                     Header::Duration,
                 ],
+                (false, false) if self.two_viewers() && mode.is_source() => {
+                    &[Header::Scopes, Header::Duration]
+                }
                 (false, false) => &[Header::Multicam, Header::Scopes, Header::Duration],
             },
             leaving: &[

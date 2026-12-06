@@ -271,7 +271,22 @@
     - A multicam `Stack` from Resolve has no angle of vidcut. It stays a clip with no media ([D40](interchange.md#decisions)).
 - **Cut and switch angles** (pp. 1041–1044):
   - On Windows:
-    - Multicam mode is a "Multicam" button on the timeline viewer. With it on, the source viewer shows the angles. The manual puts the choice on the source viewer (p. 1041).
+    - Only the Multicam button under the timeline viewer turns Multicam mode on. A second click turns it off. With it on, the source viewer shows the grid of angles.
+    - The source viewer mode menu has no Multicam item. The manual puts the choice there (pp. 815, 1041).
+    - A clip that opens in the source viewer turns Multicam mode off.
+    - The timeline viewer keeps play and the keys. The grid follows its playhead and takes the clicks on the angles. The grid has no transport and no scrub bar.
+    - Over the grid, the clip duration is at the left, and "<clip> - <angle> - <timeline>" is in the center. The source timecode of the multicam clip is at the right.
+    - Under the grid, the first row has the page arrows and dots in the center. They show only when the clip has more angles than the grid has cells.
+    - The second row has AI Multicam SmartSwitch at the left and the size menu at the right.
+    - Between them are the buttons for video, video and audio, and audio (p. 1042).
+    - The size menu has Default, 1x1, 1x2, 2x2, 3x3, 4x4 and 5x5. The manual names 1x1 to 4x4 (p. 1043).
+      - Default is in use at the start. It gives a 3x3 grid for 6 and for 9 angles. 1x2 shows two angles side by side.
+      - One size holds for all timelines. It stays after a switch of timelines, after Multicam mode goes off and on, and after a visit to the Cut page.
+    - The grid goes back to page 1 when the playhead goes to another multicam clip. A move inside one clip keeps the page.
+    - A cut by a key to an angle on another page does not turn the page.
+    - Edit > Multicam > Previous Page and Next Page show the angles of the page before or after (p. 1042). Their keys are Alt+Shift+Left and Alt+Shift+Right.
+    - A click on an angle during play cuts at the frame of the click, and play goes on (p. 1042). The history step is "Razor Multicam Clip <name>".
+    - The Cut page has no grid of the angles of a timeline clip.
     - Clip > Multicam Cut > Cut to Angle n, and a click on an angle, cut at the playhead.
       - The part from the playhead to the next cut shows the angle. The later parts keep their angles.
       - The cut is at the same frame on V1 and A1. The source time does not move, and neither does the playhead.
@@ -291,30 +306,24 @@
     - Option-1 to Option-9 for Switch to Angle 1 to 9 (p. 1044).
     - Command-Shift-Left Arrow for Previous Angle, and Command-Shift-Right Arrow for Next Angle (pp. 1042, 1044).
     - `Option-Shift-[` for Video and Audio, `Option-Shift-]` for Video Only, and `Option-Shift-\` for Audio Only (pp. 1042, 1044).
+    - Option-Shift-Left Arrow for Previous Page, and Option-Shift-Right Arrow for Next Page (pp. 1042, 1044).
   - Right-click a clip and choose an angle from Switch Multicam Clip Angle (p. 1044).
-  - The Multicam viewer shows the angles in a grid of 1x1, 1x2, 2x2, 3x3 or 4x4. A menu at the bottom right sets the grid (pp. 1041, 1043).
-  - With more angles than the grid holds, page controls show left of that menu: a dot for each page, and two arrows (pp. 1042, 1043).
-  - Edit > Multicam > Previous Page and Next Page show the angles of the page before or after (p. 1042). The manual names Option-Shift-Left Arrow and Option-Shift-Right Arrow.
-  - The Audio/Video buttons are at the bottom center of the Multicam viewer (p. 1042).
-  - A click on an angle during play cuts. The cuts show in the timeline while play goes on (p. 1042).
   - **vidcut:**
     - On the Cut page, Multicam in the viewer's top row shows the angles of the multicam clip at the playhead. They replace the timeline picture.
-    - On the Edit page with two viewers, the Source viewer shows the angles. The Timeline viewer shows the timeline and keeps the focus.
-    - On the Edit page, Multicam is in the top row of both viewers. Source Clip, Source Tape or Multi Source in the Source viewer ends it.
-    - A clip that opens in the Source viewer ends Multicam.
-    - `viewer.set` with `multicam` does the same. `tracks` sets Video and Audio, Video Only or Audio Only. `multicam_grid` sets the grid, and `multicam_page` the page.
-    - The grid is 2x2 at first, for this session. 1x2 shows two angles side by side.
-    - Each page holds the next angles in their order. The pages stop at the first and the last. At a clip with fewer pages, the grid shows its last page.
-    - A change of the grid shows the page with the first angle that showed before.
-    - Under the grid, the Audio/Video buttons are at the center. The page controls and the grid menu are at the right. In the Source viewer, the grid has no transport.
+    - On the Edit page, Multicam is in the top row of the Timeline viewer. The Source viewer then shows the angles.
+    - With the focus on the Source viewer, it shows its clip. The grid comes back with the focus on the Timeline viewer.
+    - `viewer.set` with `multicam` does the same. `tracks` sets Video and Audio, Video Only or Audio Only. `multicam_grid` sets the size, and `multicam_page` the page.
+    - Default is the smallest square grid that holds all the angles, up to 5x5. The size holds for this session.
+    - Each page holds the next angles in their order. The page arrows stop at the first and the last page.
+    - A change of the size shows the page with the first angle that showed before.
+    - The three buttons under the grid have the names Video, Video and Audio, and Audio. vidcut has no SmartSwitch ([todo](../todo/sync-bin.md)).
     - `multicam.cut` cuts, and `multicam.switch` switches. A switch takes a number, `next` or `previous`.
     - The grid shows the multicam clip on the highest video track at the playhead, else one on an audio track.
     - The grid shows each angle, also an angle with no file at the playhead. A click on any of them cuts.
     - Alt+click on an angle switches the part at the playhead to that angle, with no cut. On macOS, it is Option+click.
     - A cut or a switch acts on the parts of multicam clips on unlocked tracks that the cut mode takes.
     - Cut to Angle 1 to 9 has no keys, as in Resolve. The keyboard settings can give them keys.
-    - On Windows and Linux, the keys are Alt+1 to Alt+9, Ctrl+Shift+Left, Ctrl+Shift+Right, `Alt+Shift+[`, `Alt+Shift+]` and `Alt+Shift+\`.
-    - Previous Page and Next Page are Alt+Shift+Left and Alt+Shift+Right on Windows and Linux.
+    - On Windows and Linux, the keys are Alt+1 to Alt+9, Ctrl+Shift+Left, Ctrl+Shift+Right, `Alt+Shift+[`, `Alt+Shift+]`, `Alt+Shift+\`, Alt+Shift+Left and Alt+Shift+Right.
     - On macOS, vidcut uses Command for Ctrl and Option for Alt. The keys are the keys of the manual.
 - **Input Color Space** (pp. 228, 230):
   - The color tags of a file tell how to read the colors of its pictures.

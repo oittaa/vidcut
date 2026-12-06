@@ -1,7 +1,7 @@
 # Sync Bin and multicam
 
 - Measure the angle cut with two multicam clips at the playhead, and during play.
-- Measure the Edit page Multicam grid: where it turns on, its first size, the pages, the focus and a newly opened source clip.
+- Measure whether the size of the multicam grid holds for the session or for the project.
 - Drag an angle from the Multicam grid of the Source viewer to the timeline (p. 1045).
 - Multicam SmartSwitch (pp. 1045–1047).
 - Measure Next Angle on a selected part, Previous Angle, and the multicam keys of the default keyboard layout.

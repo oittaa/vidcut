@@ -1243,14 +1243,16 @@ The bar and the Jobs button:
 **The Multicam view** ([spec §3](../spec/media-pool.md#3-media-pool-ch-34-pp-653675)).
 
 - `Live.multicam`, `Live.angle_tracks`, `Live.multicam_grid` and `Live.multicam_page` are states of the viewer, for this session. `viewer.set` sets them.
-- `Live::shown_page` holds the page in the pages of the clip at the playhead. `MulticamGrid::pages` counts them.
+- `Live::shown_page` holds the page in the pages of the clip at the playhead. `MulticamGrid::pages` counts them, and `MulticamGrid::shape` gives the columns and the rows.
+- `Live::follow_page` runs at each publish. When the multicam clip at the playhead is another one, the page goes back to 1.
 - `Live::end_multicam` ends the grid before `viewer.load`.
 - The grid runs on `ViewerMode::Timeline`. Thus the transport and the sound stay the timeline's.
 - `multicam::multicam_at` picks the multicam clip at the playhead. `angle_cells` gives each cell the file and the frame of its angle.
-- `Workspace::angle_grid` takes the cells of the page. `camera_grid` lays them out in the shape of the grid, and gives the clicked cell. Thus an angle with no file at the playhead takes a click too.
+- `Workspace::angle_grid` takes the cells of the page. `camera_grid` lays them out in the shape of the grid, and gives the clicked cell. An angle with no file at the playhead takes a click too.
 - `angle_grid` then sends `multicam.cut` with the playhead as `at`.
 - With one viewer, `Workspace::multicam_view` draws the grid in the place of the timeline.
 - With two viewers, `Workspace::multicam_in_source` is true. `edit_viewers` then draws `Workspace::multicam_source` in the place of the idle Source viewer. The Timeline viewer stays the active viewer.
+- `multicam_source` draws the row over the grid: the length of the multicam clip, its name with the angle and `timeline_title`, and its source timecode.
 - `angle_controls` draws the Audio/Video buttons, the page controls and the grid menu.
 
 **The Sync Bin** ([spec §7.4](../spec/edit-functions.md#74-sync-bin-pp-708710)).
