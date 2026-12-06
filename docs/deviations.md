@@ -137,7 +137,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 - **vidcut:**
   - The timeline opens as tall as the tracks of the project need, up to 60% of the window.
   - Then the lower timeline keeps the height that the user gives it.
-  - Its tracks shrink to fit, to 22 px at least.
+  - On the Cut page, its tracks shrink to fit, to 22 px at least.
   - When they still do not fit, they scroll. The user scrolls them with the mouse wheel over the tracks or their headers, or with the scrollbar at the right edge.
   - The lower timeline opens on the bottom tracks, V1 and the audio.
   - The rulers and the upper timeline do not move.
