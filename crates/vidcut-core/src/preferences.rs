@@ -42,6 +42,8 @@ pub struct Preferences {
     pub keys: crate::shortcuts::Custom,
 }
 
+pub const GLIDE_MOST_MS: u32 = 10_000;
+
 /// How edits go on this computer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -57,6 +59,10 @@ pub struct Editing {
     /// source whose row has no track. Off, it leaves that sound track out.
     /// Default on.
     pub create_tracks_on_edit: bool,
+    /// Glide Time: how long a control of an audio track takes, in
+    /// milliseconds, to go back to its automation in a pass of automation
+    /// recording (Snap and Return). From 0 to 10000. Default 250.
+    pub automation_glide_ms: u32,
 }
 
 impl Default for Editing {
@@ -65,6 +71,7 @@ impl Default for Editing {
             still_duration: TimeSpec::Seconds(5.0),
             decompose_on_edit: false,
             create_tracks_on_edit: true,
+            automation_glide_ms: 250,
         }
     }
 }
@@ -154,6 +161,9 @@ pub struct EditingPatch {
     /// On or off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub create_tracks_on_edit: Option<bool>,
+    /// Milliseconds, from 0 to 10000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation_glide_ms: Option<u32>,
 }
 
 /// How this computer makes the render cache of the project that is open
@@ -1435,6 +1445,9 @@ impl Preferences {
         if let Some(on) = patch.editing.as_ref().and_then(|e| e.create_tracks_on_edit) {
             p.editing.create_tracks_on_edit = on;
         }
+        if let Some(ms) = patch.editing.as_ref().and_then(|e| e.automation_glide_ms) {
+            p.editing.automation_glide_ms = ms;
+        }
         if let Some(x) = &patch.color {
             let c = &mut p.color;
             c.printer_density = x.printer_density.unwrap_or(c.printer_density);
@@ -1470,6 +1483,11 @@ impl Preferences {
                     "editing.still_duration: seconds or frames, from a frame to 17 h 40 min",
                 ));
             }
+        }
+        if self.editing.automation_glide_ms > GLIDE_MOST_MS {
+            return Err(Error::usage(format!(
+                "editing.automation_glide_ms must be from 0 to {GLIDE_MOST_MS}"
+            )));
         }
         for (key, mb) in [
             ("player.memory_mb", self.player.memory_mb),
