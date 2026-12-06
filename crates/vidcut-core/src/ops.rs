@@ -2302,7 +2302,7 @@ fn trim_one(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
 }
 
 pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result<()> {
-    ripple_across(p, edges, by, true)
+    ripple_across(p, edges, by, &[])
 }
 
 fn edit_near(p: &Project, t: &Track, at: i64) -> Option<i64> {
@@ -2318,7 +2318,7 @@ fn edit_near(p: &Project, t: &Track, at: i64) -> Option<i64> {
     (edits().filter(|&x| x <= at).max()).or_else(|| edits().filter(|&x| x > at).min())
 }
 
-fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, at_edit: bool) -> Result<()> {
+fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[String]) -> Result<()> {
     if by == 0 {
         return Ok(());
     }
@@ -2356,7 +2356,7 @@ fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, at_edit: bo
         if p.tracks[ti].locked || (home.is_none() && !p.tracks[ti].sync_lock) {
             continue;
         }
-        let edit = (at_edit && home.is_none())
+        let edit = (home.is_none() && !cut.contains(&p.tracks[ti].id))
             .then(|| edit_near(p, &p.tracks[ti], was))
             .flatten()
             .map(|x| match edge {
@@ -2743,12 +2743,16 @@ pub fn trim_to_across(
             return Ok(None);
         };
         let (group, rest): (Vec<_>, Vec<_>) = moves.into_iter().partition(|m| m.1 == frame);
-        for (.., id, delta) in rest.into_iter().filter(|m| m.3 != 0) {
-            trim(p, &id, edge, delta, Some(false))?;
+        let mut cut = Vec::with_capacity(rest.len());
+        for (.., id, delta) in rest {
+            cut.push(p.tracks[locate(p, &id)?.0].id.clone());
+            if delta != 0 {
+                trim(p, &id, edge, delta, Some(false))?;
+            }
         }
         let edges: Vec<(String, Edge)> = group.into_iter().map(|(.., id, _)| (id, edge)).collect();
         let by = if edge == Edge::Head { -delta } else { delta };
-        ripple_across(p, &edges, by, false)?;
+        ripple_across(p, &edges, by, &cut)?;
         Ok((edge == Edge::Head).then_some(frame))
     })
 }
