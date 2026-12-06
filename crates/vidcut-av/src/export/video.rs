@@ -1868,10 +1868,123 @@ pub struct VideoFrames {
     kept: crate::hdr::Dynamic,
     more: Vec<MoreOut>,
     more_kept: Vec<crate::hdr::Dynamic>,
-    made_more: Vec<frame::Video>,
+    max_texture: Option<u32>,
 }
 
 const INPUT_LUTS_KEPT: usize = 4;
+
+pub(crate) struct Ready {
+    picture: std::sync::Arc<crate::player::Picture>,
+    dolby_vision: Option<frame::Video>,
+    light: Option<crate::hdr::Hdr10Plus>,
+    j: i64,
+    placed: Vec<Vec<Placed>>,
+    kernels: Vec<u32>,
+    timeline_grade: Option<Grade>,
+}
+
+struct DrawConfig {
+    size: (u32, u32),
+    fps: f64,
+    timeline_height: u32,
+    out: (format::Pixel, Option<Hdr>),
+    timeline: Option<Hdr>,
+    kept: crate::hdr::Dynamic,
+    more_kept: Vec<crate::hdr::Dynamic>,
+}
+
+pub(crate) struct Painter {
+    drawer: Drawer,
+    subtitles: crate::player::Subtitles,
+    config: DrawConfig,
+    gpu_made: i64,
+    spent: Duration,
+}
+
+impl Painter {
+    pub(crate) fn draw(&mut self, ready: Ready) -> Result<(frame::Video, Vec<frame::Video>)> {
+        let clock = Instant::now();
+        let out = draw_with(&mut self.drawer, &self.subtitles, &self.config, ready)?;
+        self.gpu_made += 1;
+        self.spent += clock.elapsed();
+        Ok(out)
+    }
+
+    pub(crate) fn gpu_frames(&self) -> i64 {
+        self.gpu_made
+    }
+
+    pub(crate) fn spent(&self) -> Duration {
+        self.spent
+    }
+
+    pub(crate) fn drawing(&self) -> Drawing {
+        self.drawer.spent()
+    }
+
+    pub(crate) fn through_memory(&self) -> Option<&str> {
+        self.drawer.through_memory()
+    }
+
+    pub(crate) fn more_through_memory(&self) -> Vec<Option<String>> {
+        self.drawer.more_through_memory()
+    }
+}
+
+fn draw_with(
+    drawer: &mut Drawer,
+    subtitles: &crate::player::Subtitles,
+    config: &DrawConfig,
+    ready: Ready,
+) -> Result<(frame::Video, Vec<frame::Video>)> {
+    if let Some(grade) = ready.timeline_grade.as_ref() {
+        drawer.screen.set_timeline_grade(Some(grade));
+    }
+    subtitles.hold_at(config.fps, config.size, config.timeline_height, ready.j);
+    let titles = subtitles
+        .shown_at(config.fps, config.size, config.timeline_height, ready.j)
+        .0;
+    let mut out = drawer.frame(
+        &ready.picture,
+        &titles,
+        (&ready.placed, &ready.kernels, config.timeline),
+        config.size,
+        (config.out.0, (config.timeline, config.out.1)),
+    )?;
+    let mut more = drawer.more_frames(config.timeline)?;
+    let (like, light) = (ready.dolby_vision.as_ref(), ready.light.as_ref());
+    dress(&mut out, config.kept, like, light)?;
+    for (f, &dynamic) in more.iter_mut().zip(&config.more_kept) {
+        dress(f, dynamic, like, light)?;
+    }
+    Ok((out, more))
+}
+
+fn dress(
+    out: &mut frame::Video,
+    dynamic: crate::hdr::Dynamic,
+    like: Option<&frame::Video>,
+    light: Option<&crate::hdr::Hdr10Plus>,
+) -> Result<()> {
+    if dynamic.dolby_vision
+        && let Some(from) = like
+    {
+        let dv = crate::hdr::Dynamic {
+            hdr10plus: false,
+            dolby_vision: true,
+        };
+        crate::hdr::copy_dynamic(from, out, dv)?;
+    }
+    if dynamic.hdr10plus {
+        match light {
+            Some(light) => light.attach(out)?,
+            None => crate::light::FrameLight::default()
+                .hdr10plus()
+                .attach(out)?,
+        }
+    }
+    Ok(())
+}
 
 pub(crate) struct MoreOut {
     pub(crate) pixel: format::Pixel,
@@ -2296,7 +2409,7 @@ impl VideoFrames {
             kept: Default::default(),
             more: Vec::new(),
             more_kept: Vec::new(),
-            made_more: Vec::new(),
+            max_texture: None,
         }
     }
 
@@ -2313,15 +2426,6 @@ impl VideoFrames {
         self.more_kept = more.iter().map(|m| m.dynamic).collect();
         self.more = more;
         self
-    }
-
-    pub(crate) fn take_more(&mut self) -> Vec<frame::Video> {
-        std::mem::take(&mut self.made_more)
-    }
-
-    pub(crate) fn more_through_memory(&self) -> Vec<Option<String>> {
-        let drawer = self.drawer.as_ref();
-        drawer.map_or_else(Vec::new, Drawer::more_through_memory)
     }
 
     pub(crate) fn written_at(mut self, size: (u32, u32)) -> Self {
@@ -2373,8 +2477,7 @@ impl VideoFrames {
 
     fn whole_of(&self, placed: &[Vec<Placed>]) -> Option<(u32, u32)> {
         let (w, h, _) = self.maker.out();
-        let most = self.drawer.as_ref()?.on.gpu.device.limits();
-        let most = most.max_texture_dimension_2d;
+        let most = self.max_texture?;
         self.frame_size.filter(|&(fw, fh)| {
             let sized = (f64::from(fw), f64::from(fh));
             let fits = fw <= most && fh <= most;
@@ -2500,12 +2603,8 @@ impl VideoFrames {
         self.fps
     }
 
-    pub(crate) fn spent(&self) -> (Duration, Duration) {
-        self.spent
-    }
-
-    pub(crate) fn drawing(&self) -> Drawing {
-        self.drawer.as_ref().map(Drawer::spent).unwrap_or_default()
+    pub(crate) fn decoding_time(&self) -> Duration {
+        self.spent.0
     }
 
     pub fn next_frame(&mut self) -> Result<Option<frame::Video>> {
@@ -2526,11 +2625,43 @@ impl VideoFrames {
                 .screen
                 .set_timeline_grade(self.timeline_grade.as_ref());
             drawer.screen.set_frame_size(self.frame_size);
+            self.max_texture = Some(drawer.on.gpu.device.limits().max_texture_dimension_2d);
             let (out, reading) = (self.maker.out(), self.maker.reading());
             self.maker = Maker::new(out, drawer.keeps(), reading).holding().drawing();
             self.drawer = Some(drawer);
         }
         Ok(())
+    }
+
+    pub(crate) fn take_painter(&mut self) -> Result<Painter> {
+        self.start_drawing()?;
+        let drawer = self.drawer.take().expect("made above");
+        let (w, h, _) = self.maker.out();
+        Ok(Painter {
+            drawer,
+            subtitles: std::mem::take(&mut self.subtitles),
+            config: DrawConfig {
+                size: (w, h),
+                fps: self.fps.as_f64(),
+                timeline_height: self.timeline_height,
+                out: self.out,
+                timeline: self.timeline,
+                kept: self.kept,
+                more_kept: std::mem::take(&mut self.more_kept),
+            },
+            gpu_made: 0,
+            spent: Duration::ZERO,
+        })
+    }
+
+    pub(crate) fn next_ready(&mut self) -> Result<Option<Ready>> {
+        let clock = Instant::now();
+        let layers = self.next_layers()?;
+        self.spent.0 += clock.elapsed();
+        let Some(layers) = layers else {
+            return Ok(None);
+        };
+        Ok(Some(self.prepare_ready(layers)?))
     }
 
     pub(crate) fn next_kept(
@@ -2552,9 +2683,10 @@ impl VideoFrames {
             .map(|p| p.origin().cloned())
             .collect();
         let clock = Instant::now();
-        let out = self.drawn(picture, None, None);
+        let ready = self.ready_picture(picture.clone(), None, None);
+        let out = self.draw_ready(ready);
         self.spent.1 += clock.elapsed();
-        Ok(out?.map(|f| (f, origins)))
+        Ok(Some((out?, origins)))
     }
 
     pub(crate) fn next_made(&mut self) -> Result<Option<(frame::Video, Vec<Option<Origin>>)>> {
@@ -2567,99 +2699,91 @@ impl VideoFrames {
         };
         let origins = layers.iter().map(|l| l.origin.clone()).collect();
         let clock = Instant::now();
-        let out = self.drawn_frame(layers);
+        let ready = self.prepare_ready(layers)?;
+        let out = self.draw_ready(ready);
         self.spent.1 += clock.elapsed();
-        Ok(out?.map(|f| (f, origins)))
+        Ok(Some((out?, origins)))
     }
 
-    fn drawn_frame(&mut self, layers: Vec<Layer>) -> Result<Option<frame::Video>> {
+    fn prepare_ready(&mut self, layers: Vec<Layer>) -> Result<Ready> {
         let shown = heaviest(&layers);
-        let like = layers[shown].frame.as_ref().map(frame_ref).transpose()?;
-        let light = layers
-            .iter()
-            .filter_map(|l| l.frame.as_ref())
-            .filter_map(crate::hdr::Hdr10Plus::of_frame)
-            .reduce(|a, b| a.brightest(&b));
+        let dv = self
+            .dynamic
+            .dolby_vision
+            .then(|| {
+                let from = layers[shown]
+                    .frame
+                    .as_ref()
+                    .unwrap_or(&self.last_dolby_vision);
+                dolby_vision(from)
+            })
+            .transpose()?;
+        let light = self
+            .dynamic
+            .hdr10plus
+            .then(|| {
+                layers
+                    .iter()
+                    .filter_map(|l| l.frame.as_ref())
+                    .filter_map(crate::hdr::Hdr10Plus::of_frame)
+                    .reduce(|a, b| a.brightest(&b))
+            })
+            .flatten();
         let picture = std::sync::Arc::new(crate::player::picture(layers));
-        self.drawn(&picture, like, light)
+        Ok(self.ready_picture(picture, dv, light))
     }
 
-    fn drawn(
+    fn ready_picture(
         &mut self,
-        picture: &std::sync::Arc<crate::player::Picture>,
-        like: Option<frame::Video>,
+        picture: std::sync::Arc<crate::player::Picture>,
+        dolby_vision: Option<frame::Video>,
         light: Option<crate::hdr::Hdr10Plus>,
-    ) -> Result<Option<frame::Video>> {
+    ) -> Ready {
         let k = (self.k - 1).max(0);
-        let piece = self.pieces.get(self.piece).cloned();
-        let (w, h, _) = self.maker.out();
+        let piece = self.pieces.get(self.piece);
         let j = self.drawn;
         self.drawn += 1;
-        if let Some(g) = self.timeline_grade.as_ref().filter(|g| g.is_keyed())
-            && let Some(drawer) = &mut self.drawer
-        {
-            let now = g.at((self.graded_from + j) as f64);
-            drawer.screen.set_timeline_grade(Some(&now));
-        }
-        let timeline = self.timeline_height;
-        let fps = self.fps.as_f64();
-        self.subtitles.hold_at(fps, (w, h), timeline, j);
-        let titles = self.subtitles.shown_at(fps, (w, h), timeline, j).0;
-        let placed = piece
+        let timeline_grade = self
+            .timeline_grade
             .as_ref()
+            .filter(|g| g.is_keyed())
+            .map(|g| g.at((self.graded_from + j) as f64).into_owned());
+        let placed = piece
             .filter(|_| !self.colors)
             .map(|p| crate::player::placed_of(p, k, &[]))
             .unwrap_or_default();
         let kernels: Vec<u32> = piece
-            .as_ref()
             .map(crate::player::scales_of)
             .unwrap_or_default()
             .into_iter()
             .map(crate::screen::kernel)
             .collect();
-        let drawer = self.drawer.as_mut().expect("made above");
-        let mut out = drawer.frame(
+        Ready {
             picture,
-            &titles,
-            (&placed, &kernels, self.timeline),
-            (w, h),
-            (self.out.0, (self.timeline, self.out.1)),
-        )?;
-        let mut more = drawer.more_frames(self.timeline)?;
-        self.gpu_made += 1;
-        let (like, light) = (like.as_ref(), light.as_ref());
-        self.dress(&mut out, self.kept, like, light)?;
-        for (f, &dynamic) in more.iter_mut().zip(&self.more_kept) {
-            self.dress(f, dynamic, like, light)?;
+            dolby_vision,
+            light,
+            j,
+            placed,
+            kernels,
+            timeline_grade,
         }
-        self.made_more = more;
-        Ok(Some(out))
     }
 
-    fn dress(
-        &self,
-        out: &mut frame::Video,
-        dynamic: crate::hdr::Dynamic,
-        like: Option<&frame::Video>,
-        light: Option<&crate::hdr::Hdr10Plus>,
-    ) -> Result<()> {
-        if dynamic.dolby_vision {
-            let dv = crate::hdr::Dynamic {
-                hdr10plus: false,
-                dolby_vision: true,
-            };
-            let from = like.unwrap_or(&self.last_dolby_vision);
-            crate::hdr::copy_dynamic(from, out, dv)?;
-        }
-        if dynamic.hdr10plus {
-            match light {
-                Some(light) => light.attach(out)?,
-                None => crate::light::FrameLight::default()
-                    .hdr10plus()
-                    .attach(out)?,
-            }
-        }
-        Ok(())
+    fn draw_ready(&mut self, ready: Ready) -> Result<frame::Video> {
+        let (w, h, _) = self.maker.out();
+        let config = DrawConfig {
+            size: (w, h),
+            fps: self.fps.as_f64(),
+            timeline_height: self.timeline_height,
+            out: self.out,
+            timeline: self.timeline,
+            kept: self.kept,
+            more_kept: self.more_kept.clone(),
+        };
+        let drawer = self.drawer.as_mut().expect("made above");
+        let (out, _) = draw_with(drawer, &self.subtitles, &config, ready)?;
+        self.gpu_made += 1;
+        Ok(out)
     }
 
     pub(crate) fn next_layers(&mut self) -> Result<Option<Vec<Layer>>> {

@@ -16,9 +16,10 @@ flowchart TD
   media --> prepare["export::prepare<br>Prepared: outputs and plans"]
   prepare --> colors["as_preferred, availability<br>choose_colors"]
   colors --> run["export::run<br>run_decoding_on per output"]
-  run --> frames["VideoFrames, AudioMix<br>decode, fit, mix"]
+  run --> frames["VideoFrames, AudioMix<br>decode, mix"]
   ahead["vidcut-open<br>next source, opened ahead"] --> frames
-  frames -->|"Out::Picture, Out::Sound"| writer["Writer on vidcut-encode<br>encode, mux, trailer"]
+  frames -->|"DrawIn::Picture, DrawIn::Sound"| painter["Painter on vidcut-draw<br>draw, planes, upload"]
+  painter -->|"Out::Picture, Out::Sound"| writer["Writer on vidcut-encode<br>encode, mux, trailer"]
   writer -->|"rename"| out["output file"]
 ```
 
@@ -155,8 +156,11 @@ The plan:
 - With GPU decoding on, the export has a GPU decoder of its own (`GpuDecoding::own_decoder`).
 - The export writes a hidden file beside the output (`temp::file`), and renames it on success. An error or a cancel removes the hidden file ([model](model.md#the-vidcut-file)).
 - `encode` opens the muxer and both encoders. It starts the `Writer` on `vidcut-encode`, behind a bounded channel.
-  - Why: an encoder that waits on the GPU does not hold up the decoding of the next pictures.
-- The export thread loops over the frames. `VideoFrames::next_frame` gives the picture, and `AudioMix::read` gives the samples of that frame.
+  - Why: an encoder that waits on the GPU does not hold up the drawing of the next pictures.
+- With video, `encode` moves the `Painter` onto `vidcut-draw`, behind a bounded channel (`DRAW_AHEAD`). `first_run` and `output_light` do the same.
+  - Why: the export thread decodes the next frame while `vidcut-draw` draws the current frame and reads its planes.
+- The export thread loops over the frames. `VideoFrames::next_ready` decodes the layers, and `AudioMix::read_tracks` mixes the sound.
+- `draw_loop` draws each picture, runs `Feed::fed` and forwards pictures, sound and copied packets to `Writer` in order.
 - The writer encodes, puts the HDR metadata into the packets, and interleaves them. At the end, it flushes the encoders and writes the trailer.
 
 **HDR metadata:**
@@ -273,7 +277,7 @@ One render writes all outputs:
   - Each output has its own `Writing`: the alpha layout, the written size, the scaled picture and the `Encoded` buffers.
   - Why: the buffers of one output are not made again for each frame of another output.
 - `VideoFrames` keeps the dynamic metadata of all outputs. `dress` gives each frame only the HDR10+ and Dolby Vision of its own output.
-- Each output has its own `Writer` on its own `vidcut-encode` thread. The export thread sends each picture to each writer, and the samples to each writer with audio.
+- Each output has its own `Writer` on its own `vidcut-encode` thread. `draw_loop` sends each picture to each writer, and the samples to each writer with audio.
 - `encode` returns a `Report` for each file. `export::run` puts them all in the report of the export.
 - The job gives the files of the additional outputs in `JobOutput::more`. The job details show a Writes row for each. The other notes and details are those of output 1.
 
@@ -319,7 +323,7 @@ One render writes all outputs:
 
 **The encoder:**
 
-- The export thread sends `Out::Cut` before a run, and `Out::Packet` for each copied packet. It sends the sound of each frame as before.
+- The export thread sends `DrawIn::Cut` before a run, and `DrawIn::Packet` for each copied packet. `draw_loop` forwards them as `Out::Cut` and `Out::Packet`, with the sound of each frame in order.
 - `VideoFrames::skip` moves the decoders past the copied frames.
 - At `Out::Cut`, the writer drains the encoder and drops it. An encoder that got no frame is dropped without a drain.
 - The next picture opens a new encoder (`Reopen`) with the same settings and GPU frames. Thus each encoded run starts with an IDR ([gotchas](../gotchas.md#ffmpeg-encoding-and-muxing)).
