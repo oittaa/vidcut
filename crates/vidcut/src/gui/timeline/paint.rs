@@ -694,8 +694,13 @@ fn clip(
         painter.galley(badge.min + vec2(2.0, 0.0), galley, Color32::WHITE);
         left = badge.right();
     }
+    let below = look.below && has_picture;
     let mut after_name = x0.max(painter.clip_rect().left()) + 4.0;
     let mut bar = left;
+    let mut bar_top = match below {
+        true => video.bottom() - 16.0,
+        false => top + 2.0,
+    };
     let flagged = flag_colors(media, look.flags);
     let flag_room = match flagged.len() {
         0 => 0.0,
@@ -724,22 +729,25 @@ fn clip(
             label = format!("{} {label}", egui_phosphor::regular::CHAT_TEXT);
         }
         let galley = painter.layout_no_wrap(label, FontId::proportional(11.0), Color32::WHITE);
-        let pos = match look.below && has_picture {
+        let pos = match below {
             true => pos2(left + 4.0, video.bottom() - 3.0 - galley.size().y),
             false => pos2(left + 4.0, top + 2.0),
         };
         let back = Rect::from_min_size(pos - vec2(2.0, 0.0), galley.size() + vec2(4.0, 1.0));
         painter.rect_filled(back, CornerRadius::same(2), Color32::from_black_alpha(110));
         painter.galley(pos, galley, Color32::WHITE);
-        if look.below && has_picture {
-            after_name = back.right() + 4.0;
-        } else {
-            bar = back.right();
+        bar = back.right();
+        bar_top = pos.y;
+        if below {
+            after_name = bar + 4.0;
         }
     }
     if width > 30.0 {
         let x = (bar + 2.0).min(x1 - flag_room);
-        flags(&painter, &flagged, pos2(x, top + 2.0), x1 - 2.0);
+        let end = flags(&painter, &flagged, pos2(x, bar_top), x1 - 2.0);
+        if let Some(end) = end.filter(|_| below) {
+            after_name = after_name.max(end + 4.0);
+        }
     }
     if look.durations && width > 70.0 && video.height() > 30.0 {
         let f = fps.as_f64().round().max(1.0) as i64;
@@ -894,11 +902,11 @@ fn flag_colors(media: Option<&Media>, shown: u16) -> Vec<&'static str> {
         .collect()
 }
 
-fn flags(painter: &Painter, colors: &[&str], at: Pos2, right: f32) {
+fn flags(painter: &Painter, colors: &[&str], at: Pos2, right: f32) -> Option<f32> {
     let fit = ((right - at.x - 2.0) / FLAG).max(0.0) as usize;
     let colors = &colors[..colors.len().min(fit)];
     if colors.is_empty() {
-        return;
+        return None;
     }
     let back = Rect::from_min_size(at, vec2(FLAG * colors.len() as f32 + 2.0, 13.0));
     painter.rect_filled(back, CornerRadius::same(2), Color32::from_black_alpha(110));
@@ -911,6 +919,7 @@ fn flags(painter: &Painter, colors: &[&str], at: Pos2, right: f32) {
         let cloth = Rect::from_min_size(pole + vec2(1.0, 0.0), vec2(6.0, 6.0));
         painter.rect_filled(cloth, CornerRadius::ZERO, marker_color(c));
     }
+    Some(back.right())
 }
 
 fn sync_text(d: i64, fps: Rational) -> String {
