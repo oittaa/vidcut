@@ -277,7 +277,7 @@ impl TrackRef {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
     pub fixed_playhead: bool,
@@ -305,6 +305,8 @@ pub struct Options {
     pub extend_beyond: bool,
     pub exclusive_solo: bool,
     pub multiview: bool,
+    pub flag_color: String,
+    pub hidden_flags: Vec<String>,
 }
 
 impl Default for Options {
@@ -335,6 +337,8 @@ impl Default for Options {
             extend_beyond: false,
             exclusive_solo: false,
             multiview: true,
+            flag_color: ops::MARKER_COLORS[0].to_string(),
+            hidden_flags: Vec::new(),
         }
     }
 }
@@ -870,6 +874,12 @@ fn options_path() -> std::path::PathBuf {
 }
 
 impl Options {
+    fn shown_flags(&self) -> u16 {
+        (ops::MARKER_COLORS.iter().enumerate())
+            .filter(|(_, c)| !self.hidden_flags.iter().any(|h| h == *c))
+            .fold(0, |shown, (i, _)| shown | 1 << i)
+    }
+
     pub fn load() -> Self {
         std::fs::read_to_string(options_path())
             .ok()
@@ -925,6 +935,10 @@ impl Workspace {
             fades: self.fades_shown(),
             lanes: self.effects_page.page == Page::Audio,
             volume: self.volume_shown(),
+            flags: match self.effects_page.page {
+                Page::Edit => o.shown_flags(),
+                _ => 0,
+            },
         }
     }
 
@@ -1902,6 +1916,7 @@ impl Workspace {
                     T::Automation,
                     T::FollowsEdit,
                     T::Pencil,
+                    T::Recording,
                 ],
                 vidcut_core::request::Page::Audio => &[T::Title, T::Monitor, T::Automation],
                 vidcut_core::request::Page::Edit => &[
@@ -1939,7 +1954,8 @@ impl Workspace {
                 | T::Monitor
                 | T::Automation
                 | T::FollowsEdit
-                | T::Pencil => 0,
+                | T::Pencil
+                | T::Recording => 0,
                 T::Marks | T::ZoomOut | T::ZoomIn => 1,
                 T::Summary => 2,
                 T::Insert | T::Overwrite | T::Replace => 3,
@@ -2002,6 +2018,7 @@ impl Workspace {
                     }
                     r
                 }
+                T::Recording => ws.recording_menu(ui, p),
                 T::Summary => ui.label(dim(format!(
                     "{} clips, {}",
                     p.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
@@ -2493,7 +2510,7 @@ impl Workspace {
         let cut = self.effects_page.page == Page::Cut;
         let edit = self.effects_page.page == Page::Edit;
         let o = &mut self.timeline.options;
-        let before = *o;
+        let before = o.clone();
         ui.checkbox(&mut o.snapping, snap);
         if !edit {
             ui.checkbox(&mut o.fixed_playhead, "Fixed Playhead");
@@ -6120,8 +6137,15 @@ impl Workspace {
             return Err("Jump Cuts goes from 1 to 120 frames".into());
         }
         self.check_view(set)?;
+        let mut colors = (set.flag_color.iter()).chain(set.hidden_flags.iter().flatten());
+        if let Some(c) = colors.find(|c| !ops::MARKER_COLORS.contains(&c.as_str())) {
+            return Err(format!(
+                "unknown flag color {c:?}; use one of {}",
+                ops::MARKER_COLORS.join(", ")
+            ));
+        }
         let o = &mut self.timeline.options;
-        let before = *o;
+        let before = o.clone();
         o.ppf = set.zoom.unwrap_or(o.ppf);
         o.fixed_playhead = set.fixed_playhead.unwrap_or(o.fixed_playhead);
         o.snapping = set.snap.unwrap_or(o.snapping);
@@ -6139,6 +6163,15 @@ impl Workspace {
         o.minimize_subtitles = set.minimize_subtitles.unwrap_or(o.minimize_subtitles);
         o.exclusive_solo = set.exclusive_solo.unwrap_or(o.exclusive_solo);
         o.multiview = set.multiview.unwrap_or(o.multiview);
+        if let Some(c) = &set.flag_color {
+            o.flag_color.clone_from(c);
+        }
+        if let Some(hidden) = &set.hidden_flags {
+            o.hidden_flags = (ops::MARKER_COLORS.iter())
+                .filter(|c| hidden.iter().any(|h| h == *c))
+                .map(|c| c.to_string())
+                .collect();
+        }
         if *o != before {
             o.save();
         }
@@ -6177,6 +6210,8 @@ impl Workspace {
             minimize_subtitles: o.minimize_subtitles,
             exclusive_solo: o.exclusive_solo,
             multiview: o.multiview,
+            flag_color: o.flag_color.clone(),
+            hidden_flags: o.hidden_flags.clone(),
         }
     }
 
@@ -6266,6 +6301,7 @@ enum Toolbar {
     Automation,
     FollowsEdit,
     Pencil,
+    Recording,
     Marks,
     ZoomOut,
     ZoomIn,

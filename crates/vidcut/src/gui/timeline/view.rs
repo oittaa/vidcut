@@ -141,7 +141,7 @@ impl Workspace {
 
     pub(super) fn set_view_options(&mut self, set: &TimelineOptions) {
         let o = &mut self.timeline.options;
-        let before = *o;
+        let before = o.clone();
         o.subtitle_tracks = set.subtitle_tracks.unwrap_or(o.subtitle_tracks);
         o.fixed_at = set.fixed_at.unwrap_or(o.fixed_at);
         o.non_rectified = set.non_rectified.unwrap_or(o.non_rectified);
@@ -182,7 +182,7 @@ impl Workspace {
 
     pub(super) fn view_options_menu(&mut self, ui: &mut egui::Ui) {
         let o = &mut self.timeline.options;
-        let before = *o;
+        let before = o.clone();
         ui.checkbox(&mut o.subtitle_tracks, "Display Subtitle Tracks");
         ui.checkbox(&mut o.waveforms, "Display Audio Waveforms");
         ui.checkbox(&mut o.names, "Display Clip Names");

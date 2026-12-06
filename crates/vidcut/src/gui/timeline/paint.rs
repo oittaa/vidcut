@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 use vidcut_av::waveform::Waveform;
 use vidcut_core::model::{Clip, Media, Project, Speed, Track, Transition};
+use vidcut_core::ops;
 use vidcut_core::otio::transitions;
 use vidcut_core::render_cache::Part;
 use vidcut_core::request::ClipView;
@@ -35,6 +36,7 @@ pub struct Look {
     pub fades: bool,
     pub lanes: bool,
     pub volume: bool,
+    pub flags: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -693,6 +695,12 @@ fn clip(
         left = badge.right();
     }
     let mut after_name = x0.max(painter.clip_rect().left()) + 4.0;
+    let mut bar = left;
+    let flagged = flag_colors(media, look.flags);
+    let flag_room = match flagged.len() {
+        0 => 0.0,
+        n => FLAG * n as f32 + 4.0,
+    };
     if look.names && width > 30.0 {
         let name = p
             .clip_name(c)
@@ -707,7 +715,7 @@ fn clip(
         let told = c.audio.is_some() && assets.transcribed.contains(&c.media);
         let multicam = c.angle.is_some() && p.clip_compound(c).is_some_and(|k| k.multicam);
         let badges = f32::from(u8::from(told) + u8::from(multicam));
-        let room = x1 - left - 16.0 * badges;
+        let room = x1 - left - 16.0 * badges - flag_room;
         let mut label = elide(&name, ((room - 8.0) / 6.5).max(3.0) as usize);
         if multicam {
             label = format!("{} {label}", egui_phosphor::regular::SQUARES_FOUR);
@@ -720,15 +728,18 @@ fn clip(
             true => pos2(left + 4.0, video.bottom() - 3.0 - galley.size().y),
             false => pos2(left + 4.0, top + 2.0),
         };
-        if look.below && has_picture {
-            after_name = pos.x + galley.size().x + 6.0;
-        }
-        painter.rect_filled(
-            Rect::from_min_size(pos - vec2(2.0, 0.0), galley.size() + vec2(4.0, 1.0)),
-            CornerRadius::same(2),
-            Color32::from_black_alpha(110),
-        );
+        let back = Rect::from_min_size(pos - vec2(2.0, 0.0), galley.size() + vec2(4.0, 1.0));
+        painter.rect_filled(back, CornerRadius::same(2), Color32::from_black_alpha(110));
         painter.galley(pos, galley, Color32::WHITE);
+        if look.below && has_picture {
+            after_name = back.right() + 4.0;
+        } else {
+            bar = back.right();
+        }
+    }
+    if width > 30.0 {
+        let x = (bar + 2.0).min(x1 - flag_room);
+        flags(&painter, &flagged, pos2(x, top + 2.0), x1 - 2.0);
     }
     if look.durations && width > 70.0 && video.height() > 30.0 {
         let f = fps.as_f64().round().max(1.0) as i64;
@@ -869,6 +880,36 @@ fn volume_line(painter: &Painter, band: Rect, scale: &Scale, c: &Clip, chosen: &
             fill,
             Stroke::new(1.0, Color32::from_black_alpha(180)),
         ));
+    }
+}
+
+const FLAG: f32 = 9.0;
+
+fn flag_colors(media: Option<&Media>, shown: u16) -> Vec<&'static str> {
+    (ops::MARKER_COLORS.iter().enumerate())
+        .filter(|(i, c)| {
+            shown & (1 << i) != 0 && media.is_some_and(|m| m.flags.iter().any(|f| f == *c))
+        })
+        .map(|(_, c)| *c)
+        .collect()
+}
+
+fn flags(painter: &Painter, colors: &[&str], at: Pos2, right: f32) {
+    let fit = ((right - at.x - 2.0) / FLAG).max(0.0) as usize;
+    let colors = &colors[..colors.len().min(fit)];
+    if colors.is_empty() {
+        return;
+    }
+    let back = Rect::from_min_size(at, vec2(FLAG * colors.len() as f32 + 2.0, 13.0));
+    painter.rect_filled(back, CornerRadius::same(2), Color32::from_black_alpha(110));
+    for (i, c) in colors.iter().enumerate() {
+        let pole = at + vec2(2.0 + FLAG * i as f32, 1.0);
+        painter.line_segment(
+            [pole, pole + vec2(0.0, 11.0)],
+            Stroke::new(1.0, Color32::WHITE),
+        );
+        let cloth = Rect::from_min_size(pole + vec2(1.0, 0.0), vec2(6.0, 6.0));
+        painter.rect_filled(cloth, CornerRadius::ZERO, marker_color(c));
     }
 }
 
@@ -1272,7 +1313,7 @@ pub fn playhead(painter: &Painter, x: f32, ruler: Rect, bottom: f32, color: Colo
 }
 
 pub fn preview(painter: &Painter, rows: &Rows, scale: &Scale, p: &Project, pv: &Preview) {
-    let track = pv.row.as_deref().unwrap_or(vidcut_core::ops::MAIN);
+    let track = pv.row.as_deref().unwrap_or(ops::MAIN);
     let tr = rows.rect_of(track);
     let rect = tr.rect;
     let new_track = rows.get(track).is_none();

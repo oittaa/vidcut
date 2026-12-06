@@ -685,6 +685,33 @@ pub enum Request {
         #[serde(default)]
         duration: Option<DurationSpec>,
     },
+    /// Flag media, or the media of timeline clips. A flag marks the media
+    /// and each of its clips. Media have one flag of each color at most.
+    #[serde(rename = "media.flags.add")]
+    MediaFlagsAdd {
+        /// Media ids (`m1`).
+        #[serde(default)]
+        media: Option<OneOrMany<String>>,
+        /// Timeline clips: the media of each gets the flag.
+        #[serde(default)]
+        clips: Option<OneOrMany<ClipRef>>,
+        /// A marker color, such as `blue` or `cream`.
+        color: String,
+    },
+    /// Take flags off media, or off the media of timeline clips: all their
+    /// flags, or the flag of `color`.
+    #[serde(rename = "media.flags.clear")]
+    MediaFlagsClear {
+        /// Media ids (`m1`).
+        #[serde(default)]
+        media: Option<OneOrMany<String>>,
+        /// Timeline clips: the media of each loses the flags.
+        #[serde(default)]
+        clips: Option<OneOrMany<ClipRef>>,
+        /// Only the flag of this marker color.
+        #[serde(default)]
+        color: Option<String>,
+    },
     /// Clear a media item's source In and Out, or those of a compound clip
     /// of the Media tab.
     #[serde(rename = "media.marks.clear")]
@@ -2146,6 +2173,11 @@ pub enum Request {
         /// ones it has: at most 6, in the order that they run.
         #[serde(default)]
         inserts: Option<Vec<crate::model::Insert>>,
+        /// The automation arm button of an audio track. With Touch off, a
+        /// control of an armed track writes in a pass of automation
+        /// recording, as in Latch.
+        #[serde(default)]
+        automation_armed: Option<bool>,
         /// Download what this computer doesn't have yet: Voice Isolation's
         /// model, or the speech detector of ducking by speech, each checked
         /// against its SHA-256. Without it, a missing file is an error that
@@ -2512,6 +2544,19 @@ pub enum Request {
         /// The drawn points, in any order. Of two points on one frame, the
         /// later one stays.
         points: Vec<crate::automation::Point>,
+    },
+    /// Record a pass of automation: the moves of the controls of audio
+    /// tracks while the timeline played, as the project's Mode, Touch, On
+    /// Stop and Enables write them. The Automation button must be on.
+    /// Returns the frames that each control wrote, `to` left out when it
+    /// wrote to the end.
+    #[serde(rename = "automation.record")]
+    AutomationRecord {
+        /// The frame where the pass stopped. Left out, the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<TimeSpec>,
+        /// The controls that the pass moved.
+        moves: Vec<crate::automation::Move>,
     },
     /// Clear Track Automation: remove all points of automation of an audio
     /// track.
@@ -9290,6 +9335,13 @@ pub struct TimelineOptions {
     /// playhead.
     #[serde(default)]
     pub multiview: Option<bool>,
+    /// The current flag color, which Mark > Add Flag > Current Selected adds.
+    #[serde(default)]
+    pub flag_color: Option<String>,
+    /// The flag colors that the Edit page timeline hides (View > Show
+    /// Flags). An empty list shows all.
+    #[serde(default)]
+    pub hidden_flags: Option<Vec<String>>,
 }
 
 /// How a video clip of the timeline shows its pictures.
@@ -9654,7 +9706,7 @@ pub enum IndexColumn {
     Codec,
     SourceFps,
     Resolution,
-    /// The colors of the markers in the clip.
+    /// The colors of the flags of the clip, then those of the markers in it.
     Color,
     /// The notes of the markers in the clip: those of its media, then
     /// those of the timeline.
@@ -10194,6 +10246,19 @@ pub struct ProjectSet {
     /// the clips under it when they move, are copied or are deleted.
     #[serde(default)]
     pub automation_follows_edit: Option<bool>,
+    /// Write or Trim: how a pass of automation recording writes.
+    #[serde(default)]
+    pub automation_mode: Option<crate::automation::RecordMode>,
+    /// The Touch mode of automation recording.
+    #[serde(default)]
+    pub automation_touch: Option<crate::automation::Touch>,
+    /// On Stop: what a pass of automation recording writes after its stop.
+    #[serde(default)]
+    pub automation_on_stop: Option<crate::automation::OnStop>,
+    /// The Enables: the whole list of the controls that automation
+    /// recording writes. An empty list writes none.
+    #[serde(default)]
+    pub automation_enables: Option<Vec<crate::automation::Param>>,
     /// Count record timecode drop-frame: at 29.97, 59.94 and 119.88 (decision D47).
     /// It changes only while the project has no timelines.
     #[serde(default)]

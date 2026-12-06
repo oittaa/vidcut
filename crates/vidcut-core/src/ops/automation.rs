@@ -35,7 +35,7 @@ pub fn list(p: &Project, track: Option<&str>) -> Result<Value> {
     Ok(json!(rows))
 }
 
-fn name(param: Param) -> &'static str {
+pub(super) fn name(param: Param) -> &'static str {
     match param {
         Param::Fader => "fader",
         Param::Pan => "pan",
@@ -49,7 +49,7 @@ pub fn value_at(t: &Track, param: Param, frame: f64) -> f64 {
         .unwrap_or_else(|| own_value(t, param))
 }
 
-fn own_value(t: &Track, param: Param) -> f64 {
+pub fn own_value(t: &Track, param: Param) -> f64 {
     match param {
         Param::Fader => t.volume_db,
         Param::Pan => t.pan,
@@ -701,7 +701,7 @@ fn audio<'a>(p: &'a Project, track: &str) -> Result<&'a Track> {
     }
 }
 
-fn shown_mut<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Track> {
+pub(super) fn shown_mut<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Track> {
     if p.compound_path.is_empty() && !p.automation_on() {
         return Err(Error::invalid(
             "the Automation button is off: turn it on with automation.button",

@@ -141,6 +141,7 @@ pub struct Workspace {
     pub(super) asked: bool,
     pub(super) effects_page: super::effects_page::EffectsPage,
     pub(super) mixer: super::mixer::Mixer,
+    pub(super) recording: super::recording::Recorder,
     pub(super) preferences: super::preferences::PreferencesUi,
     pub(super) help: super::help::HelpUi,
     pub(super) history: super::history::HistoryUi,
@@ -303,6 +304,7 @@ impl Workspace {
             asked: false,
             effects_page: Default::default(),
             mixer: Default::default(),
+            recording: Default::default(),
             preferences: Default::default(),
             help: Default::default(),
             history: super::history::HistoryUi::default(),
@@ -1600,6 +1602,9 @@ impl Workspace {
                 match self.project_shared() {
                     Some(p) => {
                         ui.menu_button("AI Tools", |ui| self.speech_item(ui));
+                        ui.menu_button("Select Clips By Flag Color", |ui| {
+                            self.select_by_flag_menu(ui, &p);
+                        });
                         ui.separator();
                         self.timeline_actions_menu(ui, &p, false);
                     }
@@ -1652,6 +1657,8 @@ impl Workspace {
                 }
                 ui.separator();
                 self.create_subclip_button(ui);
+                ui.separator();
+                ui.menu_button("Add Flag", |ui| self.add_flag_menu(ui));
             });
             ui.menu_button("View", |ui| {
                 if self.effects_page.page == Page::Edit {
@@ -1660,6 +1667,7 @@ impl Workspace {
                 ui.menu_button("Viewer Overlay", |ui| self.viewer_overlay_menu(ui));
                 ui.menu_button("Safe Area", |ui| self.safe_area_menu(ui));
                 ui.menu_button("Scopes", |ui| self.scopes_menu(ui));
+                ui.menu_button("Show Flags", |ui| self.show_flags_menu(ui));
                 let mut on = self.snap.show_upscale;
                 if ui.checkbox(&mut on, "Show Upscale").clicked() {
                     self.send("preferences.set", json!({ "viewer": { "upscale": on } }));
@@ -2361,6 +2369,7 @@ impl Workspace {
                 (false, _, _) => self.send("markers.add", add),
             }
         }
+        self.flag_keys(&fired);
         if fired.pressed(Action::Ducking)
             && let Some(track) = self.project().and_then(|p| {
                 let id = self.snap.selection.clips.first()?;
@@ -2797,6 +2806,7 @@ impl Workspace {
                 });
             }
         }
+        self.follow_pass();
         let title = match &self.snap.project {
             Some(p) => format!(
                 "{} — vidcut",
