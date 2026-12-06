@@ -9,8 +9,10 @@ pub(super) use memory::{Bank, Work};
 
 use super::kernels::{self, Axis, Grid, Heads, Kernels, Rows};
 use super::{Click, Config, Found};
-use crate::compute::ops::{self, Act, Conv, Kernels as Basic, Ops, Res, Shape, View, tensor};
-use crate::compute::{self, Gpu, bytes, words};
+use crate::compute::ops::{
+    self, Act, Conv, Deconv, Kernels as Basic, Ops, Res, Shape, View, tensor, tensor_half,
+};
+use crate::compute::{self, Gpu, bytes, halves, words};
 use crate::error::{Error, Result};
 use crate::weights::Torch;
 
@@ -163,9 +165,9 @@ struct Decoder {
     layers: Vec<Layer>,
     last: Attn,
     norm: Norm,
-    up1: Conv,
+    up1: Deconv,
     norm_up: Norm,
-    up2: Conv,
+    up2: Deconv,
     hyper: Vec<[Conv; 3]>,
     iou: [Conv; 3],
     object: [Conv; 3],
@@ -298,7 +300,7 @@ impl Load<'_> {
         let w = self.floats(&format!("{name}.weight"), &[cout, cin])?;
         let b = self.floats(&format!("{name}.bias"), &[cout])?;
         let shape = Shape::square(cin, cout, 1, 1, 0);
-        Ok(ops::conv_half(self.gpu, shape, &w, Some(&b), act, None))
+        Ok(ops::conv_f16(self.gpu, shape, &w, Some(&b), act, None))
     }
 
     fn pointwise(&self, name: &str, (cin, cout): (u32, u32), shift: &[f32]) -> Result<Conv> {
@@ -308,7 +310,7 @@ impl Load<'_> {
             *v += s;
         }
         let shape = Shape::square(cin, cout, 1, 1, 0);
-        Ok(ops::conv_half(
+        Ok(ops::conv_f16(
             self.gpu,
             shape,
             &w,
@@ -318,30 +320,37 @@ impl Load<'_> {
         ))
     }
 
-    fn transposed(&self, name: &str, (cin, cout): (u32, u32), act: Act) -> Result<Conv> {
+    fn transposed(&self, name: &str, (cin, cout): (u32, u32), act: Act) -> Result<Deconv> {
         let w = self.floats(&format!("{name}.weight"), &[cin, cout, 2, 2])?;
         let b = self.floats(&format!("{name}.bias"), &[cout])?;
         let (ci_n, co_n) = (cin as usize, cout as usize);
-        let mut laid = vec![0f32; 4 * co_n * ci_n];
-        let mut bias = vec![0f32; 4 * co_n];
-        for co in 0..co_n {
-            for k in 0..4 {
-                let o = co * 4 + k;
-                bias[o] = b[co];
-                for ci in 0..ci_n {
-                    laid[o * ci_n + ci] = w[(ci * co_n + co) * 4 + k];
+        let shape = Shape::square(cin, cout, 1, 1, 0);
+        let parts = (0..4usize)
+            .map(|k| {
+                let mut part = vec![0f32; co_n * ci_n];
+                for co in 0..co_n {
+                    for ci in 0..ci_n {
+                        part[co * ci_n + ci] = w[(ci * co_n + co) * 4 + k];
+                    }
                 }
-            }
-        }
-        let shape = Shape::square(cin, cout * 4, 1, 1, 0);
-        Ok(ops::conv_half(
-            self.gpu,
-            shape,
-            &laid,
-            Some(&bias),
-            act,
-            None,
-        ))
+                ops::conv_f16(
+                    self.gpu,
+                    Shape {
+                        cin: shape.cin,
+                        cout: shape.cout,
+                        k: shape.k,
+                        stride: shape.stride,
+                        pad: shape.pad,
+                        dil: shape.dil,
+                    },
+                    &part,
+                    Some(&b),
+                    act,
+                    None,
+                )
+            })
+            .collect();
+        Ok(Deconv { parts })
     }
 
     fn norm(&self, name: &str, c: u32, eps: f32) -> Result<Norm> {
@@ -610,8 +619,18 @@ fn need(plans: &[Plan]) -> [u32; 5] {
     most
 }
 
-fn flat(gpu: &Gpu, floats: u32) -> View {
-    tensor(gpu, 1, 1, floats.max(1), 1)
+fn flat_half(gpu: &Gpu, elems: u32) -> View {
+    tensor_half(gpu, 1, 1, elems.max(1), 1)
+}
+
+pub(super) fn write_view(gpu: &Gpu, v: &View, offset: u32, data: &[f32]) {
+    if v.half {
+        gpu.queue
+            .write_buffer(&v.buf, u64::from(offset) * 2, &halves(data));
+    } else {
+        gpu.queue
+            .write_buffer(&v.buf, u64::from(offset) * 4, &bytes(data));
+    }
 }
 
 fn space(gpu: &Gpu, plans: &[Plan]) -> Space {
@@ -619,41 +638,47 @@ fn space(gpu: &Gpu, plans: &[Plan]) -> Space {
     let e = EMBED * EMBED;
     let hid = hid.max(e * DIM);
     let rows = |n: u32, c: u32| tensor(gpu, 1, 1, n, c);
+    let rows_half = |n: u32, c: u32| tensor_half(gpu, 1, 1, n, c);
+    let (dyn_w32, dyn_w16) = if gpu.f16() {
+        (None, Some(gpu.buffer((HYPER * 64 * 2) as usize)))
+    } else {
+        (Some(gpu.buffer((HYPER * 64 * 4) as usize)), None)
+    };
     Space {
-        x: [flat(gpu, x), flat(gpu, x)],
-        xn: flat(gpu, x),
-        win: flat(gpu, win),
-        qkv: flat(gpu, qkv),
-        qp: flat(gpu, att),
-        att: flat(gpu, att),
-        aw: flat(gpu, att),
-        hid: flat(gpu, hid),
+        x: [flat_half(gpu, x), flat_half(gpu, x)],
+        xn: flat_half(gpu, x),
+        win: flat_half(gpu, win),
+        qkv: flat_half(gpu, qkv),
+        qp: flat_half(gpu, att),
+        att: flat_half(gpu, att),
+        aw: flat_half(gpu, att),
+        hid: flat_half(gpu, hid),
         image: tensor(gpu, 1, SIDE, SIDE, 3),
-        fs0: tensor(gpu, 1, FEAT, FEAT, HYPER),
-        fs1: tensor(gpu, 1, FEAT / 2, FEAT / 2, DIM / 4),
-        l2: tensor(gpu, 1, EMBED, EMBED, DIM),
-        l3: tensor(gpu, 1, EMBED / 2, EMBED / 2, DIM),
-        src: tensor(gpu, 1, EMBED, EMBED, DIM),
-        dense: rows(e, DIM),
+        fs0: tensor_half(gpu, 1, FEAT, FEAT, HYPER),
+        fs1: tensor_half(gpu, 1, FEAT / 2, FEAT / 2, DIM / 4),
+        l2: tensor_half(gpu, 1, EMBED, EMBED, DIM),
+        l3: tensor_half(gpu, 1, EMBED / 2, EMBED / 2, DIM),
+        src: tensor_half(gpu, 1, EMBED, EMBED, DIM),
+        dense: rows_half(e, DIM),
         gemm: global_gemm(gpu, plans),
-        q: rows(MOST_TOKENS, DIM),
-        q2: rows(MOST_TOKENS, DIM),
-        qpe: rows(MOST_TOKENS, DIM),
-        tq: rows(MOST_TOKENS, DIM),
-        k: rows(e, DIM),
-        k2: rows(e, DIM),
-        tk: rows(e, DIM),
-        pq: rows(e, DIM),
-        pk: rows(e, DIM),
-        pv: rows(e, DIM),
-        po: rows(e, DIM),
-        mlp: rows(MOST_TOKENS, MLP),
-        u1: tensor(gpu, 1, MAP / 2, MAP / 2, DIM / 4),
-        u1n: tensor(gpu, 1, MAP / 2, MAP / 2, DIM / 4),
-        up: tensor(gpu, 1, MAP, MAP, HYPER),
-        ha: rows(1, DIM),
-        hb: rows(1, DIM),
-        hy: rows(MASKS, HYPER),
+        q: rows_half(MOST_TOKENS, DIM),
+        q2: rows_half(MOST_TOKENS, DIM),
+        qpe: rows_half(MOST_TOKENS, DIM),
+        tq: rows_half(MOST_TOKENS, DIM),
+        k: rows_half(e, DIM),
+        k2: rows_half(e, DIM),
+        tk: rows_half(e, DIM),
+        pq: rows_half(e, DIM),
+        pk: rows_half(e, DIM),
+        pv: rows_half(e, DIM),
+        po: rows_half(e, DIM),
+        mlp: rows_half(MOST_TOKENS, MLP),
+        u1: tensor_half(gpu, 1, MAP / 2, MAP / 2, DIM / 4),
+        u1n: tensor_half(gpu, 1, MAP / 2, MAP / 2, DIM / 4),
+        up: tensor_half(gpu, 1, MAP, MAP, HYPER),
+        ha: rows_half(1, DIM),
+        hb: rows_half(1, DIM),
+        hy: rows_half(MASKS, HYPER),
         masks: tensor(gpu, 1, MAP, MAP, MASKS),
         iou: rows(1, MASKS),
         object: rows(1, 1),
@@ -666,8 +691,8 @@ fn space(gpu: &Gpu, plans: &[Plan]) -> Space {
             pad: (0, 0),
             dil: (1, 1),
             cols: 64,
-            weights: Some(gpu.buffer((HYPER * 64 * 4) as usize)),
-            weights_f16: None,
+            weights: dyn_w32,
+            weights_f16: dyn_w16,
             bias: gpu.upload(&bytes(&[0.0; 64])),
             alpha: gpu.upload(&bytes(&[0.0; 64])),
             act: Act::None,
@@ -682,7 +707,13 @@ fn global_gemm(gpu: &Gpu, plans: &[Plan]) -> Option<kernels::Gemm> {
         return None;
     }
     let keys = global.map(|p| p.side * p.side).max().unwrap_or(64);
-    Some(kernels::Gemm::new(gpu, dim, keys, keys.min(GLOBAL_QUERIES)))
+    Some(kernels::Gemm::new(
+        gpu,
+        dim,
+        keys,
+        keys.min(GLOBAL_QUERIES),
+        gpu.f16(),
+    ))
 }
 
 const GLOBAL_QUERIES: u32 = 4096;
@@ -699,9 +730,14 @@ fn row(v: &View, i: u32, c: u32) -> View {
 }
 
 fn read_view(gpu: &Gpu, v: &View) -> Result<Vec<f32>> {
-    let size = u64::from(v.n * v.h * v.w * v.c) * 4;
-    let raw = gpu.read(&v.buf, u64::from(v.base) * 4, size)?;
-    Ok(compute::floats(&raw))
+    let count = u64::from(v.n * v.h * v.w * v.c);
+    if v.half {
+        let raw = gpu.read(&v.buf, u64::from(v.base) * 2, count * 2)?;
+        Ok(compute::from_halves(&raw))
+    } else {
+        let raw = gpu.read(&v.buf, u64::from(v.base) * 4, count * 4)?;
+        Ok(compute::floats(&raw))
+    }
 }
 
 impl Net {
@@ -713,10 +749,11 @@ impl Net {
             let load = Load { t: &t, gpu: &gpu };
             let plans = plans(c);
             let limits = gpu.device.limits();
+            let elem_bytes = if gpu.f16() { 2 } else { 4 };
             let cap = limits
                 .max_storage_buffer_binding_size
                 .min(limits.max_buffer_size)
-                / 4;
+                / elem_bytes;
             if need(&plans).iter().any(|&n| u64::from(n) > cap) {
                 return Err(Error::Invalid(format!(
                     "{title}: the GPU's buffers are too small"
@@ -742,18 +779,14 @@ impl Net {
                 "image_encoder.trunk.pos_embed_window",
                 &[1, c.embed, ws, ws],
             )?;
-            let pos = tensor(&gpu, 1, FEAT, FEAT, c.embed);
-            gpu.queue.write_buffer(
-                &pos.buf,
-                0,
-                &bytes(&position(&bkg, c.bkg, &window, ws, c.embed)),
-            );
+            let pos = tensor_half(&gpu, 1, FEAT, FEAT, c.embed);
+            write_view(&gpu, &pos, 0, &position(&bkg, c.bkg, &window, ws, c.embed));
             let patch_w = load.floats(
                 "image_encoder.trunk.patch_embed.proj.weight",
                 &[c.embed, 3, 7, 7],
             )?;
             let patch_b = load.floats("image_encoder.trunk.patch_embed.proj.bias", &[c.embed])?;
-            let patch = ops::conv(
+            let patch = ops::conv_f16(
                 &gpu,
                 Shape::square(3, c.embed, 7, 4, 3),
                 &patch_w,
@@ -772,8 +805,7 @@ impl Net {
             let decoder = load.decoder()?;
             let memory = load.memory()?;
             let space = space(&gpu, &plans);
-            gpu.queue
-                .write_buffer(&space.dense.buf, 0, &bytes(&dense(&decoder.prompts.gauss)));
+            write_view(&gpu, &space.dense, 0, &dense(&decoder.prompts.gauss));
             let blocks = plans
                 .into_iter()
                 .enumerate()
@@ -1016,13 +1048,13 @@ impl Net {
         } else {
             kernels::attend(
                 ops,
+                &self.m.own,
                 &heads,
                 Rows {
                     view: &q,
                     each: q_each,
                 },
-                Rows { view: &k, each },
-                Rows { view: &v, each },
+                (Rows { view: &k, each }, Rows { view: &v, each }),
                 Rows {
                     view: &att,
                     each: lq * p.dout,
@@ -1103,10 +1135,10 @@ impl Net {
         };
         kernels::attend(
             ops,
+            &self.m.own,
             &heads,
             rows(&pq, lq),
-            rows(&pk, lk),
-            rows(&pv, lk),
+            (rows(&pk, lk), rows(&pv, lk)),
             rows(&po, lq),
         );
         po
@@ -1171,10 +1203,15 @@ impl Net {
         let s = &self.m.space;
         let d = &self.m.decoder;
         let keys = s.k.shaped(1, EMBED, EMBED, DIM);
-        ops.conv_shuffled(&d.up1, &keys, &s.u1, Res::After(&s.fs1), 2);
+        ops.deconv_res(&d.up1, &keys, &s.u1, Res::After(&s.fs1));
         Self::norm(ops, &d.norm_up, &s.u1, &s.u1n);
         ops.copy(&s.u1n, &s.u1, 1.0, 0.0, Act::Gelu);
-        ops.conv_shuffled(&d.up2, &s.u1, &s.up, Res::Before(&s.fs0), 2);
+        ops.deconv_res(&d.up2, &s.u1, &s.up, Res::Before(&s.fs0));
+        let (wbuf, whalf) = match (&s.dynamic.weights, &s.dynamic.weights_f16) {
+            (_, Some(b)) => (b, true),
+            (Some(b), None) => (b, false),
+            (None, None) => unreachable!("dynamic weights"),
+        };
         for (i, layers) in d.hyper.iter().enumerate() {
             let i = i as u32;
             let token = row(&s.q, 2 + i, DIM);
@@ -1189,10 +1226,10 @@ impl Net {
                 stride: 1,
                 at: 0,
                 buf: s.hy.buf.clone(),
-                half: false,
+                half: s.hy.half,
             };
             let to = View {
-                buf: s.dynamic.weights.as_ref().expect("f32 weights").clone(),
+                buf: wbuf.clone(),
                 base: 0,
                 n: 1,
                 h: 1,
@@ -1200,7 +1237,7 @@ impl Net {
                 c: 1,
                 stride: 64,
                 at: i,
-                half: false,
+                half: whalf,
             };
             ops.copy(&from, &to, 1.0, 0.0, Act::None);
         }
@@ -1279,10 +1316,8 @@ impl Net {
         let prof = self.profiled();
         let step = self.current_step();
         self.checked(|| {
-            gpu.queue
-                .write_buffer(&s.q.buf, u64::from(s.q.base) * 4, &bytes(&made));
-            gpu.queue
-                .write_buffer(&s.qpe.buf, u64::from(s.qpe.base) * 4, &bytes(&made));
+            write_view(gpu, &s.q, s.q.base, &made);
+            write_view(gpu, &s.qpe, s.qpe.base, &made);
             if prof {
                 gpu.time_from(PROFILE_STAMPS);
             }

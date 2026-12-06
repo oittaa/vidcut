@@ -610,6 +610,7 @@ The Magic Mask of a corrector ([spec](../spec/magic-mask.md#829-magic-mask-pp-32
   - Why: a track from the reference frame and a remake from a later frame then give the same maps.
 - Each subject has its own memory, a `Bank`. One encode of a frame serves all the subjects.
   - The memory holds the frame of the clicks and the last six frames, each as features of 64 × 64 × 64.
+  - Those features stay in 16-bit floats when `SHADER_F16` is on, and in 32-bit floats otherwise.
   - It also holds the object pointers of the last 16 frames: one token of the decoder of each frame.
 - `Net::recall` is the memory attention of SAM 2.1: four layers, with rotary positions (`kernels::rope`) on the features.
   - The features of the frame attend to themselves, then to all the memories and the object pointers.
