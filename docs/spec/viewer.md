@@ -121,12 +121,35 @@
   - The Upscale group shows when the clip under the playhead has Upscale on. It names the upscaler and the factor.
   - `player stats` shows or hides the panel.
 
-### 4.4 In/Out (pp. 691–693, 700)
+### 4.4 In/Out (pp. 691–693, 700, 882, 973–974)
 - **Source In/Out:** I/O in a source mode or over a pool thumbnail, or the handles of the scroll area.
 - **Timeline In/Out:**
   - I/O in Timeline mode, or while you drag the ruler of either timeline.
   - The range shows on both rulers, and you can drag it there.
 - **Clearing:** Alt+X clears In and Out.
+- **Go to In and Out** (Shift+I, Shift+O): on the Edit page, they also go to the In or Out that three marked points imply. Preview marks need not be on (p. 882).
+- **Preview marks** (Edit page, pp. 973–974):
+  - Three marked points of the Source Viewer and the timeline show the fourth point as a preview mark (p. 973).
+  - Source In and Out and a timeline In: the preview mark is on the Timeline Ruler, at the timeline Out of the edit (p. 973).
+  - Timeline In and Out and a source Out: the preview mark is in the jog bar of the Source Viewer. It is at the source In of the edit (p. 974).
+  - View > Show Preview Marks turns them on and off (p. 973).
+  - A preview mark is a light blue I-beam (p. 974).
+  - Shift+I and Shift+O go to a preview mark (p. 974).
+    - Shift+I goes to the first frame of the edit. Shift+O goes to the frame after the last frame of the edit.
+  - A drag of a preview mark changes the opposite point (p. 974).
+    - Example: a source In, and a timeline In and Out. A drag of the source preview Out to the left moves the timeline Out with it.
+    - The timeline preview Out changes the source Out. The timeline preview In changes the source In. The source preview In changes the timeline In.
+    - A drag away from the other mark stops at the start or the end of the media, or at the start of the timeline.
+    - A drag toward the other mark stops at a range of 1 frame. The changed mark is then on the frame of the other mark.
+    - One undo takes back a drag.
+  - An implied source Out after the end of the media shows no preview mark. Shift+O goes to the last frame of the media.
+  - An implied timeline In before frame 0 shows no preview mark. Shift+I goes to frame 0.
+  - vidcut: Show Preview Marks is on by default ([todo](../todo/edit-page.md)).
+  - vidcut: an implied source In before the start of the media shows no preview mark. Shift+I goes to the first frame of the media.
+  - vidcut: with too little media for the timeline range, the edit ends at the end of the media. An edit with an implied timeline In before frame 0 is refused.
+  - vidcut: a timeline clip in the Source Viewer gives no preview mark.
+  - vidcut: in the jog bar, a drag takes the preview mark before an In or Out handle at the same distance.
+  - vidcut: `marks.get` with `media` gives the preview mark. `gui.timeline` with `preview_marks` turns the preview marks off and on.
 - **Duration field:**
   - It shows the marked duration.
   - A change to it moves the Out mark (p. 693; D60).

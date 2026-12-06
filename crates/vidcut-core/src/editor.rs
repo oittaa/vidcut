@@ -13859,9 +13859,35 @@ pub fn query(
                     .collect::<Vec<_>>()
             )
         }
-        Request::MarksGet {} => {
+        Request::MarksGet { media } => {
             let mark = |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": tc(f) }));
-            json!({ "in": mark(p.marks.mark_in), "out": mark(p.marks.mark_out) })
+            let mut out = json!({ "in": mark(p.marks.mark_in), "out": mark(p.marks.mark_out) });
+            if let Some(media) = media {
+                let m = p
+                    .pooled(media)
+                    .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
+                let clip =
+                    |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": p.clip_timecode(m, f) }));
+                out["source"] =
+                    json!({ "in": clip(m.marks.mark_in), "out": clip(m.marks.mark_out) });
+                out["preview"] = match ops::implied::implied(p, m, &m.marks) {
+                    Some(i) => {
+                        let (name, at) = match i {
+                            ops::implied::Implied::TimelineIn(f) => ("timeline_in", tc(f)),
+                            ops::implied::Implied::TimelineOut(f) => ("timeline_out", tc(f)),
+                            ops::implied::Implied::SourceIn(f) => {
+                                ("source_in", p.clip_timecode(m, f))
+                            }
+                            ops::implied::Implied::SourceOut(f) => {
+                                ("source_out", p.clip_timecode(m, f))
+                            }
+                        };
+                        json!({ "mark": name, "frame": i.frame(), "tc": at })
+                    }
+                    None => Value::Null,
+                };
+            }
+            out
         }
         Request::HistoryGet { .. } => json!({
             "undo": history.undo.iter().rev().collect::<Vec<_>>(),

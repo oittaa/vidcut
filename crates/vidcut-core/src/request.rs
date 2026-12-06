@@ -3213,9 +3213,16 @@ pub enum Request {
         #[serde(default)]
         keyframes: Option<Vec<CopiedKey>>,
     },
-    /// The timeline's In and Out marks.
+    /// The timeline's In and Out marks. With `media`, also the source
+    /// marks of that media and the preview mark: the fourth point that
+    /// three marked points imply, as `timeline_in`, `timeline_out`,
+    /// `source_in` or `source_out`.
     #[serde(rename = "marks.get")]
-    MarksGet {},
+    MarksGet {
+        /// Media id (`m1`).
+        #[serde(default)]
+        media: Option<String>,
+    },
     /// Set timeline marks; `out` is exclusive (the first frame after the range).
     #[serde(rename = "marks.set")]
     MarksSet {
@@ -9465,6 +9472,11 @@ pub struct TimelineOptions {
     /// playhead.
     #[serde(default)]
     pub multiview: Option<bool>,
+    /// Show Preview Marks: on the Edit page, three marked points show the
+    /// fourth point that they imply, on the Timeline Ruler or in the jog
+    /// bar of the Source Viewer.
+    #[serde(default)]
+    pub preview_marks: Option<bool>,
     /// The current flag color, which Mark > Add Flag > Current Selected adds.
     #[serde(default)]
     pub flag_color: Option<String>,
@@ -12793,7 +12805,7 @@ impl Request {
                     | Self::AutomationList { .. }
                     | Self::AutomationCopy { .. }
                     | Self::BinsList {}
-                    | Self::MarksGet {}
+                    | Self::MarksGet { .. }
                     | Self::KeyframesList { .. }
                     | Self::KeyframesCopy { .. }
                     | Self::GradeCopy { .. }

@@ -7,6 +7,7 @@ use vidcut_core::model::{
     FindModel, Marker, PictureTool, Project, RenderCache, Subject, WindowFind,
 };
 use vidcut_core::ops::beside::{Toward, clip_beside};
+use vidcut_core::ops::implied::Implied;
 use vidcut_core::preferences::Scope;
 use vidcut_core::request::{EditTool, GradeLevel, Page, Request, ViewerMode};
 use vidcut_core::shortcuts::{Action, Panel};
@@ -51,6 +52,11 @@ pub(super) enum Drag {
     },
     TapeMark {
         is_in: bool,
+        frame: i64,
+    },
+    PreviewMark {
+        media: String,
+        implied: Implied,
         frame: i64,
     },
 }
@@ -1042,6 +1048,31 @@ impl Workspace {
         })
     }
 
+    fn implied_media<'a>(&self, p: &'a Project) -> Option<&'a vidcut_core::model::Media> {
+        let s = &self.snap;
+        let mode = match s.viewer.is_source() {
+            true => s.viewer,
+            false => s.last_source,
+        };
+        let media = s.source_media.as_deref()?;
+        let opened = s.source_timeline.as_ref().is_some_and(|t| t.media == media);
+        if self.effects_page.page != Page::Edit || mode != ViewerMode::SourceClip || opened {
+            return None;
+        }
+        p.media(media)
+    }
+
+    pub(super) fn implied_mark(&self, p: &Project) -> Option<(String, Implied)> {
+        let m = self.implied_media(p)?;
+        let implied = vidcut_core::ops::implied::implied(p, m, &m.marks)?;
+        Some((m.id.clone(), implied))
+    }
+
+    pub(super) fn preview_mark(&self, p: &Project) -> Option<(String, Implied)> {
+        self.implied_mark(p)
+            .filter(|_| self.timeline.options.preview_marks)
+    }
+
     fn multi_part(&self) -> Option<vidcut_core::multicam::GridPart> {
         self.snap
             .source_grid
@@ -1700,6 +1731,14 @@ impl Workspace {
                 let mut on = self.snap.show_upscale;
                 if ui.checkbox(&mut on, "Show Upscale").clicked() {
                     self.send("preferences.set", json!({ "viewer": { "upscale": on } }));
+                    ui.close();
+                }
+                let o = &mut self.timeline.options;
+                if ui
+                    .checkbox(&mut o.preview_marks, "Show Preview Marks")
+                    .changed()
+                {
+                    o.save();
                     ui.close();
                 }
                 let o = &mut self.timeline.options;
@@ -2676,6 +2715,13 @@ impl Workspace {
         }
     }
 
+    fn implied_frame(&self, is_in: bool, on_timeline: bool) -> Option<i64> {
+        let p = self.project()?;
+        let m = self.implied_media(p)?;
+        let i = vidcut_core::ops::implied::reached(p, m, &m.marks)?;
+        (i.is_in() == is_in && i.on_timeline() == on_timeline).then_some(i.frame())
+    }
+
     fn go_to_mark(&self, is_in: bool) {
         if self.snap.viewer == ViewerMode::SourceTape
             && let Some((a, b)) = self.crossing_span()
@@ -2709,9 +2755,9 @@ impl Workspace {
                     _ => 0,
                 };
                 let mark = if is_in {
-                    m.marks.mark_in
+                    m.marks.mark_in.or_else(|| self.implied_frame(true, false))
                 } else {
-                    m.marks.mark_out.map(|o| o - 1)
+                    (m.marks.mark_out.map(|o| o - 1)).or_else(|| self.implied_frame(false, false))
                 };
                 let tape = matches!(
                     self.snap.viewer,
@@ -2725,9 +2771,9 @@ impl Workspace {
             None => {
                 let marks = self.project().map(|p| p.marks.clone()).unwrap_or_default();
                 let mark = if is_in {
-                    marks.mark_in
+                    marks.mark_in.or_else(|| self.implied_frame(true, true))
                 } else {
-                    marks.mark_out.map(|o| o - 1)
+                    (marks.mark_out.map(|o| o - 1)).or_else(|| self.implied_frame(false, true))
                 };
                 if let Some(f) = mark {
                     self.seek(PlayerId::Timeline, f, false);
