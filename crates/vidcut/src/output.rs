@@ -1616,8 +1616,8 @@ fn live(method: &str, r: &Response) -> Option<()> {
             println!("ok {method}")
         }
         "gui.state" | "gui.show" | "gui.close" | "gui.viewer_overlay" | "gui.target"
-        | "gui.timeline" | "gui.audio_zoom" | "gui.page" | "gui.nodes" | "gui.grade_nodes"
-        | "gui.node_view" | "gui.gallery" | "gui.viewers" | "gui.page_time" => {
+        | "gui.tracks" | "gui.timeline" | "gui.audio_zoom" | "gui.page" | "gui.nodes"
+        | "gui.grade_nodes" | "gui.node_view" | "gui.gallery" | "gui.viewers" | "gui.page_time" => {
             let t = &v["timeline"];
             let nodes: Vec<&str> = v["nodes"]
                 .as_array()

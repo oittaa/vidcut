@@ -338,6 +338,12 @@ The bar and the Jobs button:
 - The rows are the lower timeline of the Cut page, with no upper timeline (`timeline_panel`). Thus the clicks, the drags and the keys of the Cut page work on them.
   - `Rows::audio_page` gives a row to each audio track, from the top. Each sound clip is on its own row, with no band (`Bands`).
   - On these rows, a drag on the edge of a linked sound clip is a trim, not a J/L roll (`hit_clips`).
+- `gui::timeline::range` holds the Range mode ([spec §9.6](../spec/audio-page.md#96-range-mode-pp-38593870-3875-38803884)).
+  - `Workspace::range_on` reads the mode from the project settings. `Workspace::tracks` holds the selected tracks.
+  - `Workspace::range_pointer` runs after `automation_pointer`. A drag keeps its frames and rows in `RangeDrag`, then sends `marks.set`.
+  - `copy_range_keys` and `delete_range_keys` send the range with `tracks`. They run after the keys of the automation.
+  - Each copy with `tracks` gives the frame of the playhead to the snapshot, as a distance (`Snapshot::clipboard_lead`).
+  - On the Audio page, `Workspace::paste_clips` sends `at` at that distance from the playhead, and `onto` with the first selected track.
 - `audio_headers` draws the headers. The fader value (`fader_field`) sends what the fader of the Mixer sends.
 - `meter_row` draws the meters of the meter panel, and the loudness meter (`loudness_meter`) at their right.
   - In the Mixer, the loudness meter is as tall as the Mix strip (`master_strip`).

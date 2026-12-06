@@ -1109,6 +1109,7 @@ impl Words<'_> {
             &raw,
             |x| json!(x.automation_follows_edit),
         );
+        s.put("range_mode", "Range Mode", &raw, |x| json!(x.range_mode));
         s.put("automation_mode", "Automation Mode", &word, |x| {
             json!(x.automation_mode)
         });

@@ -3534,6 +3534,29 @@ fn drop_unused_removed(p: &mut Project) {
     }
 }
 
+fn range_copy(p: &Project, (a, b): (i64, i64), tracks: &[String]) -> Result<Value> {
+    if a >= b {
+        return Err(Error::usage(format!("empty range {a}..{b}")));
+    }
+    if let Some(id) = tracks.iter().find(|id| p.track(id).is_none()) {
+        return Err(Error::not_found(format!("no track {id}")));
+    }
+    let clips = ops::range_pieces(p, (a, b), |t| tracks.contains(&t.id));
+    let lines = ops::automation::range_lines(p, tracks, (a, b));
+    if clips.is_empty() && lines.is_empty() {
+        return Err(Error::invalid(format!(
+            "no clips or automation in {a}..{b}"
+        )));
+    }
+    let compounds = ops::compound::copied_compounds(p, &clips);
+    let mut out = copied_json(p, clips, compounds);
+    out["from"] = json!(a);
+    if !lines.is_empty() {
+        out["lines"] = json!(lines);
+    }
+    Ok(out)
+}
+
 fn copied_json(
     p: &Project,
     clips: Vec<crate::model::TrackClip>,
@@ -3920,7 +3943,13 @@ fn mutate(
     dry_run: bool,
 ) -> Result<Value> {
     let before = match request {
-        Request::EditPaste { .. } => None,
+        Request::EditPaste { .. }
+        | Request::EditDeleteRange {
+            tracks: Some(_), ..
+        }
+        | Request::EditCut {
+            tracks: Some(_), ..
+        } => None,
         _ => ops::automation::Before::of(p),
     };
     let out = edited(p, request, env, playhead, dry_run)?;
@@ -4999,10 +5028,17 @@ fn edited(
             range,
             lift,
             across,
+            tracks,
         } => {
             let (a, b) = ctx(p, playhead).range(range)?;
             let ripple = !*lift && (*across || p.settings.ripple_on);
-            ops::delete_range(p, a, b, ripple)?;
+            match tracks {
+                Some(tracks) => {
+                    ops::delete_range_on(p, (a, b), ripple, tracks)?;
+                    ops::automation::range_taken(p, tracks, (a, b), ripple);
+                }
+                None => ops::delete_range(p, a, b, ripple)?,
+            }
             if (p.marks.mark_in, p.marks.mark_out) == (Some(a), Some(b)) {
                 p.marks.mark_in = None;
                 p.marks.mark_out = None;
@@ -5734,6 +5770,27 @@ fn edited(
             cues,
             lift,
             across,
+            tracks: Some(tracks),
+        } => {
+            let Some(range) = range.as_ref().filter(|_| clips.is_none() && cues.is_none()) else {
+                return Err(Error::usage("`tracks` goes with `range` alone"));
+            };
+            if *lift || *across {
+                return Err(Error::usage("`lift` and `across` go with `clips`"));
+            }
+            let (a, b) = ctx(p, playhead).range(range)?;
+            let out = range_copy(p, (a, b), tracks)?;
+            ops::delete_range_on(p, (a, b), false, tracks)?;
+            ops::automation::range_taken(p, tracks, (a, b), false);
+            out
+        }
+        Request::EditCut {
+            clips,
+            range,
+            cues,
+            lift,
+            across,
+            tracks: None,
         } => match (clips, range, cues) {
             (Some(clips), None, None) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
@@ -5777,6 +5834,9 @@ fn edited(
             duration,
             clear_marks,
             fps,
+            from,
+            lines,
+            onto,
         } => {
             let at = match at {
                 Some(t) => resolve(p, t, playhead)?,
@@ -5800,10 +5860,25 @@ fn edited(
                 let ids = ops::subtitles::paste_cues(p, &cues, at)?;
                 return Ok(json!({ "cues": ids }));
             }
-            let clips = clips.as_ref().ok_or_else(|| {
-                Error::usage("edit.paste needs `clips` or `cues` (the GUI pastes its clipboard)")
-            })?;
-            let mut clips = clips.clone();
+            let clips = match (clips, lines.is_empty()) {
+                (Some(clips), _) => clips.clone(),
+                (None, false) => Vec::new(),
+                (None, true) => {
+                    return Err(Error::usage(
+                        "edit.paste needs `clips` or `cues` (the GUI pastes its clipboard)",
+                    ));
+                }
+            };
+            let lined = at;
+            let at = match (from, clips.iter().map(|c| c.clip.start).min()) {
+                (Some(f), Some(c)) => at + (c - f),
+                _ => at,
+            };
+            let mut clips = clips;
+            let mut lines = lines.clone();
+            if let Some(to) = onto {
+                ops::onto(p, &mut clips, &mut lines, to)?;
+            }
             ops::compound::restore_copied(p, &mut clips, compounds)?;
             if let Some(r) = rates {
                 ops::conform::clips(p, &mut clips, r);
@@ -5818,6 +5893,7 @@ fn edited(
             let from_main = clips.iter().any(|c| c.track == ops::MAIN);
             let before = ops::automation::Before::of(p);
             let ids = match (*insert, from_main, *all_tracks) {
+                _ if clips.is_empty() => Vec::new(),
                 (true, _, _) if *across => ops::paste_across(p, &clips, at)?,
                 (true, true, _) => ops::paste_insert(p, &clips, at)?,
                 (true, false, true) => ops::paste_open_all(p, &clips, at)?,
@@ -5826,6 +5902,11 @@ fn edited(
             if let Some(before) = before {
                 ops::automation::follow(&before, p);
                 ops::automation::pasted(p, &clips, &ids);
+                for l in &lines {
+                    for param in l.line.params() {
+                        ops::automation::paste(p, &l.track, lined, &l.line, param)?;
+                    }
+                }
             }
             json!({ "clips": ids })
         }
@@ -12850,6 +12931,9 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
     if let Some(on) = set.automation_follows_edit {
         p.settings.automation_follows_edit = on;
     }
+    if let Some(on) = set.range_mode {
+        p.settings.range_mode = on;
+    }
     if let Some(m) = set.automation_mode {
         p.settings.automation_mode = m;
     }
@@ -13952,7 +14036,24 @@ pub fn query(
             "undo": history.undo.iter().rev().collect::<Vec<_>>(),
             "redo": history.redo.iter().rev().collect::<Vec<_>>(),
         }),
-        Request::EditCopy { clips, range, cues } => match (clips, range, cues) {
+        Request::EditCopy {
+            clips: None,
+            range: Some(range),
+            cues: None,
+            tracks: Some(tracks),
+        } => {
+            let (a, b) = ctx(p, playhead).range(range)?;
+            range_copy(p, (a, b), tracks)?
+        }
+        Request::EditCopy {
+            tracks: Some(_), ..
+        } => return Err(Error::usage("`tracks` goes with `range` alone")),
+        Request::EditCopy {
+            clips,
+            range,
+            cues,
+            tracks: None,
+        } => match (clips, range, cues) {
             (Some(clips), None, None) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let copied = ops::copy_clips(p, &ids)?;

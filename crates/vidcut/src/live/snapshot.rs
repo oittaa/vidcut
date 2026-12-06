@@ -284,6 +284,7 @@ pub struct Snapshot {
     pub selection: Selection,
     pub pool: PoolView,
     pub clipboard: usize,
+    pub clipboard_lead: Option<i64>,
     pub copied_clip: Option<Arc<CopiedClip>>,
     pub key_clipboard: usize,
     pub automation_clipboard: Option<(

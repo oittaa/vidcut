@@ -5,6 +5,7 @@ pub mod fades;
 pub mod geometry;
 pub mod gesture;
 pub mod paint;
+pub mod range;
 pub mod smart;
 pub mod tools;
 mod view;
@@ -459,6 +460,7 @@ pub struct TimelineView {
     pub dynamic: Option<tools::Dynamic>,
     pub tool: EditTool,
     pub tool_hold: Option<(Action, EditTool, bool)>,
+    pub range_drag: Option<range::RangeDrag>,
     pub strip_drag: Option<(EditSel, i64)>,
     pub landing: Option<(i64, Instant, i64)>,
     pub heard: bool,
@@ -542,6 +544,7 @@ impl Default for TimelineView {
             dynamic: None,
             tool: EditTool::Selection,
             tool_hold: None,
+            range_drag: None,
             strip_drag: None,
             landing: None,
             heard: false,
@@ -726,8 +729,8 @@ mod icon {
         ARROWS_IN_LINE_VERTICAL as SHRINK, ARROWS_LEFT_RIGHT as RIPPLE,
         ARROWS_OUT_LINE_HORIZONTAL as SYNC_LOCK, ARROWS_OUT_LINE_VERTICAL as ENLARGE,
         BOOKMARK_SIMPLE as MARKER, BRACKETS_SQUARE as TRIM_TOOL, CARET_DOWN as CLIP_FILTER,
-        CURSOR as SELECTION_TOOL, DIAMONDS_FOUR as KEYFRAMES, EYE as VIDEO_ON,
-        EYE_SLASH as VIDEO_OFF, FILM_STRIP as VIDEO_ONLY, KNIFE as BLADE_TOOL,
+        CROSSHAIR as RANGE_MODE, CURSOR as SELECTION_TOOL, DIAMONDS_FOUR as KEYFRAMES,
+        EYE as VIDEO_ON, EYE_SLASH as VIDEO_OFF, FILM_STRIP as VIDEO_ONLY, KNIFE as BLADE_TOOL,
         LAYOUT as VIEW_OPTIONS, LINK as LINKED, LINK_BREAK as UNLINKED,
         LIST_PLUS as TIMELINE_ACTIONS, LOCK_KEY as POSITION_LOCK, LOCK_SIMPLE as LOCKED,
         LOCK_SIMPLE_OPEN as UNLOCKED, MAGNET as SNAP, MUSIC_NOTES as AUDIO_ONLY,
@@ -1527,6 +1530,7 @@ impl Workspace {
                 );
             }
             if audio_page {
+                self.paint_range(&painter, &layout.lower, &lower_scale);
                 self.paint_automation(&painter, &layout.lower, &lower_scale, drawn);
             }
             if let Some(s) = &smart {
@@ -1850,12 +1854,15 @@ impl Workspace {
                 !is_upper && self.stripe_press(ui, resp, &p, &layout.lower, &layout.lower_scale);
             let automated =
                 !is_upper && audio_page && self.automation_pointer(ui, resp, &p, &layout);
-            let viewed = !is_upper && self.view_drag(ui, resp, &p, &layout, now);
-            if resp.drag_started() && !striped && !automated && !viewed {
+            let ranged =
+                !is_upper && !striped && !automated && self.range_pointer(ui, resp, &p, &layout);
+            let viewed = !is_upper && !ranged && self.view_drag(ui, resp, &p, &layout, now);
+            let taken = striped || automated || ranged || viewed;
+            if resp.drag_started() && !taken {
                 self.start_drag(ui, &p, is_upper, &layout);
             }
             self.wheel(ui, resp, &p, is_upper, &layout, now);
-            if !striped && !automated && !viewed {
+            if !taken {
                 self.clicks(ui, resp, &p, is_upper, &layout);
             }
         }
@@ -1978,13 +1985,17 @@ impl Workspace {
                 vidcut_core::request::Page::Color => &[T::Title, T::Clips, T::Filter],
                 vidcut_core::request::Page::Audio if p.automation_on() => &[
                     T::Title,
+                    T::Pointer,
+                    T::Range,
                     T::Monitor,
                     T::Automation,
                     T::FollowsEdit,
                     T::Pencil,
                     T::Recording,
                 ],
-                vidcut_core::request::Page::Audio => &[T::Title, T::Monitor, T::Automation],
+                vidcut_core::request::Page::Audio => {
+                    &[T::Title, T::Pointer, T::Range, T::Monitor, T::Automation]
+                }
                 vidcut_core::request::Page::Edit => &[
                     T::ViewOptions,
                     T::Title,
@@ -2020,6 +2031,8 @@ impl Workspace {
                 | T::Clips
                 | T::Filter
                 | T::Monitor
+                | T::Pointer
+                | T::Range
                 | T::Automation
                 | T::FollowsEdit
                 | T::Pencil
@@ -2065,6 +2078,20 @@ impl Workspace {
                     r.response
                 }
                 T::Monitor => ws.monitor_menu(ui, p),
+                T::Pointer | T::Range => {
+                    let range = t == T::Range;
+                    let (glyph, name, action) = match range {
+                        true => (icon::RANGE_MODE, "Range Selection", Action::TrimTool),
+                        false => (icon::SELECTION_TOOL, "Pointer", Action::SelectionTool),
+                    };
+                    let tip = ws.snap.bindings.named(name, action);
+                    let on = p.settings.range_mode == range;
+                    let r = icon_toggle(ui, glyph, name, on).on_hover_text(tip);
+                    if r.clicked() {
+                        ws.set_range_mode(range);
+                    }
+                    r
+                }
                 T::Automation => {
                     let r = ui.selectable_label(p.automation_on(), "Automation");
                     if r.clicked() {
@@ -3324,6 +3351,8 @@ impl Workspace {
             );
             if area.clicked() {
                 self.target = (t.id != MAIN).then(|| t.id.clone());
+                let add = child.input(|i| i.modifiers.command);
+                self.pick_track(&t.id, add);
             }
             let pick = self.track_label(&mut child, parts.label, &t.id, p, false);
             area.union(pick)
@@ -6591,6 +6620,8 @@ enum Toolbar {
     Clips,
     Filter,
     Monitor,
+    Pointer,
+    Range,
     Automation,
     FollowsEdit,
     Pencil,

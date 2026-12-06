@@ -48,6 +48,17 @@ impl Workspace {
         let params = match self.effects_page.page {
             Page::Cut => json!({ "insert": clips }),
             Page::Edit if insert => json!({ "insert": clips, "across": clips }),
+            Page::Audio => {
+                let mut v = json!({ "insert": false });
+                if let Some(lead) = self.snap.clipboard_lead {
+                    let at = (self.snap.timeline.position + lead).max(0);
+                    v["at"] = json!(format!("{at}f"));
+                }
+                if let Some(t) = self.top_track() {
+                    v["onto"] = json!(t);
+                }
+                v
+            }
             _ => json!({ "insert": false }),
         };
         self.send("edit.paste", params);

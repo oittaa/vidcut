@@ -130,6 +130,7 @@ pub struct Workspace {
     pub(super) audio_only: bool,
     pub(super) source_controls: vidcut_core::request::SourceControls,
     pub(super) target: Option<String>,
+    pub(super) tracks: Vec<String>,
     pub(super) drag: Option<Drag>,
     pub(super) timeline: TimelineView,
     pub(super) trim_anchor: Option<super::trim_strips::TrimAnchor>,
@@ -290,6 +291,7 @@ impl Workspace {
             audio_only: false,
             source_controls: vidcut_core::request::SourceControls::default(),
             target: None,
+            tracks: Vec::new(),
             drag: None,
             timeline: TimelineView {
                 options: super::timeline::Options::load(),
@@ -467,6 +469,7 @@ impl Workspace {
                 live::GuiChange::Target(t) => {
                     self.target = (t != vidcut_core::ops::MAIN).then_some(t)
                 }
+                live::GuiChange::Tracks(t) => self.tracks = t,
                 live::GuiChange::Timeline(o) => self.set_timeline_options(&o)?,
                 live::GuiChange::Show(GuiPanel::QuickExport | GuiPanel::Mixer)
                     if self.project().is_none() =>
@@ -833,6 +836,7 @@ impl Workspace {
                 .target
                 .clone()
                 .unwrap_or_else(|| vidcut_core::ops::MAIN.into()),
+            tracks: self.tracks.clone(),
             timeline: self.timeline_state(),
             audio_zoom: self.audio_zoom(),
             windows: open
@@ -2164,6 +2168,7 @@ impl Workspace {
                 || self.copy_editor_keys(cut)
                 || self.copy_line_keys(cut)
                 || self.copy_automation(cut)
+                || self.copy_range_keys(cut)
             {
                 continue;
             }
@@ -2368,6 +2373,13 @@ impl Workspace {
         if fired.pressed(Action::Dissolve) {
             self.send("edit.dissolve", self.dissolve_target());
         }
+        if self.effects_page.page == Page::Audio {
+            for (action, on) in [(Action::SelectionTool, false), (Action::TrimTool, true)] {
+                if fired.struck(action) {
+                    self.set_range_mode(on);
+                }
+            }
+        }
         if self.effects_page.page == Page::Edit {
             for (action, tool) in [
                 (Action::SelectionTool, EditTool::Selection),
@@ -2428,6 +2440,7 @@ impl Workspace {
                 let selected = self.snap.selection.media.clone();
                 self.removing = (!selected.is_empty()).then_some(selected);
             } else if !self.delete_automation_points(!gap && !lift)
+                && !self.delete_range_keys(!gap && !lift)
                 && !self.delete_editor_keys()
                 && !self.delete_keys()
             {

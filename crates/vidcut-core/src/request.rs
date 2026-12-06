@@ -1503,6 +1503,12 @@ pub enum Request {
         /// With `lift`, a gap is left.
         #[serde(default)]
         across: bool,
+        /// Delete only on these tracks, as a range of the Audio page does.
+        /// Only they ripple, and the subtitles stay. While Automation
+        /// Follows Edit is on, the line of each track holds its value at the
+        /// end of the range over the gap, or closes up with the ripple.
+        #[serde(default)]
+        tracks: Option<Vec<String>>,
     },
     /// Close the V1 gap containing `at`. The clips of other tracks after
     /// the gap move back with V1. A clip that starts in the gap stays.
@@ -2013,6 +2019,11 @@ pub enum Request {
         range: Option<RangeSpec>,
         #[serde(default)]
         cues: Option<OneOrMany<String>>,
+        /// With `range`: copy only on these tracks, as a range of the Audio
+        /// page does. The result also gives `from`, the start of the range,
+        /// and `lines`, the automation of each track over the range.
+        #[serde(default)]
+        tracks: Option<Vec<String>>,
     },
     /// Cut clips (Ctrl+X): copy, then delete them as `edit.delete` does. When
     /// the ripple moves the playhead, returns the new `playhead`. With
@@ -2037,6 +2048,10 @@ pub enum Request {
         /// does (Ripple Cut on the Edit page).
         #[serde(default)]
         across: bool,
+        /// With `range`: copy and cut only on these tracks, as
+        /// `edit.copy` and `edit.delete_range` with `tracks` do.
+        #[serde(default)]
+        tracks: Option<Vec<String>>,
     },
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
     /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`
@@ -2091,6 +2106,21 @@ pub enum Request {
         /// frames are counted again by time. Default: this timeline's rate.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fps: Option<Rational>,
+        /// The frame of the copy that goes to `at`, as `edit.copy` with
+        /// `tracks` gives it. Default: the start of the first clip.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<i64>,
+        /// The automation of each track over the copied range, as
+        /// `edit.copy` with `tracks` gives it. While Automation Follows Edit
+        /// is on, it is written over the pasted range, from `at`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<crate::automation::TrackLine>,
+        /// The track that the lowest numbered track of the copy goes to, as
+        /// a paste on the selected track of the Audio page. The other tracks
+        /// of that kind keep their distance from it, and a missing one is
+        /// added.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        onto: Option<String>,
     },
 
     /// The tracks, with their header and mixer settings and how many clips
@@ -7663,6 +7693,11 @@ pub enum Request {
     /// does.
     #[serde(rename = "gui.target")]
     GuiTarget { track: String },
+    /// The selected tracks of the Audio page, as a click and a Ctrl+click
+    /// on their headers pick them. In Range mode, the range acts on them.
+    /// Answers what `gui.state` does.
+    #[serde(rename = "gui.tracks")]
+    GuiTracks { tracks: Vec<String> },
     /// The timeline's zoom, Timeline Options and Exclusive Solo, kept
     /// between runs. Answers what `gui.state` does.
     #[serde(rename = "gui.timeline")]
@@ -10453,6 +10488,11 @@ pub struct ProjectSet {
     /// the clips under it when they move, are copied or are deleted.
     #[serde(default)]
     pub automation_follows_edit: Option<bool>,
+    /// Range mode of the Audio page. A drag on the rows selects the frames
+    /// and the tracks that it crosses. Copy, Cut, Delete and Paste then act
+    /// on that range.
+    #[serde(default)]
+    pub range_mode: Option<bool>,
     /// Write or Trim: how a pass of automation recording writes.
     #[serde(default)]
     pub automation_mode: Option<crate::automation::RecordMode>,
@@ -12775,6 +12815,7 @@ impl Request {
                 | Self::GuiAutomation { .. }
                 | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
+                | Self::GuiTracks { .. }
                 | Self::GuiTimeline(_)
                 | Self::GuiAudioZoom { .. }
                 | Self::GuiTrimEditor { .. }

@@ -245,6 +245,9 @@ Timelines (spec §3):
   - `ops::automation::copy` gives a `CopiedLine`: a `CopiedControl` for each control, with frames from the start of the copy.
     - A copy of a range holds each control with points, with the values of the line at its edges. A copy of points holds their control only.
   - `ops::automation::cut` copies, then removes as `erase` does. `ops::automation::paste` writes one control of a `CopiedLine` over its frames, with a point one frame before it and one frame after it.
+  - A range of the Range mode copies with `ops::range_pieces` and `ops::automation::range_lines`. Each `TrackLine` holds the line of one track.
+  - `ops::delete_range_on` deletes on the given tracks only. `ops::automation::range_taken` then holds or closes up their lines.
+  - `ops::onto` moves the tracks of a copy, so that its first track goes to the selected track.
   - `ops::automation::shifted` moves points by a number of frames. `shift_range` gives the shifts that keep them between the points that do not move.
   - The GUI keeps the Pencil, the range, the selected points, the row that was clicked last and the drag in `AutomationView`.
     - A drag of a selected point moves all selected points of the row (`Workspace::move_group`). With all points selected, a drag on the line moves the whole line (`Workspace::trim_line`).

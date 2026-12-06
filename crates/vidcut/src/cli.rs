@@ -312,6 +312,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("gui.viewers", &["left", "right"]),
     ("gui.page_time", &["at"]),
     ("gui.target", &["track"]),
+    ("gui.tracks", &["tracks"]),
     ("gui.trim_editor", &["at"]),
 ];
 

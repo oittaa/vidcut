@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Value, json};
 
-use crate::automation::{Automation, CopiedControl, CopiedLine, Param, Point};
+use crate::automation::{Automation, CopiedControl, CopiedLine, Param, Point, TrackLine};
 use crate::error::{Error, Result};
 use crate::fader::{FADER_TRAVEL, fader_db, fader_px};
 use crate::model::{Clip, Project, Track, TrackClip, TrackKind};
@@ -545,6 +545,63 @@ pub fn with_drawn(t: &Track, param: Param, drawn: &[Point]) -> Result<Vec<Point>
     Ok(points)
 }
 
+pub fn range_lines(p: &Project, tracks: &[String], (a, b): (i64, i64)) -> Vec<TrackLine> {
+    (tracks.iter())
+        .filter_map(|id| {
+            let line = copy(p, id, Param::Fader, &Pick::Range((a, b))).ok()?;
+            Some(TrackLine {
+                track: id.clone(),
+                line,
+            })
+        })
+        .collect()
+}
+
+pub fn range_taken(p: &mut Project, tracks: &[String], (a, b): (i64, i64), ripple: bool) {
+    if !following(p) {
+        return;
+    }
+    for id in tracks {
+        let Some(t) = p.track_mut(id).filter(|t| t.kind == TrackKind::Audio) else {
+            continue;
+        };
+        for param in Param::ALL {
+            if t.automation.points(param).iter().all(|k| k.frame < a) {
+                continue;
+            }
+            let end = value_at(t, param, b as f64);
+            let mut kept: Vec<Point> = (t.automation.points(param).iter())
+                .filter(|k| k.frame < a)
+                .copied()
+                .collect();
+            if a > 0 {
+                keep_point(&mut kept, line(t, param, a - 1));
+            }
+            kept.push(Point {
+                frame: a,
+                value: end,
+            });
+            let by = if ripple { b - a } else { 0 };
+            if !ripple {
+                kept.push(Point {
+                    frame: b,
+                    value: end,
+                });
+            }
+            kept.extend(
+                (t.automation.points(param).iter())
+                    .filter(|k| k.frame > b || (ripple && k.frame == b))
+                    .map(|k| Point {
+                        frame: k.frame - by,
+                        value: k.value,
+                    }),
+            );
+            kept.dedup_by_key(|k| k.frame);
+            *t.automation.points_mut(param) = kept;
+        }
+    }
+}
+
 fn line(t: &Track, param: Param, frame: i64) -> Point {
     Point {
         frame,
@@ -583,7 +640,7 @@ impl Before {
     }
 }
 
-fn following(p: &Project) -> bool {
+pub fn following(p: &Project) -> bool {
     p.settings.automation_follows_edit && p.compound_path.is_empty() && p.automation_on()
 }
 

@@ -448,7 +448,7 @@ The Audio page follows the Fairlight page of the manual.
   - With the Range Selection tool and Follows Edit on, a cut or a delete keeps the value at each end of the range (p. 3977).
     - Backspace and Ctrl+X then also delete the audio in the range and leave a gap.
     - The automation keeps its old line up to the In. From the In to the Out, it holds the old value at the Out. The line after the Out stays.
-    - vidcut has no Range Selection tool on the Audio page yet ([todo](../todo/audio-page.md)).
+    - vidcut: a ripple delete of a range closes up the line with the clips ([§9.6](#96-range-mode-pp-38593870-3875-38803884)).
 - **The Pencil** (pp. 3976, 3979, 3990):
   - While the Automation button is on, the toolbar shows the Pencil (p. 3990).
   - A drag with the Pencil draws keyframes, to the left or to the right (p. 3979).
@@ -552,3 +552,33 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: an export to OTIO tells that other editors do not hear the automation.
   - vidcut: a track of a compound clip has no automation. The automation edits refuse while a compound clip is open.
   - vidcut: the import of a compound clip from an OTIO file leaves out the automation of its tracks.
+
+### 9.6 Range mode (pp. 3859–3870, 3875, 3880–3884)
+
+- **Edit modes** (pp. 3859, 3861, 3863, 3884):
+  - The toolbar of the timeline has a button for the Pointer mode and a button for the Range mode.
+  - The project keeps the Edit Mode.
+  - A selects the Pointer mode. The manual gives R on p. 3863 and T on p. 3884 for the Range mode.
+  - vidcut: on the Audio page, T selects the Range mode and A selects the Pointer mode. R stays Change Speed.
+  - vidcut: `project.set` with `range_mode` sets the mode, as one undo step. `project get` gives it in `settings`.
+  - vidcut has no Focus mode yet ([todo](../todo/audio-page.md)).
+- **Track selection** (p. 3860):
+  - A click on a track header selects that track. Ctrl+click adds a track or removes it.
+  - vidcut: `gui.tracks` sets the selected tracks. `gui.state` gives them in `tracks`.
+- **The range** (pp. 3862–3866):
+  - A drag on the rows selects the frames and the tracks that it crosses. It sets the In and Out marks.
+  - A click on a clip sets the In and the Out to the clip. Ctrl+click on more clips extends the range over them.
+  - With the In and the Out set, the range is that part of the selected tracks.
+  - With no In and Out, the range goes from the start of the first clip to the end of the last clip under the playhead.
+  - vidcut: in Range mode, the fades, the volume line and the edges of the clips keep their drags.
+- **Edits of a range** (pp. 3868, 3870, 3875, 3880–3883):
+  - Ctrl+C copies the clips and the automation in the range. Ctrl+X copies them and deletes them.
+  - A fade in the range goes with the copy.
+  - Backspace deletes the range and leaves a gap. Ripple Delete closes the gap.
+  - Clips on locked tracks do not change.
+  - Ctrl+V pastes the copy at the same distance from the playhead as at the copy. The copy goes on the selected track.
+  - vidcut: a ripple moves only the selected tracks. The subtitles stay.
+  - vidcut: the other tracks of the copy keep their distance from its first track. A missing track is added.
+  - vidcut: while Follows Edit is on, a cut and a delete keep the value at each end of the range ([§9.4](#94-automation-pp-3896-39733979-39893991-3994)).
+  - vidcut: `edit.copy`, `edit.cut` and `edit.delete_range` with `tracks` do these edits. Each edit is one undo step.
+  - vidcut: `edit.paste` with `from`, `lines` and `onto` pastes the copy of a range.

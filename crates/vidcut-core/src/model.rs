@@ -707,6 +707,10 @@ pub struct Settings {
     /// Edit). Left out when it is on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub automation_follows_edit: bool,
+    /// Range mode of the Audio page: a drag selects a range of frames on
+    /// the tracks that it crosses. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub range_mode: bool,
     /// Write or Trim: how a pass of automation recording writes. Left out
     /// at `write`.
     #[serde(
@@ -863,6 +867,7 @@ impl Default for Settings {
             ripple_on: true,
             position_lock: false,
             automation_follows_edit: true,
+            range_mode: false,
             automation_mode: crate::automation::RecordMode::Write,
             automation_touch: crate::automation::Touch::Off,
             automation_on_stop: crate::automation::OnStop::Hold,

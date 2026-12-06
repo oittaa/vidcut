@@ -154,6 +154,16 @@ pub struct CopiedLine {
     pub lines: Vec<CopiedControl>,
 }
 
+/// The copied automation of one track over a range: what `edit.copy` with
+/// `tracks` gives and `edit.paste` takes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TrackLine {
+    /// The audio track.
+    pub track: String,
+    /// Its points, with their frames from the start of the range.
+    pub line: CopiedLine,
+}
+
 /// The copied points of one control.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CopiedControl {

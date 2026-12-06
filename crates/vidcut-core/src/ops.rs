@@ -1689,7 +1689,32 @@ pub fn delete_range(p: &mut Project, a: i64, b: i64, ripple: bool) -> Result<()>
     Ok(())
 }
 
-fn take_out(p: &mut Project, a: i64, b: i64, ripple: bool, joins: impl Fn(&Track) -> bool) {
+pub fn delete_range_on(
+    p: &mut Project,
+    (a, b): (i64, i64),
+    ripple: bool,
+    tracks: &[String],
+) -> Result<()> {
+    if a >= b {
+        return Err(Error::usage(format!("empty range {a}..{b}")));
+    }
+    let mut at = Vec::with_capacity(tracks.len());
+    for id in tracks {
+        at.push(
+            p.track_index(id)
+                .ok_or_else(|| Error::not_found(format!("no track {id}")))?,
+        );
+    }
+    if let Some(&ti) = at.iter().find(|&&ti| p.tracks[ti].locked)
+        && at.iter().all(|&ti| p.tracks[ti].locked)
+    {
+        unlocked(p, ti)?;
+    }
+    cut_out(p, (a, b), ripple, |t| tracks.contains(&t.id));
+    Ok(())
+}
+
+fn cut_out(p: &mut Project, (a, b): (i64, i64), ripple: bool, joins: impl Fn(&Track) -> bool) {
     for ti in 0..p.tracks.len() {
         if p.tracks[ti].locked || !joins(&p.tracks[ti]) {
             continue;
@@ -1699,6 +1724,10 @@ fn take_out(p: &mut Project, a: i64, b: i64, ripple: bool, joins: impl Fn(&Track
             shift_from(p, ti, b, -(b - a));
         }
     }
+}
+
+fn take_out(p: &mut Project, a: i64, b: i64, ripple: bool, joins: impl Fn(&Track) -> bool) {
+    cut_out(p, (a, b), ripple, joins);
     subtitles::remap(p, |x| match x {
         x if a <= x && x < b => None,
         x if ripple && x >= b => Some(x - (b - a)),
@@ -4295,10 +4324,56 @@ pub fn copy_range(p: &Project, a: i64, b: i64) -> Result<Vec<TrackClip>> {
     if a >= b {
         return Err(Error::usage(format!("empty range {a}..{b}")));
     }
+    let out = range_pieces(p, (a, b), |_| true);
+    if out.is_empty() {
+        return Err(Error::invalid(format!("no clips in {a}..{b}")));
+    }
+    Ok(out)
+}
+
+pub fn onto(
+    p: &Project,
+    clips: &mut [TrackClip],
+    lines: &mut [crate::automation::TrackLine],
+    to: &str,
+) -> Result<()> {
+    if p.track(to).is_none() {
+        return Err(Error::not_found(format!("no track {to}")));
+    }
+    let kind: String = to.chars().take_while(|c| !c.is_ascii_digit()).collect();
+    let number = |id: &str| -> Option<i64> {
+        id.strip_prefix(kind.as_str())
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))?
+            .parse()
+            .ok()
+    };
+    let Some(base) = number(to) else {
+        return Err(Error::invalid(format!("{to} is not a numbered track")));
+    };
+    let ids =
+        (clips.iter().map(|c| c.track.as_str())).chain(lines.iter().map(|l| l.track.as_str()));
+    let Some(low) = ids.filter_map(number).min() else {
+        return Ok(());
+    };
+    let moved = |id: &mut String| {
+        if let Some(n) = number(id) {
+            *id = format!("{kind}{}", n - low + base);
+        }
+    };
+    clips.iter_mut().for_each(|c| moved(&mut c.track));
+    lines.iter_mut().for_each(|l| moved(&mut l.track));
+    Ok(())
+}
+
+pub fn range_pieces(
+    p: &Project,
+    (a, b): (i64, i64),
+    joins: impl Fn(&Track) -> bool,
+) -> Vec<TrackClip> {
     let mut q = p.clone();
     let mut out = Vec::new();
     for ti in 0..q.tracks.len() {
-        if q.tracks[ti].locked {
+        if q.tracks[ti].locked || !joins(&q.tracks[ti]) {
             continue;
         }
         split_at(&mut q, ti, a);
@@ -4315,11 +4390,8 @@ pub fn copy_range(p: &Project, a: i64, b: i64) -> Result<Vec<TrackClip>> {
                 }),
         );
     }
-    if out.is_empty() {
-        return Err(Error::invalid(format!("no clips in {a}..{b}")));
-    }
     out.sort_by_key(|c| c.clip.start);
-    Ok(out)
+    out
 }
 
 pub fn cut_to(clips: &[TrackClip], len: i64) -> Vec<TrackClip> {

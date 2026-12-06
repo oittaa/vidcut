@@ -91,6 +91,7 @@ pub enum GuiChange {
     EditSide(TrimSide),
     Deselect,
     Target(String),
+    Tracks(Vec<String>),
     Timeline(TimelineOptions),
     AudioZoom(f64),
     Show(GuiPanel),
@@ -256,6 +257,7 @@ pub struct GuiState {
     pub edit: Option<EditPoint>,
     pub edits: Vec<EditPoint>,
     pub target: String,
+    pub tracks: Vec<String>,
     pub timeline: TimelineState,
     pub audio_zoom: f64,
     pub windows: Vec<GuiPanel>,
@@ -692,6 +694,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         selection: Selection::default(),
         pool: PoolView::default(),
         clipboard: 0,
+        clipboard_lead: None,
         copied_clip: None,
         key_clipboard: 0,
         automation_clipboard: None,
@@ -823,6 +826,9 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         window_clipboard: None,
         cue_clipboard: Vec::new(),
         clipboard_fps: None,
+        clipboard_from: None,
+        clipboard_lines: Vec::new(),
+        clipboard_lead: 0,
         log: VecDeque::new(),
         log_seq: 0,
         notices: Arc::new(VecDeque::new()),
@@ -1174,6 +1180,9 @@ struct Live {
     window_clipboard: Option<vidcut_core::model::GradeWindow>,
     cue_clipboard: Vec<vidcut_core::model::TrackCue>,
     clipboard_fps: Option<vidcut_core::time::Rational>,
+    clipboard_from: Option<i64>,
+    clipboard_lines: Vec<vidcut_core::automation::TrackLine>,
+    clipboard_lead: i64,
     log: VecDeque<LogEntry>,
     log_seq: u64,
     notices: Arc<VecDeque<Notice>>,
@@ -1930,6 +1939,8 @@ impl Live {
             selection: self.selection.clone(),
             pool: self.pool.clone(),
             clipboard: self.clipboard.len(),
+            clipboard_lead: (!self.clipboard.is_empty() || !self.clipboard_lines.is_empty())
+                .then_some(self.clipboard_lead),
             copied_clip: self.copied_clip.clone(),
             key_clipboard: self.key_clipboard.len(),
             automation_clipboard: (self.automation_clipboard.as_ref())
@@ -4315,6 +4326,16 @@ impl Live {
                 }
                 self.gui_change(vec![GuiChange::Target(track)], |s| json!(s))
             }
+            Request::GuiTracks { tracks } => {
+                let open = self.project.as_ref().map(|o| o.project());
+                if let Some(t) = tracks
+                    .iter()
+                    .find(|t| open.is_none_or(|p| p.track(t).is_none()))
+                {
+                    return Step::Now(Err(Error::not_found(format!("there is no {t}"))));
+                }
+                self.gui_change(vec![GuiChange::Tracks(tracks)], |s| json!(s))
+            }
             Request::GuiTimeline(o) => self.gui_change(vec![GuiChange::Timeline(o)], |s| json!(s)),
             Request::GuiAudioZoom { seconds } => {
                 self.gui_change(vec![GuiChange::AudioZoom(seconds)], |s| json!(s))
@@ -4859,13 +4880,19 @@ impl Live {
                 compounds,
                 cues,
                 fps,
+                from,
+                lines,
                 ..
             } if clips.is_none() && cues.is_none() => {
                 *fps = fps.or(self.clipboard_fps);
-                if !self.clipboard.is_empty() {
+                if !self.clipboard.is_empty() || !self.clipboard_lines.is_empty() {
                     *clips = Some(self.clipboard.clone());
                     if compounds.is_empty() {
                         *compounds = self.compound_clipboard.clone();
+                    }
+                    if from.is_none() && lines.is_empty() {
+                        *from = self.clipboard_from;
+                        lines.clone_from(&self.clipboard_lines);
                     }
                 } else if !self.cue_clipboard.is_empty() {
                     *cues = Some(self.cue_clipboard.clone());
@@ -5049,7 +5076,15 @@ impl Live {
             match &request {
                 Request::EditCopy { .. } | Request::EditCut { .. } => {
                     self.clipboard_fps = serde_json::from_value(r.result["fps"].clone()).ok();
-                    if let Ok(clips) = serde_json::from_value(r.result["clips"].clone()) {
+                    if let Ok(clips) = serde_json::from_value::<Vec<vidcut_core::model::TrackClip>>(
+                        r.result["clips"].clone(),
+                    ) {
+                        self.clipboard_from = r.result["from"].as_i64();
+                        self.clipboard_lines =
+                            serde_json::from_value(r.result["lines"].clone()).unwrap_or_default();
+                        let origin = (self.clipboard_from)
+                            .or_else(|| clips.iter().map(|c| c.clip.start).min());
+                        self.clipboard_lead = origin.map_or(0, |o| o - playhead);
                         self.clipboard = clips;
                         self.copied_clip = self.copied();
                         self.compound_clipboard =
@@ -5061,6 +5096,8 @@ impl Live {
                     } else if let Ok(cues) = serde_json::from_value(r.result["cues"].clone()) {
                         self.cue_clipboard = cues;
                         self.clipboard.clear();
+                        self.clipboard_lines.clear();
+                        self.clipboard_from = None;
                         self.copied_clip = None;
                         self.compound_clipboard.clear();
                         self.key_clipboard.clear();
@@ -5091,6 +5128,8 @@ impl Live {
                     if let Ok(keys) = serde_json::from_value(r.result["keyframes"].clone()) {
                         self.key_clipboard = keys;
                         self.clipboard.clear();
+                        self.clipboard_lines.clear();
+                        self.clipboard_from = None;
                         self.copied_clip = None;
                         self.compound_clipboard.clear();
                         self.cue_clipboard.clear();
@@ -5101,6 +5140,8 @@ impl Live {
                     if let Ok(copied) = serde_json::from_value(r.result["automation"].clone()) {
                         self.automation_clipboard = Some((track.clone(), copied));
                         self.clipboard.clear();
+                        self.clipboard_lines.clear();
+                        self.clipboard_from = None;
                         self.copied_clip = None;
                         self.compound_clipboard.clear();
                         self.key_clipboard.clear();

@@ -2,7 +2,7 @@
 
 - Display Individual Audio Channels in the clip menu of the timeline.
 - Convert to Linked Group for a stereo track.
-- Audio track layers, Range mode and sample editing.
+- Audio track layers and sample editing.
 - Elastic Wave.
 - Effect inserts: the Effects Order menu of a strip. Its orders: FX DY EQ (the default), FX EQ DY, DY EQ FX, DY FX EQ, EQ DY FX, EQ FX DY.
 - Effect inserts: Paste to Selected in the right-click menu of the name of a Mixer strip.
@@ -55,11 +55,10 @@
 - Automation recording: measure how many keyframes a pass writes on a slow move.
 - Automation recording: the arm button in the track header.
 - Automation recording: hear the pan, a fader move over a silent old line, and an unmute over mute points, during a pass.
-- Focus mode and Range mode on the Audio page. A range selection sets the In and Out marks.
+- Focus mode on the Audio page.
 - Measure the range trim and the Pencil: where the bounding keyframes go, and which keyframes a drawn line makes and removes.
 - Automation: Preview, Active Range and the Mix List. All Read, Punch In, Punch Out, Fill Range, Glide Range and Join Mix of the Automation menu.
 - Automation: a step at each edge of a paste and a trim, with two points at one time. vidcut ramps over one frame there.
-- Automation: a cut and a delete of the Range Selection tool with Follows Edit on. They keep the line up to the In and hold the value at the Out.
 - Automation: measure Erase of the Automation menu on a range, on two more timelines. On one timeline, it changed nothing.
 - Automation: measure the drag of the whole line after Ctrl+A on two more timelines.
 - Automation: measure Ctrl+X on a range of a track with fader and pan points: which points it removes.

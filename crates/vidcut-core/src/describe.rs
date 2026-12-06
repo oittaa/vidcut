@@ -1055,6 +1055,7 @@ pub fn describe_at(
         "gui.viewers" => format!("Viewers: {}", compact(params)),
         "gui.page_time" => format!("Effects page playhead: {}", compact(params)),
         "gui.target" => format!("Target track {}", d.text("track")),
+        "gui.tracks" => format!("Select tracks {}", d.list("tracks").join(", ")),
         "gui.timeline" => format!("Timeline view: {}", compact(params)),
         "gui.audio_zoom" => format!("Audio Track zoom: {} s", d.text("seconds")),
         "gui.screenshot" => "Screenshot".into(),
