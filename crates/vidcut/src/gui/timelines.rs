@@ -91,7 +91,7 @@ impl Workspace {
         let Some(name) = self.project().and_then(|p| name_of(p, id)) else {
             return;
         };
-        let tab = self.timeline.options.stacked;
+        let tab = self.tabs_on();
         if ui.button("Open").clicked() {
             self.send("timeline.open", json!({ "timeline": id, "tab": tab }));
             ui.close();
@@ -153,7 +153,7 @@ impl Workspace {
                     self.timelines_ui.found = None;
                 }
                 if r.double_clicked() && !on {
-                    let tab = self.timeline.options.stacked;
+                    let tab = self.tabs_on();
                     self.send("timeline.open", json!({ "timeline": id, "tab": tab }));
                 }
                 if r.drag_started()
@@ -192,7 +192,7 @@ impl Workspace {
                 let on = open.as_deref() == Some(id.as_str());
                 if ui.selectable_label(on, name).clicked() {
                     if !on {
-                        let tab = self.timeline.options.stacked;
+                        let tab = self.tabs_on();
                         self.send("timeline.open", json!({ "timeline": id, "tab": tab }));
                     }
                     ui.close();
@@ -248,7 +248,7 @@ impl Workspace {
                 "start_tc": n.format.start(),
                 "video_tracks": n.video,
                 "audio_tracks": n.audio,
-                "tab": self.timeline.options.stacked,
+                "tab": self.tabs_on(),
             });
             if let Some(own) = n.format.own().filter(|_| !n.use_project) {
                 params["own"] = own;

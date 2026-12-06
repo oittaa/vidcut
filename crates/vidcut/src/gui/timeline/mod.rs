@@ -4931,7 +4931,7 @@ impl Workspace {
                     ui,
                     "Open in Timeline",
                     "compound.open",
-                    json!({ "clip": c.id, "tab": self.timeline.options.stacked }),
+                    json!({ "clip": c.id, "tab": self.tabs_on() }),
                 );
             }
             let decompose = egui::Button::new("Decompose in Place");

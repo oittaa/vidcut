@@ -39,8 +39,12 @@ fn name(p: &Project, id: Option<&str>) -> String {
 }
 
 impl Workspace {
+    pub(crate) fn tabs_on(&self) -> bool {
+        self.timeline.options.stacked
+    }
+
     pub(crate) fn stacked(&self) -> bool {
-        self.timeline.options.stacked && self.effects_page.page == Page::Edit
+        self.tabs_on() && self.effects_page.page == Page::Edit
     }
 
     pub(super) fn timeline_stacks(&mut self, ui: &mut egui::Ui, p: Arc<Project>) {
