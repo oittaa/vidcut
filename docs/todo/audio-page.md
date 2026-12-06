@@ -61,7 +61,8 @@
 - Automation: a step at each edge of a paste and a trim, with two points at one time. vidcut ramps over one frame there.
 - Automation: a cut and a delete of the Range Selection tool with Follows Edit on. They keep the line up to the In and hold the value at the Out.
 - Automation: measure Erase of the Automation menu on a range, on two more timelines. On one timeline, it changed nothing.
-- Measure a drag of selected keyframes and of the whole line: the same dB for each keyframe, or the same fader move.
+- Automation: measure the drag of the whole line after Ctrl+A on two more timelines.
+- Automation: measure Ctrl+X on a range of a track with fader and pan points: which points it removes.
 - Measure whether Resolve keeps the Automation Follows Edit setting for each project or for each user.
 - Automation: the sends, the Dynamics, the EQ, the effects, the buses and the VCAs, with their Enables.
 - Automation: a right-click on a control of the Mixer picks the control of the row.

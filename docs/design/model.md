@@ -238,7 +238,9 @@ Timelines (spec §3):
   - `ops::automation::erase` removes the points of a range, also the points on its edges.
   - `ops::automation::close` removes them and moves the later points back by the length of the range.
   - `ops::automation::Lift` is the change of `by` or `travel`. `ops::automation::traveled` moves a value a share of the height of its scale: the fader on its fader law.
-  - `ops::automation::nudged` moves a range and its points one frame at a time. A point that the range gets to, or that a moving point lands on, moves too.
+  - `ops::automation::nudged` gives the result of a nudge of one frame at a time, in one pass over the points.
+    - A point that the range gets to, or that a moving point lands on, moves too.
+    - The nudge stops at frame 0. A nudge past the last frame is an error.
   - `ops::automation::draw` puts the drawn points in the place of the points from the first to the last drawn frame (`with_drawn`). Of two points on one frame, the later one stays.
   - `ops::automation::copy` gives a `CopiedLine`: a `CopiedControl` for each control, with frames from the start of the copy.
     - A copy of a range holds each control with points, with the values of the line at its edges. A copy of points holds their control only.
@@ -246,6 +248,7 @@ Timelines (spec §3):
   - `ops::automation::shifted` moves points by a number of frames. `shift_range` gives the shifts that keep them between the points that do not move.
   - The GUI keeps the Pencil, the range, the selected points, the row that was clicked last and the drag in `AutomationView`.
     - A drag of a selected point moves all selected points of the row (`Workspace::move_group`). With all points selected, a drag on the line moves the whole line (`Workspace::trim_line`).
+    - With Shift, `travel_by` moves the value under the pointer in steps of 0.1. It gives the travel of that value, and all the points move by it.
     - On the Audio page, `Workspace::select_automation`, `nudge_automation`, `copy_automation` and `paste_automation` take Select All, the nudge keys, Copy, Cut and Paste.
     - `paste_automation` pastes on the target track (`Workspace::target`) when it is an audio track, else on the track of the copy.
     - It writes the control that the row of that track shows. `Snapshot::automation_clipboard` tells the controls of the copy, and a paste of a missing one sends nothing.

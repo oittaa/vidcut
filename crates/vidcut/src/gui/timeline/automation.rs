@@ -199,11 +199,20 @@ fn drawn_point(band: Rect, scale: &Scale, param: Param, pos: Pos2) -> Point {
     }
 }
 
-fn travel_by(ui: &egui::Ui, band: Rect, (origin, now): (Pos2, Pos2)) -> f64 {
-    let up = f64::from((origin.y - now.y) / band.height().max(1.0));
+fn travel_by(
+    ui: &egui::Ui,
+    band: Rect,
+    (param, from): (Param, f64),
+    (origin, now): (Pos2, Pos2),
+) -> f64 {
     match ui.input(|i| i.modifiers.shift) {
-        true => up * 0.1,
-        false => up,
+        true => {
+            let range = param.range();
+            let step = f64::from((origin.y - now.y).round()) * 0.1;
+            let to = (from + step).clamp(*range.start(), *range.end());
+            level(param, to) - level(param, from)
+        }
+        false => f64::from((origin.y - now.y) / band.height().max(1.0)),
     }
 }
 
@@ -737,7 +746,8 @@ impl Workspace {
                     value: shown_at(t, m.param, t.automation.points(m.param), f as f64),
                 }))
                 .collect();
-            let by = within(m.param, &inside, travel_by(ui, band, (origin, now)));
+            let travel = travel_by(ui, band, (m.param, old), (origin, now));
+            let by = within(m.param, &inside, travel);
             m.how = How::Trim(by);
             m.shown = trimmed(t, m.param, (s.from, s.to), Lift::Travel(by)).ok();
             let new = (m.shown.as_deref()).map_or(old, |k| shown_at(t, m.param, k, frame));
@@ -792,7 +802,8 @@ impl Workspace {
         ) {
             let frame = scale.frame(origin.x);
             let old = shown_at(t, m.param, points, frame);
-            let by = within(m.param, points, travel_by(ui, band, (origin, now)));
+            let travel = travel_by(ui, band, (m.param, old), (origin, now));
+            let by = within(m.param, points, travel);
             m.how = How::Whole(by);
             let moved: Vec<Point> = (points.iter())
                 .map(|k| Point {
@@ -858,7 +869,7 @@ impl Workspace {
                 true => 0.0,
                 false => {
                     let travel = match ui.input(|i| i.modifiers.shift) {
-                        true => travel_by(ui, band, (origin, now)),
+                        true => travel_by(ui, band, (m.param, grabbed.value), (origin, now)),
                         false => level_at(band, now.y) - level(m.param, grabbed.value),
                     };
                     within(m.param, &chosen, travel)
@@ -941,7 +952,10 @@ impl Workspace {
             return false;
         };
         if let Some(s) = self.automation.range.clone() {
-            let (points, (from, to)) = nudged(t.automation.points(param), (s.from, s.to), by);
+            let Ok((points, (from, to))) = nudged(t.automation.points(param), (s.from, s.to), by)
+            else {
+                return true;
+            };
             if (from, to) != (s.from, s.to) {
                 self.send(
                     "automation.nudge",

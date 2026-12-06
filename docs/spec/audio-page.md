@@ -395,6 +395,8 @@ The Audio page follows the Fairlight page of the manual.
     - One undo takes back each drag.
   - vidcut: the drag on the line moves the Fader line and the Pan line. On the Mute row, it does nothing.
   - Shift gives steps of 0.1 dB on the fader (p. 3978).
+  - vidcut: Shift also does this for a trim of a range, a drag of the selected points and a drag of the whole line.
+    - The value under the pointer moves in steps of 0.1 dB. The other points move the same distance on the scale.
   - A click does not select a keyframe.
   - vidcut: a click selects a point. Ctrl+click and Shift+click add a point to the selection, or take a selected point out of it.
   - vidcut: Delete removes the selected points. A click on a row that shows no automation clears the selection.
@@ -420,7 +422,7 @@ The Audio page follows the Fairlight page of the manual.
 - **The whole line** (p. 3978):
   - After a click in a track, Ctrl+A selects all automation of the line.
   - Near the line, the pointer is then an up and down arrow. A drag moves the level of the whole line.
-  - The drag moves each keyframe the same distance on the scale of the fader.
+  - vidcut: the drag moves each point the same distance on the scale of the fader, as a drag of the selected keyframes does ([todo](../todo/audio-page.md)).
   - vidcut: Ctrl+A selects all points of the row that was clicked last. Ctrl+Shift+A clears the selection.
   - vidcut: the drag sends `automation.set` with `travel`. It stops when a point gets to an end of the scale.
 - **Edit operations** (pp. 3977, 3989):

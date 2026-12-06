@@ -437,45 +437,58 @@ pub fn close(p: &mut Project, track: &str, param: Param, (a, b): (i64, i64)) -> 
     Ok(())
 }
 
-pub fn nudged(points: &[Point], (a, b): (i64, i64), by: i64) -> (Vec<Point>, (i64, i64)) {
-    let mut points = points.to_vec();
-    let (mut a, mut b) = (a, b);
-    let step = by.signum();
-    for _ in 0..by.unsigned_abs() {
-        let mut moving: Vec<bool> = (points.iter())
-            .map(|k| a <= k.frame && k.frame <= b)
-            .collect();
-        loop {
-            let landing: HashSet<i64> = (points.iter().zip(&moving))
-                .filter(|(_, m)| **m)
-                .map(|(k, _)| k.frame + step)
-                .collect();
-            let mut joined = false;
-            for (k, m) in points.iter().zip(moving.iter_mut()) {
-                if !*m && landing.contains(&k.frame) {
-                    *m = true;
-                    joined = true;
+fn swept(points: &[Point], (a, b): (i64, i64), by: i64) -> Option<Vec<Point>> {
+    let end = b.checked_add(by)?;
+    let mut last: Option<i64> = None;
+    (points.iter())
+        .map(|k| {
+            let frame = match k.frame {
+                f if f < a => f,
+                f if f <= b => f.checked_add(by)?,
+                f => {
+                    let next = match last {
+                        Some(l) => l.checked_add(1)?,
+                        None => f,
+                    };
+                    f.max(end).max(next)
                 }
-            }
-            if !joined {
-                break;
-            }
-        }
-        let low = (points.iter().zip(&moving))
-            .filter(|(_, m)| **m)
-            .map(|(k, _)| k.frame)
-            .min();
-        if a + step < 0 || low.is_some_and(|f| f + step < 0) {
-            break;
-        }
-        for (k, m) in points.iter_mut().zip(&moving) {
-            if *m {
-                k.frame += step;
-            }
-        }
-        (a, b) = (a + step, b + step);
+            };
+            last = Some(frame);
+            Some(Point { frame, ..*k })
+        })
+        .collect()
+}
+
+fn mirrored(points: &[Point]) -> Vec<Point> {
+    (points.iter().rev())
+        .map(|k| Point {
+            frame: -k.frame,
+            ..*k
+        })
+        .collect()
+}
+
+pub fn nudged(points: &[Point], (a, b): (i64, i64), by: i64) -> Result<(Vec<Point>, (i64, i64))> {
+    let far = || Error::invalid("the nudge goes past the last frame");
+    if by >= 0 {
+        let moved = swept(points, (a, b), by).ok_or_else(far)?;
+        let span = (a.checked_add(by), b.checked_add(by));
+        return match span {
+            (Some(a), Some(b)) => Ok((moved, (a, b))),
+            _ => Err(far()),
+        };
     }
-    (points, (a, b))
+    let back = |n: i64| swept(&mirrored(points), (-b, -a), n).map(|k| mirrored(&k));
+    let fits = |n: i64| back(n).is_some_and(|k| k.iter().all(|k| k.frame >= 0));
+    let (mut low, mut high) = (0, by.unsigned_abs().min(a.max(0).unsigned_abs()) as i64);
+    while low < high {
+        let mid = low + (high - low + 1) / 2;
+        match fits(mid) {
+            true => low = mid,
+            false => high = mid - 1,
+        }
+    }
+    Ok((back(low).ok_or_else(far)?, (a - low, b - low)))
 }
 
 pub fn nudge(
@@ -489,7 +502,7 @@ pub fn nudge(
     if span.1 <= span.0 {
         return Err(Error::invalid("the range is empty"));
     }
-    let (points, moved) = nudged(t.automation.points(param), span, by);
+    let (points, moved) = nudged(t.automation.points(param), span, by)?;
     *t.automation.points_mut(param) = points;
     Ok(moved)
 }
