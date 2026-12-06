@@ -917,7 +917,7 @@ impl Workspace {
         self.live.request(method, self.linked(method, params));
     }
 
-    fn linked(&self, method: &str, mut params: Value) -> Value {
+    pub(super) fn linked(&self, method: &str, mut params: Value) -> Value {
         if !self.linked_selection() {
             alone(method, &mut params);
         }
@@ -2294,8 +2294,22 @@ impl Workspace {
                 (Action::TrimTool, EditTool::Trim),
                 (Action::BladeTool, EditTool::Blade),
             ] {
-                if fired.pressed(action) {
+                if fired.struck(action) {
+                    let held = action != Action::BladeTool;
+                    self.timeline.tool_hold = held.then_some((action, self.timeline.tool, false));
                     self.timeline.tool = tool;
+                }
+            }
+        }
+        if let Some((action, was, held)) = self.timeline.tool_hold {
+            let held = held || self.timeline.drag.is_some();
+            match super::shortcuts::held(&bindings, &input, action) {
+                true => self.timeline.tool_hold = Some((action, was, held)),
+                false => {
+                    if held {
+                        self.timeline.tool = was;
+                    }
+                    self.timeline.tool_hold = None;
                 }
             }
         }

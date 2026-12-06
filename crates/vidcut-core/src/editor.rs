@@ -1419,7 +1419,8 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
         | Request::EditDeleteRange { .. }
         | Request::EditCut { .. }
         | Request::EditCloseGap { .. }
-        | Request::EditDeleteGaps {} => result.get("playhead").is_some(),
+        | Request::EditDeleteGaps {}
+        | Request::EditTrimToPlayhead { .. } => result.get("playhead").is_some(),
         Request::EditAppend { .. }
         | Request::EditPlaceOnTop { .. }
         | Request::EditSmartInsert { .. }
@@ -4936,6 +4937,17 @@ fn edited(
             let gap = ops::close_gap(p, at)?;
             past_cuts(playhead, &[gap])
         }
+        Request::EditRippleGap {
+            track,
+            at,
+            edge,
+            by,
+        } => {
+            let at = resolve(p, at, playhead)?;
+            let by = length(p, by)?;
+            ops::ripple_gap(p, track, at, *edge, by)?;
+            Value::Null
+        }
         Request::EditDeleteGaps {} => {
             let gaps = ops::delete_gaps(p)?;
             past_cuts(playhead, &gaps)
@@ -5040,11 +5052,18 @@ fn edited(
             ops::linked::apart(p, *alone, &one, |p| ops::slip(p, &id, delta))?;
             Value::Null
         }
-        Request::EditSlide { clip, by, alone } => {
-            let id = resolve_clip(p, clip, playhead)?;
+        Request::EditSlide {
+            clips,
+            by,
+            alone,
+            attached,
+        } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             let delta = length(p, by)?;
-            let near = ops::linked::touching(p, &id);
-            ops::linked::apart(p, *alone, &near, |p| ops::slide(p, &id, delta))?;
+            let near: Vec<String> = (ids.iter())
+                .flat_map(|id| ops::linked::touching(p, id))
+                .collect();
+            ops::linked::apart(p, *alone, &near, |p| ops::slide(p, &ids, delta, *attached))?;
             Value::Null
         }
         Request::EditRippleDeleteSilence {
@@ -5174,11 +5193,20 @@ fn edited(
             at,
             clips,
             ripple,
+            across,
         } => {
             let at = resolve(p, at, playhead)?;
             let ids = resolve_clips(p, clips, playhead)?;
-            ops::trim_to(p, *edge, at, &ids, *ripple)?;
-            Value::Null
+            match across {
+                true => match ops::trim_to_across(p, *edge, at, &ids, *ripple == Some(true))? {
+                    Some(to) => json!({ "playhead": to }),
+                    None => Value::Null,
+                },
+                false => {
+                    ops::trim_to(p, *edge, at, &ids, *ripple)?;
+                    Value::Null
+                }
+            }
         }
         Request::EditRollToPlayhead {
             edge,

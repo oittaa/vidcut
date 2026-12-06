@@ -520,6 +520,14 @@ The bar and the Jobs button:
   - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` acts on the tracks of the trimmed clips and each unlocked track with Sync Lock on. It takes the trimmed frames out of them, or opens the same room there.
   - On a track with a trimmed clip or a clip linked to it, this occurs at the edge of that clip. A J-cut or an L-cut stays. The other tracks use the edge of the clip given.
 - A drag of the lower half of a clip with the Trim tool is `Gesture::Slide`. It sends `edit.slide` in the limits of `ops::slide_room`.
+  - When the clip is selected, all the selected clips slide. `ops::slide` moves each block of touching clips on a track as one.
+- A drag near the edge of a gap with the Trim tool is `Gesture::GapTrim`. It sends `edit.ripple_gap`, and `ops::ripple_gap` takes frames out or opens room on the tracks that a ripple trim moves.
+- A marquee with the Trim tool selects edits (`Gesture::Marquee` with `edits`). `Preview::edits` holds the edits under the box until the release.
+  - It takes each edge of a clip in the box as an edit with both sides. With Linked Selection on, `linked_edits` adds the edits of the linked clips.
+  - Next to a gap, `edits::Cut::of` gives `Cut::GapTail` or `Cut::GapHead`. On the Edit page it sends `edit.roll`, and the gap takes the change. With `Ripple::Setting` it trims as before.
+- `TimelineView::tool_hold` holds the tool before A or T. When the key comes up after a drag, that tool comes back.
+- E sends the trims of the selected edits to the playhead. With the Trim tool and edits at different frames, it sends one `apply`. The ripple of the lead track goes first, then `edit.trim` with `to` for the other edits.
+- Trim Start and Trim End send `edit.trim_to_playhead` with `across`. `ops::trim_to_across` trims the clips under the playhead on the tracks with Auto Select on.
 - A click with Blade sends `edit.split` with the clip and the frame under the pointer. With Snap on, the cut snaps to the playhead within `SNAP_PX`, as the other timeline snaps do. The hover line shows the frame and its timecode.
 
 **Trims of the selected edits.**

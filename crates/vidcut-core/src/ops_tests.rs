@@ -178,7 +178,7 @@ fn a_slip_shows_other_frames_in_the_same_place() {
 #[test]
 fn a_slide_moves_the_clip_between_its_neighbors() {
     let mut f = three_clips();
-    f.ok(req("edit.slide", json!({"clip": "c3", "by": 10})));
+    f.ok(req("edit.slide", json!({"clips": "c3", "by": 10})));
     assert_eq!(
         f.v1(),
         vec![

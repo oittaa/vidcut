@@ -27,18 +27,17 @@
 - The gap delete of the Edit page ripples only the tracks with Sync Lock on (p. 912).
 - Insert of the Edit page: with both controls off on the destination tracks, V2 and A2 stay, also with their own controls on.
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
-- A slide of several selected clips with the Trim tool: contiguous clips slide as one (p. 1083).
-- A ripple of a gap with the Trim tool (p. 1062).
-- A marquee of the Trim tool selects edit points (p. 1061).
-- Extend ripples with the Trim tool (p. 1062).
-- With the Trim tool, Change Clip Duration, Trim Start/End and the Retime controls ripple each unlocked track, as a Trim tool drag does (pp. 910, 946, 1062, 1219).
+- Measure a slide past the room of a clip beside a block. A clip can go to no frames and leave the timeline.
+- In Trim mode, a click on the gap side of an edit selects the gap edge for `,` and `.`.
+- Measure the playhead after a gap ripple. It moved with the edge in one try.
+- Measure Trim Start and Trim End with the source control of a track off and Auto Select on. p. 1088 names both controls.
+- With the Trim tool, Change Clip Duration and the Retime controls ripple each unlocked track, as a Trim tool drag does (pp. 910, 946, 1062, 1219).
 - Measure a title, a generator and an adjustment clip dropped past the end of Track 1 on the Edit page.
 - Measure the first state of Ripple Timeline in the Inspector of the Edit page.
 - Measure Move Into Place and Resync Clip of a Track 1 clip on the Edit page: whether Track 1 closes where the clip was.
-- A held A or T changes the tool until the key comes up (p. 1063).
+- The length of the fast nudge in the preferences (pp. 945, 1083).
 - The preference "Automatically switch to single viewer mode when opening trim editor" (p. 1067).
 - The scrub sound of the right clip during a roll with the Multiview Edit Preview (p. 1065).
-- Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
 - Clip moves with the Selection tool: Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
 - Timeline > Selection Follows Playhead (p. 1110).
 - Measure Increase and Decrease Audio Level on a clip with volume keyframes, and on the Cut page (p. 1110).
