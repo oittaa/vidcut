@@ -34,6 +34,7 @@
 - Measure a drop with split marks where the other part would start before frame 0.
 - Measure preview marks with timeline split marks, and a drag of a preview mark with source split marks.
 - Measure Match Frame from the Timeline Viewer when the file has split marks.
+- Measure a new take from a Media Pool clip with split marks.
 - Measure Show Preview Marks in a new project.
 - Measure an edit with an implied timeline In before frame 0.
 - Measure the preview mark of an implied source In before the start of the media.
@@ -67,7 +68,7 @@
 - The preference "Prioritize pasting to the in and out range": Cut, Copy and Paste with the timeline In and Out (pp. 953–954).
 - Measure the first current color of the Flag button.
 - Measure whether an OTIO file keeps the flags of a clip.
-- Take selectors (pp. 1050–1051).
+- Timelines as takes of a take selector.
 - Nested timelines in the Source Viewer: a double-click, a drag into it, In and Out, and Swap Timeline and Source Viewer (p. 1056).
 - In and Out of a timeline in the Filmstrip (p. 1056).
 - Create Timeline Using Selected Clips (p. 1056).

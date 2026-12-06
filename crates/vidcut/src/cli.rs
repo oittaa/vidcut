@@ -249,6 +249,13 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("edit.trim", &["clip"]),
     ("edit.roll", &["clip"]),
     ("edit.slip", &["clip"]),
+    ("take.create", &["clip"]),
+    ("take.add", &["clip", "media"]),
+    ("take.select", &["clip", "take"]),
+    ("take.remove", &["clip", "take"]),
+    ("take.slip", &["clip"]),
+    ("take.ripple", &["clip"]),
+    ("take.finalize", &["clip"]),
     ("edit.slide", &["clips"]),
     ("edit.audio_roll", &["clip"]),
     ("edit.resync", &["clip"]),
@@ -388,6 +395,10 @@ const GROUPS: &[(&str, &str)] = &[
     (
         "grade.version",
         "Versions of a clip's grade: add, load, rename and delete",
+    ),
+    (
+        "take",
+        "Take selectors: clips that hold takes and show one of them",
     ),
     ("grade.window", "Windows of the correctors of a grade"),
     (

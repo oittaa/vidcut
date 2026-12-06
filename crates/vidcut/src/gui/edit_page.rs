@@ -61,7 +61,7 @@ fn dragged(g: &Gesture) -> Option<(&str, (i64, i64))> {
         .nth(*grab)
 }
 
-fn overlay_source(g: &Gesture) -> Option<Value> {
+pub(crate) fn overlay_source(g: &Gesture) -> Option<Value> {
     if let Some((media, range)) = dragged(g) {
         return Some(json!({
             "media": media,

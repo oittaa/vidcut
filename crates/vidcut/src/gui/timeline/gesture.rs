@@ -2184,6 +2184,7 @@ mod tests {
             color_group: None,
             angle: None,
             versions: None,
+            takes: None,
         }
     }
 

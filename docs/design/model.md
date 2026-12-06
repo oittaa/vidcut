@@ -468,6 +468,30 @@ Multicam clips:
 - The OTIO export writes the `Sequence Type` "Multicam Clip" and the angle of each clip (`compound_item`).
   - The import reads such a `Stack` with an angle as a multicam clip (`angle_of`). `multicam_name` takes the angle's name off the name of the clip.
 
+Take selectors:
+
+- `Clip::takes` holds the takes of a take selector (`Takes`). The clip itself is the take in use, and its `Take` has no `TakeSource`.
+  - Playback, the render and the edits see a plain clip. They need no case for take selectors.
+  - `ops::takes::select` puts the frames of the clip into its `Take`, and the frames of the new take into the clip (`TakeSource::put`).
+  - The clip then gets the length of the new take. With `Takes::ripple` off, a longer take gets `Takes::length`.
+  - With `Takes::ripple` on, `trim_across` moves the clips after it. With it off, `trim_one` moves nothing.
+  - `ops::takes::select` moves the keyframes of the clip and of its linked sound clips by the change of `Clip::source_in`. They then keep their place in the take selector.
+- `Takes::length` is the length of the take selector, and `Takes::out` is the end of the take in use.
+  - `Takes::shown` is the length of the clip after the last take request. When the clip has another length, `ops::takes` reads a trim at the next take request.
+  - With `Takes::ripple` on, a trim does not change `Takes::length`. When Ripple Take goes off, the clip gets that length again.
+  - When Ripple Take goes on, `ops::takes::set_ripple` closes the gap between the clip and `Takes::length`. It moves the clips after it on the tracks of the clip and on the tracks with Sync Lock.
+  - `Takes::length` then gets shorter by the closed gap. A longer take with Ripple Take off then writes over no clip.
+- The linked sound clips follow the picture: its media, its source position and its length (`ops::takes`).
+  - A compound clip with no sound can be the take of a picture with linked sound. The sound clips then hold that compound clip.
+  - A sound clip with a compound clip as its take has no `ClipAudio`. With media, it keeps its `ClipAudio`, else it gets the first sound track of the media.
+  - A take is refused when its media has no audio stream or channel that a sound clip uses.
+- `Project::is_used` and `Project::is_compound_used` also see the takes (`Clip::take_sources`, `Clip::compound_refs`). A removed item that a take uses stays.
+- `ops::takes::problem` checks the takes of each clip in `validate::violations`.
+- The GUI draws an open take selector over its clip (`TakePanel`). While it is open, the timeline takes no clicks.
+  - `TakePanel::seen` is on after the clip has takes. When the clip then has no takes, for example after an undo, the panel closes.
+  - Escape closes the panel also before the clip has takes.
+- OTIO export puts the `Takes` of a clip in its `vidcut` metadata. Only the import of a vidcut project keeps them (`ops::takes::kept`).
+
 Nested timelines:
 
 - `Clip::compound` holds the id of a timeline (`t<N>`) for a nested timeline.
@@ -475,10 +499,10 @@ Nested timelines:
   - `ops::nested::synced` makes them on load, after each request, after each command of `apply` and after each undo step (`undo_step`).
   - Each has the id, the name, the tracks, the markers, the frame rate and the start timecode of its timeline.
   - `frames` is the end of the timeline, or `Timeline::nested_end` when that is later. It is also at least the last frame that a nested clip shows.
+  - With a `Compound`, the code of compound clips does the edits, the trims, the linked sound and `edit.decompose`. It also gives the OTIO `Stack`.
 - `ops::nested::ends_kept` sets `Timeline::nested_end` after each request and after each command of `apply`, before `ops::nested::synced`.
   - When a timeline that a nested clip holds gets shorter, `nested_end` keeps the earlier `frames`. Its nested clips can then trim out to there.
   - It reads the earlier `frames` from `Project.nested`. The undo steps do not call it. The undo of a request gives back its `nested_end`.
-  - With a `Compound`, the code of compound clips does the edits, the trims, the linked sound and `edit.decompose`. It also gives the OTIO `Stack`.
 - OTIO import first makes a compound clip of each `Stack`. `ops::nested::adopted` then moves each one with the `Sequence Type` `Timeline Clip` into a new timeline.
 - `Project::compound` finds a compound clip or a nested timeline. `Project::source_compound` finds one that a source can take: a compound clip in the pool or a nested timeline.
 - `Project::pool_compounds` and `Project::pooled_compound` give only the compound clips in the pool.

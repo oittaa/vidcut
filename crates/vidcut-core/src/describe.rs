@@ -213,6 +213,16 @@ pub fn describe_at(
             d.place("clip", None)
         ),
         "edit.compound" => format!("New Compound Clip of {}", d.clips("clips")),
+        "take.create" => format!("Take Selector on {}", d.clips("clip")),
+        "take.add" => format!("Add a take to {}", d.clips("clip")),
+        "take.select" => format!("Use take {} of {}", d.text("take"), d.clips("clip")),
+        "take.remove" => format!("Delete take {} of {}", d.text("take"), d.clips("clip")),
+        "take.slip" => format!("Slip a take of {} {}", d.clips("clip"), d.by()),
+        "take.ripple" => match d.params["on"].as_bool() {
+            Some(true) => format!("Ripple Take on for {}", d.clips("clip")),
+            _ => format!("Ripple Take off for {}", d.clips("clip")),
+        },
+        "take.finalize" => format!("Finalize Take of {}", d.clips("clip")),
         "edit.compound_range" => "New Compound Clip of In to Out".to_string(),
         "media.compound" => "Create Compound Clip of In to Out".to_string(),
         "media.compound_remove" => "Delete Compound Clip".to_string(),

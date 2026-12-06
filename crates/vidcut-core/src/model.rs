@@ -3550,6 +3550,99 @@ pub struct Clip {
     /// name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub versions: Option<GradeVersions>,
+    /// Its takes: it is a take selector, and it shows the take in use. Left
+    /// out on a clip that is not a take selector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takes: Option<Takes>,
+}
+
+/// The takes of a take selector. The clip shows the take in use, with the
+/// settings, grade and effects of the clip.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Takes {
+    /// The takes, in the order they were added. The clip it was made from
+    /// is take 1.
+    pub list: Vec<Take>,
+    /// The number of the take in use, from 1.
+    pub current: usize,
+    /// Ripple Take: the clip is as long as the take in use, and the clips
+    /// after it move. Off, the clip is as long as the take in use up to
+    /// `length`, and a shorter take leaves a gap. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ripple: bool,
+    /// The length of the take selector in frames: the longest that a take
+    /// shows with Ripple Take off. A trim of the clip with Ripple Take off
+    /// sets it.
+    pub length: i64,
+    /// The source position after the last frame of the take in use, as
+    /// `source_in` of the clip.
+    pub out: i64,
+    /// The length of the clip after the last take request, in frames. A
+    /// clip of another length was trimmed since then.
+    pub shown: i64,
+}
+
+impl Takes {
+    pub fn frames(&self, c: &Clip) -> i64 {
+        self.out.max(c.source_in + c.duration) - c.source_in
+    }
+}
+
+/// A take of a take selector.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Take {
+    /// Its frames. Left out on the take in use: its frames are the frames
+    /// of the clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<TakeSource>,
+}
+
+/// The frames of a take that is not in use.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TakeSource {
+    /// Media id. Left out for a compound clip.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub media: String,
+    /// The id of a compound clip. Left out for media.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compound: Option<String>,
+    /// Source position of its first frame, as `source_in` of a clip.
+    pub source_in: i64,
+    /// As `phase` of a clip. Left out at 0.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub phase: f64,
+    /// Its length in frames: all of it, also where the take selector shows
+    /// less.
+    pub duration: i64,
+    /// An adjustment clip. Left out for other clips.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adjustment: bool,
+    /// The angle of a multicam clip. Left out for other clips.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<u32>,
+}
+
+impl TakeSource {
+    pub fn of(c: &Clip, duration: i64) -> Self {
+        Self {
+            media: c.media.clone(),
+            compound: c.compound.clone(),
+            source_in: c.source_in,
+            phase: c.phase,
+            duration,
+            adjustment: c.adjustment,
+            angle: c.angle,
+        }
+    }
+
+    pub fn put(self, c: &mut Clip) {
+        c.media = self.media;
+        c.compound = self.compound;
+        c.source_in = self.source_in;
+        c.phase = self.phase;
+        c.adjustment = self.adjustment;
+        c.angle = self.angle;
+    }
 }
 
 /// The versions of the grade of a clip. The clip uses one of its local
@@ -13250,6 +13343,25 @@ impl Clip {
         self.generator.is_some() || self.title.is_some() || self.adjustment
     }
 
+    pub fn take_sources(&self) -> impl Iterator<Item = &TakeSource> {
+        (self.takes.iter())
+            .flat_map(|t| &t.list)
+            .filter_map(|t| t.source.as_ref())
+    }
+
+    pub fn compound_refs(&self) -> impl Iterator<Item = &str> {
+        (self.compound.as_deref().into_iter())
+            .chain(self.take_sources().filter_map(|s| s.compound.as_deref()))
+    }
+
+    pub fn compound_refs_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let takes = (self.takes.iter_mut())
+            .flat_map(|t| &mut t.list)
+            .filter_map(|t| t.source.as_mut())
+            .filter_map(|s| s.compound.as_mut());
+        self.compound.as_mut().into_iter().chain(takes)
+    }
+
     pub fn takes_speed(&self) -> bool {
         !self.is_generator() || self.is_offline()
     }
@@ -14176,6 +14288,7 @@ impl Cue {
             color_group: None,
             angle: None,
             versions: None,
+            takes: None,
         }
     }
 
@@ -14910,12 +15023,11 @@ impl Project {
         media: &str,
         seen: &mut HashSet<&'a str>,
     ) -> bool {
-        if c.media == media {
+        if c.media == media || c.take_sources().any(|s| s.media == media) {
             return true;
         }
-        c.compound
-            .as_deref()
-            .is_some_and(|id| self.compound_holds_inner(id, media, seen))
+        c.compound_refs()
+            .any(|id| self.compound_holds_inner(id, media, seen))
     }
 
     fn compound_holds_inner<'a>(
@@ -14950,7 +15062,7 @@ impl Project {
         let holds = |ts: &[Track]| {
             ts.iter()
                 .flat_map(|t| &t.clips)
-                .any(|c| c.compound.as_deref() == Some(compound_id))
+                .any(|c| c.compound_refs().any(|k| k == compound_id))
         };
         self.compound_path
             .iter()

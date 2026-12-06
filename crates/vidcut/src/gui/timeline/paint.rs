@@ -761,9 +761,11 @@ fn clip(
             .unwrap_or_default();
         let told = c.audio.is_some() && assets.transcribed.contains(&c.media);
         let multicam = c.angle.is_some() && p.clip_compound(c).is_some_and(|k| k.multicam);
+        let selector = c.takes.is_some();
         let nested =
             (c.compound.as_deref()).is_some_and(|id| vidcut_core::ops::nested::is_nested(p, id));
-        let badges = f32::from(u8::from(told) + u8::from(multicam) + u8::from(nested));
+        let badges =
+            f32::from(u8::from(told) + u8::from(multicam) + u8::from(selector) + u8::from(nested));
         let room = x1 - left - 16.0 * badges - flag_room;
         let mut label = elide(&name, ((room - 8.0) / 6.5).max(3.0) as usize);
         if multicam {
@@ -774,6 +776,9 @@ fn clip(
         }
         if told {
             label = format!("{} {label}", egui_phosphor::regular::CHAT_TEXT);
+        }
+        if selector {
+            label = format!("{} {label}", egui_phosphor::regular::STACK);
         }
         let galley = painter.layout_no_wrap(label, FontId::proportional(11.0), Color32::WHITE);
         let pos = match below {
