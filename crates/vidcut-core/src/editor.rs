@@ -356,6 +356,10 @@ pub trait Env {
         crate::preferences::Editing::default().create_tracks_on_edit
     }
 
+    fn automation_glide_ms(&self) -> u32 {
+        crate::preferences::Editing::default().automation_glide_ms
+    }
+
     fn follows_edits(&self) -> bool {
         false
     }
@@ -2879,6 +2883,31 @@ fn resolve_clips(p: &Project, refs: &[ClipRef], playhead: Option<i64>) -> Result
     refs.iter().map(|r| resolve_clip(p, r, playhead)).collect()
 }
 
+fn flag_targets(
+    p: &Project,
+    media: Option<&OneOrMany<String>>,
+    clips: Option<&OneOrMany<ClipRef>>,
+    playhead: Option<i64>,
+) -> Result<Vec<String>> {
+    let mut ids = Vec::new();
+    for id in media.map(OneOrMany::to_vec).unwrap_or_default() {
+        ids.push(pool_item(p, &id)?.id.clone());
+    }
+    let refs = clips.map(OneOrMany::to_vec).unwrap_or_default();
+    for id in resolve_clips(p, &refs, playhead)? {
+        let c = p.clip(&id).expect("resolved");
+        let m = (p.pooled(&c.media))
+            .ok_or_else(|| Error::invalid(format!("{id} has no media to flag")))?;
+        ids.push(m.id.clone());
+    }
+    if ids.is_empty() {
+        return Err(Error::usage("give media or clips"));
+    }
+    let mut seen = HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    Ok(ids)
+}
+
 fn layer_of(timeline: bool, layer: Option<usize>) -> Result<usize> {
     match (timeline, layer) {
         (true, Some(_)) => Err(Error::usage(
@@ -4203,6 +4232,24 @@ fn edited(
                 None => ops::set_media_marks(p, media, Some(None), Some(None))?,
             }
             Value::Null
+        }
+        Request::MediaFlagsAdd {
+            media,
+            clips,
+            color,
+        } => {
+            let ids = flag_targets(p, media.as_ref(), clips.as_ref(), playhead)?;
+            ops::add_flag(p, &ids, color)?;
+            json!({ "media": ids })
+        }
+        Request::MediaFlagsClear {
+            media,
+            clips,
+            color,
+        } => {
+            let ids = flag_targets(p, media.as_ref(), clips.as_ref(), playhead)?;
+            ops::clear_flags(p, &ids, color.as_deref())?;
+            json!({ "media": ids })
         }
         Request::TapeMarksSet {
             mark_in,
@@ -5850,6 +5897,7 @@ fn edited(
             outputs: None,
             effects_in: None,
             inserts: None,
+            automation_armed: None,
             video_enabled: None,
             render_cache: None,
             sync_lock: None,
@@ -5918,6 +5966,7 @@ fn edited(
             outputs,
             effects_in,
             inserts,
+            automation_armed,
             download,
             video_enabled,
             render_cache,
@@ -5961,6 +6010,7 @@ fn edited(
                 format: *format,
                 effects_in: *effects_in,
                 inserts: inserts.clone(),
+                automation_armed: *automation_armed,
                 video_enabled: *video_enabled,
                 render_cache: *render_cache,
                 name: name.as_ref().map(|n| (!n.is_empty()).then(|| n.clone())),
@@ -6155,6 +6205,14 @@ fn edited(
         } => {
             ops::automation::draw(p, track, *param, points)?;
             Value::Null
+        }
+        Request::AutomationRecord { stop, moves } => {
+            let stop = match stop {
+                Some(t) => resolve(p, t, playhead)?,
+                None => playhead
+                    .ok_or_else(|| Error::usage("automation.record needs `stop` (no playhead)"))?,
+            };
+            ops::recording::record(p, moves, stop, env.automation_glide_ms())?
         }
         Request::AutomationClear { track, mode, at } => {
             let how = match mode {
@@ -8391,6 +8449,7 @@ fn add_media(
         sequence: probed.sequence,
         proxy: None,
         color: None,
+        flags: Vec::new(),
         camera: None,
         created: None,
         scene: None,
@@ -9626,6 +9685,7 @@ fn unpack_compound(
     at_project_rate(&inner, &mut t, &ids);
     for s in &mut t.tracks {
         s.automation = Default::default();
+        s.automation_armed = false;
     }
     let empty_tracks = HashMap::new();
     let ready = add_tracks(&mut inner, &t, true).and_then(|()| {
@@ -10270,6 +10330,7 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.pan = s.pan;
                 track.pan_on = s.pan_on;
                 track.automation = s.automation.clone();
+                track.automation_armed = s.automation_armed;
             }
         }
         let buses = p.buses().into_owned();
@@ -12654,6 +12715,20 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
     if let Some(on) = set.automation_follows_edit {
         p.settings.automation_follows_edit = on;
     }
+    if let Some(m) = set.automation_mode {
+        p.settings.automation_mode = m;
+    }
+    if let Some(t) = set.automation_touch {
+        p.settings.automation_touch = t;
+    }
+    if let Some(s) = set.automation_on_stop {
+        p.settings.automation_on_stop = s;
+    }
+    if let Some(list) = &set.automation_enables {
+        p.settings.automation_enables = (crate::automation::Param::ALL.into_iter())
+            .filter(|x| list.contains(x))
+            .collect();
+    }
     if let Some(d) = set.drop_frame.filter(|&d| d != p.settings.drop_frame) {
         if !p.compound_path.is_empty() {
             return Err(Error::invalid(
@@ -13127,6 +13202,7 @@ pub fn query(
                         v["pan_on"] = json!(t.pan_on);
                         v["inserts"] = json!(t.inserts);
                         v["effects_in"] = json!(t.effects_in);
+                        v["automation_armed"] = json!(t.automation_armed);
                         if p.compound_path.is_empty() {
                             v["outputs"] = json!(t.outputs);
                             v["sends"] = json!(t.sends);
@@ -14720,6 +14796,9 @@ fn media_json(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) -> Value {
     if let Some(c) = &m.color {
         v["color"] = json!(c);
     }
+    if !m.flags.is_empty() {
+        v["flags"] = json!(m.flags);
+    }
     if let Some(c) = &m.camera {
         v["camera"] = json!(c);
     }
@@ -14934,6 +15013,9 @@ fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
             }
             if !t.effects_in {
                 v["effects_in"] = json!(false);
+            }
+            if t.automation_armed {
+                v["automation_armed"] = json!(true);
             }
             if t.kind == crate::model::TrackKind::Video && !t.video_enabled {
                 v["video_enabled"] = json!(false);

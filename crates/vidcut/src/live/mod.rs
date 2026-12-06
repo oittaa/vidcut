@@ -92,6 +92,7 @@ pub enum GuiChange {
     Deselect,
     Target(String),
     Timeline(TimelineOptions),
+    AudioZoom(f64),
     Show(GuiPanel),
     Equalizer(String),
     Dynamics(String),
@@ -203,6 +204,8 @@ pub struct TimelineState {
     pub minimize_subtitles: bool,
     pub exclusive_solo: bool,
     pub multiview: bool,
+    pub flag_color: String,
+    pub hidden_flags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
@@ -244,6 +247,7 @@ pub struct GuiState {
     pub edits: Vec<EditPoint>,
     pub target: String,
     pub timeline: TimelineState,
+    pub audio_zoom: f64,
     pub windows: Vec<GuiPanel>,
     pub hidden_overlay: Option<GuiPanel>,
     pub jobs: Vec<String>,
@@ -722,6 +726,10 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
             .map(|p| p.editing)
             .unwrap_or_default()
             .create_tracks_on_edit,
+        automation_glide_ms: crate::preferences::load()
+            .map(|p| p.editing)
+            .unwrap_or_default()
+            .automation_glide_ms,
         switching_clips: crate::preferences::load()
             .map(|p| p.color.switching_clips)
             .unwrap_or_default(),
@@ -860,6 +868,10 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
             .map(|p| p.editing)
             .unwrap_or_default()
             .create_tracks_on_edit,
+        automation_glide_ms: crate::preferences::load()
+            .map(|p| p.editing)
+            .unwrap_or_default()
+            .automation_glide_ms,
         switching_clips: crate::preferences::load()
             .map(|p| p.color.switching_clips)
             .unwrap_or_default(),
@@ -1194,6 +1206,7 @@ struct Live {
     show_upscale: bool,
     decompose_on_edit: bool,
     create_tracks_on_edit: bool,
+    automation_glide_ms: u32,
     switching_clips: vidcut_core::preferences::SwitchingClips,
     show_thumbnails: bool,
     disable_thumbnail_refresh: bool,
@@ -1528,6 +1541,14 @@ impl Live {
                     .create_tracks_on_edit;
                 if self.create_tracks_on_edit != create_tracks_on_edit {
                     self.create_tracks_on_edit = create_tracks_on_edit;
+                    changed = true;
+                }
+                let automation_glide_ms = crate::preferences::load()
+                    .map(|p| p.editing)
+                    .unwrap_or_default()
+                    .automation_glide_ms;
+                if self.automation_glide_ms != automation_glide_ms {
+                    self.automation_glide_ms = automation_glide_ms;
                     changed = true;
                 }
                 let switching_clips = crate::preferences::load()
@@ -1933,6 +1954,7 @@ impl Live {
             show_upscale: self.show_upscale,
             decompose_on_edit: self.decompose_on_edit,
             create_tracks_on_edit: self.create_tracks_on_edit,
+            automation_glide_ms: self.automation_glide_ms,
             switching_clips: self.switching_clips,
             show_thumbnails: self.show_thumbnails,
             disable_thumbnail_refresh: self.disable_thumbnail_refresh,
@@ -4266,6 +4288,9 @@ impl Live {
                 self.gui_change(vec![GuiChange::Target(track)], |s| json!(s))
             }
             Request::GuiTimeline(o) => self.gui_change(vec![GuiChange::Timeline(o)], |s| json!(s)),
+            Request::GuiAudioZoom { seconds } => {
+                self.gui_change(vec![GuiChange::AudioZoom(seconds)], |s| json!(s))
+            }
             Request::GuiTrimEditor {
                 at,
                 track,

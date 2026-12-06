@@ -29,6 +29,7 @@ pub mod motion;
 pub mod normalize;
 pub mod picture;
 pub mod position_lock;
+pub mod recording;
 pub mod render;
 pub mod ripple;
 pub mod shared;
@@ -3470,6 +3471,47 @@ fn check_color(color: &str) -> Result<()> {
             MARKER_COLORS.join(", ")
         )))
     }
+}
+
+fn check_flag(color: &str) -> Result<()> {
+    match MARKER_COLORS.contains(&color) {
+        true => Ok(()),
+        false => Err(Error::invalid(format!(
+            "unknown flag color {color:?}; use one of {}",
+            MARKER_COLORS.join(", ")
+        ))),
+    }
+}
+
+fn flagged<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Media> {
+    (p.media.iter_mut())
+        .find(|m| m.id == id && !m.removed)
+        .ok_or_else(|| Error::not_found(format!("no media {id}")))
+}
+
+pub fn add_flag(p: &mut Project, ids: &[String], color: &str) -> Result<()> {
+    check_flag(color)?;
+    for id in ids {
+        let m = flagged(p, id)?;
+        if !m.flags.iter().any(|f| f == color) {
+            m.flags.push(color.to_string());
+            m.flags
+                .sort_by_key(|f| MARKER_COLORS.iter().position(|c| c == f));
+        }
+    }
+    Ok(())
+}
+
+pub fn clear_flags(p: &mut Project, ids: &[String], color: Option<&str>) -> Result<()> {
+    if let Some(c) = color {
+        check_flag(c)?;
+    }
+    for id in ids {
+        flagged(p, id)?
+            .flags
+            .retain(|f| color.is_some_and(|c| c != f));
+    }
+    Ok(())
 }
 
 fn check_duration(frames: i64) -> Result<()> {

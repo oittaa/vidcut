@@ -24,6 +24,8 @@ pub(super) struct PanOf {
     pan: f64,
     on: Option<bool>,
     automated: bool,
+    records: bool,
+    look: Option<egui::Color32>,
 }
 
 impl PanOf {
@@ -34,6 +36,8 @@ impl PanOf {
             pan: t.pan,
             on: Some(t.pan_on),
             automated: false,
+            records: false,
+            look: None,
         }
     }
 
@@ -45,6 +49,12 @@ impl PanOf {
         self
     }
 
+    pub(super) fn recording(mut self, records: bool, look: Option<egui::Color32>) -> Self {
+        self.records = records;
+        self.look = look;
+        self
+    }
+
     pub(super) fn bus(b: &Bus) -> Self {
         Self {
             id: b.id(),
@@ -52,6 +62,8 @@ impl PanOf {
             pan: b.pan,
             on: None,
             automated: false,
+            records: false,
+            look: None,
         }
     }
 
@@ -162,7 +174,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn pan_controls(&mut self, ui: &mut egui::Ui, it: PanOf) {
+    pub(super) fn pan_controls(&mut self, ui: &mut egui::Ui, it: PanOf) -> Option<f64> {
         let pan = match it.automated {
             true => it.pan,
             false => self.shown_pan(&it),
@@ -177,14 +189,15 @@ impl Workspace {
             painter.vline(rect.center().x, rect.y_range(), Stroke::new(1.0, c.line));
             let half = (rect.width() / 2.0 - DOT).max(1.0);
             let x = rect.center().x + half * (pan / *PAN.end()) as f32;
-            let color = match it.on {
-                Some(false) => c.text_dim,
+            let color = match (it.on, it.look) {
+                (Some(false), _) => c.text_dim,
+                (_, Some(look)) => look,
                 _ if it.automated => theme::AUTOMATION,
                 _ => c.selection,
             };
             painter.circle_filled(pos2(x, rect.center().y), DOT, color);
-            if it.automated {
-                return;
+            if it.automated && !it.records {
+                return None;
             }
             let r = r.on_hover_text("Drag To Pan, Double-Click To Open");
             if r.double_clicked() {
@@ -195,10 +208,19 @@ impl Workspace {
                 let to = (pan + moved).clamp(*PAN.start(), *PAN.end());
                 self.track_pan.dragging = Some((it.id.clone(), to));
             }
+            if it.records {
+                let held = (r.dragged()).then(|| self.shown_pan(&it));
+                if held.is_none() {
+                    self.track_pan.dragging = None;
+                }
+                return held;
+            }
             if r.drag_stopped() {
                 self.put_pan(&it, self.shown_pan(&it).round());
             }
-        });
+            None
+        })
+        .inner
     }
 
     pub(super) fn track_pan_window(&mut self, ctx: &egui::Context) {

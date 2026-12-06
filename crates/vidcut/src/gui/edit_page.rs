@@ -68,6 +68,8 @@ pub struct EditPage {
     pub left: Option<EditLeft>,
     pub inspector: bool,
     pub source: bool,
+    pub audio_track: bool,
+    pub audio_zoom: usize,
     pub keyframes: bool,
     pub key_window: bool,
     pub bin: Bin,
@@ -81,6 +83,8 @@ impl Default for EditPage {
             left: Some(EditLeft::Media),
             inspector: false,
             source: true,
+            audio_track: false,
+            audio_zoom: super::audio_track::USUAL_SPAN,
             keyframes: false,
             key_window: false,
             bin: Bin::Toolbox,
@@ -121,6 +125,7 @@ impl EditPage {
         match panel {
             GuiPanel::Inspector => self.inspector = true,
             GuiPanel::SourceViewer => self.source = true,
+            GuiPanel::AudioTrack => self.audio_track = true,
             GuiPanel::Keyframes => self.keyframes = true,
             _ => {
                 let Some((left, bin, index)) = Self::place(panel) else {
@@ -142,6 +147,7 @@ impl EditPage {
         match panel {
             GuiPanel::Inspector => self.inspector = false,
             GuiPanel::SourceViewer => self.source = false,
+            GuiPanel::AudioTrack => self.audio_track = false,
             GuiPanel::Keyframes => {
                 self.keyframes = false;
                 self.key_window = false;
@@ -168,6 +174,7 @@ impl EditPage {
         match panel {
             GuiPanel::Inspector => Some(self.inspector),
             GuiPanel::SourceViewer => Some(self.source),
+            GuiPanel::AudioTrack => Some(self.audio_track),
             GuiPanel::Keyframes => Some(self.keyframes),
             _ => Self::place(panel).map(|place| self.is_open(place)),
         }

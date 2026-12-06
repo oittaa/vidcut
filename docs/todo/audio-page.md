@@ -4,7 +4,6 @@
 - Convert to Linked Group for a stereo track.
 - Audio track layers, Range mode and sample editing.
 - Elastic Wave.
-- The arm button of the Mixer strip of a track.
 - Effect inserts: the Effects Order menu of a strip. Its orders: FX DY EQ (the default), FX EQ DY, DY EQ FX, DY FX EQ, EQ DY FX, EQ FX DY.
 - Effect inserts: Paste to Selected in the right-click menu of the name of a Mixer strip.
 - Effect inserts: the other effects of the "+" menu, the inserts of a bus and the Path Settings window.
@@ -50,13 +49,18 @@
 - The Sidechain of a track inside a compound clip. vidcut turns it off.
 - The Sidechain meter of the Dynamics window.
 - User presets of the Dynamics window: save, load and delete.
-- Automation: recording with Write, Trim, the Touch modes, On Stop, the Enables and the arm buttons.
+- Automation recording: measure where Event ends its hold, the length of the Return ramp, and the end of the Snap glide on a moving line.
+- Automation recording: measure Trim on a strip that is not armed, the Mute in Trim, and On Stop in Trim.
+- Automation recording: measure the defaults of the Mode, Touch and On Stop, and whether the project or the user keeps them.
+- Automation recording: measure how many keyframes a pass writes on a slow move.
+- Automation recording: the arm button in the track header.
+- Automation recording: hear the pan, a fader move over a silent old line, and an unmute over mute points, during a pass.
 - Automation: Ctrl+A on the line, a move of the keyframes of a range, and cut, copy, paste and nudge.
 - Focus mode and Range mode on the Audio page. A range selection sets the In and Out marks.
 - Measure the range trim and the Pencil: where the bounding keyframes go, and which keyframes a drawn line makes and removes.
 - Automation: Preview, Active Range, the Mix List and the Automation menu.
 - Measure whether Resolve keeps the Automation Follows Edit setting for each project or for each user.
-- Automation: the sends, the Dynamics, the EQ, the effects, the buses and the VCAs.
+- Automation: the sends, the Dynamics, the EQ, the effects, the buses and the VCAs, with their Enables.
 - Automation: a right-click on a control of the Mixer picks the control of the row.
 - Automation: points between two frames.
 - Automation: the ducking by level of a source hears the fader and mute automation of the source.
