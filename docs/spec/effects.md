@@ -618,6 +618,7 @@
     - Rec.709 Gamma 2.4: Rec.709 and Gamma 2.4. Rec.2020 Gamma 2.4: Rec.2020 and Gamma 2.4.
     - Rec.2100 ST2084: Rec.2020 and Rec.2100 ST2084.
     - Rec.2100 HLG: Rec.2020 and Rec.2100 HLG.
+    - DaVinci Wide Gamut: DaVinci Wide Gamut and DaVinci Intermediate.
     - As the output, Use timeline is the timeline color space too.
     - Use timeline as the input and as the output gives the input, bit-equal.
   - An OTIO export of Resolve does not hold the effect. A clip with the effect has only a Dynamic Zoom effect, off.
@@ -627,7 +628,9 @@
   - The four menus are Use timeline by default.
   - Use timeline is the timeline color space of the project (D50):
     - SDR: Rec.709 and Gamma 2.4.
-    - HDR PQ: Rec.2100 and Rec.2100 ST2084. HDR HLG: Rec.2100 and Rec.2100 HLG. The output takes the same rule.
+    - HDR PQ: Rec.2100 and Rec.2100 ST2084. HDR HLG: Rec.2100 and Rec.2100 HLG.
+    - DaVinci Wide Gamut: DaVinci Wide Gamut and DaVinci Intermediate.
+    - The output takes the same rule.
     - vidcut has no Rec.2020 Gamma 2.4 timeline.
   - Tone Mapping Method has None and Clip, and its default is None. Gamut Mapping Method has None and Clip ([todo](../todo/color-space-transform.md)).
     - Clip has Use Custom Max. Output and Max. Output. Max. Output is grey until Use Custom Max. Output is on.

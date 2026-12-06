@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use vidcut_av::player::{Config, ManualOutput, Player, Shown, SubtitleView};
 use vidcut_av::screen::scope::{LARGEST, SMALLEST, marks};
 use vidcut_av::screen::{Offscreen, Screen};
-use vidcut_core::model::Hdr;
 use vidcut_core::preferences::Scope;
 use vidcut_core::time::TimeSpec;
 use vidcut_core::{Error, Project, Result};
@@ -210,11 +209,7 @@ pub fn scope(
         "frame": frame.at,
         "width": image.width,
         "height": image.height,
-        "colors": match colors {
-            None => "sdr",
-            Some(Hdr::Pq) => "pq",
-            Some(Hdr::Hlg) => "hlg",
-        },
+        "colors": colors.name(),
         "scale": prefs.scale,
         "video_levels": prefs.video_levels,
         "marks": marks,

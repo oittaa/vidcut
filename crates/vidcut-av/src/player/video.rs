@@ -2,7 +2,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use vidcut_core::model::Hdr;
 use vidcut_core::render::{RenderPlan, VideoPiece, WHOLE};
 use vidcut_core::time::Rational;
 
@@ -51,7 +50,7 @@ enum Direction {
     Back,
 }
 
-type ReaderKey = (Rational, u32, u32, Option<Hdr>, bool);
+type ReaderKey = (Rational, u32, u32, vidcut_core::model::TimelineSpace, bool);
 
 struct Decoder {
     shared: Arc<Shared>,
@@ -672,8 +671,15 @@ impl Decoder {
     }
 
     fn new_reader(&mut self, p: &RenderPlan) -> VideoFrames {
-        let frames = VideoFrames::new(&[], p.fps, p.width, p.height, format::Pixel::YUV420P, None)
-            .with_timeline(p.colors);
+        let frames = VideoFrames::new(
+            &[],
+            p.fps,
+            p.width,
+            p.height,
+            format::Pixel::YUV420P,
+            vidcut_core::model::TimelineSpace::Sdr,
+        )
+        .with_timeline(p.colors);
         if !self.hardware {
             crate::debug!(
                 "player",

@@ -361,7 +361,7 @@ pub fn choose_metadata(
     if plan.changes_light() {
         return Some(metadata::choose_graded(v));
     }
-    let sdr = plan.colors.is_none();
+    let sdr = plan.colors.is_sdr();
     Some(metadata::choose(
         v,
         &plan.video,
@@ -436,16 +436,23 @@ fn frames_of(
     burn: (Vec<subtitles::Cue>, SubtitleStyle),
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<VideoFrames> {
-    let frames = VideoFrames::new(&plan.video, plan.fps, drawn.0, drawn.1, pixel, enc.hdr)
-        .written_at(written)
-        .in_frame((plan.width, plan.height))
-        .with_timeline(plan.colors)
-        .with_output_lut(plan.output_lut.as_deref())?
-        .with_timeline_grade(plan.timeline_grade.as_ref())
-        .with_fields(plan.fields)
-        .grading_from(plan.range.0)
-        .with_dynamic(enc.dynamic)
-        .with_burn(burn.0, burn.1, plan.height);
+    let frames = VideoFrames::new(
+        &plan.video,
+        plan.fps,
+        drawn.0,
+        drawn.1,
+        pixel,
+        vidcut_core::model::TimelineSpace::from_hdr(enc.hdr),
+    )
+    .written_at(written)
+    .in_frame((plan.width, plan.height))
+    .with_timeline(plan.colors)
+    .with_output_lut(plan.output_lut.as_deref())?
+    .with_timeline_grade(plan.timeline_grade.as_ref())
+    .with_fields(plan.fields)
+    .grading_from(plan.range.0)
+    .with_dynamic(enc.dynamic)
+    .with_burn(burn.0, burn.1, plan.height);
     Ok(match decoder {
         Some(d) => frames.decode_on(d.clone()),
         None => frames,
@@ -2399,7 +2406,7 @@ fn open_more(
     };
     let out = video::MoreOut {
         pixel,
-        target: enc.hdr,
+        target: vidcut_core::model::TimelineSpace::from_hdr(enc.hdr),
         written: ((w, h) != drawn).then_some((w, h)),
         alpha: v.alpha.then_some(v.alpha_mode),
         handoff,
@@ -2484,7 +2491,7 @@ fn plan_copies(
         Some("the timeline has a grade")
     } else if enc.dynamic.hdr10plus || enc.dynamic.dolby_vision {
         Some("the output gets HDR10+ or Dolby Vision metadata")
-    } else if plan.colors != enc.hdr {
+    } else if plan.colors != vidcut_core::model::TimelineSpace::from_hdr(enc.hdr) {
         Some("the timeline colors are not those of the output")
     } else if drawn != written || written != (plan.width, plan.height) {
         Some("the output size is not the timeline size")

@@ -8,7 +8,7 @@ use vidcut_core::export::AlphaOut;
 use vidcut_core::generators::Pattern;
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
-    AlphaMode, ColorSpace, Grade, Hdr, Retime, SubtitleStyle, Upscale, Upscaler,
+    AlphaMode, ColorSpace, Grade, Retime, SubtitleStyle, TimelineSpace, Upscale, Upscaler,
 };
 use vidcut_core::place::Placing;
 use vidcut_core::render::{Generated, Image, Placed, Shape, ShownTitle, Smooth, VideoPiece, WHOLE};
@@ -106,22 +106,22 @@ const GENERATED_KEPT: usize = 2;
 
 const TITLES_KEPT: usize = 2;
 
-pub(crate) type Form = (crate::screen::held::Depth, Option<Hdr>);
+pub(crate) type Form = (crate::screen::held::Depth, TimelineSpace);
 
-const PLAIN: Form = (crate::screen::held::Depth::Eight, None);
+const PLAIN: Form = (crate::screen::held::Depth::Eight, TimelineSpace::Sdr);
 
 fn form_of(f: &frame::Video) -> Form {
     (
         crate::screen::held::Depth::of(f),
-        crate::color::Source::of(f).hdr,
+        crate::color::Source::of(f).timeline_space(),
     )
 }
 
-fn upscale_form(upscaler: Upscaler, timeline: Option<Hdr>) -> Form {
+fn upscale_form(upscaler: Upscaler, timeline: TimelineSpace) -> Form {
     use crate::screen::held::Depth;
     match upscaler {
         Upscaler::AiFast | Upscaler::Macos => (Depth::Float, timeline),
-        Upscaler::AiSlow => (Depth::Float, None),
+        Upscaler::AiSlow => (Depth::Float, TimelineSpace::Sdr),
         _ => (Depth::Sixteen, timeline),
     }
 }
@@ -353,11 +353,16 @@ impl Source {
         reading: Reading,
         measure: bool,
         (color_space, upscale): (ColorSpace, Upscale),
+        wide_timeline: bool,
     ) -> Result<Source> {
         let video = pictures == Pictures::Video;
         let mut reader =
             VideoReader::open_as(input, decoder.filter(|_| video), pictures.reading(reading))?;
         reader.set_color_space(color_space);
+        let kept = crate::render_cache::kept(input);
+        if kept.is_some() && wide_timeline {
+            reader.set_wide_gamut(true);
+        }
         reader.keep_fields();
         let ahead_gpu = decoder.filter(|_| video).cloned();
         let fitting = Fitting::none();
@@ -408,7 +413,7 @@ impl Source {
             made: Lru::new(),
             how: Made::Source(None),
             upscaled: None,
-            kept: crate::render_cache::kept(input),
+            kept,
             skipped: false,
         };
         if pictures == Pictures::Still {
@@ -427,10 +432,14 @@ impl Source {
         decoder: Option<&crate::hw::GpuDecoder>,
         reading: Reading,
         measure: bool,
-        color_space: ColorSpace,
+        (color_space, wide_timeline): (ColorSpace, bool),
     ) -> Result<Source> {
         let mut reader = VideoReader::open_as(input, decoder, pictures.reading(reading))?;
         reader.set_color_space(color_space);
+        let kept = crate::render_cache::kept(input);
+        if kept.is_some() && wide_timeline {
+            reader.set_wide_gamut(true);
+        }
         reader.keep_fields();
         let ahead_gpu = decoder.cloned();
         let decoder = reader.gpu();
@@ -480,9 +489,37 @@ impl Source {
             made: Lru::new(),
             how: Made::Source(None),
             upscaled: None,
-            kept: crate::render_cache::kept(input),
+            kept,
             skipped: false,
         })
+    }
+
+    fn set_wide_gamut(&mut self, wide: bool) {
+        let wide = wide && self.kept.is_some();
+        if self.reader.wide_gamut() == wide {
+            return;
+        }
+        self.reader.set_wide_gamut(wide);
+        if let Some(r) = self.ahead.as_mut() {
+            r.set_wide_gamut(wide);
+        }
+        self.made.clear();
+        self.rgb.clear();
+        if let Some((f, _)) = self.current.as_mut() {
+            crate::color::mark_wide_gamut(f, wide);
+        }
+        if let Some((f, _)) = self.prev.as_mut() {
+            crate::color::mark_wide_gamut(f, wide);
+        }
+        if let Some((f, _)) = self.prev2.as_mut() {
+            crate::color::mark_wide_gamut(f, wide);
+        }
+        if let Some(f) = self.normalized.as_mut() {
+            crate::color::mark_wide_gamut(f, wide);
+        }
+        for f in &mut self.queued {
+            crate::color::mark_wide_gamut(f, wide);
+        }
     }
 
     fn seek(&mut self, target: f64) -> Result<()> {
@@ -642,7 +679,7 @@ impl Source {
     fn lut_on_drawing(
         &self,
         upscaled: Option<Upscaler>,
-        timeline: Option<Hdr>,
+        timeline: TimelineSpace,
     ) -> Option<crate::screen::Lut> {
         match upscaled {
             Some(u) if upscale_form(u, timeline).1 == timeline => None,
@@ -680,7 +717,7 @@ impl Source {
             .rgb
             .peek(&pts)
             .and_then(|d| d.colors.as_ref())
-            .filter(|(l, _)| l.plain(size) && l.form.1.is_none())
+            .filter(|(l, _)| l.plain(size) && l.form.1.is_sdr())
             .map(|(_, rgb)| frame_ref(rgb))
             .transpose()?;
         let held = match held {
@@ -1136,9 +1173,11 @@ impl Source {
             self.reader.first_pts().unwrap_or(0) as f64 * self.tick + (first as f64 - 0.5) / fps;
         let input = self.reader.input().clone();
         let space = self.reader.color_space();
+        let wide = self.reader.wide_gamut();
         if self.ahead.is_none() {
             let mut r = VideoReader::open_as(&input, self.gpu.as_ref(), reading)?;
             r.set_color_space(space);
+            r.set_wide_gamut(wide);
             r.keep_fields();
             self.ahead = Some(r);
         }
@@ -1154,7 +1193,7 @@ impl Source {
         prev: bool,
         target: (u32, u32),
         reading: Reading,
-        (upscaler, timeline): (Upscaler, Option<Hdr>),
+        (upscaler, timeline): (Upscaler, TimelineSpace),
     ) -> Result<Option<frame::Video>> {
         let rotation = self.reader.rotation();
         let (frame, _) = match prev {
@@ -1165,7 +1204,7 @@ impl Source {
         let Some((size, made)) = enlarged(shape_of(frame, rotation), target, upscaler) else {
             return Ok(None);
         };
-        let hdr = crate::color::Source::of(frame).hdr.is_some() && timeline.is_some();
+        let hdr = crate::color::Source::of(frame).hdr.is_some() && timeline.preserves_hdr();
         let path = self.reader.path();
         let file = path.file_name().unwrap_or(path.as_os_str()).display();
         if let Some(e) = crate::upscale::refusal(upscaler, size, hdr, &file.to_string()) {
@@ -1736,7 +1775,7 @@ impl FlatSide {
         }
     }
 
-    fn frame(&mut self, at: i64, colors: Option<Hdr>) -> Result<frame::Video> {
+    fn frame(&mut self, at: i64, colors: TimelineSpace) -> Result<frame::Video> {
         if let Some((_, f)) = self.last.as_ref().filter(|(k, _)| *k == at) {
             return frame_ref(f);
         }
@@ -1799,12 +1838,12 @@ impl ColorSides {
     fn picture(
         &mut self,
         pattern: Pattern,
-        colors: Option<Hdr>,
+        colors: TimelineSpace,
         look: &Look,
     ) -> Result<frame::Video> {
         self.on_this_gpu();
         let mut hash = std::hash::DefaultHasher::new();
-        (pattern, colors.is_some()).hash(&mut hash);
+        (pattern, colors).hash(&mut hash);
         let key = Some(hash.finish() as i64);
         let drawn = &mut self.drawn;
         let filled = || filled_generator(pattern, look.size, colors);
@@ -1844,8 +1883,8 @@ pub struct VideoFrames {
         std::collections::HashMap<std::path::PathBuf, std::sync::Arc<crate::light::LightAnalysis>>,
     last_dolby_vision: frame::Video,
     sources: Vec<super::SourceNote>,
-    out: (format::Pixel, Option<Hdr>),
-    timeline: Option<Hdr>,
+    out: (format::Pixel, TimelineSpace),
+    timeline: TimelineSpace,
     titled: Lru<crate::player::titles::Placing, (frame::Video, [i32; 2]), TITLES_KEPT>,
     subtitles: crate::player::Subtitles,
     timeline_height: u32,
@@ -1988,7 +2027,7 @@ fn dress(
 
 pub(crate) struct MoreOut {
     pub(crate) pixel: format::Pixel,
-    pub(crate) target: Option<Hdr>,
+    pub(crate) target: TimelineSpace,
     pub(crate) written: Option<(u32, u32)>,
     pub(crate) alpha: Option<AlphaOut>,
     pub(crate) handoff: Option<Handoff>,
@@ -1997,7 +2036,7 @@ pub(crate) struct MoreOut {
 
 struct DrawnMore {
     pixel: format::Pixel,
-    target: Option<Hdr>,
+    target: TimelineSpace,
     encoder: Option<Handoff>,
     writing: crate::screen::Writing,
     through_memory: Option<String>,
@@ -2092,7 +2131,7 @@ impl Drawer {
         titles: &[crate::player::TitleOver],
         layers: crate::screen::Layers<'_>,
         (w, h): (u32, u32),
-        (pixel, colors): (format::Pixel, (Option<Hdr>, Option<Hdr>)),
+        (pixel, colors): (format::Pixel, (TimelineSpace, TimelineSpace)),
     ) -> Result<frame::Video> {
         let clock = Instant::now();
         self.screen
@@ -2107,7 +2146,7 @@ impl Drawer {
     fn planes(
         &mut self,
         pixel: format::Pixel,
-        colors: (Option<Hdr>, Option<Hdr>),
+        colors: (TimelineSpace, TimelineSpace),
     ) -> Result<frame::Video> {
         let to = Planes {
             writing: None,
@@ -2117,7 +2156,7 @@ impl Drawer {
         to.made(&self.on.gpu, &mut self.screen, pixel, colors)
     }
 
-    pub(crate) fn more_frames(&mut self, timeline: Option<Hdr>) -> Result<Vec<frame::Video>> {
+    pub(crate) fn more_frames(&mut self, timeline: TimelineSpace) -> Result<Vec<frame::Video>> {
         let clock = Instant::now();
         let (gpu, screen) = (&self.on.gpu, &mut self.screen);
         let out = (self.more.iter_mut())
@@ -2151,7 +2190,7 @@ impl Planes<'_> {
         gpu: &crate::screen::Gpu,
         screen: &mut crate::screen::Screen,
         pixel: format::Pixel,
-        colors: (Option<Hdr>, Option<Hdr>),
+        colors: (TimelineSpace, TimelineSpace),
     ) -> Result<frame::Video> {
         let handed = match (self.encoder, &self.through_memory) {
             (Some(Handoff::Cuda(device, frames)), None) => Some(screen.encoded_in(
@@ -2233,9 +2272,14 @@ impl Single {
             .with_alpha_mode(alpha)
             .with_lut(lut.cloned());
         let picture = std::sync::Arc::new(picture);
-        let layers = (&[][..], &[][..], None);
-        self.drawer
-            .frame(&picture, &[], layers, size, (pixel, (None, None)))
+        let layers = (&[][..], &[][..], TimelineSpace::Sdr);
+        self.drawer.frame(
+            &picture,
+            &[],
+            layers,
+            size,
+            (pixel, (TimelineSpace::Sdr, TimelineSpace::Sdr)),
+        )
     }
 
     fn on_offscreen(&self) -> bool {
@@ -2352,7 +2396,7 @@ impl VideoFrames {
         width: u32,
         height: u32,
         pixel: format::Pixel,
-        target: Option<Hdr>,
+        target: TimelineSpace,
     ) -> Self {
         Self {
             pieces: pieces.to_vec(),
@@ -2386,7 +2430,7 @@ impl VideoFrames {
             last_dolby_vision: frame::Video::empty(),
             sources: Vec::new(),
             out: (pixel, target),
-            timeline: None,
+            timeline: TimelineSpace::Sdr,
             titled: Lru::new(),
             subtitles: Default::default(),
             timeline_height: height,
@@ -2438,7 +2482,7 @@ impl VideoFrames {
         self.drawer.as_ref().and_then(Drawer::through_memory)
     }
 
-    pub fn with_timeline(mut self, timeline: Option<Hdr>) -> Self {
+    pub fn with_timeline(mut self, timeline: TimelineSpace) -> Self {
         self.timeline = timeline;
         self
     }
@@ -3141,7 +3185,7 @@ impl VideoFrames {
     fn generated_frame(&mut self, pattern: Pattern) -> Result<frame::Video> {
         let colors = self.timeline;
         let mut out = match (pattern, colors) {
-            (Pattern::SolidColor(color), None) => frame_ref(self.colored(color))?,
+            (Pattern::SolidColor(color), TimelineSpace::Sdr) => frame_ref(self.colored(color))?,
             _ => {
                 let key = (pattern, self.made_size());
                 if !self.generated.contains(&key) {
@@ -3225,7 +3269,7 @@ impl VideoFrames {
                     self.decoder.as_ref(),
                     self.maker.reading(),
                     self.measures(&input),
-                    *color_space,
+                    (*color_space, self.timeline.is_wide()),
                 )?;
                 self.open.push(bare);
                 self.open.len() - 1
@@ -3256,7 +3300,7 @@ impl VideoFrames {
             let mut f = frame::Video::new(format::Pixel::YUVA444P12LE, w, h);
             fill_black(&mut f)?;
             f.data_mut(3).fill(0);
-            crate::color::tag_frame(&mut f, None);
+            crate::color::tag_frame(&mut f, TimelineSpace::Sdr);
             self.clear = Some(f);
         }
         Ok(self.clear.as_ref().expect("just set"))
@@ -3267,7 +3311,7 @@ impl VideoFrames {
             let (w, h, pix) = self.maker.out();
             let mut f = frame::Video::new(pix, w, h);
             fill_black(&mut f)?;
-            crate::color::tag_frame(&mut f, None);
+            crate::color::tag_frame(&mut f, TimelineSpace::Sdr);
             self.black = Some(f);
         }
         Ok(self.black.as_ref().expect("just set"))
@@ -3364,6 +3408,7 @@ impl VideoFrames {
                                 self.maker.reading(),
                                 self.measures(&input),
                                 (*color_space, *upscale),
+                                self.timeline.is_wide(),
                             )?,
                         },
                     };
@@ -3373,6 +3418,7 @@ impl VideoFrames {
                 }
             };
             taken[s] = true;
+            self.open[s].set_wide_gamut(self.timeline.is_wide());
             self.open[s].set_retime(*retime);
             self.open[s].set_lut(lut, *alpha_mode == AlphaMode::Premultiplied);
             if !(pace.speed() < 0.0 && !still) {
@@ -3491,6 +3537,7 @@ impl VideoFrames {
                 });
                 return;
             }
+            let wide = self.timeline.is_wide();
             self.ahead.start(slot(j, i), key, move || {
                 Source::open(
                     &input,
@@ -3502,6 +3549,7 @@ impl VideoFrames {
                     reading,
                     measure,
                     (color_space, upscale),
+                    wide,
                 )
             });
             return;
@@ -4103,7 +4151,7 @@ impl VideoFrames {
                 let sides = &mut self.color_sides;
                 let mut alpha = |flat: Option<&frame::Video>| match flat {
                     Some(f) => sides.flat(f, &through),
-                    None => sides.picture(Pattern::SolidColor([255; 3]), None, &look),
+                    None => sides.picture(Pattern::SolidColor([255; 3]), TimelineSpace::Sdr, &look),
                 };
                 let (ma, mb) = (alpha(fa.as_ref())?, alpha(fb.as_ref())?);
                 let by = Retime::FrameBlend;
@@ -4348,12 +4396,12 @@ fn filled(color: [u8; 3], (w, h): (u32, u32)) -> frame::Video {
         let n = row.len().min(line.len());
         line[..n].copy_from_slice(&row[..n]);
     }
-    crate::color::tag_frame(&mut f, None);
+    crate::color::tag_frame(&mut f, TimelineSpace::Sdr);
     f
 }
 
-fn filled_generator(pattern: Pattern, (w, h): (u32, u32), colors: Option<Hdr>) -> frame::Video {
-    if let (Pattern::SolidColor(color), None) = (pattern, colors) {
+fn filled_generator(pattern: Pattern, (w, h): (u32, u32), colors: TimelineSpace) -> frame::Video {
+    if let (Pattern::SolidColor(color), TimelineSpace::Sdr) = (pattern, colors) {
         return filled(color, (w, h));
     }
     let mut f = frame::Video::new(format::Pixel::RGBAF32LE, w, h);
@@ -4438,7 +4486,7 @@ pub(crate) fn fill_black(f: &mut frame::Video) -> Result<()> {
 mod tests {
     use std::time::Duration;
 
-    use vidcut_core::model::{Hdr, Upscaler};
+    use vidcut_core::model::{TimelineSpace, Upscaler};
 
     use super::{fill_black, staying, upscale_form};
     use crate::ffmpeg::{format::Pixel, frame};
@@ -4447,24 +4495,36 @@ mod tests {
     #[test]
     fn ai_fast_upscales_in_the_timeline_colors_in_float() {
         assert_eq!(
-            upscale_form(Upscaler::AiFast, Some(Hdr::Pq)),
-            (Depth::Float, Some(Hdr::Pq))
+            upscale_form(Upscaler::AiFast, TimelineSpace::Pq),
+            (Depth::Float, TimelineSpace::Pq)
         );
     }
 
     #[test]
     fn the_macos_scaler_upscales_in_the_timeline_colors_in_float() {
         assert_eq!(
-            upscale_form(Upscaler::Macos, Some(Hdr::Pq)),
-            (Depth::Float, Some(Hdr::Pq))
+            upscale_form(Upscaler::Macos, TimelineSpace::Pq),
+            (Depth::Float, TimelineSpace::Pq)
         );
     }
 
     #[test]
     fn ai_slow_upscales_sdr_in_float() {
         assert_eq!(
-            upscale_form(Upscaler::AiSlow, Some(Hdr::Pq)),
-            (Depth::Float, None)
+            upscale_form(Upscaler::AiSlow, TimelineSpace::Pq),
+            (Depth::Float, TimelineSpace::Sdr)
+        );
+        assert_eq!(
+            upscale_form(Upscaler::AiSlow, TimelineSpace::DaVinciWideGamut),
+            (Depth::Float, TimelineSpace::Sdr)
+        );
+    }
+
+    #[test]
+    fn ai_fast_upscales_davinci_wide_gamut_in_float() {
+        assert_eq!(
+            upscale_form(Upscaler::AiFast, TimelineSpace::DaVinciWideGamut),
+            (Depth::Float, TimelineSpace::DaVinciWideGamut)
         );
     }
 

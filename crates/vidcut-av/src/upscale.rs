@@ -45,13 +45,17 @@ pub fn off_here(_upscaler: Upscaler) -> bool {
     false
 }
 
-pub fn unfit(m: &Media, upscaler: Upscaler, timeline: Option<Hdr>) -> Option<&'static str> {
+pub fn unfit(
+    m: &Media,
+    upscaler: Upscaler,
+    timeline: vidcut_core::model::TimelineSpace,
+) -> Option<&'static str> {
     if off_here(upscaler) {
         return Some("pictures on macOS");
     }
     let v = m.video_as_read()?;
     let from = crate::export::video::display_of(shape_of(&v));
-    why_not(upscaler, from, v.hdr.is_some() && timeline.is_some())
+    why_not(upscaler, from, v.hdr.is_some() && timeline.preserves_hdr())
 }
 
 const HDR_IN_HDR: &str = "HDR pictures in an HDR timeline";
@@ -496,7 +500,7 @@ fn enlarging<'a>(p: &'a Project, plans: &[&RenderPlan]) -> Vec<Enlarging<'a>> {
                     upscaler: upscale.upscaler,
                     from,
                     made,
-                    hdr: hdr.is_some() && plan.colors.is_some(),
+                    hdr: hdr.is_some() && plan.colors.preserves_hdr(),
                 });
             }
         }

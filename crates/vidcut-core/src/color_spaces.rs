@@ -1,4 +1,4 @@
-use crate::model::{Hdr, TransformGamma, TransformSpace};
+use crate::model::{TimelineSpace, TransformGamma, TransformSpace};
 
 pub type Xy = [f64; 2];
 pub type Matrix = [[f64; 3]; 3];
@@ -19,12 +19,35 @@ pub const BT709: [Xy; 3] = [[0.640, 0.330], [0.300, 0.600], [0.150, 0.060]];
 pub const SMPTE170M: [Xy; 3] = [[0.630, 0.340], [0.310, 0.595], [0.155, 0.070]];
 pub const P3: [Xy; 3] = [[0.680, 0.320], [0.265, 0.690], [0.150, 0.060]];
 pub const BT2020: [Xy; 3] = [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]];
+pub const DAVINCI_WIDE_GAMUT: [Xy; 3] = [[0.8000, 0.3130], [0.1682, 0.9877], [0.0790, -0.1155]];
 pub const IDENTITY: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 pub const BT2020_LUMA: [f64; 3] = [0.2627, 0.6780, 0.0593];
 pub const HLG_GAMMA: f64 = 1.2;
 pub const REFERENCE_WHITE: f64 = 203.0;
 pub const SDR_PEAK: f64 = 100.0;
 pub const HDR_TOP_MARGIN: f64 = 2.0;
+pub const DI_A: f64 = 0.0075;
+pub const DI_B: f64 = 7.0;
+pub const DI_C: f64 = 0.07329248;
+pub const DI_M: f64 = 10.44426855;
+pub const DI_LIN_CUT: f64 = 0.00262409;
+pub const DI_LOG_CUT: f64 = 0.02740668;
+
+pub fn di_encode(l: f64) -> f64 {
+    if l <= DI_LIN_CUT {
+        l * DI_M
+    } else {
+        ((l + DI_A).log2() + DI_B) * DI_C
+    }
+}
+
+pub fn di_decode(c: f64) -> f64 {
+    if c <= DI_LOG_CUT {
+        c / DI_M
+    } else {
+        2.0_f64.powf(c / DI_C - DI_B) - DI_A
+    }
+}
 const PQ_PEAK: f64 = 10000.0;
 const HLG_PEAK: f64 = 1000.0;
 const NOMINAL_PEAK: f64 = 1000.0;
@@ -360,11 +383,12 @@ fn canon(a: f64, c: f64, high: f64, low: f64, line: (f64, f64, f64)) -> Curve {
 }
 
 impl TransformGamma {
-    pub fn on(self, timeline: Option<Hdr>) -> Self {
+    pub fn on(self, timeline: TimelineSpace) -> Self {
         match (self, timeline) {
-            (Self::UseTimeline, None) => Self::Gamma24,
-            (Self::UseTimeline, Some(Hdr::Pq)) => Self::Rec2100St2084,
-            (Self::UseTimeline, Some(Hdr::Hlg)) => Self::Rec2100Hlg,
+            (Self::UseTimeline, TimelineSpace::Sdr) => Self::Gamma24,
+            (Self::UseTimeline, TimelineSpace::Pq) => Self::Rec2100St2084,
+            (Self::UseTimeline, TimelineSpace::Hlg) => Self::Rec2100Hlg,
+            (Self::UseTimeline, TimelineSpace::DaVinciWideGamut) => Self::DaVinciIntermediate,
             (gamma, _) => gamma,
         }
     }
@@ -372,7 +396,7 @@ impl TransformGamma {
     pub fn curve(self) -> Curve {
         use TransformGamma as G;
         match self {
-            G::UseTimeline => self.on(None).curve(),
+            G::UseTimeline => self.on(TimelineSpace::Sdr).curve(),
             G::Linear => Curve::Linear,
             G::Gamma22 => Curve::Power {
                 gamma: 2.2,
@@ -488,13 +512,13 @@ impl TransformGamma {
             ),
             G::DaVinciIntermediate => Curve::Log {
                 a: 1.0,
-                b: 0.0075,
-                c: 0.07329248 / LOG10_2,
-                d: 7.0 * 0.07329248,
-                e: 10.44426855,
+                b: DI_A,
+                c: DI_C / LOG10_2,
+                d: DI_B * DI_C,
+                e: DI_M,
                 f: 0.0,
-                cut: 0.00262409,
-                code_cut: 0.02740668,
+                cut: DI_LIN_CUT,
+                code_cut: DI_LOG_CUT,
                 top: None,
             },
             G::DjiDLog => Curve::Log {
@@ -586,7 +610,7 @@ impl TransformGamma {
     pub fn light(self) -> Light {
         use TransformGamma as G;
         match self {
-            G::UseTimeline => self.on(None).light(),
+            G::UseTimeline => self.on(TimelineSpace::Sdr).light(),
             G::Linear => Light::Linear,
             G::Gamma22 | G::Gamma24 | G::Gamma25 | G::Gamma26 | G::Srgb | G::AdobeRgb | G::Dci => {
                 Light::Display
@@ -615,10 +639,11 @@ impl TransformGamma {
 }
 
 impl TransformSpace {
-    pub fn on(self, timeline: Option<Hdr>) -> Self {
+    pub fn on(self, timeline: TimelineSpace) -> Self {
         match (self, timeline) {
-            (Self::UseTimeline, None) => Self::Rec709,
-            (Self::UseTimeline, Some(_)) => Self::Rec2100,
+            (Self::UseTimeline, TimelineSpace::Sdr) => Self::Rec709,
+            (Self::UseTimeline, TimelineSpace::Pq | TimelineSpace::Hlg) => Self::Rec2100,
+            (Self::UseTimeline, TimelineSpace::DaVinciWideGamut) => Self::DaVinciWideGamut,
             (space, _) => space,
         }
     }
@@ -636,7 +661,7 @@ impl TransformSpace {
             S::AcesAp0 => [[0.7347, 0.2653], [0.0, 1.0], [0.0001, -0.077]],
             S::AcesAp1 => [[0.713, 0.293], [0.165, 0.830], [0.128, 0.044]],
             S::XyzCie | S::Dcdm => [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]],
-            S::UseTimeline => return self.on(None).primaries(),
+            S::UseTimeline => return self.on(TimelineSpace::Sdr).primaries(),
             S::Rec709 | S::Srgb => BT709,
             S::Rec2020 | S::Rec2100 => BT2020,
             S::P3D60 | S::P3D65 | S::P3Dci => P3,
@@ -651,7 +676,7 @@ impl TransformSpace {
                 [0.1005841, -0.0820452],
             ],
             S::CanonCinemaGamut => [[0.740, 0.270], [0.170, 1.140], [0.080, -0.100]],
-            S::DaVinciWideGamut => [[0.8000, 0.3130], [0.1682, 0.9877], [0.0790, -0.1155]],
+            S::DaVinciWideGamut => DAVINCI_WIDE_GAMUT,
             S::DjiDGamut => [[0.71, 0.31], [0.21, 0.88], [0.09, -0.08]],
             S::PanasonicVGamut => [[0.730, 0.280], [0.165, 0.840], [0.100, -0.030]],
             S::RedWideGamutRgb => [
@@ -670,5 +695,69 @@ impl TransformSpace {
             Self::Dcdm => DCI_WHITE,
             _ => self.primaries().1,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn davinci_intermediate_encode_matches_published_values() {
+        for (lin, want) in [
+            (0.0, 0.0),
+            (-0.01, -0.104_442_685_5),
+            (0.002_624_09, 0.027_406_70),
+            (0.18, 0.336_043_27),
+            (1.0, 0.513_837_44),
+            (10.0, 0.756_598_98),
+            (100.0, 1.0),
+        ] {
+            let enc = di_encode(lin);
+            assert!((enc - want).abs() < 1e-6, "encode({lin}) = {enc}");
+        }
+    }
+
+    #[test]
+    fn davinci_intermediate_decode_matches_published_values() {
+        for (code, want) in [
+            (0.0, 0.0),
+            (-0.104_442_685_5, -0.01),
+            (0.027_406_70, 0.002_624_09),
+            (0.336_043_27, 0.18),
+            (0.513_837_44, 1.0),
+            (0.756_598_98, 10.0),
+            (1.0, 100.0),
+        ] {
+            let dec = di_decode(code);
+            assert!((dec - want).abs() < 1e-4, "decode({code}) = {dec}");
+        }
+    }
+
+    #[test]
+    fn davinci_wide_gamut_to_xyz_matches_published_matrix() {
+        let m = to_xyz(DAVINCI_WIDE_GAMUT, D65);
+        let want = [
+            [0.700_622_39, 0.148_774_82, 0.101_058_72],
+            [0.274_118_51, 0.873_631_90, -0.147_750_41],
+            [-0.098_962_91, -0.137_895_33, 1.325_915_99],
+        ];
+        for r in 0..3 {
+            for c in 0..3 {
+                assert!((m[r][c] - want[r][c]).abs() < 1e-6, "{m:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn use_timeline_resolves_for_davinci_wide_gamut() {
+        assert_eq!(
+            TransformSpace::UseTimeline.on(TimelineSpace::DaVinciWideGamut),
+            TransformSpace::DaVinciWideGamut
+        );
+        assert_eq!(
+            TransformGamma::UseTimeline.on(TimelineSpace::DaVinciWideGamut),
+            TransformGamma::DaVinciIntermediate
+        );
     }
 }

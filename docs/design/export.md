@@ -83,8 +83,9 @@ GPU preferences:
 Colors:
 
 - `export::choose_colors` picks the dynamic range and the bit depth that the settings leave open (spec D44).
-- The dynamic range follows the timeline color space of the plan (`RenderPlan::colors`).
+- The dynamic range follows the timeline color space of the plan (`RenderPlan::colors`, `TimelineSpace`).
   - With Auto, 8 bits that are set, or that the codec or profile fixes, make the export SDR.
+  - On `TimelineSpace::DaVinciWideGamut`, Auto exports HDR when most of the picture is HDR, else SDR.
 - `render::timeline_colors` resolves the timeline color space. With Auto, the timeline is HDR when most of its picture is HDR.
   - A plan of the whole timeline counts its own pictures. For a plan of a range, `render::auto_colors` counts the pictures of the whole timeline.
 - The bit depth:

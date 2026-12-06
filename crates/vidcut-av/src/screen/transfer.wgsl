@@ -8,7 +8,22 @@ fn hlg_signal(l: vec3<f32>) -> vec3<f32> {
     return select(high, sign(l) * sqrt(3.0 * abs(l)), l <= vec3<f32>(1.0 / 12.0));
 }
 
+fn di_decode(c: vec3<f32>) -> vec3<f32> {
+    let lin = c / 10.44426855;
+    let log_part = pow(vec3<f32>(2.0), c / 0.07329248 - vec3<f32>(7.0)) - vec3<f32>(0.0075);
+    return select(lin, log_part, c > vec3<f32>(0.02740668));
+}
+
+fn di_encode(l: vec3<f32>) -> vec3<f32> {
+    let lin = l * 10.44426855;
+    let log_part = (log2(max(l + vec3<f32>(0.0075), vec3<f32>(1e-30))) + vec3<f32>(7.0)) * 0.07329248;
+    return select(lin, log_part, l > vec3<f32>(0.00262409));
+}
+
 fn decode(c_in: vec3<f32>, transfer: u32, scale: f32) -> vec3<f32> {
+    if transfer == 3u {
+        return di_decode(c_in) * scale;
+    }
     var c = max(c_in, vec3<f32>(0.0));
     if transfer == 1u {
         let e = pow(c, vec3<f32>(1.0 / 78.84375));

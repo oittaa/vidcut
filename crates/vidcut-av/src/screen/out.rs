@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use vidcut_core::model::Hdr;
+use vidcut_core::model::TimelineSpace;
 
 use super::shared::Shared;
 use super::{Gpu, Screen, Wide, begin, transfer_of};
@@ -309,16 +309,12 @@ fn plane_size(p: &Plane, (w, h): (u32, u32)) -> (u32, u32) {
     (sub(w, p.sub.0), sub(h, p.sub.1))
 }
 
-fn params(layout: &Layout, plane: &Plane, (from, to): (Option<Hdr>, Option<Hdr>)) -> Vec<u8> {
-    let colors = crate::color::shader_colors(crate::color::Colors {
-        matrix: crate::color::Matrix::Bt2020,
-        full_range: false,
-        hdr: from,
-    });
+fn params(layout: &Layout, plane: &Plane, (from, to): (TimelineSpace, TimelineSpace)) -> Vec<u8> {
+    let colors = crate::color::timeline_shader(from);
     let g = crate::color::output_gamut(from, to);
     let (kr, kb) = match to {
-        Some(_) => (0.2627, 0.0593),
-        None => (0.2126, 0.0722),
+        TimelineSpace::Pq | TimelineSpace::Hlg => (0.2627, 0.0593),
+        TimelineSpace::Sdr | TimelineSpace::DaVinciWideGamut => (0.2126, 0.0722),
     };
     let floats: [[f64; 4]; 5] = [
         colors.tone,
@@ -385,8 +381,8 @@ struct Made {
 type Key = (
     format::Pixel,
     (u32, u32),
-    Option<Hdr>,
-    Option<Hdr>,
+    TimelineSpace,
+    TimelineSpace,
     Target,
     u32,
 );
@@ -534,7 +530,7 @@ impl Screen {
         &mut self,
         gpu: &Gpu,
         pixel: format::Pixel,
-        colors: (Option<Hdr>, Option<Hdr>),
+        colors: (TimelineSpace, TimelineSpace),
         sink: Sink<'_>,
     ) -> Result<frame::Video> {
         let mut own = std::mem::take(&mut self.writing);
@@ -548,7 +544,7 @@ impl Screen {
         writing: Option<&mut Writing>,
         gpu: &Gpu,
         pixel: format::Pixel,
-        colors: (Option<Hdr>, Option<Hdr>),
+        colors: (TimelineSpace, TimelineSpace),
         sink: Sink<'_>,
     ) -> Result<frame::Video> {
         match writing {
@@ -562,7 +558,7 @@ impl Screen {
         writing: &mut Writing,
         gpu: &Gpu,
         pixel: format::Pixel,
-        colors: (Option<Hdr>, Option<Hdr>),
+        colors: (TimelineSpace, TimelineSpace),
         sink: Sink<'_>,
     ) -> Result<frame::Video> {
         let drawn = self
@@ -580,9 +576,9 @@ impl Screen {
             if writing
                 .whole
                 .as_ref()
-                .is_none_or(|w| w.size != size || w.hdr != drawn.hdr)
+                .is_none_or(|w| w.size != size || w.colors != drawn.colors)
             {
-                writing.whole = Some(Wide::new(gpu, size, drawn.hdr));
+                writing.whole = Some(Wide::new(gpu, size, drawn.colors));
             }
         }
         let whole = writing.written.and(writing.whole.as_ref());
@@ -938,7 +934,7 @@ fn made(
     layout: &Layout,
     plane: &Plane,
     size: (u32, u32),
-    colors: (Option<Hdr>, Option<Hdr>),
+    colors: (TimelineSpace, TimelineSpace),
     offset: u64,
     (target, direct_held): (Target, bool),
 ) -> Made {

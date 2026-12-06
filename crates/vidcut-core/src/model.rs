@@ -1988,11 +1988,79 @@ pub enum TimelineColors {
     Pq,
     /// HDR in BT.2100 HLG.
     Hlg,
+    /// DaVinci Wide Gamut with DaVinci Intermediate log encoding.
+    #[serde(rename = "davinci_wide_gamut")]
+    DaVinciWideGamut,
 }
 
 impl TimelineColors {
     pub fn is_auto(&self) -> bool {
         *self == Self::Auto
+    }
+}
+
+/// A resolved timeline color space: the space every mix, grade and effect
+/// works in (decision D50).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TimelineSpace {
+    /// SDR in BT.709.
+    #[default]
+    Sdr,
+    /// HDR in BT.2100 PQ.
+    Pq,
+    /// HDR in BT.2100 HLG.
+    Hlg,
+    /// DaVinci Wide Gamut with DaVinci Intermediate log encoding.
+    #[serde(rename = "davinci_wide_gamut")]
+    DaVinciWideGamut,
+}
+
+impl TimelineSpace {
+    pub fn is_sdr(&self) -> bool {
+        *self == Self::Sdr
+    }
+
+    pub fn is_wide(self) -> bool {
+        self == Self::DaVinciWideGamut
+    }
+
+    pub fn preserves_hdr(self) -> bool {
+        !self.is_sdr()
+    }
+
+    pub fn hdr(self) -> Option<Hdr> {
+        match self {
+            Self::Pq => Some(Hdr::Pq),
+            Self::Hlg => Some(Hdr::Hlg),
+            Self::Sdr | Self::DaVinciWideGamut => None,
+        }
+    }
+
+    pub fn from_hdr(hdr: Option<Hdr>) -> Self {
+        match hdr {
+            None => Self::Sdr,
+            Some(Hdr::Pq) => Self::Pq,
+            Some(Hdr::Hlg) => Self::Hlg,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Sdr => "sdr",
+            Self::Pq => "pq",
+            Self::Hlg => "hlg",
+            Self::DaVinciWideGamut => "davinci_wide_gamut",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Sdr => "SDR",
+            Self::Pq => "HDR PQ",
+            Self::Hlg => "HDR HLG",
+            Self::DaVinciWideGamut => "DaVinci Wide Gamut",
+        }
     }
 }
 
@@ -10768,8 +10836,9 @@ impl TransformGamutMapping {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TransformSpace {
-    /// The color space of the timeline: `rec709` in an SDR timeline and
-    /// `rec2100` in an HDR timeline.
+    /// The color space of the timeline: `rec709` in an SDR timeline,
+    /// `rec2100` in an HDR timeline and `davinci_wide_gamut` in a
+    /// DaVinci Wide Gamut timeline.
     #[default]
     UseTimeline,
     /// ACES AP0, of ACES2065-1, with the ACES white.
@@ -10894,8 +10963,8 @@ impl TransformSpace {
 #[serde(rename_all = "snake_case")]
 pub enum TransformGamma {
     /// The curve of the timeline: `gamma24` in an SDR timeline,
-    /// `rec2100_st2084` in a PQ timeline and `rec2100_hlg` in an HLG
-    /// timeline.
+    /// `rec2100_st2084` in a PQ timeline, `rec2100_hlg` in an HLG
+    /// timeline and `davinci_intermediate` in a DaVinci Wide Gamut timeline.
     #[default]
     UseTimeline,
     /// ACEScct, of Academy S-2016-001.
@@ -12221,7 +12290,7 @@ impl ColorSpaceTransform {
         self.hdr_standard_conversion.unwrap_or(true)
     }
 
-    pub fn on_timeline(&self, timeline: Option<Hdr>) -> Self {
+    pub fn on_timeline(&self, timeline: TimelineSpace) -> Self {
         Self {
             input_color_space: Some(self.input_space().on(timeline)),
             input_gamma: Some(self.input_curve().on(timeline)),
@@ -12670,7 +12739,7 @@ pub enum PictureTool {
 }
 
 impl Picture {
-    pub fn on_timeline(&mut self, timeline: Option<Hdr>) {
+    pub fn on_timeline(&mut self, timeline: TimelineSpace) {
         let nodes = (self.composition.iter_mut())
             .flat_map(|c| &mut c.nodes)
             .filter_map(|n| match &mut n.tool {

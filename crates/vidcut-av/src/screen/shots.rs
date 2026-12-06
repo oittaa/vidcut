@@ -1,5 +1,5 @@
 use vidcut_core::grade::Graded;
-use vidcut_core::model::Grade;
+use vidcut_core::model::{Grade, TimelineSpace};
 
 use super::blur::{self, Spare, Texture};
 use super::{Gpu, Target, Wide, begin, make_target};
@@ -114,6 +114,7 @@ impl Shots {
         gpu: &Gpu,
         source: Option<Source>,
         mattes: &[blur::MatteTexture],
+        colors: TimelineSpace,
         encoder: &mut wgpu::CommandEncoder,
     ) {
         self.cells.clear();
@@ -147,11 +148,15 @@ impl Shots {
         blur::shot_source(gpu, from, fit, &room.own, encoder);
         let count = graded.taps.len().max(1) as u32;
         let size = (count.min(COLUMNS) * w, count.div_ceil(COLUMNS) * h);
-        if self.atlas.as_ref().is_none_or(|a| a.size != size) {
+        if self
+            .atlas
+            .as_ref()
+            .is_none_or(|a| a.size != size || a.wide.colors != colors)
+        {
             self.made += 1;
             self.atlas = Some(Atlas {
                 size,
-                wide: Wide::new(gpu, size, None),
+                wide: Wide::new(gpu, size, colors),
                 shown: make_target(&gpu.device, size),
                 generation: self.made,
             });

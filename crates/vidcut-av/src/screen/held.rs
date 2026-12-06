@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use vidcut_core::model::Hdr;
+use vidcut_core::model::TimelineSpace;
 
 use super::shared::HeldMemory;
 use crate::error::{Error, Result};
@@ -119,7 +119,7 @@ pub(crate) fn picture(
     held: Held,
     (w, h): (u32, u32),
     pts: Option<i64>,
-    (depth, hdr): (Depth, Option<Hdr>),
+    (depth, space): (Depth, TimelineSpace),
 ) -> Result<frame::Video> {
     let (pixel, bytes) = rgb_pixel(depth);
     let mut f = frame::Video::empty();
@@ -139,7 +139,7 @@ pub(crate) fn picture(
         (*raw).sample_aspect_ratio = ffi::AVRational { num: 1, den: 1 };
     }
     super::carried::carry(&mut f, held, &MARK)?;
-    tag(&mut f, hdr);
+    tag(&mut f, space);
     f.set_pts(pts);
     Ok(f)
 }
@@ -167,17 +167,21 @@ pub(crate) fn eight_floats(rgba: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-pub(crate) fn tag(f: &mut frame::Video, hdr: Option<Hdr>) {
+pub(crate) fn tag(f: &mut frame::Video, space: TimelineSpace) {
     use ffmpeg::util::color::{Primaries, Range, Space, TransferCharacteristic};
-    let (primaries, transfer) = match hdr {
-        None => (Primaries::BT709, TransferCharacteristic::BT709),
-        Some(Hdr::Pq) => (Primaries::BT2020, TransferCharacteristic::SMPTE2084),
-        Some(Hdr::Hlg) => (Primaries::BT2020, TransferCharacteristic::ARIB_STD_B67),
+    let (primaries, transfer) = match space {
+        TimelineSpace::Sdr => (Primaries::BT709, TransferCharacteristic::BT709),
+        TimelineSpace::Pq => (Primaries::BT2020, TransferCharacteristic::SMPTE2084),
+        TimelineSpace::Hlg => (Primaries::BT2020, TransferCharacteristic::ARIB_STD_B67),
+        TimelineSpace::DaVinciWideGamut => {
+            (Primaries::Unspecified, TransferCharacteristic::Unspecified)
+        }
     };
     f.set_color_range(Range::JPEG);
     f.set_color_space(Space::RGB);
     f.set_color_primaries(primaries);
     f.set_color_transfer_characteristic(transfer);
+    crate::color::mark_wide_gamut(f, space.is_wide());
 }
 
 pub(crate) fn is_float(f: &frame::Video) -> bool {
@@ -557,7 +561,7 @@ impl Pipes {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_core::model::Hdr;
+    use vidcut_core::model::TimelineSpace;
 
     use super::{Depth, rgb_pixel, tag};
     use crate::ffmpeg::format::Pixel;
@@ -567,7 +571,7 @@ mod tests {
     #[test]
     fn a_pq_picture_is_tagged_bt_2020_and_pq() {
         let mut f = frame::Video::empty();
-        tag(&mut f, Some(Hdr::Pq));
+        tag(&mut f, TimelineSpace::Pq);
         assert_eq!(
             (f.color_primaries(), f.color_transfer_characteristic()),
             (Primaries::BT2020, TransferCharacteristic::SMPTE2084)
@@ -577,11 +581,20 @@ mod tests {
     #[test]
     fn an_hlg_picture_is_tagged_hlg() {
         let mut f = frame::Video::empty();
-        tag(&mut f, Some(Hdr::Hlg));
+        tag(&mut f, TimelineSpace::Hlg);
         assert_eq!(
             f.color_transfer_characteristic(),
             TransferCharacteristic::ARIB_STD_B67
         );
+    }
+
+    #[test]
+    fn a_davinci_wide_gamut_picture_carries_its_marker() {
+        let mut f = frame::Video::empty();
+        tag(&mut f, TimelineSpace::DaVinciWideGamut);
+        assert!(crate::color::is_wide_gamut(&f));
+        tag(&mut f, TimelineSpace::Sdr);
+        assert!(!crate::color::is_wide_gamut(&f));
     }
 
     #[test]

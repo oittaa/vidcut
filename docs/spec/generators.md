@@ -63,10 +63,12 @@ A generator is a clip that makes its own picture. It has no media and no sound.
     - SDR timeline: `c`
     - PQ timeline: P(0.01) × P(M · P⁻¹(c))
     - HLG timeline: H(0.1^(1/1.2)) × H(S(M · D(H⁻¹(c))))
+    - vidcut, DaVinci Wide Gamut timeline: DI(W · c^2.4), matching a still of that color.
   - The parts of these sums:
     - P is the PQ curve, with 1.0 at 10000 nits.
     - H is the HLG curve.
-    - M is the matrix from BT.709 to BT.2020.
+    - DI is the DaVinci Intermediate curve.
+    - M is the matrix from BT.709 to BT.2020. W is the matrix from BT.709 to DaVinci Wide Gamut.
     - D changes HLG scene light to display light, with a system gamma of 1.2. S is its inverse. Both use the BT.2020 luma weights.
   - In an HLG timeline, the code value of white is 0.6296.
 - **Four Color Gradient:**
@@ -77,7 +79,7 @@ A generator is a clip that makes its own picture. It has no media and no sound.
     - bend(t, p) = 0.5 t / p for t ≤ p, else 0.5 + 0.5 (t − p) / (1 − p).
     - The mix of each channel is (1 − V) ((1 − U) UL + U UR) + V ((1 − U) LL + U LR).
     - U = bend(u, (Center X + 1) / 2), and V = bend(v, (Center Y + 1) / 2).
-  - In an HDR timeline, the corners mix in code values first. Then each pixel has the conversion of a Solid Color.
+  - In an HDR or DaVinci Wide Gamut timeline, the corners mix in code values first. Then each pixel has the conversion of a Solid Color.
   - The keyframes of a center count on clip frames, and they are linear.
   - `keyframes.add` with `center_x` or `center_y` adds a keyframe. With keyframes, `generators.set` puts the value on a keyframe at `at`.
 - **Ramps and bars:**
@@ -135,7 +137,7 @@ A generator is a clip that makes its own picture. It has no media and no sound.
     | PQ Narrow | 568, 571, 381; 484, 566, 571; 474, 564, 368 | 536, 361, 564; 530, 350, 256; 317, 236, 562 |
     | PQ Full | 589, 592, 370; 491, 586, 592; 478, 584, 355 | 551, 347, 584; 544, 334, 225; 296, 201, 582 |
 
-  - In an HDR timeline, these kinds keep their SDR code values. The BT.2111 Color Bars are the same in SDR, PQ and HLG.
+  - In an HDR or DaVinci Wide Gamut timeline, these kinds keep their SDR code values. The BT.2111 Color Bars are the same in SDR, PQ, HLG and DaVinci Wide Gamut.
   - vidcut does not copy two faults in these pictures ([gotchas](../gotchas.md#resolves-renders)).
 - **Length and dissolves:**
   - A generator can have any length.

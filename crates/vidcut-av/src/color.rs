@@ -1,11 +1,36 @@
+use std::ffi::c_void;
+
 use vidcut_core::color_spaces::{self, Xy};
-use vidcut_core::model::{ColorSpace, Hdr};
+use vidcut_core::model::{ColorSpace, Hdr, TimelineSpace};
 
 use crate::ffmpeg::{ffi, format, frame};
 
 pub const REFERENCE_WHITE: f64 = 203.0;
 
 const PEAK: f64 = 1000.0;
+
+static WIDE_GAMUT_MARK: u8 = 0;
+
+fn wide_mark() -> *mut c_void {
+    (&WIDE_GAMUT_MARK as *const u8).cast_mut().cast()
+}
+
+pub(crate) fn mark_wide_gamut(f: &mut frame::Video, wide: bool) {
+    // SAFETY: `opaque` is user-owned frame metadata copied by FFmpeg without freeing.
+    unsafe {
+        let raw = f.as_mut_ptr();
+        if wide {
+            (*raw).opaque = wide_mark();
+        } else if (*raw).opaque == wide_mark() {
+            (*raw).opaque = std::ptr::null_mut();
+        }
+    }
+}
+
+pub(crate) fn is_wide_gamut(f: &frame::Video) -> bool {
+    // SAFETY: reading the frame's own user-owned `opaque` pointer.
+    unsafe { (*f.as_ptr()).opaque == wide_mark() }
+}
 
 pub fn retag(f: &mut frame::Video, space: ColorSpace) {
     use ffi::AVColorPrimaries as P;
@@ -65,6 +90,7 @@ pub fn hdr_of_transfer(trc: ffi::AVColorTransferCharacteristic) -> Option<Hdr> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Source {
     pub hdr: Option<Hdr>,
+    pub wide_gamut: bool,
     matrix: Matrix,
     full_range: bool,
     rgb: bool,
@@ -82,6 +108,7 @@ pub struct Colors {
     pub matrix: Matrix,
     pub full_range: bool,
     pub hdr: Option<Hdr>,
+    pub wide_gamut: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,6 +117,7 @@ pub struct ShaderColors {
     pub kb: f64,
     pub full_range: bool,
     pub hdr: Option<Hdr>,
+    pub wide_gamut: bool,
     pub linear_scale: f64,
     pub gamut: [[f64; 3]; 3],
     pub tone: [f64; 4],
@@ -108,12 +136,19 @@ pub fn shader_colors(colors: Colors) -> ShaderColors {
         kb,
         full_range: colors.full_range,
         hdr: colors.hdr,
-        linear_scale: match colors.hdr {
-            Some(Hdr::Pq) => 10000.0 / REFERENCE_WHITE,
-            Some(Hdr::Hlg) => 1000.0 / REFERENCE_WHITE,
-            None => 1.0,
+        wide_gamut: colors.wide_gamut,
+        linear_scale: if colors.wide_gamut {
+            1.0
+        } else {
+            match colors.hdr {
+                Some(Hdr::Pq) => 10000.0 / REFERENCE_WHITE,
+                Some(Hdr::Hlg) => 1000.0 / REFERENCE_WHITE,
+                None => 1.0,
+            }
         },
-        gamut: if colors.hdr.is_some() {
+        gamut: if colors.wide_gamut {
+            gamut(Primaries::DaVinciWideGamut, Primaries::Bt709)
+        } else if colors.hdr.is_some() {
             gamut(Primaries::Bt2020, Primaries::Bt709)
         } else {
             identity
@@ -122,13 +157,38 @@ pub fn shader_colors(colors: Colors) -> ShaderColors {
     }
 }
 
-pub fn to_bt2020(colors: Colors) -> [[f64; 3]; 3] {
-    let from = match (colors.hdr, colors.matrix) {
+pub fn timeline_shader(space: TimelineSpace) -> ShaderColors {
+    shader_colors(Colors {
+        matrix: match space {
+            TimelineSpace::Pq | TimelineSpace::Hlg => Matrix::Bt2020,
+            TimelineSpace::Sdr | TimelineSpace::DaVinciWideGamut => Matrix::Bt709,
+        },
+        full_range: false,
+        hdr: space.hdr(),
+        wide_gamut: space.is_wide(),
+    })
+}
+
+fn source_primaries(colors: Colors) -> Primaries {
+    if colors.wide_gamut {
+        return Primaries::DaVinciWideGamut;
+    }
+    match (colors.hdr, colors.matrix) {
         (Some(_), _) | (None, Matrix::Bt2020) => Primaries::Bt2020,
         (None, Matrix::Bt709) => Primaries::Bt709,
         (None, Matrix::Bt601) => Primaries::Smpte170m,
-    };
-    gamut(from, Primaries::Bt2020)
+    }
+}
+
+pub fn to_bt2020(colors: Colors) -> [[f64; 3]; 3] {
+    gamut(source_primaries(colors), Primaries::Bt2020)
+}
+
+pub fn to_timeline(colors: Colors, space: TimelineSpace) -> [[f64; 3]; 3] {
+    match space {
+        TimelineSpace::Sdr => shader_colors(colors).gamut,
+        _ => gamut(source_primaries(colors), timeline(space)),
+    }
 }
 
 pub fn colors_of(f: &frame::Video) -> Colors {
@@ -137,6 +197,7 @@ pub fn colors_of(f: &frame::Video) -> Colors {
         matrix: s.matrix,
         full_range: s.full_range,
         hdr: s.hdr,
+        wide_gamut: s.wide_gamut,
     }
 }
 
@@ -156,6 +217,7 @@ pub(crate) fn pq_light(f: &frame::Video) -> PqLight {
         matrix: s.matrix,
         full_range: s.full_range,
         hdr: s.hdr,
+        wide_gamut: s.wide_gamut,
     });
     PqLight {
         kr: sc.kr,
@@ -256,9 +318,9 @@ pub(crate) fn default_site(f: &mut frame::Video, codec: crate::ffmpeg::codec::Id
     }
 }
 
-pub(crate) fn tag_frame(f: &mut frame::Video, hdr: Option<Hdr>) {
+pub(crate) fn tag_frame(f: &mut frame::Video, space: TimelineSpace) {
     let chroma = chroma_location(crate::hw::sw_format(f));
-    let tags = Tags::output(hdr);
+    let tags = Tags::output(space.hdr());
     let range = match f.format() {
         format::Pixel::RGB24 | format::Pixel::RGBA => ffi::AVColorRange::AVCOL_RANGE_JPEG,
         _ => tags.range,
@@ -272,6 +334,7 @@ pub(crate) fn tag_frame(f: &mut frame::Video, hdr: Option<Hdr>) {
         f.color_trc = tags.transfer;
         f.chroma_location = chroma;
     }
+    mark_wide_gamut(f, space.is_wide());
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -279,10 +342,14 @@ enum Primaries {
     Bt709,
     Smpte170m,
     Bt2020,
+    DaVinciWideGamut,
 }
 
 impl Primaries {
     fn of(src: Source) -> Self {
+        if src.wide_gamut {
+            return Self::DaVinciWideGamut;
+        }
         match src.primaries() {
             "2020" => Self::Bt2020,
             "170m" => Self::Smpte170m,
@@ -295,6 +362,7 @@ impl Primaries {
             Self::Bt709 => color_spaces::BT709,
             Self::Smpte170m => color_spaces::SMPTE170M,
             Self::Bt2020 => color_spaces::BT2020,
+            Self::DaVinciWideGamut => color_spaces::DAVINCI_WIDE_GAMUT,
         };
         (p, color_spaces::D65)
     }
@@ -305,22 +373,23 @@ impl Primaries {
     }
 }
 
-fn timeline(hdr: Option<Hdr>) -> Primaries {
-    match hdr {
-        Some(_) => Primaries::Bt2020,
-        None => Primaries::Bt709,
+fn timeline(space: TimelineSpace) -> Primaries {
+    match space {
+        TimelineSpace::Sdr => Primaries::Bt709,
+        TimelineSpace::Pq | TimelineSpace::Hlg => Primaries::Bt2020,
+        TimelineSpace::DaVinciWideGamut => Primaries::DaVinciWideGamut,
     }
 }
 
-pub fn timeline_to_xyz(hdr: Option<Hdr>) -> [[f64; 3]; 3] {
-    timeline(hdr).to_xyz()
+pub fn timeline_to_xyz(space: TimelineSpace) -> [[f64; 3]; 3] {
+    timeline(space).to_xyz()
 }
 
-pub fn timeline_from_xyz(hdr: Option<Hdr>) -> [[f64; 3]; 3] {
-    color_spaces::invert(timeline(hdr).to_xyz())
+pub fn timeline_from_xyz(space: TimelineSpace) -> [[f64; 3]; 3] {
+    color_spaces::invert(timeline(space).to_xyz())
 }
 
-pub fn output_gamut(from: Option<Hdr>, to: Option<Hdr>) -> [[f64; 3]; 3] {
+pub fn output_gamut(from: TimelineSpace, to: TimelineSpace) -> [[f64; 3]; 3] {
     gamut(timeline(from), timeline(to))
 }
 
@@ -345,11 +414,13 @@ fn mobius_peak() -> f64 {
 impl Source {
     pub(crate) fn of(f: &frame::Video) -> Self {
         let raw = unsafe { &*f.as_ptr() };
-        Self::tagged(
+        let mut s = Self::tagged(
             (raw.colorspace, raw.color_trc, raw.color_range),
             f.format(),
             (f.width(), f.height()),
-        )
+        );
+        s.wide_gamut = is_wide_gamut(f);
+        s
     }
 
     pub(crate) fn of_stream(p: &ffi::AVCodecParameters) -> Self {
@@ -384,10 +455,19 @@ impl Source {
         };
         Self {
             hdr,
+            wide_gamut: false,
             matrix,
             full_range: range == ffi::AVColorRange::AVCOL_RANGE_JPEG
                 || matches!(pixel, P::YUVJ420P | P::YUVJ422P | P::YUVJ444P),
             rgb: is_rgb(pixel),
+        }
+    }
+
+    pub(crate) fn timeline_space(self) -> TimelineSpace {
+        if self.wide_gamut {
+            TimelineSpace::DaVinciWideGamut
+        } else {
+            TimelineSpace::from_hdr(self.hdr)
         }
     }
 
@@ -484,5 +564,53 @@ mod tests {
             let want = if hd { Matrix::Bt709 } else { Matrix::Bt601 };
             assert_eq!(untagged_matrix(w, h), want, "{w}x{h}");
         }
+    }
+
+    #[test]
+    fn davinci_wide_gamut_matrices_round_trip_with_bt709() {
+        let to_dwg = to_timeline(
+            Colors {
+                matrix: Matrix::Bt709,
+                full_range: true,
+                hdr: None,
+                wide_gamut: false,
+            },
+            TimelineSpace::DaVinciWideGamut,
+        );
+        let want_in = [
+            [0.5628, 0.3235, 0.1137],
+            [0.0778, 0.7496, 0.1727],
+            [0.0647, 0.1920, 0.7433],
+        ];
+        let to_709 = output_gamut(TimelineSpace::DaVinciWideGamut, TimelineSpace::Sdr);
+        let want_out = [
+            [1.8986, -0.7922, -0.1064],
+            [-0.1689, 1.4890, -0.3200],
+            [-0.1215, -0.3157, 1.4372],
+        ];
+        for r in 0..3 {
+            assert!((to_dwg[r].iter().sum::<f64>() - 1.0).abs() < 1e-9);
+            assert!((to_709[r].iter().sum::<f64>() - 1.0).abs() < 1e-9);
+            for c in 0..3 {
+                assert!((to_dwg[r][c] - want_in[r][c]).abs() < 1e-4, "{to_dwg:?}");
+                assert!((to_709[r][c] - want_out[r][c]).abs() < 1e-4, "{to_709:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn wide_gamut_marker_survives_frame_ref_and_clears() {
+        let mut f = frame::Video::new(format::Pixel::RGBAF32LE, 2, 2);
+        assert!(!is_wide_gamut(&f));
+        mark_wide_gamut(&mut f, true);
+        assert!(is_wide_gamut(&f));
+        assert_eq!(
+            Source::of(&f).timeline_space(),
+            TimelineSpace::DaVinciWideGamut
+        );
+        let cloned = crate::export::video::frame_ref(&f).unwrap();
+        assert!(is_wide_gamut(&cloned));
+        mark_wide_gamut(&mut f, false);
+        assert!(!is_wide_gamut(&f));
     }
 }

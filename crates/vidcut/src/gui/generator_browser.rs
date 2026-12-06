@@ -53,7 +53,13 @@ fn card_image(pattern: Pattern) -> ColorImage {
     let (w, h) = CARD_DRAWN;
     let stride = w as usize * RGB48;
     let mut deep = vec![0; stride * h as usize];
-    draw(pattern, CARD_DRAWN, None, &mut deep, stride);
+    draw(
+        pattern,
+        CARD_DRAWN,
+        vidcut_core::model::TimelineSpace::Sdr,
+        &mut deep,
+        stride,
+    );
     let (across, down) = CARD_PIXELS;
     let mut rgb = Vec::with_capacity(across * down * 3);
     for y in 0..down {

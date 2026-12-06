@@ -16,7 +16,6 @@ use crate::live::stats::{PlayerStats, ViewerStats};
 use crate::live::{Capture, Presented};
 use vidcut_av::screen::Gate;
 use vidcut_av::screen::{Drawn, Gpu, Lut, Screen, ShotsShown, ShotsWanted};
-use vidcut_core::model::Hdr;
 use vidcut_core::preferences::{Scope, Scopes};
 
 type Engine = Arc<Player>;
@@ -49,7 +48,7 @@ struct State {
     overlay: Option<(String, u32)>,
     luts: Asked,
     lut_why: Option<String>,
-    colors: Option<Hdr>,
+    colors: vidcut_core::model::TimelineSpace,
     has_frame: bool,
     stats: ViewerStats,
     woken: bool,
@@ -550,7 +549,9 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
             (
                 overlaid.as_deref().unwrap_or(placed),
                 &kernels,
-                shown.as_ref().and_then(|s| s.colors),
+                shown
+                    .as_ref()
+                    .map_or(vidcut_core::model::TimelineSpace::Sdr, |s| s.colors),
             ),
             w.max(2) as u32,
             h.max(2) as u32,
@@ -594,7 +595,9 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
             .map(|(scope, generation, view)| (scope, Target { generation, view }))
             .collect();
         let shots_shown = screen.shots();
-        let colors = shown.as_ref().and_then(|s| s.colors);
+        let colors = shown
+            .as_ref()
+            .map_or(vidcut_core::model::TimelineSpace::Sdr, |s| s.colors);
         let has_frame = shown.is_some();
         let shown_how = shown.as_ref().map(|s| how(s, &screen));
         let presented = shown.filter(|s| s.exact).map(|s| s.frame);

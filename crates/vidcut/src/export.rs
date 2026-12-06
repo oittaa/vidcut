@@ -2291,7 +2291,7 @@ pub fn frame(
                 render::media_clip_frame(p, m, t),
                 v.display_size(),
                 t,
-                None,
+                vidcut_core::model::TimelineSpace::Sdr,
                 None,
                 None,
             )

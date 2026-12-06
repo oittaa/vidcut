@@ -594,7 +594,7 @@ pub struct Shown {
     pub titles: Vec<TitleOver>,
     pub placed: Vec<Vec<vidcut_core::render::Placed>>,
     pub scales: Vec<Option<vidcut_core::model::Sharpness>>,
-    pub colors: Option<vidcut_core::model::Hdr>,
+    pub colors: vidcut_core::model::TimelineSpace,
     pub output_lut: Option<crate::screen::Lut>,
     pub timeline_grade: Option<vidcut_core::model::Grade>,
     pub size: (u32, u32),
