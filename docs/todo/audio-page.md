@@ -7,6 +7,7 @@
 - Audio page: Place on Top, Replace and Ripple Overwrite are not available there. vidcut still does them from the keys and the Media tab.
 - Audio track layers: measure a paste with the mode off, with the layers shown and with the layers hidden, on more timelines.
 - Audio track layers: measure which pieces keep their link after Flatten, on more timelines.
+- Audio track layers: the Inspector of a clip on an upper layer, and the lock hatching of a track that shows its layers.
 - Paste on the Audio page: the clips go in at the playhead, plus their distance from the playhead at the copy.
 - Elastic Wave.
 - Effect inserts: the Effects Order menu of a strip. Its orders: FX DY EQ (the default), FX EQ DY, DY EQ FX, DY FX EQ, EQ DY FX, EQ FX DY.

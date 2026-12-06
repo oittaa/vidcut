@@ -586,6 +586,7 @@ The Audio page follows the Fairlight page of the manual.
   - An Insert or a ripple delete moves a clip above that starts at or after the edit point.
   - A clip above that starts before the edit point stays, also when it goes across the point.
   - A ripple trim moves the clips above, whole. It also moves a clip above that starts before the trim point and goes across it.
+  - vidcut: a ripple trim that moves a clip above to before frame 0 is refused.
   - The bottom clips of the other tracks are cut or trimmed as without layers.
   - A linked clip under a layer stays linked. A move of the picture moves its sound under the clips above, and they stay.
   - vidcut: when a ripple makes two clips of one layer overlap, the later clip goes on a new layer just above.

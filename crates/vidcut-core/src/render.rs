@@ -1679,8 +1679,10 @@ pub enum Curve {
     #[serde(rename = "power")]
     Power(f64),
     /// Under a clip's fade on a layer above: one less `x` to this power.
+    /// The second value tells the clip above. Its fades act together: one
+    /// less the product of their gains.
     #[serde(rename = "under")]
-    Under(f64),
+    Under(f64, u32),
 }
 
 impl Curve {
@@ -1692,9 +1694,9 @@ impl Curve {
             Self::Power(_) if x >= 1.0 => 1.0,
             Self::Power(_) if x <= 0.0 => 0.0,
             Self::Power(k) => x.powf(k),
-            Self::Under(_) if x >= 1.0 => 0.0,
-            Self::Under(_) if x <= 0.0 => 1.0,
-            Self::Under(k) => 1.0 - x.powf(k),
+            Self::Under(..) if x >= 1.0 => 0.0,
+            Self::Under(..) if x <= 0.0 => 1.0,
+            Self::Under(k, _) => 1.0 - x.powf(k),
         }
     }
 }
@@ -1729,12 +1731,33 @@ impl Fade {
     }
 
     pub fn starts_silent(&self) -> bool {
-        !self.falling && self.at == 0
+        self.falling == matches!(self.curve, Curve::Under(..)) && self.at == 0
     }
 
     pub fn ends_silent(&self, samples: i64) -> bool {
-        self.falling && self.at + samples >= self.of
+        self.falling != matches!(self.curve, Curve::Under(..)) && self.at + samples >= self.of
     }
+}
+
+pub fn edges_gain(edges: &[Fade], s: i64) -> f64 {
+    let mut g = 1.0;
+    let mut over: Option<(u32, f64)> = None;
+    for f in edges {
+        let Curve::Under(_, h) = f.curve else {
+            g *= f.gain(s);
+            continue;
+        };
+        let top = 1.0 - f.gain(s);
+        over = match over {
+            Some((o, t)) if o == h => Some((o, t * top)),
+            Some((_, t)) => {
+                g *= 1.0 - t;
+                Some((h, top))
+            }
+            None => Some((h, top)),
+        };
+    }
+    g * over.map_or(1.0, |(_, t)| 1.0 - t)
 }
 
 impl VideoPiece {
@@ -4548,12 +4571,12 @@ fn under_fades(over: &[Clip], c: &Clip, fps: Rational, rate: u32) -> Vec<(i64, i
         fps.frame_to_sample(c.start, rate),
         fps.frame_to_sample(c.end(), rate),
     );
-    (over.iter())
-        .filter(|h| h.start < c.end() && c.start < h.end())
-        .flat_map(|h| clip_fades(h, fps, rate))
-        .filter(|&(from, of, ..)| from < y && x < from + of)
-        .filter_map(|(from, of, falling, curve)| match curve {
-            Curve::Power(k) => Some((from, of, falling, Curve::Under(k))),
+    (over.iter().enumerate())
+        .filter(|(_, h)| h.start < c.end() && c.start < h.end())
+        .flat_map(|(i, h)| (clip_fades(h, fps, rate).into_iter()).map(move |f| (i, f)))
+        .filter(|&(_, (from, of, ..))| from < y && x < from + of)
+        .filter_map(|(i, (from, of, falling, curve))| match curve {
+            Curve::Power(k) => Some((from, of, falling, Curve::Under(k, i as u32))),
             _ => None,
         })
         .collect()

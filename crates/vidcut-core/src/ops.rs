@@ -2277,7 +2277,7 @@ pub fn trim(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
         let own = p.track_index(&part.track).expect("tracks stay");
         if !main && ripples(p, own, from, ripple) {
             let at = if edge == Edge::Head { from } else { old_end };
-            layers::spanning(p, own, at, old_end, c.end() - old_end);
+            layers::spanning(p, own, at, old_end, c.end() - old_end)?;
             shift_from(p, own, old_end, c.end() - old_end);
         }
         linked::put(p, &part.track, c);
@@ -2308,7 +2308,7 @@ fn trim_one(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
     let before = (main && ripple).then(|| Before::of(p));
     if ripple {
         let at = if edge == Edge::Head { c.start } else { old_end };
-        layers::spanning(p, ti, at, old_end, new.end() - old_end);
+        layers::spanning(p, ti, at, old_end, new.end() - old_end)?;
         shift_from(p, ti, old_end, new.end() - old_end);
     } else {
         match edge {
@@ -2406,7 +2406,7 @@ fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[Stri
             split_at(p, ti, at);
         }
         if home.is_some() {
-            layers::spanning(p, ti, at, at, by);
+            layers::spanning(p, ti, at, at, by)?;
         }
         shift_from(p, ti, at, by);
     }

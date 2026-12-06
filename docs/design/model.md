@@ -1146,7 +1146,7 @@ Writing:
 - `Track::every_clip` gives the clips of all layers. `Track::end`, `Project::any_clip` and the checks of used media use it.
 - The edits of the bottom layer use `Track::clips`, as on a track with no layers. `ops::clear_range` cuts only the bottom layer.
 - `ops::shift_from` also moves the clips above that start at or after its frame (`ops::layers::shift`).
-- The ripple trims also move the clips above across the trim point (`ops::layers::spanning`).
+- The ripple trims also move the clips above across the trim point (`ops::layers::spanning`). A move of one before frame 0 refuses the trim.
 - `edit.overwrite` and `edit.paste` with `layered` keep the audio tracks before the edit (`ops::layers::before`).
   - After the edit, `ops::layers::lift` gives each audio track its clips back. Then `ops::layers::put` puts each new clip on a layer.
   - `ops::layers::put` uses the layer above the highest layer with a clip in the span. It adds a layer on top when it is necessary.
@@ -1160,13 +1160,16 @@ Writing:
   - With `keep_row`, the clip goes back on its own layer. The clips that it meets there go to a layer above with `ops::layers::put`.
 - `editor::mutate` lets the other edits act on a clip of an upper layer.
   - For a request that names the clips of one upper layer, `ops::layers::swap_in` makes that layer the only layer of its track.
+  - It reads the clip fields of the request only (`CLIP_KEYS`). A request with clips of two layers of one track is refused.
+  - `editor::query` reads a copy of the project with that layer swapped in (`ops::layers::swapped`). `edit.copy` and the queries find the clip there.
   - After the edit, `ops::layers::swap_out` puts the layers back. A layer that the edit added goes just above the edited layer.
 - `ops::layers::flatten` cuts each clip where the layers above cover it (`ops::layers::showing`).
   - The first piece of a clip keeps its id and its link.
   - Only the transitions whose clips keep their edges stay.
 - `ops::layers::flattened` gives the render a copy of the project with the heard pieces as the bottom layer, in the compound clips too.
-  - Its one layer above holds the pieces of the lower clips under the fades of the upper clips.
+  - Its one layer above holds the pieces of the lower clips under the fades of the upper clips. Two fade spans of one clip that overlap make one piece (`fade_spans`).
   - `render::row_lanes` plays that layer. `render::under_fades` gives each piece `Curve::Under`, which is 1 less the gain of the fade above.
+  - `Curve::Under` also tells the clip above. `render::edges_gain` gives 1 less the product of the fade gains of that clip.
   - `render::plan_lanes` plays this copy after `ops::nested::lowered`. Playback, scrub and the export use it.
 - `editor::resolve_any_clip` finds a clip of an upper layer by its id, or by the time where it shows. `edit.delete`, `edit.raise` and the selection use it.
 - `validate::violations` refuses layers on a video track, an empty layer and an overlap in a layer.

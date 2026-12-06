@@ -127,12 +127,16 @@ pub(crate) fn shift(p: &mut Project, ti: usize, from: i64, d: i64) {
     }
 }
 
-pub(crate) fn spanning(p: &mut Project, ti: usize, at: i64, from: i64, d: i64) {
+pub(crate) fn spanning(p: &mut Project, ti: usize, at: i64, from: i64, d: i64) -> Result<()> {
     for layer in &mut p.tracks[ti].layers {
         for c in layer.iter_mut().filter(|c| c.end() > at && c.start < from) {
             c.start += d;
+            if c.start < 0 {
+                return Err(Error::invalid(format!("{} would start before 0", c.id)));
+            }
         }
     }
+    Ok(())
 }
 
 pub fn settle(p: &mut Project) {
@@ -300,12 +304,16 @@ fn fade_spans(c: &Clip) -> Vec<(i64, i64)> {
         return Vec::new();
     };
     let (into, out) = a.fade_lengths(c.duration);
-    let mut spans = Vec::new();
+    let mut spans: Vec<(i64, i64)> = Vec::new();
     if into > 0.0 {
         spans.push((c.start, c.start + into.ceil() as i64));
     }
     if out > 0.0 {
-        spans.push((c.end() - out.ceil() as i64, c.end()));
+        let tail = (c.end() - out.ceil() as i64, c.end());
+        match spans.last_mut() {
+            Some(head) if head.1 >= tail.0 => head.1 = tail.1,
+            _ => spans.push(tail),
+        }
     }
     spans
 }
@@ -455,16 +463,32 @@ pub struct Swapped {
     rows: Rows,
 }
 
-fn strings<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a str>) {
+const CLIP_KEYS: [&str; 5] = ["clip", "clips", "from", "onto", "thumbnails"];
+
+fn strings<'a>(v: &'a serde_json::Value, named: bool, out: &mut Vec<&'a str>) {
     match v {
-        serde_json::Value::String(s) => out.push(s),
-        serde_json::Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
-        serde_json::Value::Object(o) => o.values().for_each(|x| strings(x, out)),
+        serde_json::Value::String(s) if named => out.push(s),
+        serde_json::Value::Array(a) => a.iter().for_each(|x| strings(x, named, out)),
+        serde_json::Value::Object(o) => {
+            (o.iter()).for_each(|(k, x)| strings(x, CLIP_KEYS.contains(&k.as_str()), out))
+        }
         _ => {}
     }
 }
 
-pub fn swap_in(p: &mut Project, request: &Request) -> Option<Swapped> {
+fn mixed() -> Error {
+    Error::usage("give the clips of one layer of a track at a time")
+}
+
+pub fn swapped(p: &Project, request: &Request) -> Result<Option<Project>> {
+    if p.tracks.iter().all(|t| t.layers.is_empty()) {
+        return Ok(None);
+    }
+    let mut q = p.clone();
+    Ok(swap_in(&mut q, request)?.map(|_| q))
+}
+
+pub fn swap_in(p: &mut Project, request: &Request) -> Result<Option<Swapped>> {
     if p.tracks.iter().all(|t| t.layers.is_empty())
         || matches!(
             request,
@@ -476,24 +500,32 @@ pub fn swap_in(p: &mut Project, request: &Request) -> Option<Swapped> {
                 | Request::EditOverwrite { .. }
         )
     {
-        return None;
+        return Ok(None);
     }
-    let v = serde_json::to_value(request).ok()?;
+    let Ok(v) = serde_json::to_value(request) else {
+        return Ok(None);
+    };
     let mut named = Vec::new();
-    strings(&v, &mut named);
-    let mut found = None;
+    strings(&v, false, &mut named);
+    let (mut found, mut bottom) = (None, HashSet::new());
     for s in named {
-        let Some(at) =
-            (p.tracks.iter().enumerate()).find_map(|(ti, t)| t.layer_of(s).map(|(k, _)| (ti, k)))
-        else {
-            continue;
-        };
-        if found.is_some_and(|f| f != at) {
-            return None;
+        for (ti, t) in p.tracks.iter().enumerate() {
+            if let Some((k, _)) = t.layer_of(s) {
+                if found.is_some_and(|f| f != (ti, k)) {
+                    return Err(mixed());
+                }
+                found = Some((ti, k));
+            } else if t.clips.iter().any(|c| c.id == s) {
+                bottom.insert(ti);
+            }
         }
-        found = Some(at);
     }
-    let (ti, k) = found?;
+    let Some((ti, k)) = found else {
+        return Ok(None);
+    };
+    if bottom.contains(&ti) {
+        return Err(mixed());
+    }
     let t = &mut p.tracks[ti];
     let upper = std::mem::take(&mut t.layers[k]);
     let rows = (
@@ -501,11 +533,11 @@ pub fn swap_in(p: &mut Project, request: &Request) -> Option<Swapped> {
         std::mem::take(&mut t.layers),
         std::mem::take(&mut t.transitions),
     );
-    Some(Swapped {
+    Ok(Some(Swapped {
         track: t.id.clone(),
         row: k,
         rows,
-    })
+    }))
 }
 
 pub fn swap_out(p: &mut Project, s: Swapped) {

@@ -1449,7 +1449,7 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     };
     placed
         .into_iter()
-        .filter_map(|id| p.clip(id))
+        .filter_map(|id| p.any_clip(id))
         .map(crate::model::Clip::end)
         .max()
 }
@@ -3986,7 +3986,7 @@ fn mutate(
         Request::EditPaste { .. } => None,
         _ => ops::automation::Before::of(p),
     };
-    let swapped = ops::layers::swap_in(p, request);
+    let swapped = ops::layers::swap_in(p, request)?;
     let out = edited(p, request, env, playhead, dry_run);
     if let Some(s) = swapped {
         ops::layers::swap_out(p, s);
@@ -13366,6 +13366,8 @@ pub fn query(
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Result<Value> {
+    let swapped = ops::layers::swapped(p, request)?;
+    let p = swapped.as_ref().unwrap_or(p);
     let tc = |f: i64| p.timecode(f);
     Ok(match request {
         Request::ProjectGet {} => {
