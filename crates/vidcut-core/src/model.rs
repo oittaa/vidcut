@@ -13601,7 +13601,10 @@ impl Clip {
     }
 
     pub fn walk(&mut self, k: i64) {
-        self.source_in += self.pace().offset(k);
+        self.source_in += match self.unretimed() {
+            true => k,
+            false => self.pace().offset(k),
+        };
         if let Some(s) = self.speed.as_mut() {
             s.skip += k;
         }
@@ -13623,21 +13626,19 @@ impl Clip {
         (lo, hi + 1)
     }
 
+    pub fn unretimed(&self) -> bool {
+        !self.video
+            && !self.is_block()
+            && self.audio.as_ref().is_some_and(|a| a.elastic_wave.is_off())
+            && self.speed.as_ref().is_some_and(|s| s.sections.len() > 1)
+    }
+
     pub fn heard(&self) -> std::borrow::Cow<'_, Clip> {
-        let off = self.audio.as_ref().is_some_and(|a| a.elastic_wave.is_off());
-        let keyed = self.speed.as_ref().is_some_and(|s| s.sections.len() > 1);
-        let Some(skip) = self.speed.as_ref().map(|s| s.skip as f64) else {
-            return std::borrow::Cow::Borrowed(self);
-        };
-        if !off || !keyed || self.video || self.is_block() {
+        if !self.unretimed() {
             return std::borrow::Cow::Borrowed(self);
         }
-        let pace = self.pace();
-        let at = self.sound_at(self.start as f64) + pace.position(0.0) - pace.position(skip) + skip;
         let mut n = self.clone();
         n.speed = None;
-        n.source_in = at.floor() as i64;
-        n.phase = at - at.floor();
         std::borrow::Cow::Owned(n)
     }
 
@@ -13668,6 +13669,9 @@ impl Clip {
     }
 
     pub fn room(&self, tail: bool, have: Range<i64>) -> i64 {
+        if self.unretimed() {
+            return self.heard().room(tail, have);
+        }
         let at = |n: i64| {
             let t = if tail {
                 self.end() - 1 + n
@@ -13718,14 +13722,17 @@ impl Clip {
     }
 
     pub fn in_step(&self, other: &Clip) -> bool {
-        if self.phase != other.phase {
+        if self.phase != other.phase || self.unretimed() != other.unretimed() {
             return false;
         }
         match (&self.speed, &other.speed) {
             (None, None) => true,
             (Some(a), Some(b)) => {
-                a.sections == b.sections
-                    && other.source_in == self.source_in + self.pace().offset(b.skip - a.skip)
+                let step = match self.unretimed() {
+                    true => b.skip - a.skip,
+                    false => self.pace().offset(b.skip - a.skip),
+                };
+                a.sections == b.sections && other.source_in == self.source_in + step
             }
             _ => false,
         }

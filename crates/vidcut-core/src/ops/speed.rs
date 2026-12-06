@@ -111,7 +111,9 @@ fn with(c: &Clip, mut map: Vec<Section>, skip: i64) -> Clip {
         skip,
         effect: None,
     };
-    n.source_in = offset(c) + crate::render::Pace::mapped(speed.sections.clone(), skip).shown();
+    if !c.unretimed() {
+        n.source_in = offset(c) + crate::render::Pace::mapped(speed.sections.clone(), skip).shown();
+    }
     n.speed = (speed.scalar() != Some(1.0)).then_some(speed);
     if has_keys(&n)
         && !has_keys(c)
@@ -780,26 +782,20 @@ pub fn relength(p: &mut Project, id: &str, off: bool) -> Result<()> {
     if !has_keys(&c) || c.video {
         return Ok(());
     }
+    let mut n = c.clone();
     let len = if off {
         let first = c.sound_at(c.start as f64);
+        let at = first.max(0.0);
+        n.source_in = at.floor() as i64;
+        n.phase = at - at.floor();
         (c.sound_at(c.end() as f64) - first).abs().round() as i64
     } else {
-        curve_len(&c, c.duration as f64).unwrap_or(c.duration)
+        let base = (c.source_in as f64 + c.phase - c.pace().sound(0.0)).max(0.0);
+        n.source_in = base.floor() as i64;
+        n.phase = base - base.floor();
+        curve_len(&n, c.duration as f64).unwrap_or(c.duration)
     };
-    let mut n = c.clone();
     n.duration = len.max(1);
-    if let Some(s) = n.speed.as_mut().filter(|_| off) {
-        let skip = s.skip;
-        s.sections = s
-            .sections
-            .iter()
-            .map(|x| Section {
-                at: x.at - skip,
-                ..*x
-            })
-            .collect();
-        s.skip = 0;
-    }
     placed(p, &c, n, "with this mode")?;
     Ok(())
 }
@@ -819,7 +815,7 @@ pub fn clear(p: &mut Project, ids: &[String]) -> Result<()> {
     for c in keyed {
         let h = c.heard();
         let (a, b) = (h.sound_at(h.start as f64), h.sound_at(h.end() as f64));
-        let lo = a.min(b);
+        let lo = a.min(b).max(0.0);
         let mut n = c.clone();
         n.speed = None;
         n.source_in = lo.floor() as i64;
@@ -835,4 +831,151 @@ pub fn clear(p: &mut Project, ids: &[String]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use crate::test_support::Fixture;
+
+    fn req(f: &mut Fixture, method: &str, params: Value) {
+        f.ok(json!({"method": method, "params": params}));
+    }
+
+    fn audio_id(f: &Fixture, index: usize) -> String {
+        f.editor.project().track("A1").unwrap().clips[index]
+            .id
+            .clone()
+    }
+
+    #[test]
+    fn split_at_elastic_wave_off_keeps_sound_and_restores_mode() {
+        let mut f = Fixture::new(&[(6.0, true)]);
+        let v = f.append("m1", 0, 150);
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [v], "param": "speed", "at": "120f"}),
+        );
+        req(
+            &mut f,
+            "speed.set",
+            json!({"clips": [v], "at": "0f", "speed": 2.0}),
+        );
+        req(
+            &mut f,
+            "speed.set",
+            json!({"clips": [v], "at": "60f", "speed": 0.5}),
+        );
+        let a = audio_id(&f, 0);
+        req(
+            &mut f,
+            "clip.set",
+            json!({"clips": [a], "elastic_wave": "off"}),
+        );
+        req(
+            &mut f,
+            "edit.split",
+            json!({"clips": [a], "at": "130f", "alone": true}),
+        );
+        let r_id = audio_id(&f, 1);
+        let r = f.editor.project().clip(&r_id).unwrap();
+        assert_eq!((r.start, r.duration, r.source_in), (130, 20, 130));
+        assert_eq!(r.heard().sound_at(130.0), 130.0);
+        req(
+            &mut f,
+            "clip.set",
+            json!({"clips": [r_id], "elastic_wave": "voice"}),
+        );
+        let r = f.editor.project().clip(&r_id).unwrap();
+        assert_eq!((r.source_in, r.duration), (130, 40));
+        assert!((r.sound_at(130.0) - 130.0).abs() < 1e-6);
+        assert!((r.sound_at(170.0) - 150.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn head_trim_left_at_elastic_wave_off_keeps_bounds_and_restores_mode() {
+        let mut f = Fixture::new(&[(24.0, true)]);
+        req(
+            &mut f,
+            "edit.overwrite",
+            json!({"media": "m1", "at": "100f", "range": "100f..250f"}),
+        );
+        let v = f.editor.project().track("V1").unwrap().clips[0].id.clone();
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [v], "param": "speed", "at": "160f"}),
+        );
+        req(
+            &mut f,
+            "speed.move",
+            json!({"clips": [v], "at": "160f", "to": "130f"}),
+        );
+        let a = audio_id(&f, 0);
+        req(
+            &mut f,
+            "clip.set",
+            json!({"clips": [a], "elastic_wave": "off"}),
+        );
+        req(
+            &mut f,
+            "edit.trim",
+            json!({"clip": a, "edge": "head", "by": "-60f", "alone": true}),
+        );
+        let c = f.editor.project().clip(&a).unwrap();
+        assert_eq!((c.start, c.duration, c.source_in), (40, 210, 40));
+        assert_eq!(c.heard().sound_at(40.0), 40.0);
+        req(
+            &mut f,
+            "clip.set",
+            json!({"clips": [a], "elastic_wave": "voice"}),
+        );
+        let c = f.editor.project().clip(&a).unwrap();
+        assert_eq!((c.source_in, c.duration), (40, 130));
+        assert!((c.sound_at(40.0) - 40.0).abs() < 1e-6);
+        assert!((c.sound_at(170.0) - 250.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn speed_move_on_linked_split_clip_at_off_keeps_audio_source() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let v = f.append("m1", 0, 120);
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [v], "param": "speed", "at": "60f"}),
+        );
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [v], "param": "speed", "at": "110f"}),
+        );
+        req(
+            &mut f,
+            "speed.move",
+            json!({"clips": [v], "at": "60f", "to": "80f"}),
+        );
+        let a = audio_id(&f, 0);
+        req(
+            &mut f,
+            "clip.set",
+            json!({"clips": [a], "elastic_wave": "off"}),
+        );
+        req(&mut f, "edit.split", json!({"clips": [v, a], "at": "100f"}));
+        let v_right = f.editor.project().track("V1").unwrap().clips[1].id.clone();
+        let a_right = audio_id(&f, 1);
+        let r = f.editor.project().clip(&a_right).unwrap();
+        assert_eq!(r.source_in, 100);
+        assert_eq!(r.heard().sound_at(100.0), 100.0);
+        req(
+            &mut f,
+            "speed.move",
+            json!({"clips": [v_right], "at": "110f", "to": "105f"}),
+        );
+        let r = f.editor.project().clip(&a_right).unwrap();
+        assert_eq!(r.source_in, 100);
+        assert_eq!(r.heard().sound_at(100.0), 100.0);
+    }
 }

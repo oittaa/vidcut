@@ -376,11 +376,10 @@ Speeds ([spec D48](../spec/editing.md#decisions)):
   - An edge and `speed.clear` cut the clips under the part that they add (`placed`).
   - All the clips of the edit move by the same frames. `room` gives the limits of each clip, and the edit takes the smallest.
 - `speed.clear` (`ops::speed::clear`) gives the clip and its linked clips 100%, and sets their `ElasticWave` to `Off`.
-- The sound of a clip at `ElasticWave::Off` with speed keyframes plays at 100% (`Clip::heard`). The picture plays the speed keyframes.
-  - The source checks of such a sound clip use `Clip::heard`.
-  - A change to or from `Off` sets the length of the sound clip (`ops::speed::relength`).
-  - `Clip::heard` starts the 100% sound at the curve's position at frame 0 of the retimed source, plus `skip`.
-  - A change to `Off` moves the `sections` so that `skip` is 0. A split or a trim then keeps the sound of each frame.
+- The sound of a clip at `ElasticWave::Off` with speed keyframes plays at 100% (`Clip::unretimed`, `Clip::heard`). The picture plays the speed keyframes.
+  - The source checks, trim limits and render of such a sound clip use `Clip::heard`.
+  - `Clip::walk` moves `source_in` by the frames walked, not along the speed curve. A split or a trim then keeps the sound and stays in bounds.
+  - A change to or from `Off` sets `source_in`, `phase` and the length of the sound clip (`ops::speed::relength`).
   - From `Off` to a mode, `relength` finds the frame whose source span is nearest to the clip's length. It searches between the speed keyframes and the ease ends.
   - `placed` finds the length that the media holds (`ops::fitting`) before it cuts the next clip.
 - `freeze_from` makes the freeze frame of a speed under `Speed::RANGE`. `ops::split_clip` cuts the clip, and `ops::change_speed` freezes the right part.

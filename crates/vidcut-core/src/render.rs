@@ -4686,8 +4686,14 @@ fn row_lanes(
                     std::borrow::Cow::Borrowed(_) => i64::MAX,
                 };
                 for (x, y) in split_at_fades(heard.runs(x, y.min(dry).max(x)), around) {
-                    let mut piece =
-                        source_audio(p, &heard, m, track.format, x, sample(y) - sample(x));
+                    let mut piece = source_audio(
+                        p,
+                        &heard,
+                        m,
+                        track.format,
+                        (x, c.content_at(c.start)),
+                        sample(y) - sample(x),
+                    );
                     if let AudioPiece::Source {
                         silent,
                         joined,
@@ -4986,7 +4992,7 @@ fn source_audio(
     c: &Clip,
     m: &Media,
     format: TrackFormat,
-    x: i64,
+    (x, key_origin): (i64, i64),
     samples: i64,
 ) -> AudioPiece {
     let audio = c.audio.as_ref().expect("has audio");
@@ -5008,7 +5014,7 @@ fn source_audio(
         let at = c.phase + c.pace().sound_in(k, since as f64 / per_frame);
         fps.frame_to_sample(c.source_in, rate) + (at * per_frame).round() as i64
     };
-    let keyed_at = fps.frame_to_sample(c.content_at(c.start), rate) as f64 + since as f64;
+    let keyed_at = fps.frame_to_sample(key_origin, rate) as f64 + since as f64;
     let keyed = audio.is_keyed().then(|| {
         Box::new(Keyed {
             keys: audio.gain_keys.clone(),
@@ -6615,5 +6621,51 @@ mod tests {
         let alone = composition_alone(f.editor.project(), &id).unwrap();
         assert_eq!(alone.range, (20, 50));
         assert_eq!(shown(&alone), vec!["adjustment+30 over m1@20+30"]);
+    }
+
+    #[test]
+    fn gain_keys_at_elastic_wave_off_use_clip_content_origin() {
+        let mut f = fixture();
+        let v = f.append("m1", 0, 120);
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [v], "param": "speed", "at": "60f"}),
+        );
+        req(
+            &mut f,
+            "speed.move",
+            json!({"clips": [v], "at": "60f", "to": "80f"}),
+        );
+        let a = f.editor.project().track("A1").unwrap().clips[0].id.clone();
+        req(&mut f, "edit.split", json!({"clips": [v, a], "at": "80f"}));
+        let r_id = f.editor.project().track("A1").unwrap().clips[1].id.clone();
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [r_id], "param": "volume", "at": "80f", "value": 0.0}),
+        );
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [r_id], "param": "volume", "at": "100f", "value": -20.0}),
+        );
+        req(
+            &mut f,
+            "clip.set",
+            json!({"clips": [r_id], "elastic_wave": "off"}),
+        );
+        let built = flatten(f.editor.project(), 80, 120).unwrap();
+        let keyed = built.audio[0]
+            .iter()
+            .filter_map(|p| match p {
+                AudioPiece::Source { keyed: Some(k), .. } => Some(k),
+                _ => None,
+            })
+            .next()
+            .unwrap();
+        assert_eq!((keyed.at / keyed.per_frame).round() as i64, 80);
+        assert!((keyed.gain(keyed.at) - 1.0).abs() < 1e-4);
+        assert!((keyed.gain(keyed.at + 20.0 * keyed.per_frame) - 0.1).abs() < 1e-4);
     }
 }

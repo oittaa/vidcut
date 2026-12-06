@@ -603,6 +603,9 @@ fn first_shown(start: i64, len: i64, speed: Option<&Speed>) -> (i64, i64) {
 }
 
 fn written_start(c: &Clip, s: i64, len: i64) -> f64 {
+    if c.unretimed() {
+        return c.source_in as f64 + c.phase + (s - c.start) as f64;
+    }
     let first = c.source_at(s);
     match c.constant_speed() {
         None => c.source_in as f64 + c.phase + c.pace().exact(s - c.start),
@@ -641,7 +644,7 @@ fn media_in(p: &Project, c: &Clip, m: Option<&Media>, s: i64) -> Option<f64> {
 
 fn own_pace(meta: &mut Value, c: &Clip, s: i64) {
     if let Some(speed) = &c.speed {
-        meta["source_in"] = json!(c.source_at(s));
+        meta["source_in"] = json!(c.heard().source_at(s));
         if c.phase != 0.0 {
             meta["phase"] = json!(c.phase);
         }
