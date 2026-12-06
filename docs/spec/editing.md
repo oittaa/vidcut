@@ -111,7 +111,8 @@
     - A clear of the marks in the GUI changes nothing. `viewer.marks.clear` answers with an error.
   - vidcut: a new In or Out in the Source Viewer does not follow the Trim tool yet. `viewer.marks.set` with `ripple` ripples as `edit.trim` with `ripple` does ([todo](../todo/edit-page.md)).
   - vidcut: the viewer of a clip at another speed steps by frames of the file. A new In or Out of such a clip is refused ([todo](../todo/edit-page.md)).
-  - vidcut: Shift-V and Enter do not open the clip yet. Option and a double-click do not open a match frame yet ([todo](../todo/edit-page.md)).
+  - vidcut: Shift-V and Enter do not open the clip yet ([todo](../todo/edit-page.md)).
+  - vidcut: Alt and a double-click open a match frame ([§4.4](viewer.md#44-inout-pp-691693-700)).
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
   - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer shows its waveforms ([layout](layout.md)).
   - vidcut opens no compound clip and no generator.
@@ -197,6 +198,17 @@
   - A new audio track is stereo.
   - The clipboard stays when another timeline opens.
   - On the other pages, the paste overwrites.
+- Edit > Ripple Cut (Ctrl+Shift+X) cuts the selected clips and closes their gap (p. 953).
+  - The clips on the tracks with Auto Select on move back to fill the gap.
+  - vidcut: Ripple Cut ripples as Delete on the Edit page does (§8.4). `edit.cut` with `across` does it.
+- Edit > Paste Insert (Ctrl+Shift+V) pastes the copied clips as an insert at the playhead (p. 953).
+  - The clips after the playhead move right to make room. Only the tracks with Auto Select on move.
+  - The pasted clips are selected.
+  - vidcut: each unlocked track with Auto Select on opens at the playhead. Sync Lock does not change it.
+  - vidcut: a track that takes a pasted clip opens too. Each clip goes to its own track, as with Paste.
+  - vidcut: the room is the length from the start of the first copied clip to the end of the last.
+  - vidcut: `edit.paste` with `insert` and `across` does it.
+- vidcut: the Edit menu has Cut, Copy, Paste, Ripple Cut and Paste Insert. Ripple Cut and Paste Insert act only on the Edit page.
 
 ### 8.4 Delete (pp. 721, 724–725)
 - Delete removes the selected clips.
@@ -491,7 +503,9 @@
   - vidcut: `media.flags.add` and `media.flags.clear` add and remove flags, on media or on the media of timeline clips.
   - vidcut: `gui.timeline` sets `flag_color`, the current color, and `hidden_flags`, the colors that View > Show Flags hides.
   - vidcut: G adds a flag of the current flag color. The current flag color is Blue at first.
-  - vidcut: the toolbar has no Flag button yet, and the Edit Index has no Show Flags filter ([todo](../todo/edit-page.md)).
+  - vidcut: the Flag button is after Position Lock on the toolbar of the Edit page. It shows the current color.
+  - vidcut: the dropdown has Clear All, then the colors. The current color is marked.
+  - vidcut: the Edit Index has no Show Flags filter yet ([todo](../todo/edit-page.md)).
 
 ### 8.10 Undo (pp. 651–652)
 - Ctrl+Z undoes, and Ctrl+Shift+Z redoes. The number of steps has no limit.

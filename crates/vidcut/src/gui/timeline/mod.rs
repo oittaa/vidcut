@@ -1883,6 +1883,7 @@ impl Workspace {
                     T::Snap,
                     T::Linked,
                     T::PositionLock,
+                    T::Flag,
                 ],
                 _ => &[T::Title],
             },
@@ -1893,6 +1894,7 @@ impl Workspace {
                 T::Summary,
                 T::ZoomOut,
                 T::ZoomIn,
+                T::Flag,
                 T::PositionLock,
                 T::Linked,
                 T::Snap,
@@ -1914,6 +1916,7 @@ impl Workspace {
                 T::Summary => 2,
                 T::Insert | T::Overwrite | T::Replace => 3,
                 T::Snap | T::Linked | T::PositionLock => 4,
+                T::Flag => 5,
             },
         };
         ui.horizontal(|ui| {
@@ -1922,6 +1925,7 @@ impl Workspace {
                 T::Insert | T::Overwrite | T::Replace | T::Snap | T::Linked | T::PositionLock => {
                     ws.edit_tools(ui, p, t)
                 }
+                T::Flag => ws.flag_tool(ui),
                 T::Render => ws.render_range_menu(ui),
                 T::Clips => {
                     let r = ui.selectable_label(!ws.export.hide_clips, "Clips");
@@ -4118,6 +4122,13 @@ impl Workspace {
                 self.open_trim_editor(c.end(), track);
             } else if let Hit::Clip(id) | Hit::Slip(id) = &what
                 && self.effects_page.page == Page::Edit
+                && ui.input(|i| i.modifiers.alt)
+                && p.clip(id)
+                    .is_some_and(|c| c.compound.is_some() || !c.is_generator())
+            {
+                self.send("viewer.match_frame", json!({ "clip": id }));
+            } else if let Hit::Clip(id) | Hit::Slip(id) = &what
+                && self.effects_page.page == Page::Edit
                 && p.clip(id).is_some_and(|c| {
                     c.compound.is_none() && !c.is_generator() && p.pooled(&c.media).is_some()
                 })
@@ -6217,6 +6228,7 @@ enum Toolbar {
     Snap,
     Linked,
     PositionLock,
+    Flag,
     Render,
     Clips,
     Filter,

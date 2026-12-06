@@ -1,0 +1,157 @@
+use crate::error::{Error, Result};
+use crate::model::{Clip, Compound, Marks, Media, Project, Track, TrackKind};
+use crate::render::{per_frame, shown_frame};
+use crate::time::{Rational, rescale};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Source {
+    pub media: String,
+    pub frame: i64,
+    pub marks: Marks,
+}
+
+fn matchable(p: &Project, c: &Clip) -> bool {
+    match &c.compound {
+        Some(_) => p.clip_compound(c).is_some(),
+        None => !c.is_generator() && p.media(&c.media).is_some(),
+    }
+}
+
+fn ordered<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Vec<&'a Track> {
+    let mut out: Vec<&Track> = tracks.into_iter().collect();
+    out.sort_by_key(|t| match t.kind {
+        TrackKind::Video => (0, usize::MAX - t.number()),
+        _ => (1, t.number()),
+    });
+    out
+}
+
+fn ranked<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Vec<&'a Track> {
+    ordered(tracks.into_iter().filter(|t| t.auto_select))
+}
+
+fn under<'a>(
+    p: &Project,
+    tracks: Vec<&'a Track>,
+    at: i64,
+    take: impl Fn(&Clip) -> bool,
+) -> Option<&'a Clip> {
+    tracks.into_iter().find_map(|t| {
+        (t.clips.iter()).find(|c| c.start <= at && at < c.end() && matchable(p, c) && take(c))
+    })
+}
+
+fn pick<'a>(p: &Project, tracks: impl IntoIterator<Item = &'a Track>, at: i64) -> Option<&'a Clip> {
+    under(p, ranked(tracks), at, |_| true)
+}
+
+pub fn target(p: &Project, selected: &[String], at: i64) -> Option<String> {
+    under(p, ordered(&p.tracks), at, |c| selected.contains(&c.id))
+        .or_else(|| pick(p, &p.tracks, at))
+        .map(|c| c.id.clone())
+}
+
+fn media_frame(p: &Project, m: &Media, fps: Rational, source: i64) -> i64 {
+    shown_frame(per_frame(m, p.settings.fps, fps), source as f64)
+}
+
+fn file_source(p: &Project, c: &Clip, m: &Media, fps: Rational, at: i64) -> Source {
+    let end = p.clip_frames(m).max(1);
+    let (lo, hi) = c.shown();
+    let mark_in = media_frame(p, m, fps, lo).clamp(0, end - 1);
+    let mark_out = (media_frame(p, m, fps, hi - 1) + 1).clamp(mark_in + 1, end);
+    let frame = media_frame(p, m, fps, c.source_at(at));
+    Source {
+        media: m.id.clone(),
+        frame: if frame < 0 {
+            mark_in
+        } else {
+            frame.min(end - 1)
+        },
+        marks: Marks {
+            mark_in: Some(mark_in),
+            mark_out: Some(mark_out),
+        },
+    }
+}
+
+fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Result<Source> {
+    let Some(k) = p.clip_compound(c) else {
+        let m = (p.media(&c.media))
+            .filter(|_| !c.is_generator())
+            .ok_or_else(|| Error::invalid(format!("{} plays no file", c.id)))?;
+        return Ok(file_source(p, c, m, fps, at));
+    };
+    if depth > p.compounds.len() {
+        return Err(Error::invalid(format!("{} plays no file", c.id)));
+    }
+    let inner = rescale(c.source_at(at), fps, k.fps);
+    let tracks = (p.compound_tracks(k).iter()).filter(|t| super::compound::plays_track(k, c, t));
+    let under = pick(p, tracks, inner)
+        .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name)))?;
+    source_in(p, under, k.fps, inner, depth + 1)
+}
+
+pub fn source_of(p: &Project, id: &str, at: i64) -> Result<Source> {
+    let c = p
+        .clip(id)
+        .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    source_in(p, c, p.fps(), at, 0)
+}
+
+fn first_at(c: &Clip, hit: impl Fn(i64) -> bool) -> Option<i64> {
+    let pace = c.pace();
+    (c.start..c.end()).find(|&t| {
+        hit(match &c.speed {
+            None => c.source_in + t - c.start,
+            Some(_) => c.source_in + pace.offset(t - c.start),
+        })
+    })
+}
+
+fn showing(p: &Project, tracks: &[Track], fps: Rational, s: &Source) -> Vec<i64> {
+    let Some(m) = p.media(&s.media) else {
+        return Vec::new();
+    };
+    (ranked(tracks).into_iter())
+        .flat_map(|t| t.clips.iter())
+        .filter(|c| c.media == s.media && c.compound.is_none() && !c.is_generator())
+        .filter_map(|c| first_at(c, |x| media_frame(p, m, fps, x) == s.frame))
+        .collect()
+}
+
+fn next(frames: Vec<i64>, after: i64) -> Option<i64> {
+    let later = frames.iter().copied().filter(|&t| t > after).min();
+    later.or_else(|| frames.into_iter().min())
+}
+
+pub fn in_compound(p: &Project, k: &Compound, s: &Source) -> Option<i64> {
+    let at = showing(p, p.compound_tracks(k), k.fps, s)
+        .into_iter()
+        .min()?;
+    Some(rescale(at, k.fps, p.fps()))
+}
+
+pub fn on_timeline(p: &Project, s: &Source, after: i64) -> Option<i64> {
+    next(showing(p, &p.tracks, p.fps(), s), after)
+}
+
+pub fn compound_on_timeline(p: &Project, k: &Compound, at: i64, after: i64) -> Result<i64> {
+    let nested: Vec<i64> = (ranked(&p.tracks).into_iter())
+        .flat_map(|t| t.clips.iter())
+        .filter(|c| c.compound.as_deref() == Some(k.id.as_str()))
+        .filter_map(|c| first_at(c, |x| x == at))
+        .collect();
+    if let Some(t) = next(nested, after) {
+        return Ok(t);
+    }
+    let inner = rescale(at, p.fps(), k.fps);
+    let under = pick(p, p.compound_tracks(k), inner)
+        .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name)))?;
+    let s = source_in(p, under, k.fps, inner, 0)?;
+    on_timeline(p, &s, after).ok_or_else(unmatched)
+}
+
+pub fn unmatched() -> Error {
+    Error::not_found("no clip in the timeline shows this frame")
+}

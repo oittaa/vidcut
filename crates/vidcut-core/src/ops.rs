@@ -25,6 +25,7 @@ pub mod input_sizing;
 pub mod inserts;
 pub mod keyframes;
 pub mod linked;
+pub mod match_frame;
 pub mod motion;
 pub mod normalize;
 pub mod picture;
@@ -4173,6 +4174,23 @@ fn paste_room(p: &Project, clips: &[TrackClip], at: i64) -> Result<i64> {
 pub fn paste_open_all(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
     let len = paste_room(p, clips, at)?;
     open_all(p, at, len, |_| true);
+    paste(p, clips, at)
+}
+
+pub fn paste_across(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
+    compound::check_no_cycle(p, clips)?;
+    let first = clips.iter().map(|c| c.clip.start).min();
+    let end = clips.iter().map(|c| c.clip.end()).max();
+    let (Some(first), Some(end)) = (first, end) else {
+        return Err(Error::usage("nothing to paste"));
+    };
+    if at < 0 {
+        return Err(Error::invalid("paste position before 0"));
+    }
+    let takes: Vec<&str> = clips.iter().map(|c| c.track.as_str()).collect();
+    open_all(p, at, end - first, |t| {
+        takes.contains(&t.id.as_str()) || t.auto_select
+    });
     paste(p, clips, at)
 }
 
