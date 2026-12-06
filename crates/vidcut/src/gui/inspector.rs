@@ -6799,32 +6799,49 @@ impl Workspace {
         let (fast, slow) = (most, *SpeedDialog::PERCENT.start() / 100.0);
         let lengths = (span / fast).ceil().max(1.0)..=(span / slow).floor().max(1.0);
         let ripple = self.ripple();
-        let look = Look {
-            off: !found || speed == 0.0 || !ripple || ramped,
-            why: if ramped {
-                Some("Off on a clip with speed keyframes")
-            } else {
-                (found && speed != 0.0 && !ripple).then_some("Needs Ripple Timeline")
-            },
-            timecode: Some((&*p, self.dropped())),
-            ..Look::default()
+        let off = !found || speed == 0.0 || !ripple || ramped;
+        let why = if ramped {
+            Some("Off on a clip with speed keyframes")
+        } else {
+            (found && speed != 0.0 && !ripple).then_some("Needs Ripple Timeline")
         };
-        ui.add_enabled_ui(!look.off, |ui| {
-            drag(
-                ui,
-                Key::Length,
-                &self.inspector,
-                (length as f64, lengths),
-                &look,
-                &mut acts,
-            );
+        let key = ui.scope_id().with("speed-tool-length");
+        let mut to = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(length as f64);
+        let (now, dropped) = (p.length_timecode(length), self.dropped());
+        let r = ui.add_enabled(
+            !off,
+            egui::DragValue::new(&mut to)
+                .update_while_editing(false)
+                .clamp_existing_to_range(false)
+                .range(lengths)
+                .speed(Key::Length.speed())
+                .custom_formatter(|n, _| p.length_timecode(n.round() as i64))
+                .custom_parser(|t| frames(&p, t, &now, dropped))
+                .min_size(vec2(FIELD_WIDTH, ui.spacing().interact_size.y)),
+        );
+        let r = match why {
+            Some(why) => r.on_disabled_hover_text(why),
+            None => r,
+        };
+        let dragged = r.dragged();
+        ui.data_mut(|d| {
+            if dragged {
+                d.insert_temp(key, to);
+            } else {
+                d.remove::<f64>(key);
+            }
         });
+        let done = r.drag_stopped() || (r.changed() && !r.dragged());
+        let length_to = (done && to.round() as i64 != length).then_some(to);
         let set = speed != 1.0 || ramped;
         if ui
             .add_enabled(found && set, egui::Button::new("Reset"))
             .clicked()
         {
             acts.push(Act::FullSpeed);
+        }
+        if let Some(to) = length_to {
+            self.put(Key::Length, to, (&[], &[], &paced));
         }
         for act in acts {
             self.inspect(act, (&[], &[], &paced));
