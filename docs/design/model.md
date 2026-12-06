@@ -1092,10 +1092,14 @@ Writing:
 - `ops::layers::settle` runs after each request of the editor.
   - It removes the empty layers and the layers of a video track.
   - A clip that overlaps an earlier clip of its layer goes on a new layer just above.
-- `ops::layers::raise` takes a clip off its layer. It puts the clip back with `ops::layers::put`, or on its own layer with `keep_row`.
+- `edit.trim` with `layered` also keeps the audio tracks before the edit.
+  - After the trim, `ops::layers::trimmed` finds the clips that the trim cut or removed, next to a clip that grew.
+  - It puts each of them back whole with `ops::layers::put`, above the grown clip. A clip that a ripple only moves keeps its layer.
+- `ops::layers::raise` takes a clip off its layer and puts it back with `ops::layers::put`.
+  - With `keep_row`, the clip goes back on its own layer. The clips that it meets there go to a layer above with `ops::layers::put`.
 - `editor::mutate` lets the other edits act on a clip of an upper layer.
   - For a request that names the clips of one upper layer, `ops::layers::swap_in` makes that layer the only layer of its track.
-  - After the edit, `ops::layers::swap_out` puts the layers back.
+  - After the edit, `ops::layers::swap_out` puts the layers back. A layer that the edit added goes just above the edited layer.
 - `ops::layers::flatten` cuts each clip where the layers above cover it (`ops::layers::showing`).
   - The first piece of a clip keeps its id and its link.
   - Only the transitions whose clips keep their edges stay.
@@ -1106,10 +1110,13 @@ Writing:
 - `editor::resolve_any_clip` finds a clip of an upper layer by its id, or by the time where it shows. `edit.delete`, `edit.raise` and the selection use it.
 - `validate::violations` refuses layers on a video track, an empty layer and an overlap in a layer.
 - In the GUI, `Options::layered` holds the mode and `Options::layers` holds the view.
-  - `Rows::layered` tells a drop and a paste on the Audio page to layer.
+  - `Rows::layered` tells a drop and a paste on the Audio page to layer. On the Edit page, only a drop into the drop row layers.
+  - `Workspace::linked` adds `layered` to each `edit.trim` request while the edits layer.
   - With `Rows::layers`, each audio track has a row for each layer, the bottom layer last, under an empty drop row (`layer_row`, `in_drop_row`).
   - With the layers hidden, `paint::track` paints the parts of the upper clips that show over the bottom clips. `shown_hit` hits them first.
-  - `raise_preview` sends `edit.raise` for a drag into the drop row or of an upper clip. With the layers hidden, it does so for a covered bottom clip too.
+  - `raise_preview` sends `edit.raise` for a drag into the drop row or of an upper clip. It keeps the row of the clip with the layers shown.
+  - While the edits layer, it also does so for a drag of an audio clip with no link on the same track (`raises`).
+  - With the layers hidden, it also does so for a covered bottom clip.
 - `otio::export_with` writes the tracks of `ops::layers::heard`, which cuts each track as Flatten does.
   - `ops::layers::rows` gives each layer of a track as a track. The export writes them in the `layers` key of the `vidcut` metadata of the track.
   - The import reads them back (`ImportedClip::layer`, `put_imported`). `otio::unheard_layers` gives the note of the export.

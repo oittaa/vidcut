@@ -714,6 +714,7 @@ fn move_preview(
         return Preview::default();
     };
     if let [clip] = clips
+        && (dest == from || ctx.clip(clip).is_none())
         && (in_drop_row(ctx.project, ctx.rows, &dest, pos.y) || raises(ctx, clip))
     {
         return raise_preview(ctx, pos, clip, (from, &dest), grab, (start, len));
@@ -818,13 +819,15 @@ fn move_preview(
 }
 
 fn raises(ctx: &Ctx, clip: &str) -> bool {
-    match ctx.clip(clip) {
-        None => ctx.project.any_clip(clip).is_some(),
-        Some(c) => {
-            !ctx.rows.layers
-                && (ctx.track_of(clip)).is_some_and(|t| vidcut_core::ops::layers::covered(t, c))
-        }
-    }
+    let Some(c) = ctx.clip(clip) else {
+        return ctx.project.any_clip(clip).is_some();
+    };
+    let Some(t) = ctx.track_of(clip) else {
+        return false;
+    };
+    let lone = c.link.is_none() || ctx.alone;
+    let covered = !ctx.rows.layers && vidcut_core::ops::layers::covered(t, c);
+    t.kind == vidcut_core::model::TrackKind::Audio && ((ctx.rows.layered && lone) || covered)
 }
 
 fn raise_preview(
@@ -1141,7 +1144,9 @@ fn source_preview(
         };
         let at = at.max(0);
         let mut place = json!({ "at": at, "use_marks": false, "track": dest });
-        if ctx.rows.layered {
+        if ctx.rows.layered
+            && (ctx.rows.audio_page || in_drop_row(ctx.project, ctx.rows, &dest, pos.y))
+        {
             place["layered"] = json!(true);
         }
         return Preview {

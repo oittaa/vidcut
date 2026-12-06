@@ -3,9 +3,8 @@
 - Display Individual Audio Channels in the clip menu of the timeline.
 - Convert to Linked Group for a stereo track.
 - Range mode and sample editing.
-- Audio track layers: measure Place on Top, Replace and Ripple Overwrite in the layered mode.
-- Audio track layers: measure a trim over the next clip and a drag onto a clip in the layered mode.
-- Audio track layers: measure which edits on the Edit page layer.
+- Audio track layers: measure Fit to Fill and Append in the layered mode.
+- Audio page: Place on Top, Replace and Ripple Overwrite are not available there. vidcut still does them from the keys and the Media tab.
 - Audio track layers: measure a paste with the mode off, with the layers shown and with the layers hidden, on more timelines.
 - Audio track layers: measure which pieces keep their link after Flatten, on more timelines.
 - Paste on the Audio page: the clips go in at the playhead, plus their distance from the playhead at the copy.

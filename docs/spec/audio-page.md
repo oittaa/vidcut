@@ -547,10 +547,20 @@ The Audio page follows the Fairlight page of the manual.
   - In the layered mode, a drop from the Media Pool on the Audio page layers, also with the layers hidden.
   - In the layered mode, a paste on the Audio page layers.
   - The incoming clip goes on the layer above the highest clip that it overlaps. The covered clips stay whole on their layers.
-  - An Overwrite (F10) on the Edit page does not layer. It cuts the bottom layer, and the clips above it stay.
+  - On the Audio page, Place on Top, Replace and Ripple Overwrite are not available.
+  - The source edits of the Edit page do not layer. They act as with the mode off.
+  - Overwrite (F10), Replace (F11), Ripple Overwrite (Shift+F10) and a drop from the Media Pool cut the bottom layer. The clips above stay.
+  - Place on Top (F12) puts the sound on a new audio track.
   - A nudge on the Edit page onto the next clip cuts that clip.
-  - vidcut: a drop on the Edit page layers as a drop on the Audio page. `edit.overwrite` and `edit.paste` with `layered` make these edits.
-  - vidcut: Place on Top, Replace, Ripple Overwrite and a trim over the next clip cut the bottom layer.
+  - On both pages, a trim of a clip over the next clip layers. The trimmed clip stays on its layer. The next clip goes whole to a layer above.
+  - On both pages, a drag of a clip onto another clip layers, and it cuts nothing.
+  - With the layers shown, the dragged clip stays on its layer. The clip that it meets goes to a layer above.
+  - With the layers hidden, the dragged clip goes on a layer above. The other clip stays on its layer.
+  - vidcut: with the layers shown, these edits layer also with the mode off.
+  - vidcut: `edit.overwrite`, `edit.paste` and `edit.trim` with `layered` make these edits. `edit.raise` makes the drags.
+  - vidcut: a trim of the head over the clip before layers in the same way.
+  - vidcut: with the layers shown, a drop from the Media Pool into the empty area of a track on the Edit page layers.
+  - vidcut: a drag of a linked clip with Linked Selection on moves the clips linked to it, and it cuts as with the mode off.
 - **Edits of the bottom layer:**
   - An Insert (F9) and a ripple delete cut only the bottom layer of each track. The clips above stay whole.
   - An Insert or a ripple delete moves a clip above that starts at or after the edit point.
@@ -559,7 +569,7 @@ The Audio page follows the Fairlight page of the manual.
   - The bottom clips of the other tracks are cut or trimmed as without layers.
   - A linked clip under a layer stays linked. A move of the picture moves its sound under the clips above, and they stay.
   - vidcut: when a ripple makes two clips of one layer overlap, the later clip goes on a new layer just above.
-  - vidcut: an edit of a clip on an upper layer acts on its layer only. A move of it puts it on top, as a drag does.
+  - vidcut: an edit of a clip on an upper layer acts on its layer only. A layered trim of it puts the clip that it meets on a new layer above.
 - **What plays** (pp. 3756, 3837, 3889):
   - Only the top clip segments are heard. The covered segments under them are silent.
   - A delete of a clip on top lets the clips under it play.

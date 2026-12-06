@@ -6128,6 +6128,7 @@ impl Live {
                         alone,
                         across: false,
                         with: Vec::new(),
+                        layered: false,
                     })
                 }));
             }

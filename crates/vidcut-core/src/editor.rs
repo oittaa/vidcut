@@ -5074,6 +5074,7 @@ fn edited(
             alone,
             across,
             with,
+            layered,
         } => {
             if !*across && !with.is_empty() {
                 return Err(Error::usage("edit.trim takes `with` only with `across`"));
@@ -5103,10 +5104,14 @@ fn edited(
                 Edge::Head => -delta,
                 Edge::Tail => delta,
             };
+            let before = layered.then(|| ops::layers::before(p));
             ops::linked::apart(p, *alone, &ids, |p| match across {
                 true => ops::trim_across(p, &edges, shift),
                 false => ops::trim(p, &id, *edge, delta, *ripple),
             })?;
+            if let Some(before) = before {
+                ops::layers::trimmed(p, before);
+            }
             Value::Null
         }
         Request::EditRoll {

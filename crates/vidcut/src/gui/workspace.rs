@@ -211,6 +211,19 @@ fn alone(method: &str, params: &mut Value) {
     }
 }
 
+fn layered(method: &str, params: &mut Value) {
+    if method == "edit.trim" {
+        params["layered"] = Value::Bool(true);
+    } else if method == "apply"
+        && let Some(list) = params["commands"].as_array_mut()
+    {
+        for c in list {
+            let m = c["method"].as_str().unwrap_or_default().to_string();
+            layered(&m, &mut c["params"]);
+        }
+    }
+}
+
 fn edited_text(edited: &LocalTime, today: &LocalTime) -> String {
     if (edited.year, edited.month, edited.day) == (today.year, today.month, today.day) {
         format!("edited {:02}:{:02}", edited.hour, edited.minute)
@@ -926,6 +939,9 @@ impl Workspace {
     pub(super) fn linked(&self, method: &str, mut params: Value) -> Value {
         if !self.linked_selection() {
             alone(method, &mut params);
+        }
+        if self.layering() {
+            layered(method, &mut params);
         }
         params
     }

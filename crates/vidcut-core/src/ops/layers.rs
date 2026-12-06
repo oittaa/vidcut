@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::model::{Clip, Project, Track, TrackKind, Transition};
@@ -78,6 +78,42 @@ pub fn lift(p: &mut Project, before: Before, ids: &[String]) {
         let t = &mut p.tracks[ti];
         (t.clips, t.layers, t.transitions) = (clips, layers, transitions);
         for c in came {
+            put(p, ti, c);
+        }
+    }
+}
+
+pub fn trimmed(p: &mut Project, before: Before) {
+    for (id, (clips, ..)) in before.0 {
+        let Some(ti) = p.track_index(&id) else {
+            continue;
+        };
+        let old: HashMap<&str, &Clip> = clips.iter().map(|c| (c.id.as_str(), c)).collect();
+        let t = &p.tracks[ti];
+        let now: HashMap<&str, &Clip> = t.clips.iter().map(|c| (c.id.as_str(), c)).collect();
+        let grown: Vec<&Clip> = (t.clips.iter())
+            .filter(|c| {
+                old.get(c.id.as_str())
+                    .is_some_and(|o| c.duration > o.duration)
+            })
+            .collect();
+        let met: Vec<Clip> = (clips.iter())
+            .filter(|o| !grown.iter().any(|g| g.id == o.id))
+            .filter(|o| grown.iter().any(|g| overlaps(o, g.start, g.end())))
+            .filter(|o| (now.get(o.id.as_str())).is_none_or(|n| n.duration != o.duration))
+            .cloned()
+            .collect();
+        if met.is_empty() {
+            continue;
+        }
+        let gone: HashSet<&str> = met.iter().map(|c| c.id.as_str()).collect();
+        let t = &mut p.tracks[ti];
+        t.clips
+            .retain(|c| !gone.contains(c.id.as_str()) && old.contains_key(c.id.as_str()));
+        let touches = |x: &Option<String>| x.as_deref().is_some_and(|id| gone.contains(id));
+        t.transitions
+            .retain(|x| !touches(&x.from) && !touches(&x.to));
+        for c in met {
             put(p, ti, c);
         }
     }
@@ -165,13 +201,25 @@ pub fn raise(p: &mut Project, id: &str, at: Option<i64>, keep_row: bool) -> Resu
     if let Some(at) = at {
         c.start = at;
     }
-    match (keep_row, k) {
-        (true, 0) => {
-            super::clear_range(p, ti, c.start, c.end());
-            super::place(p, ti, c);
-        }
-        (true, k) => insert(&mut p.tracks[ti], k, c),
-        (false, _) => put(p, ti, c),
+    if !keep_row {
+        put(p, ti, c);
+        return Ok(p.tracks[ti].id.clone());
+    }
+    let t = &mut p.tracks[ti];
+    let r = row_mut(t, k);
+    let met: Vec<Clip> = (r.iter())
+        .filter(|x| overlaps(x, c.start, c.end()))
+        .cloned()
+        .collect();
+    r.retain(|x| !overlaps(x, c.start, c.end()));
+    if k == 0 {
+        let gone =
+            |x: &Option<String>| (x.as_deref()).is_some_and(|x| met.iter().any(|m| m.id == x));
+        t.transitions.retain(|x| !gone(&x.from) && !gone(&x.to));
+    }
+    insert(t, k, c);
+    for m in met {
+        put(p, ti, m);
     }
     Ok(p.tracks[ti].id.clone())
 }
@@ -468,6 +516,8 @@ pub fn swap_out(p: &mut Project, s: Swapped) {
     let mut edited = std::mem::replace(&mut t.clips, clips);
     edited.sort_by_key(|c| c.start);
     layers[s.row] = edited;
+    let added = std::mem::take(&mut t.layers);
+    layers.splice(s.row + 1..s.row + 1, added);
     t.layers = layers;
     t.transitions = transitions;
 }

@@ -1562,14 +1562,15 @@ pub enum Request {
     EditReplace { clip: ClipRef, onto: ClipRef },
     /// Move a clip of an audio track to `at`, else leave it where it is,
     /// and put it on the layer above the clips that it covers. They stay
-    /// whole. A drag of a covered clip does this. Returns the track.
+    /// whole. A drag onto a clip with Layered Audio Editing on does this.
+    /// Returns the track.
     #[serde(rename = "edit.raise")]
     EditRaise {
         clip: ClipRef,
         #[serde(default)]
         at: Option<TimeSpec>,
         /// Keep the clip on its layer: a drag with Show Audio Track Layers
-        /// on. A clip that it then overlaps goes on a new layer above.
+        /// on. The clips that it meets there go whole to a layer above.
         #[serde(default)]
         keep_row: bool,
     },
@@ -1607,6 +1608,10 @@ pub enum Request {
         /// after `clip` do.
         #[serde(default)]
         with: Vec<TrimEdge>,
+        /// On an audio track, a clip that the trim covers goes whole to a
+        /// layer above, and is not cut (Layered Audio Editing).
+        #[serde(default)]
+        layered: bool,
     },
     /// Roll the edit at a clip's edge. With a gap at that edge, the edge of
     /// the clip and of its linked clips moves, and the gap changes. It stops
