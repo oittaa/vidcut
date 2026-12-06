@@ -136,7 +136,9 @@
   - A Video In after a plain In leaves the audio In at the plain In. A Video In with no plain In sets no audio In: the audio starts at the start of the media.
   - I sets the video In and the audio In. O sets the video Out and the audio Out. O does not change the Ins.
   - vidcut: a drag of a split mark moves that mark only. A drag in the jog bar or on the ruler takes the line under the pointer.
-  - vidcut: split marks show no preview mark ([todo](../todo/edit-page.md)).
+  - Source split marks and a timeline In show one preview mark. It is at the end of the span from the leftmost split In to the rightmost split Out.
+    - Shift+O goes there. No preview mark shows at the end of the other part.
+    - vidcut: timeline split marks show no preview mark. With source split marks, a drag of a timeline preview mark changes nothing ([todo](../todo/edit-page.md)).
   - vidcut: `marks.set`, `media.marks.set`, `marks.clear` and `media.marks.clear` take `part` (`video` or `audio`) for a split mark. `marks.get` gives the audio marks as `audio`.
 - **Go to In and Out** (Shift+I, Shift+O): on the Edit page, they also go to the In or Out that three marked points imply. Preview marks need not be on (p. 882).
 - **Preview marks** (Edit page, pp. 973–974):

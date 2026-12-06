@@ -32,7 +32,7 @@
 - Measure an Overwrite with split marks over clips: the frames of the range outside each part.
 - Measure timeline split Outs: the end of each part, and the lines on the Timeline Ruler.
 - Measure a drop with split marks where the other part would start before frame 0.
-- Measure preview marks with split marks.
+- Measure preview marks with timeline split marks, and a drag of a preview mark with source split marks.
 - Measure Show Preview Marks in a new project.
 - Measure an edit with an implied timeline In before frame 0.
 - Measure the preview mark of an implied source In before the start of the media.
