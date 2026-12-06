@@ -51,7 +51,7 @@ libc = "0.2"
 # Windows's own calls where the standard library has none: named pipes for
 # live control, thread priorities, memory size, the GPU drivers' versions,
 # the shell showing a file. MIT or Apache-2.0.
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
