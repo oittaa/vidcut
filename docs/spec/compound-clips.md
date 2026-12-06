@@ -251,11 +251,16 @@ The Edit page has them (p. 1050).
   - Only the picture has a take selector. The sound clip that is linked to it has no Take Selector item.
     - With only that sound selected, Take Selector and Finalize Take in the Clip menu are grey.
     - The linked sound clip follows the take in use: its media, its source In and its length.
+  - A take from a file with no sound is refused for a picture with a linked sound clip. The takes and the tracks do not change.
+    - A compound clip with no sound is taken. The linked sound clip then holds that compound clip, with the range of the take selector.
+    - A switch back to a take with sound puts its sound back on the audio track, with its source In.
   - Ripple Take is off on a new take selector. Each take selector keeps its own setting.
   - With Ripple Take off, a longer take keeps the length of the take selector. It does not write over the next clip.
   - With Ripple Take off, a shorter take makes the clip as long as the take. The video and the audio track then have a gap.
     - A longer take after it gives the length of the take selector again.
   - Ripple Take on makes the clip as long as the take in use at once. The clips after it move on the video and the audio track.
+  - When Ripple Take goes off, the clip gets back the length that it had before Ripple Take went on. The clips after it move back.
+    - After that, a shorter take leaves a gap, and a longer take gives that length again.
   - A trim of the closed take selector changes the take in use only. The take keeps the trim after a switch and back.
   - The trash on the take in use puts the oldest take that is left in use.
     - Its length is the length of the take selector for a longer take, and the length of the take for a shorter one.
@@ -274,10 +279,8 @@ The Edit page has them (p. 1050).
   - Each take keeps its length and its source frames. At a switch, the clip keeps its settings, its effects and its grade.
   - `take.add` makes a plain clip a take selector. The new take goes in use.
   - `take.add` uses the marks of the source, else all of it. `range` picks another part.
-  - A trim of the closed take selector changes the take in use and the length of the take selector.
-  - When Ripple Take goes off, the clip's length becomes the length of the take selector.
+  - A trim of the closed take selector changes the take in use. With Ripple Take off, it also sets the length of the take selector.
   - A take is media or a compound clip of the Media Pool.
-  - A take with no sound is refused for a picture with a linked sound clip.
   - At a switch, the clip and its linked sound keep their clip color.
   - The Clip menu and the context menu of a clip have Take Selector and Finalize Take on the Edit page.
   - An OTIO file holds the take in use as a plain clip, as Resolve writes it. The `vidcut` metadata of that clip holds the takes, the take in use and Ripple Take.

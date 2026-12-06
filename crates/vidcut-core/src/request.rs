@@ -1616,7 +1616,8 @@ pub enum Request {
     /// Add a take to a take selector: media or a compound clip of the Media
     /// Pool. A clip that is not a take selector becomes one. The new take
     /// goes in use, as with `take.select`. A picture with a linked sound
-    /// clip takes only a take with sound. Returns its number as `take`.
+    /// clip takes no media with no sound. It takes a compound clip with no
+    /// sound. Returns its number as `take`.
     #[serde(rename = "take.add")]
     TakeAdd {
         clip: ClipRef,
@@ -1663,7 +1664,8 @@ pub enum Request {
     },
     /// Turn Ripple Take of a take selector on or off. On, the clip gets the
     /// length of the take in use at once, and the clips after it move. Off,
-    /// the clip's length becomes the length of the take selector.
+    /// the clip gets back the length it had before Ripple Take went on, or
+    /// the length of a shorter take in use. The clips after it move back.
     #[serde(rename = "take.ripple")]
     TakeRipple { clip: ClipRef, on: bool },
     /// Finalize Take: the clip keeps the take in use and stops being a take

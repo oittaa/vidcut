@@ -142,7 +142,7 @@ fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
 fn fits_all(p: &Project, c: &Clip, s: &TakeSource) -> Result<()> {
     let sound = fits(p, c, s)?;
     let heard_by = sounds(p, &c.id);
-    if c.video && !heard_by.is_empty() && !sound {
+    if c.video && !heard_by.is_empty() && !sound && s.compound.is_none() {
         return Err(Error::invalid(
             "the take has no sound for the linked sound clip",
         ));
@@ -195,7 +195,9 @@ fn settled(c: &Clip, mut t: Takes) -> Takes {
     };
     if c.duration != shown {
         t.out = c.source_in + c.duration;
-        t.length = c.duration;
+        if !t.ripple {
+            t.length = c.duration;
+        }
     }
     t
 }
@@ -327,10 +329,7 @@ pub fn set_ripple(p: &mut Project, id: &str, on: bool) -> Result<()> {
     takes.ripple = on;
     let len = match on {
         true => takes.frames(&c),
-        false => {
-            takes.length = c.duration;
-            c.duration
-        }
+        false => takes.frames(&c).min(takes.length),
     };
     store(p, id, takes)?;
     resize(p, id, len, true)

@@ -468,16 +468,14 @@ Take selectors:
   - Playback, the render and the edits see a plain clip. They need no case for take selectors.
   - `ops::takes::select` puts the frames of the clip into its `Take`, and the frames of the new take into the clip (`TakeSource::put`).
   - `trim_one` then gives the clip the length of the new take, with `Takes::ripple` as the ripple.
+- `Takes::length` is the length of the take selector, and `Takes::out` is the end of the take in use.
+  - `ops::takes` reads a trim of the clip from them at the next take request.
+  - With `Takes::ripple` on, a trim does not change `Takes::length`. When Ripple Take goes off, the clip gets that length again.
+- The linked sound clips follow the picture: its media, its source position and its length (`ops::takes`).
+  - A compound clip with no sound can be the take of a picture with linked sound. The sound clips then hold that compound clip.
 - `Project::is_used` and `Project::is_compound_used` also see the takes (`Clip::take_sources`, `Clip::compound_refs`). A removed item that a take uses stays.
 - `ops::takes::problem` checks the takes of each clip in `validate::violations`.
 - The GUI draws an open take selector over its clip (`TakePanel`). While it is open, the timeline takes no clicks.
-
-Take selectors:
-
-- `Clip::takes` holds the takes. The clip itself is the take in use. Playback, the render and the edits then need no change.
-- `Takes::length` is the length of the take selector, and `Takes::out` is the end of the take in use.
-  - `ops::takes` reads a trim of the clip from them at the next take request.
-- The linked sound clips follow the picture: its media, its source position and its length (`ops::takes`).
 - OTIO export puts the `Takes` of a clip in its `vidcut` metadata. Only the import of a vidcut project keeps them (`ops::takes::kept`).
 
 Media fields:
