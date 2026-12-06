@@ -181,6 +181,9 @@
 | Alt+B | Create a subclip of the clip in the Source Clip viewer |
 | Click an edit | Trim Editor (D52) |
 | W | Dynamic Trim on/off |
+| E (Edit page) | Extend Edit (§8.6) |
+| Shift+[ / Shift+] (Edit page) | Trim Start / Trim End (§8.6) |
+| Ctrl+Shift+[ / Ctrl+Shift+] (Edit page) | Ripple Start / Ripple End (§8.6) |
 | Shift+S | Audio scrubbing on/off |
 | Alt+wheel | Zoom the lower timeline |
 | Ctrl+wheel | Move along the timeline |

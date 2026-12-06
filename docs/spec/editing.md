@@ -304,7 +304,7 @@
     - An edit between a clip and a gap is selected too. A nudge moves only the edge of the clip. The gap changes, and nothing after it moves.
     - The tail of the last clip is selected too.
     - It also selects the edits of the linked clips, also on a track outside the box.
-    - vidcut: the head of a clip at frame 0 is selected too. Shift or Ctrl adds to the selected edits. With Linked Selection off, the linked edits are not selected.
+    - vidcut: the head of a clip at frame 0 is selected too. Ctrl adds to the selected edits. With Linked Selection off, the linked edits are not selected.
   - Edits and clips are not selected together. A click on a clip clears the selected edits, and a click on an edit clears the selected clips. Ctrl and Shift do not change this.
   - A hold of A or T during a drag switches the tool for that drag. Release goes back to the old tool (p. 1063).
   - A hold with no drag is a tap.
@@ -423,7 +423,7 @@
   - On the Edit page, Trim Start/End ripples with the Trim tool, and not with Selection (p. 1062).
   - On the Edit page, Shift+[ is Trim Start and Shift+] is Trim End (pp. 945, 1070).
   - They act on the clips under the playhead on the tracks with Auto Select on (pp. 1070, 1087–1088).
-  - Of all clips under the playhead, Auto Select decides which clips they trim. A selection does not limit them (p. 1088).
+  - No selection is necessary (p. 945). Clips that do not intersect the playhead do not change (p. 1087).
   - Ripple Start to Playhead (Ctrl+Shift+[) and Ripple End to Playhead (Ctrl+Shift+]) are Trim Start and Trim End with Trim mode (Command on a Mac, pp. 1070, 1088).
   - In Trim mode, the lowest video track with Auto Select sets the ripple. The clips on the other tracks are cut to the playhead first, and then move with that ripple.
   - After a Trim Start in Trim mode, the playhead moves left by the ripple, to the new start of that clip. It stays on the same frame of the picture.

@@ -904,7 +904,7 @@ impl Workspace {
         self.live.request(method, self.linked(method, params));
     }
 
-    fn linked(&self, method: &str, mut params: Value) -> Value {
+    pub(super) fn linked(&self, method: &str, mut params: Value) -> Value {
         if !self.linked_selection() {
             alone(method, &mut params);
         }
