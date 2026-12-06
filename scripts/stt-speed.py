@@ -44,15 +44,15 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-TRANSCRIBE = "0.4.0"
+TRANSCRIBE = "0.5.2"
 PACKAGES = [f"transcribe-cpp=={TRANSCRIBE}", "numpy", "av"]
 RELEASE = f"https://github.com/handy-computer/transcribe.cpp/releases/download/v{TRANSCRIBE}"
 NATIVE = {
-    ("win32", "amd64"): ("windows-x86_64-cpu-vulkan", "9d5bd89f720d7979323e73f5220fe50fad5e38a7b0c2525225d453bd09adf2b0"),
-    ("darwin", "arm64"): ("macos-arm64-metal", "eeae15ef08cfbfdd059238765a1a0f790dd39e2f0fdb05bfbb601e183286f6d7"),
-    ("darwin", "x86_64"): ("macos-x86_64-cpu", "e4da34c9cebd8b31ca2c1049296430ff7af1a851db436e23e08d3d66e09b7d0f"),
-    ("linux", "x86_64"): ("linux-x86_64-cpu-vulkan", "f229adb9018bb7e33042137f92942022a5d76bfc5e16efd7a11cc9b115e86ea2"),
-    ("linux", "aarch64"): ("linux-aarch64-cpu-vulkan", "af7ee108923b74d3e727309ce4992714a25872ea77c6247da8be9a0ed54275dd"),
+    ("win32", "amd64"): ("windows-x86_64-cpu-vulkan", "1a6e671b2cbf12020772583b14aad0ee0b23b8264cd5fec376fee1112eb028ae"),
+    ("darwin", "arm64"): ("macos-arm64-metal", "e61421afccf8fb3d93154e6c84b518b485fb45a06e33038628555d96f8e720f7"),
+    ("darwin", "x86_64"): ("macos-x86_64-cpu", "f2aec2d32908ec471ace9fdebc595752117bdb23421837db9d9334263fb976e2"),
+    ("linux", "x86_64"): ("linux-x86_64-cpu-vulkan", "f1180f3f4f533cceb2771931c6c4183f0f4e45443988892c9163dcfe656ac439"),
+    ("linux", "aarch64"): ("linux-aarch64-cpu-vulkan", "76ed08e7625a3d677e30249714af50be9297c78761bcc5f247a7f11ad03a061f"),
 }
 MODELS = {
     "parakeet-ultra-gguf/parakeet-ultra-Q8_0.gguf": "007a59761e9258779f189df396b50d12b83bb5b79e66df4b955c230d2f2a0a59",

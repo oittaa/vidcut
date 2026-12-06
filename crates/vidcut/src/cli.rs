@@ -196,6 +196,12 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("color_group.rename", &["group", "name"]),
     ("color_group.remove", &["group"]),
     ("color_group.collapse", &["clips"]),
+    ("color_group.version.add", &["group"]),
+    ("color_group.version.load", &["group", "version"]),
+    ("color_group.version.rename", &["group", "version", "name"]),
+    ("color_group.version.remove", &["group"]),
+    ("color_group.version.next", &["group"]),
+    ("color_group.version.previous", &["group"]),
     ("grade.version.add", &["clips"]),
     ("grade.version.load", &["clips", "version"]),
     ("grade.version.rename", &["clips", "version", "name"]),
@@ -362,6 +368,10 @@ const GROUPS: &[(&str, &str)] = &[
     (
         "color_group",
         "Color groups: clips that share a Pre-Clip and a Post-Clip grade",
+    ),
+    (
+        "color_group.version",
+        "Versions of the grades of a color group: add, load, rename and delete",
     ),
     (
         "gallery.memory",

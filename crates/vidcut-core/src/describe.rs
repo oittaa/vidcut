@@ -673,6 +673,33 @@ pub fn describe_at(
         "color_group.rename" => format!("Rename color group {}", d.text("group")),
         "color_group.remove" => format!("Delete color group {}", d.text("group")),
         "color_group.collapse" => format!("Collapse the group grades of {}", d.clips("clips")),
+        "color_group.version.add" => format!("Add a version to color group {}", d.text("group")),
+        "color_group.version.load" => format!(
+            "Load version {} of color group {}",
+            d.text("version"),
+            d.text("group")
+        ),
+        "color_group.version.rename" => format!(
+            "Rename version {} of color group {}",
+            d.text("version"),
+            d.text("group")
+        ),
+        "color_group.version.remove" => match d.params["version"].as_u64() {
+            None => format!(
+                "Delete the other versions of color group {}",
+                d.text("group")
+            ),
+            Some(n) => format!("Delete version {n} of color group {}", d.text("group")),
+        },
+        "color_group.version.next" => {
+            format!("Load the next version of color group {}", d.text("group"))
+        }
+        "color_group.version.previous" => {
+            format!(
+                "Load the previous version of color group {}",
+                d.text("group")
+            )
+        }
         "grade.version.add" => format!(
             "Add a {}grade version to {}",
             kind_word(&d),

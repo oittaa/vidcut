@@ -3,6 +3,7 @@ use egui_phosphor::regular::CHECK;
 use serde_json::json;
 use vidcut_core::model::Project;
 use vidcut_core::ops::color_groups::proposed_name;
+use vidcut_core::ops::group_versions;
 
 use super::dialog;
 use super::workspace::Workspace;
@@ -20,6 +21,7 @@ pub(super) struct ColorGroups {
     current: Option<String>,
     naming: Option<Naming>,
     deleting: Option<String>,
+    deleting_version: Option<(String, Option<usize>)>,
 }
 
 pub(super) enum GroupAct {
@@ -31,6 +33,11 @@ pub(super) enum GroupAct {
     Load(String),
     Rename(String),
     Delete(String),
+    CreateVersion(String),
+    DeleteVersions(String),
+    LoadVersion(String, usize),
+    RenameVersion(String, usize),
+    DeleteVersion(String, usize),
 }
 
 fn ticked(on: bool, text: &str) -> String {
@@ -70,6 +77,23 @@ pub(super) fn group_items(
                     pick(ui, true, "Load", GroupAct::Load(id()));
                     pick(ui, true, "Rename", GroupAct::Rename(id()));
                     pick(ui, true, "Delete", GroupAct::Delete(id()));
+                    let v = group_versions::listed(g);
+                    ui.menu_button("Versions", |ui| {
+                        let create = GroupAct::CreateVersion(id());
+                        pick(ui, true, "Create New Version…", create);
+                        let all = GroupAct::DeleteVersions(id());
+                        pick(ui, v.list.len() > 1, "Delete All Versions…", all);
+                    });
+                    for (i, x) in v.list.iter().enumerate() {
+                        let (n, used) = (i + 1, v.current == i + 1);
+                        ui.menu_button(ticked(used, &x.name), |ui| {
+                            pick(ui, !used, "Load", GroupAct::LoadVersion(id(), n));
+                            let rename = GroupAct::RenameVersion(id(), n);
+                            pick(ui, true, "Rename…", rename);
+                            let delete = GroupAct::DeleteVersion(id(), n);
+                            pick(ui, !used, "Delete…", delete);
+                        });
+                    }
                 });
             }
         });
@@ -155,12 +179,61 @@ impl Workspace {
             }
             GroupAct::Load(group) => self.color_groups.current = Some(group),
             GroupAct::Delete(group) => self.color_groups.deleting = Some(group),
+            GroupAct::CreateVersion(group) => self.name_group_version(group, None),
+            GroupAct::RenameVersion(group, n) => self.name_group_version(group, Some(n)),
+            GroupAct::LoadVersion(group, n) => self.send(
+                "color_group.version.load",
+                json!({ "group": group, "version": n }),
+            ),
+            GroupAct::DeleteVersions(group) => {
+                self.color_groups.deleting_version = Some((group, None));
+            }
+            GroupAct::DeleteVersion(group, n) => {
+                self.color_groups.deleting_version = Some((group, Some(n)));
+            }
         }
     }
 
     pub(super) fn color_group_windows(&mut self, ctx: &egui::Context) {
         self.group_name_window(ctx);
         self.delete_group_window(ctx);
+        self.delete_group_version_window(ctx);
+    }
+
+    fn delete_group_version_window(&mut self, ctx: &egui::Context) {
+        let Some((id, n)) = self.color_groups.deleting_version.take() else {
+            return;
+        };
+        let Some(v) =
+            (self.project()).and_then(|p| Some(group_versions::listed(p.color_group(&id)?)))
+        else {
+            return;
+        };
+        let name = |n: usize| (v.list.get(n - 1)).map_or_else(String::new, |x| x.name.clone());
+        let (title, text) = match n {
+            Some(n) => ("Delete Group Version?", format!("Delete {}?", name(n))),
+            None => (
+                "Delete All Group Versions?",
+                format!("Only {} stays.", name(v.current)),
+            ),
+        };
+        let (mut open, mut delete, mut cancel) = (true, false, false);
+        dialog::window(ctx, title, &mut open, |ui| {
+            ui.label(text);
+            dialog::footer(ui, |ui| {
+                delete = dialog::main_button(ui, "Delete", true);
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if delete {
+            let params = match n {
+                Some(n) => json!({ "group": id, "version": n }),
+                None => json!({ "group": id }),
+            };
+            self.send("color_group.version.remove", params);
+        } else if open && !cancel {
+            self.color_groups.deleting_version = Some((id, n));
+        }
     }
 
     fn group_name_window(&mut self, ctx: &egui::Context) {

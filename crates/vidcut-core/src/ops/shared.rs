@@ -142,8 +142,7 @@ pub(super) fn took(p: &mut Project, was: &Grade, now: &mut Grade) -> Result<()> 
 
 fn in_group(p: &Project, n: u64) -> bool {
     (p.color_groups.iter())
-        .flat_map(|g| [g.pre.as_ref(), g.post.as_ref()])
-        .flatten()
+        .flat_map(|g| g.grades())
         .any(|g| g.every_node().any(|d| d.shared == Some(n)))
 }
 
@@ -226,7 +225,7 @@ pub(crate) fn each_node(
         }
     }
     for g in p.color_groups.iter_mut() {
-        for grade in [g.pre.as_mut(), g.post.as_mut()].into_iter().flatten() {
+        for grade in g.grades_mut() {
             grade
                 .every_node_mut()
                 .filter(|d| pick(d))

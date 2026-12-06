@@ -7,7 +7,8 @@ called through the library vidcut loads at run time
     python3 scripts/transcribe-sys.py BINDINGS
 
 BINDINGS is transcribe-cpp-sys's bindings/rust/sys/src/transcribe_sys.rs,
-for example in ~/.cargo/registry/src/*/transcribe-cpp-sys-0.4.0/. The
+from the .crate file of that version on crates.io (the workspace patches
+the crate, so cargo does not fetch it). The
 types and constants are kept as they are, comments left out. Each
 `extern "C"` function becomes a function of the same signature that calls
 the symbol of that name from the loaded library (Api), and panics naming

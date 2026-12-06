@@ -5851,7 +5851,9 @@ pub enum Request {
     },
     /// The color groups of the project, in the order they were made. Each
     /// has its id, its name and the clips of the open timeline in it.
-    /// `pre_clip` and `post_clip` tell if it has that grade.
+    /// `pre_clip` and `post_clip` tell if it has that grade. `versions` has
+    /// the names of its versions, and `version` the number of the version
+    /// in use.
     #[serde(rename = "color_group.get")]
     ColorGroupGet {},
     /// Add into a New Group: make a color group of clips. A clip in another
@@ -5897,6 +5899,64 @@ pub enum Request {
     /// the Post-Clip grade after them. Each clip then leaves its group.
     #[serde(rename = "color_group.collapse")]
     ColorGroupCollapse { clips: OneOrMany<ClipRef> },
+    /// Create New Version: add a version of the grades of a color group, a
+    /// copy of the version in use. The group then uses the new version, the
+    /// last in its list.
+    #[serde(rename = "color_group.version.add")]
+    ColorGroupVersionAdd {
+        /// The id of the group (`cg1`).
+        group: String,
+        /// Left out: `Version` and the lowest number that gives a name that
+        /// no version of the group has.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Load a version of the grades of a color group: its Pre-Clip grade
+    /// and its Post-Clip grade. The version that the group leaves keeps its
+    /// grades.
+    #[serde(rename = "color_group.version.load")]
+    ColorGroupVersionLoad {
+        /// The id of the group (`cg1`).
+        group: String,
+        /// The number of the version, from 1.
+        version: usize,
+    },
+    /// Rename a version of the grades of a color group.
+    #[serde(rename = "color_group.version.rename")]
+    ColorGroupVersionRename {
+        /// The id of the group (`cg1`).
+        group: String,
+        /// The number of the version, from 1.
+        version: usize,
+        name: String,
+    },
+    /// Delete versions of the grades of a color group. The version in use
+    /// stays.
+    #[serde(rename = "color_group.version.remove")]
+    ColorGroupVersionRemove {
+        /// The id of the group (`cg1`).
+        group: String,
+        /// The number of the version, from 1: not the version in use. Left
+        /// out: each version but the version in use, which then becomes
+        /// version 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<usize>,
+    },
+    /// Next Version of a color group: the group loads the version after the
+    /// version in use. On its last version, it loads its first version.
+    #[serde(rename = "color_group.version.next")]
+    ColorGroupVersionNext {
+        /// The id of the group (`cg1`).
+        group: String,
+    },
+    /// Previous Version of a color group: the group loads the version
+    /// before the version in use. On its first version, it loads its last
+    /// version.
+    #[serde(rename = "color_group.version.previous")]
+    ColorGroupVersionPrevious {
+        /// The id of the group (`cg1`).
+        group: String,
+    },
     /// Add a version of the grade of each clip: a copy of the version in
     /// use, with its keyframes and its tracks. Each clip then uses the new
     /// version, the last in its list. Clips of one media item get one new
