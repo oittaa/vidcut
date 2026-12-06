@@ -26,6 +26,7 @@ pub mod index;
 pub mod input_sizing;
 pub mod inserts;
 pub mod keyframes;
+pub mod layers;
 pub mod linked;
 pub mod match_frame;
 pub mod motion;
@@ -290,6 +291,16 @@ fn shift_from(p: &mut Project, ti: usize, from: i64, d: i64) {
             c.start += d;
         }
     }
+    layers::shift(p, ti, from, d);
+}
+
+fn close_span(p: &mut Project, ti: usize, a: i64, b: i64) -> Result<()> {
+    for c in &mut p.tracks[ti].clips {
+        if c.start >= b {
+            c.start -= b - a;
+        }
+    }
+    layers::close(p, ti, a, b)
 }
 
 fn place(p: &mut Project, ti: usize, clip: Clip) {
@@ -1253,7 +1264,20 @@ pub fn delete(
     across: bool,
 ) -> Result<Vec<(i64, i64)>> {
     let ripple = !lift && (across || p.settings.ripple_on) && !(across && position_held(p));
-    let ids = linked::with_ties(p, ids);
+    let lower = |p: &Project, id: &str| {
+        (p.find_clip(id).is_none())
+            .then(|| p.tracks.iter().position(|t| t.layer_of(id).is_some()))?
+    };
+    let (under, ids): (Vec<String>, Vec<String>) =
+        ids.iter().cloned().partition(|id| lower(p, id).is_some());
+    for id in &under {
+        unlocked(p, lower(p, id).expect("on a layer"))?;
+        layers::take(p, id);
+    }
+    if ids.is_empty() && !under.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids = linked::with_ties(p, &ids);
     let mut on = Vec::new();
     for id in &ids {
         let found = p.find_clip(id);
@@ -1295,7 +1319,7 @@ pub fn delete(
     for &(a, b) in spans.iter().rev() {
         take_out(p, a, b, true, |t| {
             homes.contains(&t.id) || t.sync_lock || t.auto_select
-        });
+        })?;
     }
     Ok(spans)
 }
@@ -1383,7 +1407,7 @@ fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<Vec<(i6
         for (start, end, id) in spans.into_iter().rev() {
             p.tracks[ti].clips.retain(|c| c.id != id);
             if ripple && !p.tracks[ti].locked && main_empty_from(p, start) {
-                shift_from(p, ti, end, -(end - start));
+                close_span(p, ti, start, end)?;
                 taken.push((start, end));
             }
         }
@@ -1406,7 +1430,7 @@ fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<Vec<(i6
         if from == to {
             continue;
         }
-        shift_from(p, main, end, -(to - from));
+        close_span(p, main, from, to)?;
         for (_, t) in p
             .tracks
             .iter_mut()
@@ -1484,7 +1508,7 @@ pub fn remove_parts(p: &mut Project, parts: &[ClipSpans]) -> Result<Vec<(usize, 
     }
     let gone = merged(owned.iter().map(|o| o.3).filter(|(a, b)| a < b).collect());
     for &(a, b) in gone.iter().rev() {
-        take_out(p, a, b, true, |_| true);
+        take_out(p, a, b, true, |_| true)?;
     }
     let after = |x: i64| {
         x - gone
@@ -1691,18 +1715,23 @@ pub fn delete_range(p: &mut Project, a: i64, b: i64, ripple: bool) -> Result<()>
     if p.tracks.iter().all(|t| t.locked) {
         unlocked(p, main_index(p))?;
     }
-    take_out(p, a, b, ripple, |_| true);
-    Ok(())
+    take_out(p, a, b, ripple, |_| true)
 }
 
-fn take_out(p: &mut Project, a: i64, b: i64, ripple: bool, joins: impl Fn(&Track) -> bool) {
+fn take_out(
+    p: &mut Project,
+    a: i64,
+    b: i64,
+    ripple: bool,
+    joins: impl Fn(&Track) -> bool,
+) -> Result<()> {
     for ti in 0..p.tracks.len() {
         if p.tracks[ti].locked || !joins(&p.tracks[ti]) {
             continue;
         }
         clear_range(p, ti, a, b);
         if ripple {
-            shift_from(p, ti, b, -(b - a));
+            close_span(p, ti, a, b)?;
         }
     }
     subtitles::remap(p, |x| match x {
@@ -1710,6 +1739,7 @@ fn take_out(p: &mut Project, a: i64, b: i64, ripple: bool, joins: impl Fn(&Track
         x if ripple && x >= b => Some(x - (b - a)),
         x => Some(x),
     });
+    Ok(())
 }
 
 pub fn delete_gaps(p: &mut Project) -> Result<Vec<(i64, i64)>> {
@@ -1731,7 +1761,7 @@ pub fn delete_gaps(p: &mut Project) -> Result<Vec<(i64, i64)>> {
         ));
     }
     for &(a, b) in gaps.iter().rev() {
-        take_out(p, a, b, true, |t| t.sync_lock);
+        take_out(p, a, b, true, |t| t.sync_lock)?;
     }
     Ok(gaps)
 }
@@ -1751,7 +1781,7 @@ pub fn close_gap(p: &mut Project, at: i64) -> Result<(i64, i64)> {
     }
     let (a, b) = gap.ok_or_else(|| Error::invalid(format!("no gap at frame {at}")))?;
     let before = Before::of(p);
-    shift_from(p, ti, b, -(b - a));
+    close_span(p, ti, a, b)?;
     follow::follow(
         p,
         &before,
@@ -2264,6 +2294,8 @@ pub fn trim(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
         }
         let own = p.track_index(&part.track).expect("tracks stay");
         if !main && ripples(p, own, from, ripple) {
+            let at = if edge == Edge::Head { from } else { old_end };
+            layers::spanning(p, own, at, old_end, c.end() - old_end)?;
             shift_from(p, own, old_end, c.end() - old_end);
         }
         linked::put(p, &part.track, c);
@@ -2293,6 +2325,8 @@ fn trim_one(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
     }
     let before = (main && ripple).then(|| Before::of(p));
     if ripple {
+        let at = if edge == Edge::Head { c.start } else { old_end };
+        layers::spanning(p, ti, at, old_end, new.end() - old_end)?;
         shift_from(p, ti, old_end, new.end() - old_end);
     } else {
         match edge {
@@ -2388,6 +2422,9 @@ fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[Stri
             clear_range(p, ti, at + by, at);
         } else {
             split_at(p, ti, at);
+        }
+        if home.is_some() {
+            layers::spanning(p, ti, at, at, by)?;
         }
         shift_from(p, ti, at, by);
     }
@@ -2823,8 +2860,8 @@ pub fn ripple_gap(p: &mut Project, track: &str, at: i64, edge: Edge, by: i64) ->
     let joins = |t: &Track| t.id == track || t.sync_lock;
     match (grow < 0, edge) {
         _ if grow == 0 => {}
-        (true, Edge::Head) => take_out(p, a, a - grow, true, joins),
-        (true, Edge::Tail) => take_out(p, b + grow, b, true, joins),
+        (true, Edge::Head) => take_out(p, a, a - grow, true, joins)?,
+        (true, Edge::Tail) => take_out(p, b + grow, b, true, joins)?,
         (false, Edge::Head) => open_all(p, a, grow, joins),
         (false, Edge::Tail) => open_all(p, b, grow, joins),
     }

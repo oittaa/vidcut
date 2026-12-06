@@ -20,10 +20,13 @@ use serde_json::{Value, json};
 use vidcut_core::disk_cache::{self, Kind};
 use vidcut_core::duck::Unmeasured;
 use vidcut_core::editor::{
-    Env, compound_context, media_context, moved_to, resolve_clip, resolve_cue, source_context,
+    Env, compound_context, media_context, moved_to, resolve_any_clip, resolve_clip, resolve_cue,
+    source_context,
 };
 use vidcut_core::lru::Lru;
-use vidcut_core::model::{ApplyKeys, Format, Generator, GeneratorKind, Marks, RenderStatus, Title};
+use vidcut_core::model::{
+    AngleChoice, AngleStep, ApplyKeys, Format, Generator, GeneratorKind, Marks, RenderStatus, Title,
+};
 use vidcut_core::ops::{ClipSpans, match_frame};
 use vidcut_core::render::{self, RenderPlan, TapeEntry};
 use vidcut_core::request::{
@@ -222,6 +225,8 @@ pub struct TimelineState {
     pub minimize_subtitles: bool,
     pub exclusive_solo: bool,
     pub multiview: bool,
+    pub layers: bool,
+    pub layered: bool,
     pub preview_marks: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
@@ -701,6 +706,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         multi_alone: false,
         multicam: false,
         angle_tracks: Default::default(),
+        multicam_grid: Default::default(),
+        multicam_page: 1,
         tape: Arc::new(Vec::new()),
         selection: Selection::default(),
         pool: PoolView::default(),
@@ -809,6 +816,9 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         multi_alone: false,
         multicam: false,
         angle_tracks: Default::default(),
+        multicam_grid: Default::default(),
+        multicam_page: 1,
+        multicam_held: None,
         multi_bin: None,
         multi_position: 0,
         multi_media: None,
@@ -1162,6 +1172,9 @@ struct Live {
     multi_alone: bool,
     multicam: bool,
     angle_tracks: vidcut_core::model::AngleTracks,
+    multicam_grid: vidcut_core::model::MulticamGrid,
+    multicam_page: u32,
+    multicam_held: Option<String>,
     multi_bin: Option<String>,
     multi_position: i64,
     multi_media: Option<String>,
@@ -1919,6 +1932,7 @@ impl Live {
         if !self.dirty {
             return;
         }
+        self.follow_page();
         self.dirty = false;
         self.seq += 1;
         let snap = Snapshot {
@@ -1940,6 +1954,8 @@ impl Live {
             multi_alone: self.multi_alone,
             multicam: self.multicam,
             angle_tracks: self.angle_tracks,
+            multicam_grid: self.multicam_grid,
+            multicam_page: self.shown_page(),
             tape: self.tape.clone(),
             selection: self.selection.clone(),
             pool: self.pool.clone(),
@@ -3645,7 +3661,10 @@ impl Live {
                 alone,
                 multicam,
                 tracks,
+                multicam_grid,
+                multicam_page,
             } => {
+                self.follow_page();
                 if let Some(t) = tracks {
                     self.angle_tracks = t;
                 }
@@ -3653,13 +3672,28 @@ impl Live {
                     self.multicam = on;
                     mode = mode.or(on.then_some(ViewerMode::Timeline));
                 }
+                if let Some(g) = multicam_grid {
+                    let angles = self.grid_angles();
+                    let first = (self.shown_page() - 1) as usize * self.multicam_grid.cells(angles);
+                    self.multicam_grid = g;
+                    self.multicam_page = (first / g.cells(angles)) as u32 + 1;
+                }
+                if let Some(c) = multicam_page {
+                    let (shown, pages) = (self.shown_page(), self.grid_pages());
+                    self.multicam_page = match c {
+                        AngleChoice::Number(n) => n.clamp(1, pages),
+                        AngleChoice::Step(AngleStep::Next) => (shown + 1).min(pages),
+                        AngleChoice::Step(AngleStep::Previous) => (shown - 1).max(1),
+                    };
+                }
+                let grid = multicam_grid.is_some() || multicam_page.is_some();
                 let rest = mode.is_some()
                     || display.is_some()
                     || reset_timer1
                     || paste.is_some()
                     || angle.is_some()
                     || alone.is_some();
-                match rest || (multicam.is_none() && tracks.is_none()) {
+                match rest || (multicam.is_none() && tracks.is_none() && !grid) {
                     true => self.viewer_set(mode, display, reset_timer1, paste, angle, alone),
                     false => {
                         self.dirty = true;
@@ -3717,7 +3751,7 @@ impl Live {
                 &settings,
                 at.as_ref(),
             ) {
-                Ok(motion) => self.shown(motion),
+                Ok(motion) => self.end_multicam().shown(motion),
                 Err(e) => Step::Now(Err(e)),
             },
             Request::ViewerMatchFrame {
@@ -3728,7 +3762,9 @@ impl Live {
                 if let Err(e) = self.use_viewer(viewer) {
                     return Step::Now(Err(e));
                 }
+                let opens = clip.is_some() || inner || self.viewer == ViewerMode::Timeline;
                 match self.match_frame(clip.as_deref(), inner) {
+                    Ok(motion) if opens => self.end_multicam().shown(motion),
                     Ok(motion) => self.shown(motion),
                     Err(e) => Step::Now(Err(e)),
                 }
@@ -6162,6 +6198,7 @@ impl Live {
             alone,
             across: ripple,
             with,
+            layered: false,
         };
         let mut commands: Vec<Request> = Vec::new();
         match (slip, ripple, targets.split_first()) {
@@ -6278,7 +6315,7 @@ impl Live {
             && alone.is_none()
         {
             return Step::Now(Err(Error::usage(
-                "viewer.set needs mode, display, reset_timer1, paste, angle, alone, multicam or tracks",
+                "viewer.set needs mode, display, reset_timer1, paste, angle, alone, multicam, tracks, multicam_grid or multicam_page",
             )));
         }
         let viewer = mode.unwrap_or(self.viewer);
@@ -6826,7 +6863,12 @@ impl Live {
             })
             .transpose()
         };
-        let clips = resolve(clips)?;
+        let clips = (clips.map(|c| {
+            (c.to_vec().iter())
+                .map(|r| resolve_any_clip(p, r, playhead))
+                .collect::<Result<Vec<_>>>()
+        }))
+        .transpose()?;
         let thumbnails = resolve(thumbnails)?;
         let cues = cues
             .map(|c| {
@@ -6972,6 +7014,51 @@ impl Live {
         answer(v)
     }
 
+    fn grid_angles(&self) -> u32 {
+        self.project.as_ref().map_or(0, |o| {
+            let p = o.project();
+            vidcut_core::multicam::multicam_at(p, self.player.position(TIMELINE))
+                .and_then(|c| vidcut_core::multicam::angle_count(p, c))
+                .unwrap_or(0)
+        })
+    }
+
+    fn grid_pages(&self) -> u32 {
+        self.multicam_grid.pages(self.grid_angles())
+    }
+
+    fn held_now(&self) -> Option<String> {
+        self.project.as_ref().and_then(|o| {
+            let p = o.project();
+            vidcut_core::multicam::multicam_at(p, self.player.position(TIMELINE))
+                .and_then(|c| c.compound.clone())
+        })
+    }
+
+    fn follow_page(&mut self) {
+        let held = self.held_now();
+        if held != self.multicam_held {
+            self.multicam_held = held;
+            self.multicam_page = 1;
+        }
+    }
+
+    fn shown_page(&self) -> u32 {
+        let page = match self.held_now() == self.multicam_held {
+            true => self.multicam_page,
+            false => 1,
+        };
+        page.clamp(1, self.grid_pages())
+    }
+
+    fn end_multicam(&mut self) -> &mut Self {
+        if self.multicam {
+            self.multicam = false;
+            self.dirty = true;
+        }
+        self
+    }
+
     fn state_response(&self) -> Response {
         let rev = self.project.as_ref().map_or(0, |p| p.project().rev);
         let mut r = answer(self.state_json());
@@ -7086,6 +7173,10 @@ impl Live {
             "viewer": self.viewer,
             "viewer_frame": self.viewer_frame,
             "last_source": self.last_source,
+            "multicam": self.multicam,
+            "angle_tracks": self.angle_tracks,
+            "multicam_grid": self.multicam_grid,
+            "multicam_page": self.shown_page(),
             "source_media": self.source_media,
             "source": source,
             "timeline": player(TIMELINE, (fps, drop, p.map_or(0, |p| p.start_tc()))),

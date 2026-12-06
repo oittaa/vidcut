@@ -412,6 +412,11 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
 - **Resolve drops metadata it doesn't know**, which includes the `vidcut` key of the clip.
   - Thus a title comes back from Resolve by its parameters alone.
   - A placed clip comes back by its Transform, Cropping, Dynamic Zoom, Composite and Retime and Scaling alone.
+- **Resolve's OTIO export writes only the bottom layer of an audio track.**
+  - It writes no data about the layers above it.
+  - The clips that play on top are not in the file. Another editor plays the covered clips under them.
+  - Its import gives one layer for each audio track.
+  - vidcut does not copy this fault. Its export writes the clips that play, cut as Flatten cuts them ([spec §9.5](spec/audio-page.md#95-audio-track-layers-pp-37553757-38363837-3854-38883889)).
 - **Resolve imports its own nested timeline as an offline clip.**
   - Its export writes a nested timeline as a `Stack` with the `Sequence Type` `Timeline Clip`, on the video and the audio track.
   - Its import of that file puts an offline clip in the place of the nested timeline.
@@ -944,7 +949,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - In one check, a change from Voice to Varispeed on a clip with speed keyframes rendered at the old pitch.
   - In one check, a drag of a speed keyframe made the render follow the curve again.
   - An undo gave each result in one check: the render followed the curve again, or it stayed at 100%.
-  - vidcut: a pick of a mode after Off plays the speed keyframes at once. The clip gets the length of its speed keyframes again ([§9.5](spec/audio-page.md#95-elastic-wave-pp-40014003)).
+  - vidcut: a pick of a mode after Off plays the speed keyframes at once. The clip gets the length of its speed keyframes again ([§9.6](spec/audio-page.md#96-elastic-wave-pp-40014003)).
 - **A drag of the start with Elastic View cuts the next clip.**
   - The start of the sound clip moves, and its end stays. The head of the next clip is cut at the old end plus the drag.
   - This leaves a gap between the two clips.

@@ -437,8 +437,9 @@
   - The name of the viewer with the focus shows in orange (p. 810).
   - vidcut: the name shows in the accent color. `viewer.set` with `mode` gives the focus too.
   - The title bar of the Timeline Viewer shows the name of the timeline (p. 813).
-  - The Source Viewer Mode menu has Source, Offline, Audio Track and Multicam (p. 815).
-  - vidcut: the Source Viewer has the modes of the Cut page viewer (Source Clip, Source Tape and Multi Source) and Audio Track. The Offline and Multicam modes are still to do ([todo](../todo/edit-page.md)).
+  - The Source Viewer Mode menu has Source, Offline, Audio Track, Annotations and Immersive. p. 815 also names Multicam, but the menu has no such item.
+  - The Multicam button of the Timeline Viewer turns the Source Viewer into a grid of angles ([§3](media-pool.md#3-media-pool-ch-34-pp-653675)).
+  - vidcut: the Source Viewer has the modes of the Cut page viewer (Source Clip, Source Tape and Multi Source) and Audio Track. The Offline, Annotations and Immersive modes are still to do ([todo](../todo/edit-page.md)).
   - The Audio Track mode shows the waveform of each channel of the open clip. A line at the top shows the waveform of the whole clip (p. 815).
   - The main part of the Audio Track mode shows a zoomed part of the sound. The zoom menu at the top left of the Source Viewer sets the zoom (p. 815).
   - vidcut: the zoom menu has 0.5 s, 1 s, 2 s, 5 s, 10 s, 30 s and 1 min. The first zoom is 5 s ([todo](../todo/edit-page.md)).

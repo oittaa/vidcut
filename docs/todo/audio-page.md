@@ -2,7 +2,16 @@
 
 - Display Individual Audio Channels in the clip menu of the timeline.
 - Convert to Linked Group for a stereo track.
-- Audio track layers, Range mode and sample editing.
+- Range mode and sample editing.
+- Audio track layers: measure Fit to Fill and Append in the layered mode.
+- Audio page: Place on Top, Replace and Ripple Overwrite are not available there. vidcut still does them from the keys and the Media tab.
+- Audio track layers: measure a paste in each mode, with the layers shown and with the layers hidden, on more timelines.
+- Audio track layers: measure a nudge onto the next clip on the Edit page, on more timelines.
+- Audio track layers: measure Replace, Ripple Overwrite and a ripple delete of a selected clip, with clips above. Also a ripple delete that moves a clip above before the start.
+- Audio track layers: open a compound clip that is on an upper layer.
+- Audio track layers: measure which pieces keep their link after Flatten, on more timelines.
+- Audio track layers: the Inspector of a clip on an upper layer, and the lock hatching of a track that shows its layers.
+- Paste on the Audio page: the clips go in at the playhead, plus their distance from the playhead at the copy.
 - Effect inserts: the Effects Order menu of a strip. Its orders: FX DY EQ (the default), FX EQ DY, DY EQ FX, DY FX EQ, EQ DY FX, EQ FX DY.
 - Effect inserts: Paste to Selected in the right-click menu of the name of a Mixer strip.
 - Effect inserts: the other effects of the "+" menu, the inserts of a bus and the Path Settings window.

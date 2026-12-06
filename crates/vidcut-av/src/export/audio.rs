@@ -1412,9 +1412,7 @@ impl Lane {
                     if let Some(f) = cross {
                         g *= f.gain(p) as f32;
                     }
-                    for f in edges {
-                        g *= f.gain(p) as f32;
-                    }
+                    g *= vidcut_core::render::edges_gain(edges, p) as f32;
                     if let Some(k) = keyed {
                         g *= k.gain(k.at + p as f64);
                     }

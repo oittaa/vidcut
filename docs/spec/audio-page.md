@@ -553,7 +553,86 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a track of a compound clip has no automation. The automation edits refuse while a compound clip is open.
   - vidcut: the import of a compound clip from an OTIO file leaves out the automation of its tracks.
 
-### 9.5 Elastic Wave (pp. 4001–4003)
+### 9.5 Audio track layers (pp. 3755–3757, 3836–3837, 3854, 3888–3889)
+
+- **Two modes** (pp. 3755–3756, 3854, 3888):
+  - Overwrite is the default mode. An edit that overlaps a clip removes the covered part of that clip.
+  - A move or a delete of the clip on top does not give back the covered part. A trim of the cut clip gives it back.
+  - Timeline > Layered Audio Editing turns on the layered mode. The menu item then has a check mark.
+  - In the layered mode, an incoming clip goes on top of the clips that it overlaps. They stay whole under it.
+  - The mode acts on the Edit page and on the Audio page.
+  - The mode is one setting for all timelines. A change of the mode is not an undo step.
+  - vidcut: the GUI keeps the mode for the user, with its timeline options. `gui.timeline` with `layered` sets it.
+- **Which edits layer:**
+  - In the layered mode, a drop from the Media Pool on the Audio page layers, also with the layers hidden.
+  - vidcut: in the layered mode, a paste on the Audio page layers.
+  - The incoming clip goes on the layer above the highest clip that it overlaps. The covered clips stay whole on their layers.
+  - On the Audio page, Place on Top, Replace and Ripple Overwrite are not available.
+  - The source edits of the Edit page do not layer. They act as with the mode off.
+  - Overwrite (F10), Replace (F11), Ripple Overwrite (Shift+F10) and a drop from the Media Pool do not layer. They act on the bottom layer.
+  - Overwrite (F10) and a drop from the Media Pool keep the clips above.
+  - vidcut: Replace keeps the clips above. Ripple Overwrite moves the clips above that start at or after the end of the replaced clip.
+  - Place on Top (F12) puts the sound on a new audio track.
+  - vidcut: a nudge on the Edit page onto the next clip cuts that clip.
+  - On both pages, a trim of a clip over the next clip layers. The trimmed clip stays on its layer. The next clip goes whole to a layer above.
+  - On both pages, a drag of a clip onto another clip layers, and it cuts nothing.
+  - With the layers shown, the dragged clip stays on its layer. The clip that it meets goes to a layer above.
+  - With the layers hidden, the dragged clip goes on a layer above. The other clip stays on its layer.
+  - vidcut: with the layers shown, these edits layer also with the mode off.
+  - vidcut: `edit.overwrite`, `edit.paste` and `edit.trim` with `layered` make these edits. `edit.raise` makes the drags.
+  - vidcut: a trim of the head over the clip before layers in the same way.
+  - vidcut: with the layers shown, a drop from the Media Pool into the empty area of a track on the Edit page layers.
+  - vidcut: a drag of a linked clip with Linked Selection on moves the clips linked to it, and it cuts as with the mode off.
+- **Edits of the bottom layer:**
+  - An Insert (F9) and a ripple delete cut only the bottom layer of each track. The clips above stay whole.
+  - An Insert moves a clip above that starts at or after the insert point.
+  - A clip above that starts before the insert point stays, also when it goes across the point.
+  - A ripple delete of a range moves a clip above that starts at or after the range start, whole, by the range length.
+  - A clip above that starts before the range start stays.
+  - vidcut: a ripple delete of a selected clip and a closed gap move the clips above on their track in the same way.
+  - A ripple trim moves the clips above, whole. It also moves a clip above that starts before the trim point and goes across it.
+  - vidcut: a ripple trim or a ripple delete that moves a clip above to before frame 0 is refused.
+  - The bottom clips of the other tracks are cut or trimmed as without layers.
+  - A linked clip under a layer stays linked. A move of the picture moves its sound under the clips above, and they stay.
+  - vidcut: when a ripple makes two clips of one layer overlap, the later clip goes on a new layer just above.
+  - vidcut: an edit of a clip on an upper layer acts on its layer only. A layered trim of it puts the clip that it meets on a new layer above.
+- **What plays** (pp. 3756, 3837, 3889):
+  - Only the top clip segments are heard. The covered segments under them are silent.
+  - A delete of a clip on top lets the clips under it play.
+  - During a fade of a clip on top, the clip under it plays. Its gain is 1 less the gain of the fade.
+  - vidcut: playback, scrub and the export hear the same result.
+- **Show Audio Track Layers** (pp. 3756, 3836, 3889):
+  - View > Show Audio Track Layers shows the layers of each audio track. It turns on and off apart from the mode.
+  - With the layers shown, each audio track has an empty area at the top.
+  - A drag from the timeline or from the Media Pool into the empty area puts the clip on top, as a layer.
+  - A drag of a clip on a lower layer into the empty area puts it on top.
+  - With the layers hidden, each track shows only the top clips, as one flat row.
+  - The view is one setting for all timelines. A change of the view is not an undo step.
+  - On the Audio page, with the layers shown, a drop into the empty area or onto the bottom clip layers, also with the mode off.
+  - With the layers shown, a drag of a clip keeps it on its layer.
+  - With the layers hidden, a click selects a lower clip where it shows. A drag of it puts it on top.
+  - vidcut: the view acts on the Edit page and on the Audio page.
+  - vidcut: the GUI keeps the view for the user, with its timeline options. `gui.timeline` with `layers` sets it.
+  - vidcut: with the layers shown, a paste on the Audio page layers, also with the mode off.
+  - vidcut: `edit.raise` puts a clip on top, at its place or at `at`. With `keep_row`, the clip stays on its layer.
+  - vidcut: `edit.delete` also deletes a clip on an upper layer.
+- **Flatten Audio Track Layers** (pp. 3756–3757):
+  - Timeline > Flatten Audio Track Layers makes one layer of the layers. It cuts each lower clip at the edges of the clips above it.
+  - The clip boundaries stay. Only the fades of the incoming clips stay.
+  - Flatten acts on all audio tracks.
+  - vidcut: Flatten is one undo step. `edit.flatten_layers` does it.
+  - vidcut: the first piece of a cut clip keeps its link to the picture. The other pieces have no link.
+- **Files** (p. 3757):
+  - An AAF export holds only the lowest layer.
+  - An OTIO export holds only the bottom layer of each audio track, with no data about the other layers.
+  - An OTIO import gives one layer for each audio track.
+  - vidcut: the project file keeps the layers with their track.
+  - vidcut: an OTIO export writes the clips of a track that play, cut as Flatten cuts them. Other editors get the edit that is heard.
+  - vidcut: the `layers` key of the `vidcut` metadata of the track keeps all its layers. An OTIO import reads them back as layers.
+  - vidcut: an OTIO import of a track with no `layers` key gives one layer.
+  - vidcut: an OTIO export of a track with layers gives the note `audio_layers_kept`.
+
+### 9.6 Elastic Wave (pp. 4001–4003)
 
 - **Controls:**
   - Elastic Wave retimes the sound of a clip with speed keyframes. The pitch stays the same (p. 4001).
@@ -611,7 +690,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: `gui.elastic_view` with `clip` shows the controls on that clip. Without `clip`, no clip shows them. `gui.state` gives the clip as `elastic_view`.
   - vidcut: on a Mac, Ctrl+click and Ctrl+drag are Cmd+click and Cmd+drag.
   - vidcut: a drag of a speed keyframe sends `speed.move`. Ctrl+drag sends it with `slide`. The speed keyframe then gets the source frame that plays on its new frame.
-  - vidcut: a drag of the start or the end of the clip sends `speed.move` with that edge. vidcut has no audio layers: the end cuts the head of the next clip.
+  - vidcut: a drag of the start or the end of the clip sends `speed.move` with that edge. The end cuts the head of the next clip, and makes no layer.
   - vidcut: a drag of the start to the right does not change the next clip ([gotchas](../gotchas.md#resolves-edits)).
   - vidcut: after a drag of the end, the linked picture clip keeps its length up to the end of its media.
   - vidcut: after a drag of the start, the linked picture clip gets the same edit as the sound clip ([gotchas](../gotchas.md#resolves-edits)).

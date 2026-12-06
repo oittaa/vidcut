@@ -1810,6 +1810,76 @@ pub enum AngleStep {
     Previous,
 }
 
+/// How many angles the multicam grid shows at once. `default` is the
+/// smallest square grid that holds all the angles, up to 5x5. `1x2` shows two
+/// angles side by side.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum MulticamGrid {
+    #[default]
+    #[serde(rename = "default")]
+    Fit,
+    #[serde(rename = "1x1")]
+    One,
+    #[serde(rename = "1x2")]
+    Two,
+    #[serde(rename = "2x2")]
+    Four,
+    #[serde(rename = "3x3")]
+    Nine,
+    #[serde(rename = "4x4")]
+    Sixteen,
+    #[serde(rename = "5x5")]
+    TwentyFive,
+}
+
+impl MulticamGrid {
+    pub const ALL: [Self; 7] = [
+        Self::Fit,
+        Self::One,
+        Self::Two,
+        Self::Four,
+        Self::Nine,
+        Self::Sixteen,
+        Self::TwentyFive,
+    ];
+
+    pub fn shape(self, angles: u32) -> (usize, usize) {
+        match self {
+            Self::Fit => {
+                let n = (1..=5).find(|n| n * n >= angles as usize).unwrap_or(5);
+                (n, n)
+            }
+            Self::One => (1, 1),
+            Self::Two => (2, 1),
+            Self::Four => (2, 2),
+            Self::Nine => (3, 3),
+            Self::Sixteen => (4, 4),
+            Self::TwentyFive => (5, 5),
+        }
+    }
+
+    pub fn cells(self, angles: u32) -> usize {
+        let (columns, rows) = self.shape(angles);
+        columns * rows
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Fit => "Default",
+            Self::One => "1x1",
+            Self::Two => "1x2",
+            Self::Four => "2x2",
+            Self::Nine => "3x3",
+            Self::Sixteen => "4x4",
+            Self::TwentyFive => "5x5",
+        }
+    }
+
+    pub fn pages(self, angles: u32) -> u32 {
+        (angles as usize).div_ceil(self.cells(angles)).max(1) as u32
+    }
+}
+
 /// How a media item's pictures' colors are read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -2889,8 +2959,15 @@ pub struct Track {
     /// tracks from A1.
     pub id: String,
     pub kind: TrackKind,
-    /// Sorted by `start`, never overlapping.
+    /// Sorted by `start`, never overlapping. On an audio track with
+    /// `layers`, the bottom layer.
     pub clips: SharedVec<Clip>,
+    /// The layers of an audio track above `clips`, the lowest first. Each
+    /// is sorted by `start`, never overlapping. Where a clip covers a clip
+    /// of a lower layer, only the upper one is heard, except during the
+    /// fades of the upper clip. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<SharedVec<Clip>>,
     pub locked: bool,
     /// The sound of this audio track is silent. Left out when off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -15178,7 +15255,7 @@ impl Project {
         let open_k = self.checked_out_compound();
         let holds = |ts: &[Track]| {
             ts.iter()
-                .flat_map(|t| &t.clips)
+                .flat_map(|t| t.every_clip())
                 .any(|c| c.compound_refs().any(|k| k == compound_id))
         };
         self.compound_path
@@ -15211,7 +15288,7 @@ impl Project {
         (self.timelines.iter())
             .filter(move |t| Some(t.id.as_str()) != open)
             .filter(move |t| {
-                (t.tracks.iter().flat_map(|t| &t.clips)).any(|c| self.clip_uses(c, media))
+                (t.tracks.iter().flat_map(|t| t.every_clip())).any(|c| self.clip_uses(c, media))
             })
     }
 
@@ -15222,7 +15299,7 @@ impl Project {
     pub fn clips_using<'a>(&'a self, media: &'a str) -> impl Iterator<Item = &'a Clip> {
         self.tracks
             .iter()
-            .flat_map(|t| &t.clips)
+            .flat_map(|t| t.every_clip())
             .filter(move |c| self.clip_uses(c, media))
     }
 
@@ -15235,6 +15312,12 @@ impl Project {
 
     pub fn clip(&self, id: &str) -> Option<&Clip> {
         self.find_clip(id).map(|(t, c)| &self.tracks[t].clips[c])
+    }
+
+    pub fn any_clip(&self, id: &str) -> Option<&Clip> {
+        self.clip(id).or_else(|| {
+            (self.tracks.iter()).find_map(|t| t.layer_of(id).map(|(k, ci)| &t.layers[k][ci]))
+        })
     }
 
     pub fn tied(&self, id: &str) -> Vec<String> {
@@ -15255,7 +15338,7 @@ impl Project {
     pub fn free_link(&self) -> u32 {
         self.tracks
             .iter()
-            .flat_map(|t| &t.clips)
+            .flat_map(Track::every_clip)
             .filter_map(|c| c.link)
             .max()
             .map_or(1, |n| n + 1)
@@ -15551,6 +15634,7 @@ impl Track {
             id: id.into(),
             kind,
             clips: SharedVec::new(),
+            layers: Vec::new(),
             locked: false,
             muted: false,
             solo: false,
@@ -15604,7 +15688,7 @@ impl Track {
     }
 
     pub fn end(&self) -> i64 {
-        self.clips.last().map_or(0, Clip::end)
+        self.every_clip().map(Clip::end).max().unwrap_or(0)
     }
 
     pub fn clip_at(&self, t: i64) -> Option<usize> {
@@ -15622,6 +15706,19 @@ impl Track {
 
     pub fn sort(&mut self) {
         self.clips.sort_by_key(|c| c.start);
+    }
+
+    pub fn every_clip(&self) -> impl Iterator<Item = &Clip> {
+        self.clips
+            .iter()
+            .chain(self.layers.iter().flat_map(|l| l.iter()))
+    }
+
+    pub fn layer_of(&self, id: &str) -> Option<(usize, usize)> {
+        self.layers
+            .iter()
+            .enumerate()
+            .find_map(|(k, l)| l.iter().position(|c| c.id == id).map(|ci| (k, ci)))
     }
 }
 

@@ -1256,6 +1256,10 @@ pub enum Request {
         /// drop places by position).
         #[serde(default = "yes")]
         use_marks: bool,
+        /// On an audio track, put each clip on a layer above the clips
+        /// that it covers, which stay whole (Layered Audio Editing).
+        #[serde(default)]
+        layered: bool,
     },
     /// Ripple Overwrite (Shift+F10): replace the In–Out range or the clip at
     /// `at`. With In and Out, the clip starts at the In, also past the end of
@@ -1581,6 +1585,26 @@ pub enum Request {
     /// Move a clip onto another, replacing it (rippling the difference).
     #[serde(rename = "edit.replace")]
     EditReplace { clip: ClipRef, onto: ClipRef },
+    /// Move a clip of an audio track to `at`, else leave it where it is,
+    /// and put it on the layer above the clips that it covers. They stay
+    /// whole. A drag onto a clip with Layered Audio Editing on does this.
+    /// Returns the track.
+    #[serde(rename = "edit.raise")]
+    EditRaise {
+        clip: ClipRef,
+        #[serde(default)]
+        at: Option<TimeSpec>,
+        /// Keep the clip on its layer: a drag with Show Audio Track Layers
+        /// on. The clips that it meets there go whole to a layer above.
+        #[serde(default)]
+        keep_row: bool,
+    },
+    /// Flatten Audio Track Layers: on each audio track with layers, cut
+    /// each clip at the edges of the clips above it. Only the heard parts
+    /// stay, on one layer, and only the fades of the upper clips. Returns
+    /// the tracks.
+    #[serde(rename = "edit.flatten_layers")]
+    EditFlattenLayers {},
     /// Resize a clip edge `by` frames (positive = later) or `to` a frame.
     #[serde(rename = "edit.trim")]
     EditTrim {
@@ -1613,6 +1637,10 @@ pub enum Request {
         /// after `clip` do.
         #[serde(default)]
         with: Vec<TrimEdge>,
+        /// On an audio track, a clip that the trim covers goes whole to a
+        /// layer above, and is not cut (Layered Audio Editing).
+        #[serde(default)]
+        layered: bool,
     },
     /// Roll the edit at a clip's edge. With a gap at that edge, the edge of
     /// the clip and of its linked clips moves, and the gap changes. It stops
@@ -2181,6 +2209,10 @@ pub enum Request {
         /// Transcription window).
         #[serde(default)]
         all_tracks: bool,
+        /// On an audio track, put each clip on a layer above the clips
+        /// that it covers, which stay whole (Layered Audio Editing).
+        #[serde(default)]
+        layered: bool,
         /// With `insert`: open each unlocked track that takes a pasted clip,
         /// or has Auto Select or Sync Lock on, at `at`, by the length of the
         /// clips (Paste Insert on the Edit page). Without `insert` or with
@@ -7108,7 +7140,7 @@ pub enum Request {
     /// The zero lasts for this session.
     /// `paste` seeks that playhead to a copied count, read in the display this call leaves.
     /// Give one of `mode`, `display`, `reset_timer1`, `paste`, `angle`,
-    /// `alone`, `multicam` or `tracks`.
+    /// `alone`, `multicam`, `tracks`, `multicam_grid` or `multicam_page`.
     #[serde(rename = "viewer.set")]
     ViewerSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7127,15 +7159,28 @@ pub enum Request {
         /// the grid. Opening a camera gives its file the viewer's marks.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         alone: Option<bool>,
-        /// `true` shows the angles of the multicam clip at the playhead in
-        /// the Timeline viewer, and a click on one cuts to it. `false` shows
-        /// the timeline again.
+        /// `true` shows the angles of the multicam clip at the playhead,
+        /// and a click on one cuts to it. With two viewers, the Source viewer
+        /// shows them, and the Timeline viewer shows the timeline. With one
+        /// viewer, they take the place of the timeline. `false` ends it, and
+        /// so does `viewer.load`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         multicam: Option<bool>,
         /// What the cuts and switches of angle in the GUI change: `both`,
         /// `video` or `audio`, as in `multicam.cut`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tracks: Option<crate::model::AngleTracks>,
+        /// How many angles the grid in the Source viewer shows at once. The
+        /// grid then shows the page with the first angle that it showed
+        /// before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        multicam_grid: Option<crate::model::MulticamGrid>,
+        /// The page of angles in the Source viewer: its number from 1, or
+        /// `next` or `previous`. The pages stop at the first and the last.
+        /// When the playhead reaches another multicam clip, the page goes
+        /// back to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        multicam_page: Option<crate::model::AngleChoice>,
     },
     /// Set the In and/or Out of the Multi Source viewer, of a generator or a
     /// timeline clip open as the source, or of a compound clip open in the
@@ -9786,6 +9831,18 @@ pub struct TimelineOptions {
     /// playhead.
     #[serde(default)]
     pub multiview: Option<bool>,
+    /// Show Audio Track Layers: on the Edit and Audio pages, each audio
+    /// track shows its layers, one row each, under an empty row that takes
+    /// drops. Off, the clips on top show as one row. Shown, the edits layer
+    /// as with `layered`, and a drop into the empty row layers on both pages.
+    #[serde(default)]
+    pub layers: Option<bool>,
+    /// Layered Audio Editing: a drop on an audio track of the Audio page
+    /// and a paste there put each clip on a layer above the clips that it
+    /// covers. On the Edit and Audio pages, a trim over the next clip and a
+    /// drag onto a clip also layer.
+    #[serde(default)]
+    pub layered: Option<bool>,
     /// Show Preview Marks: on the Edit page, three marked points show the
     /// fourth point that they imply, on the Timeline Ruler or in the jog
     /// bar of the Source Viewer.
@@ -13592,6 +13649,8 @@ mod tests {
                 alone: None,
                 multicam: None,
                 tracks: None,
+                multicam_grid: None,
+                multicam_page: None,
             }
         );
     }

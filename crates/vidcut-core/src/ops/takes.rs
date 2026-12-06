@@ -380,7 +380,7 @@ pub fn set_ripple(p: &mut Project, id: &str, on: bool) -> Result<()> {
     };
     store(p, id, takes)?;
     resize(p, id, len, true)?;
-    let room = closed(p, id, gap);
+    let room = closed(p, id, gap)?;
     let (ti, ci) = locate(p, id)?;
     if let Some(t) = p.tracks[ti].clips[ci].takes.as_mut() {
         t.length -= room;
@@ -388,9 +388,9 @@ pub fn set_ripple(p: &mut Project, id: &str, on: bool) -> Result<()> {
     Ok(())
 }
 
-fn closed(p: &mut Project, id: &str, gap: i64) -> i64 {
+fn closed(p: &mut Project, id: &str, gap: i64) -> Result<i64> {
     if gap < 1 {
-        return 0;
+        return Ok(0);
     }
     let end = p.clip(id).map_or(0, Clip::end);
     let homes: Vec<String> = (std::iter::once(id.to_string()).chain(sounds(p, id)))
@@ -405,9 +405,9 @@ fn closed(p: &mut Project, id: &str, gap: i64) -> i64 {
     if room > 0 {
         take_out(p, end, end + room, true, |t| {
             homes.contains(&t.id) || t.sync_lock
-        });
+        })?;
     }
-    room
+    Ok(room)
 }
 
 pub fn finalize(p: &mut Project, id: &str) -> Result<()> {

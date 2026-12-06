@@ -92,6 +92,8 @@ pub struct Rows {
     pub area: Rect,
     pub bands: Bands,
     pub audio_page: bool,
+    pub layers: bool,
+    pub layered: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -349,6 +351,8 @@ impl Rows {
             area,
             bands: Bands::default(),
             audio_page: false,
+            layers: false,
+            layered: false,
         }
     }
 
@@ -1107,14 +1111,69 @@ pub fn clip_edge_near(track: &Track, scale: &Scale, x: f32, px: f32) -> Option<i
     closest(std::iter::once(0).chain(edges), scale, x, px)
 }
 
+pub fn layer_row(t: &Track, tr: &TrackRect, k: usize) -> TrackRect {
+    let h = tr.rect.height() / (t.layers.len() + 2) as f32;
+    let top = tr.rect.top() + h * k as f32;
+    let rect = Rect::from_x_y_ranges(tr.rect.x_range(), top..=top + h - 1.0);
+    TrackRect::new(rect, 1.0)
+}
+
+pub fn layer_at(t: &Track, tr: &TrackRect, y: f32) -> usize {
+    let n = t.layers.len() + 2;
+    let h = tr.rect.height() / n as f32;
+    (((y - tr.rect.top()) / h).floor().max(0.0) as usize).min(n - 1)
+}
+
+pub fn shows_layers(rows: &Rows, t: &Track) -> bool {
+    rows.layers && t.kind == TrackKind::Audio
+}
+
+pub fn in_drop_row(p: &Project, rows: &Rows, track: &str, y: f32) -> bool {
+    let (Some(t), Some(r)) = (p.track(track), rows.get(track)) else {
+        return false;
+    };
+    shows_layers(rows, t) && layer_at(t, &r.rect, y) == 0
+}
+
+fn hit_top(p: &Project, rows: &Rows, t: &Track, scale: &Scale, tr: &TrackRect, pos: Pos2) -> Hit {
+    match rows.audio_page {
+        true => hit_clips(t, scale, tr, pos),
+        false => band_hit(p, rows, t, scale, tr, pos).unwrap_or_else(|| hit(t, scale, tr, pos)),
+    }
+}
+
+fn upper_hit(t: &Track, k: usize, scale: &Scale, pos: Pos2) -> Hit {
+    let f = scale.frame(pos.x);
+    (t.layers[k].iter())
+        .find(|c| c.start as f64 <= f && f < c.end() as f64)
+        .map_or(Hit::Empty, |c| Hit::Clip(c.id.clone()))
+}
+
+fn shown_hit(t: &Track, scale: &Scale, pos: Pos2) -> Hit {
+    let f = scale.frame(pos.x);
+    (vidcut_core::ops::layers::showing(t).into_iter())
+        .find(|&(k, _, a, b)| k > 0 && a as f64 <= f && f < b as f64)
+        .map_or(Hit::Empty, |(k, ci, ..)| {
+            Hit::Clip(t.layers[k - 1][ci].id.clone())
+        })
+}
+
 pub fn hit_rows(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> (Option<String>, Hit) {
     match rows.at(pos.y) {
         Some(r) => {
             let what = match p.track(&r.track) {
                 None => Hit::Empty,
-                Some(t) if rows.audio_page => hit_clips(t, scale, &r.rect, pos),
-                Some(t) => band_hit(p, rows, t, scale, &r.rect, pos)
-                    .unwrap_or_else(|| hit(t, scale, &r.rect, pos)),
+                Some(t) if shows_layers(rows, t) => match layer_at(t, &r.rect, pos.y) {
+                    0 => Hit::Empty,
+                    s => match t.layers.len() + 1 - s {
+                        0 => hit_top(p, rows, t, scale, &layer_row(t, &r.rect, s), pos),
+                        k => upper_hit(t, k - 1, scale, pos),
+                    },
+                },
+                Some(t) => match shown_hit(t, scale, pos) {
+                    Hit::Empty => hit_top(p, rows, t, scale, &r.rect, pos),
+                    h => h,
+                },
             };
             (Some(r.track.clone()), what)
         }
