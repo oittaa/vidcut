@@ -359,9 +359,10 @@ The bar and the Jobs button:
   - `Workspace::open_inspector` opens the Inspector of the page that shows.
 - `EditPage::screens` gives the screens of the layout (`Screen`). `Workspace::edit_screen` draws one screen.
   - `EditPage::dual` and `EditPage::full_timeline` hold the Workspace menu. `Workspace::primary_display` holds the chosen monitor. `Workspace::set_screens` sets them for the menu and for `gui.workspace`.
-  - `EditPage::visible` tells if a browser shows. With `EditPage::dual`, the second screen shows the three browsers.
+  - `EditPage::visible` tells if a browser shows. With `EditPage::dual`, `EditPage::second` holds the switches of the browsers on the second screen (`Browsers`).
+  - `Workspace::second_bar` draws the buttons of the second screen. `Workspace::edit_row` draws a row of panels. The last panel of a row fills the space, so the panels grow when one is off.
   - `screens::split` looks at the monitor of the main window. On a monitor more than twice as wide as it is high, the two screens are the two halves of the main window.
-  - Else `Workspace::second_screen` draws the second screen in the Second Screen window.
+  - Else `Workspace::second_screen` draws the second screen in the Second Screen window. It also reads the files dropped on that window (`take_dropped`).
   - `screens::displays` lists the monitors with their names and places: the display configuration on Windows, and `NSScreen` on macOS.
   - Primary Display moves the main window to a monitor (`move_window`). When the Second Screen window is on that monitor, `swap_windows` swaps the places of the two windows.
   - Why: pointer events go only from the Second Screen window to the main window. Thus the main window always has the first screen.
@@ -1085,6 +1086,7 @@ The bar and the Jobs button:
 - The In and Out fields of the bar (`strength_field`) send `keyframes.set` with one handle.
 - With the keys, Ctrl+V sends `keyframes.paste` with the selected clips while the clipboard holds keyframes (`Snapshot::key_clipboard`). It never pastes clips there.
 - Without the keys, Ctrl+V pastes no keyframes.
+- `automation.copy` and `automation.cut` put their copy on the clipboard (`Snapshot::automation_clipboard`), in the place of clips, cues and keyframes. `automation.paste` without `automation` takes it.
 - With the keys, Select All and Select Nothing change the selected marks, not the clips (`Workspace::select_editor_keys`).
 - `clip.paste_attributes` without `from` and `copied` takes the first clip of the clipboard. The live core fills it in (`edit_at`).
   - Each copy of clips gives `Snapshot::copied_clip`: its name, the boxes to check and a count of the copies.

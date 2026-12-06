@@ -6,7 +6,7 @@ use vidcut_core::request::{GuiPanel, Page, ViewerFrame, ViewerMode};
 
 use super::edit_index::IndexTab;
 use super::library::Bin;
-use super::screens::Screen;
+use super::screens::{Browsers, Screen};
 use super::theme::{self, Deco};
 use super::timeline::gesture::Gesture;
 use super::title_browser::LeftTab;
@@ -53,7 +53,9 @@ fn overlay_source(g: &Gesture) -> Option<Value> {
             "media": media,
             "range": format!("{}f..{}f", range.0, range.1),
         })),
-        Gesture::Compound { compound, .. } => Some(json!({ "compound": compound })),
+        Gesture::Compound {
+            compound, nested, ..
+        } => Some(super::timeline::gesture::compound_source(compound, *nested)),
         _ => None,
     }
 }
@@ -62,6 +64,22 @@ fn overlay_source(g: &Gesture) -> Option<Value> {
 enum Side {
     Left,
     Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Pool,
+    Library,
+    Index,
+    Mixer,
+    Keys,
+}
+
+fn parts(all: &[(bool, Side, Part)]) -> Vec<(Side, Part)> {
+    all.iter()
+        .filter(|(on, _, _)| *on)
+        .map(|&(_, side, part)| (side, part))
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +103,7 @@ pub struct EditPage {
     pub index: IndexTab,
     pub dual: bool,
     pub full_timeline: bool,
+    pub second: Browsers,
 }
 
 impl Default for EditPage {
@@ -102,6 +121,7 @@ impl Default for EditPage {
             index: IndexTab::Edits,
             dual: false,
             full_timeline: false,
+            second: Browsers::default(),
         }
     }
 }
@@ -112,6 +132,11 @@ impl EditPage {
     }
 
     pub fn flip(&mut self, left: EditLeft) {
+        if self.dual {
+            let on = self.second.slot(left);
+            *on = !*on;
+            return;
+        }
         self.left = match self.left == Some(left) {
             true => None,
             false => Some(left),
@@ -143,7 +168,10 @@ impl EditPage {
                 let Some((left, bin, index)) = Self::place(panel) else {
                     return false;
                 };
-                self.left = Some(left);
+                match self.dual {
+                    true => *self.second.slot(left) = true,
+                    false => self.left = Some(left),
+                }
                 if let Some(b) = bin {
                     self.bin = b;
                 }
@@ -169,7 +197,10 @@ impl EditPage {
                     return false;
                 };
                 if self.is_open(place) {
-                    self.left = None;
+                    match self.dual {
+                        true => *self.second.slot(place.0) = false,
+                        false => self.left = None,
+                    }
                 }
             }
         }
@@ -315,19 +346,10 @@ impl Workspace {
     ) {
         let page = self.edit_page;
         let docked = page.keyframes && !page.key_window;
-        let root = ui.ctx().viewport_id() == egui::ViewportId::ROOT;
         let shown = match screen {
             Screen::Whole => {
                 self.edit_timeline(ui);
-                if self.show_mixer {
-                    self.edit_side(
-                        ui,
-                        Side::Right,
-                        "edit-mixer",
-                        MIXER_WIDTH,
-                        Self::mixer_panel,
-                    );
-                }
+                self.edit_mixer(ui, Side::Right);
                 self.edit_inspector(ui);
                 let media = page.left.map(|left| {
                     let add: fn(&mut Self, &mut egui::Ui) = match left {
@@ -365,75 +387,54 @@ impl Workspace {
                     .rect
             }
             Screen::Secondary => {
-                self.edit_side(
-                    ui,
-                    Side::Right,
-                    "edit-library",
-                    SIDE_WIDTH,
-                    Self::library_panel,
-                );
-                self.edit_lower(ui, |ws, ui| {
-                    if ws.show_mixer {
-                        ws.edit_side(ui, Side::Left, "edit-mixer", MIXER_WIDTH, Self::mixer_panel);
-                    }
-                    if docked {
-                        ws.edit_side(
-                            ui,
-                            Side::Left,
-                            "edit-keyframes",
-                            KEYS_WIDTH,
-                            Self::keyframe_panel,
-                        );
-                    }
-                    ws.edit_center(ui, Self::index_panel);
-                });
-                self.edit_center(ui, Self::pool_panel)
+                self.second_bar(ui, false);
+                let area = ui.available_rect_before_wrap();
+                let b = page.second;
+                let column = parts(&[(b.effects, Side::Right, Part::Library)]);
+                let lower = parts(&[
+                    (self.show_mixer, Side::Left, Part::Mixer),
+                    (b.index, Side::Left, Part::Index),
+                ]);
+                let top = parts(&[
+                    (docked, Side::Right, Part::Keys),
+                    (b.media, Side::Right, Part::Pool),
+                ]);
+                let rows = !lower.is_empty() || !top.is_empty();
+                let column = self.edit_row(ui, &column, !rows);
+                let lower = match (lower.is_empty(), top.is_empty()) {
+                    (true, _) => None,
+                    (false, true) => self.edit_row(ui, &lower, true),
+                    (false, false) => self.edit_lower(ui, |ws, ui| ws.edit_row(ui, &lower, true)),
+                };
+                let top = self.edit_row(ui, &top, true);
+                column.or(lower).or(top).unwrap_or(area)
             }
             Screen::SecondaryViewers => {
-                let pool = self.edit_lower(ui, |ws, ui| {
-                    ws.edit_side(
-                        ui,
-                        Side::Left,
-                        "edit-index",
-                        ui.available_width() / 2.0,
-                        Self::index_panel,
-                    );
-                    if ws.show_mixer {
-                        ws.edit_side(
-                            ui,
-                            Side::Right,
-                            "edit-mixer",
-                            MIXER_WIDTH,
-                            Self::mixer_panel,
-                        );
-                    }
-                    if docked {
-                        ws.edit_side(
-                            ui,
-                            Side::Left,
-                            "edit-keyframes",
-                            KEYS_WIDTH,
-                            Self::keyframe_panel,
-                        );
-                    }
-                    ws.edit_center(ui, Self::pool_panel)
-                });
-                self.edit_side(
-                    ui,
-                    Side::Right,
-                    "edit-library",
-                    SIDE_WIDTH,
-                    Self::library_panel,
-                );
+                self.second_bar(ui, true);
+                let area = ui.available_rect_before_wrap();
+                let b = page.second;
+                let lower = parts(&[
+                    (b.index, Side::Left, Part::Index),
+                    (self.show_mixer, Side::Right, Part::Mixer),
+                    (docked, Side::Left, Part::Keys),
+                    (b.media, Side::Left, Part::Pool),
+                ]);
+                let pool = match lower.is_empty() {
+                    true => None,
+                    false => self.edit_lower(ui, |ws, ui| ws.edit_row(ui, &lower, true)),
+                };
+                if b.effects {
+                    self.edit_part(ui, Some(Side::Right), Part::Library);
+                }
                 self.edit_viewers_panel(ui);
-                pool
+                pool.unwrap_or(area)
             }
         };
         if screen.has_viewers() {
             let ctx = ui.ctx().clone();
             self.edit_overlay(&ctx);
         }
-        if root && hint.is_none() {
+        if hint.is_none() || screen.has_pool() {
             *hint = Some(shown);
         }
     }
@@ -470,6 +471,61 @@ impl Workspace {
         }
     }
 
+    fn edit_part(&mut self, ui: &mut egui::Ui, side: Option<Side>, part: Part) -> Rect {
+        let (id, width, add): (&'static str, f32, fn(&mut Self, &mut egui::Ui)) = match part {
+            Part::Pool => ("edit-media", SIDE_WIDTH, Self::pool_panel),
+            Part::Library => ("edit-library", SIDE_WIDTH, Self::library_panel),
+            Part::Index => ("edit-index", ui.available_width() / 2.0, Self::index_panel),
+            Part::Mixer => ("edit-mixer", MIXER_WIDTH, Self::mixer_panel),
+            Part::Keys => ("edit-keyframes", KEYS_WIDTH, Self::keyframe_panel),
+        };
+        match side {
+            None => self.edit_center(ui, add),
+            Some(side) if part == Part::Mixer => {
+                let panel = Self::side_panel(side, id, width);
+                self.show_side(ui, panel, add)
+            }
+            Some(side) => self.edit_side(ui, side, id, width, add),
+        }
+    }
+
+    fn edit_row(&mut self, ui: &mut egui::Ui, row: &[(Side, Part)], fill: bool) -> Option<Rect> {
+        let mut pool = None;
+        for (k, &(side, part)) in row.iter().enumerate() {
+            let side = (!fill || k + 1 < row.len()).then_some(side);
+            let rect = self.edit_part(ui, side, part);
+            if part == Part::Pool {
+                pool = Some(rect);
+            }
+        }
+        pool
+    }
+
+    fn side_panel(side: Side, id: &'static str, width: f32) -> egui::Panel {
+        let panel = match side {
+            Side::Left => egui::Panel::left(id),
+            Side::Right => egui::Panel::right(id),
+        };
+        panel
+            .resizable(true)
+            .default_size(width)
+            .frame(theme::card(theme::colors().panel))
+    }
+
+    fn show_side(
+        &mut self,
+        ui: &mut egui::Ui,
+        panel: egui::Panel,
+        add: fn(&mut Self, &mut egui::Ui),
+    ) -> Rect {
+        panel
+            .show(ui, |ui| {
+                theme::decorated(ui, Deco::Card, |ui| add(self, ui))
+            })
+            .response
+            .rect
+    }
+
     fn edit_side(
         &mut self,
         ui: &mut egui::Ui,
@@ -478,20 +534,14 @@ impl Workspace {
         width: f32,
         add: fn(&mut Self, &mut egui::Ui),
     ) -> Rect {
-        let panel = match side {
-            Side::Left => egui::Panel::left(id),
-            Side::Right => egui::Panel::right(id),
-        };
-        panel
-            .resizable(true)
-            .default_size(width)
-            .min_size(SIDE_LEAST.min(width))
-            .frame(theme::card(theme::colors().panel))
-            .show(ui, |ui| {
-                theme::decorated(ui, Deco::Card, |ui| add(self, ui))
-            })
-            .response
-            .rect
+        let panel = Self::side_panel(side, id, width).min_size(SIDE_LEAST.min(width));
+        self.show_side(ui, panel, add)
+    }
+
+    fn edit_mixer(&mut self, ui: &mut egui::Ui, side: Side) {
+        if self.show_mixer {
+            self.edit_part(ui, Some(side), Part::Mixer);
+        }
     }
 
     fn edit_center(&mut self, ui: &mut egui::Ui, add: fn(&mut Self, &mut egui::Ui)) -> Rect {

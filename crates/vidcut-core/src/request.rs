@@ -1104,14 +1104,16 @@ pub enum Request {
     },
     /// Delete timelines. When the open one goes, the timeline made before
     /// it opens, else the one after it. After the last one, no timeline is
-    /// open, and the frame rate of the project can change again.
+    /// open, and the frame rate of the project can change again. Each
+    /// nested clip of a deleted timeline stays, offline, with its name.
     #[serde(rename = "timeline.delete")]
     TimelineDelete { timeline: OneOrMany<String> },
     /// Change a timeline's settings. Default: the open timeline.
     #[serde(rename = "timeline.set")]
     TimelineSet(TimelineSet),
     /// Open a compound clip into the timeline: pass `clip` (on the timeline)
-    /// or `compound` (from the Media tab).
+    /// or `compound` (from the Media tab). A nested timeline (`clip`) opens
+    /// its timeline, with no path.
     #[serde(rename = "compound.open")]
     CompoundOpen {
         #[serde(default)]
@@ -2501,8 +2503,9 @@ pub enum Request {
         value: Option<f64>,
     },
     /// Change the points of automation of an audio track at the times
-    /// `at`: their value, or `by` an amount, or move one point `to` a time
-    /// between the points before and after it.
+    /// `at`: their value, or `by` an amount, or move them `shift` frames,
+    /// or move one point `to` a time between the points before and after
+    /// it.
     #[serde(rename = "automation.set")]
     AutomationSet {
         /// The audio track (`A1`).
@@ -2521,6 +2524,11 @@ pub enum Request {
         /// The new time of the point.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<TimeSpec>,
+        /// Moves the points by this many frames, later when positive. A
+        /// shift that puts a point before frame 0 or past a point that
+        /// does not move is refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shift: Option<i64>,
     },
     /// Remove points of automation of an audio track: those at the times
     /// `at`, those in `range`, or all points of the control. Without
@@ -2569,6 +2577,59 @@ pub enum Request {
         /// The drawn points, in any order. Of two points on one frame, the
         /// later one stays.
         points: Vec<crate::automation::Point>,
+    },
+    /// Copy points of automation of an audio track, as Ctrl+C does: those
+    /// in `range` with the values of the line at its start and its end,
+    /// or those at the times `at`. Without both, all points of the
+    /// control. Returns the `track` and the copy (`automation`), with its
+    /// frames from its start. The GUI keeps the copy for
+    /// `automation.paste`.
+    #[serde(rename = "automation.copy")]
+    AutomationCopy {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The times of the points.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<OneOrMany<TimeSpec>>,
+        /// A range of the line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<RangeSpec>,
+    },
+    /// Cut points of automation of an audio track, as Ctrl+X does: copy
+    /// them as `automation.copy` does, then remove them as
+    /// `automation.remove` does. The values at the start and the end of a
+    /// range stay.
+    #[serde(rename = "automation.cut")]
+    AutomationCut {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The times of the points.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<OneOrMany<TimeSpec>>,
+        /// A range of the line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<RangeSpec>,
+    },
+    /// Paste copied automation on an audio track, as Ctrl+V does. The
+    /// points from the first to the last pasted frame go, and the pasted
+    /// points take their place. A point one frame before them and one
+    /// frame after them keeps the line there. Returns the first and the
+    /// last pasted frame.
+    #[serde(rename = "automation.paste")]
+    AutomationPaste {
+        /// The audio track (`A1`).
+        track: String,
+        /// The time of the start of the copy. Left out, the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// The copy, as `automation.copy` gives it. Left out, the GUI's
+        /// clipboard.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        automation: Option<crate::automation::CopiedLine>,
     },
     /// Record a pass of automation: the moves of the controls of audio
     /// tracks while the timeline played, as the project's Mode, Touch, On
@@ -7516,11 +7577,11 @@ pub enum Request {
     /// `dual_screen` shows the page on two screens: the viewers, the
     /// Inspector and the timeline on the first, and the Media Pool, the
     /// Effects Library, the Index and the Mixer on the second.
-    /// `full_screen_timeline` gives the timeline and the Inspector a screen
-    /// of their own. With `dual_screen`, the viewers then go to the second
-    /// screen. A monitor more than twice as wide as it is high shows the two
-    /// screens side by side. On other monitors the second screen is a
-    /// window. Each value left out stays. Answers what `gui.state` does.
+    /// `full_screen_timeline` needs `dual_screen`. It gives the first screen
+    /// to the timeline and the Inspector, and moves the viewers to the
+    /// second screen. A monitor more than twice as wide as it is high shows
+    /// the two screens side by side. On other monitors the second screen is
+    /// a window. Each value left out stays. Answers what `gui.state` does.
     #[serde(rename = "gui.workspace")]
     GuiWorkspace {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7529,7 +7590,8 @@ pub enum Request {
         full_screen_timeline: Option<bool>,
         /// The name of the monitor for the first screen, as Workspace >
         /// Primary Display lists it. The window goes to that monitor. When
-        /// the second screen is on it, the two windows swap places.
+        /// the second screen is on it, the two windows swap places. Not with
+        /// `full_screen_timeline`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         primary_display: Option<String>,
     },
@@ -10003,8 +10065,8 @@ impl GeneratorSettings {
 /// an adjustment clip, and where.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SourceParams {
-    /// Media id (`m1`). Omitted when `tape`, `generator`, `compound` or
-    /// `adjustment` is set.
+    /// Media id (`m1`). Omitted when `tape`, `generator`, `compound`,
+    /// `timeline` or `adjustment` is set.
     #[serde(default)]
     pub media: String,
     /// A compound clip of the Media tab (by id or name) as the source. It goes
@@ -10012,6 +10074,11 @@ pub struct SourceParams {
     /// with `compound`) pick the part, as for a media item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compound: Option<String>,
+    /// A timeline (by id or name) as the source: it goes in as a nested
+    /// timeline, as a compound clip does. Default: its In to Out, else all
+    /// of it. The open timeline and a timeline that holds it are refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<String>,
     /// Edit the Source Tape In–Out span instead of one media item. Both marks
     /// must be set.
     #[serde(default)]
@@ -12707,6 +12774,7 @@ impl Request {
                     | Self::BusList {}
                     | Self::VcaList {}
                     | Self::AutomationList { .. }
+                    | Self::AutomationCopy { .. }
                     | Self::BinsList {}
                     | Self::MarksGet {}
                     | Self::KeyframesList { .. }

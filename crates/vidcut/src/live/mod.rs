@@ -704,6 +704,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         clipboard: 0,
         copied_clip: None,
         key_clipboard: 0,
+        automation_clipboard: None,
         node_clipboard: false,
         grade_clipboard: false,
         window_clipboard: None,
@@ -826,6 +827,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         copies: 0,
         compound_clipboard: Vec::new(),
         key_clipboard: Vec::new(),
+        automation_clipboard: None,
         node_clipboard: None,
         grade_clipboard: None,
         window_clipboard: None,
@@ -1176,6 +1178,7 @@ struct Live {
     copies: u64,
     compound_clipboard: Vec<vidcut_core::model::Compound>,
     key_clipboard: Vec<vidcut_core::request::CopiedKey>,
+    automation_clipboard: Option<(String, vidcut_core::automation::CopiedLine)>,
     node_clipboard: Option<vidcut_core::request::CopiedNode>,
     grade_clipboard: Option<vidcut_core::model::Grade>,
     window_clipboard: Option<vidcut_core::model::GradeWindow>,
@@ -1939,6 +1942,8 @@ impl Live {
             clipboard: self.clipboard.len(),
             copied_clip: self.copied_clip.clone(),
             key_clipboard: self.key_clipboard.len(),
+            automation_clipboard: (self.automation_clipboard.as_ref())
+                .map(|(t, c)| (t.clone(), c.param)),
             node_clipboard: self.node_clipboard.is_some(),
             grade_clipboard: self.grade_clipboard.is_some(),
             window_clipboard: (self.window_clipboard.as_ref()).map(|w| w.shape.kind()),
@@ -4912,6 +4917,12 @@ impl Live {
                 }
                 *keyframes = Some(self.key_clipboard.clone());
             }
+            Request::AutomationPaste { automation, .. } if automation.is_none() => {
+                let Some((_, copied)) = &self.automation_clipboard else {
+                    return Err(Error::usage("the clipboard has no automation"));
+                };
+                *automation = Some(copied.clone());
+            }
             Request::GalleryGrab {
                 album,
                 memory: None,
@@ -5053,6 +5064,7 @@ impl Live {
                             serde_json::from_value(r.result["compounds"].clone())
                                 .unwrap_or_default();
                         self.key_clipboard.clear();
+                        self.automation_clipboard = None;
                         self.cue_clipboard.clear();
                     } else if let Ok(cues) = serde_json::from_value(r.result["cues"].clone()) {
                         self.cue_clipboard = cues;
@@ -5060,6 +5072,7 @@ impl Live {
                         self.copied_clip = None;
                         self.compound_clipboard.clear();
                         self.key_clipboard.clear();
+                        self.automation_clipboard = None;
                     }
                 }
                 Request::EditPaste { cues: None, .. } if !r.dry_run => {
@@ -5088,6 +5101,17 @@ impl Live {
                         self.clipboard.clear();
                         self.copied_clip = None;
                         self.compound_clipboard.clear();
+                        self.cue_clipboard.clear();
+                        self.automation_clipboard = None;
+                    }
+                }
+                Request::AutomationCopy { track, .. } | Request::AutomationCut { track, .. } => {
+                    if let Ok(copied) = serde_json::from_value(r.result["automation"].clone()) {
+                        self.automation_clipboard = Some((track.clone(), copied));
+                        self.clipboard.clear();
+                        self.copied_clip = None;
+                        self.compound_clipboard.clear();
+                        self.key_clipboard.clear();
                         self.cue_clipboard.clear();
                     }
                 }
@@ -6983,6 +7007,8 @@ impl Live {
             "two_up": self.renderer.two_up(),
             "clipboard": self.clipboard.len(),
             "keyframe_clipboard": self.key_clipboard.len(),
+            "automation_clipboard": (self.automation_clipboard.as_ref())
+                .map(|(t, c)| json!({ "track": t, "param": c.param })),
             "node_clipboard": self.node_clipboard.is_some(),
             "grade_clipboard": self.grade_clipboard.is_some(),
             "window_clipboard": (self.window_clipboard.as_ref()).map(|w| w.shape.kind()),

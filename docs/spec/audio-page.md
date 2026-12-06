@@ -408,6 +408,27 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a drag in the upper half of a row, away from the line, selects a range. A click clears it.
   - vidcut: Delete removes the keyframes of the range. `automation.remove` with `range` does the same.
   - vidcut: `automation.trim` trims a range. Without `range`, it trims between the In and Out marks.
+  - The selected keyframes move or delete together (p. 3990).
+  - vidcut: a drag of a selected point moves all selected points of the row. They move by the same frames and the same change of value.
+  - vidcut: the moved points stay between the points that are not selected. No point goes past an end of the range of the control.
+  - vidcut: `automation.set` with `shift` refuses a shift past a point that does not move. With `by`, it clamps each point to the range on its own.
+- **The whole line** (p. 3978):
+  - After a click in a track, Ctrl+A selects all automation of the line.
+  - Near the line, the pointer is then an up and down arrow. A drag moves the level of the whole line.
+  - vidcut: Ctrl+A selects all points of the row that was clicked last. Ctrl+Shift+A clears the selection.
+  - vidcut: the drag adds the same change to each point: dB for the fader. It stops when a point gets to an end of the range.
+- **Edit operations** (pp. 3977, 3989):
+  - Cut, copy, paste, delete and nudge work on automation keyframes (p. 3977).
+  - A cut or a delete keeps the value at each end of the selection.
+  - Fairlight > Automation has Copy, Paste and Erase (p. 3989).
+  - vidcut: Audio > Automation has Copy, Cut, Paste, Erase and Follows Edit. On the Audio page, Ctrl+C, Ctrl+X and Ctrl+V do the same.
+  - vidcut: a copy takes the range, or the selected points of one row. A copy of a range has the values of the line at its start and its end.
+  - vidcut: a paste goes at the playhead, on the track of the row that was clicked last. With no such row, it goes on the track of the copy.
+  - vidcut: a paste writes over the points from its first to its last frame. A point one frame before it and one frame after it keeps the line there.
+  - vidcut: a copy of fader points pastes as fader points, also on a row that shows the pan.
+  - vidcut: `automation.copy`, `automation.cut` and `automation.paste` do these edits. Each cut and each paste is one undo step.
+  - vidcut: , and . nudge the selected points by one frame. Shift+, and Shift+. nudge them by five frames.
+  - vidcut: a nudge stops at the points that are not selected. The GUI sends `automation.set` with `shift`.
 - **The Pencil** (pp. 3976, 3979, 3990):
   - While the Automation button is on, the toolbar shows the Pencil (p. 3990).
   - A drag with the Pencil draws keyframes, to the left or to the right (p. 3979).
@@ -429,7 +450,7 @@ The Audio page follows the Fairlight page of the manual.
   - A removed section takes away the automation inside its clips. A section that moves takes that automation to its new place.
   - A copy of a clip through the timeline keeps the automation. A clip from the Media Pool comes with no automation (p. 3896).
   - vidcut: the Follows Edit button is in the toolbar of the rows on the Audio page while the Automation button is on.
-  - vidcut: `project.set` with `automation_follows_edit` sets it.
+  - vidcut: `project.set` with `automation_follows_edit` sets it. Audio > Automation > Follows Edit sets it too.
   - vidcut: `edit.copy` gives the automation of each clip. `edit.paste` puts it under the pasted clip, in place of the points there.
 - **Automation Follows Edit in each edit:**
   - While the Automation button is off, no point moves with a clip.

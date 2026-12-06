@@ -27,23 +27,56 @@ impl Screen {
     pub(super) fn has_viewers(self) -> bool {
         matches!(self, Self::Whole | Self::Primary | Self::SecondaryViewers)
     }
+
+    pub(super) fn has_pool(self) -> bool {
+        matches!(self, Self::Secondary | Self::SecondaryViewers)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Browsers {
+    pub media: bool,
+    pub effects: bool,
+    pub index: bool,
+}
+
+impl Default for Browsers {
+    fn default() -> Self {
+        Self {
+            media: true,
+            effects: true,
+            index: true,
+        }
+    }
+}
+
+impl Browsers {
+    pub(super) fn get(mut self, left: EditLeft) -> bool {
+        *self.slot(left)
+    }
+
+    pub(super) fn slot(&mut self, left: EditLeft) -> &mut bool {
+        match left {
+            EditLeft::Media => &mut self.media,
+            EditLeft::Effects => &mut self.effects,
+            EditLeft::Index => &mut self.index,
+        }
+    }
 }
 
 impl EditPage {
     pub(super) fn screens(&self) -> (Screen, Option<Screen>) {
         match (self.dual, self.full_timeline) {
-            (false, false) => (Screen::Whole, None),
-            (false, true) => (Screen::Timeline, None),
+            (false, _) => (Screen::Whole, None),
             (true, false) => (Screen::Primary, Some(Screen::Secondary)),
             (true, true) => (Screen::Timeline, Some(Screen::SecondaryViewers)),
         }
     }
 
     pub fn visible(&self, left: EditLeft) -> bool {
-        match (self.dual, self.full_timeline) {
-            (true, _) => true,
-            (false, true) => false,
-            (false, false) => self.shows(left),
+        match self.dual {
+            true => self.second.get(left),
+            false => self.shows(left),
         }
     }
 }
@@ -96,14 +129,15 @@ pub(super) struct Display {
 pub(super) fn displays() -> Vec<Display> {
     let mut found: Vec<Display> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
-    for (name, rect) in native::displays() {
-        let same = seen.iter().filter(|n| **n == name).count();
+    let all = native::displays();
+    for (name, rect) in &all {
+        let same = seen.iter().filter(|n| *n == name).count();
         seen.push(name.clone());
-        let name = match same {
-            0 => name,
-            n => format!("{name} ({})", n + 1),
+        let name = match all.iter().filter(|(n, _)| n == name).count() {
+            1 => name.clone(),
+            _ => format!("{name} {}", same + 1),
         };
-        found.push(Display { name, rect });
+        found.push(Display { name, rect: *rect });
     }
     found
 }
@@ -192,14 +226,22 @@ impl Workspace {
         if self.effects_page.page != Page::Edit {
             return Err("Dual Screen and Full Screen Timeline are on the Edit page".into());
         }
+        let page = self.edit_page;
+        let dual = s.dual.unwrap_or(page.dual);
+        let timeline = s.timeline.unwrap_or(page.full_timeline);
+        if timeline && !dual {
+            return Err("Full Screen Timeline needs Dual Screen".into());
+        }
+        if timeline && s.display.is_some() {
+            return Err("Primary Display is off while Full Screen Timeline is on".into());
+        }
         let to = match &s.display {
             Some(name) => Some(self.find_display(name)?),
             None => None,
         };
-        let page = &mut self.edit_page;
-        let windows = page.dual && s.dual != Some(false) && !split(ctx);
-        page.dual = s.dual.unwrap_or(page.dual);
-        page.full_timeline = s.timeline.unwrap_or(page.full_timeline);
+        let windows = page.dual && dual && !split(ctx);
+        self.edit_page.dual = dual;
+        self.edit_page.full_timeline = timeline;
         let Some(to) = to else {
             return Ok(());
         };
@@ -238,16 +280,21 @@ impl Workspace {
         ui.add_enabled_ui(edit, |ui| {
             ui.menu_button("Dual Screen", |ui| {
                 let choices = [
-                    ("Off", false, false),
-                    ("On", true, false),
-                    ("Full Screen Timeline", true, true),
+                    ("On", page.dual, !page.full_timeline, Some(!page.dual), None),
+                    (
+                        "Full Screen Timeline",
+                        page.full_timeline,
+                        page.dual,
+                        None,
+                        Some(!page.full_timeline),
+                    ),
                 ];
-                for (label, dual, timeline) in choices {
-                    let now = page.dual == dual && (!dual || page.full_timeline == timeline);
-                    if ui.selectable_label(now, label).clicked() {
+                for (label, mut on, enabled, dual, timeline) in choices {
+                    let item = egui::Checkbox::new(&mut on, label);
+                    if ui.add_enabled(enabled, item).clicked() {
                         let s = Screens {
-                            dual: Some(dual),
-                            timeline: Some(timeline),
+                            dual,
+                            timeline,
                             display: None,
                         };
                         let ctx = ui.ctx().clone();
@@ -258,31 +305,30 @@ impl Workspace {
                     }
                 }
             });
-            ui.menu_button("Primary Display", |ui| {
-                let all = displays();
-                if all.is_empty() {
-                    super::dialog::why(ui, "this system lists no displays");
-                }
-                for d in all {
-                    let now = self.primary_display.as_deref() == Some(d.name.as_str());
-                    if ui.selectable_label(now, &d.name).clicked() {
-                        let s = Screens {
-                            dual: None,
-                            timeline: None,
-                            display: Some(d.name),
-                        };
-                        let ctx = ui.ctx().clone();
-                        if let Err(e) = self.set_screens(s, &ctx) {
-                            self.flash = Some((e, std::time::Instant::now()));
-                        }
-                        ui.close();
+            ui.add_enabled_ui(!page.full_timeline, |ui| self.display_menu(ui));
+        });
+    }
+
+    fn display_menu(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("Primary Display", |ui| {
+            let all = displays();
+            if all.is_empty() {
+                super::dialog::why(ui, "this system lists no displays");
+            }
+            for d in all {
+                let now = self.primary_display.as_deref() == Some(d.name.as_str());
+                if ui.selectable_label(now, &d.name).clicked() {
+                    let s = Screens {
+                        dual: None,
+                        timeline: None,
+                        display: Some(d.name),
+                    };
+                    let ctx = ui.ctx().clone();
+                    if let Err(e) = self.set_screens(s, &ctx) {
+                        self.flash = Some((e, std::time::Instant::now()));
                     }
+                    ui.close();
                 }
-            });
-            let mut on = page.full_timeline;
-            if ui.checkbox(&mut on, "Full Screen Timeline").clicked() {
-                self.edit_page.full_timeline = on;
-                ui.close();
             }
         });
     }
@@ -297,6 +343,10 @@ impl Workspace {
             let mut hint = None;
             self.edit_screen(ui, screen, &mut hint);
             self.media_drag_overlay(ui.ctx());
+            self.take_dropped(ui.ctx());
+            if let Some(hint) = hint {
+                self.drop_hint(ui.ctx(), hint);
+            }
             if let Some(map) = Map::to_root(ui.ctx()) {
                 self.hand_to_root(ui.ctx(), map, (idle, screen.has_viewers()));
             }
@@ -304,6 +354,7 @@ impl Workspace {
         self.second_window = window;
         if !open {
             self.edit_page.dual = false;
+            self.edit_page.full_timeline = false;
         }
     }
 

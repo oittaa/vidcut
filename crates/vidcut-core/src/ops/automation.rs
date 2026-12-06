@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Value, json};
 
-use crate::automation::{Automation, Param, Point};
+use crate::automation::{Automation, CopiedLine, Param, Point};
 use crate::error::{Error, Result};
 use crate::model::{Clip, Project, Track, TrackClip, TrackKind};
 use crate::shared::SharedVec;
@@ -119,15 +119,21 @@ pub struct Change {
     pub value: Option<f64>,
     pub by: Option<f64>,
     pub to: Option<i64>,
+    pub shift: Option<i64>,
 }
 
 pub fn set(p: &mut Project, track: &str, param: Param, at: &[i64], change: &Change) -> Result<()> {
     let t = shown_mut(p, track)?;
-    if change.to.is_some() && at.len() != 1 {
-        return Err(Error::usage("`to` moves one point: give one `at`"));
+    let mut at = at.to_vec();
+    at.sort_unstable();
+    at.dedup();
+    if change.to.is_some() && (at.len() != 1 || change.shift.is_some()) {
+        return Err(Error::usage(
+            "`to` moves one point: give one `at` and no `shift`",
+        ));
     }
     let points = t.automation.points_mut(param);
-    for &frame in at {
+    for &frame in &at {
         let i = found(points, param, track, frame)?;
         if let Some(v) = change.value {
             points[i].value = param.checked(v)?;
@@ -146,7 +152,159 @@ pub fn set(p: &mut Project, track: &str, param: Param, at: &[i64], change: &Chan
             points[i].frame = to;
         }
     }
+    if let Some(by) = change.shift {
+        *points = shifted(points, &at, by)?;
+    }
     Ok(())
+}
+
+fn moving(points: &[Point], frames: &[i64]) -> Vec<bool> {
+    let mut frames = frames.to_vec();
+    frames.sort_unstable();
+    (points.iter())
+        .map(|k| frames.binary_search(&k.frame).is_ok())
+        .collect()
+}
+
+pub fn shift_range(points: &[Point], frames: &[i64]) -> (i64, i64) {
+    let moves = moving(points, frames);
+    let (mut low, mut high) = (i64::MIN, i64::MAX);
+    let mut still = None;
+    for (k, &moved) in points.iter().zip(&moves) {
+        match moved {
+            true => {
+                low = low
+                    .max(-k.frame)
+                    .max(still.map_or(i64::MIN, |s| s + 1 - k.frame))
+            }
+            false => still = Some(k.frame),
+        }
+    }
+    let mut still = None;
+    for (k, &moved) in points.iter().zip(&moves).rev() {
+        match moved {
+            true => high = high.min(still.map_or(i64::MAX, |s| s - 1 - k.frame)),
+            false => still = Some(k.frame),
+        }
+    }
+    (low, high)
+}
+
+pub fn shifted(points: &[Point], frames: &[i64], by: i64) -> Result<Vec<Point>> {
+    let (low, high) = shift_range(points, frames);
+    if by < low || by > high {
+        return Err(Error::invalid(format!(
+            "a shift of {by} frames puts a point before frame 0 or past a point that does not move"
+        )));
+    }
+    let moves = moving(points, frames);
+    (points.iter().zip(moves))
+        .map(|(k, moved)| match moved {
+            true => Ok(Point {
+                frame: (k.frame.checked_add(by)).ok_or_else(|| {
+                    Error::invalid(format!("a shift of {by} frames is too large"))
+                })?,
+                value: k.value,
+            }),
+            false => Ok(*k),
+        })
+        .collect()
+}
+
+pub enum Pick {
+    All,
+    Range((i64, i64)),
+    At(Vec<i64>),
+}
+
+pub fn copy(p: &Project, track: &str, param: Param, pick: &Pick) -> Result<CopiedLine> {
+    let t = shown(p, track)?;
+    let points = t.automation.points(param);
+    if points.is_empty() {
+        return Err(Error::invalid(format!(
+            "{track} has no {} points to copy",
+            param.title().to_lowercase()
+        )));
+    }
+    let (start, kept) = match pick {
+        Pick::All => (points[0].frame, points.to_vec()),
+        Pick::Range((a, b)) => {
+            if b <= a {
+                return Err(Error::invalid("the range is empty"));
+            }
+            let mut kept: Vec<Point> = (points.iter().copied())
+                .filter(|k| *a < k.frame && k.frame < *b)
+                .collect();
+            keep_point(&mut kept, line(t, param, *a));
+            keep_point(&mut kept, line(t, param, *b));
+            (*a, kept)
+        }
+        Pick::At(frames) => {
+            let mut kept = Vec::with_capacity(frames.len());
+            for &f in frames {
+                kept.push(points[found(points, param, track, f)?]);
+            }
+            kept.sort_by_key(|k| k.frame);
+            match kept.first() {
+                Some(k) => (k.frame, kept),
+                None => return Err(Error::usage("give the points to copy")),
+            }
+        }
+    };
+    Ok(CopiedLine {
+        param,
+        points: (kept.into_iter())
+            .map(|k| Point {
+                frame: k.frame - start,
+                value: k.value,
+            })
+            .collect(),
+    })
+}
+
+pub fn cut(p: &mut Project, track: &str, param: Param, pick: &Pick) -> Result<CopiedLine> {
+    let copied = copy(p, track, param, pick)?;
+    match pick {
+        Pick::All => remove(p, track, param, None)?,
+        Pick::Range(span) => erase(p, track, param, *span)?,
+        Pick::At(frames) => remove(p, track, param, Some(frames))?,
+    }
+    Ok(copied)
+}
+
+pub fn paste(p: &mut Project, track: &str, at: i64, copied: &CopiedLine) -> Result<(i64, i64)> {
+    let param = copied.param;
+    let mut pasted = (copied.points.iter().rev())
+        .map(|k| {
+            Ok(Point {
+                frame: (at.checked_add(k.frame))
+                    .filter(|f| *f < i64::MAX)
+                    .ok_or_else(|| Error::invalid("the paste goes past the last frame"))?,
+                value: param.checked(k.value)?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    pasted.sort_by_key(|k| k.frame);
+    pasted.dedup_by_key(|k| k.frame);
+    let (Some(first), Some(last)) = (pasted.first().copied(), pasted.last().copied()) else {
+        return Err(Error::usage("give the copied points"));
+    };
+    if first.frame < 0 {
+        return Err(Error::invalid(format!(
+            "frame {} is before the start of the timeline",
+            first.frame
+        )));
+    }
+    let t = shown_mut(p, track)?;
+    let edges = [first.frame - 1, last.frame + 1].map(|f| line(t, param, f));
+    let points = t.automation.points_mut(param);
+    points.retain(|k| k.frame < first.frame || k.frame > last.frame);
+    let i = points.partition_point(|k| k.frame < first.frame);
+    points.splice(i..i, pasted);
+    for k in edges.into_iter().filter(|k| k.frame >= 0) {
+        keep_point(points, k);
+    }
+    Ok((first.frame, last.frame))
 }
 
 pub fn remove(p: &mut Project, track: &str, param: Param, at: Option<&[i64]>) -> Result<()> {
@@ -681,12 +839,14 @@ pub fn pasted(p: &mut Project, clips: &[TrackClip], ids: &[String]) {
 }
 
 fn found(points: &[Point], param: Param, track: &str, frame: i64) -> Result<usize> {
-    points.iter().position(|k| k.frame == frame).ok_or_else(|| {
-        Error::not_found(format!(
-            "{track} has no {} point at frame {frame}",
-            param.title().to_lowercase()
-        ))
-    })
+    points
+        .binary_search_by_key(&frame, |k| k.frame)
+        .map_err(|_| {
+            Error::not_found(format!(
+                "{track} has no {} point at frame {frame}",
+                param.title().to_lowercase()
+            ))
+        })
 }
 
 fn audio<'a>(p: &'a Project, track: &str) -> Result<&'a Track> {
@@ -702,12 +862,22 @@ fn audio<'a>(p: &'a Project, track: &str) -> Result<&'a Track> {
 }
 
 pub(super) fn shown_mut<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Track> {
-    if p.compound_path.is_empty() && !p.automation_on() {
+    shown(p, track)?;
+    Ok(p.track_mut(track).expect("found"))
+}
+
+fn shown<'a>(p: &'a Project, track: &str) -> Result<&'a Track> {
+    if !p.compound_path.is_empty() {
+        return Err(Error::invalid(
+            "close the open compound clip first: automation is on the tracks of a timeline",
+        ));
+    }
+    if !p.automation_on() {
         return Err(Error::invalid(
             "the Automation button is off: turn it on with automation.button",
         ));
     }
-    audio_mut(p, track)
+    audio(p, track)
 }
 
 fn audio_mut<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Track> {

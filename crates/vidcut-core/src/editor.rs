@@ -958,6 +958,8 @@ impl Editor {
         if dropped > 0 {
             warnings.push(otio::transitions::dropped(dropped));
         }
+        ops::nested::ends_kept(&mut working);
+        ops::nested::synced(&mut working);
         drop_unused_removed(&mut working);
         let problems = match touches_timelines(&request) {
             true => validate::everywhere(&working),
@@ -1220,6 +1222,7 @@ impl Editor {
         if dropped > 0 {
             warnings.push(otio::transitions::dropped(dropped));
         }
+        ops::nested::synced(&mut working);
         drop_unused_removed(&mut working);
         let problems = validate::everywhere(&working);
         if !problems.is_empty() {
@@ -1784,6 +1787,7 @@ fn undo_step(p: &mut Project, change: &Change, forward: bool) -> std::result::Re
         };
     }
     p.put_sheets(timelines, compounds);
+    ops::nested::synced(p);
     stepped
 }
 
@@ -3202,11 +3206,12 @@ fn resolve_sources(p: &Project, params: &SourceParams, env: &dyn Env) -> Result<
         if !params.media.is_empty()
             || params.range.is_some()
             || params.compound.is_some()
+            || params.timeline.is_some()
             || params.adjustment
         {
             return Err(Error::usage(
-                "a tape-span edit takes the marked range; leave out media, compound, adjustment \
-                 and range",
+                "a tape-span edit takes the marked range; leave out media, compound, timeline, \
+                 adjustment and range",
             ));
         }
         tape_sources(p, params)?
@@ -3214,11 +3219,12 @@ fn resolve_sources(p: &Project, params: &SourceParams, env: &dyn Env) -> Result<
         if params.media.is_empty()
             && params.generator.is_none()
             && params.compound.is_none()
+            && params.timeline.is_none()
             && !params.adjustment
         {
             return Err(Error::usage(
-                "media, generator, compound or adjustment is required (or tape: true for the \
-                 Source Tape span)",
+                "media, generator, compound, timeline or adjustment is required (or tape: true \
+                 for the Source Tape span)",
             ));
         }
         vec![source(p, params)?]
@@ -3252,7 +3258,7 @@ fn source_parts(p: &Project, s: &Source) -> (bool, usize) {
     if s.generator.is_some() || s.adjustment {
         return (true, 0);
     }
-    if let Some(k) = s.compound.as_deref().and_then(|id| p.pooled_compound(id)) {
+    if let Some(k) = s.compound.as_deref().and_then(|id| p.compound(id)) {
         return (
             k.has_picture() || !k.has_sound(),
             usize::from(k.has_sound()),
@@ -3651,16 +3657,40 @@ fn marked_compound(p: &Project, media: &str, compound: Option<&str>) -> Result<O
 }
 
 fn compound_source(p: &Project, params: &SourceParams, query: &str) -> Result<Source> {
-    if !params.media.is_empty() || params.generator.is_some() || params.adjustment {
-        return Err(Error::usage(
-            "give one of media, generator, compound or adjustment",
-        ));
-    }
     let id = ops::compound::pooled_id(p, query)?;
     ops::compound::placeable(p, &id)?;
     let k = p.pooled_compound(&id).expect("placeable finds it");
+    block_source(p, params, k, ops::compound::marked(p, k))
+}
+
+fn nested_source(p: &Project, params: &SourceParams, query: &str) -> Result<Source> {
+    let id = ops::nested::id_of(p, query)?;
+    ops::nested::placeable(p, &id)?;
+    let k = p.compound(&id).expect("placeable finds it");
+    block_source(p, params, k, ops::nested::span(p, k))
+}
+
+fn block_source(
+    p: &Project,
+    params: &SourceParams,
+    k: &Compound,
+    marked: (i64, i64),
+) -> Result<Source> {
+    let given = [
+        !params.media.is_empty(),
+        params.generator.is_some(),
+        params.compound.is_some(),
+        params.timeline.is_some(),
+        params.adjustment,
+    ];
+    if given.into_iter().filter(|&g| g).count() > 1 {
+        return Err(Error::usage(
+            "give one of media, generator, compound, timeline or adjustment",
+        ));
+    }
+    let id = k.id.clone();
     let (a, b) = match &params.range {
-        None => match ops::compound::marked(p, k) {
+        None => match marked {
             (a, b) if a >= b => {
                 return Err(Error::invalid(format!(
                     "the In of {} is past its end",
@@ -3720,6 +3750,9 @@ fn inner_tracks(
 }
 
 fn source(p: &Project, params: &SourceParams) -> Result<Source> {
+    if let Some(query) = &params.timeline {
+        return nested_source(p, params, query);
+    }
     if let Some(query) = &params.compound {
         return compound_source(p, params, query);
     }
@@ -3833,7 +3866,11 @@ fn batch(
                 labels.push(label_of(cmd, p, playhead));
             }
             ops::grade_versions::stores_filled(p);
-            mutate(p, cmd, env, playhead, dry_run).and_then(|v| need_timeline(p).map(|()| v))
+            let r =
+                mutate(p, cmd, env, playhead, dry_run).and_then(|v| need_timeline(p).map(|()| v));
+            ops::nested::ends_kept(p);
+            ops::nested::synced(p);
+            r
         } else {
             query(p, &Labels::default(), cmd, env, playhead, dry_run)
         };
@@ -4730,7 +4767,7 @@ fn edited(
             routed(src, sources.iter().map(|(s, _)| s))?;
             let mut landed = Vec::with_capacity(sources.len());
             for (s, own) in &sources {
-                let marks = match s.compound.as_deref().and_then(|id| p.pooled_compound(id)) {
+                let marks = match s.compound.as_deref().and_then(|id| p.source_compound(id)) {
                     Some(k) => Some(p.compound_sheet(k).marks),
                     None => p.media(&s.media).map(|m| &m.marks),
                 };
@@ -6126,6 +6163,7 @@ fn edited(
             value,
             by,
             to,
+            shift,
         } => {
             let at = (at.to_vec().iter())
                 .map(|t| resolve(p, t, playhead))
@@ -6134,6 +6172,7 @@ fn edited(
                 value: *value,
                 by: *by,
                 to: to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?,
+                shift: *shift,
             };
             ops::automation::set(p, track, *param, &at, &change)?;
             Value::Null
@@ -6179,6 +6218,28 @@ fn edited(
         } => {
             ops::automation::draw(p, track, *param, points)?;
             Value::Null
+        }
+        Request::AutomationCut {
+            track,
+            param,
+            at,
+            range,
+        } => {
+            let pick = automation_pick(p, playhead, at.as_ref(), range.as_ref())?;
+            let copied = ops::automation::cut(p, track, *param, &pick)?;
+            json!({ "track": track, "automation": copied })
+        }
+        Request::AutomationPaste {
+            track,
+            at,
+            automation,
+        } => {
+            let copied = automation.as_ref().ok_or_else(|| {
+                Error::usage("automation.paste needs `automation` (the GUI pastes its clipboard)")
+            })?;
+            let at = speed_at(p, at.as_ref(), playhead, "automation.paste")?;
+            let (from, to) = ops::automation::paste(p, track, at, copied)?;
+            json!({ "from": from, "to": to })
         }
         Request::AutomationRecord { stop, moves } => {
             let stop = match stop {
@@ -9768,6 +9829,27 @@ fn fill_contents(
     }
 }
 
+fn automation_pick(
+    p: &Project,
+    playhead: Option<i64>,
+    at: Option<&OneOrMany<TimeSpec>>,
+    range: Option<&crate::time::RangeSpec>,
+) -> Result<ops::automation::Pick> {
+    match (at, range) {
+        (Some(_), Some(_)) => Err(Error::usage("give `at` or `range`, not both")),
+        (None, Some(r)) => Ok(ops::automation::Pick::Range(ctx(p, playhead).range(r)?)),
+        (Some(a), None) => {
+            let mut frames = (a.to_vec().iter())
+                .map(|t| resolve(p, t, playhead))
+                .collect::<Result<Vec<_>>>()?;
+            frames.sort_unstable();
+            frames.dedup();
+            Ok(ops::automation::Pick::At(frames))
+        }
+        (None, None) => Ok(ops::automation::Pick::All),
+    }
+}
+
 fn marked_span(
     p: &Project,
     playhead: Option<i64>,
@@ -10121,6 +10203,7 @@ fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -> Result<Va
     }
     ops::compound::check_clips_no_cycle(p, &clips)?;
     fill_contents(p, &clips, env, at, &mut imported_compounds, &mut warnings);
+    ops::nested::adopted(p, timeline_bin);
     if empty {
         let (i, o) = (t.marks.mark_in, t.marks.mark_out);
         if !matches!((i, o), (Some(i), Some(o)) if i >= o) {
@@ -10370,6 +10453,7 @@ pub fn open_otio(
         p.timelines.push(timeline);
     }
     p.check_out();
+    ops::nested::synced(&mut p);
     p.subtitles = meta.subtitles.into();
     p.set_start_tc(t.start_tc);
     let mut warnings = t.warnings.clone();
@@ -10415,6 +10499,8 @@ pub fn open_otio(
         &mut warnings,
     );
     p.marks = t.marks.clone();
+    ops::nested::adopted(&mut p, "");
+    ops::nested::synced(&mut p);
     let problems = validate::violations(&p);
     if !problems.is_empty() {
         return Err(Error::invalid(format!(
@@ -10472,6 +10558,7 @@ pub fn project_from_otio(
     if dropped > 0 {
         warnings.push(otio::transitions::dropped(dropped));
     }
+    ops::nested::synced(&mut p);
     let problems = validate::violations(&p);
     if !problems.is_empty() {
         return Err(Error::internal(format!(
@@ -13131,6 +13218,16 @@ pub fn query(
                 .transpose()?;
             ops::keyframes::list(p, ids.as_deref())?
         }
+        Request::AutomationCopy {
+            track,
+            param,
+            at,
+            range,
+        } => {
+            let pick = automation_pick(p, playhead, at.as_ref(), range.as_ref())?;
+            let copied = ops::automation::copy(p, track, *param, &pick)?;
+            json!({ "track": track, "automation": copied })
+        }
         Request::KeyframesCopy { clip, keys } => {
             let id = resolve_holder(p, clip, playhead)?;
             let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
@@ -14894,7 +14991,7 @@ pub fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &str) -> V
         v["title"] = json!(t);
     }
     if let Some(k) = p.clip_compound(c) {
-        v["compound"] = json!(otio::compound_kind(k));
+        v["compound"] = json!(otio::compound_kind(p, k));
     }
     if let Some(n) = c.angle {
         v["angle"] = json!(n);
