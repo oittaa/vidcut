@@ -1926,8 +1926,8 @@ struct DrawConfig {
     size: (u32, u32),
     fps: f64,
     timeline_height: u32,
-    out: (format::Pixel, Option<Hdr>),
-    timeline: Option<Hdr>,
+    out: (format::Pixel, TimelineSpace),
+    timeline: TimelineSpace,
     kept: crate::hdr::Dynamic,
     more_kept: Vec<crate::hdr::Dynamic>,
 }
