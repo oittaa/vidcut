@@ -68,6 +68,7 @@ fn file_source(p: &Project, c: &Clip, m: &Media, fps: Rational, at: i64) -> Sour
         marks: Marks {
             mark_in: Some(mark_in),
             mark_out: Some(mark_out),
+            audio: None,
         },
     }
 }
@@ -85,6 +86,7 @@ fn compound_source(p: &Project, c: &Clip, k: &Compound, at: i64) -> Source {
         marks: Marks {
             mark_in: Some(mark_in),
             mark_out: Some(mark_out),
+            audio: None,
         },
     }
 }

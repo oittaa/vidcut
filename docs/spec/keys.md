@@ -128,6 +128,9 @@
 | I / O | Mark In / Out |
 | Shift+I / Shift+O† | Go to In / Out |
 | Alt+X | Clear In and Out |
+| Alt+Shift+I / Alt+Shift+O | Mark Video In / Out (Edit page, §4.4) |
+| Ctrl+Alt+I / Ctrl+Alt+O | Mark Audio In / Out (Edit page, §4.4) |
+| Alt+Shift+X / Ctrl+Alt+X | Clear the Video / Audio In and Out (Edit page, §4.4) |
 | = / + / − | Go to timecode / relative jump |
 | Q | Viewer: Timeline ↔ last source mode |
 | F9† | Smart Insert |

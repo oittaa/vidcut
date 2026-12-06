@@ -50,9 +50,12 @@ clap = { version = "4.6", features = ["env", "string"] }
 libc = "0.2"
 # Windows's own calls where the standard library has none: named pipes for
 # live control, thread priorities, memory size, the GPU drivers' versions,
-# the shell showing a file. MIT or Apache-2.0.
+# the shell showing a file, the names and places of the monitors. MIT or
+# Apache-2.0.
 windows-sys = { version = "0.101", features = [
+    "Win32_Devices_Display",
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
@@ -115,6 +118,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSColor",
     "NSColorSpace",
     "NSResponder",
+    "NSScreen",
     "NSView",
     "NSWindow",
     "objc2-core-foundation",

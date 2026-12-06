@@ -677,6 +677,12 @@ pub fn describe_at(
             d.text("version"),
             d.clips("clips")
         ),
+        "grade.version.set" => format!(
+            "Set the render flags of {}grade version {} of {}",
+            kind_word(&d),
+            d.text("version"),
+            d.clips("clips")
+        ),
         "grade.version.remove" => match d.params["version"].as_u64() {
             None => format!(
                 "Delete the other {}grade versions of {}",
@@ -1066,6 +1072,7 @@ pub fn describe_at(
         "gui.target" => format!("Target track {}", d.text("track")),
         "gui.timeline" => format!("Timeline view: {}", compact(params)),
         "gui.audio_zoom" => format!("Audio Track zoom: {} s", d.text("seconds")),
+        "gui.workspace" => format!("Edit page layout: {}", compact(params)),
         "gui.screenshot" => "Screenshot".into(),
         "jobs.cancel" => format!("Cancel job {}", d.text("job")),
         "render.add" => format!("Add {} to the render queue", d.file("output")),

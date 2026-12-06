@@ -529,7 +529,7 @@ impl Workspace {
             && match self.effects_page.page {
                 Page::Audio => self.audio_page.media,
                 Page::Effects | Page::Export => false,
-                Page::Edit => self.edit_page.shows(super::edit_page::EditLeft::Media),
+                Page::Edit => self.edit_page.visible(super::edit_page::EditLeft::Media),
                 Page::Cut | Page::Color => self.left == LeftTab::Pool,
             }
     }

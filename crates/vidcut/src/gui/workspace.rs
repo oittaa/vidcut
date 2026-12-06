@@ -4,7 +4,7 @@ use std::sync::Arc;
 use eframe::egui::{self, Key, RichText};
 use serde_json::{Value, json};
 use vidcut_core::model::{
-    FindModel, Marker, PictureTool, Project, RenderCache, Subject, WindowFind,
+    FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, Subject, WindowFind,
 };
 use vidcut_core::ops::beside::{Toward, clip_beside};
 use vidcut_core::ops::implied::Implied;
@@ -49,6 +49,7 @@ pub(super) enum Drag {
         media: String,
         is_in: bool,
         frame: i64,
+        part: Option<MarkPart>,
     },
     TapeMark {
         is_in: bool,
@@ -96,6 +97,9 @@ pub struct Workspace {
     pub main_window: Option<eframe::wgpu::rwh::RawWindowHandle>,
     pub(super) search: String,
     pub(super) bins: super::pool::BinsUi,
+    pub(super) second_window: super::window::Tool,
+    pub(super) second_drawn: bool,
+    pub(super) primary_display: Option<String>,
     pub(super) timecode: Option<TimecodeEntry>,
     pub(super) paste_timecode: PasteWatch,
     pub(super) duration_text: Option<String>,
@@ -256,6 +260,9 @@ impl Workspace {
             main_window: None,
             search: String::new(),
             bins: Default::default(),
+            second_window: Default::default(),
+            second_drawn: false,
+            primary_display: None,
             timecode: None,
             paste_timecode: PasteWatch::Off,
             duration_text: None,
@@ -509,6 +516,7 @@ impl Workspace {
                     return Err("The Effects Library and the Index are on the Edit page".into());
                 }
                 live::GuiChange::AudioZoom(seconds) => self.set_audio_zoom(seconds)?,
+                live::GuiChange::Workspace(s) => self.set_screens(s, ctx)?,
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
@@ -677,7 +685,7 @@ impl Workspace {
         let edit = (self.effects_page.page == Page::Edit).then_some(self.edit_page);
         let media = match (audio, edit) {
             (Some(a), _) => a.media,
-            (_, Some(e)) => e.shows(super::edit_page::EditLeft::Media),
+            (_, Some(e)) => e.visible(super::edit_page::EditLeft::Media),
             (None, None) => self.left == LeftTab::Pool,
         };
         let edit_open = |panel: GuiPanel, other: bool| match edit {
@@ -835,6 +843,9 @@ impl Workspace {
                 .unwrap_or_else(|| vidcut_core::ops::MAIN.into()),
             timeline: self.timeline_state(),
             audio_zoom: self.audio_zoom(),
+            dual_screen: self.edit_page.dual,
+            full_screen_timeline: self.edit_page.full_timeline,
+            primary_display: self.primary_display.clone(),
             windows: open
                 .into_iter()
                 .filter_map(|(panel, open)| open.then_some(panel))
@@ -1101,7 +1112,14 @@ impl Workspace {
         };
         let edit = self.effects_page.page == Page::Edit;
         let range = |media: &str| -> Option<Value> {
-            p.media(media)?;
+            let m = p.media(media)?;
+            let own = self
+                .snap
+                .open_timeline_clip()
+                .is_none_or(|t| t.media != media);
+            if own && m.marks.audio.is_some() {
+                return Some(json!({ "media": media }));
+            }
             let (a, b) = self.marked_range(media);
             let mut s = json!({ "media": media, "range": format!("{a}f..{b}f") });
             if edit && self.backtimed(media) {
@@ -1769,15 +1787,7 @@ impl Workspace {
             ui.menu_button("Playback", |ui| self.playback_menu(ui));
             ui.menu_button("Color", |ui| self.color_menu(ui));
             ui.menu_button("Audio", |ui| self.audio_menu(ui));
-            ui.menu_button("Workspace", |ui| {
-                let edit = self.effects_page.page == Page::Edit;
-                let mut single = !self.edit_page.source;
-                let item = egui::Checkbox::new(&mut single, "Single Viewer Mode");
-                if ui.add_enabled(edit, item).clicked() {
-                    self.edit_page.source = !single;
-                    ui.close();
-                }
-            });
+            ui.menu_button("Workspace", |ui| self.workspace_menu(ui));
             ui.separator();
             self.bar_buttons(ui);
         });
@@ -2339,6 +2349,24 @@ impl Workspace {
         if fired.pressed(Action::ClearMarks) {
             self.clear_marks();
         }
+        for (part, is_in, action) in [
+            (MarkPart::Video, true, Action::MarkVideoIn),
+            (MarkPart::Video, false, Action::MarkVideoOut),
+            (MarkPart::Audio, true, Action::MarkAudioIn),
+            (MarkPart::Audio, false, Action::MarkAudioOut),
+        ] {
+            if fired.pressed(action) {
+                self.mark_split(part, is_in);
+            }
+        }
+        for (part, action) in [
+            (MarkPart::Video, Action::ClearVideoMarks),
+            (MarkPart::Audio, Action::ClearAudioMarks),
+        ] {
+            if fired.pressed(action) {
+                self.clear_split(part);
+            }
+        }
 
         let edit_page = self.effects_page.page == Page::Edit;
         if edit_page && fired.pressed(Action::FitToFill) {
@@ -2712,11 +2740,7 @@ impl Workspace {
             self.set_viewer_marks(json!({ key: value }));
             return;
         }
-        let (media, frame) = match (&self.hover, self.snap.source_at()) {
-            (Some((m, f)), _) => (Some(m.clone()), *f),
-            (None, Some((m, f))) => (Some(m.to_string()), f),
-            (None, None) => (None, self.snap.timeline.position),
-        };
+        let (media, frame) = self.mark_target();
         let key = if is_in { "in" } else { "out" };
         let value = if is_in { frame } else { frame + 1 };
         match media {
@@ -2731,6 +2755,87 @@ impl Workspace {
                 self.mark_in_out(key, value)
             }
             None => self.send("marks.set", json!({ key: value })),
+        }
+    }
+
+    fn mark_target(&self) -> (Option<String>, i64) {
+        match (&self.hover, self.snap.source_at()) {
+            (Some((m, f)), _) => (Some(m.clone()), *f),
+            (None, Some((m, f))) => (Some(m.to_string()), f),
+            (None, None) => (None, self.snap.timeline.position),
+        }
+    }
+
+    fn splits_marks(&self) -> bool {
+        self.effects_page.page == Page::Edit
+            && self.snap.viewer != ViewerMode::SourceTape
+            && self.snap.viewer_marks().is_none()
+            && self.snap.open_timeline_clip().is_none()
+    }
+
+    pub(super) fn mark_split(&self, part: MarkPart, is_in: bool) {
+        let (media, frame) = self.mark_target();
+        self.mark_split_at(part, is_in, media, frame);
+    }
+
+    pub(super) fn mark_split_menu(&self, ui: &mut egui::Ui, media: Option<String>, frame: i64) {
+        if !self.splits_marks() {
+            return;
+        }
+        ui.menu_button("Mark Split", |ui| {
+            for (part, is_in, action, label) in [
+                (MarkPart::Video, true, Action::MarkVideoIn, "Mark Video In"),
+                (
+                    MarkPart::Video,
+                    false,
+                    Action::MarkVideoOut,
+                    "Mark Video Out",
+                ),
+                (MarkPart::Audio, true, Action::MarkAudioIn, "Mark Audio In"),
+                (
+                    MarkPart::Audio,
+                    false,
+                    Action::MarkAudioOut,
+                    "Mark Audio Out",
+                ),
+            ] {
+                let key = self.snap.bindings.first(action).unwrap_or_default();
+                if ui
+                    .add(egui::Button::new(label).shortcut_text(key))
+                    .clicked()
+                {
+                    self.mark_split_at(part, is_in, media.clone(), frame);
+                    ui.close();
+                }
+            }
+        });
+    }
+
+    fn mark_split_at(&self, part: MarkPart, is_in: bool, media: Option<String>, frame: i64) {
+        if !self.splits_marks() {
+            return;
+        }
+        let key = if is_in { "in" } else { "out" };
+        let value = if is_in { frame } else { frame + 1 };
+        match media {
+            Some(m) => {
+                let frames = self.clip_frames(&m);
+                self.send(
+                    "media.marks.set",
+                    json!({ "media": m, "part": part, key: value.clamp(0, frames) }),
+                );
+            }
+            None => self.marks_set(json!({ "part": part, key: value })),
+        }
+    }
+
+    pub(super) fn clear_split(&self, part: MarkPart) {
+        if !self.splits_marks() {
+            return;
+        }
+        match self.mark_target().0 {
+            Some(media) => self.send("media.marks.clear", json!({ "media": media, "part": part })),
+            None => self.send("marks.clear", json!({ "part": part })),
         }
     }
 
@@ -2857,6 +2962,9 @@ impl Workspace {
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if !std::mem::take(&mut self.second_drawn) {
+            self.second_window.close();
+        }
         self.snap = self.live.snapshot();
         self.shots_want = None;
         self.other_want = None;

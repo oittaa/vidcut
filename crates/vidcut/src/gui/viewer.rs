@@ -5,7 +5,7 @@ use eframe::egui::{
     pos2, vec2,
 };
 use serde_json::json;
-use vidcut_core::model::{Marks, Media, Project, TrackKind};
+use vidcut_core::model::{MarkPart, Marks, Media, Project, TrackKind};
 use vidcut_core::ops::implied::retimed;
 use vidcut_core::request::{
     Page, TimecodeDisplay, ViewerFrame, ViewerFrameKey, ViewerMode, viewer_frame_after,
@@ -119,6 +119,7 @@ enum MarkHandles {
         out_frame: i64,
         xa: f32,
         xb: f32,
+        audio: Option<(i64, i64, f32, f32)>,
     },
     Tape {
         in_frame: i64,
@@ -128,7 +129,59 @@ enum MarkHandles {
     },
 }
 
+fn split_line(painter: &egui::Painter, (xa, xb): (f32, f32), y: f32, color: egui::Color32) {
+    painter.rect_filled(
+        Rect::from_x_y_ranges(xa..=xb, (y - 3.0)..=y),
+        CornerRadius::ZERO,
+        color,
+    );
+    for tri in [
+        [
+            Pos2::new(xa, y - 7.0),
+            Pos2::new(xa + 6.0, y),
+            Pos2::new(xa, y),
+        ],
+        [
+            Pos2::new(xb, y - 7.0),
+            Pos2::new(xb, y),
+            Pos2::new(xb - 6.0, y),
+        ],
+    ] {
+        painter.add(egui::Shape::convex_polygon(
+            tri.to_vec(),
+            color,
+            Stroke::NONE,
+        ));
+    }
+}
+
 impl MarkHandles {
+    fn split_pick(&self, pos: Pos2, mid: f32) -> Option<(MarkPart, bool, i64)> {
+        let Self::Clip {
+            in_frame,
+            out_frame,
+            xa,
+            xb,
+            audio: Some((ai, ao, axa, axb)),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let (part, a, b, xa, xb) = match pos.y > mid {
+            true => (MarkPart::Audio, *ai, *ao, *axa, *axb),
+            false => (MarkPart::Video, *in_frame, *out_frame, *xa, *xb),
+        };
+        let (da, db) = ((pos.x - xa).abs(), (pos.x - xb).abs());
+        if da.min(db) >= 6.0 {
+            return None;
+        }
+        Some(match da <= db {
+            true => (part, true, a),
+            false => (part, false, b),
+        })
+    }
+
     fn near(&self, px: f32) -> bool {
         (px - self.xa()).abs() < 6.0 || (px - self.xb()).abs() < 6.0
     }
@@ -1333,24 +1386,38 @@ impl Workspace {
                 false => Rational::ONE,
             };
             let len = p.clip_frames(m);
-            let (mut a, mut b) = (
-                m.marks.mark_in.unwrap_or(0),
-                m.marks.mark_out.unwrap_or(len),
-            );
-            if let Some(Drag::SourceMark {
-                media: dm,
-                is_in,
-                frame,
-            }) = &self.drag
-                && dm == media
-            {
-                if *is_in {
-                    a = *frame;
-                } else {
-                    b = *frame;
+            let pair = |part: MarkPart| {
+                let pair = m.marks.of(part);
+                let (mut a, mut b) = (pair.mark_in.unwrap_or(0), pair.mark_out.unwrap_or(len));
+                if let Some(Drag::SourceMark {
+                    media: dm,
+                    is_in,
+                    frame,
+                    part: dp,
+                }) = &self.drag
+                    && dm == media
+                    && dp.is_none_or(|d| d == part)
+                {
+                    if *is_in {
+                        a = *frame;
+                    } else {
+                        b = *frame;
+                    }
+                }
+                (a, b)
+            };
+            let (a, b) = pair(MarkPart::Video);
+            let split = m.marks.audio.is_some().then(|| pair(MarkPart::Audio));
+            if let Some((c, d)) = split {
+                for ((a, b), color, y) in [
+                    ((a, b), marker_color("blue"), rect.center().y),
+                    ((c, d), marker_color("green"), rect.bottom() - 1.0),
+                ] {
+                    split_line(&painter, (x(at(a)), x(at(b))), y, color);
                 }
             }
-            let marked = !m.marks.is_empty() || matches!(self.drag, Some(Drag::SourceMark { .. }));
+            let marked = split.is_none()
+                && (!m.marks.is_empty() || matches!(self.drag, Some(Drag::SourceMark { .. })));
             if marked {
                 painter.rect_filled(
                     Rect::from_min_max(
@@ -1364,7 +1431,9 @@ impl Workspace {
             if self.snap.viewer == ViewerMode::SourceClip {
                 self.clip_waveform(&painter, rect, m, frames, marked.then_some((a, b)));
             }
-            self.mark_handles(&painter, rect, x(at(a)), x(at(b)));
+            if split.is_none() {
+                self.mark_handles(&painter, rect, x(at(a)), x(at(b)));
+            }
             preview = (self.preview_mark(&p))
                 .filter(|(pm, i)| pm == media && !i.on_timeline())
                 .map(|(_, i)| (i, x(at(i.frame()))));
@@ -1418,6 +1487,7 @@ impl Workspace {
                 out_frame: b,
                 xa: x(at(a)),
                 xb: x(at(b)),
+                audio: split.map(|(c, d)| (c, d, x(at(c)), x(at(d)))),
             });
         }
         let px = x(self.snap.source.position);
@@ -1438,13 +1508,25 @@ impl Workspace {
             let near_preview = (preview)
                 .filter(|&(_, px)| (pos.x - px).abs() <= handle_gap.min(5.0))
                 .map(|(i, _)| i);
-            self.drag = match (&handles, near_preview) {
-                (Some(MarkHandles::Clip { media, .. }), Some(implied)) => Some(Drag::PreviewMark {
-                    media: media.clone(),
-                    implied,
-                    frame: implied.frame(),
-                }),
-                (Some(h), _) if h.near(pos.x) => {
+            let split = (handles.as_ref()).and_then(|h| h.split_pick(pos, rect.center().y + 2.0));
+            let splits = matches!(handles, Some(MarkHandles::Clip { audio: Some(_), .. }));
+            self.drag = match (&handles, split, near_preview) {
+                (Some(MarkHandles::Clip { media, .. }), Some((part, is_in, frame)), _) => {
+                    Some(Drag::SourceMark {
+                        media: media.clone(),
+                        is_in,
+                        frame,
+                        part: Some(part),
+                    })
+                }
+                (Some(MarkHandles::Clip { media, .. }), None, Some(implied)) => {
+                    Some(Drag::PreviewMark {
+                        media: media.clone(),
+                        implied,
+                        frame: implied.frame(),
+                    })
+                }
+                (Some(h), _, _) if h.near(pos.x) && !splits => {
                     let is_in = h.grabs_in(pos.x);
                     match h {
                         MarkHandles::Clip {
@@ -1456,6 +1538,7 @@ impl Workspace {
                             media: media.clone(),
                             is_in,
                             frame: if is_in { *in_frame } else { *out_frame },
+                            part: None,
                         }),
                         MarkHandles::Tape {
                             in_frame,
@@ -1520,9 +1603,14 @@ impl Workspace {
                     media,
                     is_in,
                     frame,
+                    part,
                 }) => {
                     let key = if is_in { "in" } else { "out" };
-                    self.send("media.marks.set", json!({ "media": media, key: frame }));
+                    let mut params = json!({ "media": media, key: frame });
+                    if let Some(part) = part {
+                        params["part"] = json!(part);
+                    }
+                    self.send("media.marks.set", params);
                 }
                 Some(Drag::PreviewMark {
                     media,
@@ -1559,7 +1647,13 @@ impl Workspace {
             self.seek(PlayerId::Source, frame_at(pos.x), false);
         }
         if self.snap.viewer == ViewerMode::SourceClip {
-            resp.context_menu(|ui| self.create_subclip_button(ui));
+            let source = self.snap.source_at().map(|(m, f)| (m.to_string(), f));
+            resp.context_menu(|ui| {
+                self.create_subclip_button(ui);
+                if let Some((media, frame)) = source {
+                    self.mark_split_menu(ui, Some(media), frame);
+                }
+            });
         }
     }
 

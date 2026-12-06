@@ -14,14 +14,14 @@ use crate::model::{
     FindModel, FindValues, FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade,
     GradeKeyKind, GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite,
     GrainPreset, Handle, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, LowerThirdLine,
-    MandelbrotGradient, MappingLevel, MappingType, MaskChannel, MergeEdges, MergeOperator, Node,
-    NoiseColoring, NumberConnect, PaintMode, PathBend, PathCenter, PathSample, PatternChannel,
-    PictureTool, PictureTransition, PivotType, Place, PlasmaOperation, ReferenceTime,
-    RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode, Stabilizing, SubPixel,
-    Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType,
-    TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping,
-    TransformSpace, TransformToneMapping, VersionKind, VignetteMode, VignetteShape, WindowFind,
-    WindowKind, WindowMethod, WindowTrack, ZoomBox,
+    MandelbrotGradient, MappingLevel, MappingType, MarkPart, MaskChannel, MergeEdges,
+    MergeOperator, Node, NoiseColoring, NumberConnect, PaintMode, PathBend, PathCenter, PathSample,
+    PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
+    ReferenceTime, RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode,
+    Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind,
+    TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma,
+    TransformGamutMapping, TransformSpace, TransformToneMapping, VersionKind, VignetteMode,
+    VignetteShape, WindowFind, WindowKind, WindowMethod, WindowTrack, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -666,7 +666,8 @@ pub enum Request {
     /// Set a media item's source In and/or Out (I/O in a source viewer or over
     /// a pool thumbnail). Source time, `out` exclusive. Edits without a `range`
     /// use these marks. With `compound`, the marks of a compound clip of the
-    /// Media tab: the In and Out of its own timeline.
+    /// Media tab: the In and Out of its own timeline. Without `part`, the
+    /// mark is for the video and the audio.
     #[serde(rename = "media.marks.set")]
     MediaMarksSet {
         /// Media id (`m1`). Omitted when `compound` is set.
@@ -675,6 +676,10 @@ pub enum Request {
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// A split mark: the In or Out of the video or of the audio only
+        /// (Mark Split).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<MarkPart>,
         #[serde(rename = "in", default)]
         mark_in: Option<TimeSpec>,
         #[serde(default)]
@@ -722,6 +727,9 @@ pub enum Request {
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// Clear only the video In and Out, or only the audio In and Out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<MarkPart>,
     },
     /// Set Source Tape In and/or Out. `in` and `out` are tape frames of `order`
     /// (the media ids in tape order); `out` is exclusive. A span on one clip is
@@ -3309,7 +3317,8 @@ pub enum Request {
     /// The timeline's In and Out marks. With `media`, also the source
     /// marks of that media and the preview mark: the fourth point that
     /// three marked points imply, as `timeline_in`, `timeline_out`,
-    /// `source_in` or `source_out`.
+    /// `source_in` or `source_out`. With split marks, `in` and `out` are
+    /// the video marks, and `audio` has the audio marks.
     #[serde(rename = "marks.get")]
     MarksGet {
         /// Media id (`m1`).
@@ -3317,8 +3326,13 @@ pub enum Request {
         media: Option<String>,
     },
     /// Set timeline marks; `out` is exclusive (the first frame after the range).
+    /// Without `part`, the mark is for the video and the audio.
     #[serde(rename = "marks.set")]
     MarksSet {
+        /// A split mark: the In or Out of the video or of the audio only
+        /// (Mark Split).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<MarkPart>,
         #[serde(rename = "in", default)]
         mark_in: Option<TimeSpec>,
         #[serde(default)]
@@ -3331,7 +3345,11 @@ pub enum Request {
     },
     /// Clear timeline In and Out (Alt+X).
     #[serde(rename = "marks.clear")]
-    MarksClear {},
+    MarksClear {
+        /// Clear only the video In and Out, or only the audio In and Out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<MarkPart>,
+    },
     /// The Edit Index: a row for each clip and each transition of the
     /// timeline, in the order of their numbers. A clip of the Thumbnail
     /// timeline has its number there. The other rows count on from the last
@@ -5857,6 +5875,26 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<VersionKind>,
     },
+    /// Render Disabled and Enable Flat Pass of a version of the grade of
+    /// each clip. A remote version has them for each clip of its media.
+    #[serde(rename = "grade.version.set")]
+    GradeVersionSet {
+        clips: OneOrMany<ClipRef>,
+        /// The number of the version, from 1.
+        version: usize,
+        /// The kind of the version. Left out: the kind of the version in
+        /// use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<VersionKind>,
+        /// Render Disabled: Commercial Workflow leaves the version out.
+        /// Left out: as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        render_disabled: Option<bool>,
+        /// Enable Flat Pass: with `video.flat_pass` `clip`, the version
+        /// renders with no grade. Left out: as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flat_pass: Option<bool>,
+    },
     /// Delete versions of the grade of each clip. The version in use stays,
     /// and so does a remote version that another clip uses.
     #[serde(rename = "grade.version.remove")]
@@ -7726,6 +7764,28 @@ pub enum Request {
     /// `gui.state` does.
     #[serde(rename = "gui.audio_zoom")]
     GuiAudioZoom { seconds: f64 },
+    /// The layout of the `edit` page, as the Workspace menu sets it.
+    /// `dual_screen` shows the page on two screens: the viewers, the
+    /// Inspector and the timeline on the first, and the Media Pool, the
+    /// Effects Library, the Index and the Mixer on the second.
+    /// `full_screen_timeline` needs `dual_screen`. It gives the first screen
+    /// to the timeline and the Inspector, and moves the viewers to the
+    /// second screen. A monitor more than twice as wide as it is high shows
+    /// the two screens side by side. On other monitors the second screen is
+    /// a window. Each value left out stays. Answers what `gui.state` does.
+    #[serde(rename = "gui.workspace")]
+    GuiWorkspace {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dual_screen: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        full_screen_timeline: Option<bool>,
+        /// The name of the monitor for the first screen, as Workspace >
+        /// Primary Display lists it. The window goes to that monitor. When
+        /// the second screen is on it, the two windows swap places. Not with
+        /// `full_screen_timeline`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        primary_display: Option<String>,
+    },
     /// The Trim Editor (spec §8.6): the viewer shows the outgoing clip's
     /// last frame beside the incoming clip's first, over their filmstrips,
     /// while the player is stopped. On the Cut page it shows while an edit
@@ -8434,9 +8494,31 @@ pub struct ExportParams {
     pub subfolder: Option<String>,
     /// Put each per-clip file in a folder of its own: `Event__`, the number
     /// of its track and its place on the track, 4 digits each
-    /// (`Event__0001_0002`). It goes in the `source_levels` folders.
+    /// (`Event__0001_0002`). It goes in the `source_levels` folders. Not
+    /// with `commercial`.
     #[serde(default)]
     pub separate_folders: bool,
+    /// Use commercial workflow: with `per_clip`, each clip renders each
+    /// version of the kind that it uses, but the versions with Render
+    /// Disabled. The first of them goes where `per_clip` puts it. The next
+    /// go into the folders `Ev0000.Alt01.FIRST_LAST`, `Ev0000.Alt02.FIRST_LAST`
+    /// and so on, after `subfolder`. FIRST and LAST are the first and the
+    /// last source frame count of the clip, 8 digits each.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub commercial: bool,
+    /// Alternative pass offset, with `commercial`: the files of `Alt01` move
+    /// their frame count and their start timecode by this length, the files
+    /// of `Alt02` by two times this length, and so on. Left out: no offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt_offset: Option<DurationSpec>,
+    /// With `commercial`: put the files of each clip in a folder
+    /// `FIRST_LAST`, in the `source_levels` folders.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clip_folders: bool,
+    /// With `commercial`: each folder of a version has the name of the
+    /// version.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub version_folders: bool,
     /// The number of folders of each clip's source path to make again in
     /// `output`. 0 makes none.
     #[serde(default)]
@@ -12831,6 +12913,7 @@ impl Request {
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)
                 | Self::GuiAudioZoom { .. }
+                | Self::GuiWorkspace { .. }
                 | Self::GuiTrimEditor { .. }
                 | Self::GuiDynamicTrim { .. }
                 | Self::GuiEditTool { .. }

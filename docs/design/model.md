@@ -86,6 +86,7 @@ classDiagram
   class Marks {
     mark_in
     mark_out
+    audio
   }
   class Kept {
     OTIO JSON as read
@@ -651,6 +652,20 @@ Ranges and resolution:
 - The editor gives it all of the media as the source, and the timeline frame of `source_at` (`aligned`).
 - `home` gives the target track. The timeline marks, the clip at `at` on that track, or all of the media give the span.
 - The source range is the span, moved to put `aligned` on `at`. `ops::overwrite_block` then writes it.
+
+## Split marks
+
+`Marks::audio` holds the audio In and Out of split marks. `mark_in` and `mark_out` are then the video marks. The behavior is in [spec §4.4](../spec/viewer.md#44-inout-pp-691693-700-882-973974) and [spec §7.2](../spec/edit-functions.md#72-edit-functions).
+
+- `Marks::with` sets a mark of one part or of both. It leaves `audio` out when the two parts have the same marks.
+- `ops::parts::marked` gives the source range of the edit: from the leftmost In to the rightmost Out. It also gives the range of each part.
+- `Source::parts` keeps the range of each part, in the frames of the timeline.
+- `editor::by_parts` runs the edit with the span of the timeline marks, from `ops::parts::spanned`. Then `ops::parts::trim` cuts each new clip to the range of its part, in the source and on the timeline.
+  - Each edit then works on the span with no change, and one function makes the parts.
+- `ops::parts::for_fill` gives Fit to Fill the video range, and the audio range inside it.
+- `ops::parts::lead` gives the offset of a part from the start of the span. A drop on the Edit page starts the span that many frames before the pointer.
+- With split marks, the GUI sends no `range` for the media (`edit_sources`, `split_whole`).
+- `ops::implied::implied` uses the span of source split marks, as `ops::parts::marked` does. Timeline split marks give no preview mark.
 
 ## Close Up
 
