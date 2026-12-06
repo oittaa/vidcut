@@ -2311,7 +2311,7 @@ pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result
     ripple_across(p, edges, by, &[])
 }
 
-fn edit_near(p: &Project, t: &Track, at: i64) -> Option<i64> {
+fn edit_near(p: &Project, t: &Track, at: i64, least: i64) -> Option<i64> {
     let fps = p.fps();
     let edits = || {
         let start = t.clips.first().map(|_| 0);
@@ -2319,7 +2319,7 @@ fn edit_near(p: &Project, t: &Track, at: i64) -> Option<i64> {
         start
             .into_iter()
             .chain(cuts)
-            .filter(|&x| (x - at).abs() * fps.den() <= fps.num())
+            .filter(|&x| (x - at).abs() * fps.den() <= fps.num() && x >= least)
     };
     (edits().filter(|&x| x <= at).max()).or_else(|| edits().filter(|&x| x > at).min())
 }
@@ -2357,13 +2357,17 @@ fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[Stri
     else {
         return Ok(());
     };
+    let least = match edge {
+        Edge::Tail => (-by).max(0),
+        Edge::Head => 0,
+    };
     for ti in 0..p.tracks.len() {
         let home = taken.iter().find(|(t, ..)| *t == p.tracks[ti].id);
         if p.tracks[ti].locked || (home.is_none() && !p.tracks[ti].sync_lock) {
             continue;
         }
         let edit = (home.is_none() && !cut.contains(&p.tracks[ti].id))
-            .then(|| edit_near(p, &p.tracks[ti], was))
+            .then(|| edit_near(p, &p.tracks[ti], was, least))
             .flatten()
             .map(|x| match edge {
                 Edge::Tail => x,

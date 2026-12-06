@@ -750,7 +750,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
     - With only clips on locked tracks in the range, the request is refused, with a message.
 - **A Trim tool ripple from the Source Viewer leaves a track with no edit near out of sync.**
   - With the Trim tool, a new In or Out of a timeline clip ripples the other tracks with Sync Lock on.
-  - A track with no edit within 1 second of the old Out or In does not change. Its later clips go out of sync, for a shorter and for a longer trim.
+  - For a new Out, a track with no edit within 1 second of the old Out does not change. Its later clips go out of sync, for a shorter and for a longer trim.
   - A drag of the same trim cuts the clip on that track at the trim point, and the sync stays.
   - vidcut does not copy this fault. The Source Viewer ripples as a drag does ([spec §8.1](spec/editing.md#81-selection-pp-719720)).
 - **The Source Viewer of a timeline still does not step.**

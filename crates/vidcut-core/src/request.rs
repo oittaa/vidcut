@@ -1594,9 +1594,10 @@ pub enum Request {
         /// takes out, or gets the room that it adds, at the edge of its own
         /// trimmed clip. Another track does it at an edit within 1 second of
         /// the old Out or In of `clip`: the last edit at or before it, else
-        /// the first edit after it. Without such an edit, it does it at the
-        /// trim point, and a clip across those frames is cut. Not with
-        /// `ripple` false.
+        /// the first edit after it. For a shorter Out, an edit with fewer
+        /// frames before it than the trim does not count. Without such an
+        /// edit, it does it at the trim point, and a clip across those
+        /// frames is cut. Not with `ripple` false.
         #[serde(default)]
         across: bool,
         /// With `across`: more clip edges at the same frame that trim in

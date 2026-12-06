@@ -533,7 +533,7 @@ The bar and the Jobs button:
   - `Gesture::Trim`, `Ctx` and `Preview` carry it. On the other pages, Alt sets `Ripple::Off`.
   - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` acts on the tracks of the trimmed clips and each unlocked track with Sync Lock on. It takes the trimmed frames out of them, or opens the same room there.
   - On a track with a trimmed clip or a clip linked to it, this occurs at the edge of that clip. A J-cut or an L-cut stays.
-  - The other tracks use an edit within 1 second of the old Out or In of the clip given (`edit_near`). It is the last edit at or before that point, else the first edit after it. Frame 0 counts as an edit.
+  - The other tracks use an edit within 1 second of the old Out or In of the clip given (`edit_near`). It is the last edit at or before that point, else the first edit after it. Frame 0 counts as an edit. For a shorter Out, an edit with fewer frames before it than the trim does not count.
   - Without such an edit, they use the trim point.
   - `ops::trim_to_across` gives `ripple_across` the tracks of the clips that it cut to the playhead. Those tracks use the trim point, and the other tracks use `edit_near`.
 - A drag of the lower half of a clip with the Trim tool is `Gesture::Slide`. It sends `edit.slide` in the limits of `ops::slide_room`.

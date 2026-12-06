@@ -97,7 +97,7 @@
   - With the Trim tool, a new In or Out ripples all tracks, also for a clip that is not on V1.
     - A locked track does not change, and the ripple is not refused. A linked clip on an unlocked track still changes and goes out of sync.
     - Each other track takes the frames out, or opens the room, at an edit within 1 second of the old Out or In. A drag of the Trim tool does the same (§8.6).
-    - A track with no edit within 1 second does not change, and its later clips go out of sync.
+    - For a new Out, a track with no edit within 1 second does not change, and its later clips go out of sync.
       - This is a fault ([gotchas](../gotchas.md#resolves-edits)). vidcut cuts the clip there, as a drag does.
   - Each new mark is one undo step. The undo also gives back the marks in the Source Viewer.
   - The timeline playhead does not move.
@@ -354,6 +354,7 @@
       - vidcut: an edit at or before the old Out or In comes before a nearer edit after it ([todo](../todo/edit-page.md)).
       - vidcut: an edit after the old Out or In counts when no edit before it is within 1 second.
       - vidcut: a longer In opens a gap at that edit.
+      - vidcut: for a shorter Out, an edit with fewer frames before it than the trim does not count.
     - A track with no edit within 1 second is cut at the trim point. The trimmed frames come out of the clip there, or a gap opens there.
     - Trim Start and Trim End use the edge of the trimmed clip on the tracks with Auto Select on. Their clips there are cut to the playhead first.
   - vidcut: with the Trim tool, the upper half of a clip slips it, and the lower half slides it.
