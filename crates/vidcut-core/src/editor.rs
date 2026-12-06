@@ -960,6 +960,7 @@ impl Editor {
         }
         ops::nested::ends_kept(&mut working);
         ops::nested::synced(&mut working);
+        ops::layers::settle(&mut working);
         drop_unused_removed(&mut working);
         let problems = match touches_timelines(&request) {
             true => validate::everywhere(&working),
@@ -2884,6 +2885,25 @@ pub fn resolve_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<S
         .ok_or_else(|| Error::not_found(format!("no clip {r}")))
 }
 
+pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<String> {
+    if p.tracks.iter().any(|t| t.layer_of(r).is_some()) {
+        return Ok(r.clone());
+    }
+    if let Some((track, at)) = r.split_once('@')
+        && let Some(t) = p.track(track)
+        && !t.layers.is_empty()
+    {
+        let frame = resolve(p, &TimeSpec::parse(at)?, playhead)?;
+        let shown = ops::layers::showing(t);
+        if t.clip_at(frame).is_none()
+            && let Some(&(k, ci, ..)) = shown.iter().find(|&&(_, _, a, b)| a <= frame && frame < b)
+        {
+            return Ok(t.layers[k][ci].id.clone());
+        }
+    }
+    resolve_clip(p, r, playhead)
+}
+
 fn resolve_clips(p: &Project, refs: &[ClipRef], playhead: Option<i64>) -> Result<Vec<String>> {
     refs.iter().map(|r| resolve_clip(p, r, playhead)).collect()
 }
@@ -4661,6 +4681,7 @@ fn edited(
             source: src,
             at,
             use_marks,
+            layered,
         } => {
             let at = match at {
                 Some(t) => Some(resolve(p, t, playhead)?),
@@ -4673,7 +4694,10 @@ fn edited(
             } else {
                 need(at, "at")?
             };
+            let mode = p.settings.layered_audio;
+            p.settings.layered_audio |= *layered;
             let ids = without_marks(p, !use_marks, |p| ops::overwrite_block(p, &sources, at))?;
+            p.settings.layered_audio = mode;
             if *use_marks {
                 p.marks = Default::default();
             }
@@ -4938,7 +4962,9 @@ fn edited(
             alone,
             across,
         } => {
-            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            let ids = (clips.to_vec().iter())
+                .map(|r| resolve_any_clip(p, r, playhead))
+                .collect::<Result<Vec<_>>>()?;
             let first = ops::first_start(p, &ids, *alone);
             let held = *across && ops::position_held(p);
             let taken =
@@ -5021,6 +5047,12 @@ fn edited(
             ops::linked::apart(p, *alone, &ids, |p| ops::nudge(p, &ids, by, *attached))?;
             Value::Null
         }
+        Request::EditRaise { clip, at } => {
+            let id = resolve_any_clip(p, clip, playhead)?;
+            let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
+            json!({ "track": ops::layers::raise(p, &id, at)? })
+        }
+        Request::EditFlattenLayers {} => json!({ "tracks": ops::layers::flatten(p)? }),
         Request::EditReplace { clip, onto } => {
             let id = resolve_clip(p, clip, playhead)?;
             let onto = resolve_clip(p, onto, playhead)?;
@@ -9382,10 +9414,7 @@ fn place_imported(
                     clip.name = None;
                 }
             }
-            p.track_mut(&track_of(&c.track))
-                .expect("made above")
-                .clips
-                .push(clip);
+            put_imported(p, &track_of(&c.track), c.layer, clip);
             placed.insert(track_of(&c.track));
             continue;
         }
@@ -9502,39 +9531,46 @@ fn place_imported(
         let own = picture.as_ref().and_then(|x| x.grade.as_ref());
         let versions =
             (c.versions.clone()).map(|v| ops::grade_versions::imported(p, &m.id, v, own));
-        let track = p.track_mut(&track_of(&c.track)).expect("made above");
-        track.clips.push(Clip {
-            id,
-            media: m.id.clone(),
-            start,
-            duration,
-            source_in,
-            phase: c.source_rest,
-            video: c.video,
-            audio,
-            enabled: c.enabled,
-            name,
-            effects,
-            generator: None,
-            title: None,
-            adjustment: false,
-            picture: picture.map(Into::into),
-            compound: None,
-            speed: c.speed.clone(),
-            retime: c.retime,
-            color: color(c),
-            render_cache: crate::model::ClipCache::Auto,
-            link: c.link.map(|l| links.of(l)),
-            linked_at: c.link.and(c.linked_at),
-            color_group: c.color_group.clone().filter(|_| keep_ids),
-            angle: None,
-            versions,
-        });
+        put_imported(
+            p,
+            &track_of(&c.track),
+            c.layer,
+            Clip {
+                id,
+                media: m.id.clone(),
+                start,
+                duration,
+                source_in,
+                phase: c.source_rest,
+                video: c.video,
+                audio,
+                enabled: c.enabled,
+                name,
+                effects,
+                generator: None,
+                title: None,
+                adjustment: false,
+                picture: picture.map(Into::into),
+                compound: None,
+                speed: c.speed.clone(),
+                retime: c.retime,
+                color: color(c),
+                render_cache: crate::model::ClipCache::Auto,
+                link: c.link.map(|l| links.of(l)),
+                linked_at: c.link.and(c.linked_at),
+                color_group: c.color_group.clone().filter(|_| keep_ids),
+                angle: None,
+                versions,
+            },
+        );
         placed.insert(track_of(&c.track));
     }
     for id in &placed {
         if let Some(track) = p.track_mut(id) {
             track.sort();
+            for l in &mut track.layers {
+                l.sort_by_key(|c| c.start);
+            }
         }
     }
     ops::linked::link_blocks(p, &clips);
@@ -10344,6 +10380,18 @@ fn compound_media(
         compound_media(p, &inner, env, at, media)?;
     }
     Ok(())
+}
+
+fn put_imported(p: &mut Project, track: &str, layer: usize, clip: Clip) {
+    let t = p.track_mut(track).expect("made above");
+    if layer == 0 {
+        t.clips.push(clip);
+        return;
+    }
+    while t.layers.len() < layer {
+        t.layers.push(SharedVec::new());
+    }
+    t.layers[layer - 1].push(clip);
 }
 
 fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()> {
@@ -12773,6 +12821,9 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
     }
     if let Some(on) = set.automation_follows_edit {
         p.settings.automation_follows_edit = on;
+    }
+    if let Some(on) = set.layered_audio {
+        p.settings.layered_audio = on;
     }
     if let Some(m) = set.automation_mode {
         p.settings.automation_mode = m;

@@ -1616,6 +1616,22 @@ impl Workspace {
                 if ui.checkbox(&mut on, "Audio Scrubbing").clicked() {
                     self.send("player.audio_scrubbing", json!({ "on": on }));
                 }
+                if matches!(self.effects_page.page, Page::Edit | Page::Audio) {
+                    let state = self.project().map(|p| {
+                        let layers = p.tracks.iter().any(|t| !t.layers.is_empty());
+                        (p.settings.layered_audio, layers)
+                    });
+                    let (mut on, layers) = state.unwrap_or_default();
+                    let item = egui::Checkbox::new(&mut on, "Layered Audio Editing");
+                    if ui.add_enabled(state.is_some(), item).clicked() {
+                        self.send("project.set", json!({ "layered_audio": on }));
+                    }
+                    let flatten = egui::Button::new("Flatten Audio Track Layers");
+                    if ui.add_enabled(layers, flatten).clicked() {
+                        self.send("edit.flatten_layers", json!({}));
+                        ui.close();
+                    }
+                }
                 match self.project_shared() {
                     Some(p) => {
                         ui.menu_button("AI Tools", |ui| self.speech_item(ui));
@@ -1690,10 +1706,19 @@ impl Workspace {
                     self.send("preferences.set", json!({ "viewer": { "upscale": on } }));
                     ui.close();
                 }
+                let audio = matches!(self.effects_page.page, Page::Edit | Page::Audio);
                 let o = &mut self.timeline.options;
                 if ui
                     .checkbox(&mut o.multiview, "Enable Multiview Edit Preview")
                     .changed()
+                {
+                    o.save();
+                    ui.close();
+                }
+                if audio
+                    && ui
+                        .checkbox(&mut o.layers, "Show Audio Track Layers")
+                        .changed()
                 {
                     o.save();
                     ui.close();

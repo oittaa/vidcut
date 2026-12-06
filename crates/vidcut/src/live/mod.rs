@@ -20,7 +20,8 @@ use serde_json::{Value, json};
 use vidcut_core::disk_cache::{self, Kind};
 use vidcut_core::duck::Unmeasured;
 use vidcut_core::editor::{
-    Env, compound_context, media_context, moved_to, resolve_clip, resolve_cue, source_context,
+    Env, compound_context, media_context, moved_to, resolve_any_clip, resolve_clip, resolve_cue,
+    source_context,
 };
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{ApplyKeys, Format, Generator, GeneratorKind, Marks, RenderStatus, Title};
@@ -213,6 +214,7 @@ pub struct TimelineState {
     pub minimize_subtitles: bool,
     pub exclusive_solo: bool,
     pub multiview: bool,
+    pub layers: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
 }
@@ -6683,7 +6685,12 @@ impl Live {
             })
             .transpose()
         };
-        let clips = resolve(clips)?;
+        let clips = (clips.map(|c| {
+            (c.to_vec().iter())
+                .map(|r| resolve_any_clip(p, r, playhead))
+                .collect::<Result<Vec<_>>>()
+        }))
+        .transpose()?;
         let thumbnails = resolve(thumbnails)?;
         let cues = cues
             .map(|c| {

@@ -188,6 +188,8 @@ pub fn describe_at(
         ),
         "edit.nudge" => format!("Nudge {} {}", d.clips("clips"), d.by()),
         "edit.replace" => format!("Replace {} with {}", d.clips("onto"), d.clips("clip")),
+        "edit.raise" => format!("Put {} on Top", d.clips("clip")),
+        "edit.flatten_layers" => "Flatten Audio Track Layers".into(),
         "edit.trim" => format!(
             "Trim the {} of {} {}{}",
             d.edge(),
@@ -1311,7 +1313,7 @@ impl Words<'_> {
         let Some(p) = self.project else {
             return id.to_string();
         };
-        match p.clip(id) {
+        match p.any_clip(id) {
             Some(c) => match (&c.name, &c.title) {
                 (Some(n), _) if !n.is_empty() => n.clone(),
                 (_, Some(t)) => quoted(&t.label()),

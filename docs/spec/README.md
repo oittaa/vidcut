@@ -44,7 +44,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - [Adjustment clips and grades](color-grades.md): §8.24, §8.26, §8.31, §8.32, §8.33, §8.36
 - [Stabilization, Smart Reframe and Input Sizing](framing.md): §8.27, §8.30, §8.35
 - [Audio](audio.md): §9
-- [Audio page, buses and VCAs](audio-page.md): §9.1–9.3
+- [Audio page, buses and VCAs](audio-page.md): §9.1–9.5
 - [Export](export.md): §10
 - [Keyboard shortcuts](keys.md): §11
 - [Order of operations and LUTs](order-of-operations.md): §13

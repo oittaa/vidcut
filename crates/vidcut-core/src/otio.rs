@@ -846,7 +846,22 @@ fn export_with(
     };
     let (mut video_tracks, mut audio_tracks) = (Vec::new(), Vec::new());
     let ties = ties(p, a, b);
-    for t in &p.tracks {
+    let rows: Vec<(std::borrow::Cow<crate::model::Track>, usize)> = (p.tracks.iter())
+        .flat_map(|t| {
+            let lower = t.layers.iter().enumerate().map(|(k, l)| {
+                let row = crate::model::Track {
+                    clips: l.clone(),
+                    layers: Vec::new(),
+                    transitions: Vec::new(),
+                    ..t.clone()
+                };
+                (std::borrow::Cow::Owned(row), k + 1)
+            });
+            std::iter::once((std::borrow::Cow::Borrowed(t), 0)).chain(lower)
+        })
+        .collect();
+    for (t, layer) in &rows {
+        let (t, layer): (&crate::model::Track, usize) = (t, *layer);
         let (mut video, mut audio) = (Vec::new(), Vec::new());
         let (mut tv, mut ta) = (a, a);
         let edits = transitions::Edits::of(p, t);
@@ -1166,6 +1181,9 @@ fn export_with(
         if t.position_lock {
             meta["position_lock"] = json!(true);
         }
+        if layer > 0 {
+            meta["layer"] = json!(layer);
+        }
         let mut sound = json!({ "Locked": t.locked, "SoloOn": t.solo });
         if t.kind == TrackKind::Audio {
             let written = audio_type(t.format);
@@ -1181,7 +1199,10 @@ fn export_with(
             let name = named("Video", video_tracks.len() + 1);
             video_tracks.push(track(&name, "Video", video, t.video_enabled, picture));
         } else {
-            let name = named("Audio", audio_tracks.len() + 1);
+            let name = match layer {
+                0 => named("Audio", t.number()),
+                k => format!("{} Layer {k}", named("Audio", t.number())),
+            };
             audio_tracks.push(track(&name, "Audio", audio, !t.muted, sound));
         }
     }
@@ -1727,6 +1748,7 @@ pub struct ImportedClip {
     pub retime: crate::model::ClipRetime,
     pub color: Option<String>,
     pub own_color: Option<Option<String>>,
+    pub layer: usize,
 }
 
 impl ImportedClip {
@@ -1783,6 +1805,7 @@ impl ImportedClip {
         fps: Rational,
     ) -> Self {
         Self {
+            layer: 0,
             key,
             id: our_str(item, "clip"),
             media_id: None,
@@ -2708,9 +2731,20 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         }
         transitions_of(between, &keys, false, fps, &mut found);
     }
-    for (n, a) in audio_tracks.iter().enumerate() {
-        let id = format!("A{}", n + 1);
-        settings.push(ImportedTrack::of(a, &id, true));
+    let mut number = 0;
+    for a in &audio_tracks {
+        let mut layer = (a["metadata"][VIDCUT]["layer"].as_u64()).map_or(0, |k| k as usize);
+        if number == 0 {
+            layer = 0;
+        }
+        if layer == 0 {
+            number += 1;
+        }
+        let id = format!("A{number}");
+        if layer == 0 {
+            settings.push(ImportedTrack::of(a, &id, true));
+        }
+        let first = clips.len();
         let (items, between) = walk(a, fps, &mut warnings);
         let mut keys = vec![None; items.len()];
         for (i, (start, len, item)) in items.into_iter().enumerate() {
@@ -2820,15 +2854,18 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                 ..c
             });
         }
+        for c in &mut clips[first..] {
+            c.layer = layer;
+        }
         transitions_of(between, &keys, true, fps, &mut found);
     }
-    clips.sort_by(|x, y| x.track.cmp(&y.track).then(x.start.cmp(&y.start)));
+    clips.sort_by(|x, y| (&x.track, x.layer, x.start).cmp(&(&y.track, y.layer, y.start)));
     let mut gone = 0;
     let mut kept: Vec<ImportedClip> = Vec::new();
     for c in clips {
         if kept
             .last()
-            .is_some_and(|k| k.track == c.track && k.end() > c.start)
+            .is_some_and(|k| (&k.track, k.layer) == (&c.track, c.layer) && k.end() > c.start)
         {
             gone += 1;
             continue;
@@ -3112,6 +3149,20 @@ pub fn unheard_track_pan(p: &Project, span: Option<(i64, i64)>) -> Option<String
 pub fn unheard_track_automation(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     track_kept(p, span, "The track automation", |t| {
         !p.followed(t).is_empty()
+    })
+}
+
+pub fn unheard_layers(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
+    let (a, b) = span.unwrap_or((0, p.end()));
+    let named: Vec<String> = (p.tracks.iter())
+        .filter(|t| t.layers.iter().flatten().any(|c| exported(c, a, b)))
+        .map(|t| t.id.clone())
+        .collect();
+    (!named.is_empty()).then(|| {
+        format!(
+            "Each audio track layer goes out as a track of its own, so other editors hear every layer: {}",
+            named.join(", ")
+        )
     })
 }
 

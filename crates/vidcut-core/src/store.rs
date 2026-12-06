@@ -434,6 +434,7 @@ impl<'a> TrackRow<'a> {
             id,
             kind,
             clips: _,
+            layers: _,
             locked,
             muted,
             solo,
@@ -1163,10 +1164,15 @@ fn load_project_from_conn(
             let clips = clips_by
                 .remove(&(owner.clone(), tr.id.to_string()))
                 .unwrap_or_default();
+            let mut layers = Vec::new();
+            while let Some(l) = clips_by.remove(&(owner.clone(), layer_row(&tr.id, layers.len()))) {
+                layers.push(l.into());
+            }
             tracks_by.entry(owner).or_default().push(Track {
                 id: tr.id.into_owned(),
                 kind: tr.kind,
                 clips: clips.into(),
+                layers,
                 locked: tr.locked,
                 muted: tr.muted,
                 solo: tr.solo,
@@ -1662,6 +1668,28 @@ fn upsert_track(tx: &Transaction<'_>, owner: &str, ord: usize, tr: &Track) -> Re
     Ok(())
 }
 
+fn layer_row(track: &str, k: usize) -> String {
+    format!("{track}/{}", k + 1)
+}
+
+fn sync_layers(
+    tx: &Transaction<'_>,
+    owner: &str,
+    old: Option<&Track>,
+    new: &Track,
+    blob_hashes: Option<&BlobHashCache>,
+) -> Result<()> {
+    let had = old.map_or(0, |t| t.layers.len());
+    let none = SharedVec::new();
+    for k in 0..had.max(new.layers.len()) {
+        let id = layer_row(&new.id, k);
+        let was = old.and_then(|t| t.layers.get(k));
+        let now = new.layers.get(k).unwrap_or(&none);
+        sync_clips(tx, owner, &id, was, now, blob_hashes)?;
+    }
+    Ok(())
+}
+
 fn sync_tracks(
     tx: &Transaction<'_>,
     owner: &str,
@@ -1679,6 +1707,11 @@ fn sync_tracks(
                 tx.execute(
                     "DELETE FROM clips WHERE owner = ?1 AND track_id = ?2",
                     params![owner, t.id],
+                )
+                .map_err(|e| Error::internal(e.to_string()))?;
+                tx.execute(
+                    "DELETE FROM clips WHERE owner = ?1 AND track_id LIKE ?2",
+                    params![owner, format!("{}/%", t.id)],
                 )
                 .map_err(|e| Error::internal(e.to_string()))?;
                 tx.execute(
@@ -1708,12 +1741,14 @@ fn sync_tracks(
                 &new_tr.clips,
                 blob_hashes,
             )?;
+            sync_layers(tx, owner, old_entry.map(|(_, t)| t), new_tr, blob_hashes)?;
         }
         return Ok(());
     }
     for (ord, new_tr) in new.iter().enumerate() {
         upsert_track(tx, owner, ord, new_tr)?;
         sync_clips(tx, owner, &new_tr.id, None, &new_tr.clips, blob_hashes)?;
+        sync_layers(tx, owner, None, new_tr, blob_hashes)?;
     }
     Ok(())
 }

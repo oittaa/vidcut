@@ -297,7 +297,7 @@ pub fn category(kind: &str) -> &'static str {
         | "edit.source_overwrite"
         | "edit.paste"
         | "edit.replace" => "Edits in",
-        "edit.split" | "edit.join" | "edit.detect_scene_cuts" => "Splits",
+        "edit.split" | "edit.join" | "edit.detect_scene_cuts" | "edit.flatten_layers" => "Splits",
         "edit.trim"
         | "edit.roll"
         | "edit.slip"
@@ -316,7 +316,7 @@ pub fn category(kind: &str) -> &'static str {
         | "edit.ripple_delete_silence"
         | "edit.cut"
         | "edit.ripple_delete_words" => "Deletes",
-        "edit.move" | "edit.nudge" | "edit.resync" => "Moves",
+        "edit.move" | "edit.nudge" | "edit.resync" | "edit.raise" => "Moves",
         "edit.dissolve" | "edit.remove_transition" | "edit.transition" => "Dissolves",
         k if k.starts_with("markers.") || k.starts_with("marks.") || k.contains(".marks.") => {
             "Markers and marks"

@@ -18,7 +18,7 @@ classDiagram
     width, height
     sample_rate, channels
     drop_frame
-    ripple_on
+    ripple_on, layered_audio
     auto_format, use_proxies, render_cache
     fillers, timeline_colors
     scaling, retime, upscaler
@@ -56,6 +56,7 @@ classDiagram
     inserts, effects_in
     equalizer, pan, pan_on, render_cache
     format, outputs, vca
+    layers
   }
   class Clip {
     id, name, color
@@ -664,6 +665,7 @@ Ranges and resolution:
 - Entity tables hold rows by item: `meta`, `media`, `timelines`, `tracks`, `clips`, `subtitles`, `cues`, and `compounds`.
   - `MetaRow`, `TimelineRow`, `CompoundRow`, `TrackRow` and `SubtitleTrackRow` borrow their fields from the model. `Store::save` compares them to find a dirty row.
   - Each row takes all the fields of its model struct by name, with no rest pattern. Thus a new field does not compile until the store writes it.
+  - The clips of a lower audio track layer are rows of `clips` (`layer_row`, `sync_layers`). Their track id is the id of the track, a slash and the layer, as A1/1.
 - `blobs` holds zlib-compressed, content-addressed arrays for `MotionPath` samples and `Stabilized` frames above the threshold.
   - `gc_blobs` removes the blobs that no clip row names. A compaction and `Store::close` run it. A save writes a blob again when a clip needs it.
 - `Store::save` writes only dirty rows and skips unchanged subtrees with `SharedVec::ptr_eq`.
@@ -1077,6 +1079,31 @@ Writing:
   - An import reads the picture back only when `ops::picture::checked` accepts it (`our_picture`).
   - An import at another frame rate keeps the samples as they are. Why: the frames of a file do not change with the frame rate of the timeline.
 
+## Audio track layers
+
+- `Track::clips` is the top layer of a track. `Track::layers` holds the lower layers of an audio track, the nearest first ([spec §9.5](../spec/audio-page.md#95-audio-track-layers-pp-37553757-38363837-3854-38883889)).
+- `Track::every_clip` gives the clips of all layers. `Track::end`, `Project::any_clip` and the checks of used media use it.
+- `Settings::layered_audio` is the mode. `ops::layers::layered` tells whether an edit on a track layers.
+- `ops::cover` is the edit that clears a span for an incoming clip.
+  - In the layered mode, it calls `ops::layers::bury`. The covered clips go whole into a new first lower layer.
+  - In the Overwrite mode, it calls `ops::clear_range`. That cuts the span out of each layer (`ops::layers::clear`).
+- `ops::layers::settle` runs after each request and each undo step of the editor.
+  - It takes the clips in their order: the top layer first, then each lower layer, each by its start.
+  - Each clip goes one layer below the lowest layer that holds a clip over it. A clip with no clip over it goes on top.
+  - It removes the layers of a video track and the empty layers.
+- `ops::shift_from`, `ops::open_all` and the trims that extend also move and split the lower layers (`ops::layers::shift`, `ops::layers::split`).
+- `ops::follow` maps the lower clips as it maps the top clips.
+- `ops::layers::raise` puts a clip on top, and `ops::layers::flatten` makes one layer of each audio track.
+- `ops::layers::flattened` gives a copy of the project with each track as one layer, in the compound clips too.
+  - It puts each layer over the layers under it, from the lowest, as an overwrite does.
+  - `render::plan_lanes` plays this copy, after `ops::nested::lowered`. Playback, scrub and the export hear only the top segments.
+- `editor::resolve_any_clip` finds a lower clip by its id, or the piece of it that shows at a time. `edit.delete`, `edit.raise` and the selection use it.
+- `validate::violations` refuses layers on a video track, an empty layer and an overlap in a layer.
+- In the GUI, `Rows::layers` gives each audio track a row for each layer, under an empty drop row (`layer_row`, `in_drop_row`).
+  - With the layers hidden, `ops::layers::showing` gives the pieces of the lower clips that show. `shown_hit` hits them.
+  - `raise_preview` sends `edit.raise` for a drag into the drop row, or of a lower clip.
+- `otio::unheard_layers` gives the note of an OTIO export with lower layers.
+
 ## Ducking
 
 - A track can carry a `Duck` ([spec D76](../spec/audio.md#decisions)). It holds `on`, its `sources` by track id, the Duck Amount, the four times, `detect` (`DuckDetect`) and `threshold_db`.
@@ -1187,6 +1214,7 @@ flowchart LR
 |---|---|
 | video track | a `Video` track, disabled with its video off |
 | audio track | an `Audio` track, disabled when muted |
+| audio track layer | an `Audio` track after its track, named after it, with `layer` in the `vidcut` metadata |
 | link group | one `Link Group ID`, the link number, on each clip of a group with more than one clip in the file (`ties`) |
 | clip | `Clip.2`, its source range from the media's start timecode; the start has the clip's `phase` as a fraction of a frame |
 | media | `ExternalReference` by plain path, relative in a bundle; a still one frame long, its clips from source 0; an image sequence an `ImageSequenceReference` at its rate |
@@ -1232,6 +1260,7 @@ Import:
   - The `phase` is a whole number of steps between the two rates, as in an edit from marks.
   - A clip in reverse or with speed keyframes gets the `phase` only from the `vidcut` metadata.
 - Each track of the file is one track: the video tracks become V1, V2, …, and the audio tracks A1, A2, ….
+  - An audio track with `layer` in its `vidcut` metadata is a lower layer of the audio track before it (`ImportedClip::layer`, `put_imported`).
 - A file with no audio tracks gives each picture clip its linked sound clips (`linked::with_sound`).
 - Names other than the defaults (`default_track_name`) name tracks. Markers on clips, tracks and the stack become timeline markers.
 - Nested tracks, unknown items, clips with no reference and clips that overlap are left out, with a warning.

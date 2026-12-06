@@ -16,7 +16,7 @@ use vidcut_core::time::Rational;
 use super::geometry::{
     Banded, Bands, FADE_HANDLE, KEY_GRAB, Rows, Scale, TrackRect, VOLUME_BAND, band, chosen_on,
     clips_in, covered, curve_y, fade_handle, fade_point, fade_span, fade_y, handle_point,
-    key_point, over, sound_band, speed_keyframes, speed_labels, speed_strip, volume_y,
+    key_point, layer_row, over, sound_band, speed_keyframes, speed_labels, speed_strip, volume_y,
 };
 use super::gesture::{Preview, Target};
 use crate::gui::pool::elide;
@@ -35,6 +35,7 @@ pub struct Look {
     pub target: bool,
     pub fades: bool,
     pub lanes: bool,
+    pub layers: bool,
     pub volume: bool,
     pub flags: u16,
 }
@@ -339,9 +340,52 @@ pub fn track(
     painter.rect_filled(rect, CornerRadius::ZERO, fill);
     let (a, b) = scale.visible(rect.left(), rect.right());
     let fps = p.fps();
-    let shown: Vec<&Clip> = t.clips[clips_in(t, a - 1, b + 1)].iter().collect();
     let span = |c: &Clip| (c.start, c.end());
     let picked = |c: &Clip| selected.contains(c.id.as_str());
+    if look.layers && t.kind == vidcut_core::model::TrackKind::Audio {
+        let drop = layer_row(t, tr, 0).rect;
+        painter.rect_filled(drop, CornerRadius::ZERO, darker(fill, 0.85));
+        let rows = std::iter::once(&t.clips).chain(&t.layers);
+        for (k, list) in rows.enumerate() {
+            let row = layer_row(t, tr, k + 1);
+            for c in list.iter().filter(|c| c.end() >= a && c.start <= b) {
+                clip(
+                    painter,
+                    &row,
+                    scale,
+                    p,
+                    t,
+                    c,
+                    (picked(c), false),
+                    assets,
+                    look,
+                    fps,
+                );
+            }
+        }
+        return;
+    }
+    for (k, ci, x0, x1) in ops::layers::showing(t) {
+        let c = &t.layers[k][ci];
+        if x1 < a || x0 > b {
+            continue;
+        }
+        let part = Rect::from_x_y_ranges(scale.xf(x0)..=scale.xf(x1), rect.y_range());
+        let painter = painter.with_clip_rect(part);
+        clip(
+            &painter,
+            tr,
+            scale,
+            p,
+            t,
+            c,
+            (picked(c), false),
+            assets,
+            look,
+            fps,
+        );
+    }
+    let shown: Vec<&Clip> = t.clips[clips_in(t, a - 1, b + 1)].iter().collect();
     let banded: Vec<Banded> = band(p, t)
         .into_iter()
         .filter(|x| bands.has(&x.sound.id))

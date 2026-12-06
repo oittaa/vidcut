@@ -355,6 +355,7 @@ pub struct Options {
     pub extend_beyond: bool,
     pub exclusive_solo: bool,
     pub multiview: bool,
+    pub layers: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
 }
@@ -387,6 +388,7 @@ impl Default for Options {
             extend_beyond: false,
             exclusive_solo: false,
             multiview: true,
+            layers: false,
             flag_color: ops::MARKER_COLORS[0].to_string(),
             hidden_flags: Vec::new(),
         }
@@ -973,6 +975,10 @@ impl Workspace {
         matches!(self.effects_page.page, Page::Audio | Page::Edit)
     }
 
+    fn layers_shown(&self) -> bool {
+        self.timeline.options.layers && matches!(self.effects_page.page, Page::Audio | Page::Edit)
+    }
+
     fn look(&self) -> Look {
         let o = &self.timeline.options;
         Look {
@@ -986,6 +992,7 @@ impl Workspace {
             target: false,
             fades: self.fades_shown(),
             lanes: self.effects_page.page == Page::Audio,
+            layers: self.layers_shown(),
             volume: self.volume_shown(),
             flags: match self.effects_page.page {
                 Page::Edit => o.shown_flags(),
@@ -1235,7 +1242,7 @@ impl Workspace {
             pos2(content.left(), lower_ruler.bottom() + 2.0),
             content.max,
         );
-        let lower = match audio_page {
+        let mut lower = match audio_page {
             true => Rows::audio_page(
                 shape,
                 rows_area,
@@ -1259,6 +1266,7 @@ impl Workspace {
                 self.paired_rows(),
             ),
         };
+        lower.layers = self.layers_shown();
         self.timeline.rows_lift = self.timeline.rows_lift.min(lower.overflow(NEW_TRACK_STRIP));
         let rows_clip =
             Rect::from_min_max(pos2(lower_rect.left(), lower.area.top()), lower_rect.max);
@@ -3684,11 +3692,11 @@ impl Workspace {
                         self.send("selection.set", json!({ "clips": [id], "cues": [] }));
                         vec![id]
                     };
-                    clips.sort_by_key(|c| p.clip(c).map_or(0, |c| c.start));
-                    let start = clips.first().and_then(|c| p.clip(c)).map_or(0, |c| c.start);
+                    clips.sort_by_key(|c| p.any_clip(c).map_or(0, |c| c.start));
+                    let start = (clips.first().and_then(|c| p.any_clip(c))).map_or(0, |c| c.start);
                     let len = clips
                         .iter()
-                        .filter_map(|c| p.clip(c))
+                        .filter_map(|c| p.any_clip(c))
                         .map(|c| c.duration)
                         .sum();
                     Gesture::Move {
@@ -6386,6 +6394,7 @@ impl Workspace {
         o.minimize_subtitles = set.minimize_subtitles.unwrap_or(o.minimize_subtitles);
         o.exclusive_solo = set.exclusive_solo.unwrap_or(o.exclusive_solo);
         o.multiview = set.multiview.unwrap_or(o.multiview);
+        o.layers = set.layers.unwrap_or(o.layers);
         if let Some(c) = &set.flag_color {
             o.flag_color.clone_from(c);
         }
@@ -6433,6 +6442,7 @@ impl Workspace {
             minimize_subtitles: o.minimize_subtitles,
             exclusive_solo: o.exclusive_solo,
             multiview: o.multiview,
+            layers: o.layers,
             flag_color: o.flag_color.clone(),
             hidden_flags: o.hidden_flags.clone(),
         }

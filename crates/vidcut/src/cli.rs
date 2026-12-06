@@ -245,6 +245,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("edit.move", &["clips"]),
     ("edit.nudge", &["clips"]),
     ("edit.replace", &["clip"]),
+    ("edit.raise", &["clip"]),
     ("edit.trim", &["clip"]),
     ("edit.roll", &["clip"]),
     ("edit.slip", &["clip"]),

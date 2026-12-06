@@ -202,6 +202,19 @@ pub(crate) fn follow(p: &mut Project, before: &Before, edit: &Edit<'_>) {
             }
         }
         track.clips.retain(|c| !gone.contains(&c.id));
+        for layer in &mut track.layers {
+            let mut gone = HashSet::new();
+            for c in layer.iter_mut() {
+                match mapper.map(c.start, &c.id) {
+                    Some(x) => c.start = x.max(0),
+                    None => {
+                        gone.insert(c.id.clone());
+                    }
+                }
+            }
+            layer.retain(|c| !gone.contains(&c.id));
+        }
+        track.layers.retain(|l| !l.is_empty());
     }
     for (ti, at) in landings {
         super::split_at(p, ti, at);
