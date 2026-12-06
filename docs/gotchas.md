@@ -1083,6 +1083,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - The box kept its dragged size. A drag of its left edge then gave keyframes at 0, 46, 60, 120, 134 and 180.
   - The undone keyframes came back, scaled. The keyframes at 60 and 120 stayed.
   - vidcut does not copy this fault. The next drag scales only the keyframes inside the box ([spec §2](spec/layout.md#2-layout-pp-636637)).
+- **Match Frame to Source Clip from the timeline marks one frame too many.**
+  - The In is the first frame of the clip inside the compound clip. The Out is one frame after its last frame.
+  - From the Source Viewer, the same command marks the range of the inner clip.
+  - vidcut does not copy this fault. Both mark the range of the inner clip ([spec §4.4](spec/viewer.md#44-inout-pp-691693-700)).
 
 ## Resolve's scopes
 

@@ -2016,6 +2016,10 @@ pub enum Request {
         /// page).
         #[serde(default)]
         lift: bool,
+        /// With `clips`: ripple the tracks as `edit.delete` with `across`
+        /// does (Ripple Cut on the Edit page).
+        #[serde(default)]
+        across: bool,
     },
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
     /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`
@@ -2049,6 +2053,14 @@ pub enum Request {
         /// Transcription window).
         #[serde(default)]
         all_tracks: bool,
+        /// With `insert`: open each unlocked track that takes a pasted clip,
+        /// or has Auto Select or Sync Lock on, at `at`, by the length of the
+        /// clips (Paste Insert on the Edit page). Without `insert` or with
+        /// `across`: with Auto Select off on a track, the clips of its kind go
+        /// to the lowest track of that kind with Auto Select on, or to a new
+        /// track.
+        #[serde(default)]
+        across: bool,
         /// Paste only this much of the clips, from their start (Paste over
         /// selected words in the Transcription window).
         #[serde(default)]
@@ -7002,6 +7014,33 @@ pub enum Request {
         settings: GeneratorSettings,
         #[serde(default)]
         at: Option<TimeSpec>,
+    },
+    /// Match Frame (F). From the timeline: the file of the clip at the
+    /// playhead opens as Source Clip, with the range of the clip as its In
+    /// and Out, at the frame in line with the timeline playhead. The clip is
+    /// a selected clip at the playhead on any track, else the clip on the
+    /// highest video track with Auto Select on, else on the lowest audio
+    /// track with Auto Select on. A compound clip opens as itself, with the
+    /// range of the timeline clip as its In and Out. Before frame 0 of the
+    /// file, the source playhead goes to frame 0. With a compound clip as
+    /// Source Clip, a frame inside it that shows the same frame comes
+    /// first. From Source Clip: the timeline playhead goes to the next
+    /// frame that shows the frame of the source playhead, first in a copy
+    /// of the compound clip.
+    #[serde(rename = "viewer.match_frame")]
+    ViewerMatchFrame {
+        /// A timeline clip to match from, as Alt and a double-click do: an
+        /// id (`c3`), or the clip under a frame of a track (`V1@1m`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<String>,
+        /// The viewer to match from. Default: the viewer with the focus.
+        #[serde(default)]
+        viewer: Option<ViewerMode>,
+        /// Open the clip inside a compound clip (Match Frame to Source
+        /// Clip). From Source Clip: the clip inside the compound clip at the
+        /// source playhead, and the timeline playhead stays.
+        #[serde(default)]
+        inner: bool,
     },
     /// Play the viewer (`speed` < 0 plays backwards). With `viewer`, switch to it first.
     #[serde(rename = "player.play")]
@@ -12632,6 +12671,7 @@ impl Request {
                 | Self::ViewerMarksClear {}
                 | Self::ViewerFrame { .. }
                 | Self::ViewerLoad { .. }
+                | Self::ViewerMatchFrame { .. }
                 | Self::PlayerPlay { .. }
                 | Self::PlayerPause { .. }
                 | Self::PlayerToggle { .. }
