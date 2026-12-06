@@ -415,6 +415,7 @@ impl Workspace {
             GuiPanel::Transform => self.show_picture_tool(PictureTool::Transform),
             GuiPanel::Crop => self.show_picture_tool(PictureTool::Crop),
             GuiPanel::DynamicZoom => self.show_picture_tool(PictureTool::DynamicZoom),
+            GuiPanel::SpeedTool => self.show_speed_tool(),
             GuiPanel::ColorTool => self.show_color_tool(),
             GuiPanel::SmartReframe => self.show_reframe_tool(),
             GuiPanel::EffectsOverlay => self.show_effects_overlay(),
@@ -642,6 +643,7 @@ impl Workspace {
                     g.tool = None;
                 }
             }
+            GuiPanel::SpeedTool => self.timeline.picture_grab.speed = false,
             GuiPanel::ColorTool => self.timeline.picture_grab.color = false,
             GuiPanel::SmartReframe => self.timeline.picture_grab.reframe = false,
             GuiPanel::EffectsOverlay => self.timeline.picture_grab.effects = false,
@@ -739,6 +741,10 @@ impl Workspace {
             (
                 GuiPanel::DynamicZoom,
                 tool == Some(PictureTool::DynamicZoom),
+            ),
+            (
+                GuiPanel::SpeedTool,
+                tool.is_none() && self.timeline.picture_grab.speed,
             ),
             (
                 GuiPanel::ColorTool,
@@ -923,7 +929,7 @@ impl Workspace {
         self.live.request(method, self.linked(method, params));
     }
 
-    fn linked(&self, method: &str, mut params: Value) -> Value {
+    pub(super) fn linked(&self, method: &str, mut params: Value) -> Value {
         if !self.linked_selection() {
             alone(method, &mut params);
         }
@@ -1699,6 +1705,9 @@ impl Workspace {
                 ui.menu_button("Add Flag", |ui| self.add_flag_menu(ui));
             });
             ui.menu_button("View", |ui| {
+                if self.effects_page.page == Page::Edit {
+                    ui.menu_button("Zoom Audio Waveform", |ui| self.zoom_waveform_menu(ui));
+                }
                 ui.menu_button("Viewer Overlay", |ui| self.viewer_overlay_menu(ui));
                 ui.menu_button("Safe Area", |ui| self.safe_area_menu(ui));
                 ui.menu_button("Scopes", |ui| self.scopes_menu(ui));
@@ -1762,6 +1771,17 @@ impl Workspace {
     }
 
     fn playback_menu(&mut self, ui: &mut egui::Ui) {
+        if self.effects_page.page == Page::Edit {
+            for (name, forward) in [("Next", true), ("Previous", false)] {
+                ui.menu_button(name, |ui| {
+                    if ui.button("Timeline Page").clicked() {
+                        self.page_step(forward);
+                        ui.close();
+                    }
+                });
+            }
+            ui.separator();
+        }
         let mode = self.project().map(|p| p.settings.render_cache);
         ui.add_enabled_ui(mode.is_some(), |ui| self.render_cache_menus(ui, mode));
         if ui.button("Manage Render Cache…").clicked() {
@@ -2329,8 +2349,22 @@ impl Workspace {
                 (Action::TrimTool, EditTool::Trim),
                 (Action::BladeTool, EditTool::Blade),
             ] {
-                if fired.pressed(action) {
+                if fired.struck(action) {
+                    let held = action != Action::BladeTool;
+                    self.timeline.tool_hold = held.then_some((action, self.timeline.tool, false));
                     self.timeline.tool = tool;
+                }
+            }
+        }
+        if let Some((action, was, held)) = self.timeline.tool_hold {
+            let held = held || self.timeline.drag.is_some();
+            match super::shortcuts::held(&bindings, &input, action) {
+                true => self.timeline.tool_hold = Some((action, was, held)),
+                false => {
+                    if held {
+                        self.timeline.tool = was;
+                    }
+                    self.timeline.tool_hold = None;
                 }
             }
         }

@@ -284,7 +284,10 @@ impl Workspace {
                 drag_content: false,
                 from: self.drawn_playhead() as f64,
             },
-            None => Gesture::Marquee { additive },
+            None => Gesture::Marquee {
+                additive,
+                edits: false,
+            },
         })
     }
 
