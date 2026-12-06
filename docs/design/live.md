@@ -373,7 +373,7 @@ The bar and the Jobs button:
   - A cover over the idle viewer is its last widget. Thus it takes each click and drag, and the controls under it do not act.
   - A press on the cover sends `viewer.set`. Why: the requests of the controls act on the viewer with the focus.
 - `Workspace::implied_mark` gives the point that three marked points imply (`ops::implied::implied`). It reads the source clip of the Source Viewer, also while the timeline has the focus.
-  - Go to In and Go to Out use it, also with Show Preview Marks off.
+  - It gives no point outside the media or before frame 0. Go to In and Go to Out use `ops::implied::reached`, also with Show Preview Marks off. It moves such a point to the nearest frame.
   - `Workspace::preview_mark` gives it only with `preview_marks` on. `paint::ruler` and the scroll area of the Source Viewer draw it with `paint::preview_mark`.
   - A drag of a preview mark (`Gesture::PreviewMark`, `Drag::PreviewMark`) sends one mark request for the opposite point. `ops::implied::retimed` gives that point.
   - In the jog bar, the preview mark comes before an In or Out handle at the same distance. Without a set mark, a handle is at frame 0 or at the end of the media, where a preview mark often is.

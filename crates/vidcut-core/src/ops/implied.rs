@@ -55,22 +55,42 @@ fn source_in(p: &Project, media: &Media, to: i64, len: i64) -> i64 {
     p.clip_span(media, ((y - len).max(x), y)).0
 }
 
-pub fn implied(p: &Project, media: &Media, source: &Marks) -> Option<Implied> {
+fn located(p: &Project, media: &Media, source: &Marks) -> Option<(Implied, bool)> {
     let t = &p.marks;
     match (source.mark_in, source.mark_out, t.mark_in, t.mark_out) {
         (Some(a), Some(b), Some(i), None) => {
-            Some(Implied::TimelineOut(i + length(p, media, (a, b))))
+            Some((Implied::TimelineOut(i + length(p, media, (a, b))), true))
         }
         (Some(a), Some(b), None, Some(o)) => {
             let i = o - length(p, media, (a, b));
-            (i >= 0).then_some(Implied::TimelineIn(i))
+            Some((Implied::TimelineIn(i.max(0)), i >= 0))
         }
         (Some(a), None, Some(i), Some(o)) => {
-            Some(Implied::SourceOut(source_out(p, media, a, o - i)))
+            let (x, y) = span(p, media, (a, p.clip_frames(media)));
+            let out = source_out(p, media, a, o - i);
+            Some((Implied::SourceOut(out), x + o - i <= y))
         }
-        (None, Some(b), Some(i), Some(o)) => Some(Implied::SourceIn(source_in(p, media, b, o - i))),
+        (None, Some(b), Some(i), Some(o)) => {
+            let (x, y) = span(p, media, (0, b));
+            let shown = y - (o - i) >= x;
+            Some((Implied::SourceIn(source_in(p, media, b, o - i)), shown))
+        }
         _ => None,
     }
+}
+
+pub fn implied(p: &Project, media: &Media, source: &Marks) -> Option<Implied> {
+    located(p, media, source)
+        .filter(|&(_, shown)| shown)
+        .map(|(i, _)| i)
+}
+
+pub fn reached(p: &Project, media: &Media, source: &Marks) -> Option<Implied> {
+    let last = p.clip_frames(media) - 1;
+    located(p, media, source).map(|(i, _)| match i {
+        Implied::SourceOut(f) => Implied::SourceOut(f.min(last)),
+        i => i,
+    })
 }
 
 pub fn retimed(p: &Project, media: &Media, source: &Marks, dragged: Implied) -> Option<Implied> {
