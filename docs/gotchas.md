@@ -412,6 +412,10 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
 - **Resolve drops metadata it doesn't know**, which includes the `vidcut` key of the clip.
   - Thus a title comes back from Resolve by its parameters alone.
   - A placed clip comes back by its Transform, Cropping, Dynamic Zoom, Composite and Retime and Scaling alone.
+- **Resolve imports its own nested timeline as an offline clip.**
+  - Its export writes a nested timeline as a `Stack` with the `Sequence Type` `Timeline Clip`, on the video and the audio track.
+  - Its import of that file puts an offline clip in the place of the nested timeline.
+  - vidcut's import makes a timeline from that `Stack`, and nests it (`ops::nested::adopted`).
 - **Resolve's import loses the own name of a copy of a compound clip** (measured in Resolve Studio 21.2).
   - Its export writes on the `Stack` of each copy the name that the copy shows.
   - Its import gives each copy of one compound clip the name of the first `Stack`.

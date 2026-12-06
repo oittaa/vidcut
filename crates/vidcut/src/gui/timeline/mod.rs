@@ -5123,7 +5123,7 @@ impl Workspace {
 
     pub(crate) fn start_compound_drag(
         &mut self,
-        compound: &str,
+        (compound, nested): (&str, bool),
         name: &str,
         len: i64,
         press: Pos2,
@@ -5135,6 +5135,7 @@ impl Workspace {
                     compound: compound.to_string(),
                     name: name.to_string(),
                     len,
+                    nested,
                 },
                 press,
             ),
