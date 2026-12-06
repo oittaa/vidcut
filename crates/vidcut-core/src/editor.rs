@@ -6097,6 +6097,7 @@ fn edited(
             value,
             by,
             to,
+            shift,
         } => {
             let at = (at.to_vec().iter())
                 .map(|t| resolve(p, t, playhead))
@@ -6105,6 +6106,7 @@ fn edited(
                 value: *value,
                 by: *by,
                 to: to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?,
+                shift: *shift,
             };
             ops::automation::set(p, track, *param, &at, &change)?;
             Value::Null
@@ -6150,6 +6152,28 @@ fn edited(
         } => {
             ops::automation::draw(p, track, *param, points)?;
             Value::Null
+        }
+        Request::AutomationCut {
+            track,
+            param,
+            at,
+            range,
+        } => {
+            let pick = automation_pick(p, playhead, at.as_ref(), range.as_ref())?;
+            let copied = ops::automation::cut(p, track, *param, &pick)?;
+            json!({ "track": track, "automation": copied })
+        }
+        Request::AutomationPaste {
+            track,
+            at,
+            automation,
+        } => {
+            let copied = automation.as_ref().ok_or_else(|| {
+                Error::usage("automation.paste needs `automation` (the GUI pastes its clipboard)")
+            })?;
+            let at = speed_at(p, at.as_ref(), playhead, "automation.paste")?;
+            let (from, to) = ops::automation::paste(p, track, at, copied)?;
+            json!({ "from": from, "to": to })
         }
         Request::AutomationRecord { stop, moves } => {
             let stop = match stop {
@@ -9739,6 +9763,27 @@ fn fill_contents(
     }
 }
 
+fn automation_pick(
+    p: &Project,
+    playhead: Option<i64>,
+    at: Option<&OneOrMany<TimeSpec>>,
+    range: Option<&crate::time::RangeSpec>,
+) -> Result<ops::automation::Pick> {
+    match (at, range) {
+        (Some(_), Some(_)) => Err(Error::usage("give `at` or `range`, not both")),
+        (None, Some(r)) => Ok(ops::automation::Pick::Range(ctx(p, playhead).range(r)?)),
+        (Some(a), None) => {
+            let mut frames = (a.to_vec().iter())
+                .map(|t| resolve(p, t, playhead))
+                .collect::<Result<Vec<_>>>()?;
+            frames.sort_unstable();
+            frames.dedup();
+            Ok(ops::automation::Pick::At(frames))
+        }
+        (None, None) => Ok(ops::automation::Pick::All),
+    }
+}
+
 fn marked_span(
     p: &Project,
     playhead: Option<i64>,
@@ -13101,6 +13146,16 @@ pub fn query(
                 .map(|c| resolve_holders(p, &c.to_vec(), playhead))
                 .transpose()?;
             ops::keyframes::list(p, ids.as_deref())?
+        }
+        Request::AutomationCopy {
+            track,
+            param,
+            at,
+            range,
+        } => {
+            let pick = automation_pick(p, playhead, at.as_ref(), range.as_ref())?;
+            let copied = ops::automation::copy(p, track, *param, &pick)?;
+            json!({ "track": track, "automation": copied })
         }
         Request::KeyframesCopy { clip, keys } => {
             let id = resolve_holder(p, clip, playhead)?;

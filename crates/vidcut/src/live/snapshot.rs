@@ -286,6 +286,7 @@ pub struct Snapshot {
     pub clipboard: usize,
     pub copied_clip: Option<Arc<CopiedClip>>,
     pub key_clipboard: usize,
+    pub automation_clipboard: Option<(String, vidcut_core::automation::Param)>,
     pub node_clipboard: bool,
     pub grade_clipboard: bool,
     pub window_clipboard: Option<vidcut_core::model::WindowKind>,

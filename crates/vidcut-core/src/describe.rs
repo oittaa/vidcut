@@ -348,14 +348,19 @@ pub fn describe_at(
             None => "Toggle Automation".into(),
         },
         "automation.add" => format!("Add {} Point on {}", param_title(params), d.text("track")),
-        "automation.set" => match params.get("to").is_some_and(|t| !t.is_null()) {
-            true => format!("Move {} Point on {}", param_title(params), d.text("track")),
-            false => format!(
-                "Change {} Points on {}",
-                param_title(params),
+        "automation.set" => {
+            let given = |k: &str| params.get(k).is_some_and(|t| !t.is_null());
+            let what = match (given("to"), given("shift")) {
+                (true, _) => "Move {} Point",
+                (false, true) => "Move {} Points",
+                (false, false) => "Change {} Points",
+            };
+            format!(
+                "{} on {}",
+                what.replace("{}", param_title(params)),
                 d.text("track")
-            ),
-        },
+            )
+        }
         "automation.remove" => {
             format!(
                 "Remove {} Points on {}",
@@ -365,6 +370,8 @@ pub fn describe_at(
         }
         "automation.trim" => format!("Trim {} Range on {}", param_title(params), d.text("track")),
         "automation.draw" => format!("Draw {} Points on {}", param_title(params), d.text("track")),
+        "automation.cut" => format!("Cut {} Points on {}", param_title(params), d.text("track")),
+        "automation.paste" => format!("Paste Automation on {}", d.text("track")),
         "automation.clear" => format!("Clear Track Automation of {}", d.text("track")),
         "automation.record" => "Record Automation".into(),
         "vca.assign" => match params["vca"].as_str() {
