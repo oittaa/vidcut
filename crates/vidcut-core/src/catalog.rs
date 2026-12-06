@@ -1002,7 +1002,7 @@ pub const PIECES: Pieces = Pieces {
     qwen3_mb_per_second: 21.0,
 };
 
-pub const TRANSCRIBE_CPP: &str = "0.4.2";
+pub const TRANSCRIBE_CPP: &str = "0.5.2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Runtime {
@@ -1054,32 +1054,32 @@ fn runtime_version(v: &str) -> Option<Vec<u64>> {
 pub const RUNTIMES: [Runtime; 5] = [
     Runtime {
         lane: "windows-x86_64-cpu-vulkan",
-        bytes: 18_052_817,
-        sha256: "6094102cf57b404b050707ceb258b12ce647b92e801b5d46077214e5b030c8aa",
+        bytes: 17_825_819,
+        sha256: "1a6e671b2cbf12020772583b14aad0ee0b23b8264cd5fec376fee1112eb028ae",
         library: "transcribe.dll",
     },
     Runtime {
         lane: "macos-arm64-metal",
-        bytes: 2_451_560,
-        sha256: "75ea3a705f3edec09942fdbb1b2b5509d7ecd75bda55158a47a3ab1e2d1105b3",
+        bytes: 2_619_280,
+        sha256: "e61421afccf8fb3d93154e6c84b518b485fb45a06e33038628555d96f8e720f7",
         library: "libtranscribe.dylib",
     },
     Runtime {
         lane: "macos-x86_64-cpu",
-        bytes: 1_597_590,
-        sha256: "ca414e5b28706a2f2ecea1479b3e1c5f47d0f11f43aba86e289ae5c10b1ca40c",
+        bytes: 1_689_111,
+        sha256: "f2aec2d32908ec471ace9fdebc595752117bdb23421837db9d9334263fb976e2",
         library: "libtranscribe.dylib",
     },
     Runtime {
         lane: "linux-x86_64-cpu-vulkan",
-        bytes: 22_562_331,
-        sha256: "4fe87db8919ea34e461db7987713b580f54e6f3ed610457c5d8fb8eac1a15046",
+        bytes: 22_352_827,
+        sha256: "f1180f3f4f533cceb2771931c6c4183f0f4e45443988892c9163dcfe656ac439",
         library: "libtranscribe.so",
     },
     Runtime {
         lane: "linux-aarch64-cpu-vulkan",
-        bytes: 18_137_774,
-        sha256: "5e9cc7b244949fc686d1272e796e965411e80cc768533f1704c3c53e4c7d695e",
+        bytes: 18_032_561,
+        sha256: "76ed08e7625a3d677e30249714af50be9297c78761bcc5f247a7f11ad03a061f",
         library: "libtranscribe.so",
     },
 ];

@@ -386,6 +386,7 @@ pub fn describe_at(
             )
         }
         "automation.trim" => format!("Trim {} Range on {}", param_title(params), d.text("track")),
+        "automation.nudge" => format!("Nudge {} Range on {}", param_title(params), d.text("track")),
         "automation.draw" => format!("Draw {} Points on {}", param_title(params), d.text("track")),
         "automation.cut" => format!("Cut {} Points on {}", param_title(params), d.text("track")),
         "automation.paste" => format!("Paste Automation on {}", d.text("track")),

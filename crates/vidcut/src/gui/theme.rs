@@ -80,7 +80,7 @@ fn visuals(t: &Theme) -> Visuals {
     v.panel_fill = c.panel;
     v.window_fill = c.panel;
     v.extreme_bg_color = c.field;
-    v.code_bg_color = c.field;
+    v.code.bg_color = c.field;
     v.faint_bg_color = c.faint;
     v.override_text_color = None;
     v.selection.bg_fill = c.selection;

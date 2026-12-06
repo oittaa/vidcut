@@ -90,7 +90,7 @@ impl Gallery {
     fn texture(&mut self, ctx: &egui::Context, path: &Path, height: u32) -> Option<Texture> {
         if self.kept.contains(path) {
             let t = self.kept.get(path)?.as_ref()?;
-            return Some((t.id(), t.size_vec2()));
+            return Some((t.id(), t.resolution_vec2()));
         }
         if self.loading.is_some() {
             return None;
