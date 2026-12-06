@@ -337,8 +337,8 @@
     - Collapse Group Grades, Add into Current Group, Add into a New Group, Remove from Group and Groups.
   - It has no Apply Grade. The menu of another thumbnail has Apply Grade and no group items.
   - Groups has a row for each group. The row of the current group has a tick.
-    - The submenu of a group has Assign to Group, Load, Rename, Delete and Versions. Each group version follows, with a tick on the version in use.
-    - Versions has Create New Version... and Delete All Versions... The second item is grey while the group has one version.
+    - The submenu of a group has Assign to Group, Load, Rename, Delete and Versions. Each group version follows.
+    - Versions has Create New Version... and Delete All Versions...
     - The submenu of a group version has Load, Rename... and Delete... On the version in use, Load and Delete... are grey.
     - A group version has no Render Disabled and no Enable Flat Pass.
   - Collapse Group Grades is grey on a clip in no group. Remove from Group is active there.
@@ -381,16 +381,15 @@
     - A group has one list of versions. It is the same in each mode of the Node Editor.
     - A version holds the Pre-Clip grade and the Post-Clip grade. Load of a version changes both grades.
     - The first version is Version 1.
-    - Create New Version... opens the "Group Version Name" dialog. It has a name field with a list of names.
+    - Create New Version... opens the "Group Version Name" dialog.
     - The dialog proposes "Version" and the lowest number that gives a name that no version of the group has.
     - The new version goes at the end of the list, and the group then uses it.
-    - Rename... opens the same dialog with the name of the version.
-    - Delete... asks "Delete Group Version?" with Cancel and Delete.
-    - Delete All Versions... asks "Delete All Group Versions?" with Cancel and Delete. Only the version in use stays, with its name.
+    - Delete... asks "Delete Group Version?".
+    - Delete All Versions... asks "Delete All Group Versions?". Only the version in use stays, with its name.
     - In the group modes, Ctrl+Y, Ctrl+B, Ctrl+N and Ctrl+U act on the version of the group. The clip versions do not change.
       - Ctrl+Y opens no dialog. Its version gets the name that the dialog proposes. Ctrl+U goes to the first version.
     - In the Clip mode, these keys act on the clip versions. The group version does not change.
-    - In the group modes, the menu of a thumbnail has no Local Versions and no Remote Versions. It starts at Delete Unused Versions.
+    - In the group modes, the menu of a thumbnail has no Local Versions and no Remote Versions.
     - A clip that joins a group gets the version in use of the group. A clip that leaves a group shows only its clip grade at once.
     - The text under a thumbnail shows only the clip version.
     - A change of the group version is not an undo step ([gotcha](../gotchas.md#resolves-edits)).
@@ -434,7 +433,13 @@
   - The `versions` of a group list its versions. The grades of the version in use are `pre` and `post` of the group.
     - A group leaves `versions` out while it has one version, Version 1.
   - `color_group.get` gives the names of the versions and the number of the version in use.
-  - The Groups submenu, the dialogs, the keys and the menu of a thumbnail are as above.
+  - The Groups submenu, the dialogs, the keys and the menu of a thumbnail are as above. In addition:
+    - A tick shows the group version in use.
+    - Delete All Versions... is grey while the group has one version.
+    - The "Group Version Name" dialog has a Name field. With version names in the project settings, a Preset list gives them.
+    - Rename... opens the "Group Version Name" dialog with the name of the version.
+    - The prompts of Delete... and Delete All Versions... have Cancel and Delete.
+    - In the group modes, the menu of a thumbnail starts at Delete Unused Versions.
   - Each group version request is one undo step ([gotcha](../gotchas.md#resolves-edits)).
   - An OTIO file keeps the versions of each group in the metadata of vidcut.
   - The Grouped filter, a mode for each timeline and Ripple Node Changes to Current Group come later ([todo](../todo/color-gallery.md)).
