@@ -2299,6 +2299,19 @@ fn trim_one(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
 }
 
 pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result<()> {
+    ripple_across(p, edges, by, true)
+}
+
+fn edit_within(t: &Track, (start, end): (i64, i64), edge: Edge) -> Option<i64> {
+    let cuts = t.clips.iter().flat_map(|c| [c.start, c.end()]);
+    let inside = cuts.filter(|&x| start <= x && x <= end);
+    match edge {
+        Edge::Tail => inside.max(),
+        Edge::Head => inside.min(),
+    }
+}
+
+fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, at_edit: bool) -> Result<()> {
     if by == 0 {
         return Ok(());
     }
@@ -2320,10 +2333,10 @@ pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result
         Edge::Tail => c.end(),
         Edge::Head => c.start + (-by).max(0),
     };
-    let Some(first) = edges
+    let Some((first, span, edge)) = edges
         .first()
         .and_then(|(id, _)| taken.iter().find(|(_, c, _)| c.id == *id))
-        .map(|(_, c, e)| from(c, *e))
+        .map(|(_, c, e)| (from(c, *e), (c.start, c.end()), *e))
     else {
         return Ok(());
     };
@@ -2332,7 +2345,14 @@ pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result
         if p.tracks[ti].locked || (home.is_none() && !p.tracks[ti].sync_lock) {
             continue;
         }
-        let at = home.map_or(first, |(_, c, e)| from(c, *e));
+        let edit = (at_edit && home.is_none())
+            .then(|| edit_within(&p.tracks[ti], span, edge))
+            .flatten()
+            .map(|x| match edge {
+                Edge::Tail => x,
+                Edge::Head => x + (-by).max(0),
+            });
+        let at = home.map_or(edit.unwrap_or(first), |(_, c, e)| from(c, *e));
         if by < 0 {
             clear_range(p, ti, at + by, at);
         } else {
@@ -2717,7 +2737,7 @@ pub fn trim_to_across(
         }
         let edges: Vec<(String, Edge)> = group.into_iter().map(|(.., id, _)| (id, edge)).collect();
         let by = if edge == Edge::Head { -delta } else { delta };
-        trim_across(p, &edges, by)?;
+        ripple_across(p, &edges, by, false)?;
         Ok((edge == Edge::Head).then_some(frame))
     })
 }

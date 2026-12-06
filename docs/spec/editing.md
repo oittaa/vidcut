@@ -96,6 +96,12 @@
     - With Linked Selection on, the linked sound trims with the picture.
   - With the Trim tool, a new In or Out ripples all tracks, also for a clip that is not on V1.
     - A locked track does not change, and the ripple is not refused. A linked clip on an unlocked track still changes and goes out of sync.
+    - The other tracks lose the frames at an edit inside the range of the trimmed clip.
+      - For an Out, this is the last edit at or before the old Out. The frames before that edit go.
+      - For an In, this is the first edit at or after the old In. The frames after that edit go.
+      - A clip across the trim point keeps its frames.
+    - vidcut: a track with no edit inside that range loses the frames at the trim point. A clip there is cut.
+    - vidcut: a longer In or Out opens the room at the same edit.
   - Each new mark is one undo step. The undo also gives back the marks in the Source Viewer.
   - The timeline playhead does not move.
   - A clear of the marks (Alt+X, or Mark > Clear In and Out) changes neither the clip nor the marks.
@@ -123,7 +129,6 @@
     - The marks of the file do not change.
     - A clear of the marks in the GUI changes nothing. `viewer.marks.clear` answers with an error.
   - vidcut: with the Trim tool, a new In or Out sends `viewer.marks.set` with `ripple`. It ripples as a drag of the Trim tool does (§8.6).
-    - A clip of another track over the trimmed frames is cut ([todo](../todo/edit-page.md)).
   - vidcut: the viewer of a clip at another speed steps by frames of the file. A new In or Out of such a clip is refused ([todo](../todo/edit-page.md)).
   - vidcut: Shift-V and Enter do not open the clip yet. Option and a double-click do not open a match frame yet ([todo](../todo/edit-page.md)).
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
@@ -343,7 +348,9 @@
   - vidcut: the toolbar of the Edit page has Selection, Trim, Dynamic Trim and Blade in the place of Ripple On and Split. `gui.edit_tool` sets the tool.
   - The ripple of the Trim tool does not follow Auto Select.
   - vidcut: the Trim tool ripples the tracks of the trimmed clips and each unlocked track with Sync Lock on. It takes the trimmed frames out, or opens the same room.
-    - On a track with a clip linked to the trimmed clip, this occurs at the edge of the linked clip. The other tracks use the edge of the trimmed clip.
+    - On a track with a clip linked to the trimmed clip, this occurs at the edge of the linked clip.
+    - The other tracks use an edit inside the range of the trimmed clip, as for a new In or Out in the Source Viewer (§8.1).
+    - Trim Start and Trim End use the edge of the trimmed clip on the other tracks. Their clips there are cut to the playhead first.
   - vidcut: with the Trim tool, the upper half of a clip slips it, and the lower half slides it.
 - **The pointer position selects the operation:**
   - **Clip edge: resize.**

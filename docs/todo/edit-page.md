@@ -73,7 +73,7 @@
 - Measure Delete Track on a locked track and on a pair with a locked track, on each page.
 - Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
 - A clip at another speed in the Source Viewer: Left and Right step one timeline frame, and a new In or Out trims the clip.
-- Measure a Trim tool ripple on a track with a clip over the trimmed frames. From the Source Viewer, that clip kept its frames, and the frames came out at the next edit of its track.
+- Measure a Trim tool ripple on a track with no edit inside the range of the trimmed clip, and with a longer In or Out.
 - The Source Viewer of a timeline still covers many hours. Then each still clip takes a trim from the viewer. An In after the Out makes the still one frame long.
 - Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
 - Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.

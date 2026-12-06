@@ -1586,10 +1586,12 @@ pub enum Request {
         #[serde(default)]
         alone: bool,
         /// Ripple each unlocked track that has a trimmed clip or Sync Lock,
-        /// whatever Ripple On is. Each track loses the frames that the trim takes out, or gets the room that
-        /// it adds, at the edge of its own trimmed clip, else at the edge of
-        /// `clip`. A clip across those frames is cut. Not with `ripple`
-        /// false.
+        /// whatever Ripple On is. Each track loses the frames that the trim
+        /// takes out, or gets the room that it adds, at the edge of its own
+        /// trimmed clip. Another track does it at its last edit at or before
+        /// the Out of `clip`, or its first edit at or after the In, inside
+        /// `clip`. Without such an edit, it does it at the edge of `clip`,
+        /// and a clip across those frames is cut. Not with `ripple` false.
         #[serde(default)]
         across: bool,
         /// With `across`: more clip edges at the same frame that trim in
