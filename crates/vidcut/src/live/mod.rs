@@ -3659,6 +3659,7 @@ impl Live {
                 multicam_grid,
                 multicam_page,
             } => {
+                self.follow_page();
                 if let Some(t) = tracks {
                     self.angle_tracks = t;
                 }
@@ -3737,7 +3738,7 @@ impl Live {
                 generator,
                 settings,
                 at,
-            } => match self.end_multicam().viewer_load(
+            } => match self.viewer_load(
                 &media,
                 clip.as_deref(),
                 compound.as_deref(),
@@ -3745,7 +3746,7 @@ impl Live {
                 &settings,
                 at.as_ref(),
             ) {
-                Ok(motion) => self.shown(motion),
+                Ok(motion) => self.end_multicam().shown(motion),
                 Err(e) => Step::Now(Err(e)),
             },
             Request::ViewerMatchFrame {
@@ -3756,7 +3757,9 @@ impl Live {
                 if let Err(e) = self.use_viewer(viewer) {
                     return Step::Now(Err(e));
                 }
+                let opens = clip.is_some() || inner || self.viewer == ViewerMode::Timeline;
                 match self.match_frame(clip.as_deref(), inner) {
+                    Ok(motion) if opens => self.end_multicam().shown(motion),
                     Ok(motion) => self.shown(motion),
                     Err(e) => Step::Now(Err(e)),
                 }
@@ -6303,7 +6306,7 @@ impl Live {
             && alone.is_none()
         {
             return Step::Now(Err(Error::usage(
-                "viewer.set needs mode, display, reset_timer1, paste, angle, alone, multicam or tracks",
+                "viewer.set needs mode, display, reset_timer1, paste, angle, alone, multicam, tracks, multicam_grid or multicam_page",
             )));
         }
         let viewer = mode.unwrap_or(self.viewer);
@@ -7010,12 +7013,16 @@ impl Live {
         self.multicam_grid.pages(self.grid_angles())
     }
 
-    fn follow_page(&mut self) {
-        let held = self.project.as_ref().and_then(|o| {
+    fn held_now(&self) -> Option<String> {
+        self.project.as_ref().and_then(|o| {
             let p = o.project();
             vidcut_core::multicam::multicam_at(p, self.player.position(TIMELINE))
                 .and_then(|c| c.compound.clone())
-        });
+        })
+    }
+
+    fn follow_page(&mut self) {
+        let held = self.held_now();
         if held != self.multicam_held {
             self.multicam_held = held;
             self.multicam_page = 1;
@@ -7023,7 +7030,11 @@ impl Live {
     }
 
     fn shown_page(&self) -> u32 {
-        self.multicam_page.clamp(1, self.grid_pages())
+        let page = match self.held_now() == self.multicam_held {
+            true => self.multicam_page,
+            false => 1,
+        };
+        page.clamp(1, self.grid_pages())
     }
 
     fn end_multicam(&mut self) -> &mut Self {

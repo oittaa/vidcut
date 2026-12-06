@@ -193,7 +193,8 @@ impl Workspace {
         let pages = self.snap.multicam_grid.pages(self.angles_here()) > 1;
         let below = if pages { 64.0 } else { 34.0 };
         let avail = ui.available_rect_before_wrap();
-        let area = Rect::from_min_max(avail.min, avail.max - egui::vec2(0.0, below));
+        let bottom = (avail.max.y - below).max(avail.min.y);
+        let area = Rect::from_min_max(avail.min, egui::pos2(avail.max.x, bottom));
         self.angle_grid(ui, area, true);
         ui.add_space(4.0);
         self.angle_controls(ui);
@@ -282,8 +283,19 @@ impl Workspace {
                 }
             });
         }
-        ui.columns(3, |cols| {
-            cols[1].vertical_centered(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let grid = self.snap.multicam_grid;
+            egui::ComboBox::from_id_salt("multicam-grid")
+                .selected_text(grid.title())
+                .width(72.0)
+                .show_ui(ui, |ui| {
+                    for g in MulticamGrid::ALL {
+                        if ui.selectable_label(g == grid, g.title()).clicked() {
+                            self.send("viewer.set", json!({ "multicam_grid": g }));
+                        }
+                    }
+                });
+            ui.vertical_centered(|ui| {
                 dialog::switch(ui, |ui| {
                     for (tracks, label) in GRID_BUTTONS {
                         let on = self.snap.angle_tracks == tracks;
@@ -292,19 +304,6 @@ impl Workspace {
                         }
                     }
                 });
-            });
-            cols[2].with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let grid = self.snap.multicam_grid;
-                egui::ComboBox::from_id_salt("multicam-grid")
-                    .selected_text(grid.title())
-                    .width(72.0)
-                    .show_ui(ui, |ui| {
-                        for g in MulticamGrid::ALL {
-                            if ui.selectable_label(g == grid, g.title()).clicked() {
-                                self.send("viewer.set", json!({ "multicam_grid": g }));
-                            }
-                        }
-                    });
             });
         });
     }
@@ -424,7 +423,7 @@ impl Workspace {
             return;
         }
         for (n, (cut, switch)) in (1..=MENU_ANGLES).zip(CUTS.into_iter().zip(SWITCHES)) {
-            if fired.pressed(cut) {
+            if fired.pressed(cut) && self.snap.multicam {
                 self.cut_to_angle(n);
             }
             if fired.pressed(switch) && n <= self.switch_angles() {

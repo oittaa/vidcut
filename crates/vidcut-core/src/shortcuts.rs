@@ -1556,65 +1556,83 @@ pub const SHORTCUTS: &[Shortcut] = &[
     own(
         Clips,
         Action::CutToAngle1,
-        &[],
+        &["1"],
         "Cut to Angle 1",
-        Some("Cuts the multicam clip at the playhead. The part after the cut shows Angle 1."),
+        Some(
+            "Cuts the multicam clip at the playhead. The part after the cut shows Angle 1. The key acts while the multicam grid shows.",
+        ),
     ),
     own(
         Clips,
         Action::CutToAngle2,
-        &[],
+        &["2"],
         "Cut to Angle 2",
-        Some("Cuts the multicam clip at the playhead. The part after the cut shows Angle 2."),
+        Some(
+            "Cuts the multicam clip at the playhead. The part after the cut shows Angle 2. The key acts while the multicam grid shows.",
+        ),
     ),
     own(
         Clips,
         Action::CutToAngle3,
-        &[],
+        &["3"],
         "Cut to Angle 3",
-        Some("Cuts the multicam clip at the playhead. The part after the cut shows Angle 3."),
+        Some(
+            "Cuts the multicam clip at the playhead. The part after the cut shows Angle 3. The key acts while the multicam grid shows.",
+        ),
     ),
     own(
         Clips,
         Action::CutToAngle4,
-        &[],
+        &["4"],
         "Cut to Angle 4",
-        Some("Cuts the multicam clip at the playhead. The part after the cut shows Angle 4."),
+        Some(
+            "Cuts the multicam clip at the playhead. The part after the cut shows Angle 4. The key acts while the multicam grid shows.",
+        ),
     ),
     own(
         Clips,
         Action::CutToAngle5,
-        &[],
+        &["5"],
         "Cut to Angle 5",
-        Some("Cuts the multicam clip at the playhead. The part after the cut shows Angle 5."),
+        Some(
+            "Cuts the multicam clip at the playhead. The part after the cut shows Angle 5. The key acts while the multicam grid shows.",
+        ),
     ),
     own(
         Clips,
         Action::CutToAngle6,
-        &[],
+        &["6"],
         "Cut to Angle 6",
-        Some("Cuts the multicam clip at the playhead. The part after the cut shows Angle 6."),
+        Some(
+            "Cuts the multicam clip at the playhead. The part after the cut shows Angle 6. The key acts while the multicam grid shows.",
+        ),
     ),
     own(
         Clips,
         Action::CutToAngle7,
-        &[],
+        &["7"],
         "Cut to Angle 7",
-        Some("Cuts the multicam clip at the playhead. The part after the cut shows Angle 7."),
+        Some(
+            "Cuts the multicam clip at the playhead. The part after the cut shows Angle 7. The key acts while the multicam grid shows.",
+        ),
     ),
     own(
         Clips,
         Action::CutToAngle8,
-        &[],
+        &["8"],
         "Cut to Angle 8",
-        Some("Cuts the multicam clip at the playhead. The part after the cut shows Angle 8."),
+        Some(
+            "Cuts the multicam clip at the playhead. The part after the cut shows Angle 8. The key acts while the multicam grid shows.",
+        ),
     ),
     own(
         Clips,
         Action::CutToAngle9,
-        &[],
+        &["9"],
         "Cut to Angle 9",
-        Some("Cuts the multicam clip at the playhead. The part after the cut shows Angle 9."),
+        Some(
+            "Cuts the multicam clip at the playhead. The part after the cut shows Angle 9. The key acts while the multicam grid shows.",
+        ),
     ),
     own(
         Clips,

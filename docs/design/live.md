@@ -1261,8 +1261,9 @@ The bar and the Jobs button:
 
 - `Live.multicam`, `Live.angle_tracks`, `Live.multicam_grid` and `Live.multicam_page` are states of the viewer, for this session. `viewer.set` sets them.
 - `Live::shown_page` holds the page in the pages of the clip at the playhead. `MulticamGrid::pages` counts them, and `MulticamGrid::shape` gives the columns and the rows.
-- `Live::follow_page` runs at each publish. When the multicam clip at the playhead is another one, the page goes back to 1.
-- `Live::end_multicam` ends the grid before `viewer.load`.
+- `Live::follow_page` runs at each publish and before `viewer.set`. When the multicam clip at the playhead is another one, the page goes back to 1.
+- `Live::shown_page` gives page 1 also before `Live::follow_page` runs. A state answer then has the page that the grid shows.
+- `Live::end_multicam` ends the grid after `viewer.load` and after a match frame that opens a clip in the Source viewer.
 - The grid runs on `ViewerMode::Timeline`. Thus the transport and the sound stay the timeline's.
 - `multicam::multicam_at` picks the multicam clip at the playhead. `angle_cells` gives each cell the file and the frame of its angle.
 - `Workspace::angle_grid` takes the cells of the page. `camera_grid` lays them out in the shape of the grid, and gives the clicked cell. An angle with no file at the playhead takes a click too.
