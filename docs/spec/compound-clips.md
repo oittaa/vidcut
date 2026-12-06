@@ -238,11 +238,23 @@ The Edit page has them (p. 1052).
 - A nested timeline is one clip on the Fusion page and on the Color page (p. 1058).
 - Its sound is Main 1 of its timeline, with the Sub and Aux routing of that timeline (p. 1058).
 - Match Frame works with nested timelines (p. 1058).
-- An OTIO export holds a nested timeline as a `Stack` with the `Sequence Type` `Timeline Clip`, on the video and the audio track.
-  - Its `source_range` is zero-based, as for a compound clip.
-  - The import of such a `Stack` gives an offline clip: [Resolve's OTIO files](../gotchas.md#resolves-otio-files).
+- **Resolve:**
+  - A timeline that is edited in is one clip on V1 and one on A1, linked. Its inner tracks do not change this.
+  - Its length is its In to Out, else the whole timeline.
+    - The marks of the timeline in the Media Pool and its own In and Out are one pair. A change of one changes the other.
+    - The frames of the marks count from the first frame of the timeline.
+  - After the timeline gets longer, its nested clip keeps its length. Its end can then be trimmed out to the new end, on V1 and A1 together.
+  - The nested clip shows the subtitles of its timeline. The subtitle text takes no grade.
+  - The nested clip shows the timeline grade of its timeline, in the viewer and in the thumbnails.
+  - A timeline with another frame rate keeps its length in seconds.
+  - In a UHD timeline, a nested timeline of another frame size fills the frame with no bars. Scaling Fit and Stretch on the nested clip give the same.
+  - Create Timeline Using Selected Clips with only timelines selected puts them in the sort order of the Media Pool. The order of the clicks does not count.
+  - An OTIO export holds a nested timeline as a `Stack` with the `Sequence Type` `Timeline Clip`, on the video and the audio track.
+    - The `Stack` has the name of the timeline and holds all its tracks.
+    - Its `source_range` starts at 0, also with another start timecode.
+    - The import of such a `Stack` gives an offline clip with the name of the timeline: [Resolve's OTIO files](../gotchas.md#resolves-otio-files).
 - **vidcut:**
-  - The edits of [§7.2](edit-functions.md#72-edit-functions) take `timeline`, by id or by name. Without `range`, they take all of it.
+  - The edits of [§7.2](edit-functions.md#72-edit-functions) take `timeline`, by id or by name. Without `range`, they take its In to Out, else all of it.
   - A drag of a timeline from the Media tab edits it.
   - A timeline cannot go into itself or into a timeline that it holds. The edit is refused.
   - A timeline that another timeline or a compound clip holds cannot be deleted.

@@ -3665,8 +3665,7 @@ fn nested_source(p: &Project, params: &SourceParams, query: &str) -> Result<Sour
     let id = ops::nested::id_of(p, query)?;
     ops::nested::placeable(p, &id)?;
     let k = p.compound(&id).expect("placeable finds it");
-    let whole = (0, ops::compound::end_of(p.compound_tracks(k)));
-    block_source(p, params, k, whole)
+    block_source(p, params, k, ops::nested::span(p, k))
 }
 
 fn block_source(

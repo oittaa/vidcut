@@ -9912,8 +9912,8 @@ pub struct SourceParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compound: Option<String>,
     /// A timeline (by id or name) as the source: it goes in as a nested
-    /// timeline, as a compound clip does. Default: all of it. The open
-    /// timeline and a timeline that holds it are refused.
+    /// timeline, as a compound clip does. Default: its In to Out, else all
+    /// of it. The open timeline and a timeline that holds it are refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline: Option<String>,
     /// Edit the Source Tape In–Out span instead of one media item. Both marks

@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::compound::end_of;
 use crate::error::{Error, Result};
-use crate::model::{Compound, Marks, Project, Timeline, TimelineSettings, Track};
+use crate::model::{Compound, Project, Timeline, TimelineSettings, Track};
 use crate::time::{Rational, rescale};
 
 pub fn is_nested(p: &Project, id: &str) -> bool {
@@ -55,9 +55,9 @@ fn reached(p: &Project) -> HashMap<String, Vec<(Rational, i64)>> {
 }
 
 fn mirror(p: &Project, t: &Timeline, reach: Option<&Vec<(Rational, i64)>>) -> Compound {
-    let (tracks, markers) = match p.checked_out_timeline() == Some(t.id.as_str()) {
-        true => (p.tracks.clone(), p.markers.clone()),
-        false => (t.tracks.clone(), t.markers.clone()),
+    let (tracks, markers, marks) = match p.checked_out_timeline() == Some(t.id.as_str()) {
+        true => (p.tracks.clone(), p.markers.clone(), p.marks.clone()),
+        false => (t.tracks.clone(), t.markers.clone(), t.marks.clone()),
     };
     let f = format(p, t);
     let frames = (reach.into_iter().flatten())
@@ -74,7 +74,7 @@ fn mirror(p: &Project, t: &Timeline, reach: Option<&Vec<(Rational, i64)>>) -> Co
         start_tc: t.start_tc,
         frames,
         tracks,
-        marks: Marks::default(),
+        marks,
         markers,
         kept_otio: None,
         multicam: false,
@@ -128,11 +128,18 @@ pub fn placeable(p: &Project, id: &str) -> Result<i64> {
             k.name
         )));
     }
-    let frames = end_of(p.compound_tracks(k));
-    if frames < 1 {
+    let (a, b) = span(p, k);
+    if end_of(p.compound_tracks(k)) < 1 {
         return Err(Error::invalid(format!("{} is empty", k.name)));
     }
-    let frames = rescale(frames, k.fps, p.fps()).min(p.compound_frames(k));
+    if a >= b {
+        return Err(Error::invalid(format!(
+            "the In of {} is past its end",
+            k.name
+        )));
+    }
+    let (a, b) = super::compound::host_span(p, k, (a, b));
+    let frames = b - a;
     if frames < 1 {
         return Err(Error::invalid(format!(
             "{} is shorter than one timeline frame",
@@ -194,6 +201,15 @@ pub fn adopted(p: &mut Project, bin: &str) {
     }
     p.check_out();
     synced(p);
+}
+
+pub fn span(p: &Project, k: &Compound) -> (i64, i64) {
+    let end = end_of(p.compound_tracks(k));
+    let m = &k.marks;
+    (
+        m.mark_in.unwrap_or(0).min(end),
+        m.mark_out.unwrap_or(end).min(end),
+    )
 }
 
 pub fn lowered(p: &Project) -> Option<Project> {
