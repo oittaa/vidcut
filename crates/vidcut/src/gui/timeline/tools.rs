@@ -497,7 +497,7 @@ pub fn heard(
         true => c.end() - 1,
         false => c.start,
     };
-    let heard = c.sound_at(edge as f64);
+    let heard = c.heard().sound_at(edge as f64);
     let q = match (speed > 0.0) == out {
         true => trimmed(furthest(pending, dir, |b| trimmed(b).is_some()))?,
         false => now,
@@ -513,7 +513,8 @@ pub fn heard(
 
 fn frame_hearing(c: &vidcut_core::model::Clip, heard: f64) -> Option<i64> {
     let (mut lo, mut hi) = (c.start, c.end().checked_sub(1)?);
-    let at = |x: i64| c.sound_at(x as f64);
+    let h = c.heard();
+    let at = |x: i64| h.sound_at(x as f64);
     let rising = at(hi) >= at(lo);
     while lo < hi {
         let mid = lo + (hi - lo) / 2;

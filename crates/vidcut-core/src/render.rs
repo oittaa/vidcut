@@ -1567,6 +1567,10 @@ pub enum AudioPiece {
         /// clip's speed: the sound plays on through the change.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         joined: bool,
+        /// Its clip's Elastic Wave: how the sound keeps its pitch at
+        /// `speed`. Left out when off.
+        #[serde(default, skip_serializing_if = "crate::model::ElasticWave::is_off")]
+        elastic_wave: crate::model::ElasticWave,
         /// The first piece of its clip: its clip's Reverb starts here, with
         /// nothing from the clip before.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -4676,8 +4680,20 @@ fn row_lanes(
                 );
             } else {
                 let m = found(pool.get(c.media.as_str()).copied(), &c.media)?;
-                for (x, y) in split_at_fades(c.runs(x, y), around) {
-                    let mut piece = source_audio(p, c, m, track.format, x, sample(y) - sample(x));
+                let heard = c.heard();
+                let dry = match &heard {
+                    std::borrow::Cow::Owned(h) => h.start + p.media_limit(m) - h.source_in,
+                    std::borrow::Cow::Borrowed(_) => i64::MAX,
+                };
+                for (x, y) in split_at_fades(heard.runs(x, y.min(dry).max(x)), around) {
+                    let mut piece = source_audio(
+                        p,
+                        &heard,
+                        m,
+                        track.format,
+                        (x, c.content_at(c.start)),
+                        sample(y) - sample(x),
+                    );
                     if let AudioPiece::Source {
                         silent,
                         joined,
@@ -4689,7 +4705,8 @@ fn row_lanes(
                     } = &mut piece
                     {
                         *silent = silent_fader;
-                        *joined = x > start.max(a) && c.pace().steady(x - 1 - c.start) == Some(1);
+                        *joined =
+                            x > start.max(a) && heard.pace().steady(x - 1 - c.start) == Some(1);
                         *opens = opening;
                         *f2 = fade(f, x, falling).map(Box::new);
                         *edges = around
@@ -4715,6 +4732,14 @@ fn row_lanes(
                     }
                     opening &= piece.samples() <= 0;
                     push_audio(lane, piece);
+                }
+                if y > dry {
+                    push_audio(
+                        lane,
+                        AudioPiece::Silence {
+                            samples: sample(y) - sample(x.max(dry)),
+                        },
+                    );
                 }
             }
             *t = y;
@@ -4967,7 +4992,7 @@ fn source_audio(
     c: &Clip,
     m: &Media,
     format: TrackFormat,
-    x: i64,
+    (x, key_origin): (i64, i64),
     samples: i64,
 ) -> AudioPiece {
     let audio = c.audio.as_ref().expect("has audio");
@@ -4989,7 +5014,7 @@ fn source_audio(
         let at = c.phase + c.pace().sound_in(k, since as f64 / per_frame);
         fps.frame_to_sample(c.source_in, rate) + (at * per_frame).round() as i64
     };
-    let keyed_at = fps.frame_to_sample(c.content_at(c.start), rate) as f64 + since as f64;
+    let keyed_at = fps.frame_to_sample(key_origin, rate) as f64 + since as f64;
     let keyed = audio.is_keyed().then(|| {
         Box::new(Keyed {
             keys: audio.gain_keys.clone(),
@@ -5016,6 +5041,7 @@ fn source_audio(
         silent: false,
         speed: c.pace().rate(x - c.start),
         joined: false,
+        elastic_wave: audio.elastic_wave,
         opens: false,
         fade: None,
         edges: Box::default(),
@@ -5594,6 +5620,7 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
     AudioPiece::Source {
         speed: 1.0,
         joined: false,
+        elastic_wave: crate::model::ElasticWave::Off,
         opens: true,
         media: m.id.as_str().into(),
         path,
@@ -6594,5 +6621,51 @@ mod tests {
         let alone = composition_alone(f.editor.project(), &id).unwrap();
         assert_eq!(alone.range, (20, 50));
         assert_eq!(shown(&alone), vec!["adjustment+30 over m1@20+30"]);
+    }
+
+    #[test]
+    fn gain_keys_at_elastic_wave_off_use_clip_content_origin() {
+        let mut f = fixture();
+        let v = f.append("m1", 0, 120);
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [v], "param": "speed", "at": "60f"}),
+        );
+        req(
+            &mut f,
+            "speed.move",
+            json!({"clips": [v], "at": "60f", "to": "80f"}),
+        );
+        let a = f.editor.project().track("A1").unwrap().clips[0].id.clone();
+        req(&mut f, "edit.split", json!({"clips": [v, a], "at": "80f"}));
+        let r_id = f.editor.project().track("A1").unwrap().clips[1].id.clone();
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [r_id], "param": "volume", "at": "80f", "value": 0.0}),
+        );
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [r_id], "param": "volume", "at": "100f", "value": -20.0}),
+        );
+        req(
+            &mut f,
+            "clip.set",
+            json!({"clips": [r_id], "elastic_wave": "off"}),
+        );
+        let built = flatten(f.editor.project(), 80, 120).unwrap();
+        let keyed = built.audio[0]
+            .iter()
+            .filter_map(|p| match p {
+                AudioPiece::Source { keyed: Some(k), .. } => Some(k),
+                _ => None,
+            })
+            .next()
+            .unwrap();
+        assert_eq!((keyed.at / keyed.per_frame).round() as i64, 80);
+        assert!((keyed.gain(keyed.at) - 1.0).abs() < 1e-4);
+        assert!((keyed.gain(keyed.at + 20.0 * keyed.per_frame) - 0.1).abs() < 1e-4);
     }
 }

@@ -12,7 +12,6 @@
 - Audio track layers: measure which pieces keep their link after Flatten, on more timelines.
 - Audio track layers: the Inspector of a clip on an upper layer, and the lock hatching of a track that shows its layers.
 - Paste on the Audio page: the clips go in at the playhead, plus their distance from the playhead at the copy.
-- Elastic Wave.
 - Effect inserts: the Effects Order menu of a strip. Its orders: FX DY EQ (the default), FX EQ DY, DY EQ FX, DY FX EQ, EQ DY FX, EQ FX DY.
 - Effect inserts: Paste to Selected in the right-click menu of the name of a Mixer strip.
 - Effect inserts: the other effects of the "+" menu, the inserts of a bus and the Path Settings window.
@@ -96,3 +95,11 @@
 - Measure the channel order of a 5.1 Film clip on a timeline.
 - Measure the sound tracks of 5.1 streams from cameras and phones, and of AAC 7.1 from another encoder.
 - The Pitch and the Music Remixer of a clip in the Inspector.
+- Measure whether Pitch Correction off in the speed menu changes the sound of Elastic Wave.
+- Measure on more timelines whether Elastic View goes off after a switch of timelines and after a reopen of the project.
+- Measure the pitch of Varispeed on a third timeline.
+- Measure on more timelines whether a drag of a speed keyframe stops at the end of the clip.
+- Measure on more timelines whether an edge drag with Elastic View off is a trim.
+- Measure where the next clip goes after an end drag with the audio layers shown, on more timelines.
+- Measure on a third timeline whether the linked picture retimes with the sound, and an unlinked clip alone.
+- Measure Ctrl+drag of a speed keyframe on the waveform (p. 4003).

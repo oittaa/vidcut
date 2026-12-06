@@ -1633,6 +1633,44 @@ impl RenderCache {
     }
 }
 
+/// How a clip's sound keeps its pitch at a speed change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ElasticWave {
+    /// Elastic Wave is off. The sound does not play the speed keyframes:
+    /// it plays at 100%. A speed with no keyframes keeps its pitch.
+    #[default]
+    Off,
+    /// For speech and singing. The pitch stays.
+    Voice,
+    /// For music and effects. The pitch stays.
+    GeneralPurpose,
+    /// The pitch goes up and down with the speed.
+    Varispeed,
+}
+
+impl ElasticWave {
+    pub const ALL: [Self; 4] = [
+        Self::Off,
+        Self::Voice,
+        Self::GeneralPurpose,
+        Self::Varispeed,
+    ];
+
+    pub fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Voice => "Voice",
+            Self::GeneralPurpose => "General Purpose",
+            Self::Varispeed => "Varispeed",
+        }
+    }
+}
+
 /// A clip's Render Cache.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -13006,6 +13044,11 @@ pub struct ClipAudio {
     /// The fade out at its end. Left out when the clip has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fade_out: Option<SoundFade>,
+    /// Elastic Wave: how the sound keeps its pitch at a speed change, and
+    /// whether the Audio page shows the speed keyframes on the clip. Left
+    /// out when off.
+    #[serde(default, skip_serializing_if = "ElasticWave::is_off")]
+    pub elastic_wave: ElasticWave,
 }
 
 /// A fade at one end of a clip's sound: from silence at the edge of the
@@ -13432,6 +13475,7 @@ impl ClipAudio {
             voice_isolation: None,
             fade_in: None,
             fade_out: None,
+            elastic_wave: ElasticWave::Off,
         }
     }
 }
@@ -13557,7 +13601,10 @@ impl Clip {
     }
 
     pub fn walk(&mut self, k: i64) {
-        self.source_in += self.pace().offset(k);
+        self.source_in += match self.unretimed() {
+            true => k,
+            false => self.pace().offset(k),
+        };
         if let Some(s) = self.speed.as_mut() {
             s.skip += k;
         }
@@ -13577,6 +13624,22 @@ impl Clip {
             }
         }
         (lo, hi + 1)
+    }
+
+    pub fn unretimed(&self) -> bool {
+        !self.video
+            && !self.is_block()
+            && self.audio.as_ref().is_some_and(|a| a.elastic_wave.is_off())
+            && self.speed.as_ref().is_some_and(|s| s.sections.len() > 1)
+    }
+
+    pub fn heard(&self) -> std::borrow::Cow<'_, Clip> {
+        if !self.unretimed() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut n = self.clone();
+        n.speed = None;
+        std::borrow::Cow::Owned(n)
     }
 
     pub fn sound_span(&self) -> Option<(f64, f64)> {
@@ -13606,6 +13669,9 @@ impl Clip {
     }
 
     pub fn room(&self, tail: bool, have: Range<i64>) -> i64 {
+        if self.unretimed() {
+            return self.heard().room(tail, have);
+        }
         let at = |n: i64| {
             let t = if tail {
                 self.end() - 1 + n
@@ -13656,14 +13722,17 @@ impl Clip {
     }
 
     pub fn in_step(&self, other: &Clip) -> bool {
-        if self.phase != other.phase {
+        if self.phase != other.phase || self.unretimed() != other.unretimed() {
             return false;
         }
         match (&self.speed, &other.speed) {
             (None, None) => true,
             (Some(a), Some(b)) => {
-                a.sections == b.sections
-                    && other.source_in == self.source_in + self.pace().offset(b.skip - a.skip)
+                let step = match self.unretimed() {
+                    true => b.skip - a.skip,
+                    false => self.pace().offset(b.skip - a.skip),
+                };
+                a.sections == b.sections && other.source_in == self.source_in + step
             }
             _ => false,
         }

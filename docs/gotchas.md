@@ -943,6 +943,25 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - An example is "Delete 3 Speed keyframes of Clip 2?". Then it removes all the speed keyframes ([D48](spec/editing.md#decisions)).
   - With no row and no keyframe selected, Delete All Keyframes is off.
   - Delete All Keyframes removes only the keyframes of the selected rows. A value with no keyframes keeps its value.
+- **Elastic Wave after Off does not retime the sound.**
+  - On the Fairlight page, a pick of Off and then of a mode brings back the controls and the speed curve.
+  - The render still plays the sound at 100%.
+  - In one check, a change from Voice to Varispeed on a clip with speed keyframes rendered at the old pitch.
+  - In one check, a drag of a speed keyframe made the render follow the curve again.
+  - An undo gave each result in one check: the render followed the curve again, or it stayed at 100%.
+  - vidcut: a pick of a mode after Off plays the speed keyframes at once. The clip gets the length of its speed keyframes again ([§9.6](spec/audio-page.md#96-elastic-wave-pp-40014004)).
+- **A drag of the start with Elastic View cuts the next clip.**
+  - The start of the sound clip moves, and its end stays. The head of the next clip is cut at the old end plus the drag.
+  - This leaves a gap between the two clips.
+  - vidcut: a drag of the start cuts only the clips that the sound clip reaches.
+- **A drag of the start with Elastic View leaves the linked picture out of sync.**
+  - The linked picture clip gets the new speed, but keeps its start and its length.
+  - At the start of the clips, the picture is off from the sound by the length of the drag.
+  - vidcut: the linked picture clip gets the same edit as the sound clip.
+- **An undo of Clear Timing Points gives Voice.**
+  - The undo brings back the speed keyframes, but the mode is Voice and not the mode before.
+  - The render then plays as Voice.
+  - vidcut: the undo brings back the mode before.
 - **A speed slower than 100% at the end of the media loses the last source frame.**
   - The last key of the speed of a clip is one frame of the retimed media before the end of the media.
   - Its source time is the end of the media less the speed of the last section.

@@ -2109,6 +2109,33 @@ pub enum Request {
         at: Option<TimeSpec>,
         ease: Ease,
     },
+    /// Move the speed keyframe of each clip at the timeline frame `at` to
+    /// `to`, or move the clip's first frame or its end there.
+    /// A speed keyframe keeps its source frame. The sections on its two
+    /// sides change speed, up to the speed keyframes next to it or the
+    /// clip's edges, and the clip keeps its length. It stops at the time of
+    /// the speed keyframe or edge next to it, and the source jumps there.
+    /// An edge changes the speed of the whole clip. Each speed keyframe
+    /// keeps its source frame, and its time scales with the clip's length.
+    /// The clip cuts the clips that it reaches, with no ripple. After a move
+    /// of the end, a linked picture clip that is not in `clips` keeps its
+    /// length. First, the speed keyframes outside the clip go.
+    #[serde(rename = "speed.move")]
+    SpeedMove {
+        clips: OneOrMany<ClipRef>,
+        at: TimeSpec,
+        to: TimeSpec,
+        /// Move the speed keyframe along the sound: it takes the source
+        /// frame that plays at `to`. Not for an edge.
+        #[serde(default)]
+        slide: bool,
+    },
+    /// Clear Timing Points: the speed keyframes of each clip go. The clip
+    /// plays its source at 100% from its start, for the length of the
+    /// source that it played. It cuts the clips that it reaches, with no
+    /// ripple. Elastic Wave goes off.
+    #[serde(rename = "speed.clear")]
+    SpeedClear { clips: OneOrMany<ClipRef> },
     /// Copy clips (Ctrl+C): returns them with their tracks as `clips`,
     /// their compound definitions as `compounds` when needed, and the
     /// timeline's frame rate as `fps`, ready for `edit.paste`. The GUI
@@ -2876,8 +2903,8 @@ pub enum Request {
         solo: Option<bool>,
     },
     /// Enable/disable video (D), mute, gain (dB, -100..30), pan, equalizer, Dialogue Leveler, compressor, Noise Reduction,
-    /// Reverb, fades, name, Clip Color, Voice Isolation, Retime Process and Render Cache. The sound settings of a picture
-    /// clip go to its linked sound clips.
+    /// Reverb, fades, name, Clip Color, Voice Isolation, Retime Process, Render Cache and Elastic Wave. The sound
+    /// settings of a picture clip go to its linked sound clips.
     #[serde(rename = "clip.set")]
     ClipSet {
         clips: OneOrMany<ClipRef>,
@@ -3001,6 +3028,13 @@ pub enum Request {
         /// AI Upscale out of both.
         #[serde(default)]
         render_cache: Option<crate::model::ClipCache>,
+        /// Elastic Wave: how the sound plays the speed keyframes. `off`
+        /// plays the sound at 100%. `voice` is for speech and singing, and
+        /// `general_purpose` for music and effects: both keep the pitch.
+        /// `varispeed` changes the pitch with the speed. A picture clip
+        /// passes it to its linked sound clips.
+        #[serde(default)]
+        elastic_wave: Option<crate::model::ElasticWave>,
         /// Audio Channel: the channel of the file, counted from 1 over all
         /// its audio streams, that a sound clip of one channel plays. It also
         /// sets each sound clip of one channel of the same file that is
@@ -7876,6 +7910,15 @@ pub enum Request {
         /// keeps its state.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pencil: Option<bool>,
+    },
+    /// Elastic View: the one clip that shows its Elastic Wave controls on
+    /// the timeline of the `audio` page, as a pick of a mode or the close
+    /// button gives. Without `clip`, no clip shows them. It lasts until the
+    /// timeline changes. Answers what `gui.state` does.
+    #[serde(rename = "gui.elastic_view")]
+    GuiElasticView {
+        #[serde(default)]
+        clip: Option<ClipRef>,
     },
     /// The target track, as a click on a track header's name picks it:
     /// edit functions put clips there (spec D3). Answers what `gui.state`
@@ -13048,6 +13091,7 @@ impl Request {
                 | Self::GuiState {}
                 | Self::GuiOnly { .. }
                 | Self::GuiAutomation { .. }
+                | Self::GuiElasticView { .. }
                 | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)

@@ -543,6 +543,7 @@ impl Workspace {
                 live::GuiChange::Automation(tracks, pencil) => {
                     self.set_automation(tracks, pencil)?
                 }
+                live::GuiChange::ElasticView(clip) => self.show_elastic(clip)?,
                 live::GuiChange::Page(
                     Page::Edit | Page::Effects | Page::Color | Page::Export | Page::Audio,
                 ) if self.project().is_none() => {
@@ -871,6 +872,10 @@ impl Workspace {
             edit_job: self.export.editing.clone(),
             automation_rows: self.automation_rows_state(),
             automation_pencil: self.automation.pencil,
+            elastic_view: self
+                .project()
+                .and_then(|p| self.elastic_clip(p))
+                .map(str::to_string),
         }
     }
 

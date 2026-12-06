@@ -2210,6 +2210,8 @@ pub fn move_replace(p: &mut Project, id: &str, onto: &str) -> Result<()> {
 }
 
 fn check_source(p: &Project, c: &Clip) -> Result<()> {
+    let heard = c.heard();
+    let c: &Clip = &heard;
     if c.duration < 1 {
         return Err(Error::invalid(format!(
             "{} would be shorter than one frame",
@@ -3068,7 +3070,7 @@ fn retimed(p: &mut Project, c: &Clip, n: Clip, want: i64, ripple: bool, how: &st
     Ok(())
 }
 
-fn repaced(p: &mut Project, c: &Clip, mut n: Clip, want: i64, how: &str) -> Result<i64> {
+fn fitting(p: &Project, c: &Clip, n: &Clip, want: i64, how: &str) -> Result<i64> {
     let fits = |d: i64| {
         let mut x = n.clone();
         x.duration = d;
@@ -3089,6 +3091,11 @@ fn repaced(p: &mut Project, c: &Clip, mut n: Clip, want: i64, how: &str) -> Resu
             hi = mid;
         }
     }
+    Ok(lo)
+}
+
+fn repaced(p: &mut Project, c: &Clip, mut n: Clip, want: i64, how: &str) -> Result<i64> {
+    let lo = fitting(p, c, &n, want, how)?;
     let keys = n.audio.as_ref().map(|a| {
         (
             crate::keyframes::retimed(&a.gain_keys, c, &n),
@@ -3159,6 +3166,7 @@ pub struct ClipProps {
     pub voice_isolation_on: Option<bool>,
     pub retime: Option<crate::model::ClipRetime>,
     pub render_cache: Option<crate::model::ClipCache>,
+    pub elastic_wave: Option<crate::model::ElasticWave>,
     pub channel: Option<u32>,
 }
 
@@ -3291,7 +3299,8 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
         || props.fade_in.is_some()
         || props.fade_out.is_some()
         || props.voice_isolation.is_some()
-        || props.voice_isolation_on.is_some();
+        || props.voice_isolation_on.is_some()
+        || props.elastic_wave.is_some();
     let heard = match sound {
         true => linked::sounds(p, ids),
         false => Vec::new(),
@@ -3327,6 +3336,7 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
             c.render_cache = r;
         }
     }
+    let mut flips = Vec::new();
     for id in &heard {
         let (ti, ci) = locate(p, id)?;
         let channels = p.tracks[ti].format.channels();
@@ -3340,6 +3350,12 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
                 .ok_or_else(|| Error::invalid(format!("{id} has no audio")))?;
             if let Some(m) = props.muted {
                 a.muted = m;
+            }
+            if let Some(w) = props.elastic_wave {
+                if a.elastic_wave.is_off() != w.is_off() {
+                    flips.push((id.clone(), w.is_off()));
+                }
+                a.elastic_wave = w;
             }
             match (pan, at) {
                 (Some(pan), Some(frame)) if a.is_pan_keyed() => {
@@ -3430,6 +3446,9 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
         if !raised {
             return Err(Error::invalid("none of these clips has sound"));
         }
+    }
+    for (id, off) in flips {
+        speed::relength(p, &id, off)?;
     }
     Ok(())
 }

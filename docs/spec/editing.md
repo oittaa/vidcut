@@ -817,6 +817,7 @@
     - vidcut: `speed.set` refuses such a speed on a clip with speed keyframes, or with the playhead before the clip
   - **Speed keyframes:**
     - A speed keyframe cuts a clip into two sections. Each section has a speed of its own. The sound of the clip gets the same sections.
+    - With Elastic Wave at Off, the sound does not play the speed keyframes ([§9.6](audio-page.md#96-elastic-wave-pp-40014004)).
     - A new speed keyframe gives both sections the speed of the section that it cuts.
     - Each timeline frame shows `floor` of its source position plus 0.002 frames. The source position is on the line of its section.
       - A position that is 0.002 frames or less below a whole number shows that number.
@@ -878,7 +879,8 @@
     - The list opens only on a section that plays forward. `speed.set` changes only such a section.
     - Add Speed Point in the right-click menu adds a speed keyframe at the playhead.
     - The Speed row of the Keyframes tab and the keyframe tray shows the speed keyframes ([gotchas](../gotchas.md#resolves-edits)).
-      - A speed keyframe does not move or copy. Its value is the speed of the section after it.
+      - A speed keyframe does not move or copy there. Its value is the speed of the section after it.
+      - On the Audio page, Elastic Wave moves speed keyframes ([§9.6](audio-page.md#96-elastic-wave-pp-40014004)).
       - Its ease menu has Linear and Ease In and Out ([gotchas](../gotchas.md#resolves-edits)).
       - Ctrl+X leaves the selected speed keyframes in place, and they stay selected.
       - A change of its value in the tab sends `speed.set`. The field takes 0.01% to 100000%.

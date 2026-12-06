@@ -6,7 +6,7 @@ use vidcut_core::dynamics::Dynamics;
 use vidcut_core::equalizer::Filter;
 use vidcut_core::leveler::Leveler;
 use vidcut_core::model::{
-    ClipCompressor, Equalizer, Insert, TrackDynamics, TrackEqualizer, TrackFormat,
+    ClipCompressor, ElasticWave, Equalizer, Insert, TrackDynamics, TrackEqualizer, TrackFormat,
 };
 use vidcut_core::render::{
     AudioPiece, BusMix, Dip, Ducking, Fade, Heard, PanLaw, RenderPlan, SidechainMix, Strip,
@@ -959,15 +959,15 @@ struct Paced {
 
 impl Paced {
     fn new(
-        speed: f64,
+        (speed, wave): (f64, ElasticWave),
         origin: f64,
         (next, bound): (i64, i64),
         drop: usize,
         rate: u32,
         channels: u16,
     ) -> Self {
-        let stretch =
-            (speed.abs() != 1.0).then(|| Stretch::new(speed.abs(), rate, usize::from(channels)));
+        let stretch = (speed.abs() != 1.0)
+            .then(|| Stretch::mapped(vec![(0.0, 0.0, speed.abs())], wave, rate, channels));
         Self {
             speed,
             stretch,
@@ -981,7 +981,7 @@ impl Paced {
     }
 
     fn mapped(
-        speed: f64,
+        (speed, wave): (f64, ElasticWave),
         map: Vec<(f64, f64, f64)>,
         origin: f64,
         (next, bound): (i64, i64),
@@ -991,7 +991,7 @@ impl Paced {
     ) -> Self {
         Self {
             speed,
-            stretch: Some(Stretch::mapped(map, rate, usize::from(channels))),
+            stretch: Some(Stretch::mapped(map, wave, rate, channels)),
             origin,
             next,
             bound,
@@ -1234,6 +1234,7 @@ impl Lane {
                 noise_reduction,
                 reverb,
                 opens: first,
+                elastic_wave,
                 ..
             } = &piece
             {
@@ -1283,7 +1284,8 @@ impl Lane {
                         let drop = (self.pos - from) as usize;
                         let paced = if run.len() == 1 {
                             let bound = *source_sample + (len as f64 * speed).round() as i64;
-                            Paced::new(*speed, *origin, (at, bound), drop, rate, channels)
+                            let pace = (*speed, *elastic_wave);
+                            Paced::new(pace, *origin, (at, bound), drop, rate, channels)
                         } else {
                             let mut map = Vec::new();
                             let mut out = -from;
@@ -1298,7 +1300,8 @@ impl Lane {
                                 out += n;
                                 bound = s + (n as f64 * v).round() as i64;
                             }
-                            Paced::mapped(*speed, map, *origin, (at, bound), drop, rate, channels)
+                            let pace = (*speed, *elastic_wave);
+                            Paced::mapped(pace, map, *origin, (at, bound), drop, rate, channels)
                         };
                         let start = paced.start(rate);
                         self.paced = Some(paced);

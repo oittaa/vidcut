@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use super::{Source, block_clip, clear_range, linked, locate, split_at, tracks, unlocked};
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, Compound, CompoundTarget, MarkPart, Marker, Marks, OpenCompound, Project, Settings,
-    Track, TrackClip, TrackKind,
+    Clip, Compound, CompoundTarget, ElasticWave, MarkPart, Marker, Marks, OpenCompound, Project,
+    Settings, Track, TrackClip, TrackKind,
 };
 use crate::otio;
 use crate::time::{Rational, TimeSpec, format_timecode, rescale};
@@ -683,9 +683,22 @@ fn spread(
         let ti = target(p, inner, n, (host.start, host.end()), lay)?;
         put_back(p, (ti, lay), inner, parts, &mut made);
     }
+    let keyed = |c: &Clip| c.speed.as_ref().is_some_and(|s| s.sections.len() > 1);
+    let mode = keyed(heard).then(|| {
+        heard
+            .audio
+            .as_ref()
+            .map_or(ElasticWave::Voice, |a| a.elastic_wave)
+    });
     for id in &made {
         if let Some((ti, ci)) = p.find_clip(id) {
-            links.clip(&mut p.tracks[ti].clips[ci]);
+            let c = &mut p.tracks[ti].clips[ci];
+            links.clip(c);
+            if let (true, Some(w), Some(a)) = (keyed(c), mode, c.audio.as_mut())
+                && a.elastic_wave.is_off()
+            {
+                a.elastic_wave = w;
+            }
         }
     }
     Ok(made)

@@ -661,6 +661,13 @@ The bar and the Jobs button:
 - A click on the speed of a forward section keeps it in `TimelineView::section_list`. `Workspace::section_list` shows the list as a popup there.
 - Set opens `Workspace::section_window`. Both send `speed.set` at the first frame of the section (`SectionSpeed`).
 - The slip handle starts under the strip (`geometry::slip_handle`). Thus it does not cover the speeds.
+- On the Audio page, the Elastic View clip shows the strip also without speed keyframes (`geometry::elastic_strip`, `Look::elastic`).
+  - `geometry::elastic_target` finds the close button, a speed keyframe or an edge under the pointer (`OnElastic`). It comes before the fades and the volume line.
+  - A drag of a speed keyframe or an edge is `Gesture::Elastic`. It sends `speed.move`, and `Preview::elastic` draws the clip as it will be.
+  - `TimelineView::elastic_view` holds the timeline and the one clip that shows the controls. `gui.elastic_view` changes it, and `gui.state` gives it.
+  - A switch of timelines clears it (`Workspace::elastic_clip`).
+  - `TimelineView::elastic_key` holds the speed keyframe of a right-click. Remove Speed Keyframe in the clip menu sends `keyframes.remove` for it.
+  - Clear Timing Points opens `Workspace::clear_timing_dialog`. Clear sends `speed.clear`.
 
 **Subtitles.**
 

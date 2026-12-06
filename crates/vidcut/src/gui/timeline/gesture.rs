@@ -196,6 +196,11 @@ pub enum Gesture {
         clip: String,
         falling: bool,
     },
+    Elastic {
+        clip: String,
+        at: i64,
+        slide: bool,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -229,6 +234,15 @@ pub struct Preview {
     pub alone: bool,
     pub ripple: Ripple,
     pub fades: Option<Fades>,
+    pub elastic: Option<Elastic>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Elastic {
+    pub clip: String,
+    pub at: i64,
+    pub to: i64,
+    pub slide: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -251,6 +265,12 @@ impl Preview {
     pub fn moved(&self, p: &Project) -> Option<Project> {
         if !self.trims.is_empty() {
             return applied(p, &self.trims, self.alone, self.ripple).ok();
+        }
+        if let Some(e) = &self.elastic {
+            let mut moved = p.clone();
+            let clips = [e.clip.clone()];
+            vidcut_core::ops::speed::move_keyframe(&mut moved, &clips, e.at, e.to, e.slide).ok()?;
+            return Some(moved);
         }
         if self.marks.is_none()
             && self.source_marks.is_none()
@@ -422,6 +442,10 @@ impl Drag {
             Gesture::FadeCurve { clip, falling } => {
                 return fade_curve_preview(ctx, pos, clip, *falling);
             }
+            Gesture::Elastic { clip, at, slide } => {
+                let to = *at + (f64::from(pos.x - self.press.x) / ctx.scale.ppf).round() as i64;
+                return elastic_preview(clip, *at, to, *slide);
+            }
             _ => {}
         }
         let under = match hit_rows(ctx.project, ctx.rows, &ctx.scale, pos).1 {
@@ -500,7 +524,8 @@ impl Drag {
             | Gesture::NewKey { .. }
             | Gesture::KeyHandle { .. }
             | Gesture::FadeLength { .. }
-            | Gesture::FadeCurve { .. } => Preview::default(),
+            | Gesture::FadeCurve { .. }
+            | Gesture::Elastic { .. } => Preview::default(),
 
             Gesture::Subtitles { media, cues } => subtitles_preview(ctx, pos, media, cues),
             Gesture::Title { template, len } => {
@@ -1742,6 +1767,23 @@ fn fade_length_preview(ctx: &Ctx, pos: Pos2, clip: &str, falling: bool) -> Previ
     }
     let fade = old.map_or(SoundFade::linear(frames), |f| SoundFade { frames, ..f });
     fade_set(c, falling, Some(fade), json!({ "frames": frames }))
+}
+
+fn elastic_preview(clip: &str, at: i64, to: i64, slide: bool) -> Preview {
+    if to == at {
+        return Preview::default();
+    }
+    let params = json!({ "clips": [clip], "at": at, "to": to, "slide": slide });
+    Preview {
+        request: Some(command("speed.move", params)),
+        elastic: Some(Elastic {
+            clip: clip.to_string(),
+            at,
+            to,
+            slide,
+        }),
+        ..Preview::default()
+    }
 }
 
 fn fade_curve_preview(ctx: &Ctx, pos: Pos2, clip: &str, falling: bool) -> Preview {

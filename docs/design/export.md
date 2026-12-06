@@ -666,6 +666,9 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - Why: a fader preview ([playback](playback.md#sound)) can raise the lane with no new plan.
 - A clip with speed keyframes gives a sound piece for each section. A piece that plays on into the next section is `joined`.
   - `AudioMix` plays a run of joined pieces through one `Stretch`, with the speeds of all their sections (`Paced::mapped`).
+  - The `ElasticWave` of the clip sets the window of the `Stretch`. `GeneralPurpose` has a longer window than `Voice` and `Off`.
+  - At `Varispeed`, the `Stretch` resamples the source in place of the stretch. The pitch then changes with the speed.
+  - The pieces come from `Clip::heard`. At `Off`, a clip with speed keyframes gives one piece at 100%.
   - A run plays in one direction, forward or backward. Where the clip turns, a new run starts.
   - Over an ease, a piece has the speed of its frame on the curve (`Pace::rate`).
   - Thus a speed keyframe makes no de-click dip, and the pitch stays.

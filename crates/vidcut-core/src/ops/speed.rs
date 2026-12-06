@@ -1,7 +1,9 @@
 use super::keyframes::{Pick, picked_as};
-use super::{Refit, change_speed, check_source, linked, repaced, retimed, split_clip};
+use super::{
+    Refit, change_speed, check_source, clear_range, fitting, linked, repaced, retimed, split_clip,
+};
 use crate::error::{Error, Result};
-use crate::model::{Clip, Ease, Project, Section, Speed};
+use crate::model::{Clip, Ease, ElasticWave, Project, Section, Speed};
 use crate::render::source_frame;
 use crate::request::KeyTiming;
 
@@ -109,9 +111,22 @@ fn with(c: &Clip, mut map: Vec<Section>, skip: i64) -> Clip {
         skip,
         effect: None,
     };
-    n.source_in = offset(c) + crate::render::Pace::mapped(speed.sections.clone(), skip).shown();
+    if !c.unretimed() {
+        n.source_in = offset(c) + crate::render::Pace::mapped(speed.sections.clone(), skip).shown();
+    }
     n.speed = (speed.scalar() != Some(1.0)).then_some(speed);
+    if has_keys(&n)
+        && !has_keys(c)
+        && let Some(a) = n.audio.as_mut()
+        && a.elastic_wave.is_off()
+    {
+        a.elastic_wave = ElasticWave::Voice;
+    }
     n
+}
+
+fn has_keys(c: &Clip) -> bool {
+    c.speed.as_ref().is_some_and(|s| s.sections.len() > 1)
 }
 
 fn takes_keyframe(p: &Project, id: &str, t: i64) -> Result<Clip> {
@@ -437,7 +452,7 @@ fn eased(p: &Project, map: &mut [Section], i: usize, on: bool, [start, end]: [i6
 }
 
 fn keyed(c: &Clip) -> Result<()> {
-    if c.speed.as_ref().is_none_or(|s| s.sections.len() < 2) {
+    if !has_keys(c) {
         return Err(Error::invalid(format!("{} has no speed keyframes", c.id)));
     }
     Ok(())
@@ -501,4 +516,466 @@ pub fn ease_keyframes(p: &mut Project, ids: &[String], pick: &Pick, ease: Ease) 
         retimed(p, &c, n, c.duration, false, "with this ease")?;
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Grip {
+    Head,
+    Tail,
+    Key(usize),
+}
+
+fn clipped(mut map: Vec<Section>, skip: i64, end: i64) -> Vec<Section> {
+    let first = map.partition_point(|s| s.at < skip).saturating_sub(1);
+    map.drain(..first);
+    map[0].ease = None;
+    let n = 1 + map[1..].iter().take_while(|s| s.at <= end).count();
+    map.truncate(n);
+    map
+}
+
+fn grip(p: &Project, id: &str, t: i64, to: i64) -> Result<(Clip, Grip)> {
+    let c = clip_of(p, id)?;
+    let (map, skip) = sections(&c);
+    let map = clipped(map, skip, skip + c.duration);
+    let on: Vec<usize> = (1..map.len())
+        .filter(|&i| c.start + map[i].at - skip == t)
+        .collect();
+    let key = if to > t { on.last() } else { on.first() };
+    let edge = match t {
+        _ if t == c.start && to <= t => Some(Grip::Head),
+        _ if t == c.end() && to >= t => Some(Grip::Tail),
+        _ => None,
+    };
+    match (edge, key) {
+        (Some(g), _) => Ok((c, g)),
+        (None, Some(&i)) => Ok((c, Grip::Key(i))),
+        (None, None) if t == c.start => Ok((c, Grip::Head)),
+        (None, None) if t == c.end() => Ok((c, Grip::Tail)),
+        (None, None) => Err(Error::invalid(format!(
+            "{id} has no speed keyframe or edge at {}",
+            p.timecode(t)
+        ))),
+    }
+}
+
+fn room(c: &Clip, grip: Grip) -> (i64, i64) {
+    let (map, skip) = sections(c);
+    let end = skip + c.duration;
+    let map = clipped(map, skip, end);
+    match grip {
+        Grip::Key(i) => {
+            let lo = if i >= 2 { map[i - 1].at } else { skip };
+            let hi = map.get(i + 1).map_or(end, |n| n.at);
+            (lo - map[i].at, hi - map[i].at)
+        }
+        Grip::Head => (-c.start, c.duration - 1),
+        Grip::Tail => (1 - c.duration, i64::MAX / 4),
+    }
+}
+
+fn line(
+    c: &Clip,
+    map: &mut [Section],
+    i: usize,
+    (a, x): (i64, f64),
+    (b, y): (i64, f64),
+) -> Result<()> {
+    let v = if b == a {
+        1.0
+    } else {
+        (y - x) / (b - a) as f64
+    };
+    if v != 0.0 && !(v.is_finite() && Speed::RANGE.contains(&v.abs())) {
+        return Err(Error::invalid(format!(
+            "{} would play at {}% there: a section plays from 0.01% to 100000%",
+            c.id,
+            Speed::percent(v)
+        )));
+    }
+    map[i].speed = v;
+    map[i].from = x + (map[i].at - a) as f64 * v;
+    Ok(())
+}
+
+fn stretched(c: &Clip, map: &mut [Section], skip: i64, len: i64) -> Result<()> {
+    let r = len as f64 / c.duration as f64;
+    let first = pos(&map[0], skip);
+    let last = pos(&map[map.len() - 1], skip + c.duration);
+    let mut points = vec![(skip, first)];
+    for s in map[1..].iter_mut() {
+        s.at = skip + ((s.at - skip) as f64 * r).round() as i64;
+        s.ease = s.ease.map(|[a, b]| [a * r, b * r]);
+        points.push((s.at, s.from));
+    }
+    points.push((skip + len, last));
+    for i in 0..map.len() {
+        line(c, map, i, points[i], points[i + 1])?;
+    }
+    Ok(())
+}
+
+fn moved(p: &Project, c: &Clip, grip: Grip, d: i64, slide: bool) -> Result<Clip> {
+    let (map, skip) = sections(c);
+    let end = skip + c.duration;
+    let mut map = clipped(map, skip, end);
+    let first = pos(&map[0], skip);
+    let (mut start, mut duration) = (c.start, c.duration);
+    match grip {
+        Grip::Key(i) => {
+            let k = map[i].at + d;
+            let s = if slide {
+                pos(&map[index(&map, k)], k)
+            } else {
+                map[i].from
+            };
+            let left = if i >= 2 {
+                (map[i - 1].at, map[i - 1].from)
+            } else {
+                (skip, first)
+            };
+            let right = match map.get(i + 1) {
+                Some(r) => (r.at, r.from),
+                None => (end, pos(&map[i], end)),
+            };
+            line(c, &mut map, i - 1, left, (k, s))?;
+            map[i].at = k;
+            line(c, &mut map, i, (k, s), right)?;
+            if map[i].ease.is_some() {
+                map[i].ease = None;
+                eased(p, &mut map, i, true, [skip, end]);
+            }
+        }
+        Grip::Head => {
+            stretched(c, &mut map, skip, c.duration - d)?;
+            start += d;
+            duration -= d;
+        }
+        Grip::Tail => {
+            stretched(c, &mut map, skip, c.duration + d)?;
+            duration += d;
+        }
+    }
+    let mut n = with(c, map, skip);
+    (n.start, n.duration) = (start, duration);
+    Ok(n)
+}
+
+pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bool) -> Result<()> {
+    let mut why = None;
+    let mut targets = Vec::new();
+    for id in &linked::with_ties(p, ids) {
+        match grip(p, id, t, to) {
+            Ok(x) => targets.push(x),
+            Err(e) => {
+                why.get_or_insert(e);
+            }
+        }
+    }
+    if targets.is_empty() {
+        return Err(why.unwrap_or_else(|| Error::invalid("no clips")));
+    }
+    if slide && targets.iter().any(|(_, g)| !matches!(g, Grip::Key(_))) {
+        return Err(Error::usage(
+            "`slide` moves a speed keyframe, not the edge of a clip",
+        ));
+    }
+    let (mut lo, mut hi) = (i64::MIN, i64::MAX);
+    for (c, g) in &targets {
+        let (a, b) = room(c, *g);
+        (lo, hi) = (lo.max(a), hi.min(b));
+    }
+    if lo > hi {
+        return Err(Error::invalid(format!(
+            "the speed keyframe at {} has no room to move",
+            p.timecode(t)
+        )));
+    }
+    let d = (to - t).clamp(lo, hi);
+    if d == 0 {
+        return Ok(());
+    }
+    let mut made = Vec::new();
+    for (c, g) in targets {
+        let mut n = moved(p, &c, g, d, slide)?;
+        let keeps = matches!(g, Grip::Tail) && !ids.contains(&c.id);
+        if keeps {
+            n.duration = c.duration;
+        }
+        made.push((c, n, keeps));
+    }
+    for (c, n, keeps) in made {
+        let got = placed(p, &c, n, "with this move")?;
+        if got < 0 && !keeps {
+            return Err(Error::invalid(format!(
+                "{} has no media to play with this move",
+                c.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn placed(p: &mut Project, c: &Clip, mut n: Clip, how: &str) -> Result<i64> {
+    let want = n.duration;
+    n.duration = fitting(p, c, &n, want, how)?;
+    let (ti, _) = super::locate(p, &c.id)?;
+    if n.start < c.start {
+        clear_range(p, ti, n.start, c.start);
+    }
+    if n.end() > c.end() {
+        clear_range(p, ti, c.end(), n.end());
+    }
+    let got = n.duration;
+    repaced(p, c, n, got, how)?;
+    Ok(got - want)
+}
+
+fn curve_len(c: &Clip, want: f64) -> Option<i64> {
+    let first = c.sound_at(c.start as f64);
+    let gone = |k: i64| (c.sound_at((c.start + k) as f64) - first).abs();
+    let reach = |lo: i64, hi: i64| {
+        let (mut lo, mut hi) = (lo, hi);
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            match gone(mid) >= want {
+                true => hi = mid,
+                false => lo = mid,
+            }
+        }
+        match hi > 1 && want - gone(hi - 1) < gone(hi) - want {
+            true => hi - 1,
+            false => hi,
+        }
+    };
+    let pace = c.pace();
+    let (map, skip) = sections(c);
+    let mut marks = vec![0];
+    for (i, s) in map.iter().enumerate().skip(1) {
+        let k = s.at - skip;
+        marks.push(k);
+        if let Some([a, b]) = pace.bend(i).filter(|e| e.iter().all(|x| x.is_finite())) {
+            marks.extend([(k as f64 + a).floor() as i64, (k as f64 + b).ceil() as i64]);
+        }
+    }
+    marks.retain(|&k| k >= 0);
+    marks.sort_unstable();
+    marks.dedup();
+    let mut lo = 0;
+    for &k in &marks[1..] {
+        if gone(k) >= want {
+            return Some(reach(lo, k));
+        }
+        lo = k;
+    }
+    let v = pace.speed_at(lo);
+    if v == 0.0 {
+        return None;
+    }
+    let d = c.sound_at((c.start + lo) as f64) - first;
+    let x = ((want - d) / v).max((-want - d) / v);
+    Some(reach(lo, lo + x.ceil() as i64 + 1))
+}
+
+pub fn relength(p: &mut Project, id: &str, off: bool) -> Result<()> {
+    let c = clip_of(p, id)?;
+    if !has_keys(&c) || c.video {
+        return Ok(());
+    }
+    let mut n = c.clone();
+    let len = if off {
+        let first = c.sound_at(c.start as f64);
+        let at = first.max(0.0);
+        n.source_in = at.floor() as i64;
+        n.phase = at - at.floor();
+        (c.sound_at(c.end() as f64) - first).abs().round() as i64
+    } else {
+        let base = (c.source_in as f64 + c.phase - c.pace().sound(0.0)).max(0.0);
+        n.source_in = base.floor() as i64;
+        n.phase = base - base.floor();
+        curve_len(&n, c.duration as f64).unwrap_or(c.duration)
+    };
+    n.duration = len.max(1);
+    placed(p, &c, n, "with this mode")?;
+    Ok(())
+}
+
+pub fn clear(p: &mut Project, ids: &[String]) -> Result<()> {
+    let ties = linked::with_ties(p, ids);
+    let keyed: Vec<Clip> = ties
+        .iter()
+        .filter_map(|id| p.clip(id))
+        .filter(|c| has_keys(c))
+        .cloned()
+        .collect();
+    if keyed.is_empty() {
+        let id = ties.first().map_or("", String::as_str);
+        return Err(Error::invalid(format!("{id} has no speed keyframes")));
+    }
+    for c in keyed {
+        let h = c.heard();
+        let (a, b) = (h.sound_at(h.start as f64), h.sound_at(h.end() as f64));
+        let lo = a.min(b).max(0.0);
+        let mut n = c.clone();
+        n.speed = None;
+        n.source_in = lo.floor() as i64;
+        n.phase = lo - lo.floor();
+        n.duration = ((a - b).abs().round() as i64).max(1);
+        placed(p, &c, n, "at 100%")?;
+    }
+    for id in &ties {
+        if let Some((ti, ci)) = p.find_clip(id)
+            && let Some(a) = p.tracks[ti].clips[ci].audio.as_mut()
+        {
+            a.elastic_wave = ElasticWave::Off;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use crate::test_support::Fixture;
+
+    fn req(f: &mut Fixture, method: &str, params: Value) {
+        f.ok(json!({"method": method, "params": params}));
+    }
+
+    fn audio_id(f: &Fixture, index: usize) -> String {
+        f.editor.project().track("A1").unwrap().clips[index]
+            .id
+            .clone()
+    }
+
+    #[test]
+    fn split_at_elastic_wave_off_keeps_sound_and_restores_mode() {
+        let mut f = Fixture::new(&[(6.0, true)]);
+        let v = f.append("m1", 0, 150);
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [v], "param": "speed", "at": "120f"}),
+        );
+        req(
+            &mut f,
+            "speed.set",
+            json!({"clips": [v], "at": "0f", "speed": 2.0}),
+        );
+        req(
+            &mut f,
+            "speed.set",
+            json!({"clips": [v], "at": "60f", "speed": 0.5}),
+        );
+        let a = audio_id(&f, 0);
+        req(
+            &mut f,
+            "clip.set",
+            json!({"clips": [a], "elastic_wave": "off"}),
+        );
+        req(
+            &mut f,
+            "edit.split",
+            json!({"clips": [a], "at": "130f", "alone": true}),
+        );
+        let r_id = audio_id(&f, 1);
+        let r = f.editor.project().clip(&r_id).unwrap();
+        assert_eq!((r.start, r.duration, r.source_in), (130, 20, 130));
+        assert_eq!(r.heard().sound_at(130.0), 130.0);
+        req(
+            &mut f,
+            "clip.set",
+            json!({"clips": [r_id], "elastic_wave": "voice"}),
+        );
+        let r = f.editor.project().clip(&r_id).unwrap();
+        assert_eq!((r.source_in, r.duration), (130, 40));
+        assert!((r.sound_at(130.0) - 130.0).abs() < 1e-6);
+        assert!((r.sound_at(170.0) - 150.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn head_trim_left_at_elastic_wave_off_keeps_bounds_and_restores_mode() {
+        let mut f = Fixture::new(&[(24.0, true)]);
+        req(
+            &mut f,
+            "edit.overwrite",
+            json!({"media": "m1", "at": "100f", "range": "100f..250f"}),
+        );
+        let v = f.editor.project().track("V1").unwrap().clips[0].id.clone();
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [v], "param": "speed", "at": "160f"}),
+        );
+        req(
+            &mut f,
+            "speed.move",
+            json!({"clips": [v], "at": "160f", "to": "130f"}),
+        );
+        let a = audio_id(&f, 0);
+        req(
+            &mut f,
+            "clip.set",
+            json!({"clips": [a], "elastic_wave": "off"}),
+        );
+        req(
+            &mut f,
+            "edit.trim",
+            json!({"clip": a, "edge": "head", "by": "-60f", "alone": true}),
+        );
+        let c = f.editor.project().clip(&a).unwrap();
+        assert_eq!((c.start, c.duration, c.source_in), (40, 210, 40));
+        assert_eq!(c.heard().sound_at(40.0), 40.0);
+        req(
+            &mut f,
+            "clip.set",
+            json!({"clips": [a], "elastic_wave": "voice"}),
+        );
+        let c = f.editor.project().clip(&a).unwrap();
+        assert_eq!((c.source_in, c.duration), (40, 130));
+        assert!((c.sound_at(40.0) - 40.0).abs() < 1e-6);
+        assert!((c.sound_at(170.0) - 250.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn speed_move_on_linked_split_clip_at_off_keeps_audio_source() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let v = f.append("m1", 0, 120);
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [v], "param": "speed", "at": "60f"}),
+        );
+        req(
+            &mut f,
+            "keyframes.add",
+            json!({"clips": [v], "param": "speed", "at": "110f"}),
+        );
+        req(
+            &mut f,
+            "speed.move",
+            json!({"clips": [v], "at": "60f", "to": "80f"}),
+        );
+        let a = audio_id(&f, 0);
+        req(
+            &mut f,
+            "clip.set",
+            json!({"clips": [a], "elastic_wave": "off"}),
+        );
+        req(&mut f, "edit.split", json!({"clips": [v, a], "at": "100f"}));
+        let v_right = f.editor.project().track("V1").unwrap().clips[1].id.clone();
+        let a_right = audio_id(&f, 1);
+        let r = f.editor.project().clip(&a_right).unwrap();
+        assert_eq!(r.source_in, 100);
+        assert_eq!(r.heard().sound_at(100.0), 100.0);
+        req(
+            &mut f,
+            "speed.move",
+            json!({"clips": [v_right], "at": "110f", "to": "105f"}),
+        );
+        let r = f.editor.project().clip(&a_right).unwrap();
+        assert_eq!(r.source_in, 100);
+        assert_eq!(r.heard().sound_at(100.0), 100.0);
+    }
 }

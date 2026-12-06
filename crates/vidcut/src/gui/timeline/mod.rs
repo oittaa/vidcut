@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vidcut_core::automation::Param;
 use vidcut_core::model::{
-    ADAPTIVE_MOST, Clip, ClipCache, ClipRetime, Ease, MarkPart, PictureTool, PictureTransition,
-    Project, Speed, Track, TrackFormat, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
+    ADAPTIVE_MOST, Clip, ClipCache, ClipRetime, Ease, ElasticWave, MarkPart, PictureTool,
+    PictureTransition, Project, Speed, Track, TrackFormat, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
 };
 use vidcut_core::ops::implied::Implied;
 use vidcut_core::ops::{self, Edge, MAIN};
@@ -436,6 +436,9 @@ pub struct TimelineView {
     pub keys: Vec<(String, i64)>,
     pub keys_copied: Option<String>,
     pub key_menu: Option<(bool, String, i64)>,
+    pub elastic_key: Option<(String, i64)>,
+    pub elastic_view: Option<(String, String)>,
+    pub clear_timing: Option<Vec<String>>,
     pub scrub_sent: Option<i64>,
     pub swipe: Option<(f64, Instant)>,
     pub smart: smart::Idle,
@@ -519,6 +522,9 @@ impl Default for TimelineView {
             keys: Vec::new(),
             keys_copied: None,
             key_menu: None,
+            elastic_key: None,
+            elastic_view: None,
+            clear_timing: None,
             scrub_sent: None,
             swipe: None,
             smart: smart::Idle::default(),
@@ -1008,6 +1014,7 @@ impl Workspace {
             lanes: self.effects_page.page == Page::Audio,
             layers: self.layers_shown(),
             volume: self.volume_shown(),
+            elastic: self.effects_page.page == Page::Audio,
             flags: match self.effects_page.page {
                 Page::Edit => o.shown_flags(),
                 _ => 0,
@@ -1140,6 +1147,10 @@ impl Workspace {
         };
         self.take_edit_only(ui);
         self.history_update(ui.ctx());
+        if self.timeline.elastic_view.is_some() && self.elastic_clip(&p).is_none() {
+            self.timeline.elastic_view = None;
+        }
+        self.clear_timing_dialog(ui.ctx());
         self.timeline_toolbar(ui, &p);
         let trimmed = self.trim_drawn(&p);
         let before = match trimmed {
@@ -1340,6 +1351,7 @@ impl Workspace {
             }
             _ => None,
         };
+        let elastic_view = self.elastic_clip(drawn).map(str::to_string);
         let assets = Assets {
             waveforms: &waveforms,
             tiles: tiles.as_ref(),
@@ -1352,6 +1364,7 @@ impl Workspace {
             sync: &sync,
             pointer,
             fading: fading.as_deref(),
+            elastic_view: elastic_view.as_deref(),
         };
         let overview = Assets {
             audio_trim: &[],
@@ -1663,7 +1676,7 @@ impl Workspace {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                     None
                 }
-                Gesture::FadeLength { .. } => {
+                Gesture::FadeLength { .. } | Gesture::Elastic { .. } => {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     None
                 }
@@ -1715,6 +1728,17 @@ impl Workspace {
                 }
                 if self.automation_hover(ui, &p, rows, scale, pos) {
                     continue;
+                }
+                match self.elastic_on(&p, rows, scale, pos, false) {
+                    Some((_, geometry::OnElastic::Key(_) | geometry::OnElastic::Edge(_))) => {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                        continue;
+                    }
+                    Some((_, geometry::OnElastic::Close)) => {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        continue;
+                    }
+                    _ => {}
                 }
                 if let Some((_, on)) = self.fade_on(&p, rows, scale, pos, false) {
                     ui.ctx().set_cursor_icon(match on {
@@ -3625,6 +3649,23 @@ impl Workspace {
             )
         } else if let Some(g) = self.cue_gesture(p, rows, &scale, press, upper, mods.command) {
             g
+        } else if let Some(g) =
+            self.elastic_on(p, rows, &scale, press, upper)
+                .and_then(|(clip, on)| match on {
+                    geometry::OnElastic::Key(at) => Some(Gesture::Elastic {
+                        clip,
+                        at,
+                        slide: mods.command,
+                    }),
+                    geometry::OnElastic::Edge(at) => Some(Gesture::Elastic {
+                        clip,
+                        at,
+                        slide: false,
+                    }),
+                    geometry::OnElastic::Close | geometry::OnElastic::Clip(_) => None,
+                })
+        {
+            g
         } else if let Some((track, at, end, x, sound)) = rows.at(press.y).and_then(|r| {
             let t = p.track(&r.track)?;
             let (at, end) = geometry::fade_edge_at(p, t, &scale, &r.rect, press)?;
@@ -3825,6 +3866,75 @@ impl Workspace {
             last: press.y,
             span: geometry::volume_span(band),
             at,
+        }
+    }
+
+    fn elastic_on(
+        &self,
+        p: &Project,
+        rows: &Rows,
+        scale: &Scale,
+        pos: Pos2,
+        upper: bool,
+    ) -> Option<(String, geometry::OnElastic)> {
+        if upper || self.effects_page.page != Page::Audio {
+            return None;
+        }
+        let r = rows.at(pos.y)?;
+        let t = p.track(&r.track)?;
+        geometry::elastic_target(t, scale, &r.rect, pos, self.elastic_clip(p))
+    }
+
+    pub(crate) fn elastic_clip(&self, p: &Project) -> Option<&str> {
+        let (timeline, clip) = self.timeline.elastic_view.as_ref()?;
+        (p.open_id() == Some(timeline.as_str())).then_some(clip.as_str())
+    }
+
+    fn view_elastic(&mut self, p: &Project, clip: Option<&str>) {
+        self.timeline.elastic_view = p
+            .open_id()
+            .zip(clip)
+            .map(|(t, c)| (t.to_string(), c.to_string()));
+    }
+
+    pub(crate) fn show_elastic(&mut self, clip: Option<String>) -> Result<(), String> {
+        let p = self.project().ok_or("Open a project first")?;
+        if let Some(id) = &clip {
+            let c = p.clip(id).ok_or_else(|| format!("there is no clip {id}"))?;
+            if !geometry::elastic(c) {
+                return Err(format!("{id} has Elastic Wave off"));
+            }
+        }
+        let open = p.open_id().map(str::to_string);
+        self.timeline.elastic_view = open.zip(clip);
+        Ok(())
+    }
+
+    fn clear_timing_dialog(&mut self, ctx: &egui::Context) {
+        let Some(clips) = self.timeline.clear_timing.clone() else {
+            return;
+        };
+        let mut answer = None;
+        let modal = egui::Modal::new(egui::Id::unique("clear-timing-points")).show(ctx, |ui| {
+            ui.set_width(super::dialog::WIDTH);
+            ui.heading("Clear Timing Points?");
+            super::dialog::footer(ui, |ui| {
+                if super::dialog::main_button(ui, "Clear", true) {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if super::workspace::escape_cancels(ctx, &modal) {
+            answer = Some(false);
+        }
+        if let Some(clear) = answer {
+            self.timeline.clear_timing = None;
+            if clear {
+                self.send("speed.clear", json!({ "clips": clips }));
+            }
         }
     }
 
@@ -4157,8 +4267,16 @@ impl Workspace {
             });
         if resp.secondary_clicked() {
             self.timeline.ruler_menu = None;
+            self.timeline.elastic_key = resp
+                .interact_pointer_pos()
+                .and_then(|pos| self.elastic_on(p, rows, &scale, pos, upper))
+                .and_then(|(clip, on)| match on {
+                    geometry::OnElastic::Key(at) => Some((clip, at)),
+                    _ => None,
+                });
         }
         if resp.secondary_clicked()
+            && self.timeline.elastic_key.is_none()
             && let Some((clip, f)) = key_hit.clone()
         {
             if !self.timeline.keys.contains(&(clip.clone(), f)) {
@@ -4256,6 +4374,25 @@ impl Workspace {
                 anchor: l.rect,
             });
             return;
+        }
+        if !on_ruler
+            && resp.clicked()
+            && let Some((clip, on)) = self.elastic_on(p, rows, &scale, pos, upper)
+        {
+            match on {
+                geometry::OnElastic::Close => {
+                    self.timeline.elastic_view = None;
+                    return;
+                }
+                geometry::OnElastic::Clip(at) if mods.command => {
+                    self.send(
+                        "keyframes.add",
+                        json!({ "clips": [clip], "param": "speed", "at": at }),
+                    );
+                    return;
+                }
+                _ => {}
+            }
         }
         let what = hit_rows(p, rows, &scale, pos).1;
         let faded = rows
@@ -5045,6 +5182,9 @@ impl Workspace {
                 ui.close();
             }
         }
+        if self.effects_page.page == Page::Audio && c.takes_speed() && !sounding.is_empty() {
+            self.elastic_menu(ui, &sounding);
+        }
         if let Some(first) = sounding.first() {
             let heard = self
                 .project()
@@ -5098,6 +5238,77 @@ impl Workspace {
         self.render_cache_menu(ui, &clips);
         self.cached_effects_menu(ui, c);
         self.audio_channel_menu(ui, c);
+    }
+
+    fn elastic_menu(&mut self, ui: &mut egui::Ui, sounding: &[String]) {
+        let Some(p) = self.project_shared() else {
+            return;
+        };
+        let Some(first) = sounding.first() else {
+            return;
+        };
+        let waves: Vec<ElasticWave> = sounding
+            .iter()
+            .filter_map(|id| p.clip(id)?.audio.as_ref().map(|a| a.elastic_wave))
+            .collect();
+        let current = waves
+            .first()
+            .copied()
+            .filter(|w| waves.iter().all(|x| x == w));
+        let shown = self
+            .elastic_clip(&p)
+            .is_some_and(|v| sounding.iter().any(|id| id == v));
+        let keyed = sounding
+            .iter()
+            .filter_map(|id| p.clip(id))
+            .any(|c| !geometry::elastic_keys(c).is_empty());
+        let key = self
+            .timeline
+            .elastic_key
+            .clone()
+            .filter(|(clip, _)| sounding.contains(clip));
+        ui.separator();
+        ui.menu_button("Elastic Wave", |ui| {
+            for w in ElasticWave::ALL {
+                if ui.selectable_label(current == Some(w), w.title()).clicked() {
+                    if current != Some(w) {
+                        self.send("clip.set", json!({ "clips": sounding, "elastic_wave": w }));
+                    }
+                    if !w.is_off() {
+                        self.view_elastic(&p, Some(first));
+                    } else if shown {
+                        self.timeline.elastic_view = None;
+                    }
+                    ui.close();
+                }
+            }
+            if current.is_none_or(|w| w.is_off()) {
+                return;
+            }
+            ui.separator();
+            if ui.selectable_label(shown, "Elastic View").clicked() {
+                self.view_elastic(&p, (!shown).then_some(first.as_str()));
+                ui.close();
+            }
+            if ui
+                .add_enabled(keyed, egui::Button::new("Clear Timing Points"))
+                .clicked()
+            {
+                self.timeline.clear_timing = Some(sounding.to_vec());
+                ui.close();
+            }
+            if ui
+                .add_enabled(key.is_some(), egui::Button::new("Remove Speed Keyframe"))
+                .clicked()
+                && let Some((clip, at)) = &key
+            {
+                self.send(
+                    "keyframes.remove",
+                    json!({ "clips": [clip], "param": "speed", "at": [at] }),
+                );
+                ui.close();
+            }
+        });
     }
 
     fn render_cache_menu(&mut self, ui: &mut egui::Ui, clips: &[String]) {
