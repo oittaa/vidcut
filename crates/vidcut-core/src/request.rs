@@ -1189,6 +1189,21 @@ pub enum Request {
         #[serde(default)]
         at: Option<TimeSpec>,
     },
+    /// Replace (F11): the frame `source_at` of the media goes on the frame
+    /// `at` of the timeline. The new clip fills the timeline In–Out, else the
+    /// clip at `at` on the target track, else it has all of the media. The
+    /// source marks do not count. Nothing moves, and the playhead stays. The
+    /// marks clear after the edit.
+    #[serde(rename = "edit.replace_clip")]
+    EditReplaceClip {
+        #[serde(flatten)]
+        source: SourceParams,
+        /// The frame of the timeline. Default: the playhead.
+        #[serde(default)]
+        at: Option<TimeSpec>,
+        /// The frame of the media, from its start, that goes on `at`.
+        source_at: TimeSpec,
+    },
     /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at
     /// `at`. In and Out cut the clip to their length. Past the end of V1, it
     /// leaves a gap. The marks clear after the edit.

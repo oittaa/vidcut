@@ -2431,12 +2431,13 @@ impl Workspace {
                 r
             }
             Toolbar::Replace => {
-                let text = RichText::new(icon::REPLACE_CLIP).size(15.0);
-                let r = ui.add_enabled(false, egui::Button::selectable(false, text));
-                r.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::Button, false, false, "Replace Clip")
-                });
-                r.on_disabled_hover_text("Replace Clip")
+                let tip = named(self, "Replace Clip", Action::ReplaceClip);
+                let r =
+                    icon_toggle(ui, icon::REPLACE_CLIP, "Replace Clip", false).on_hover_text(tip);
+                if r.clicked() {
+                    self.replace_clip();
+                }
+                r
             }
             Toolbar::Snap => {
                 let tip = named(self, "Snap", Action::Snapping);
@@ -3856,6 +3857,7 @@ impl Workspace {
             .cloned()
             .collect();
         d.drag.fine = ui.input(|i| i.modifiers.shift);
+        d.drag.keys = ui.input(|i| i.modifiers);
         let (preview, request) = {
             let ctx = self.ctx_for(p, d.upper, layout, Some(&snap), &picked);
             let preview = d.drag.update(pos, now, &ctx);
@@ -5021,7 +5023,12 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn start_media_drag(&mut self, media: &str, range: (i64, i64), press: Pos2) {
+    pub(crate) fn start_media_drag(
+        &mut self,
+        (media, range): (&str, (i64, i64)),
+        rest: Vec<(String, (i64, i64))>,
+        press: Pos2,
+    ) {
         if range.1 <= range.0 {
             return;
         }
@@ -5033,6 +5040,7 @@ impl Workspace {
                     range,
                     video_only: self.video_only,
                     audio_only: self.audio_only,
+                    rest,
                 },
                 press,
             ),

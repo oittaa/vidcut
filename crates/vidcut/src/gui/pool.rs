@@ -291,6 +291,14 @@ pub(super) fn shown_media<'a>(p: &'a Project, view: &PoolView, search: &str) -> 
         .collect()
 }
 
+fn marked(p: &Project, m: &Media) -> (i64, i64) {
+    let frames = p.clip_frames(m);
+    (
+        m.marks.mark_in.unwrap_or(0),
+        m.marks.mark_out.unwrap_or(frames),
+    )
+}
+
 fn chosen(clicked: Option<&str>, selected: &[String]) -> Option<String> {
     clicked
         .filter(|id| selected.iter().any(|s| s == id))
@@ -2136,12 +2144,24 @@ impl Workspace {
         if resp.drag_started()
             && let Some(press) = resp.ctx.input(|i| i.pointer.press_origin())
         {
-            let frames = self.project().map_or(0, |p| p.clip_frames(m));
-            let range = (
-                m.marks.mark_in.unwrap_or(0),
-                m.marks.mark_out.unwrap_or(frames),
-            );
-            self.start_media_drag(&m.id, range, press);
+            let Some(p) = self.project() else {
+                return;
+            };
+            let picked = &self.snap.selection.media;
+            let mut all: Vec<(String, (i64, i64))> =
+                match self.effects_page.page == Page::Edit && picked.contains(&m.id) {
+                    true => shown_media(p, &self.snap.pool, &self.search)
+                        .into_iter()
+                        .filter(|x| x.subtitles.is_none() && picked.contains(&x.id))
+                        .map(|x| (x.id.clone(), marked(p, x)))
+                        .collect(),
+                    false => vec![(m.id.clone(), marked(p, m))],
+                };
+            if all.is_empty() {
+                return;
+            }
+            let (first, range) = all.remove(0);
+            self.start_media_drag((&first, range), all, press);
             return;
         }
         if resp.double_clicked() {

@@ -4572,6 +4572,41 @@ fn edited(
             p.marks = Default::default();
             clip_ids(&ids)
         }
+        Request::EditReplaceClip {
+            source: src,
+            at,
+            source_at,
+        } => {
+            if src.media.is_empty()
+                || src.tape
+                || src.compound.is_some()
+                || src.generator.is_some()
+                || src.adjustment
+                || src.range.is_some()
+            {
+                return Err(Error::usage(
+                    "Replace takes `media` and `source_at`, with no range",
+                ));
+            }
+            let at = match at {
+                Some(t) => Some(resolve(p, t, playhead)?),
+                None => playhead,
+            };
+            let at = need(at, "at")?;
+            let mut s = source(p, src)?;
+            let media = p.pooled(&src.media).expect("source finds it");
+            let whole = (0, p.clip_frames(media));
+            let frame = media_context(p, media, None).resolve(source_at)?;
+            if !(whole.0..whole.1).contains(&frame) {
+                return Err(Error::invalid("source_at is outside the media"));
+            }
+            let ((aligned, _), _) = p.on_timeline(media, (frame, frame + 1));
+            let ((lo, hi), phase) = p.on_timeline(media, whole);
+            s.range = (lo, hi.min(p.media_limit(media)));
+            s.phase = phase;
+            let ids = ops::replace_clip(p, &s, at, aligned)?;
+            clip_ids(&ids)
+        }
         Request::EditOverwrite {
             source: src,
             at,

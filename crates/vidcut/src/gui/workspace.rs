@@ -1197,6 +1197,15 @@ impl Workspace {
         }
     }
 
+    pub(super) fn replace_clip(&mut self) {
+        let Some((media, frame)) = self.snap.source_at().map(|(m, f)| (m.to_string(), f)) else {
+            self.say("Open a clip in the Source Viewer first");
+            return;
+        };
+        let source = json!({ "media": media, "source_at": format!("{frame}f") });
+        self.edit_from("edit.replace_clip", vec![source]);
+    }
+
     pub(super) fn edit_from(&mut self, method: &str, sources: Vec<Value>) {
         let playhead = self.snap.timeline.position;
         let multi = self.multi_on();
@@ -1213,9 +1222,10 @@ impl Workspace {
                     }
                 }
                 "edit.append" if edit => s["across"] = json!(true),
-                "edit.overwrite" | "edit.ripple_overwrite" | "edit.fit_to_fill" => {
-                    s["at"] = json!(playhead)
-                }
+                "edit.overwrite"
+                | "edit.ripple_overwrite"
+                | "edit.fit_to_fill"
+                | "edit.replace_clip" => s["at"] = json!(playhead),
                 "edit.place_on_top" => {
                     s["at"] = json!(playhead);
                     s["to_edit"] = json!(cut);
@@ -2245,6 +2255,9 @@ impl Workspace {
         let edit_page = self.effects_page.page == Page::Edit;
         if edit_page && fired.pressed(Action::FitToFill) {
             self.edit_function("edit.fit_to_fill");
+        }
+        if edit_page && fired.pressed(Action::ReplaceClip) {
+            self.replace_clip();
         }
         for (action, method) in [
             (

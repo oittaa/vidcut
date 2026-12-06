@@ -4948,6 +4948,7 @@ impl Live {
                     | Request::EditOverwrite { .. }
                     | Request::EditRippleOverwrite { .. }
                     | Request::EditFitToFill { .. }
+                    | Request::EditReplaceClip { .. }
                     | Request::EditPlaceOnTop { .. }
                     | Request::EditSourceOverwrite { .. }
             )
