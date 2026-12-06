@@ -226,6 +226,15 @@ pub fn cache_reasons(rect: Rect, scale: &Scale, line: &[Part], pos: Pos2) -> Opt
     })
 }
 
+pub(crate) fn preview_mark(painter: &Painter, x: f32, top: f32, bottom: f32) {
+    let color = theme::colors().clip.lerp_to_gamma(Color32::WHITE, 0.5);
+    let stroke = Stroke::new(1.5, color);
+    painter.line_segment([pos2(x, top), pos2(x, bottom)], stroke);
+    for y in [top, bottom] {
+        painter.line_segment([pos2(x - 3.0, y), pos2(x + 3.0, y)], stroke);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn ruler(
     painter: &Painter,
@@ -233,6 +242,7 @@ pub fn ruler(
     scale: &Scale,
     p: &Project,
     smart: Option<&super::smart::Smart>,
+    preview: Option<i64>,
     compact: bool,
 ) {
     painter.rect_filled(rect, CornerRadius::ZERO, theme::colors().panel_dark);
@@ -283,6 +293,10 @@ pub fn ruler(
                 ));
             }
         }
+    }
+    if let Some(f) = preview {
+        let top = rect.bottom() - super::geometry::MARK_BAND;
+        preview_mark(painter, scale.xf(f), top, rect.bottom() - 1.0);
     }
     let (w, h, shoulder, tip, dot) = match compact {
         true => (4.0, 11.0, 5.5, 1.5, 1.4),
