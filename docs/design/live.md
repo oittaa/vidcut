@@ -509,6 +509,20 @@ The bar and the Jobs button:
   - `Workspace::multiview_view` draws them with the cells of the two-up.
   - A Selection tool drag of a clip end, and a drag of an audio edit, give one frame of the whole timeline. `Workspace::draw_whole` draws it.
 
+**Timeline view of the Edit page** ([spec](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823-1258-1260)).
+
+- `crates/vidcut/src/gui/timeline/view.rs` holds the Timeline View Options of the Edit page. `Options` keeps them in `timeline.json`.
+- `TimelineView::heights` holds a `TrackHeights` for each timeline and compound clip, by its id: the height of each kind and of single tracks.
+- `Workspace::row_height` gives the height of a track. It is the height of that track, else the height of its kind (`Workspace::kind_row`).
+  - With Display Audio Waveforms off, an audio track has `LEAST_ROW`.
+- `Rows::layout` takes the heights as `Heights`. On the Edit page, `fit` is off: the tracks keep their heights, and the rows scroll.
+- `TimelineView::heights` is not kept between runs. `Workspace::track_dividers` drops the heights of removed timelines, compound clips and tracks.
+- `Workspace::track_dividers` adds a strip on the top edge of each track header, after the headers. A drag of the strip sets the height of that track.
+- `Workspace::height_wheel` takes Shift and the wheel before `Workspace::wheel` scrolls.
+- `Workspace::view_drag` runs before `Workspace::start_drag`. A middle drag pans. A drag of the head of the fixed playhead sets `Options::fixed_at`, which `Workspace::fixed_x` reads.
+- `Workspace::pointer_playhead` moves the playhead to the pointer while the Skim key is held.
+- `paint::Wave` carries the Audio View Options. `paint::Strip` gets the tiles for `ClipView::Filmstrip` and `ClipView::Thumbnail`.
+
 **Edit page tools** ([spec §8.6](../spec/editing.md#86-trimming-pp-693-716-718-726732)).
 
 - `TimelineView::tool` holds the tool of the Edit page (`EditTool`). The toolbar, the A, T and B keys and `gui.edit_tool` set it. It is not kept between runs.
@@ -520,6 +534,14 @@ The bar and the Jobs button:
   - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` acts on the tracks of the trimmed clips and each unlocked track with Sync Lock on. It takes the trimmed frames out of them, or opens the same room there.
   - On a track with a trimmed clip or a clip linked to it, this occurs at the edge of that clip. A J-cut or an L-cut stays. The other tracks use the edge of the clip given.
 - A drag of the lower half of a clip with the Trim tool is `Gesture::Slide`. It sends `edit.slide` in the limits of `ops::slide_room`.
+  - When the clip is selected, all the selected clips slide. `ops::slide` moves each block of touching clips on a track as one.
+- A drag near the edge of a gap with the Trim tool is `Gesture::GapTrim`. It sends `edit.ripple_gap`, and `ops::ripple_gap` takes frames out or opens room on the tracks that a ripple trim moves.
+- A marquee with the Trim tool selects edits (`Gesture::Marquee` with `edits`). `Preview::edits` holds the edits under the box until the release.
+  - It takes each edge of a clip in the box as an edit with both sides. With Linked Selection on, `linked_edits` adds the edits of the linked clips.
+  - Next to a gap, `edits::Cut::of` gives `Cut::GapTail` or `Cut::GapHead`. On the Edit page it sends `edit.roll`, and the gap takes the change. With `Ripple::Setting` it trims as before.
+- `TimelineView::tool_hold` holds the tool before A or T. When the key comes up after a drag, that tool comes back.
+- E sends the trims of the selected edits to the playhead. With the Trim tool and edits at different frames, it sends one `apply`. The ripple of the lead track goes first, then `edit.trim` with `to` for the other edits.
+- Trim Start and Trim End send `edit.trim_to_playhead` with `across`. `ops::trim_to_across` trims the clips under the playhead on the tracks with Auto Select on.
 - A click with Blade sends `edit.split` with the clip and the frame under the pointer. With Snap on, the cut snaps to the playhead within `SNAP_PX`, as the other timeline snaps do. The hover line shows the frame and its timecode.
 
 **Trims of the selected edits.**
@@ -979,6 +1001,12 @@ The bar and the Jobs button:
   - `Act::Drag` stops a drag at the start of `SpeedDialog::PERCENT`.
   - The Ease row shows `ops::speed::section_eases` and sends `speed.ease` for each clip (`Workspace::ease_sections`).
   - `speed_keys` draws the diamond and the arrows of the header. They act as the keyframe buttons of the picture and volume fields.
+- `Workspace::speed_tools` draws the Speed tool of the viewer's Tools row (`Overlay::Speed`). It acts on the clip of the Tools row (`Workspace::paced_of`).
+  - Its keyframe buttons and Reset go through `Workspace::inspect`, as in `speed_section`.
+  - Speed and Duration keep a dragged value in the temp data of their own `egui::Ui`. Duration sends its value through `Workspace::put`.
+  - Why: the Inspector's fields share one held value. With the Inspector open, two Duration fields would release the drag of each other.
+  - Speed is a multiplier, and a negative value plays backward. `Workspace::send_factor` sends the direction and the speed in one request.
+  - Why: a separate direction and speed would be two undo steps.
 - `Workspace::stabilization_section` shows the Stabilization section for the selected clips that take a stabilization (`ops::picture::steadies`).
   - Each change sends `picture.set` with `stabilization` for all of them. Reset sends `picture.clear`.
   - A dragged number keeps its value in `Drag` until the release. Thus one drag is one undo step.
