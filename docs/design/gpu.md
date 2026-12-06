@@ -293,6 +293,13 @@ The scaler of macOS (`macos`):
 - The last pair stays on the GPU with its features. Why: the frames between one pair share them.
 - AI Fast is RIFE 4.25 (`rife`). AI Slow is EMA-VFI (`ema`). Frame Blend mixes on the same device (`Ops::combine`).
 - EMA-VFI plans its work buffers in a pool (`ops::arena`), and refines in bands of rows (`ema::Pair`).
+- On a device with `SHADER_F16`, EMA-VFI keeps its features, its attention buffers and its UNet layers as 16-bit floats (`tensor_half`, `Carve::half_view`).
+  - Its weights are 16-bit floats too (`ops::conv_f16`, `ops::deconv_f16`). A layer keeps no second copy in 32-bit floats.
+  - The pictures, the warped pictures, the flow, the mask and the made frame stay 32-bit floats. Thus values outside 0..1 keep their full range.
+  - Why: 16-bit features need half the GPU memory, and the cooperative matrices take 16-bit inputs.
+  - When `VIDCUT_GPU_MATH` is `ref`, or without `SHADER_F16`, all its buffers and weights are 32-bit floats.
+- EMA-VFI pads layers with too few channels with zero weights (`pad_weights`). Thus nearly all of its multiplies run on the cooperative matrices.
+- One copy of the two pictures stays on the GPU, as they come (`Pair`). The flipped turn reads it through `Ops::copy_turned` and `Ops::warp_at_turned`.
 - The weights come from the authors' PyTorch files (`weights::Torch`).
 
 On macOS (`interpolate::macos`):
@@ -324,11 +331,17 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 
 `compute::ops` holds the layers of the neural networks that run in the shaders of vidcut. They are the frame interpolation, the slow face model, the model of people and vehicles ([analysis](analysis.md#subjects)), Auto Color (`auto_color::balance`, [export](export.md)) and the Magic Mask ([analysis](analysis.md#subject-masks)).
 
-- A `View` is a part of a buffer of 32-bit floats. The channels of a pixel are next to each other.
+- A `View` is a part of a buffer of 32-bit floats, or of 16-bit floats when its `half` is set. The channels of a pixel are next to each other.
 - `Ops::conv` is a convolution as a matrix multiply. The bias, a residual and the activation are in the same pass.
   - A `Res` adds the residual before the activation or after it. A ResNet block adds it before. A YOLOX bottleneck adds it after.
-  - Aligned 1×1 convolutions of `ops::conv_half` use `conv_coop_source` with `Kernels::with_half` when the off-screen device has `EXPERIMENTAL_COOPERATIVE_MATRIX`.
-  - They read 16-bit floats and keep 32-bit float sums. The Magic Mask uses them, while other models keep 32-bit floats (`ops::conv`).
+  - With `Kernels::with_half` on a device with `EXPERIMENTAL_COOPERATIVE_MATRIX`, convolutions with 16-bit weights run on cooperative matrices (`conv_coop_source`).
+    - The tiles are 16×16 or 8×8, as the device gives.
+    - A 1×1 convolution needs a multiple of 4 channels.
+    - Other convolutions and the parts of `Ops::deconv` need a multiple of two tiles of input channels. They read the input as an implicit matrix, one tap at a time.
+    - Layers with 64 or 32 output channels use narrower tiles. Why: wide tiles leave most of their columns empty.
+    - They read and write 16-bit or 32-bit floats, and keep 32-bit float sums.
+  - The Magic Mask uses the 1×1 convolutions of `ops::conv_half`. EMA-VFI uses `ops::conv_f16`. Other models keep 32-bit floats (`ops::conv`).
+  - When `VIDCUT_GPU_COOP` is `0`, the cooperative matrices are off. Then the 16-bit layers run in `CONV4` and `CONV`, with 16-bit loads.
   - `CONV4` loads four channels at a time. `Ops::conv` uses it when the input has a multiple of 16 channels and the output a multiple of 4.
   - Each `View` of a `CONV4` pass starts on a multiple of 4 floats, with a multiple of 4 floats for each pixel. Other convolutions use `CONV`.
 - `ops::layer` makes a `Layer` from the weights of a convolution.
@@ -341,6 +354,10 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 - An `Act` is the activation of a layer: none, leaky ReLU, PReLU, SiLU, GELU or sigmoid.
 - `ops::arena` plans the work buffers of a network. It refuses a buffer that is larger than the GPU takes.
 - `Ops::norm` normalizes across channels. It uses `NORM_SUBGROUP` when the device has `SUBGROUP`.
+- `Ops::copy`, `Ops::norm`, `Ops::windows`, `Ops::warp` and `Ops::dwconv` read 4-value vectors when their views start and step in multiples of 4.
+- `Ops::attend` of EMA-VFI gives each query four threads and an online softmax (`attend_fast_source`).
+  - Each thread reads a quarter of the channels as 4-value vectors.
+  - The four threads add their parts with subgroup shuffles when the device has `SUBGROUP`. Else they add them in workgroup memory.
 - `Kernels` compiles the shaders once for each `compute::Gpu`. The device must have the workgroup memory of `ops::SHARED`.
 - `compute::Gpu` caches bind groups in an `Lru` of `GROUPS_KEPT` entries. `Gpu::flush` clears it, while `Gpu::flush_keep` keeps it until `Gpu::clear_groups`.
 - A layer never reads and writes one buffer in one pass. Why: wgpu refuses a buffer that is bound as read-only and as writable in one dispatch.

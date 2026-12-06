@@ -1,4 +1,4 @@
-use crate::compute::{Gpu, bytes};
+use crate::compute::{Gpu, bytes, halves};
 use crate::error::{Error, Result};
 
 pub(crate) const SHARED: u32 = 16 * 1024;
@@ -13,6 +13,7 @@ pub(crate) struct View {
     pub(crate) c: u32,
     pub(crate) stride: u32,
     pub(crate) at: u32,
+    pub(crate) half: bool,
 }
 
 impl View {
@@ -63,6 +64,7 @@ pub(crate) struct Carve<'a> {
     dummy: &'a wgpu::Buffer,
     plan: &'a [usize],
     cap: u64,
+    half: bool,
     asked: Vec<(u64, u64, u64)>,
     live: Vec<usize>,
     time: u64,
@@ -71,8 +73,17 @@ pub(crate) struct Carve<'a> {
 
 impl Carve<'_> {
     pub(crate) fn view(&mut self, n: u32, h: u32, w: u32, c: u32) -> View {
-        let size = u64::from(n) * u64::from(h) * u64::from(w) * u64::from(c);
-        self.over |= size > self.cap;
+        self.view_as(n, h, w, c, false)
+    }
+
+    pub(crate) fn half_view(&mut self, n: u32, h: u32, w: u32, c: u32) -> View {
+        self.view_as(n, h, w, c, self.half)
+    }
+
+    fn view_as(&mut self, n: u32, h: u32, w: u32, c: u32, half: bool) -> View {
+        let elems = u64::from(n) * u64::from(h) * u64::from(w) * u64::from(c);
+        let size = (elems * if half { 2 } else { 4 }).next_multiple_of(16);
+        self.over |= elems > u64::from(u32::MAX) || size > self.cap;
         let i = self.asked.len();
         self.asked.push((size, self.time, u64::MAX));
         self.live.push(i);
@@ -91,6 +102,7 @@ impl Carve<'_> {
             c,
             stride: c,
             at: 0,
+            half,
         }
     }
 
@@ -139,17 +151,17 @@ pub(crate) fn arena<T>(
     plan: impl Fn(&mut Carve) -> T,
 ) -> Result<(Vec<wgpu::Buffer>, T)> {
     let limits = gpu.device.limits();
-    let cap = (limits
+    let cap = limits
         .max_storage_buffer_binding_size
-        .min(limits.max_buffer_size)
-        / 4)
-    .min(u64::from(u32::MAX));
+        .min(limits.max_buffer_size);
+    let half = gpu.f16();
     let dummy = gpu.buffer(16);
     let carve = |bufs, plan| Carve {
         bufs,
         dummy: &dummy,
         plan,
         cap,
+        half,
         asked: Vec::new(),
         live: Vec::new(),
         time: 0,
@@ -164,16 +176,25 @@ pub(crate) fn arena<T>(
         )));
     }
     let (sizes, slots) = slots(&c.asked);
-    let bufs: Vec<wgpu::Buffer> = sizes.iter().map(|&f| gpu.buffer(f as usize * 4)).collect();
+    let bufs: Vec<wgpu::Buffer> = sizes.iter().map(|&b| gpu.buffer(b as usize)).collect();
     let mut c = carve(&bufs, &slots);
     let t = plan(&mut c);
     Ok((bufs, t))
 }
 
 pub(crate) fn tensor(gpu: &Gpu, n: u32, h: u32, w: u32, c: u32) -> View {
-    let size = n as usize * h as usize * w as usize * c as usize * 4;
+    tensor_as(gpu, n, h, w, c, false)
+}
+
+pub(crate) fn tensor_half(gpu: &Gpu, n: u32, h: u32, w: u32, c: u32) -> View {
+    tensor_as(gpu, n, h, w, c, gpu.f16())
+}
+
+fn tensor_as(gpu: &Gpu, n: u32, h: u32, w: u32, c: u32, half: bool) -> View {
+    let bytes = (n as usize * h as usize * w as usize * c as usize * if half { 2 } else { 4 })
+        .next_multiple_of(16);
     View {
-        buf: gpu.buffer(size),
+        buf: gpu.buffer(bytes),
         base: 0,
         n,
         h,
@@ -181,6 +202,7 @@ pub(crate) fn tensor(gpu: &Gpu, n: u32, h: u32, w: u32, c: u32) -> View {
         c,
         stride: c,
         at: 0,
+        half,
     }
 }
 
@@ -218,7 +240,7 @@ pub(crate) struct Conv {
     pub(crate) pad: (i32, i32),
     pub(crate) dil: (u32, u32),
     pub(crate) cols: u32,
-    pub(crate) weights: wgpu::Buffer,
+    pub(crate) weights: Option<wgpu::Buffer>,
     pub(crate) weights_f16: Option<wgpu::Buffer>,
     pub(crate) bias: wgpu::Buffer,
     pub(crate) alpha: wgpu::Buffer,
@@ -247,6 +269,13 @@ impl Shape {
     }
 }
 
+#[derive(Clone, Copy)]
+enum WeightsMode {
+    F32,
+    Coop1x1,
+    F16Only,
+}
+
 pub(crate) fn conv(
     gpu: &Gpu,
     s: Shape,
@@ -255,7 +284,7 @@ pub(crate) fn conv(
     act: Act,
     alpha: Option<&[f32]>,
 ) -> Conv {
-    conv_inner(gpu, s, weights, bias, act, alpha, false)
+    conv_inner(gpu, s, weights, bias, act, alpha, WeightsMode::F32)
 }
 
 pub(crate) fn conv_half(
@@ -266,7 +295,18 @@ pub(crate) fn conv_half(
     act: Act,
     alpha: Option<&[f32]>,
 ) -> Conv {
-    conv_inner(gpu, s, weights, bias, act, alpha, true)
+    conv_inner(gpu, s, weights, bias, act, alpha, WeightsMode::Coop1x1)
+}
+
+pub(crate) fn conv_f16(
+    gpu: &Gpu,
+    s: Shape,
+    weights: &[f32],
+    bias: Option<&[f32]>,
+    act: Act,
+    alpha: Option<&[f32]>,
+) -> Conv {
+    conv_inner(gpu, s, weights, bias, act, alpha, WeightsMode::F16Only)
 }
 
 fn conv_inner(
@@ -276,7 +316,7 @@ fn conv_inner(
     bias: Option<&[f32]>,
     act: Act,
     alpha: Option<&[f32]>,
-    half: bool,
+    mode: WeightsMode,
 ) -> Conv {
     let (kh, kw) = s.k;
     let k = (kh * kw * s.cin) as usize;
@@ -301,21 +341,24 @@ fn conv_inner(
     if let Some(alpha) = alpha {
         a[..alpha.len()].copy_from_slice(alpha);
     }
-    let weights_f16 = (half
-        && gpu.coop_tile().is_some()
-        && kh == 1
-        && kw == 1
-        && s.stride == 1
-        && s.pad == (0, 0)
-        && s.cin.is_multiple_of(4)
-        && s.cout.is_multiple_of(4))
-    .then(|| {
-        let mut half = Vec::with_capacity(laid.len() * 2);
-        for &v in &laid {
-            half.extend_from_slice(&exr::prelude::f16::from_f32(v).to_le_bytes());
+    let (weights, weights_f16) = match mode {
+        WeightsMode::F16Only if gpu.f16() => (None, Some(gpu.upload(&halves(&laid)))),
+        WeightsMode::Coop1x1
+            if gpu.coop_tile().is_some()
+                && kh == 1
+                && kw == 1
+                && s.stride == 1
+                && s.pad == (0, 0)
+                && s.cin.is_multiple_of(4)
+                && s.cout.is_multiple_of(4) =>
+        {
+            (
+                Some(gpu.upload(&bytes(&laid))),
+                Some(gpu.upload(&halves(&laid))),
+            )
         }
-        gpu.upload(&half)
-    });
+        _ => (Some(gpu.upload(&bytes(&laid))), None),
+    };
     Conv {
         cin: s.cin,
         cout: s.cout,
@@ -325,7 +368,7 @@ fn conv_inner(
         pad: s.pad,
         dil: (s.dil, s.dil),
         cols,
-        weights: gpu.upload(&bytes(&laid)),
+        weights,
         weights_f16,
         bias: gpu.upload(&bytes(&b)),
         alpha: gpu.upload(&bytes(&a)),
@@ -441,6 +484,32 @@ pub(crate) fn deconv(
     act: Act,
     alpha: Option<&[f32]>,
 ) -> Deconv {
+    deconv_inner(gpu, cin, cout, weights, bias, act, alpha, false)
+}
+
+pub(crate) fn deconv_f16(
+    gpu: &Gpu,
+    cin: u32,
+    cout: u32,
+    weights: &[f32],
+    bias: Option<&[f32]>,
+    act: Act,
+    alpha: Option<&[f32]>,
+) -> Deconv {
+    deconv_inner(gpu, cin, cout, weights, bias, act, alpha, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deconv_inner(
+    gpu: &Gpu,
+    cin: u32,
+    cout: u32,
+    weights: &[f32],
+    bias: Option<&[f32]>,
+    act: Act,
+    alpha: Option<&[f32]>,
+    half: bool,
+) -> Deconv {
     let mut parts = Vec::new();
     for py in 0..2usize {
         for px in 0..2usize {
@@ -466,7 +535,12 @@ pub(crate) fn deconv(
                 pad: (pad(py), pad(px)),
                 dil: 1,
             };
-            parts.push(conv(gpu, shape, &w, bias, act, alpha));
+            let c = if half {
+                conv_f16(gpu, shape, &w, bias, act, alpha)
+            } else {
+                conv(gpu, shape, &w, bias, act, alpha)
+            };
+            parts.push(c);
         }
     }
     Deconv { parts }
@@ -475,7 +549,7 @@ pub(crate) fn deconv(
 pub(crate) struct Kernels {
     conv: wgpu::ComputePipeline,
     conv4: wgpu::ComputePipeline,
-    conv_coop: Option<(u32, wgpu::ComputePipeline)>,
+    conv_coop_tile: Option<u32>,
     wino_in: wgpu::ComputePipeline,
     wino_gemm: wgpu::ComputePipeline,
     wino_out: wgpu::ComputePipeline,
@@ -990,48 +1064,199 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
 }
 "#;
 
-fn conv_coop_source(tile: u32) -> String {
+fn conv_source(in_half: bool, out_half: bool, wts_half: bool) -> String {
+    let mut s = CONV.to_string();
+    if wts_half {
+        s = s
+            .replace("wts: array<vec4<f32>>;", "wts: array<vec4<f16>>;")
+            .replace(
+                "return wts[(k * cols + tn * 64u + (i % 16u) * 4u) / 4u];",
+                "return vec4<f32>(wts[(k * cols + tn * 64u + (i % 16u) * 4u) / 4u]);",
+            );
+    }
+    if in_half {
+        s = s.replace("src: array<f32>;", "src: array<f16>;").replace(
+            "return src[u(1u) + ((b * ih + u32(y)) * iw + u32(x)) * u(4u) + u(5u) + t.ci];",
+            "return f32(src[u(1u) + ((b * ih + u32(y)) * iw + u32(x)) * u(4u) + u(5u) + t.ci]);",
+        );
+    }
+    if out_half {
+        s = s
+            .replace("dst: array<f32>;", "dst: array<f16>;")
+            .replace("res: array<f32>;", "res: array<f16>;")
+            .replace(
+                "v += res[rb + ((b * oh + y) * ow + x) * rstr + rat + c];",
+                "v += f32(res[rb + ((b * oh + y) * ow + x) * rstr + rat + c]);",
+            )
+            .replace(
+                "dst[ob + ((b * oh + y) * ow + x) * ostr + oat + c] = v;",
+                "dst[ob + ((b * oh + y) * ow + x) * ostr + oat + c] = f16(v);",
+            );
+    }
+    if in_half || out_half || wts_half {
+        format!("enable f16;\n{HEADER}{s}")
+    } else {
+        format!("{HEADER}{s}")
+    }
+}
+
+fn conv4_source(in_half: bool, out_half: bool, wts_half: bool) -> String {
+    let mut s = CONV4.to_string();
+    if wts_half {
+        s = s
+            .replace("wts: array<vec4<f32>>;", "wts: array<vec4<f16>>;")
+            .replace("var pb0 = wts[bi];", "var pb0 = vec4<f32>(wts[bi]);")
+            .replace(
+                "var pb1 = wts[bi + 8u * c4];",
+                "var pb1 = vec4<f32>(wts[bi + 8u * c4]);",
+            )
+            .replace("pb0 = wts[bi + ob];", "pb0 = vec4<f32>(wts[bi + ob]);")
+            .replace(
+                "pb1 = wts[bi + ob + 8u * c4];",
+                "pb1 = vec4<f32>(wts[bi + ob + 8u * c4]);",
+            );
+    }
+    if in_half {
+        s = s
+            .replace("src: array<vec4<f32>>;", "src: array<vec4<f16>>;")
+            .replace(
+                "return src[(u(1u) + ((b * ih + u32(y)) * iw + u32(x)) * u(4u) + at) / 4u];",
+                "return vec4<f32>(src[(u(1u) + ((b * ih + u32(y)) * iw + u32(x)) * u(4u) + at) / 4u]);",
+            );
+    }
+    if out_half {
+        s = s
+            .replace("dst: array<vec4<f32>>;", "dst: array<vec4<f16>>;")
+            .replace("res: array<vec4<f32>>;", "res: array<vec4<f16>>;")
+            .replace(
+                "v += res[(u(30u) + pix * u(33u) + u(34u) + co) / 4u];",
+                "v += vec4<f32>(res[(u(30u) + pix * u(33u) + u(34u) + co) / 4u]);",
+            )
+            .replace(
+                "dst[(ob + pix * ostr + oat + co) / 4u] = v;",
+                "dst[(ob + pix * ostr + oat + co) / 4u] = vec4<f16>(v);",
+            );
+    }
+    if in_half || out_half || wts_half {
+        format!("enable f16;\n{HEADER}{s}")
+    } else {
+        format!("{HEADER}{s}")
+    }
+}
+
+fn conv_coop_source(
+    tile: u32,
+    n_mode: u32,
+    spatial: bool,
+    in_half: bool,
+    out_half: bool,
+) -> String {
     let pv = |i: u32| format!("p.v[{}u][{}u]", i / 4, i % 4);
-    let bm = 8 * tile;
-    let bn = 8 * tile;
+    let (sg_n_cnt, tiles_m_sg, tiles_n_sg): (u32, u32, u32) = match (tile, n_mode) {
+        (16, 2) => (1, 1, 2),
+        (16, 1) => (2, 2, 2),
+        _ => (2, 2, 4),
+    };
+    let bm = (8 / sg_n_cnt) * tiles_m_sg * tile;
+    let bn = sg_n_cnt * tiles_n_sg * tile;
     let bk = 2 * tile;
     let sa_stride = bk + 8;
     let sb_stride = bn + 8;
     let sa_elems = bm * sa_stride;
     let sb_elems = bk * sb_stride;
-    let sc_elems = 8 * tile * tile;
+    let sc_elems = 4 * tile * tile;
     let gk = bk / 4;
     let gn = bn / 4;
     let a_loads = (bm * gk) / 256;
     let b_loads = (bk * gn) / 256;
     let tile_sq = tile * tile;
     let mat = format!("coop_mat{tile}x{tile}");
+    let in_ty = if in_half { "f16" } else { "f32" };
+    let out_ty = if out_half { "f16" } else { "f32" };
+    let zero_in = if in_half {
+        "vec4<f16>(0.0h)"
+    } else {
+        "vec4<f32>(0.0)"
+    };
+    let k_lim = if spatial { "kk" } else { "cin" };
     let mut decl_a = String::new();
     let mut store_a = String::new();
     let mut fetch_a = String::new();
+    if spatial {
+        decl_a.push_str("    var ci0 = 0u;\n    var tap_x = 0u;\n    var tap_y = 0u;\n");
+        fetch_a.push_str(
+            "            ci0 += BK;\n\
+             if (ci0 >= cin) {\n\
+             ci0 = 0u;\n\
+             tap_x += 1u;\n\
+             if (tap_x >= kw) {\n\
+             tap_x = 0u;\n\
+             tap_y += 1u;\n\
+             }\n\
+             }\n\
+             let oy = i32(tap_y * dy);\n\
+             let ox = i32(tap_x * dx);\n",
+        );
+    }
     for j in 0..a_loads {
         let off = j * 256;
-        decl_a.push_str(&format!(
-            "    let ae{j} = li + {off}u;\n\
-             let ar{j} = ae{j} / {gk}u;\n\
-             let ac{j} = (ae{j} % {gk}u) * 4u;\n\
-             var pa{j} = vec4<f32>(0.0);\n\
-             if (m0 + ar{j} < m_all && ac{j} < cin) {{ pa{j} = src[(ib + (m0 + ar{j}) * istr + iat + ac{j}) / 4u]; }}\n"
-        ));
-        store_a.push_str(&format!(
-            "        let ha{j} = vec4<f16>(pa{j});\n\
-             sa[ar{j} * SA_STRIDE + ac{j}] = ha{j}.x;\n\
-             sa[ar{j} * SA_STRIDE + ac{j} + 1u] = ha{j}.y;\n\
-             sa[ar{j} * SA_STRIDE + ac{j} + 2u] = ha{j}.z;\n\
-             sa[ar{j} * SA_STRIDE + ac{j} + 3u] = ha{j}.w;\n"
-        ));
-        fetch_a.push_str(&format!(
-            "            if (m0 + ar{j} < m_all && kn + ac{j} < cin) {{\n\
-             pa{j} = src[(ib + (m0 + ar{j}) * istr + iat + kn + ac{j}) / 4u];\n\
-             }} else {{\n\
-             pa{j} = vec4<f32>(0.0);\n\
-             }}\n"
-        ));
+        if spatial {
+            decl_a.push_str(&format!(
+                "    let ae{j} = li + {off}u;\n\
+                 let ar{j} = ae{j} / {gk}u;\n\
+                 let ac{j} = (ae{j} % {gk}u) * 4u;\n\
+                 let am{j} = m0 + ar{j};\n\
+                 let aok{j} = am{j} < m_all;\n\
+                 let ab{j} = am{j} / per;\n\
+                 let arem{j} = am{j} % per;\n\
+                 let ay{j} = i32((arem{j} / qw) * sy) - py;\n\
+                 let ax{j} = i32((arem{j} % qw) * sx) - px;\n\
+                 var pa{j} = {zero_in};\n\
+                 if (aok{j} && ay{j} >= 0 && ax{j} >= 0 && ay{j} < i32(ih) && ax{j} < i32(iw)) {{\n\
+                 pa{j} = src[(ib + ((ab{j} * ih + u32(ay{j})) * iw + u32(ax{j})) * istr + iat + ac{j}) / 4u];\n\
+                 }}\n"
+            ));
+            fetch_a.push_str(&format!(
+                "            let yy{j} = ay{j} + oy;\n\
+                 let xx{j} = ax{j} + ox;\n\
+                 if (aok{j} && yy{j} >= 0 && xx{j} >= 0 && yy{j} < i32(ih) && xx{j} < i32(iw)) {{\n\
+                 pa{j} = src[(ib + ((ab{j} * ih + u32(yy{j})) * iw + u32(xx{j})) * istr + iat + ci0 + ac{j}) / 4u];\n\
+                 }} else {{\n\
+                 pa{j} = {zero_in};\n\
+                 }}\n"
+            ));
+        } else {
+            decl_a.push_str(&format!(
+                "    let ae{j} = li + {off}u;\n\
+                 let ar{j} = ae{j} / {gk}u;\n\
+                 let ac{j} = (ae{j} % {gk}u) * 4u;\n\
+                 var pa{j} = {zero_in};\n\
+                 if (m0 + ar{j} < m_all && ac{j} < cin) {{ pa{j} = src[(ib + (m0 + ar{j}) * istr + iat + ac{j}) / 4u]; }}\n"
+            ));
+            fetch_a.push_str(&format!(
+                "            if (m0 + ar{j} < m_all && kn + ac{j} < cin) {{\n\
+                 pa{j} = src[(ib + (m0 + ar{j}) * istr + iat + kn + ac{j}) / 4u];\n\
+                 }} else {{\n\
+                 pa{j} = {zero_in};\n\
+                 }}\n"
+            ));
+        }
+        if in_half {
+            store_a.push_str(&format!(
+                "        sa[ar{j} * SA_STRIDE + ac{j}] = pa{j}.x;\n\
+                 sa[ar{j} * SA_STRIDE + ac{j} + 1u] = pa{j}.y;\n\
+                 sa[ar{j} * SA_STRIDE + ac{j} + 2u] = pa{j}.z;\n\
+                 sa[ar{j} * SA_STRIDE + ac{j} + 3u] = pa{j}.w;\n"
+            ));
+        } else {
+            store_a.push_str(&format!(
+                "        let ha{j} = vec4<f16>(pa{j});\n\
+                 sa[ar{j} * SA_STRIDE + ac{j}] = ha{j}.x;\n\
+                 sa[ar{j} * SA_STRIDE + ac{j} + 1u] = ha{j}.y;\n\
+                 sa[ar{j} * SA_STRIDE + ac{j} + 2u] = ha{j}.z;\n\
+                 sa[ar{j} * SA_STRIDE + ac{j} + 3u] = ha{j}.w;\n"
+            ));
+        }
     }
     let mut decl_b = String::new();
     let mut store_b = String::new();
@@ -1043,7 +1268,7 @@ fn conv_coop_source(tile: u32) -> String {
              let br{j} = be{j} / {gn}u;\n\
              let bc{j} = (be{j} % {gn}u) * 4u;\n\
              var pb{j} = vec4<f16>(0.0h);\n\
-             if (br{j} < cin && n0 + bc{j} < cols) {{ pb{j} = wts[(br{j} * cols + n0 + bc{j}) / 4u]; }}\n"
+             if (br{j} < {k_lim} && n0 + bc{j} < cols) {{ pb{j} = wts[(br{j} * cols + n0 + bc{j}) / 4u]; }}\n"
         ));
         store_b.push_str(&format!(
             "        sb[br{j} * SB_STRIDE + bc{j}] = pb{j}.x;\n\
@@ -1052,66 +1277,128 @@ fn conv_coop_source(tile: u32) -> String {
              sb[br{j} * SB_STRIDE + bc{j} + 3u] = pb{j}.w;\n"
         ));
         fetch_b.push_str(&format!(
-            "            if (kn + br{j} < cin && n0 + bc{j} < cols) {{\n\
+            "            if (kn + br{j} < {k_lim} && n0 + bc{j} < cols) {{\n\
              pb{j} = wts[((kn + br{j}) * cols + n0 + bc{j}) / 4u];\n\
              }} else {{\n\
              pb{j} = vec4<f16>(0.0h);\n\
              }}\n"
         ));
     }
+    let mut c_decls = String::new();
+    for ti in 0..tiles_m_sg {
+        for tj in 0..tiles_n_sg {
+            c_decls.push_str(&format!("    var c{ti}{tj} = {mat}<f32, C>();\n"));
+        }
+    }
     let mut k_step = String::new();
     for ks in [0u32, tile] {
-        k_step.push_str(&format!(
-            "        {{\n\
-             let a0 = coopLoadT<{mat}<f16, A>>(&sa[(sg_m * 2u * TILE) * SA_STRIDE + {ks}u], SA_STRIDE);\n\
-             let a1 = coopLoadT<{mat}<f16, A>>(&sa[((sg_m * 2u + 1u) * TILE) * SA_STRIDE + {ks}u], SA_STRIDE);\n\
-             let b0 = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * 4u + 0u) * TILE], SB_STRIDE);\n\
-             let b1 = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * 4u + 1u) * TILE], SB_STRIDE);\n\
-             let b2 = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * 4u + 2u) * TILE], SB_STRIDE);\n\
-             let b3 = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * 4u + 3u) * TILE], SB_STRIDE);\n\
-             c00 = coopMultiplyAdd(a0, b0, c00);\n\
-             c01 = coopMultiplyAdd(a0, b1, c01);\n\
-             c02 = coopMultiplyAdd(a0, b2, c02);\n\
-             c03 = coopMultiplyAdd(a0, b3, c03);\n\
-             c10 = coopMultiplyAdd(a1, b0, c10);\n\
-             c11 = coopMultiplyAdd(a1, b1, c11);\n\
-             c12 = coopMultiplyAdd(a1, b2, c12);\n\
-             c13 = coopMultiplyAdd(a1, b3, c13);\n\
-             }}\n"
-        ));
+        k_step.push_str("        {\n");
+        for ti in 0..tiles_m_sg {
+            k_step.push_str(&format!(
+                "        let a{ti} = coopLoadT<{mat}<f16, A>>(&sa[((sg_m * {tiles_m_sg}u + {ti}u) * TILE) * SA_STRIDE + {ks}u], SA_STRIDE);\n"
+            ));
+        }
+        for tj in 0..tiles_n_sg {
+            k_step.push_str(&format!(
+                "        let b{tj} = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * {tiles_n_sg}u + {tj}u) * TILE], SB_STRIDE);\n"
+            ));
+        }
+        for ti in 0..tiles_m_sg {
+            for tj in 0..tiles_n_sg {
+                k_step.push_str(&format!(
+                    "        c{ti}{tj} = coopMultiplyAdd(a{ti}, b{tj}, c{ti}{tj});\n"
+                ));
+            }
+        }
+        k_step.push_str("        }\n");
     }
+    let pix_expr = if spatial {
+        "let ob_b = m / per;\n            let or_r = m % per;\n            let oy_p = (or_r / qw) * oym + oya;\n            let ox_p = (or_r % qw) * oxm + oxa;\n            let pix = (ob_b * oh + oy_p) * ow + ox_p;"
+    } else {
+        "let pix = m;"
+    };
+    let res_read = if out_half {
+        "vec4<f32>(res[(rb + pix * rstr + rat + co) / 4u])"
+    } else {
+        "res[(rb + pix * rstr + rat + co) / 4u]"
+    };
+    let dst_val = if out_half { "vec4<f16>(v)" } else { "v" };
     let mut epilogue = String::new();
-    for ti in 0..2u32 {
-        for tj in 0..4u32 {
-            epilogue.push_str(&format!(
-                r#"    coopStoreT(c{ti}{tj}, &sc[sg * {tile_sq}u], {tile}u);
+    for half_sg in [0u32, 4u32] {
+        let cond = if half_sg == 0 { "sg < 4u" } else { "sg >= 4u" };
+        let slot = if half_sg == 0 { "sg" } else { "(sg - 4u)" };
+        for ti in 0..tiles_m_sg {
+            for tj in 0..tiles_n_sg {
+                epilogue.push_str(&format!(
+                    r#"    if ({cond}) {{
+        coopStoreT(c{ti}{tj}, &sc[{slot} * {tile_sq}u], {tile}u);
+    }}
     workgroupBarrier();
-    for (var q = lane; q < {q_lim}u; q += 32u) {{
-        let off = q * 4u;
-        let rr = off / {tile}u;
-        let cc = off % {tile}u;
-        let m = m0 + (sg_m * 2u + {ti}u) * {tile}u + rr;
-        let co = n0 + (sg_n * 4u + {tj}u) * {tile}u + cc;
-        if (m < m_all && co < cout) {{
-            let sbase = sg * {tile_sq}u + off;
-            var v = vec4<f32>(sc[sbase], sc[sbase + 1u], sc[sbase + 2u], sc[sbase + 3u]) + bias[co / 4u];
-            if (rmode == 1u) {{
-                v += res[(rb + m * rstr + rat + co) / 4u];
+    if ({cond}) {{
+        for (var q = lane; q < {q_lim}u; q += 32u) {{
+            let off = q * 4u;
+            let rr = off / {tile}u;
+            let cc = off % {tile}u;
+            let m = m0 + (sg_m * {tiles_m_sg}u + {ti}u) * {tile}u + rr;
+            let co = n0 + (sg_n * {tiles_n_sg}u + {tj}u) * {tile}u + cc;
+            if (m < m_all && co < cout) {{
+                {pix_expr}
+                let sbase = {slot} * {tile_sq}u + off;
+                var v = vec4<f32>(sc[sbase], sc[sbase + 1u], sc[sbase + 2u], sc[sbase + 3u]) + bias[co / 4u];
+                if (rmode == 1u) {{
+                    v += {res_read};
+                }}
+                v = act4(v, code, la, alpha[co / 4u]);
+                if (rmode == 2u) {{
+                    v += {res_read};
+                }}
+                dst[(ob + pix * ostr + oat + co) / 4u] = {dst_val};
             }}
-            v = act4(v, code, la, alpha[co / 4u]);
-            if (rmode == 2u) {{
-                v += res[(rb + m * rstr + rat + co) / 4u];
-            }}
-            dst[(ob + m * ostr + oat + co) / 4u] = v;
         }}
     }}
     workgroupBarrier();
 "#,
-                q_lim = tile_sq / 4,
-            ));
+                    q_lim = tile_sq / 4,
+                ));
+            }
         }
     }
+    let spatial_decls = if spatial {
+        format!(
+            "    let ih = {ih}; let iw = {iw}; let oh = {oh}; let ow = {ow};\n\
+             let qh = {qh}; let qw = {qw}; let per = qh * qw;\n\
+             let oym = {oym}; let oya = {oya}; let oxm = {oxm}; let oxa = {oxa};\n\
+             let kw = {kw}; let sy = {sy}; let sx = {sx};\n\
+             let py = bitcast<i32>({py}); let px = bitcast<i32>({px});\n\
+             let dy = {dy}; let dx = {dx}; let kk = {kk};\n",
+            ih = pv(2),
+            iw = pv(3),
+            oh = pv(8),
+            ow = pv(9),
+            qh = pv(13),
+            qw = pv(14),
+            oym = pv(15),
+            oya = pv(16),
+            oxm = pv(17),
+            oxa = pv(18),
+            kw = pv(20),
+            sy = pv(21),
+            sx = pv(22),
+            py = pv(23),
+            px = pv(24),
+            dy = pv(25),
+            dx = pv(26),
+            kk = pv(36),
+        )
+    } else {
+        String::new()
+    };
     let la = format!("bitcast<f32>({})", pv(28));
+    let sg_coords = if sg_n_cnt == 1 {
+        "    let sg_m = sg;\n    let sg_n = 0u;"
+    } else {
+        "    let sg_m = sg / 2u;\n    let sg_n = sg % 2u;"
+    };
     format!(
         r#"enable f16;
 enable wgpu_cooperative_matrix;
@@ -1126,9 +1413,9 @@ const SB_STRIDE: u32 = {sb_stride}u;
 @group(0) @binding(1) var<storage, read> wts: array<vec4<f16>>;
 @group(0) @binding(2) var<storage, read> bias: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> alpha: array<vec4<f32>>;
-@group(0) @binding(4) var<storage, read> src: array<vec4<f32>>;
-@group(0) @binding(5) var<storage, read_write> dst: array<vec4<f32>>;
-@group(0) @binding(6) var<storage, read> res: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> src: array<vec4<{in_ty}>>;
+@group(0) @binding(5) var<storage, read_write> dst: array<vec4<{out_ty}>>;
+@group(0) @binding(6) var<storage, read> res: array<vec4<{out_ty}>>;
 
 var<workgroup> sa: array<f16, {sa_elems}>;
 var<workgroup> sb: array<f16, {sb_elems}>;
@@ -1151,25 +1438,16 @@ fn main(
     let code = {code}; let la = {la}; let rmode = {rmode};
     let rb = {rb}; let rstr = {rstr}; let rat = {rat};
     let cols = {cols}; let m_all = {m_all};
-    let tiles_m = (m_all + BM - 1u) / BM;
+{spatial_decls}    let tiles_m = (m_all + BM - 1u) / BM;
     let tiles_n = (cout + BN - 1u) / BN;
     let g = wg.x + wg.y * nw.x;
     if (g < tiles_m * tiles_n) {{
     let m0 = (g % tiles_m) * BM;
     let n0 = (g / tiles_m) * BN;
-    let sg_m = sg / 2u;
-    let sg_n = sg % 2u;
-    var c00 = {mat}<f32, C>();
-    var c01 = {mat}<f32, C>();
-    var c02 = {mat}<f32, C>();
-    var c03 = {mat}<f32, C>();
-    var c10 = {mat}<f32, C>();
-    var c11 = {mat}<f32, C>();
-    var c12 = {mat}<f32, C>();
-    var c13 = {mat}<f32, C>();
-{decl_a}{decl_b}    for (var k0 = 0u; k0 < cin; k0 += BK) {{
+{sg_coords}
+{c_decls}{decl_a}{decl_b}    for (var k0 = 0u; k0 < {k_lim}; k0 += BK) {{
 {store_a}{store_b}        workgroupBarrier();
-        if (k0 + BK < cin) {{
+        if (k0 + BK < {k_lim}) {{
             let kn = k0 + BK;
 {fetch_a}{fetch_b}        }}
 {k_step}        workgroupBarrier();
@@ -1539,6 +1817,124 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
 }
 "#;
 
+fn dwconv_source(half: bool) -> String {
+    if !half {
+        return format!("{HEADER}{DWCONV}");
+    }
+    let s = DWCONV
+        .replace("src: array<f32>;", "src: array<f16>;")
+        .replace("dst: array<f32>;", "dst: array<f16>;")
+        .replace(
+            "v = fma(src[ib + ((b * h + u32(yy)) * w + u32(xx)) * istr + iat + ch], wts[(ch * k + ky) * k + kx], v);",
+            "v = fma(f32(src[ib + ((b * h + u32(yy)) * w + u32(xx)) * istr + iat + ch]), wts[(ch * k + ky) * k + kx], v);",
+        )
+        .replace(
+            "dst[ob + ((b * h + y) * w + x) * ostr + oat + ch] = act(v, code, 0.0, 0.0);",
+            "dst[ob + ((b * h + y) * w + x) * ostr + oat + ch] = f16(act(v, code, 0.0, 0.0));",
+        );
+    format!("enable f16;\n{HEADER}{s}")
+}
+
+fn dwconv4_source(half: bool) -> String {
+    let prefix = if half { "enable f16;\n" } else { "" };
+    let ty = if half { "f16" } else { "f32" };
+    let load_at = |xx: &str| {
+        let expr =
+            format!("src[(ib + ((b * h + u32(yy)) * w + u32({xx})) * istr + iat) / 4u + cg]");
+        if half {
+            format!("vec4<f32>({expr})")
+        } else {
+            expr
+        }
+    };
+    let write = if half { "vec4<f16>(out)" } else { "out" };
+    format!(
+        r#"{prefix}{HEADER}
+@group(0) @binding(1) var<storage, read> wts: array<f32>;
+@group(0) @binding(2) var<storage, read> bias: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> src: array<vec4<{ty}>>;
+@group(0) @binding(4) var<storage, read_write> dst: array<vec4<{ty}>>;
+
+fn fetch4(b: u32, h: u32, w: u32, ib: u32, istr: u32, iat: u32, yy: i32, xx: i32, cg: u32) -> vec4<f32> {{
+    if (xx >= 0 && xx < i32(w)) {{
+        return {load_xx};
+    }}
+    return vec4<f32>(0.0);
+}}
+
+fn wt4(ch0: u32, tap: u32) -> vec4<f32> {{
+    return vec4<f32>(
+        wts[ch0 * 9u + tap],
+        wts[(ch0 + 1u) * 9u + tap],
+        wts[(ch0 + 2u) * 9u + tap],
+        wts[(ch0 + 3u) * 9u + tap],
+    );
+}}
+
+fn put4(b: u32, h: u32, w: u32, ob: u32, ostr: u32, oat: u32, y: u32, x: u32, cg: u32, code: u32, v: vec4<f32>) {{
+    if (x < w) {{
+        let out = vec4<f32>(
+            act(v.x, code, 0.0, 0.0),
+            act(v.y, code, 0.0, 0.0),
+            act(v.z, code, 0.0, 0.0),
+            act(v.w, code, 0.0, 0.0),
+        );
+        dst[(ob + ((b * h + y) * w + x) * ostr + oat) / 4u + cg] = {write};
+    }}
+}}
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+    let n = u(0u);
+    let ib = u(1u); let h = u(2u); let w = u(3u); let istr = u(4u); let iat = u(5u); let c = u(6u);
+    let ob = u(7u); let ostr = u(10u); let oat = u(11u);
+    let code = u(15u);
+    let c4 = c / 4u;
+    let xt_all = (w + 3u) / 4u;
+    let i = gid(wg, nw) * 256u + li;
+    if (i >= n * h * xt_all * c4) {{
+        return;
+    }}
+    let cg = i % c4;
+    let ch0 = cg * 4u;
+    let rest = i / c4;
+    let x0 = (rest % xt_all) * 4u;
+    let y = (rest / xt_all) % h;
+    let b = rest / (xt_all * h);
+    let b0 = bias[cg];
+    var v0 = b0;
+    var v1 = b0;
+    var v2 = b0;
+    var v3 = b0;
+    for (var ky = 0u; ky < 3u; ky++) {{
+        let yy = i32(y + ky) - 1;
+        if (yy < 0 || yy >= i32(h)) {{
+            continue;
+        }}
+        let s0 = fetch4(b, h, w, ib, istr, iat, yy, i32(x0) - 1, cg);
+        let s1 = fetch4(b, h, w, ib, istr, iat, yy, i32(x0), cg);
+        let s2 = fetch4(b, h, w, ib, istr, iat, yy, i32(x0) + 1, cg);
+        let s3 = fetch4(b, h, w, ib, istr, iat, yy, i32(x0) + 2, cg);
+        let s4 = fetch4(b, h, w, ib, istr, iat, yy, i32(x0) + 3, cg);
+        let s5 = fetch4(b, h, w, ib, istr, iat, yy, i32(x0) + 4, cg);
+        let w0 = wt4(ch0, ky * 3u);
+        let w1 = wt4(ch0, ky * 3u + 1u);
+        let w2 = wt4(ch0, ky * 3u + 2u);
+        v0 = fma(s0, w0, fma(s1, w1, fma(s2, w2, v0)));
+        v1 = fma(s1, w0, fma(s2, w1, fma(s3, w2, v1)));
+        v2 = fma(s2, w0, fma(s3, w1, fma(s4, w2, v2)));
+        v3 = fma(s3, w0, fma(s4, w1, fma(s5, w2, v3)));
+    }}
+    put4(b, h, w, ob, ostr, oat, y, x0, cg, code, v0);
+    put4(b, h, w, ob, ostr, oat, y, x0 + 1u, cg, code, v1);
+    put4(b, h, w, ob, ostr, oat, y, x0 + 2u, cg, code, v2);
+    put4(b, h, w, ob, ostr, oat, y, x0 + 3u, cg, code, v3);
+}}
+"#,
+        load_xx = load_at("xx"),
+    )
+}
+
 const RESIZE: &str = r#"
 @group(0) @binding(1) var<storage, read> src: array<f32>;
 @group(0) @binding(2) var<storage, read_write> dst: array<f32>;
@@ -1635,7 +2031,7 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     let ib = u(1u); let ih = u(2u); let w = u(3u); let istr = u(4u); let iat = u(5u); let c = u(6u);
     let ob = u(7u); let h = u(8u); let ostr = u(10u); let oat = u(11u);
     let fb = u(13u); let fstr = u(16u); let fat = u(17u);
-    let oy = u(19u);
+    let oy = u(19u); let flip = u(20u);
     let i = gid(wg, nw) * 256u + li;
     if (i >= n * h * w * c) {
         return;
@@ -1660,12 +2056,112 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
         let yy = i32(y0) + i32(j / 2u);
         let wt = select(1.0 - lx, lx, j % 2u == 1u) * select(1.0 - ly, ly, j / 2u == 1u);
         if (xx >= 0 && yy >= 0 && xx < i32(w) && yy < i32(ih)) {
-            v += wt * src[ib + ((b * ih + u32(yy)) * w + u32(xx)) * istr + iat + ch];
+            let rx = select(u32(xx), w - 1u - u32(xx), flip == 1u);
+            let ry = select(u32(yy), ih - 1u - u32(yy), flip == 1u);
+            v += wt * src[ib + ((b * ih + ry) * w + rx) * istr + iat + ch];
         }
     }
     dst[ob + ((b * h + y) * w + x) * ostr + oat + ch] = v;
 }
 "#;
+
+fn warp_source(in_half: bool, out_half: bool) -> String {
+    let mut s = WARP.to_string();
+    if in_half {
+        s = s.replace("src: array<f32>;", "src: array<f16>;").replace(
+            "v += wt * src[ib + ((b * ih + ry) * w + rx) * istr + iat + ch];",
+            "v += wt * f32(src[ib + ((b * ih + ry) * w + rx) * istr + iat + ch]);",
+        );
+    }
+    if out_half {
+        s = s.replace("dst: array<f32>;", "dst: array<f16>;").replace(
+            "dst[ob + ((b * h + y) * w + x) * ostr + oat + ch] = v;",
+            "dst[ob + ((b * h + y) * w + x) * ostr + oat + ch] = f16(v);",
+        );
+    }
+    if in_half || out_half {
+        format!("enable f16;\n{HEADER}{s}")
+    } else {
+        format!("{HEADER}{s}")
+    }
+}
+
+fn warp4_source(in_half: bool, out_half: bool, dst_aligned: bool) -> String {
+    let prefix = if in_half || out_half {
+        "enable f16;\n"
+    } else {
+        ""
+    };
+    let in_ty = if in_half { "f16" } else { "f32" };
+    let out_ty = if out_half { "f16" } else { "f32" };
+    let dst_decl = if dst_aligned {
+        format!("array<vec4<{out_ty}>>")
+    } else {
+        format!("array<{out_ty}>")
+    };
+    let read = if in_half {
+        "vec4<f32>(src[(ib + ((b * ih + ry) * w + rx) * istr + iat) / 4u + cg])"
+    } else {
+        "src[(ib + ((b * ih + ry) * w + rx) * istr + iat) / 4u + cg]"
+    };
+    let write = match (dst_aligned, out_half) {
+        (true, true) => "dst[(ob + ((b * h + y) * w + x) * ostr + oat) / 4u + cg] = vec4<f16>(v);",
+        (true, false) => "dst[(ob + ((b * h + y) * w + x) * ostr + oat) / 4u + cg] = v;",
+        (false, true) => {
+            "let o = ob + ((b * h + y) * w + x) * ostr + oat + cg * 4u;\n    dst[o] = f16(v.x); dst[o + 1u] = f16(v.y); dst[o + 2u] = f16(v.z); dst[o + 3u] = f16(v.w);"
+        }
+        (false, false) => {
+            "let o = ob + ((b * h + y) * w + x) * ostr + oat + cg * 4u;\n    dst[o] = v.x; dst[o + 1u] = v.y; dst[o + 2u] = v.z; dst[o + 3u] = v.w;"
+        }
+    };
+    format!(
+        r#"{prefix}{HEADER}
+@group(0) @binding(1) var<storage, read> src: array<vec4<{in_ty}>>;
+@group(0) @binding(2) var<storage, read> flow: array<f32>;
+@group(0) @binding(3) var<storage, read_write> dst: {dst_decl};
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+    let n = u(0u);
+    let ib = u(1u); let ih = u(2u); let w = u(3u); let istr = u(4u); let iat = u(5u); let c = u(6u);
+    let ob = u(7u); let h = u(8u); let ostr = u(10u); let oat = u(11u);
+    let fb = u(13u); let fstr = u(16u); let fat = u(17u);
+    let oy = u(19u); let flip = u(20u);
+    let c4 = c / 4u;
+    let i = gid(wg, nw) * 256u + li;
+    if (i >= n * h * w * c4) {{
+        return;
+    }}
+    let cg = i % c4;
+    let px = i / c4;
+    let x = px % w;
+    let y = (px / w) % h;
+    let b = px / (w * h);
+    let fl = fb + ((b * h + y) * w + x) * fstr + fat;
+    let gx = -1.0 + 2.0 * f32(x) / f32(w - 1u) + flow[fl] / ((f32(w) - 1.0) / 2.0);
+    let gy = -1.0 + 2.0 * f32(y + oy) / f32(ih - 1u) + flow[fl + 1u] / ((f32(ih) - 1.0) / 2.0);
+    let sx = clamp((gx + 1.0) / 2.0 * (f32(w) - 1.0), 0.0, f32(w) - 1.0);
+    let sy = clamp((gy + 1.0) / 2.0 * (f32(ih) - 1.0), 0.0, f32(ih) - 1.0);
+    let x0 = floor(sx);
+    let y0 = floor(sy);
+    let lx = sx - x0;
+    let ly = sy - y0;
+    var v = vec4<f32>(0.0);
+    for (var j = 0u; j < 4u; j++) {{
+        let xx = i32(x0) + i32(j % 2u);
+        let yy = i32(y0) + i32(j / 2u);
+        let wt = select(1.0 - lx, lx, j % 2u == 1u) * select(1.0 - ly, ly, j / 2u == 1u);
+        if (xx >= 0 && yy >= 0 && xx < i32(w) && yy < i32(ih)) {{
+            let rx = select(u32(xx), w - 1u - u32(xx), flip == 1u);
+            let ry = select(u32(yy), ih - 1u - u32(yy), flip == 1u);
+            v = fma(vec4<f32>(wt), {read}, v);
+        }}
+    }}
+    {write}
+}}
+"#
+    )
+}
 
 const SHUFFLE: &str = r#"
 @group(0) @binding(1) var<storage, read> src: array<f32>;
@@ -1701,15 +2197,97 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     let ib = u(1u); let h = u(2u); let w = u(3u); let istr = u(4u); let iat = u(5u); let c = u(6u);
     let ob = u(7u); let ostr = u(10u); let oat = u(11u);
     let mul = f(13u); let add = f(14u); let code = u(15u);
+    let flip = u(16u); let clamp01 = u(17u);
     let i = gid(wg, nw) * 256u + li;
     if (i >= n * h * w * c) {
         return;
     }
     let ch = i % c;
     let px = i / c;
-    dst[ob + px * ostr + oat + ch] = act(src[ib + px * istr + iat + ch] * mul + add, code, 0.0, 0.0);
+    var spx = px;
+    if (flip == 1u) {
+        let hw = h * w;
+        let b = px / hw;
+        let rem = px % hw;
+        spx = (b * h + (h - 1u - rem / w)) * w + (w - 1u - rem % w);
+    }
+    var v = src[ib + spx * istr + iat + ch] * mul + add;
+    if (clamp01 == 1u) {
+        v = clamp(v, 0.0, 1.0);
+    }
+    dst[ob + px * ostr + oat + ch] = act(v, code, 0.0, 0.0);
 }
 "#;
+
+fn copy_source(in_half: bool, out_half: bool) -> String {
+    let mut s = COPY.to_string();
+    if in_half {
+        s = s.replace("src: array<f32>;", "src: array<f16>;").replace(
+            "var v = src[ib + spx * istr + iat + ch] * mul + add;",
+            "var v = f32(src[ib + spx * istr + iat + ch]) * mul + add;",
+        );
+    }
+    if out_half {
+        s = s.replace("dst: array<f32>;", "dst: array<f16>;").replace(
+            "dst[ob + px * ostr + oat + ch] = act(v, code, 0.0, 0.0);",
+            "dst[ob + px * ostr + oat + ch] = f16(act(v, code, 0.0, 0.0));",
+        );
+    }
+    if in_half || out_half {
+        format!("enable f16;\n{HEADER}{s}")
+    } else {
+        format!("{HEADER}{s}")
+    }
+}
+
+fn copy4_source(in_half: bool, out_half: bool) -> String {
+    let prefix = if in_half || out_half {
+        "enable f16;\n"
+    } else {
+        ""
+    };
+    let in_ty = if in_half { "f16" } else { "f32" };
+    let out_ty = if out_half { "f16" } else { "f32" };
+    let read = if in_half {
+        "vec4<f32>(src[(ib + px * istr + iat) / 4u + cg])"
+    } else {
+        "src[(ib + px * istr + iat) / 4u + cg]"
+    };
+    let write = if out_half { "vec4<f16>(out)" } else { "out" };
+    format!(
+        r#"{prefix}{HEADER}
+@group(0) @binding(1) var<storage, read> src: array<vec4<{in_ty}>>;
+@group(0) @binding(2) var<storage, read_write> dst: array<vec4<{out_ty}>>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+    let n = u(0u);
+    let ib = u(1u); let h = u(2u); let w = u(3u); let istr = u(4u); let iat = u(5u); let c = u(6u);
+    let ob = u(7u); let ostr = u(10u); let oat = u(11u);
+    let mul = f(13u); let add = f(14u); let code = u(15u);
+    let clamp01 = u(17u);
+    let c4 = c / 4u;
+    let i = gid(wg, nw) * 256u + li;
+    if (i >= n * h * w * c4) {{
+        return;
+    }}
+    let cg = i % c4;
+    let px = i / c4;
+    var v = {read} * mul + vec4<f32>(add);
+    if (clamp01 == 1u) {{
+        v = clamp(v, vec4<f32>(0.0), vec4<f32>(1.0));
+    }}
+    let out = vec4<f32>(
+        act(v.x, code, 0.0, 0.0),
+        act(v.y, code, 0.0, 0.0),
+        act(v.z, code, 0.0, 0.0),
+        act(v.w, code, 0.0, 0.0),
+    );
+    dst[(ob + px * ostr + oat) / 4u + cg] = {write};
+}}
+"#
+    )
+}
 
 const ADD: &str = r#"
 @group(0) @binding(1) var<storage, read> src: array<f32>;
@@ -1851,6 +2429,178 @@ fn main(
 }
 "#;
 
+fn norm_source(subgroup: bool, half: bool) -> String {
+    let base = if subgroup { NORM_SUBGROUP } else { NORM };
+    if !half {
+        return format!("{HEADER}{base}");
+    }
+    let s = base
+        .replace("src: array<f32>;", "src: array<f16>;")
+        .replace("dst: array<f32>;", "dst: array<f16>;")
+        .replace(
+            "sum += src[ib + px * istr + iat + ch];",
+            "sum += f32(src[ib + px * istr + iat + ch]);",
+        )
+        .replace(
+            "let d = src[ib + px * istr + iat + ch] - mean;",
+            "let d = f32(src[ib + px * istr + iat + ch]) - mean;",
+        )
+        .replace(
+            "dst[ob + px * ostr + oat + ch] = d * inv * gamma[ch] + beta[ch];",
+            "dst[ob + px * ostr + oat + ch] = f16(d * inv * gamma[ch] + beta[ch]);",
+        );
+    format!("enable f16;\n{HEADER}{s}")
+}
+
+fn norm4_source(subgroup: bool, half: bool) -> String {
+    let prefix = if half { "enable f16;\n" } else { "" };
+    let ty = if half { "f16" } else { "f32" };
+    let read = if half {
+        "vec4<f32>(src[ibase4 + ch4])"
+    } else {
+        "src[ibase4 + ch4]"
+    };
+    let write = if half {
+        "vec4<f16>(d * inv * gamma[ch4] + beta[ch4])"
+    } else {
+        "d * inv * gamma[ch4] + beta[ch4]"
+    };
+    if subgroup {
+        format!(
+            r#"{prefix}{HEADER}
+@group(0) @binding(1) var<storage, read> gamma: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> beta: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> src: array<vec4<{ty}>>;
+@group(0) @binding(4) var<storage, read_write> dst: array<vec4<{ty}>>;
+
+var<workgroup> part: array<f32, 64>;
+
+@compute @workgroup_size(64)
+fn main(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(num_workgroups) nw: vec3<u32>,
+    @builtin(local_invocation_index) li: u32,
+    @builtin(subgroup_id) sg: u32,
+    @builtin(num_subgroups) nsg: u32,
+    @builtin(subgroup_invocation_id) sg_id: u32,
+) {{
+    let n = u(0u);
+    let ib = u(1u); let h = u(2u); let w = u(3u); let istr = u(4u); let iat = u(5u); let c = u(6u);
+    let ob = u(7u); let ostr = u(10u); let oat = u(11u);
+    let eps = f(13u);
+    let px = gid(wg, nw);
+    if (px >= n * h * w) {{
+        return;
+    }}
+    let c4 = c / 4u;
+    let ibase4 = (ib + px * istr + iat) / 4u;
+    let obase4 = (ob + px * ostr + oat) / 4u;
+    var sum = 0.0;
+    for (var ch4 = li; ch4 < c4; ch4 += 64u) {{
+        let v = {read};
+        sum += v.x + v.y + v.z + v.w;
+    }}
+    let sg_sum = subgroupAdd(sum);
+    if (sg_id == 0u) {{
+        part[sg] = sg_sum;
+    }}
+    workgroupBarrier();
+    var total = 0.0;
+    for (var s = 0u; s < nsg; s++) {{
+        total += part[s];
+    }}
+    let mean = total / f32(c);
+    workgroupBarrier();
+    var sq = 0.0;
+    for (var ch4 = li; ch4 < c4; ch4 += 64u) {{
+        let d = {read} - vec4<f32>(mean);
+        sq += dot(d, d);
+    }}
+    let sg_sq = subgroupAdd(sq);
+    if (sg_id == 0u) {{
+        part[sg] = sg_sq;
+    }}
+    workgroupBarrier();
+    var total_sq = 0.0;
+    for (var s = 0u; s < nsg; s++) {{
+        total_sq += part[s];
+    }}
+    let inv = inverseSqrt(total_sq / f32(c) + eps);
+    for (var ch4 = li; ch4 < c4; ch4 += 64u) {{
+        let d = {read} - vec4<f32>(mean);
+        dst[obase4 + ch4] = {write};
+    }}
+}}
+"#
+        )
+    } else {
+        format!(
+            r#"{prefix}{HEADER}
+@group(0) @binding(1) var<storage, read> gamma: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> beta: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> src: array<vec4<{ty}>>;
+@group(0) @binding(4) var<storage, read_write> dst: array<vec4<{ty}>>;
+
+var<workgroup> part: array<f32, 256>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+    let n = u(0u);
+    let ib = u(1u); let h = u(2u); let w = u(3u); let istr = u(4u); let iat = u(5u); let c = u(6u);
+    let ob = u(7u); let ostr = u(10u); let oat = u(11u);
+    let eps = f(13u);
+    let lane = li % 64u;
+    let row = li / 64u;
+    let px = gid(wg, nw) * 4u + row;
+    let live = px < n * h * w;
+    let c4 = c / 4u;
+    let ibase4 = (ib + px * istr + iat) / 4u;
+    let obase4 = (ob + px * ostr + oat) / 4u;
+    var sum = 0.0;
+    if (live) {{
+        for (var ch4 = lane; ch4 < c4; ch4 += 64u) {{
+            let v = {read};
+            sum += v.x + v.y + v.z + v.w;
+        }}
+    }}
+    part[li] = sum;
+    workgroupBarrier();
+    for (var step = 32u; step > 0u; step /= 2u) {{
+        if (lane < step) {{
+            part[li] += part[li + step];
+        }}
+        workgroupBarrier();
+    }}
+    let mean = part[row * 64u] / f32(c);
+    workgroupBarrier();
+    var sq = 0.0;
+    if (live) {{
+        for (var ch4 = lane; ch4 < c4; ch4 += 64u) {{
+            let d = {read} - vec4<f32>(mean);
+            sq += dot(d, d);
+        }}
+    }}
+    part[li] = sq;
+    workgroupBarrier();
+    for (var step = 32u; step > 0u; step /= 2u) {{
+        if (lane < step) {{
+            part[li] += part[li + step];
+        }}
+        workgroupBarrier();
+    }}
+    let inv = inverseSqrt(part[row * 64u] / f32(c) + eps);
+    if (live) {{
+        for (var ch4 = lane; ch4 < c4; ch4 += 64u) {{
+            let d = {read} - vec4<f32>(mean);
+            dst[obase4 + ch4] = {write};
+        }}
+    }}
+}}
+"#
+        )
+    }
+}
+
 const FILL: &str = r#"
 @group(0) @binding(1) var<storage, read_write> dst: array<f32>;
 
@@ -1866,6 +2616,19 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     dst[ob + (i / c) * ostr + oat + i % c] = v;
 }
 "#;
+
+fn fill_source(half: bool) -> String {
+    if !half {
+        return format!("{HEADER}{FILL}");
+    }
+    let s = FILL
+        .replace("dst: array<f32>;", "dst: array<f16>;")
+        .replace(
+            "dst[ob + (i / c) * ostr + oat + i % c] = v;",
+            "dst[ob + (i / c) * ostr + oat + i % c] = f16(v);",
+        );
+    format!("enable f16;\n{HEADER}{s}")
+}
 
 const FINISH: &str = r#"
 @group(0) @binding(1) var<storage, read> w0: array<f32>;
@@ -2023,6 +2786,21 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
 }
 "#;
 
+fn combine_source(half: bool) -> String {
+    if !half {
+        return format!("{HEADER}{COMBINE}");
+    }
+    let s = COMBINE
+        .replace("a: array<f32>;", "a: array<f16>;")
+        .replace("b: array<f32>;", "b: array<f16>;")
+        .replace("dst: array<f32>;", "dst: array<f16>;")
+        .replace(
+            "dst[ob + px * ostr + oat + ch] = a[ab + px * astr + aat + ch] * wa + b[bb + px * bstr + bat + ch] * wb;",
+            "dst[ob + px * ostr + oat + ch] = f16(f32(a[ab + px * astr + aat + ch]) * wa + f32(b[bb + px * bstr + bat + ch]) * wb);",
+        );
+    format!("enable f16;\n{HEADER}{s}")
+}
+
 const WINDOW: &str = r#"
 @group(0) @binding(1) var<storage, read> src: array<f32>;
 @group(0) @binding(2) var<storage, read_write> dst: array<f32>;
@@ -2072,6 +2850,78 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
 }
 "#;
 
+fn window_source(half: bool) -> String {
+    if !half {
+        return format!("{HEADER}{WINDOW}");
+    }
+    let s = WINDOW
+        .replace("src: array<f32>;", "src: array<f16>;")
+        .replace("dst: array<f32>;", "dst: array<f16>;")
+        .replace("var v = 0.0;", "var v = 0.0h;");
+    format!("enable f16;\n{HEADER}{s}")
+}
+
+fn window4_source(half: bool) -> String {
+    let prefix = if half { "enable f16;\n" } else { "" };
+    let ty = if half { "f16" } else { "f32" };
+    let zero = if half {
+        "vec4<f16>(0.0h)"
+    } else {
+        "vec4<f32>(0.0)"
+    };
+    format!(
+        r#"{prefix}{HEADER}
+@group(0) @binding(1) var<storage, read> src: array<vec4<{ty}>>;
+@group(0) @binding(2) var<storage, read_write> dst: array<vec4<{ty}>>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+    let n = u(0u);
+    let sb = u(1u); let h = u(2u); let w = u(3u); let sstr = u(4u); let sat = u(5u); let c = u(6u);
+    let db = u(7u); let dstr = u(10u); let dat = u(11u);
+    let hp = u(13u); let wp = u(14u); let pt = u(15u); let pl = u(16u); let shift = u(17u); let back = u(18u);
+    let c4 = c / 4u;
+    let i = gid(wg, nw) * 256u + li;
+    let nwx = wp / 7u;
+    let per = hp * wp;
+    if (back == 0u) {{
+        if (i >= n * per * c4) {{
+            return;
+        }}
+        let cg = i % c4;
+        let g = i / c4;
+        let b = g / per;
+        let r = g % per;
+        let win = r / 49u;
+        let t = r % 49u;
+        let yy = (win / nwx) * 7u + t / 7u;
+        let xx = (win % nwx) * 7u + t % 7u;
+        let y = i32((yy + shift) % hp) - i32(pt);
+        let x = i32((xx + shift) % wp) - i32(pl);
+        var v = {zero};
+        if (y >= 0 && x >= 0 && y < i32(h) && x < i32(w)) {{
+            v = src[(sb + ((b * h + u32(y)) * w + u32(x)) * sstr + sat) / 4u + cg];
+        }}
+        dst[(db + g * dstr + dat) / 4u + cg] = v;
+    }} else {{
+        if (i >= n * h * w * c4) {{
+            return;
+        }}
+        let cg = i % c4;
+        let px = i / c4;
+        let x = px % w;
+        let y = (px / w) % h;
+        let b = px / (w * h);
+        let yy = (y + pt + hp - shift) % hp;
+        let xx = (x + pl + wp - shift) % wp;
+        let g = b * per + ((yy / 7u) * nwx + xx / 7u) * 49u + (yy % 7u) * 7u + xx % 7u;
+        dst[(db + px * dstr + dat) / 4u + cg] = src[(sb + g * sstr + sat) / 4u + cg];
+    }}
+}}
+"#
+    )
+}
+
 const COR: &str = r#"
 @group(0) @binding(1) var<storage, read> wts: array<f32>;
 @group(0) @binding(2) var<storage, read> bias: array<f32>;
@@ -2106,6 +2956,17 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     dst[db + g * dstr + dat + j] = wts[j * 2u] * cx + wts[j * 2u + 1u] * cy + bias[j];
 }
 "#;
+
+fn cor_source(half: bool) -> String {
+    if !half {
+        return format!("{HEADER}{COR}");
+    }
+    let s = COR.replace("dst: array<f32>;", "dst: array<f16>;").replace(
+        "dst[db + g * dstr + dat + j] = wts[j * 2u] * cx + wts[j * 2u + 1u] * cy + bias[j];",
+        "dst[db + g * dstr + dat + j] = f16(wts[j * 2u] * cx + wts[j * 2u + 1u] * cy + bias[j]);",
+    );
+    format!("enable f16;\n{HEADER}{s}")
+}
 
 const ATTEND: &str = r#"
 @group(0) @binding(1) var<storage, read> q: array<f32>;
@@ -2203,6 +3064,183 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
 }
 "#;
 
+fn attend_source(half: bool) -> String {
+    if !half {
+        return format!("{HEADER}{ATTEND}");
+    }
+    let s = ATTEND
+        .replace("q: array<f32>;", "q: array<f16>;")
+        .replace("kv: array<f32>;", "kv: array<f16>;")
+        .replace("ce: array<f32>;", "ce: array<f16>;")
+        .replace("xo: array<f32>;", "xo: array<f16>;")
+        .replace("cr: array<f32>;", "cr: array<f16>;")
+        .replace("sk: array<f32, 1568>;", "sk: array<f16, 1568>;")
+        .replace("sv: array<f32, 1568>;", "sv: array<f16, 1568>;")
+        .replace("sc: array<f32, 392>;", "sc: array<f16, 392>;")
+        .replace("qv[d] = q[qr + d];", "qv[d] = f32(q[qr + d]);")
+        .replace(
+            "acc = fma(qv[d], sk[j * HD + d], acc);",
+            "acc = fma(qv[d], f32(sk[j * HD + d]), acc);",
+        )
+        .replace(
+            "out[d] = fma(p, sv[j * HD + d], out[d]);",
+            "out[d] = fma(p, f32(sv[j * HD + d]), out[d]);",
+        )
+        .replace(
+            "cout[k] = fma(p, sc[j * CMH + k], cout[k]);",
+            "cout[k] = fma(p, f32(sc[j * CMH + k]), cout[k]);",
+        )
+        .replace("xo[qr + d] = out[d];", "xo[qr + d] = f16(out[d]);")
+        .replace("cr[co + k] = cout[k];", "cr[co + k] = f16(cout[k]);");
+    format!("enable f16;\n{HEADER}{s}")
+}
+
+fn attend_fast_source(half: bool, subgroup: bool) -> String {
+    let prefix = if half { "enable f16;\n" } else { "" };
+    let ty = if half { "f16" } else { "f32" };
+    let v4 = |expr: &str| {
+        if half {
+            format!("vec4<f32>({expr})")
+        } else {
+            expr.to_string()
+        }
+    };
+    let v2 = |expr: &str| {
+        if half {
+            format!("vec2<f32>({expr})")
+        } else {
+            expr.to_string()
+        }
+    };
+    let w4 = |expr: &str| {
+        if half {
+            format!("vec4<f16>({expr})")
+        } else {
+            expr.to_string()
+        }
+    };
+    let w2 = |expr: &str| {
+        if half {
+            format!("vec2<f16>({expr})")
+        } else {
+            expr.to_string()
+        }
+    };
+    let sdot_decl = if subgroup {
+        ""
+    } else {
+        "var<workgroup> sdot: array<f32, 256>;\n"
+    };
+    let reduce_dot = if subgroup {
+        "        var acc = part_dot + subgroupShuffleXor(part_dot, 1u);\n\
+         acc = acc + subgroupShuffleXor(acc, 2u);"
+    } else {
+        "        sdot[li] = part_dot;\n\
+         workgroupBarrier();\n\
+         let b4 = li & ~3u;\n\
+         let acc = sdot[b4] + sdot[b4 + 1u] + sdot[b4 + 2u] + sdot[b4 + 3u];\n\
+         workgroupBarrier();"
+    };
+    format!(
+        r#"{prefix}{HEADER}
+@group(0) @binding(1) var<storage, read> q: array<vec4<{ty}>>;
+@group(0) @binding(2) var<storage, read> kv: array<vec4<{ty}>>;
+@group(0) @binding(3) var<storage, read> ce: array<vec2<{ty}>>;
+@group(0) @binding(4) var<storage, read> ids: array<u32>;
+@group(0) @binding(5) var<storage, read_write> xo: array<vec4<{ty}>>;
+@group(0) @binding(6) var<storage, read_write> cr: array<vec2<{ty}>>;
+
+var<workgroup> sk: array<vec4<{ty}>, 392>;
+var<workgroup> sv: array<vec4<{ty}>, 392>;
+var<workgroup> sc: array<vec2<{ty}>, 196>;
+var<workgroup> sids: array<u32, 49>;
+{sdot_decl}
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+    let c = u(0u); let cm = u(1u); let heads = u(2u); let nwin = u(3u);
+    let wp = u(4u); let use_pad = u(5u); let use_shift = u(6u); let scale = f(7u);
+    let g = gid(wg, nw);
+    if (g >= 2u * nwin * heads) {{
+        return;
+    }}
+    let win = g / heads;
+    let h = g % heads;
+    let partner = (win + nwin) % (2u * nwin);
+    let c4 = c / 4u;
+    let cm2 = cm / 2u;
+    let nwx = wp / 7u;
+    let wl = win % nwin;
+    let base_y = (wl / nwx) * 7u;
+    let base_x = (wl % nwx) * 7u;
+    for (var idx = li; idx < 392u; idx += 256u) {{
+        let j = idx / 8u;
+        let d4 = idx % 8u;
+        let kb = (partner * 49u + j) * 2u * c4 + h * 8u + d4;
+        sk[idx] = kv[kb];
+        sv[idx] = kv[kb + c4];
+    }}
+    if (li < 196u) {{
+        let j = li / 4u;
+        let k2 = li % 4u;
+        sc[li] = ce[(win * 49u + j) * cm2 + h * 4u + k2];
+    }}
+    if (li < 49u) {{
+        sids[li] = ids[(base_y + li / 7u) * wp + base_x + li % 7u];
+    }}
+    workgroupBarrier();
+    let t = li / 4u;
+    let sub = li % 4u;
+    let t_safe = min(t, 48u);
+    let qr4 = (win * 49u + t_safe) * c4 + h * 8u + sub * 2u;
+    let q0 = {q0};
+    let q1 = {q1};
+    let mine = sids[t_safe];
+    var top = -3.4e38;
+    var sum = 0.0;
+    var o0 = vec4<f32>(0.0);
+    var o1 = vec4<f32>(0.0);
+    var cout = vec2<f32>(0.0);
+    for (var j = 0u; j < 49u; j++) {{
+        let kb = j * 8u + sub * 2u;
+        let part_dot = dot(q0, {k0}) + dot(q1, {k1});
+{reduce_dot}
+        var s = acc * scale;
+        let other = sids[j];
+        let pad_off = use_pad == 1u && (mine & 255u) != (other & 255u);
+        let shift_off = use_shift == 1u && (mine >> 8u) != (other >> 8u);
+        if (pad_off || shift_off) {{
+            s += -100.0;
+        }}
+        let next_top = max(top, s);
+        let fix = exp(top - next_top);
+        let p = exp(s - next_top);
+        sum = sum * fix + p;
+        o0 = fma(vec4<f32>(p), {v0}, o0 * fix);
+        o1 = fma(vec4<f32>(p), {v1}, o1 * fix);
+        cout = fma(vec2<f32>(p), {c0}, cout * fix);
+        top = next_top;
+    }}
+    if (t < 49u) {{
+        let inv = 1.0 / sum;
+        xo[qr4] = {out0};
+        xo[qr4 + 1u] = {out1};
+        cr[(win * 49u + t) * cm2 + h * 4u + sub] = {outc};
+    }}
+}}
+"#,
+        q0 = v4("q[qr4]"),
+        q1 = v4("q[qr4 + 1u]"),
+        k0 = v4("sk[kb]"),
+        k1 = v4("sk[kb + 1u]"),
+        v0 = v4("sv[kb]"),
+        v1 = v4("sv[kb + 1u]"),
+        c0 = v2("sc[j * 4u + sub]"),
+        out0 = w4("o0 * inv"),
+        out1 = w4("o1 * inv"),
+        outc = w2("cout * inv"),
+    )
+}
+
 fn groups(items: u64) -> u32 {
     items.div_ceil(256) as u32
 }
@@ -2222,16 +3260,10 @@ impl Kernels {
         Self {
             conv: make("ops-conv", CONV),
             conv4: make("ops-conv4", CONV4),
-            conv_coop: half
+            conv_coop_tile: half
                 .then(|| gpu.coop_tile())
                 .flatten()
-                .filter(|&t| gpu.shared_bytes() >= if t == 16 { 27_136 } else { 7_424 })
-                .map(|t| {
-                    (
-                        t,
-                        gpu.pipe(&format!("ops-conv-coop-{t}"), || conv_coop_source(t)),
-                    )
-                }),
+                .filter(|&t| gpu.shared_bytes() >= if t == 16 { 23_040 } else { 6_400 }),
             wino_in: make("ops-wino-in", WINO_IN),
             wino_gemm: make("ops-wino-gemm", WINO_GEMM),
             wino_out: make("ops-wino-out", WINO_OUT),
@@ -2428,6 +3460,7 @@ impl Ops<'_, '_> {
         let param = self.gpu.uniform(&p);
         let four = |v: &View| [v.base, v.stride, v.at].iter().all(|x| x.is_multiple_of(4));
         let aligned = four(src) && four(dst) && (mode == 0 || four(&r));
+        let res_match = mode == 0 || r.half == dst.half;
         let pointwise = self.k.four
             && shuffle == 1
             && c.kh == 1
@@ -2445,38 +3478,98 @@ impl Ops<'_, '_> {
             && dst.w == qw
             && c.cin.is_multiple_of(4)
             && c.cout.is_multiple_of(4)
-            && aligned;
-        if pointwise
-            && m >= 32
-            && let Some((tile, pipe)) = &self.k.conv_coop
+            && aligned
+            && res_match;
+        if let Some(tile) = self.k.conv_coop_tile
             && let Some(wts_f16) = &c.weights_f16
+            && m >= 32
         {
-            let bm = 8 * tile;
-            let bn = 8 * tile;
-            let tiles = m.div_ceil(bm) * c.cout.div_ceil(bn);
-            self.gpu.dispatch(
-                self.pass,
-                pipe,
-                param,
-                &[wts_f16, &c.bias, &c.alpha, &src.buf, &dst.buf, &r.buf],
-                tiles,
-            );
-            return;
+            let spatial = !pointwise
+                && self.k.four
+                && shuffle == 1
+                && c.cin.is_multiple_of(2 * tile)
+                && c.cout.is_multiple_of(4)
+                && aligned
+                && res_match;
+            if pointwise || spatial {
+                let n_mode = if tile == 16 && c.cout <= 32 {
+                    2
+                } else if tile == 16 && c.cout <= 64 {
+                    1
+                } else {
+                    0
+                };
+                let bm = 8 * tile;
+                let bn = match (tile, n_mode) {
+                    (16, 2) => 32,
+                    (16, 1) => 64,
+                    _ => 8 * tile,
+                };
+                let key = format!(
+                    "ops-conv-coop-{tile}-{n_mode}-{}-{}-{}",
+                    u8::from(spatial),
+                    u8::from(src.half),
+                    u8::from(dst.half),
+                );
+                let pipe = self.gpu.pipe(&key, || {
+                    conv_coop_source(tile, n_mode, spatial, src.half, dst.half)
+                });
+                let tiles = m.div_ceil(bm) * c.cout.div_ceil(bn);
+                self.gpu.dispatch(
+                    self.pass,
+                    &pipe,
+                    param,
+                    &[wts_f16, &c.bias, &c.alpha, &src.buf, &dst.buf, &r.buf],
+                    tiles,
+                );
+                return;
+            }
         }
+        let (wts, wts_half) = match (&c.weights, &c.weights_f16) {
+            (Some(w), _) => (w, false),
+            (None, Some(w)) => (w, true),
+            (None, None) => unreachable!("conv without weights"),
+        };
         let fast = self.k.four
             && shuffle == 1
             && c.cin.is_multiple_of(16)
             && c.cout.is_multiple_of(4)
-            && aligned;
-        let kernel = if fast { &self.k.conv4 } else { &self.k.conv };
+            && aligned
+            && res_match;
         let tiles = m.div_ceil(128) * c.cout.div_ceil(64);
-        self.gpu.dispatch(
-            self.pass,
-            kernel,
-            param,
-            &[&c.weights, &c.bias, &c.alpha, &src.buf, &dst.buf, &r.buf],
-            tiles,
-        );
+        if !src.half && !dst.half && !wts_half {
+            let kernel = if fast { &self.k.conv4 } else { &self.k.conv };
+            self.gpu.dispatch(
+                self.pass,
+                kernel,
+                param,
+                &[wts, &c.bias, &c.alpha, &src.buf, &dst.buf, &r.buf],
+                tiles,
+            );
+        } else {
+            assert!(res_match);
+            let kind = if fast { "conv4" } else { "conv" };
+            let key = format!(
+                "ops-{kind}-{}-{}-{}",
+                u8::from(src.half),
+                u8::from(dst.half),
+                u8::from(wts_half),
+            );
+            let pipe = self.gpu.pipe(&key, || {
+                if fast {
+                    conv4_source(src.half, dst.half, wts_half)
+                } else {
+                    conv_source(src.half, dst.half, wts_half)
+                }
+            });
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[wts, &c.bias, &c.alpha, &src.buf, &dst.buf, &r.buf],
+                tiles,
+            );
+        }
     }
 
     pub(crate) fn dwconv(
@@ -2488,17 +3581,43 @@ impl Ops<'_, '_> {
         src: &View,
         dst: &View,
     ) {
+        assert_eq!(src.half, dst.half);
         let (code, _) = act.code();
         let p = words(&[&[src.n], &src.words(), &dst.words(), &[k, (k / 2), code]]);
         let param = self.gpu.uniform(&p);
+        let four = |v: &View| [v.base, v.stride, v.at].iter().all(|x| x.is_multiple_of(4));
+        if k == 3 && self.k.four && src.c.is_multiple_of(4) && four(src) && four(dst) {
+            let key = format!("ops-dwconv4-{}", u8::from(src.half));
+            let pipe = self.gpu.pipe(&key, || dwconv4_source(src.half));
+            let items = src.n as u64 * src.h as u64 * src.w.div_ceil(4) as u64 * (src.c / 4) as u64;
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[w, b, &src.buf, &dst.buf],
+                groups(items),
+            );
+            return;
+        }
         let items = src.n as u64 * src.h as u64 * src.w as u64 * src.c as u64;
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.dwconv,
-            param,
-            &[w, b, &src.buf, &dst.buf],
-            groups(items),
-        );
+        if !src.half {
+            self.gpu.dispatch(
+                self.pass,
+                &self.k.dwconv,
+                param,
+                &[w, b, &src.buf, &dst.buf],
+                groups(items),
+            );
+        } else {
+            let pipe = self.gpu.pipe("ops-dwconv-1", || dwconv_source(true));
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[w, b, &src.buf, &dst.buf],
+                groups(items),
+            );
+        }
     }
 
     pub(crate) fn resize(
@@ -2575,16 +3694,68 @@ impl Ops<'_, '_> {
     }
 
     pub(crate) fn warp_at(&mut self, src: &View, flow: &View, dst: &View, oy: u32) {
-        let p = words(&[&[dst.n], &src.words(), &dst.words(), &flow.words(), &[oy]]);
+        self.warp_at_turned(src, flow, dst, oy, false);
+    }
+
+    pub(crate) fn warp_at_turned(
+        &mut self,
+        src: &View,
+        flow: &View,
+        dst: &View,
+        oy: u32,
+        flip: bool,
+    ) {
+        assert!(!flow.half);
+        let p = words(&[
+            &[dst.n],
+            &src.words(),
+            &dst.words(),
+            &flow.words(),
+            &[oy, u32::from(flip)],
+        ]);
         let param = self.gpu.uniform(&p);
+        let four = |v: &View| [v.base, v.stride, v.at].iter().all(|x| x.is_multiple_of(4));
+        if self.k.four && src.c.is_multiple_of(4) && four(src) {
+            let dst_aligned = four(dst);
+            let key = format!(
+                "ops-warp4-{}-{}-{}",
+                u8::from(src.half),
+                u8::from(dst.half),
+                u8::from(dst_aligned),
+            );
+            let pipe = self
+                .gpu
+                .pipe(&key, || warp4_source(src.half, dst.half, dst_aligned));
+            let items = dst.n as u64 * dst.h as u64 * dst.w as u64 * (src.c / 4) as u64;
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[&src.buf, &flow.buf, &dst.buf],
+                groups(items),
+            );
+            return;
+        }
         let items = dst.n as u64 * dst.h as u64 * dst.w as u64 * src.c as u64;
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.warp,
-            param,
-            &[&src.buf, &flow.buf, &dst.buf],
-            groups(items),
-        );
+        if !src.half && !dst.half {
+            self.gpu.dispatch(
+                self.pass,
+                &self.k.warp,
+                param,
+                &[&src.buf, &flow.buf, &dst.buf],
+                groups(items),
+            );
+        } else {
+            let key = format!("ops-warp-{}-{}", u8::from(src.half), u8::from(dst.half));
+            let pipe = self.gpu.pipe(&key, || warp_source(src.half, dst.half));
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[&src.buf, &flow.buf, &dst.buf],
+                groups(items),
+            );
+        }
     }
 
     pub(crate) fn shuffle(&mut self, src: &View, dst: &View, r: u32) {
@@ -2601,22 +3772,68 @@ impl Ops<'_, '_> {
     }
 
     pub(crate) fn copy(&mut self, src: &View, dst: &View, mul: f32, add: f32, act: Act) {
+        self.copy_as(src, dst, (mul, add, act), (false, false));
+    }
+
+    pub(crate) fn copy_turned(&mut self, src: &View, dst: &View, flip: bool, clamp01: bool) {
+        self.copy_as(src, dst, (1.0, 0.0, Act::None), (flip, clamp01));
+    }
+
+    fn copy_as(
+        &mut self,
+        src: &View,
+        dst: &View,
+        (mul, add, act): (f32, f32, Act),
+        (flip, clamp01): (bool, bool),
+    ) {
         let (code, _) = act.code();
         let p = words(&[
             &[src.n],
             &src.words(),
             &dst.words(),
-            &[mul.to_bits(), add.to_bits(), code],
+            &[
+                mul.to_bits(),
+                add.to_bits(),
+                code,
+                u32::from(flip),
+                u32::from(clamp01),
+            ],
         ]);
         let param = self.gpu.uniform(&p);
+        let four = |v: &View| [v.base, v.stride, v.at].iter().all(|x| x.is_multiple_of(4));
+        if self.k.four && !flip && src.c.is_multiple_of(4) && four(src) && four(dst) {
+            let key = format!("ops-copy4-{}-{}", u8::from(src.half), u8::from(dst.half));
+            let pipe = self.gpu.pipe(&key, || copy4_source(src.half, dst.half));
+            let items = src.n as u64 * src.h as u64 * src.w as u64 * (src.c / 4) as u64;
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[&src.buf, &dst.buf],
+                groups(items),
+            );
+            return;
+        }
         let items = src.n as u64 * src.h as u64 * src.w as u64 * src.c as u64;
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.copy,
-            param,
-            &[&src.buf, &dst.buf],
-            groups(items),
-        );
+        if !src.half && !dst.half {
+            self.gpu.dispatch(
+                self.pass,
+                &self.k.copy,
+                param,
+                &[&src.buf, &dst.buf],
+                groups(items),
+            );
+        } else {
+            let key = format!("ops-copy-{}-{}", u8::from(src.half), u8::from(dst.half));
+            let pipe = self.gpu.pipe(&key, || copy_source(src.half, dst.half));
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[&src.buf, &dst.buf],
+                groups(items),
+            );
+        }
     }
 
     pub(crate) fn add(&mut self, src: &View, dst: &View) {
@@ -2633,6 +3850,7 @@ impl Ops<'_, '_> {
     }
 
     pub(crate) fn combine(&mut self, a: &View, b: &View, dst: &View, wa: f32, wb: f32) {
+        assert!(a.half == b.half && a.half == dst.half);
         let p = words(&[
             &[a.n],
             &a.words(),
@@ -2642,13 +3860,24 @@ impl Ops<'_, '_> {
         ]);
         let param = self.gpu.uniform(&p);
         let items = a.n as u64 * a.h as u64 * a.w as u64 * a.c as u64;
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.combine,
-            param,
-            &[&a.buf, &b.buf, &dst.buf],
-            groups(items),
-        );
+        if !a.half {
+            self.gpu.dispatch(
+                self.pass,
+                &self.k.combine,
+                param,
+                &[&a.buf, &b.buf, &dst.buf],
+                groups(items),
+            );
+        } else {
+            let pipe = self.gpu.pipe("ops-combine-1", || combine_source(true));
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[&a.buf, &b.buf, &dst.buf],
+                groups(items),
+            );
+        }
     }
 
     pub(crate) fn norm(
@@ -2659,6 +3888,7 @@ impl Ops<'_, '_> {
         src: &View,
         dst: &View,
     ) {
+        assert_eq!(src.half, dst.half);
         let pixels = src.n * src.h * src.w;
         if pixels == 0 {
             return;
@@ -2671,21 +3901,58 @@ impl Ops<'_, '_> {
         } else {
             pixels.div_ceil(4)
         };
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.norm,
-            param,
-            &[gamma, beta, &src.buf, &dst.buf],
-            groups,
-        );
+        let four = |v: &View| [v.base, v.stride, v.at].iter().all(|x| x.is_multiple_of(4));
+        if self.k.four && src.c.is_multiple_of(4) && four(src) && four(dst) {
+            let sg = self.k.norm_sg;
+            let key = format!("ops-norm4-{}-{}", u8::from(sg), u8::from(src.half));
+            let pipe = self.gpu.pipe(&key, || norm4_source(sg, src.half));
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[gamma, beta, &src.buf, &dst.buf],
+                groups,
+            );
+            return;
+        }
+        if !src.half {
+            self.gpu.dispatch(
+                self.pass,
+                &self.k.norm,
+                param,
+                &[gamma, beta, &src.buf, &dst.buf],
+                groups,
+            );
+        } else {
+            let key = if self.k.norm_sg {
+                "ops-norm-sg-1"
+            } else {
+                "ops-norm-1"
+            };
+            let sg = self.k.norm_sg;
+            let pipe = self.gpu.pipe(key, || norm_source(sg, true));
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[gamma, beta, &src.buf, &dst.buf],
+                groups,
+            );
+        }
     }
 
     pub(crate) fn fill(&mut self, dst: &View, v: f32) {
         let p = words(&[&[dst.n], &dst.words(), &[v.to_bits()]]);
         let param = self.gpu.uniform(&p);
         let items = dst.n as u64 * dst.h as u64 * dst.w as u64 * dst.c as u64;
-        self.gpu
-            .dispatch(self.pass, &self.k.fill, param, &[&dst.buf], groups(items));
+        if !dst.half {
+            self.gpu
+                .dispatch(self.pass, &self.k.fill, param, &[&dst.buf], groups(items));
+        } else {
+            let pipe = self.gpu.pipe("ops-fill-1", || fill_source(true));
+            self.gpu
+                .dispatch(self.pass, &pipe, param, &[&dst.buf], groups(items));
+        }
     }
 
     pub(crate) fn load(
@@ -2869,6 +4136,7 @@ impl Grid {
 
 impl Ops<'_, '_> {
     pub(crate) fn windows(&mut self, g: &Grid, src: &View, dst: &View) {
+        assert_eq!(src.half, dst.half);
         let p = words(&[
             &[src.n],
             &src.words(),
@@ -2876,17 +4144,43 @@ impl Ops<'_, '_> {
             &[g.hp, g.wp, g.top, g.left, g.shift, 0],
         ]);
         let param = self.gpu.uniform(&p);
+        let four = |v: &View| [v.base, v.stride, v.at].iter().all(|x| x.is_multiple_of(4));
+        if self.k.four && src.c.is_multiple_of(4) && four(src) && four(dst) {
+            let key = format!("ops-window4-{}", u8::from(src.half));
+            let pipe = self.gpu.pipe(&key, || window4_source(src.half));
+            let items = src.n as u64 * u64::from(g.tokens()) * (src.c / 4) as u64;
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[&src.buf, &dst.buf],
+                groups(items),
+            );
+            return;
+        }
         let items = src.n as u64 * u64::from(g.tokens()) * src.c as u64;
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.window,
-            param,
-            &[&src.buf, &dst.buf],
-            groups(items),
-        );
+        if !src.half {
+            self.gpu.dispatch(
+                self.pass,
+                &self.k.window,
+                param,
+                &[&src.buf, &dst.buf],
+                groups(items),
+            );
+        } else {
+            let pipe = self.gpu.pipe("ops-window-1", || window_source(true));
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[&src.buf, &dst.buf],
+                groups(items),
+            );
+        }
     }
 
     pub(crate) fn unwindows(&mut self, g: &Grid, src: &View, dst: &View) {
+        assert_eq!(src.half, dst.half);
         let p = words(&[
             &[dst.n],
             &src.words(),
@@ -2898,14 +4192,39 @@ impl Ops<'_, '_> {
         p[3] = dst.w;
         p[6] = dst.c;
         let param = self.gpu.uniform(&p);
+        let four = |v: &View| [v.base, v.stride, v.at].iter().all(|x| x.is_multiple_of(4));
+        if self.k.four && dst.c.is_multiple_of(4) && four(src) && four(dst) {
+            let key = format!("ops-window4-{}", u8::from(src.half));
+            let pipe = self.gpu.pipe(&key, || window4_source(src.half));
+            let items = dst.n as u64 * dst.h as u64 * dst.w as u64 * (dst.c / 4) as u64;
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[&src.buf, &dst.buf],
+                groups(items),
+            );
+            return;
+        }
         let items = dst.n as u64 * dst.h as u64 * dst.w as u64 * dst.c as u64;
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.window,
-            param,
-            &[&src.buf, &dst.buf],
-            groups(items),
-        );
+        if !src.half {
+            self.gpu.dispatch(
+                self.pass,
+                &self.k.window,
+                param,
+                &[&src.buf, &dst.buf],
+                groups(items),
+            );
+        } else {
+            let pipe = self.gpu.pipe("ops-window-1", || window_source(true));
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[&src.buf, &dst.buf],
+                groups(items),
+            );
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2925,13 +4244,24 @@ impl Ops<'_, '_> {
         ]);
         let param = self.gpu.uniform(&p);
         let items = n as u64 * u64::from(g.tokens()) * dst.c as u64;
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.cor,
-            param,
-            &[wts, bias, &dst.buf],
-            groups(items),
-        );
+        if !dst.half {
+            self.gpu.dispatch(
+                self.pass,
+                &self.k.cor,
+                param,
+                &[wts, bias, &dst.buf],
+                groups(items),
+            );
+        } else {
+            let pipe = self.gpu.pipe("ops-cor-1", || cor_source(true));
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[wts, bias, &dst.buf],
+                groups(items),
+            );
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2945,6 +4275,7 @@ impl Ops<'_, '_> {
         xo: &View,
         cr: &View,
     ) {
+        assert!(q.half == kv.half && q.half == ce.half && q.half == xo.half && q.half == cr.half);
         let nwin = g.tokens() / 49;
         let scale = 1.0 / ((q.c / heads) as f32).sqrt();
         let p = [
@@ -2958,13 +4289,35 @@ impl Ops<'_, '_> {
             scale.to_bits(),
         ];
         let param = self.gpu.uniform(&p);
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.attend,
-            param,
-            &[&q.buf, &kv.buf, &ce.buf, &g.ids, &xo.buf, &cr.buf],
-            2 * nwin * heads,
-        );
+        if !q.half {
+            self.gpu.dispatch(
+                self.pass,
+                &self.k.attend,
+                param,
+                &[&q.buf, &kv.buf, &ce.buf, &g.ids, &xo.buf, &cr.buf],
+                2 * nwin * heads,
+            );
+        } else if self.k.four && q.c == heads * 32 && ce.c == heads * 8 {
+            let sg = self.k.norm_sg;
+            let key = format!("ops-attend-fast-1-{}", u8::from(sg));
+            let pipe = self.gpu.pipe(&key, || attend_fast_source(true, sg));
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[&q.buf, &kv.buf, &ce.buf, &g.ids, &xo.buf, &cr.buf],
+                2 * nwin * heads,
+            );
+        } else {
+            let pipe = self.gpu.pipe("ops-attend-1", || attend_source(true));
+            self.gpu.dispatch(
+                self.pass,
+                &pipe,
+                param,
+                &[&q.buf, &kv.buf, &ce.buf, &g.ids, &xo.buf, &cr.buf],
+                2 * nwin * heads,
+            );
+        }
     }
 }
 
@@ -2979,13 +4332,19 @@ impl Kernels {
             c: 1,
             stride: 1,
             at: 0,
+            half: false,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CONV, CONV4, HEADER, NORM, NORM_SUBGROUP, conv_coop_source};
+    use super::{
+        attend_fast_source, attend_source, combine_source, conv_coop_source, conv_source,
+        conv4_source, copy_source, copy4_source, cor_source, dwconv_source, dwconv4_source,
+        fill_source, norm_source, norm4_source, warp_source, warp4_source, window_source,
+        window4_source,
+    };
 
     fn compiles(full: &str) {
         let module = naga::front::wgsl::parse_str(full).unwrap();
@@ -2999,10 +4358,39 @@ mod tests {
 
     #[test]
     fn conv_shaders_compile() {
-        for body in [CONV, CONV4, NORM, NORM_SUBGROUP] {
-            compiles(&format!("{HEADER}{body}"));
+        for in_half in [false, true] {
+            for out_half in [false, true] {
+                for wts_half in [false, true] {
+                    compiles(&conv_source(in_half, out_half, wts_half));
+                    compiles(&conv4_source(in_half, out_half, wts_half));
+                }
+                for spatial in [false, true] {
+                    for n_mode in [0, 1, 2] {
+                        compiles(&conv_coop_source(16, n_mode, spatial, in_half, out_half));
+                    }
+                    compiles(&conv_coop_source(8, 0, spatial, in_half, out_half));
+                }
+                compiles(&warp_source(in_half, out_half));
+                compiles(&warp4_source(in_half, out_half, false));
+                compiles(&warp4_source(in_half, out_half, true));
+                compiles(&copy_source(in_half, out_half));
+                compiles(&copy4_source(in_half, out_half));
+            }
         }
-        compiles(&conv_coop_source(16));
-        compiles(&conv_coop_source(8));
+        for half in [false, true] {
+            for sg in [false, true] {
+                compiles(&norm_source(sg, half));
+                compiles(&norm4_source(sg, half));
+                compiles(&attend_fast_source(half, sg));
+            }
+            compiles(&dwconv_source(half));
+            compiles(&dwconv4_source(half));
+            compiles(&fill_source(half));
+            compiles(&combine_source(half));
+            compiles(&window_source(half));
+            compiles(&window4_source(half));
+            compiles(&cor_source(half));
+            compiles(&attend_source(half));
+        }
     }
 }

@@ -1,13 +1,20 @@
 use std::path::Path;
 
-use crate::compute::ops::{self, Act, Carve, Conv, Deconv, Grid, Ops, Res, Shape, View, tensor};
+use crate::compute::ops::{
+    self, Act, Carve, Conv, Deconv, Grid, Ops, Res, Shape, View, tensor, tensor_half,
+};
 use crate::compute::{Gpu, bytes};
 use crate::error::Result;
 use crate::weights::Torch;
 
 const DEPTH: usize = 4;
 const HALO: u32 = 96;
-const BAND: u64 = 1 << 29;
+const BAND_BYTES: u64 = 1 << 30;
+const X4_PAD: u32 = 160;
+const X2_PAD: u32 = 96;
+const FLOW_OUT_PAD: u32 = 8;
+const D0_PAD: u32 = 96;
+const LAST_PAD: u32 = 4;
 
 pub(super) struct Norm {
     pub(super) gamma: wgpu::Buffer,
@@ -65,6 +72,26 @@ pub(super) struct Loader<'a> {
     pub(super) prefix: &'static str,
 }
 
+fn pad_weights(
+    w: &[f32],
+    (cout, cin, kh, kw): (usize, usize, usize, usize),
+    (pad_cout, pad_cin): (usize, usize),
+) -> Vec<f32> {
+    if cout == pad_cout && cin == pad_cin {
+        return w.to_vec();
+    }
+    let tap = kh * kw;
+    let mut out = vec![0f32; pad_cout * pad_cin * tap];
+    for co in 0..cout {
+        for ci in 0..cin {
+            let src = (co * cin + ci) * tap;
+            let dst = (co * pad_cin + ci) * tap;
+            out[dst..dst + tap].copy_from_slice(&w[src..src + tap]);
+        }
+    }
+    out
+}
+
 impl Loader<'_> {
     pub(super) fn floats(&self, name: &str, shape: &[usize]) -> Result<Vec<f32>> {
         self.t.floats(&format!("{}{name}", self.prefix), shape)
@@ -75,17 +102,51 @@ impl Loader<'_> {
     }
 
     pub(super) fn conv(&self, name: &str, s: Shape, act: Act, prelu: Option<&str>) -> Result<Conv> {
+        let (cin, cout) = (s.cin, s.cout);
+        self.conv_padded(name, s, (cin, cout), act, prelu)
+    }
+
+    fn conv_padded(
+        &self,
+        name: &str,
+        s: Shape,
+        (pad_cin, pad_cout): (u32, u32),
+        act: Act,
+        prelu: Option<&str>,
+    ) -> Result<Conv> {
         let (kh, kw) = s.k;
         let w = self.floats(
             &format!("{name}.weight"),
             &[s.cout as usize, s.cin as usize, kh as usize, kw as usize],
         )?;
-        let b = self.floats(&format!("{name}.bias"), &[s.cout as usize])?;
+        let w = pad_weights(
+            &w,
+            (s.cout as usize, s.cin as usize, kh as usize, kw as usize),
+            (pad_cout as usize, pad_cin as usize),
+        );
+        let mut b = self.floats(&format!("{name}.bias"), &[s.cout as usize])?;
+        b.resize(pad_cout as usize, 0.0);
         let a = prelu
-            .map(|p| self.floats(&format!("{p}.weight"), &[s.cout as usize]))
+            .map(|p| {
+                let mut a = self.floats(&format!("{p}.weight"), &[s.cout as usize])?;
+                a.resize(pad_cout as usize, 0.0);
+                Ok::<_, crate::error::Error>(a)
+            })
             .transpose()?;
         let act = if a.is_some() { Act::Prelu } else { act };
-        Ok(ops::conv(self.gpu, s, &w, Some(&b), act, a.as_deref()))
+        let padded = Shape {
+            cin: pad_cin,
+            cout: pad_cout,
+            ..s
+        };
+        Ok(ops::conv_f16(
+            self.gpu,
+            padded,
+            &w,
+            Some(&b),
+            act,
+            a.as_deref(),
+        ))
     }
 
     pub(super) fn linear(
@@ -102,7 +163,7 @@ impl Loader<'_> {
         } else {
             None
         };
-        Ok(ops::conv(
+        Ok(ops::conv_f16(
             self.gpu,
             Shape::square(cin, cout, 1, 1, 0),
             &w,
@@ -128,7 +189,7 @@ impl Loader<'_> {
             .map(|p| self.floats(&format!("{p}.weight"), &[cout as usize]))
             .transpose()?;
         let act = if a.is_some() { Act::Prelu } else { Act::None };
-        Ok(ops::deconv(
+        Ok(ops::deconv_f16(
             self.gpu,
             cin,
             cout,
@@ -166,20 +227,21 @@ impl Loader<'_> {
 
     pub(super) fn unet(&self, c: u32) -> Result<Unet> {
         let mut down = Vec::new();
-        for (i, (cin, cout)) in [
-            (17 + c, 2 * c),
-            (4 * c, 4 * c),
-            (8 * c, 8 * c),
-            (16 * c, 16 * c),
+        for (i, (cin, pad_cin, cout)) in [
+            (17 + c, D0_PAD, 2 * c),
+            (4 * c, 4 * c, 4 * c),
+            (8 * c, 8 * c, 8 * c),
+            (16 * c, 16 * c, 16 * c),
         ]
         .into_iter()
         .enumerate()
         {
             let at = format!("unet.down{i}");
             down.push((
-                self.conv(
+                self.conv_padded(
                     &format!("{at}.conv1.0"),
                     Shape::square(cin, cout, 3, 2, 1),
+                    (pad_cin, cout),
                     Act::None,
                     Some(&format!("{at}.conv1.1")),
                 )?,
@@ -203,21 +265,26 @@ impl Loader<'_> {
                 Some(&format!("unet.up{i}.1")),
             )?);
         }
-        let last = self.conv(
+        let last = self.conv_padded(
             "unet.conv",
             Shape::square(c, 3, 3, 1, 1),
+            (c, LAST_PAD),
             Act::Sigmoid,
             None,
         )?;
         Ok(Unet { down, up, last })
     }
 
-    pub(super) fn head(&self, i: usize, cin: u32, c: u32) -> Result<Head> {
+    pub(super) fn head(&self, i: usize, cin: u32, pad_cin: u32, c: u32) -> Result<Head> {
         let mut convs = Vec::new();
-        for (j, (a, b)) in [(cin, c), (c, c), (c, 5)].into_iter().enumerate() {
-            convs.push(self.conv(
+        for (j, (a, pa, b, pb)) in [(cin, pad_cin, c, c), (c, c, c, c), (c, c, 5, FLOW_OUT_PAD)]
+            .into_iter()
+            .enumerate()
+        {
+            convs.push(self.conv_padded(
                 &format!("block.{i}.conv.{j}.0"),
                 Shape::square(a, b, 3, 1, 1),
+                (pa, pb),
                 Act::None,
                 Some(&format!("block.{i}.conv.{j}.1")),
             )?);
@@ -326,45 +393,53 @@ pub(super) fn load(gpu: &Gpu, path: &Path, title: &'static str) -> Result<Ema> {
         embed5_norm: l.norm(&fb("patch_embed5.norm"), 512, 1e-5)?,
         stage5: stage("block5", 512, 128, 16)?,
         norm5: l.norm(&fb("norm5"), 512, 1e-6)?,
-        heads: vec![l.head(0, 134, 128)?, l.head(1, 81, 128)?],
+        heads: vec![l.head(0, 134, X4_PAD, 128)?, l.head(1, 81, X2_PAD, 128)?],
         unet: l.unet(64)?,
     })
 }
 
 struct Tokens {
-    win: View,
+    ping: View,
     normed: View,
+    x1: View,
+    win: View,
     q: View,
     kv: View,
     ce: View,
-    xo: View,
     cr: View,
-    mo: View,
-    xa: View,
-    x1: View,
     n2: View,
     h1: View,
     h2: View,
-    ping: View,
 }
 
 fn tokens(c: &mut Carve, grid: &Grid, (w, h): (u32, u32), ch: u32, cm: u32) -> Tokens {
     let n = 2 * grid.tokens();
+    let ping = c.half_view(2, h, w, ch);
+    let normed = c.half_view(1, 1, n, ch);
+    let x1 = normed.shaped(2, h, w, ch);
+    let m = c.mark();
+    let win = c.half_view(1, 1, n, ch);
+    let q = c.half_view(1, 1, n, ch);
+    let kv = c.half_view(1, 1, n, 2 * ch);
+    let ce = c.half_view(1, 1, n, cm);
+    let cr = c.half_view(1, 1, n, cm);
+    c.reset(m);
+    let n2 = c.half_view(1, h, w, ch);
+    let h1 = c.half_view(1, h, w, 4 * ch);
+    let h2 = c.half_view(1, h, w, 4 * ch);
+    c.reset(m);
     Tokens {
-        win: c.view(1, 1, n, ch),
-        normed: c.view(1, 1, n, ch),
-        q: c.view(1, 1, n, ch),
-        kv: c.view(1, 1, n, 2 * ch),
-        ce: c.view(1, 1, n, cm),
-        xo: c.view(1, 1, n, ch),
-        cr: c.view(1, 1, n, cm),
-        mo: c.view(1, 1, n, cm),
-        xa: c.view(1, 1, n, ch),
-        x1: c.view(2, h, w, ch),
-        n2: c.view(2, h, w, ch),
-        h1: c.view(2, h, w, 4 * ch),
-        h2: c.view(2, h, w, 4 * ch),
-        ping: c.view(2, h, w, ch),
+        ping,
+        normed,
+        x1,
+        win,
+        q,
+        kv,
+        ce,
+        cr,
+        n2,
+        h1,
+        h2,
     }
 }
 
@@ -397,9 +472,9 @@ pub(super) struct Shallow {
 fn shallow_for(c: &mut Carve, (w, h): (u32, u32)) -> Shallow {
     Shallow {
         af: [
-            c.view(1, h, w, 32),
-            c.view(1, h / 2, w / 2, 64),
-            c.view(1, h / 4, w / 4, 128),
+            c.half_view(1, h, w, 32),
+            c.half_view(1, h / 2, w / 2, 64),
+            c.half_view(1, h / 4, w / 4, 128),
         ],
     }
 }
@@ -411,7 +486,7 @@ pub(super) struct Deep {
 }
 
 fn deep_for(gpu: &Gpu, (w, h): (u32, u32), motion: bool) -> Deep {
-    let at = |s: u32, c: u32| tensor(gpu, 2, h / s, w / s, c);
+    let at = |s: u32, c: u32| tensor_half(gpu, 2, h / s, w / s, c);
     Deep {
         af3: at(8, 256),
         af4: at(16, 512),
@@ -423,7 +498,7 @@ struct Backbone {
     cross: View,
     tmp3: View,
     tmp4: View,
-    shallow: [Shallow; 2],
+    shallow: Shallow,
     temp: View,
     t4: Tokens,
     t5: Tokens,
@@ -431,15 +506,15 @@ struct Backbone {
 
 fn backbone_for(c: &mut Carve, s: &Scale) -> Backbone {
     let (w, h) = s.size;
-    let cross = c.view(2, h / 8, w / 8, 224);
-    let tmp3 = c.view(2, h / 8, w / 8, 256);
-    let tmp4 = c.view(2, h / 16, w / 16, 512);
+    let cross = c.half_view(2, h / 8, w / 8, 224);
     let m = c.mark();
-    let shallow = [shallow_for(c, s.size), shallow_for(c, s.size)];
-    let temp = c.view(1, h, w, 32);
+    let shallow = shallow_for(c, s.size);
+    let temp = c.half_view(1, h, w, 32);
     c.reset(m);
+    let tmp3 = c.half_view(2, h / 8, w / 8, 256);
     let t4 = tokens(c, &s.g4[0], (w / 8, h / 8), 256, 64);
     c.reset(m);
+    let tmp4 = c.half_view(2, h / 16, w / 16, 512);
     let t5 = tokens(c, &s.g5[0], (w / 16, h / 16), 512, 128);
     c.reset(m);
     Backbone {
@@ -478,14 +553,14 @@ fn flow_for(c: &mut Carve, (w, h): (u32, u32)) -> Flow {
         m4: one(16, 2048),
         m3: one(8, 1024),
         up4: one(8, 512),
-        x4: one(4, 134),
+        x4: one(4, X4_PAD),
         c4: (one(4, 128), one(4, 128)),
-        out4: one(4, 5),
+        out4: one(4, FLOW_OUT_PAD),
         big: one(1, 5),
         up2: one(4, 256),
-        x2: one(2, 81),
+        x2: one(2, X2_PAD),
         c2: (one(2, 128), one(2, 128)),
-        out2: one(2, 5),
+        out2: one(2, FLOW_OUT_PAD),
         warped: one(1, 6),
     }
 }
@@ -499,23 +574,37 @@ struct Band {
 }
 
 fn band_for(c: &mut Carve, rows: u32, w: u32, ch: u32) -> Band {
-    let mut at = |s: u32, k: u32| c.view(1, rows >> s, w >> s, k);
+    let mut half = |s: u32, k: u32| c.half_view(1, rows >> s, w >> s, k);
+    let x = half(0, D0_PAD);
+    let y = half(0, ch);
+    let z = [
+        half(1, 2 * ch),
+        half(2, 4 * ch),
+        half(3, 8 * ch),
+        half(4, 16 * ch),
+    ];
+    let mut full = |s: u32, k: u32| c.view(1, rows >> s, w >> s, k);
+    let warped = full(0, 6);
+    let flows = [full(1, 4), full(2, 4), full(3, 4), full(4, 4)];
     Band {
-        x: at(0, 17 + ch),
-        y: at(0, ch),
-        z: [at(1, 2 * ch), at(2, 4 * ch), at(3, 8 * ch), at(4, 16 * ch)],
-        warped: at(0, 6),
-        flows: [at(1, 4), at(2, 4), at(3, 4), at(4, 4)],
+        x,
+        y,
+        z,
+        warped,
+        flows,
     }
 }
 
-fn band_rows((w, h): (u32, u32), ch: u32) -> u32 {
-    let per_row = u64::from(w) * u64::from(17 + 3 * ch + 7 + 2);
-    let rows = BAND / per_row;
+fn band_rows((w, h): (u32, u32), ch: u32, half: bool) -> u32 {
+    let elem = if half { 2 } else { 4 };
+    let per_row = u64::from(w) * (u64::from(D0_PAD + ch + 60) * elem + 8 * 4);
+    let rows = BAND_BYTES / per_row;
     if rows >= u64::from(h) {
         return h;
     }
-    ((rows as u32).saturating_sub(2 * HALO) / 16 * 16).max(16)
+    let step = ((rows as u32).saturating_sub(2 * HALO) / 16 * 16).max(16);
+    let count = h.div_ceil(step);
+    h.div_ceil(count).next_multiple_of(16)
 }
 
 fn bands(h: u32, rows: u32) -> Vec<((u32, u32), (u32, u32))> {
@@ -547,24 +636,27 @@ fn centered((w, h): (u32, u32), step: u32) -> ((u32, u32), (u32, u32)) {
 }
 
 struct Turn {
-    img_raw: View,
-    img: View,
-    small: Option<(View, Deep)>,
+    small: Option<Deep>,
     full: Deep,
-    pred: View,
 }
 
 struct Work {
+    turn_img: View,
+    small_img: Option<View>,
     backbones: Vec<Backbone>,
+    pred: [View; 2],
+    up: (View, View),
+    frame_img: View,
+    frame_small: Option<View>,
+    flow: Flow,
     shallow: [Shallow; 2],
     temp: View,
-    flow: Flow,
     band: Band,
 }
 
 pub(super) struct Pair {
+    img_raw: View,
     turns: Vec<Turn>,
-    up: (View, View),
     scales: Vec<Scale>,
     work: Work,
     _arena: Vec<wgpu::Buffer>,
@@ -585,46 +677,57 @@ impl Pair {
             scales.push(Scale::new(gpu, small));
         }
         let ch = 64;
-        let rows = band_rows(padded, ch);
-        let held = (rows + 2 * HALO).min(ph);
+        let rows = band_rows(padded, ch, gpu.f16());
+        let held = bands(ph, rows)
+            .into_iter()
+            .map(|((_, hb), _)| hb)
+            .max()
+            .unwrap_or(ph);
         let (arena, work) = ops::arena(gpu, |c| {
+            let turn_img = c.view(2, ph, pw, 3);
+            let small_img = (ds < 1.0).then(|| c.view(2, small.1, small.0, 3));
+            let mb = c.mark();
             let mut backbones = Vec::new();
             for s in &scales {
                 backbones.push(backbone_for(c, s));
-                c.reset(0);
+                c.reset(mb);
             }
-            let shallow = [shallow_for(c, padded), shallow_for(c, padded)];
-            let m = c.mark();
+            c.reset(0);
+            let pred = [c.view(1, ph, pw, 3), c.view(1, ph, pw, 3)];
+            let up = (c.view(1, ph, pw, 4), c.view(1, ph, pw, 1));
+            let frame_img = c.view(2, ph, pw, 3);
+            let frame_small = (ds < 1.0).then(|| c.view(2, small.1, small.0, 3));
+            let mf = c.mark();
             let flow = flow_for(c, if ds < 1.0 { small } else { padded });
-            c.reset(m);
-            let temp = c.view(1, ph, pw, 32);
-            c.reset(m);
+            c.reset(mf);
+            let shallow = [shallow_for(c, padded), shallow_for(c, padded)];
+            let ms = c.mark();
+            let temp = c.half_view(1, ph, pw, 32);
+            c.reset(ms);
             let band = band_for(c, held, pw, ch);
             Work {
+                turn_img,
+                small_img,
                 backbones,
+                pred,
+                up,
+                frame_img,
+                frame_small,
+                flow,
                 shallow,
                 temp,
-                flow,
                 band,
             }
         })?;
         let turns = (0..2)
             .map(|_| Turn {
-                img_raw: tensor(gpu, 2, ph, pw, 3),
-                img: tensor(gpu, 2, ph, pw, 3),
-                small: (ds < 1.0).then(|| {
-                    (
-                        tensor(gpu, 2, small.1, small.0, 3),
-                        deep_for(gpu, small, true),
-                    )
-                }),
+                small: (ds < 1.0).then(|| deep_for(gpu, small, true)),
                 full: deep_for(gpu, padded, ds >= 1.0),
-                pred: tensor(gpu, 1, ph, pw, 3),
             })
             .collect();
         Ok(Self {
+            img_raw: tensor(gpu, 2, ph, pw, 3),
             turns,
-            up: (tensor(gpu, 1, ph, pw, 4), tensor(gpu, 1, ph, pw, 1)),
             scales,
             work,
             _arena: arena,
@@ -641,38 +744,33 @@ impl Pair {
         (a, b): (&wgpu::Buffer, &wgpu::Buffer),
         size: (u32, u32),
     ) {
-        for (i, turn) in self.turns.iter().enumerate() {
-            o.load_turned(
-                a,
-                size,
-                self.pad,
-                true,
-                i == 1,
-                false,
-                &turn.img_raw.frame(0),
-            );
-            o.load_turned(
-                b,
-                size,
-                self.pad,
-                true,
-                i == 1,
-                false,
-                &turn.img_raw.frame(1),
-            );
-            o.load_turned(a, size, self.pad, true, i == 1, true, &turn.img.frame(0));
-            o.load_turned(b, size, self.pad, true, i == 1, true, &turn.img.frame(1));
-            if let Some((img, _)) = &turn.small {
-                o.scaled(&turn.img, img, img.w as f32 / turn.img.w as f32, 1.0, 0);
-            }
-        }
+        o.load_turned(
+            a,
+            size,
+            self.pad,
+            true,
+            false,
+            false,
+            &self.img_raw.frame(0),
+        );
+        o.load_turned(
+            b,
+            size,
+            self.pad,
+            true,
+            false,
+            false,
+            &self.img_raw.frame(1),
+        );
     }
 
     pub(super) fn backbone(&self, o: &mut Ops, net: &Ema) {
         let w = &self.work;
-        for turn in &self.turns {
-            net.backbone(o, &turn.img, &self.scales[0], &w.backbones[0], &turn.full);
-            if let Some((img, deep)) = &turn.small {
+        for (i, turn) in self.turns.iter().enumerate() {
+            o.copy_turned(&self.img_raw, &w.turn_img, i == 1, true);
+            net.backbone(o, &w.turn_img, &self.scales[0], &w.backbones[0], &turn.full);
+            if let (Some(img), Some(deep)) = (&w.small_img, &turn.small) {
+                o.scaled(&w.turn_img, img, img.w as f32 / w.turn_img.w as f32, 1.0, 0);
                 net.backbone(o, img, &self.scales[1], &w.backbones[1], deep);
             }
         }
@@ -687,11 +785,22 @@ impl Pair {
         out: &wgpu::Buffer,
     ) {
         let w = &self.work;
-        let (flow, mask) = (&self.up.0, &self.up.1);
-        for turn in &self.turns {
-            let (img, deep) = match &turn.small {
-                Some((img, deep)) => (img, deep),
-                None => (&turn.img, &turn.full),
+        let (flow, mask) = (&w.up.0, &w.up.1);
+        for (i, turn) in self.turns.iter().enumerate() {
+            let flip = i == 1;
+            o.copy_turned(&self.img_raw, &w.frame_img, flip, true);
+            let (img, deep) = match (&w.frame_small, &turn.small) {
+                (Some(small), Some(deep)) => {
+                    o.scaled(
+                        &w.frame_img,
+                        small,
+                        small.w as f32 / w.frame_img.w as f32,
+                        1.0,
+                        0,
+                    );
+                    (small, deep)
+                }
+                _ => (&w.frame_img, &turn.full),
             };
             net.flow(o, img, deep, &w.flow, t);
             if self.ds < 1.0 {
@@ -702,33 +811,29 @@ impl Pair {
                 o.copy(&w.flow.mask, mask, 1.0, 0.0, Act::None);
             }
             for (k, s) in w.shallow.iter().enumerate() {
-                net.shallow(o, &turn.img.frame(k as u32), s, &w.temp);
+                net.shallow(o, &w.frame_img.frame(k as u32), s, &w.temp);
             }
             let inputs = Inputs {
-                img: &turn.img,
-                raw: &turn.img_raw,
+                img: &w.frame_img,
+                raw: &self.img_raw,
+                flip,
                 shallow: &w.shallow,
                 deep: &turn.full,
                 flow,
                 mask,
             };
             for band in bands(self.padded.1, self.rows) {
-                net.refine(o, &inputs, &w.band, band, &turn.pred);
+                net.refine(o, &inputs, &w.band, band, &w.pred[i]);
             }
         }
-        o.store_both(
-            &self.turns[0].pred,
-            Some(&self.turns[1].pred),
-            self.pad,
-            size,
-            out,
-        );
+        o.store_both(&w.pred[0], Some(&w.pred[1]), self.pad, size, out);
     }
 }
 
 struct Inputs<'a> {
     img: &'a View,
     raw: &'a View,
+    flip: bool,
     shallow: &'a [Shallow; 2],
     deep: &'a Deep,
     flow: &'a View,
@@ -758,21 +863,23 @@ impl Ema {
         o.conv(&f.q, &t.normed, &t.q, Res::None);
         o.conv(&f.kv, &t.normed, &t.kv, Res::None);
         o.cor(g, (x.h, x.w), 2, &f.cor.0, &f.cor.1, &t.ce);
-        o.attend(g, f.heads, &t.q, &t.kv, &t.ce, &t.xo, &t.cr);
-        if motion.is_some() {
-            o.combine(&t.cr, &t.ce, &t.xa.part(0, t.ce.c), 1.0, -1.0);
-            o.conv(&f.motion, &t.xa.part(0, t.ce.c), &t.mo, Res::None);
-        }
-        o.conv(&f.proj, &t.xo, &t.xa, Res::None);
-        o.add(&t.xa, &t.normed);
-        o.unwindows(g, &t.normed, &t.x1);
+        o.attend(g, f.heads, &t.q, &t.kv, &t.ce, &t.win, &t.cr);
         if let Some(m) = motion {
-            o.unwindows(g, &t.mo, m);
+            let diff = t.q.part(0, t.ce.c);
+            o.combine(&t.cr, &t.ce, &diff, 1.0, -1.0);
+            o.conv(&f.motion, &diff, &t.cr, Res::None);
+            o.unwindows(g, &t.cr, m);
         }
-        o.norm(&f.norm2.gamma, &f.norm2.beta, f.norm2.eps, &t.x1, &t.n2);
-        o.conv(&f.fc1, &t.n2, &t.h1, Res::None);
-        o.dwconv(&f.dw.0, &f.dw.1, 3, Act::Gelu, &t.h1, &t.h2);
-        o.conv(&f.fc2, &t.h2, out, Res::Before(&t.x1));
+        o.conv(&f.proj, &t.win, &t.q, Res::Before(&t.normed));
+        o.unwindows(g, &t.q, &t.x1);
+        for b in 0..2 {
+            let x1 = t.x1.frame(b);
+            let dst = out.frame(b);
+            o.norm(&f.norm2.gamma, &f.norm2.beta, f.norm2.eps, &x1, &t.n2);
+            o.conv(&f.fc1, &t.n2, &t.h1, Res::None);
+            o.dwconv(&f.dw.0, &f.dw.1, 3, Act::Gelu, &t.h1, &t.h2);
+            o.conv(&f.fc2, &t.h2, &dst, Res::Before(&x1));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -809,57 +916,56 @@ impl Ema {
         o.conv(&self.stem[0], img, &t0, Res::None);
         o.conv(&self.stem[1], &t0, &s.af[0], Res::None);
         let t1 = temp.shaped(1, h / 2, w / 2, 64);
-        o.conv(&self.embed2, &s.af[0], &t1, Res::None);
-        o.conv(&self.block2[0], &t1, &s.af[1], Res::None);
-        o.conv(&self.block2[1], &s.af[1], &t1, Res::None);
-        o.copy(&t1, &s.af[1], 1.0, 0.0, Act::None);
+        o.conv(&self.embed2, &s.af[0], &s.af[1], Res::None);
+        o.conv(&self.block2[0], &s.af[1], &t1, Res::None);
+        o.conv(&self.block2[1], &t1, &s.af[1], Res::None);
         let t2 = temp.shaped(1, h / 4, w / 4, 128);
-        o.conv(&self.embed3, &s.af[1], &t2, Res::None);
-        o.conv(&self.block3[0], &t2, &s.af[2], Res::None);
-        o.conv(&self.block3[1], &s.af[2], &t2, Res::None);
-        o.copy(&t2, &s.af[2], 1.0, 0.0, Act::None);
+        o.conv(&self.embed3, &s.af[1], &s.af[2], Res::None);
+        o.conv(&self.block3[0], &s.af[2], &t2, Res::None);
+        o.conv(&self.block3[1], &t2, &s.af[2], Res::None);
     }
 
     fn backbone(&self, o: &mut Ops, img: &View, s: &Scale, b: &Backbone, d: &Deep) {
-        for (k, sh) in b.shallow.iter().enumerate() {
-            self.shallow(o, &img.frame(k as u32), sh, &b.temp);
-        }
         let levels = [2, 1, 1, 0, 0, 0, 0];
-        for (k, sh) in b.shallow.iter().enumerate() {
-            let cross = b.cross.frame(k as u32);
+        for k in 0..2 {
+            self.shallow(o, &img.frame(k), &b.shallow, &b.temp);
+            let cross = b.cross.frame(k);
             for (j, (c, l)) in self.cross.iter().zip(levels).enumerate() {
-                o.conv(c, &sh.af[l], &cross.part(32 * j as u32, 32), Res::None);
+                o.conv(
+                    c,
+                    &b.shallow.af[l],
+                    &cross.part(32 * j as u32, 32),
+                    Res::None,
+                );
             }
         }
-        o.conv(&self.cross_proj, &b.cross, &b.tmp3, Res::None);
+        o.conv(&self.cross_proj, &b.cross, &d.af3, Res::None);
         let n = &self.cross_norm;
-        o.norm(&n.gamma, &n.beta, n.eps, &b.tmp3, &d.af3);
+        o.norm(&n.gamma, &n.beta, n.eps, &d.af3, &b.tmp3);
         let mf = d.mf.as_ref();
         self.stage(
             o,
             &self.stage4,
             &b.t4,
             &s.g4,
-            &d.af3,
+            &b.tmp3,
             mf.map(|m| &m[0]),
             &self.norm4,
-            &b.tmp3,
+            &d.af3,
         );
-        o.copy(&b.tmp3, &d.af3, 1.0, 0.0, Act::None);
-        o.conv(&self.embed5, &d.af3, &b.tmp4, Res::None);
+        o.conv(&self.embed5, &d.af3, &d.af4, Res::None);
         let n = &self.embed5_norm;
-        o.norm(&n.gamma, &n.beta, n.eps, &b.tmp4, &d.af4);
+        o.norm(&n.gamma, &n.beta, n.eps, &d.af4, &b.tmp4);
         self.stage(
             o,
             &self.stage5,
             &b.t5,
             &s.g5,
-            &d.af4,
+            &b.tmp4,
             mf.map(|m| &m[1]),
             &self.norm5,
-            &b.tmp4,
+            &d.af4,
         );
-        o.copy(&b.tmp4, &d.af4, 1.0, 0.0, Act::None);
     }
 
     fn flow(&self, o: &mut Ops, img: &View, d: &Deep, fl: &Flow, t: f32) {
@@ -887,11 +993,12 @@ impl Ema {
         o.shuffle(&fl.up4, &fl.x4.part(0, 128), 2);
         o.scaled(&img0, &fl.x4.part(128, 3), 0.25, 1.0, 0);
         o.scaled(&img1, &fl.x4.part(131, 3), 0.25, 1.0, 0);
+        o.fill(&fl.x4.part(134, X4_PAD - 134), 0.0);
         let h = &self.heads[0];
         o.conv(&h.convs[0], &fl.x4, &fl.c4.0, Res::None);
         o.conv(&h.convs[1], &fl.c4.0, &fl.c4.1, Res::None);
         o.conv(&h.convs[2], &fl.c4.1, &fl.out4, Res::None);
-        o.scaled(&fl.out4, &fl.big, 4.0, 4.0, 4);
+        o.scaled(&fl.out4.part(0, 5), &fl.big, 4.0, 4.0, 4);
         o.copy(&fl.big.part(0, 4), &fl.flow, 1.0, 0.0, Act::None);
         o.copy(&fl.big.part(4, 1), &fl.mask, 1.0, 0.0, Act::None);
         o.warp(&img0, &fl.flow.part(0, 2), &fl.warped.part(0, 3));
@@ -904,11 +1011,12 @@ impl Ema {
         o.scaled(&fl.warped, &fl.x2.part(70, 6), 0.5, 1.0, 0);
         o.scaled(&fl.mask, &fl.x2.part(76, 1), 0.5, 1.0, 0);
         o.scaled(&fl.flow, &fl.x2.part(77, 4), 0.5, 0.5, 4);
+        o.fill(&fl.x2.part(81, X2_PAD - 81), 0.0);
         let h = &self.heads[1];
         o.conv(&h.convs[0], &fl.x2, &fl.c2.0, Res::None);
         o.conv(&h.convs[1], &fl.c2.0, &fl.c2.1, Res::None);
         o.conv(&h.convs[2], &fl.c2.1, &fl.out2, Res::None);
-        o.scaled(&fl.out2, &fl.big, 2.0, 2.0, 4);
+        o.scaled(&fl.out2.part(0, 5), &fl.big, 2.0, 2.0, 4);
         o.add(&fl.big.part(0, 4), &fl.flow);
         o.add(&fl.big.part(4, 1), &fl.mask);
     }
@@ -928,18 +1036,31 @@ impl Ema {
         let a0 = sh[0].af[0].c;
         let c = 2 * a0;
         let fl = i.flow.rows(a, hb);
-        let d0 = band.x.shaped(1, hb, w, 17 + c);
+        let d0 = band.x.shaped(1, hb, w, D0_PAD);
         o.copy(&img0.rows(a, hb), &d0.part(0, 3), 1.0, 0.0, Act::None);
         o.copy(&img1.rows(a, hb), &d0.part(3, 3), 1.0, 0.0, Act::None);
         o.warp_at(&img0, &fl.part(0, 2), &d0.part(6, 3), a);
         o.warp_at(&img1, &fl.part(2, 2), &d0.part(9, 3), a);
         let warped = band.warped.shaped(1, hb, w, 6);
-        o.warp_at(&i.raw.frame(0), &fl.part(0, 2), &warped.part(0, 3), a);
-        o.warp_at(&i.raw.frame(1), &fl.part(2, 2), &warped.part(3, 3), a);
+        o.warp_at_turned(
+            &i.raw.frame(0),
+            &fl.part(0, 2),
+            &warped.part(0, 3),
+            a,
+            i.flip,
+        );
+        o.warp_at_turned(
+            &i.raw.frame(1),
+            &fl.part(2, 2),
+            &warped.part(3, 3),
+            a,
+            i.flip,
+        );
         o.copy(&i.mask.rows(a, hb), &d0.part(12, 1), 1.0, 0.0, Act::None);
         o.copy(&fl, &d0.part(13, 4), 1.0, 0.0, Act::None);
         o.warp_at(&sh[0].af[0], &fl.part(0, 2), &d0.part(17, a0), a);
         o.warp_at(&sh[1].af[0], &fl.part(2, 2), &d0.part(17 + a0, a0), a);
+        o.fill(&d0.part(17 + c, D0_PAD - (17 + c)), 0.0);
         let mut flows = Vec::new();
         let mut prev = fl;
         for (k, f) in band.flows.iter().enumerate() {
@@ -990,15 +1111,47 @@ impl Ema {
         o.copy(&skip(0), &u2.part(2 * c, 2 * c), 1.0, 0.0, Act::None);
         let u3 = band.x.shaped(1, hb, w, c);
         o.deconv(&u.up[3], &u2, &u3, 1);
-        let out = band.y.shaped(1, hb, w, 3);
+        let out = View {
+            half: false,
+            ..band.y.shaped(1, hb, w, LAST_PAD)
+        };
         o.conv(&u.last, &u3, &out, Res::None);
         let n = y1 - y0;
         o.predict(
             &warped.part(0, 3).rows(y0 - a, n),
             &warped.part(3, 3).rows(y0 - a, n),
             &i.mask.rows(y0, n),
-            &out.rows(y0 - a, n),
+            &out.part(0, 3).rows(y0 - a, n),
             &pred.rows(y0, n),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{band_rows, bands, pad_weights};
+
+    #[test]
+    fn half_precision_fits_1080p_in_one_band_and_4k_in_even_bands() {
+        assert_eq!(band_rows((1920, 1088), 64, true), 1088);
+        let uhd_rows = band_rows((3840, 2176), 64, true);
+        assert_eq!(uhd_rows, 368);
+        let uhd_bands = bands(2176, uhd_rows);
+        assert_eq!(uhd_bands.len(), 6);
+        assert_eq!(uhd_bands[0], ((0, 464), (0, 368)));
+        assert_eq!(uhd_bands[1], ((272, 560), (368, 736)));
+        assert_eq!(uhd_bands[5], ((1744, 432), (1840, 2176)));
+    }
+
+    #[test]
+    fn pad_weights_preserves_channels_and_zeroes_padding() {
+        let w = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let got = pad_weights(&w, (2, 3, 1, 1), (4, 4));
+        assert_eq!(
+            got,
+            vec![
+                1.0, 2.0, 3.0, 0.0, 4.0, 5.0, 6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+            ]
         );
     }
 }

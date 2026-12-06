@@ -302,7 +302,7 @@ impl Engine {
     fn start() -> std::result::Result<Self, String> {
         let gpu = Gpu::start(WHAT, SHARED)?;
         runs_on(gpu.name.clone());
-        let kernels = crate::compute::checked(&gpu.device, WHAT, || Ok(Kernels::new(&gpu)))
+        let kernels = crate::compute::checked(&gpu.device, WHAT, || Ok(Kernels::with_half(&gpu)))
             .map_err(|e| e.to_string())?;
         Ok(Self {
             gpu,
