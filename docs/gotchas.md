@@ -1090,7 +1090,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **Match Frame to Source Clip from the timeline marks one frame too many.**
   - The In is the first frame of the clip inside the compound clip. The Out is one frame after its last frame.
   - From the Source Viewer, the same command marks the range of the inner clip.
-  - vidcut does not copy this fault. Both mark the range of the inner clip ([spec §4.4](spec/viewer.md#44-inout-pp-691693-700)).
+  - vidcut does not copy this fault. Both mark the range of the inner clip ([spec §4.4](spec/viewer.md#44-inout-pp-691693-700-882-973974)).
 
 ## Resolve's scopes
 
@@ -1492,7 +1492,7 @@ These facts come from imports in Resolve Studio 21.1.1, by hand and through its 
 
 ## transcribe.cpp and its models
 
-- **Qwen3-ASR gives no times** (transcribe.cpp 0.4.2).
+- **Qwen3-ASR gives no times** (transcribe.cpp 0.4.2 and 0.5.2).
   - One segment spans each run.
   - Spread over the speech of a long run, its text drifts from the words.
   - Against Parakeet Ultra's word times on `nasa-speech-1979`, 90% of the cue starts are within:
