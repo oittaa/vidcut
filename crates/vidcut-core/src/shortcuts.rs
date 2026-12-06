@@ -149,6 +149,7 @@ actions! {
     AddMarker "add_marker",
     DeleteMarker "delete_marker",
     CreateSubclip "create_subclip",
+    MatchFrame "match_frame",
     AddFlag "add_flag",
     FlagBlue "flag_blue",
     FlagCyan "flag_cyan",
@@ -181,7 +182,9 @@ actions! {
     Lift "lift",
     Copy "copy",
     Cut "cut",
+    RippleCut "ripple_cut",
     Paste "paste",
+    PasteInsert "paste_insert",
     PasteAttributes "paste_attributes",
     PictureOff "picture_off",
     CutToAngle1 "cut_to_angle_1",
@@ -1309,6 +1312,17 @@ pub const SHORTCUTS: &[Shortcut] = &[
     ),
     own(
         Mark,
+        Action::MatchFrame,
+        &["F"],
+        "Match Frame",
+        Some(
+            "On the Edit page. From the timeline, opens the file of the clip at the playhead in \
+             the Source Viewer, at the same frame. From the Source Viewer, moves the timeline \
+             playhead to the next frame that shows the source frame.",
+        ),
+    ),
+    own(
+        Mark,
         Action::AddFlag,
         &["G"],
         "Add a flag",
@@ -1494,11 +1508,31 @@ pub const SHORTCUTS: &[Shortcut] = &[
     ),
     own(
         Clips,
+        Action::RippleCut,
+        &["Ctrl+Shift+X"],
+        "Ripple Cut",
+        Some(
+            "On the Edit page. Copies the selected clips and removes them, and the clips after \
+             them move back to close the gap, as Delete does.",
+        ),
+    ),
+    own(
+        Clips,
         Action::Paste,
         &["Ctrl+V"],
         "Paste",
         Some(
             "Pastes copied clips at the playhead on the clips' own track, over what is there. After a click in the Keyframes tab or the keyframe tray, it pastes copied keyframes on the selected clips: the first at the playhead, the others at their distance.",
+        ),
+    ),
+    own(
+        Clips,
+        Action::PasteInsert,
+        &["Ctrl+Shift+V"],
+        "Paste Insert",
+        Some(
+            "On the Edit page. Pastes copied clips at the playhead as an insert: the clips after \
+             the playhead move on by the length of the paste.",
         ),
     ),
     own(

@@ -936,6 +936,7 @@ pub fn describe_at(
         },
         "viewer.scopes" => format!("Viewer scopes: {}", compact(params)),
         "viewer.load" => format!("Show {} in the viewer", d.source_name()),
+        "viewer.match_frame" => "Match Frame".into(),
         "player.play" => "Play".into(),
         "player.pause" => "Pause".into(),
         "player.toggle" => "Play or pause".into(),

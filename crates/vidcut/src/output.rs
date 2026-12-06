@@ -1535,6 +1535,7 @@ fn live(method: &str, r: &Response) -> Option<()> {
         | "player.bounds"
         | "viewer.set"
         | "viewer.load"
+        | "viewer.match_frame"
         | "viewer.guides"
         | "viewer.scopes"
         | "project.open" => {

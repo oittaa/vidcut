@@ -17,6 +17,7 @@ pub use super::timeline::tools::{DynamicMode, DynamicTarget, heard};
 pub use super::timeline::{EditSel, Side, TrackRef};
 pub use super::viewer::{TwoUp, TwoUpCell, TwoUpMode};
 
+use super::clipboard::Clipping;
 use super::effect_browser::EffectsTab;
 use super::placing::Overlay;
 use super::shortcuts::Fired;
@@ -1612,6 +1613,8 @@ impl Workspace {
                     ui.menu_button("History", |ui| self.history_menu(ui));
                 });
                 ui.separator();
+                self.clipboard_menu(ui);
+                ui.separator();
                 let export = self.effects_page.page == Page::Export;
                 let clips = self.snap.selection.clips.clone();
                 let pasted = !clips.is_empty() && self.snap.copied_clip.is_some();
@@ -1690,6 +1693,15 @@ impl Workspace {
                 self.audio_level_menu(ui);
                 ui.separator();
                 self.multicam_clip_menu(ui);
+                if self.effects_page.page == Page::Edit {
+                    ui.separator();
+                    let open = self.snap.project.is_some();
+                    let item = egui::Button::new("Match Frame to Source Clip");
+                    if ui.add_enabled(open, item).clicked() {
+                        self.send("viewer.match_frame", json!({ "inner": true }));
+                        ui.close();
+                    }
+                }
             });
             ui.menu_button("Mark", |ui| {
                 let shared = self.key_menu_why();
@@ -2154,10 +2166,8 @@ impl Workspace {
             self.key_cmd(super::keyframe_editor::KeyCmd::Delete);
         }
 
-        for (action, cut, method) in [
-            (Action::Copy, false, "edit.copy"),
-            (Action::Cut, true, "edit.cut"),
-        ] {
+        for (action, how) in [(Action::Copy, Clipping::Copy), (Action::Cut, Clipping::Cut)] {
+            let cut = how == Clipping::Cut;
             if !fired.pressed(action)
                 || self.copy_editor_keys(cut)
                 || self.copy_line_keys(cut)
@@ -2165,31 +2175,21 @@ impl Workspace {
             {
                 continue;
             }
-            if !self.snap.selection.clips.is_empty() {
-                let clips = self.snap.selection.clips.clone();
-                if let Some(p) = self.project()
-                    && let Ok(data) = vidcut_core::ops::copy_clips(p, &clips)
-                {
-                    ctx.copy_text(json!(data).to_string());
-                }
-                let mut params = json!({ "clips": clips });
-                if cut {
-                    params["lift"] = json!(self.effects_page.page == Page::Edit);
-                }
-                self.send(method, params);
-            } else if !self.snap.selection.cues.is_empty() {
-                let cues = self.snap.selection.cues.clone();
-                if let Some(p) = self.project()
-                    && let Ok(data) = vidcut_core::ops::subtitles::copy_cues(p, &cues)
-                {
-                    ctx.copy_text(json!(data).to_string());
-                }
-                self.send(method, json!({ "cues": cues }));
-            }
+            self.clip_selection(ctx, how);
         }
         if fired.pressed(Action::Paste) && !self.paste_editor_keys() && !self.paste_automation() {
-            let insert = self.effects_page.page == Page::Cut && self.snap.clipboard > 0;
-            self.send("edit.paste", json!({ "insert": insert }));
+            self.paste_clips(false);
+        }
+        if self.effects_page.page == Page::Edit {
+            if fired.pressed(Action::RippleCut) {
+                self.clip_selection(ctx, Clipping::RippleCut);
+            }
+            if fired.pressed(Action::PasteInsert) {
+                self.paste_clips(true);
+            }
+            if fired.pressed(Action::MatchFrame) {
+                self.send("viewer.match_frame", json!({}));
+            }
         }
         self.multicam_keys(&fired);
         if fired.pressed(Action::PasteAttributes)
