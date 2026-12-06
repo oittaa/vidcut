@@ -62,7 +62,8 @@ pub fn implied(p: &Project, media: &Media, source: &Marks) -> Option<Implied> {
             Some(Implied::TimelineOut(i + length(p, media, (a, b))))
         }
         (Some(a), Some(b), None, Some(o)) => {
-            Some(Implied::TimelineIn(o - length(p, media, (a, b))))
+            let i = o - length(p, media, (a, b));
+            (i >= 0).then_some(Implied::TimelineIn(i))
         }
         (Some(a), None, Some(i), Some(o)) => {
             Some(Implied::SourceOut(source_out(p, media, a, o - i)))

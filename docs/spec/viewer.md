@@ -141,6 +141,8 @@
   - vidcut: a drag of a preview mark keeps one frame at least and stops at the ends of the media. It is one undo step.
   - vidcut: with too little media for the timeline range, the preview mark in the jog bar is at the end of the media. The edit also ends there.
   - vidcut: a timeline clip in the Source Viewer gives no preview mark.
+  - vidcut: a timeline Out with too few frames before it for the source marks gives no preview mark. The edit is refused.
+  - vidcut: in the jog bar, a drag takes the preview mark before an In or Out handle at the same distance.
   - vidcut: `marks.get` with `media` gives the preview mark. `gui.timeline` with `preview_marks` turns the preview marks off and on.
 - **Duration field:**
   - It shows the marked duration.

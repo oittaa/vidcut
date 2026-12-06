@@ -1421,10 +1421,18 @@ impl Workspace {
         if resp.drag_started()
             && let Some(pos) = resp.interact_pointer_pos()
         {
+            let handle_gap = handles.as_ref().map_or(f32::INFINITY, |h| {
+                (pos.x - h.xa()).abs().min((pos.x - h.xb()).abs())
+            });
             let near_preview = (preview)
-                .filter(|&(_, px)| (pos.x - px).abs() <= 5.0)
+                .filter(|&(_, px)| (pos.x - px).abs() <= handle_gap.min(5.0))
                 .map(|(i, _)| i);
             self.drag = match (&handles, near_preview) {
+                (Some(MarkHandles::Clip { media, .. }), Some(implied)) => Some(Drag::PreviewMark {
+                    media: media.clone(),
+                    implied,
+                    frame: implied.frame(),
+                }),
                 (Some(h), _) if h.near(pos.x) => {
                     let is_in = h.grabs_in(pos.x);
                     match h {
@@ -1448,11 +1456,6 @@ impl Workspace {
                         }),
                     }
                 }
-                (Some(MarkHandles::Clip { media, .. }), Some(implied)) => Some(Drag::PreviewMark {
-                    media: media.clone(),
-                    implied,
-                    frame: implied.frame(),
-                }),
                 _ => Some(Drag::Scrub(PlayerId::Source)),
             };
         }

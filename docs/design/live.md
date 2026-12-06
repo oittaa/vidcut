@@ -376,6 +376,7 @@ The bar and the Jobs button:
   - Go to In and Go to Out use it, also with Show Preview Marks off.
   - `Workspace::preview_mark` gives it only with `preview_marks` on. `paint::ruler` and the scroll area of the Source Viewer draw it with `paint::preview_mark`.
   - A drag of a preview mark (`Gesture::PreviewMark`, `Drag::PreviewMark`) sends one mark request for the opposite point. `ops::implied::retimed` gives that point.
+  - In the jog bar, the preview mark comes before an In or Out handle at the same distance. Without a set mark, a handle is at frame 0 or at the end of the media, where a preview mark often is.
   - `marks.get` with `media` gives the same point from `ops::implied::implied`.
 - `audio_track_view` draws the Audio Track mode of the Source Viewer. `EditPage::audio_track` holds the mode, and `EditPage::audio_zoom` holds the zoom.
   - The mode is not a `ViewerMode`. The player keeps the source mode, and only the drawing changes. Why: the mode shows the sound of the same open clip.
