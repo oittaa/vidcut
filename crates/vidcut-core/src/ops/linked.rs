@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    Source, cover, ensure_sound_track, locate, main_index, place, split_at, tracks, unlocked,
+    Source, clear_range, ensure_sound_track, locate, main_index, place, split_at, tracks, unlocked,
 };
 use crate::error::{Error, Result};
 use crate::model::{
@@ -203,7 +203,7 @@ pub(super) fn split_main(p: &mut Project, t: i64, moving: &[String]) {
 
 pub(super) fn put(p: &mut Project, track: &str, c: Clip) {
     let ti = p.track_index(track).expect("tracks stay");
-    cover(p, ti, c.start, c.end());
+    clear_range(p, ti, c.start, c.end());
     place(p, ti, c);
 }
 
@@ -346,7 +346,7 @@ fn place_sounds(
             let format = super::sound_format(p, &c);
             ti = ensure_sound_track(p, &format!("A{n}"), format)?;
             unlocked(p, ti)?;
-            cover(p, ti, c.start, c.end());
+            clear_range(p, ti, c.start, c.end());
             place(p, ti, c);
         }
         let (ti, ci) = locate(p, id)?;
@@ -372,7 +372,7 @@ fn place_sounds(
             if around {
                 fit_around(&p.tracks[ai], &mut s)?;
             } else {
-                cover(p, ai, s.start, s.end());
+                clear_range(p, ai, s.start, s.end());
             }
             out.push(s.id.clone());
             place(p, ai, s);

@@ -1109,9 +1109,6 @@ impl Words<'_> {
             &raw,
             |x| json!(x.automation_follows_edit),
         );
-        s.put("layered_audio", "Layered Audio Editing", &raw, |x| {
-            json!(x.layered_audio)
-        });
         s.put("automation_mode", "Automation Mode", &word, |x| {
             json!(x.automation_mode)
         });

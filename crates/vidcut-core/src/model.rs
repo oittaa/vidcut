@@ -707,11 +707,6 @@ pub struct Settings {
     /// Edit). Left out when it is on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub automation_follows_edit: bool,
-    /// Layered Audio Editing: an edit that covers a clip on an audio track
-    /// puts that clip on a lower layer, whole, and does not cut it. Left
-    /// out when off.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub layered_audio: bool,
     /// Write or Trim: how a pass of automation recording writes. Left out
     /// at `write`.
     #[serde(
@@ -868,7 +863,6 @@ impl Default for Settings {
             ripple_on: true,
             position_lock: false,
             automation_follows_edit: true,
-            layered_audio: false,
             automation_mode: crate::automation::RecordMode::Write,
             automation_touch: crate::automation::Touch::Off,
             automation_on_stop: crate::automation::OnStop::Hold,
@@ -2811,12 +2805,12 @@ pub struct Track {
     pub id: String,
     pub kind: TrackKind,
     /// Sorted by `start`, never overlapping. On an audio track with
-    /// `layers`, the top layer.
+    /// `layers`, the bottom layer.
     pub clips: SharedVec<Clip>,
-    /// The lower layers of an audio track, the one under `clips` first
-    /// (Layered Audio Editing). Each is sorted by `start`, never
-    /// overlapping. Where a clip covers a clip of a lower layer, only the
-    /// upper one is heard. Left out when there are none.
+    /// The layers of an audio track above `clips`, the lowest first. Each
+    /// is sorted by `start`, never overlapping. Where a clip covers a clip
+    /// of a lower layer, only the upper one is heard, except during the
+    /// fades of the upper clip. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers: Vec<SharedVec<Clip>>,
     pub locked: bool,

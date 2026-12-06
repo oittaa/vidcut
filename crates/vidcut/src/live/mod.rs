@@ -215,6 +215,7 @@ pub struct TimelineState {
     pub exclusive_solo: bool,
     pub multiview: bool,
     pub layers: bool,
+    pub layered: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
 }

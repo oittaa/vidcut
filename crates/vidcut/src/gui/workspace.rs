@@ -1617,14 +1617,14 @@ impl Workspace {
                     self.send("player.audio_scrubbing", json!({ "on": on }));
                 }
                 if matches!(self.effects_page.page, Page::Edit | Page::Audio) {
-                    let state = self.project().map(|p| {
-                        let layers = p.tracks.iter().any(|t| !t.layers.is_empty());
-                        (p.settings.layered_audio, layers)
-                    });
-                    let (mut on, layers) = state.unwrap_or_default();
-                    let item = egui::Checkbox::new(&mut on, "Layered Audio Editing");
-                    if ui.add_enabled(state.is_some(), item).clicked() {
-                        self.send("project.set", json!({ "layered_audio": on }));
+                    let layers = (self.project())
+                        .is_some_and(|p| p.tracks.iter().any(|t| !t.layers.is_empty()));
+                    let o = &mut self.timeline.options;
+                    if ui
+                        .checkbox(&mut o.layered, "Layered Audio Editing")
+                        .changed()
+                    {
+                        o.save();
                     }
                     let flatten = egui::Button::new("Flatten Audio Track Layers");
                     if ui.add_enabled(layers, flatten).clicked() {
@@ -2153,7 +2153,11 @@ impl Workspace {
         }
         if fired.pressed(Action::Paste) && !self.paste_editor_keys() && !self.paste_automation() {
             let insert = self.effects_page.page == Page::Cut && self.snap.clipboard > 0;
-            self.send("edit.paste", json!({ "insert": insert }));
+            let mut params = json!({ "insert": insert });
+            if self.effects_page.page == Page::Audio && self.layering() {
+                params["layered"] = json!(true);
+            }
+            self.send("edit.paste", params);
         }
         self.multicam_keys(&fired);
         if fired.pressed(Action::PasteAttributes)

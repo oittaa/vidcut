@@ -1231,9 +1231,8 @@ pub enum Request {
         /// drop places by position).
         #[serde(default = "yes")]
         use_marks: bool,
-        /// On an audio track, put the clips that it covers on a lower
-        /// layer, also with `layered_audio` off: a drop into the area above
-        /// the layers.
+        /// On an audio track, put each clip on a layer above the clips
+        /// that it covers, which stay whole (Layered Audio Editing).
         #[serde(default)]
         layered: bool,
     },
@@ -1561,19 +1560,23 @@ pub enum Request {
     /// Move a clip onto another, replacing it (rippling the difference).
     #[serde(rename = "edit.replace")]
     EditReplace { clip: ClipRef, onto: ClipRef },
-    /// Put a clip of an audio track on top of the layers of its track, at
-    /// `at`, else where it is. The clips that it covers go down a layer,
-    /// whole. A drag into the area above the layers does this. Returns
-    /// the track.
+    /// Move a clip of an audio track to `at`, else leave it where it is,
+    /// and put it on the layer above the clips that it covers. They stay
+    /// whole. A drag of a covered clip does this. Returns the track.
     #[serde(rename = "edit.raise")]
     EditRaise {
         clip: ClipRef,
         #[serde(default)]
         at: Option<TimeSpec>,
+        /// Keep the clip on its layer: a drag with Show Audio Track Layers
+        /// on. A clip that it then overlaps goes on a new layer above.
+        #[serde(default)]
+        keep_row: bool,
     },
     /// Flatten Audio Track Layers: on each audio track with layers, cut
     /// each clip at the edges of the clips above it. Only the heard parts
-    /// stay, on one layer. Returns the tracks.
+    /// stay, on one layer, and only the fades of the upper clips. Returns
+    /// the tracks.
     #[serde(rename = "edit.flatten_layers")]
     EditFlattenLayers {},
     /// Resize a clip edge `by` frames (positive = later) or `to` a frame.
@@ -2069,6 +2072,10 @@ pub enum Request {
         /// Transcription window).
         #[serde(default)]
         all_tracks: bool,
+        /// On an audio track, put each clip on a layer above the clips
+        /// that it covers, which stay whole (Layered Audio Editing).
+        #[serde(default)]
+        layered: bool,
         /// Paste only this much of the clips, from their start (Paste over
         /// selected words in the Transcription window).
         #[serde(default)]
@@ -9448,9 +9455,15 @@ pub struct TimelineOptions {
     pub multiview: Option<bool>,
     /// Show Audio Track Layers: on the Edit and Audio pages, each audio
     /// track shows its layers, one row each, under an empty row that takes
-    /// drops. Off, the clips that are heard show as one row.
+    /// drops. Off, the clips on top show as one row. A drop and a paste on
+    /// the Audio page then layer, as with `layered`.
     #[serde(default)]
     pub layers: Option<bool>,
+    /// Layered Audio Editing: on the Edit and Audio pages, a drop on an
+    /// audio track and a paste on the Audio page put each clip on a layer
+    /// above the clips that it covers.
+    #[serde(default)]
+    pub layered: Option<bool>,
     /// The current flag color, which Mark > Add Flag > Current Selected adds.
     #[serde(default)]
     pub flag_color: Option<String>,
@@ -10374,11 +10387,6 @@ pub struct ProjectSet {
     /// the clips under it when they move, are copied or are deleted.
     #[serde(default)]
     pub automation_follows_edit: Option<bool>,
-    /// Layered Audio Editing: an Overwrite, a move, a paste or a trim that
-    /// covers a clip on an audio track puts that clip on a lower layer,
-    /// whole. Off, the edit cuts the covered part out of every layer.
-    #[serde(default)]
-    pub layered_audio: Option<bool>,
     /// Write or Trim: how a pass of automation recording writes.
     #[serde(default)]
     pub automation_mode: Option<crate::automation::RecordMode>,

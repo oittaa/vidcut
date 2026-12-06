@@ -3,12 +3,12 @@
 - Display Individual Audio Channels in the clip menu of the timeline.
 - Convert to Linked Group for a stereo track.
 - Range mode and sample editing.
-- Audio track layers: measure whether the project or the user keeps Layered Audio Editing and Show Audio Track Layers.
-- Audio track layers: measure which edits layer, Replace, Ripple Overwrite and a roll too, and where the covered clips go.
-- Audio track layers: measure the lower layers under a fade on top, and under an overwrite and a ripple edit in the Overwrite mode.
-- Audio track layers: measure Flatten with a track selected, and a click on a lower clip with the layers hidden.
-- Audio track layers: measure a drop into the top area of a track with the mode off.
-- Audio track layers: measure how an OTIO export writes the layers, and how a picture move moves its sound on a lower layer.
+- Audio track layers: measure Place on Top, Replace and Ripple Overwrite in the layered mode.
+- Audio track layers: measure a trim over the next clip and a drag onto a clip in the layered mode.
+- Audio track layers: measure which edits on the Edit page layer.
+- Audio track layers: measure a paste with the mode off, with the layers shown and with the layers hidden, on more timelines.
+- Audio track layers: measure which pieces keep their link after Flatten, on more timelines.
+- Paste on the Audio page: the clips go in at the playhead, plus their distance from the playhead at the copy.
 - Elastic Wave.
 - Effect inserts: the Effects Order menu of a strip. Its orders: FX DY EQ (the default), FX EQ DY, DY EQ FX, DY FX EQ, EQ DY FX, EQ FX DY.
 - Effect inserts: Paste to Selected in the right-click menu of the name of a Mixer strip.

@@ -201,7 +201,6 @@ fn clear_range(p: &mut Project, ti: usize, a: i64, b: i64) {
     if a >= b {
         return;
     }
-    layers::clear(p, ti, a, b);
     let cut: Vec<(i64, u32)> = p.tracks[ti]
         .clips
         .iter()
@@ -287,13 +286,6 @@ fn shift_from(p: &mut Project, ti: usize, from: i64, d: i64) {
         }
     }
     layers::shift(p, ti, from, d);
-}
-
-fn cover(p: &mut Project, ti: usize, a: i64, b: i64) {
-    match layers::layered(p, ti) {
-        true => layers::bury(p, ti, a, b),
-        false => clear_range(p, ti, a, b),
-    }
 }
 
 fn place(p: &mut Project, ti: usize, clip: Clip) {
@@ -592,7 +584,7 @@ fn put_over(
     src: &Source,
 ) -> Result<Vec<String>> {
     if !src.decompose {
-        cover(p, ti, start, start + block_len(&clips));
+        clear_range(p, ti, start, start + block_len(&clips));
     }
     put(p, ti, clips, start, src)
 }
@@ -804,7 +796,6 @@ fn open_all(p: &mut Project, at: i64, len: i64, joins: impl Fn(&Track) -> bool) 
             continue;
         }
         split_at(p, ti, at);
-        layers::split(p, ti, at);
         shift_from(p, ti, at, len);
     }
     subtitles::remap(p, |x| Some(if x >= at { x + len } else { x }));
@@ -1357,7 +1348,6 @@ fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<Vec<(i6
         for (start, end, id) in spans.into_iter().rev() {
             p.tracks[ti].clips.retain(|c| c.id != id);
             if ripple && !p.tracks[ti].locked && main_empty_from(p, start) {
-                layers::clear(p, ti, start, end);
                 shift_from(p, ti, end, -(end - start));
                 taken.push((start, end));
             }
@@ -1962,7 +1952,7 @@ fn move_leads(
                 };
                 for mut c in moved {
                     c.start += first - to;
-                    cover(p, main, c.start, c.end());
+                    clear_range(p, main, c.start, c.end());
                     place(p, main, c);
                 }
             }
@@ -1973,7 +1963,7 @@ fn move_leads(
     let placed: Vec<String> = moved.iter().map(|c| c.id.clone()).collect();
     for ((own, _), c) in clips.iter().zip(moved) {
         let ti = if dest != from { dest } else { *own };
-        cover(p, ti, c.start, c.end());
+        clear_range(p, ti, c.start, c.end());
         place(p, ti, c);
     }
     if from == main && magnetic {
@@ -2021,7 +2011,7 @@ fn move_overwrite(p: &mut Project, ti: usize, clips: &[Clip], to: i64, magnetic:
     } else {
         to
     };
-    cover(p, ti, to, to + total);
+    clear_range(p, ti, to, to + total);
     let mut at = to;
     for c in clips {
         let mut c = c.clone();
@@ -2078,7 +2068,7 @@ pub fn nudge(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result
     for (ti, c) in &moving {
         let mut c = c.clone();
         c.start += by;
-        cover(p, *ti, c.start, c.end());
+        clear_range(p, *ti, c.start, c.end());
         place(p, *ti, c);
     }
     Ok(())
@@ -2237,6 +2227,8 @@ pub fn trim(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
         }
         let own = p.track_index(&part.track).expect("tracks stay");
         if !main && ripples(p, own, from, ripple) {
+            let at = if edge == Edge::Head { from } else { old_end };
+            layers::spanning(p, own, at, old_end, c.end() - old_end);
             shift_from(p, own, old_end, c.end() - old_end);
         }
         linked::put(p, &part.track, c);
@@ -2266,11 +2258,13 @@ fn trim_one(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
     }
     let before = (main && ripple).then(|| Before::of(p));
     if ripple {
+        let at = if edge == Edge::Head { c.start } else { old_end };
+        layers::spanning(p, ti, at, old_end, new.end() - old_end);
         shift_from(p, ti, old_end, new.end() - old_end);
     } else {
         match edge {
-            Edge::Tail if delta > 0 => cover(p, ti, old_end, new.end()),
-            Edge::Head if delta < 0 => cover(p, ti, new.start, c.start),
+            Edge::Tail if delta > 0 => clear_range(p, ti, old_end, new.end()),
+            Edge::Head if delta < 0 => clear_range(p, ti, new.start, c.start),
             _ => {}
         }
     }
@@ -2329,7 +2323,9 @@ pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result
             clear_range(p, ti, at + by, at);
         } else {
             split_at(p, ti, at);
-            layers::split(p, ti, at);
+        }
+        if home.is_some() {
+            layers::spanning(p, ti, at, at, by);
         }
         shift_from(p, ti, at, by);
     }
@@ -4457,7 +4453,7 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
                 p.tracks[ti].id
             )));
         }
-        cover(p, ti, start, start + clip.duration);
+        clear_range(p, ti, start, start + clip.duration);
         ids.push(clip.id.clone());
         place(p, ti, clip);
     }

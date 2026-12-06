@@ -1,106 +1,85 @@
 use std::collections::HashSet;
 
 use crate::error::{Error, Result};
-use crate::model::{Clip, Project, Track, TrackKind};
+use crate::model::{Clip, Project, Track, TrackKind, Transition};
+use crate::request::Request;
 use crate::shared::SharedVec;
 
 fn overlaps(c: &Clip, a: i64, b: i64) -> bool {
     c.start < b && a < c.end()
 }
 
-pub(crate) fn layered(p: &Project, ti: usize) -> bool {
-    p.settings.layered_audio && p.tracks[ti].kind == TrackKind::Audio
+fn row(t: &Track, k: usize) -> &SharedVec<Clip> {
+    match k {
+        0 => &t.clips,
+        k => &t.layers[k - 1],
+    }
 }
 
-pub(crate) fn bury(p: &mut Project, ti: usize, a: i64, b: i64) {
-    if a >= b {
-        return;
+fn row_mut(t: &mut Track, k: usize) -> &mut SharedVec<Clip> {
+    match k {
+        0 => &mut t.clips,
+        k => &mut t.layers[k - 1],
     }
+}
+
+fn free_row(t: &Track, a: i64, b: i64) -> usize {
+    (0..=t.layers.len())
+        .filter(|&k| row(t, k).iter().any(|c| overlaps(c, a, b)))
+        .map(|k| k + 1)
+        .max()
+        .unwrap_or(0)
+}
+
+fn insert(t: &mut Track, k: usize, c: Clip) {
+    if k > t.layers.len() {
+        t.layers.push(SharedVec::new());
+    }
+    let r = row_mut(t, k);
+    let at = r.partition_point(|x| x.start < c.start);
+    r.insert(at, c);
+}
+
+pub(crate) fn put(p: &mut Project, ti: usize, c: Clip) {
     let t = &mut p.tracks[ti];
-    let covered: Vec<Clip> = (t.clips.iter())
-        .filter(|c| overlaps(c, a, b))
-        .cloned()
-        .collect();
-    if covered.is_empty() {
-        return;
-    }
-    let gone: HashSet<&str> = covered.iter().map(|c| c.id.as_str()).collect();
-    let touches = |id: &Option<String>| id.as_deref().is_some_and(|x| gone.contains(x));
-    t.transitions
-        .retain(|x| !touches(&x.from) && !touches(&x.to));
-    t.clips.retain(|c| !overlaps(c, a, b));
-    t.layers.insert(0, covered.into());
+    let k = free_row(t, c.start, c.end());
+    insert(t, k, c);
 }
 
-fn cut_sides(c: &mut Clip, head: bool, tail: bool) {
-    if let Some(a) = c.audio.as_mut() {
-        a.cut(head, tail);
-    }
-    crate::otio::effects::cut(&mut c.effects, head, tail);
+type Rows = (SharedVec<Clip>, Vec<SharedVec<Clip>>, Vec<Transition>);
+
+pub struct Before(Vec<(String, Rows)>);
+
+pub fn before(p: &Project) -> Before {
+    Before(
+        (p.tracks.iter())
+            .filter(|t| t.kind == TrackKind::Audio)
+            .map(|t| {
+                let rows = (t.clips.clone(), t.layers.clone(), t.transitions.clone());
+                (t.id.clone(), rows)
+            })
+            .collect(),
+    )
 }
 
-fn unlinked(mut c: Clip) -> Clip {
-    c.link = None;
-    c.linked_at = None;
-    c
-}
-
-pub(crate) fn clear(p: &mut Project, ti: usize, a: i64, b: i64) {
-    if a >= b || p.tracks[ti].layers.is_empty() {
-        return;
-    }
-    let layers = std::mem::take(&mut p.tracks[ti].layers);
-    let mut out = Vec::new();
-    for layer in layers {
-        let mut kept = Vec::new();
-        for c in layer.iter() {
-            if !overlaps(c, a, b) {
-                kept.push(c.clone());
-                continue;
-            }
-            if c.start < a {
-                let mut left = c.clone();
-                left.duration = a - c.start;
-                cut_sides(&mut left, false, true);
-                kept.push(left);
-            }
-            if c.end() > b {
-                let mut right = match c.start < a {
-                    true => Clip {
-                        id: p.alloc_clip_id(),
-                        ..unlinked(c.clone())
-                    },
-                    false => c.clone(),
-                };
-                right.move_head(b - c.start);
-                cut_sides(&mut right, true, false);
-                kept.push(right);
-            }
-        }
-        if !kept.is_empty() {
-            out.push(kept.into());
-        }
-    }
-    p.tracks[ti].layers = out;
-}
-
-pub(crate) fn split(p: &mut Project, ti: usize, at: i64) {
-    for k in 0..p.tracks[ti].layers.len() {
-        let layer = &p.tracks[ti].layers[k];
-        let Some(ci) = layer.iter().position(|c| c.start < at && at < c.end()) else {
+pub fn lift(p: &mut Project, before: Before, ids: &[String]) {
+    let new: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    for (id, (clips, layers, transitions)) in before.0 {
+        let Some(ti) = p.track_index(&id) else {
             continue;
         };
-        let mut right = Clip {
-            id: p.alloc_clip_id(),
-            ..unlinked(p.tracks[ti].layers[k][ci].clone())
-        };
-        right.move_head(at - right.start);
-        cut_sides(&mut right, true, false);
-        let layer = &mut p.tracks[ti].layers[k];
-        let left = &mut layer[ci];
-        left.duration = at - left.start;
-        cut_sides(left, false, true);
-        layer.insert(ci + 1, right);
+        let came: Vec<Clip> = (p.tracks[ti].clips.iter())
+            .filter(|c| new.contains(c.id.as_str()))
+            .cloned()
+            .collect();
+        if came.is_empty() {
+            continue;
+        }
+        let t = &mut p.tracks[ti];
+        (t.clips, t.layers, t.transitions) = (clips, layers, transitions);
+        for c in came {
+            put(p, ti, c);
+        }
     }
 }
 
@@ -112,42 +91,12 @@ pub(crate) fn shift(p: &mut Project, ti: usize, from: i64, d: i64) {
     }
 }
 
-fn settled(t: &Track) -> Option<(Vec<Clip>, Vec<Vec<Clip>>)> {
-    let mut order: Vec<Clip> = Vec::new();
-    order.extend(t.clips.iter().cloned());
-    for layer in &t.layers {
-        let mut l: Vec<Clip> = layer.to_vec();
-        l.sort_by_key(|c| c.start);
-        order.extend(l);
-    }
-    let mut placed: Vec<Vec<Clip>> = Vec::new();
-    for c in order {
-        let k = (placed.iter().enumerate())
-            .filter(|(_, l)| l.iter().any(|o| overlaps(o, c.start, c.end())))
-            .map(|(k, _)| k + 1)
-            .max()
-            .unwrap_or(0);
-        if k == placed.len() {
-            placed.push(Vec::new());
+pub(crate) fn spanning(p: &mut Project, ti: usize, at: i64, from: i64, d: i64) {
+    for layer in &mut p.tracks[ti].layers {
+        for c in layer.iter_mut().filter(|c| c.end() > at && c.start < from) {
+            c.start += d;
         }
-        placed[k].push(c);
     }
-    for l in &mut placed {
-        l.sort_by_key(|c| c.start);
-    }
-    let mut placed = placed.into_iter();
-    let top = placed.next().unwrap_or_default();
-    let lower: Vec<Vec<Clip>> = placed.collect();
-    let same = |a: &[Clip], b: &[Clip]| {
-        a.len() == b.len()
-            && a.iter()
-                .zip(b)
-                .all(|(x, y)| x.id == y.id && x.start == y.start)
-    };
-    let unchanged = same(&t.clips, &top)
-        && lower.len() == t.layers.len()
-        && lower.iter().zip(&t.layers).all(|(a, b)| same(a, b));
-    (!unchanged).then_some((top, lower))
 }
 
 pub fn settle(p: &mut Project) {
@@ -159,30 +108,47 @@ pub fn settle(p: &mut Project) {
             t.layers.clear();
             continue;
         }
-        if let Some((top, lower)) = settled(t) {
-            t.clips = top.into();
-            t.layers = lower.into_iter().map(SharedVec::from).collect();
+        if t.layers.iter().any(|l| l.is_empty()) {
+            t.layers.retain(|l| !l.is_empty());
+        }
+        let mut k = 0;
+        while k < t.layers.len() {
+            if !t.layers[k].windows(2).all(|w| w[0].end() <= w[1].start) {
+                let mut all = t.layers[k].to_vec();
+                all.sort_by_key(|c| c.start);
+                let (mut kept, mut over): (Vec<Clip>, Vec<Clip>) = (Vec::new(), Vec::new());
+                for c in all {
+                    match kept.last().is_some_and(|x| c.start < x.end()) {
+                        true => over.push(c),
+                        false => kept.push(c),
+                    }
+                }
+                t.layers[k] = kept.into();
+                if !over.is_empty() {
+                    t.layers.insert(k + 1, over.into());
+                }
+            }
+            k += 1;
         }
     }
+}
+
+fn find(p: &Project, id: &str) -> Option<(usize, usize, usize)> {
+    (p.tracks.iter().enumerate()).find_map(|(ti, t)| {
+        (t.clips.iter().position(|c| c.id == id))
+            .map(|ci| (ti, 0, ci))
+            .or_else(|| t.layer_of(id).map(|(k, ci)| (ti, k + 1, ci)))
+    })
 }
 
 pub(crate) fn take(p: &mut Project, id: &str) -> Option<(usize, Clip)> {
     let (ti, (k, ci)) =
         (p.tracks.iter().enumerate()).find_map(|(ti, t)| Some((ti, t.layer_of(id)?)))?;
-    let c = p.tracks[ti].layers[k].remove(ci);
-    if p.tracks[ti].layers[k].is_empty() {
-        p.tracks[ti].layers.remove(k);
-    }
-    Some((ti, c))
+    Some((ti, p.tracks[ti].layers[k].remove(ci)))
 }
 
-pub fn raise(p: &mut Project, id: &str, at: Option<i64>) -> Result<String> {
-    let ti = match p.find_clip(id) {
-        Some((ti, _)) => ti,
-        None => (p.tracks.iter())
-            .position(|t| t.layer_of(id).is_some())
-            .ok_or_else(|| Error::not_found(format!("no clip {id}")))?,
-    };
+pub fn raise(p: &mut Project, id: &str, at: Option<i64>, keep_row: bool) -> Result<String> {
+    let (ti, k, ci) = find(p, id).ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     if p.tracks[ti].kind != TrackKind::Audio {
         return Err(Error::invalid(format!("{id} is not on an audio track")));
     }
@@ -190,30 +156,180 @@ pub fn raise(p: &mut Project, id: &str, at: Option<i64>) -> Result<String> {
     if at.is_some_and(|f| f < 0) {
         return Err(Error::invalid("the clip would start before 0"));
     }
-    let mut c = match p.find_clip(id) {
-        Some((ti, ci)) => p.tracks[ti].clips.remove(ci),
-        None => take(p, id).expect("found above").1,
-    };
+    let t = &mut p.tracks[ti];
+    let mut c = row_mut(t, k).remove(ci);
+    if k == 0 {
+        let gone = |x: &Option<String>| x.as_deref() == Some(id);
+        t.transitions.retain(|x| !gone(&x.from) && !gone(&x.to));
+    }
     if let Some(at) = at {
         c.start = at;
     }
-    bury(p, ti, c.start, c.end());
-    super::place(p, ti, c);
+    match (keep_row, k) {
+        (true, 0) => {
+            super::clear_range(p, ti, c.start, c.end());
+            super::place(p, ti, c);
+        }
+        (true, k) => insert(&mut p.tracks[ti], k, c),
+        (false, _) => put(p, ti, c),
+    }
     Ok(p.tracks[ti].id.clone())
 }
 
-pub fn flatten_track(p: &mut Project, ti: usize) {
-    let mut layers = std::mem::take(&mut p.tracks[ti].layers);
-    let Some(bottom) = layers.pop() else {
-        return;
+fn parts(t: &Track, top: usize, a: i64, b: i64) -> Vec<(usize, usize, i64, i64)> {
+    let mut covered: Vec<(i64, i64)> = Vec::new();
+    let mut out = Vec::new();
+    for k in (0..top).rev() {
+        let r = row(t, k);
+        for (ci, c) in r.iter().enumerate() {
+            let (lo, hi) = (c.start.max(a), c.end().min(b));
+            if lo >= hi {
+                continue;
+            }
+            let mut from = lo;
+            for &(x, y) in covered.iter().filter(|&&(x, y)| x < hi && lo < y) {
+                if x > from {
+                    out.push((k, ci, from, x));
+                }
+                from = from.max(y);
+            }
+            if from < hi {
+                out.push((k, ci, from, hi));
+            }
+        }
+        covered.extend(r.iter().map(|c| (c.start, c.end())));
+        covered.sort_unstable();
+    }
+    out
+}
+
+pub fn showing(t: &Track) -> Vec<(usize, usize, i64, i64)> {
+    parts(t, t.layers.len() + 1, i64::MIN, i64::MAX)
+}
+
+pub fn covered(t: &Track, c: &Clip) -> bool {
+    t.layers
+        .iter()
+        .flatten()
+        .any(|x| overlaps(x, c.start, c.end()))
+}
+
+fn cut_sides(c: &mut Clip, head: bool, tail: bool) {
+    if let Some(a) = c.audio.as_mut() {
+        a.cut(head, tail);
+        let whole = c.duration as f64;
+        if let Some(f) = a.fade_in.as_mut() {
+            f.frames = f.frames.min(whole);
+        }
+        let into = a.fade_in.map_or(0.0, |f| f.frames);
+        if let Some(f) = a.fade_out.as_mut() {
+            f.frames = f.frames.min(whole - into);
+        }
+        a.fade_out = a.fade_out.filter(|f| f.frames > 0.0);
+    }
+    crate::otio::effects::cut(&mut c.effects, head, tail);
+}
+
+fn piece(c: &Clip, x: i64, y: i64) -> Clip {
+    let mut out = c.clone();
+    if x > c.start {
+        out.move_head(x - c.start);
+    }
+    out.duration = y - out.start;
+    cut_sides(&mut out, x > c.start, y < c.end());
+    out
+}
+
+fn unlinked(mut c: Clip, id: String) -> Clip {
+    c.id = id;
+    c.link = None;
+    c.linked_at = None;
+    c
+}
+
+fn fade_spans(c: &Clip) -> Vec<(i64, i64)> {
+    let Some(a) = c.audio.as_ref() else {
+        return Vec::new();
     };
-    let top = std::mem::replace(&mut p.tracks[ti].clips, bottom);
-    for layer in layers.into_iter().rev().chain(std::iter::once(top)) {
-        for c in layer.iter() {
-            super::clear_range(p, ti, c.start, c.end());
-            super::place(p, ti, c.clone());
+    let (into, out) = a.fade_lengths(c.duration);
+    let mut spans = Vec::new();
+    if into > 0.0 {
+        spans.push((c.start, c.start + into.ceil() as i64));
+    }
+    if out > 0.0 {
+        spans.push((c.end() - out.ceil() as i64, c.end()));
+    }
+    spans
+}
+
+type Part = (Clip, i64, i64);
+
+fn flat(p: &mut Project, ti: usize, under: bool) -> (Vec<Clip>, Vec<Clip>) {
+    let t = &p.tracks[ti];
+    let mut todo: Vec<(Part, Vec<Part>)> = Vec::new();
+    for (k, ci, x, y) in showing(t) {
+        let c = row(t, k)[ci].clone();
+        let mut below = Vec::new();
+        if under && k > 0 && c.compound.is_none() {
+            for (a, b) in fade_spans(&piece(&c, x, y)) {
+                for (k2, ci2, x2, y2) in parts(t, k, a, b) {
+                    let low = &row(t, k2)[ci2];
+                    if low.compound.is_none() && low.audio.is_some() {
+                        below.push((low.clone(), x2, y2));
+                    }
+                }
+            }
+        }
+        todo.push(((c, x, y), below));
+    }
+    let (mut heard, mut lower) = (Vec::new(), Vec::new());
+    let mut last: Option<String> = None;
+    for ((c, x, y), below) in todo {
+        let mut out = piece(&c, x, y);
+        if last.as_deref() == Some(c.id.as_str()) {
+            out = unlinked(out, p.alloc_clip_id());
+        }
+        last = Some(c.id.clone());
+        heard.push(out);
+        for (low, x, y) in below {
+            let id = p.alloc_clip_id();
+            lower.push(unlinked(piece(&low, x, y), id));
         }
     }
+    heard.sort_by_key(|c| c.start);
+    lower.sort_by_key(|c| c.start);
+    (heard, lower)
+}
+
+fn kept(t: &Track, heard: &[Clip]) -> Vec<Transition> {
+    let was = |id: &str| t.clips.iter().find(|c| c.id == id);
+    let now = |id: &str| heard.iter().find(|c| c.id == id);
+    let same = |id: &Option<String>, head: bool| {
+        id.as_deref().is_none_or(|id| match (was(id), now(id)) {
+            (Some(a), Some(b)) if head => a.start == b.start,
+            (Some(a), Some(b)) => a.end() == b.end(),
+            _ => false,
+        })
+    };
+    (t.transitions.iter())
+        .filter(|x| same(&x.from, false) && same(&x.to, true))
+        .cloned()
+        .collect()
+}
+
+pub fn flatten_track(p: &mut Project, ti: usize, under: bool) {
+    if p.tracks[ti].layers.is_empty() {
+        return;
+    }
+    let (heard, lower) = flat(p, ti, under);
+    let transitions = kept(&p.tracks[ti], &heard);
+    let t = &mut p.tracks[ti];
+    t.clips = heard.into();
+    t.layers = match lower.is_empty() {
+        true => Vec::new(),
+        false => vec![lower.into()],
+    };
+    t.transitions = transitions;
 }
 
 pub fn flatten(p: &mut Project) -> Result<Vec<String>> {
@@ -227,9 +343,38 @@ pub fn flatten(p: &mut Project) -> Result<Vec<String>> {
         super::unlocked(p, ti)?;
     }
     for &ti in &tis {
-        flatten_track(p, ti);
+        flatten_track(p, ti, false);
     }
     Ok(tis.into_iter().map(|ti| p.tracks[ti].id.clone()).collect())
+}
+
+pub fn heard(p: &Project) -> Option<Project> {
+    if p.tracks.iter().all(|t| t.layers.is_empty()) {
+        return None;
+    }
+    let mut out = p.clone();
+    for ti in 0..out.tracks.len() {
+        flatten_track(&mut out, ti, false);
+    }
+    Some(out)
+}
+
+pub fn rows(t: &Track) -> Vec<Track> {
+    if t.layers.is_empty() {
+        return Vec::new();
+    }
+    (std::iter::once(&t.clips).chain(&t.layers))
+        .enumerate()
+        .map(|(k, r)| Track {
+            clips: r.clone(),
+            layers: Vec::new(),
+            transitions: match k {
+                0 => t.transitions.clone(),
+                _ => Vec::new(),
+            },
+            ..t.clone()
+        })
+        .collect()
 }
 
 pub fn flattened(p: &Project) -> Option<Project> {
@@ -239,7 +384,7 @@ pub fn flattened(p: &Project) -> Option<Project> {
     }
     let mut out = p.clone();
     for ti in 0..out.tracks.len() {
-        flatten_track(&mut out, ti);
+        flatten_track(&mut out, ti, true);
     }
     for k in 0..out.compounds.len() {
         if !any(&out.compounds[k].tracks) {
@@ -248,7 +393,7 @@ pub fn flattened(p: &Project) -> Option<Project> {
         let mut tracks = std::mem::take(&mut out.compounds[k].tracks);
         std::mem::swap(&mut out.tracks, &mut tracks);
         for ti in 0..out.tracks.len() {
-            flatten_track(&mut out, ti);
+            flatten_track(&mut out, ti, true);
         }
         std::mem::swap(&mut out.tracks, &mut tracks);
         out.compounds[k].tracks = tracks;
@@ -256,24 +401,73 @@ pub fn flattened(p: &Project) -> Option<Project> {
     Some(out)
 }
 
-pub fn showing(t: &Track) -> Vec<(usize, usize, i64, i64)> {
-    let mut covered: Vec<(i64, i64)> = t.clips.iter().map(|c| (c.start, c.end())).collect();
-    let mut out = Vec::new();
-    for (k, layer) in t.layers.iter().enumerate() {
-        covered.sort_unstable();
-        for (ci, c) in layer.iter().enumerate() {
-            let mut from = c.start;
-            for &(a, b) in covered.iter().filter(|&&(a, b)| a < c.end() && c.start < b) {
-                if a > from {
-                    out.push((k, ci, from, a));
-                }
-                from = from.max(b);
-            }
-            if from < c.end() {
-                out.push((k, ci, from, c.end()));
-            }
-        }
-        covered.extend(layer.iter().map(|c| (c.start, c.end())));
+pub struct Swapped {
+    track: String,
+    row: usize,
+    rows: Rows,
+}
+
+fn strings<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a str>) {
+    match v {
+        serde_json::Value::String(s) => out.push(s),
+        serde_json::Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
+        serde_json::Value::Object(o) => o.values().for_each(|x| strings(x, out)),
+        _ => {}
     }
-    out
+}
+
+pub fn swap_in(p: &mut Project, request: &Request) -> Option<Swapped> {
+    if p.tracks.iter().all(|t| t.layers.is_empty())
+        || matches!(
+            request,
+            Request::Apply { .. }
+                | Request::EditDelete { .. }
+                | Request::EditRaise { .. }
+                | Request::EditFlattenLayers { .. }
+                | Request::EditPaste { .. }
+                | Request::EditOverwrite { .. }
+        )
+    {
+        return None;
+    }
+    let v = serde_json::to_value(request).ok()?;
+    let mut named = Vec::new();
+    strings(&v, &mut named);
+    let mut found = None;
+    for s in named {
+        let Some(at) =
+            (p.tracks.iter().enumerate()).find_map(|(ti, t)| t.layer_of(s).map(|(k, _)| (ti, k)))
+        else {
+            continue;
+        };
+        if found.is_some_and(|f| f != at) {
+            return None;
+        }
+        found = Some(at);
+    }
+    let (ti, k) = found?;
+    let t = &mut p.tracks[ti];
+    let upper = std::mem::take(&mut t.layers[k]);
+    let rows = (
+        std::mem::replace(&mut t.clips, upper),
+        std::mem::take(&mut t.layers),
+        std::mem::take(&mut t.transitions),
+    );
+    Some(Swapped {
+        track: t.id.clone(),
+        row: k,
+        rows,
+    })
+}
+
+pub fn swap_out(p: &mut Project, s: Swapped) {
+    let Some(t) = p.track_mut(&s.track) else {
+        return;
+    };
+    let (clips, mut layers, transitions) = s.rows;
+    let mut edited = std::mem::replace(&mut t.clips, clips);
+    edited.sort_by_key(|c| c.start);
+    layers[s.row] = edited;
+    t.layers = layers;
+    t.transitions = transitions;
 }

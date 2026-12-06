@@ -714,7 +714,7 @@ fn move_preview(
         return Preview::default();
     };
     if let [clip] = clips
-        && (in_drop_row(ctx.project, ctx.rows, &dest, pos.y) || ctx.clip(clip).is_none())
+        && (in_drop_row(ctx.project, ctx.rows, &dest, pos.y) || raises(ctx, clip))
     {
         return raise_preview(ctx, pos, clip, (from, &dest), grab, (start, len));
     }
@@ -817,6 +817,16 @@ fn move_preview(
     overwrite_move(clips, ghost, len, snapped, &dest, &elsewhere, ctx.edit_page)
 }
 
+fn raises(ctx: &Ctx, clip: &str) -> bool {
+    match ctx.clip(clip) {
+        None => ctx.project.any_clip(clip).is_some(),
+        Some(c) => {
+            !ctx.rows.layers
+                && (ctx.track_of(clip)).is_some_and(|t| vidcut_core::ops::layers::covered(t, c))
+        }
+    }
+}
+
 fn raise_preview(
     ctx: &Ctx,
     pos: Pos2,
@@ -825,8 +835,8 @@ fn raise_preview(
     grab: f64,
     (start, len): (i64, i64),
 ) -> Preview {
-    let dropped = in_drop_row(ctx.project, ctx.rows, dest, pos.y);
-    if dest != from || (ctx.rows.layers && !dropped) {
+    let keep_row = ctx.rows.layers && !in_drop_row(ctx.project, ctx.rows, dest, pos.y);
+    if dest != from {
         return Preview::default();
     }
     let delta = (ctx.scale.frame(pos.x) - grab).round() as i64;
@@ -837,7 +847,10 @@ fn raise_preview(
     };
     let at = at.max(0);
     Preview {
-        request: request("edit.raise", json!({ "clip": clip, "at": at })),
+        request: request(
+            "edit.raise",
+            json!({ "clip": clip, "at": at, "keep_row": keep_row }),
+        ),
         target: Target::Overwrite(at, at + len),
         ghost: Some((at, at + len)),
         snapped,
@@ -1128,7 +1141,7 @@ fn source_preview(
         };
         let at = at.max(0);
         let mut place = json!({ "at": at, "use_marks": false, "track": dest });
-        if in_drop_row(ctx.project, ctx.rows, &dest, pos.y) {
+        if ctx.rows.layered {
             place["layered"] = json!(true);
         }
         return Preview {
@@ -2082,6 +2095,7 @@ mod tests {
             bands: super::super::geometry::Bands::default(),
             audio_page: false,
             layers: false,
+            layered: false,
         }
     }
 

@@ -1678,6 +1678,9 @@ pub enum Curve {
     /// A clip's fade: `x` to this power.
     #[serde(rename = "power")]
     Power(f64),
+    /// Under a clip's fade on a layer above: one less `x` to this power.
+    #[serde(rename = "under")]
+    Under(f64),
 }
 
 impl Curve {
@@ -1689,6 +1692,9 @@ impl Curve {
             Self::Power(_) if x >= 1.0 => 1.0,
             Self::Power(_) if x <= 0.0 => 0.0,
             Self::Power(k) => x.powf(k),
+            Self::Under(_) if x >= 1.0 => 0.0,
+            Self::Under(_) if x <= 0.0 => 1.0,
+            Self::Under(k) => 1.0 - x.powf(k),
         }
     }
 }
@@ -4537,10 +4543,41 @@ impl<'a> Span<'a> {
     }
 }
 
+fn under_fades(over: &[Clip], c: &Clip, fps: Rational, rate: u32) -> Vec<(i64, i64, bool, Curve)> {
+    let (x, y) = (
+        fps.frame_to_sample(c.start, rate),
+        fps.frame_to_sample(c.end(), rate),
+    );
+    (over.iter())
+        .filter(|h| h.start < c.end() && c.start < h.end())
+        .flat_map(|h| clip_fades(h, fps, rate))
+        .filter(|&(from, of, ..)| from < y && x < from + of)
+        .filter_map(|(from, of, falling, curve)| match curve {
+            Curve::Power(k) => Some((from, of, falling, Curve::Under(k))),
+            _ => None,
+        })
+        .collect()
+}
+
 fn track_lanes(
     p: &Project,
     within: Option<&Within>,
     ti: usize,
+    faders: &[usize],
+    span: (i64, i64),
+) -> Result<Vec<Vec<AudioPiece>>> {
+    let mut out = row_lanes(p, within, ti, None, faders, span)?;
+    for k in 0..p.tracks[ti].layers.len() {
+        out.extend(row_lanes(p, within, ti, Some(k), faders, span)?);
+    }
+    Ok(out)
+}
+
+fn row_lanes(
+    p: &Project,
+    within: Option<&Within>,
+    ti: usize,
+    layer: Option<usize>,
     faders: &[usize],
     (a, b): (i64, i64),
 ) -> Result<Vec<Vec<AudioPiece>>> {
@@ -4548,6 +4585,10 @@ fn track_lanes(
     let s = &p.flat_settings();
     let sample = |t: i64| s.fps.frame_to_sample(t - a, s.sample_rate);
     let track = &p.tracks[ti];
+    let (clips, over): (&[Clip], &[Clip]) = match layer {
+        None => (&track.clips, &[]),
+        Some(k) => (&track.layers[k], &track.clips),
+    };
     let held = within.and_then(|w| w.get(ti));
     let silent_fader = faders.iter().any(|&i| p.fader_silent(&p.tracks[i]));
     let window = held.map_or(EVERY_FRAME, |i| i.shown);
@@ -4561,7 +4602,7 @@ fn track_lanes(
     };
     let mut two: [(Vec<AudioPiece>, i64); 2] = [(Vec::new(), a), (Vec::new(), a)];
     let mut on = 0;
-    for c in &track.clips {
+    for c in clips {
         if c.audio.is_none() {
             continue;
         }
@@ -4583,7 +4624,8 @@ fn track_lanes(
                 curve: transitions::cross_fade(f.transition).expect("plays"),
             })
         };
-        let own = clip_fades(c, s.fps, s.sample_rate);
+        let mut own = clip_fades(c, s.fps, s.sample_rate);
+        own.extend(under_fades(over, c, s.fps, s.sample_rate));
         let mut opening = true;
         let (lane, t) = &mut two[on];
         for (x, y, f, falling) in [
@@ -4682,7 +4724,7 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
     let mut strips = Vec::new();
     let mut strip_of = vec![None; p.tracks.len()];
     for (ti, track) in p.tracks.iter().enumerate() {
-        if track.clips.iter().all(|c| c.audio.is_none()) {
+        if track.every_clip().all(|c| c.audio.is_none()) {
             continue;
         }
         let chain = hosts(within, ti);

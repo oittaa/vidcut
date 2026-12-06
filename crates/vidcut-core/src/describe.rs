@@ -188,6 +188,7 @@ pub fn describe_at(
         ),
         "edit.nudge" => format!("Nudge {} {}", d.clips("clips"), d.by()),
         "edit.replace" => format!("Replace {} with {}", d.clips("onto"), d.clips("clip")),
+        "edit.raise" if d.flag("keep_row") => format!("Move {} on Its Layer", d.clips("clip")),
         "edit.raise" => format!("Put {} on Top", d.clips("clip")),
         "edit.flatten_layers" => "Flatten Audio Track Layers".into(),
         "edit.trim" => format!(

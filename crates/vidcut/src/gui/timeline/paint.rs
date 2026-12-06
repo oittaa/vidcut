@@ -347,7 +347,7 @@ pub fn track(
         painter.rect_filled(drop, CornerRadius::ZERO, darker(fill, 0.85));
         let rows = std::iter::once(&t.clips).chain(&t.layers);
         for (k, list) in rows.enumerate() {
-            let row = layer_row(t, tr, k + 1);
+            let row = layer_row(t, tr, t.layers.len() + 1 - k);
             for c in list.iter().filter(|c| c.end() >= a && c.start <= b) {
                 clip(
                     painter,
@@ -364,26 +364,6 @@ pub fn track(
             }
         }
         return;
-    }
-    for (k, ci, x0, x1) in ops::layers::showing(t) {
-        let c = &t.layers[k][ci];
-        if x1 < a || x0 > b {
-            continue;
-        }
-        let part = Rect::from_x_y_ranges(scale.xf(x0)..=scale.xf(x1), rect.y_range());
-        let painter = painter.with_clip_rect(part);
-        clip(
-            &painter,
-            tr,
-            scale,
-            p,
-            t,
-            c,
-            (picked(c), false),
-            assets,
-            look,
-            fps,
-        );
     }
     let shown: Vec<&Clip> = t.clips[clips_in(t, a - 1, b + 1)].iter().collect();
     let banded: Vec<Banded> = band(p, t)
@@ -428,6 +408,26 @@ pub fn track(
         {
             transition(painter, tr, scale, at, x);
         }
+    }
+    for (k, ci, x0, x1) in ops::layers::showing(t) {
+        if k == 0 || x1 < a || x0 > b {
+            continue;
+        }
+        let c = &t.layers[k - 1][ci];
+        let part = Rect::from_x_y_ranges(scale.xf(x0)..=scale.xf(x1), rect.y_range());
+        let painter = painter.with_clip_rect(part);
+        clip(
+            &painter,
+            tr,
+            scale,
+            p,
+            t,
+            c,
+            (picked(c), false),
+            assets,
+            look,
+            fps,
+        );
     }
     if t.locked {
         let mut x = rect.left() - rect.height();

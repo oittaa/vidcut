@@ -93,6 +93,7 @@ pub struct Rows {
     pub bands: Bands,
     pub audio_page: bool,
     pub layers: bool,
+    pub layered: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -351,6 +352,7 @@ impl Rows {
             bands: Bands::default(),
             audio_page: false,
             layers: false,
+            layered: false,
         }
     }
 
@@ -1066,7 +1068,7 @@ fn hit_top(p: &Project, rows: &Rows, t: &Track, scale: &Scale, tr: &TrackRect, p
     }
 }
 
-fn lower_hit(t: &Track, k: usize, scale: &Scale, pos: Pos2) -> Hit {
+fn upper_hit(t: &Track, k: usize, scale: &Scale, pos: Pos2) -> Hit {
     let f = scale.frame(pos.x);
     (t.layers[k].iter())
         .find(|c| c.start as f64 <= f && f < c.end() as f64)
@@ -1076,9 +1078,9 @@ fn lower_hit(t: &Track, k: usize, scale: &Scale, pos: Pos2) -> Hit {
 fn shown_hit(t: &Track, scale: &Scale, pos: Pos2) -> Hit {
     let f = scale.frame(pos.x);
     (vidcut_core::ops::layers::showing(t).into_iter())
-        .find(|&(_, _, a, b)| a as f64 <= f && f < b as f64)
+        .find(|&(k, _, a, b)| k > 0 && a as f64 <= f && f < b as f64)
         .map_or(Hit::Empty, |(k, ci, ..)| {
-            Hit::Clip(t.layers[k][ci].id.clone())
+            Hit::Clip(t.layers[k - 1][ci].id.clone())
         })
 }
 
@@ -1089,11 +1091,13 @@ pub fn hit_rows(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> (Option<S
                 None => Hit::Empty,
                 Some(t) if shows_layers(rows, t) => match layer_at(t, &r.rect, pos.y) {
                     0 => Hit::Empty,
-                    1 => hit_top(p, rows, t, scale, &layer_row(t, &r.rect, 1), pos),
-                    k => lower_hit(t, k - 2, scale, pos),
+                    s => match t.layers.len() + 1 - s {
+                        0 => hit_top(p, rows, t, scale, &layer_row(t, &r.rect, s), pos),
+                        k => upper_hit(t, k - 1, scale, pos),
+                    },
                 },
-                Some(t) => match hit_top(p, rows, t, scale, &r.rect, pos) {
-                    Hit::Empty if !t.layers.is_empty() => shown_hit(t, scale, pos),
+                Some(t) => match shown_hit(t, scale, pos) {
+                    Hit::Empty => hit_top(p, rows, t, scale, &r.rect, pos),
                     h => h,
                 },
             };

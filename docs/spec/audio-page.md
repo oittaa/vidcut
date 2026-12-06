@@ -541,18 +541,29 @@ The Audio page follows the Fairlight page of the manual.
   - Timeline > Layered Audio Editing turns on the layered mode. The menu item then has a check mark.
   - In the layered mode, an incoming clip goes on top of the clips that it overlaps. They stay whole under it.
   - The mode acts on the Edit page and on the Audio page.
-  - vidcut: the project keeps the mode. `project.set` with `layered_audio` sets it, as one undo step.
-  - vidcut: these edits layer: Overwrite, Place on Top, a move onto a clip, a nudge, a paste, and a trim over the next clip.
-  - vidcut: Replace, Ripple Overwrite, a delete of a range and a roll cut the clips as in the Overwrite mode.
-  - vidcut: the covered clips go down one layer, whole. The incoming clip is on the top layer.
-  - vidcut: a lower clip that no clip above covers goes up to the top layer.
-  - vidcut: in the Overwrite mode, an overwrite cuts the covered part out of each layer.
-  - vidcut: a ripple edit moves the clips of each layer, and a ripple delete cuts each layer.
-  - vidcut: a linked clip keeps its link on a lower layer. A move of the picture moves only the clips on the top layer.
+  - The mode is one setting for all timelines. A change of the mode is not an undo step.
+  - vidcut: the GUI keeps the mode for the user, with its timeline options. `gui.timeline` with `layered` sets it.
+- **Which edits layer:**
+  - In the layered mode, a drop from the Media Pool on the Audio page layers, also with the layers hidden.
+  - In the layered mode, a paste on the Audio page layers.
+  - The incoming clip goes on the layer above the highest clip that it overlaps. The covered clips stay whole on their layers.
+  - An Overwrite (F10) on the Edit page does not layer. It cuts the bottom layer, and the clips above it stay.
+  - A nudge on the Edit page onto the next clip cuts that clip.
+  - vidcut: a drop on the Edit page layers as a drop on the Audio page. `edit.overwrite` and `edit.paste` with `layered` make these edits.
+  - vidcut: Place on Top, Replace, Ripple Overwrite and a trim over the next clip cut the bottom layer.
+- **Edits of the bottom layer:**
+  - An Insert (F9) and a ripple delete cut only the bottom layer of each track. The clips above stay whole.
+  - An Insert or a ripple delete moves a clip above that starts at or after the edit point.
+  - A clip above that starts before the edit point stays, also when it goes across the point.
+  - A ripple trim moves the clips above, whole. It also moves a clip above that starts before the trim point and goes across it.
+  - The bottom clips of the other tracks are cut or trimmed as without layers.
+  - A linked clip under a layer stays linked. A move of the picture moves its sound under the clips above, and they stay.
+  - vidcut: when a ripple makes two clips of one layer overlap, the later clip goes on a new layer just above.
+  - vidcut: an edit of a clip on an upper layer acts on its layer only. A move of it puts it on top, as a drag does.
 - **What plays** (pp. 3756, 3837, 3889):
   - Only the top clip segments are heard. The covered segments under them are silent.
   - A delete of a clip on top lets the clips under it play.
-  - vidcut: during a fade of a clip on top, the clips under it are silent.
+  - During a fade of a clip on top, the clip under it plays. Its gain is 1 less the gain of the fade.
   - vidcut: playback, scrub and the export hear the same result.
 - **Show Audio Track Layers** (pp. 3756, 3836, 3889):
   - View > Show Audio Track Layers shows the layers of each audio track. It turns on and off apart from the mode.
@@ -560,16 +571,27 @@ The Audio page follows the Fairlight page of the manual.
   - A drag from the timeline or from the Media Pool into the empty area puts the clip on top, as a layer.
   - A drag of a clip on a lower layer into the empty area puts it on top.
   - With the layers hidden, each track shows only the top clips, as one flat row.
-  - vidcut: the view setting acts on the Edit page and on the Audio page. `gui.timeline` with `layers` sets it.
-  - vidcut: a drop into the empty area layers the clip also in the Overwrite mode. `edit.overwrite` with `layered` makes this edit.
-  - vidcut: with the layers hidden, a click selects the lower clip at the place where it shows. A drag of it puts it on top.
-  - vidcut: `edit.raise` puts a clip on top, at its place or at `at`. `edit.delete` also deletes a lower clip.
+  - The view is one setting for all timelines. A change of the view is not an undo step.
+  - With the layers shown, a drop into the empty area or onto the bottom clip layers, also with the mode off.
+  - With the layers shown, a drag of a clip keeps it on its layer.
+  - With the layers hidden, a click selects a lower clip where it shows. A drag of it puts it on top.
+  - vidcut: the view acts on the Edit page and on the Audio page.
+  - vidcut: the GUI keeps the view for the user, with its timeline options. `gui.timeline` with `layers` sets it.
+  - vidcut: with the layers shown, a paste on the Audio page layers, also with the mode off.
+  - vidcut: `edit.raise` puts a clip on top, at its place or at `at`. With `keep_row`, the clip stays on its layer.
+  - vidcut: `edit.delete` also deletes a clip on an upper layer.
 - **Flatten Audio Track Layers** (pp. 3756–3757):
   - Timeline > Flatten Audio Track Layers makes one layer of the layers. It cuts each lower clip at the edges of the clips above it.
   - The clip boundaries stay. Only the fades of the incoming clips stay.
-  - vidcut: it acts on all audio tracks, as one undo step. `edit.flatten_layers` does it.
+  - Flatten acts on all audio tracks.
+  - vidcut: Flatten is one undo step. `edit.flatten_layers` does it.
+  - vidcut: the first piece of a cut clip keeps its link to the picture. The other pieces have no link.
 - **Files** (p. 3757):
   - An AAF export holds only the lowest layer.
+  - An OTIO export holds only the bottom layer of each audio track, with no data about the other layers.
+  - An OTIO import gives one layer for each audio track.
   - vidcut: the project file keeps the layers with their track.
-  - vidcut: an OTIO export writes each lower layer as an audio track after its track, with `layer` in the `vidcut` metadata.
-  - vidcut: an OTIO import puts such a track back as a layer of its track. The export gives the note `audio_layers_kept`.
+  - vidcut: an OTIO export writes the clips of a track that play, cut as Flatten cuts them. Other editors get the edit that is heard.
+  - vidcut: the `layers` key of the `vidcut` metadata of the track keeps all its layers. An OTIO import reads them back as layers.
+  - vidcut: an OTIO import of a track with no `layers` key gives one layer.
+  - vidcut: an OTIO export of a track with layers gives the note `audio_layers_kept`.

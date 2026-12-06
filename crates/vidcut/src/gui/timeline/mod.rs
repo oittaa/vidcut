@@ -356,6 +356,7 @@ pub struct Options {
     pub exclusive_solo: bool,
     pub multiview: bool,
     pub layers: bool,
+    pub layered: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
 }
@@ -389,6 +390,7 @@ impl Default for Options {
             exclusive_solo: false,
             multiview: true,
             layers: false,
+            layered: false,
             flag_color: ops::MARKER_COLORS[0].to_string(),
             hidden_flags: Vec::new(),
         }
@@ -979,6 +981,11 @@ impl Workspace {
         self.timeline.options.layers && matches!(self.effects_page.page, Page::Audio | Page::Edit)
     }
 
+    pub(crate) fn layering(&self) -> bool {
+        let page = matches!(self.effects_page.page, Page::Audio | Page::Edit);
+        page && (self.timeline.options.layered || self.timeline.options.layers)
+    }
+
     fn look(&self) -> Look {
         let o = &self.timeline.options;
         Look {
@@ -1267,6 +1274,7 @@ impl Workspace {
             ),
         };
         lower.layers = self.layers_shown();
+        lower.layered = self.layering();
         self.timeline.rows_lift = self.timeline.rows_lift.min(lower.overflow(NEW_TRACK_STRIP));
         let rows_clip =
             Rect::from_min_max(pos2(lower_rect.left(), lower.area.top()), lower_rect.max);
@@ -6395,6 +6403,7 @@ impl Workspace {
         o.exclusive_solo = set.exclusive_solo.unwrap_or(o.exclusive_solo);
         o.multiview = set.multiview.unwrap_or(o.multiview);
         o.layers = set.layers.unwrap_or(o.layers);
+        o.layered = set.layered.unwrap_or(o.layered);
         if let Some(c) = &set.flag_color {
             o.flag_color.clone_from(c);
         }
@@ -6443,6 +6452,7 @@ impl Workspace {
             exclusive_solo: o.exclusive_solo,
             multiview: o.multiview,
             layers: o.layers,
+            layered: o.layered,
             flag_color: o.flag_color.clone(),
             hidden_flags: o.hidden_flags.clone(),
         }
