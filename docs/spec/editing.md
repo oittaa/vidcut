@@ -114,7 +114,7 @@
   - vidcut: Shift-V and Enter do not open the clip yet ([todo](../todo/edit-page.md)).
   - vidcut: Alt and a double-click open a match frame ([§4.4](viewer.md#44-inout-pp-691693-700)).
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
-  - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer is still to do ([todo](../todo/edit-page.md)).
+  - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer shows its waveforms ([layout](layout.md)).
   - vidcut opens no compound clip and no generator.
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).

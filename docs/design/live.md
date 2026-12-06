@@ -372,6 +372,9 @@ The bar and the Jobs button:
   - With `idle`, `viewer_body` sends no request and changes no state of the viewer with the focus. The picture is `Workspace::other_picture`.
   - A cover over the idle viewer is its last widget. Thus it takes each click and drag, and the controls under it do not act.
   - A press on the cover sends `viewer.set`. Why: the requests of the controls act on the viewer with the focus.
+- `audio_track_view` draws the Audio Track mode of the Source Viewer. `EditPage::audio_track` holds the mode, and `EditPage::audio_zoom` holds the zoom.
+  - The mode is not a `ViewerMode`. The player keeps the source mode, and only the drawing changes. Why: the mode shows the sound of the same open clip.
+  - The waveforms come from `Snapshot::waveforms`, as on the timeline.
 - `viewer_body` keeps the picture area of the Timeline Viewer in `Workspace::overlay_area`. `edit_viewers` clears it on each frame.
 - During a drag of a media item or a compound clip over that area, `edit_overlay` draws the edit items at its right side.
   - `overlay_item` gives the item under the pointer. On the rest of the picture, it gives Overwrite.

@@ -366,6 +366,7 @@ pub fn describe_at(
         "automation.trim" => format!("Trim {} Range on {}", param_title(params), d.text("track")),
         "automation.draw" => format!("Draw {} Points on {}", param_title(params), d.text("track")),
         "automation.clear" => format!("Clear Track Automation of {}", d.text("track")),
+        "automation.record" => "Record Automation".into(),
         "vca.assign" => match params["vca"].as_str() {
             Some(vca) => format!("Assign {} to {vca}", d.text("strip")),
             None => format!("No VCA for {}", d.text("strip")),
@@ -1040,6 +1041,7 @@ pub fn describe_at(
         "gui.page_time" => format!("Effects page playhead: {}", compact(params)),
         "gui.target" => format!("Target track {}", d.text("track")),
         "gui.timeline" => format!("Timeline view: {}", compact(params)),
+        "gui.audio_zoom" => format!("Audio Track zoom: {} s", d.text("seconds")),
         "gui.screenshot" => "Screenshot".into(),
         "jobs.cancel" => format!("Cancel job {}", d.text("job")),
         "render.add" => format!("Add {} to the render queue", d.file("output")),

@@ -438,7 +438,17 @@
   - vidcut: the name shows in the accent color. `viewer.set` with `mode` gives the focus too.
   - The title bar of the Timeline Viewer shows the name of the timeline (p. 813).
   - The Source Viewer Mode menu has Source, Offline, Audio Track and Multicam (p. 815).
-  - vidcut: the Source Viewer has the modes of the Cut page viewer: Source Clip, Source Tape and Multi Source. The other modes are still to do ([todo](../todo/edit-page.md)).
+  - vidcut: the Source Viewer has the modes of the Cut page viewer (Source Clip, Source Tape and Multi Source) and Audio Track. The Offline and Multicam modes are still to do ([todo](../todo/edit-page.md)).
+  - The Audio Track mode shows the waveform of each channel of the open clip. A line at the top shows the waveform of the whole clip (p. 815).
+  - The main part of the Audio Track mode shows a zoomed part of the sound. The zoom menu at the top left of the Source Viewer sets the zoom (p. 815).
+  - vidcut: the zoom menu has 0.5 s, 1 s, 2 s, 5 s, 10 s, 30 s and 1 min. The first zoom is 5 s ([todo](../todo/edit-page.md)).
+  - vidcut: the zoomed part has the playhead at its center. The line at the top shows the zoomed part in a box.
+  - vidcut: a click or a drag in the line at the top moves the playhead to that frame.
+  - vidcut: a click in the zoomed part moves the playhead to that frame. A drag there moves the sound with the pointer.
+  - vidcut: both parts show the In and Out of the clip. Each channel has its number at its top left.
+  - vidcut: a click on Source Clip, Source Tape or Multi Source shows the picture again.
+  - vidcut: `gui.show audio_track` turns the Audio Track mode on, and `gui.close audio_track` turns it off. `gui.audio_zoom` with `seconds` sets the zoom. `gui.state` gives both.
+  - vidcut: in Single Viewer Mode, `gui.show audio_track` answers with an error. A clip with no sound stream shows that it has no sound.
   - vidcut: the viewer without the focus shows the frame at its own playhead.
   - vidcut: a click on that viewer only gives it the focus. The next click acts on its controls.
   - vidcut: the Timeline Viewer shows no subtitles while the Source Viewer has the focus ([todo](../todo/edit-page.md)).

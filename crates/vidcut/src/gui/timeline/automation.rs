@@ -338,10 +338,14 @@ impl Workspace {
                 painter.rect_filled(span, 0.0, theme::colors().accent.gamma_multiply(0.25));
             }
             let band = band(r);
-            let points = points_of(t, param, self.automation.drag.as_ref());
-            let color = match points.is_empty() {
-                true => Color32::from_gray(190),
-                false => theme::AUTOMATION,
+            let recorded = self.recording_points(p, t, param);
+            let red = recorded.is_some();
+            let points =
+                recorded.unwrap_or_else(|| points_of(t, param, self.automation.drag.as_ref()));
+            let color = match (red, points.is_empty()) {
+                (true, _) => theme::RECORDING,
+                (false, true) => Color32::from_gray(190),
+                (false, false) => theme::AUTOMATION,
             };
             let shown = r.intersect(painter.clip_rect());
             let line_of = |points: &[Point]| {

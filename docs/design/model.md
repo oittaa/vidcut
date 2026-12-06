@@ -250,7 +250,7 @@ Timelines (spec §3):
   - With fader points, `Project::fader_silent` takes only the VCA. `Project::fader_db_at` and `Project::audible_at` give the fader and the mute at a frame, for the meters.
   - `Automation::problem` refuses points out of order and values out of range. `validate::violations` uses it.
   - While a compound clip is open, the edits of `ops::automation` refuse.
-  - An OTIO file carries `Track::automation` in the metadata of the track, and `Timeline::automation` in the metadata of the timeline.
+  - An OTIO file carries `Track::automation` and `Track::automation_armed` in the metadata of the track, and `Timeline::automation` in the metadata of the timeline.
   - An OTIO export of a range writes `Automation::cut`. It keeps the points in the range and moves them by its start.
     - An edge with points past it gets a point with the value there.
   - `render::sound_alone` clears the automation, as it clears the other controls of the track.
@@ -280,6 +280,20 @@ Timelines (spec §3):
       - A clip that holds the same place, as a compound clip, keeps them.
     - A point on the cut between two clips goes with the clip that starts there. The points over other gaps stay.
     - `edit.copy` puts `ops::automation::of_clip` in each `TrackClip`. After `edit.paste` and its ripple, `ops::automation::pasted` puts it under each new clip, while the Automation button is on.
+  - `ops::recording::record` writes a pass of automation recording (`automation.record`). A pass holds the moves of the controls (`Move`): their points and their release.
+    - `Settings` holds the Mode (`RecordMode`), the `Touch`, the `OnStop` and the Enables. `Track::automation_armed` is the arm button.
+    - `recording::latched` tells whether a control records, and whether it latches. It refuses a control with its Enable off, and a track that is not armed while Touch is off.
+    - In Latch, the moves of a control become one run, from the first move to the stop. Between two moves, the last value holds.
+    - In Snap, each move is a run to its release, then a glide to the old line. The runs write one after the other.
+    - A run without a release ends with On Stop. A run writes over the points from its first frame to its end. A point one frame before it keeps the old line.
+    - `Pass::trims` is true for the fader and the pan in Trim. Then a run is a trim curve.
+      - The old line plus the trim gives a value on each frame of the run.
+      - `fitted` keeps the old frames and the fewest points that follow these values on the scale of the ramp.
+    - The glide is the Glide Time in frames (`glide_frames`), one frame at least. `Env::automation_glide_ms` reads the preference.
+    - The GUI keeps the pass in `Recorder`. `Workspace::follow_pass` sends it at the stop, without the moves of controls that `latched` refuses.
+    - During the pass, `follow_pass` plays the fader and the mute through `mixer.preview`.
+    - A pass belongs to the project, the timeline and the open compound clips where its first move was. When they change, `follow_pass` drops the moves.
+    - `recording::written` gives the line of the pass at the playhead. The Mixer and the row of the track show it in red.
   - `Project::fps`, `width`, `height`, `start_tc` and `counts_drop_frame` give the values of the open timeline. `Settings` holds the project's own values.
   - `Project::flat_settings` gives `Settings` with the format of the open timeline. The export, the render cache and ducking use it.
 - A timeline in the project locks the project's frame rate and drop-frame (`project_set`). A timeline with its own settings changes them only while it has no clips (`ops::timelines::set`).

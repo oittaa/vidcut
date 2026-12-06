@@ -1,6 +1,7 @@
 mod app;
 mod attributes;
 mod audio_page;
+mod audio_track;
 mod bar;
 mod batch_fades;
 mod bus_format;
@@ -61,6 +62,7 @@ mod placing;
 mod pool;
 mod preferences;
 mod project;
+mod recording;
 mod reframe;
 mod relink;
 mod retime;

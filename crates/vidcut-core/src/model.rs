@@ -696,6 +696,27 @@ pub struct Settings {
     /// Edit). Left out when it is on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub automation_follows_edit: bool,
+    /// Write or Trim: how a pass of automation recording writes. Left out
+    /// at `write`.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::automation::RecordMode::is_write"
+    )]
+    pub automation_mode: crate::automation::RecordMode,
+    /// The Touch mode of automation recording. Left out at `off`.
+    #[serde(default, skip_serializing_if = "crate::automation::Touch::is_off")]
+    pub automation_touch: crate::automation::Touch,
+    /// What a pass of automation recording writes after its stop (On
+    /// Stop). Left out at `hold`.
+    #[serde(default, skip_serializing_if = "crate::automation::OnStop::is_hold")]
+    pub automation_on_stop: crate::automation::OnStop,
+    /// The Enables: the controls that automation recording writes, in the
+    /// order fader, pan, mute. Left out when it is all three.
+    #[serde(
+        default = "crate::automation::Param::all",
+        skip_serializing_if = "crate::automation::Param::are_all"
+    )]
+    pub automation_enables: Vec<crate::automation::Param>,
     /// Record timecode counts drop-frame (decision D47): at 29.97, 59.94 and
     /// 119.88, and nothing at other rates.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -831,6 +852,10 @@ impl Default for Settings {
             ripple_on: true,
             position_lock: false,
             automation_follows_edit: true,
+            automation_mode: crate::automation::RecordMode::Write,
+            automation_touch: crate::automation::Touch::Off,
+            automation_on_stop: crate::automation::OnStop::Hold,
+            automation_enables: crate::automation::Param::all(),
             drop_frame: false,
             auto_format: true,
             use_proxies: false,
@@ -2861,6 +2886,11 @@ pub struct Track {
         skip_serializing_if = "crate::automation::Automation::is_empty"
     )]
     pub automation: crate::automation::Automation,
+    /// The automation arm button of an audio track. With Touch off, a
+    /// control of an armed track writes in a pass of automation recording,
+    /// as in Latch. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automation_armed: bool,
     /// A name shown in the track header and the mixer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -15211,6 +15241,7 @@ impl Track {
             sends: Vec::new(),
             vca: None,
             automation: crate::automation::Automation::default(),
+            automation_armed: false,
             name: None,
             sync_lock: true,
             auto_select: true,

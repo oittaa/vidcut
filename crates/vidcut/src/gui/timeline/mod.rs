@@ -1872,6 +1872,7 @@ impl Workspace {
                     T::Automation,
                     T::FollowsEdit,
                     T::Pencil,
+                    T::Recording,
                 ],
                 vidcut_core::request::Page::Audio => &[T::Title, T::Monitor, T::Automation],
                 vidcut_core::request::Page::Edit => &[
@@ -1909,7 +1910,8 @@ impl Workspace {
                 | T::Monitor
                 | T::Automation
                 | T::FollowsEdit
-                | T::Pencil => 0,
+                | T::Pencil
+                | T::Recording => 0,
                 T::Marks | T::ZoomOut | T::ZoomIn => 1,
                 T::Summary => 2,
                 T::Insert | T::Overwrite | T::Replace => 3,
@@ -1969,6 +1971,7 @@ impl Workspace {
                     }
                     r
                 }
+                T::Recording => ws.recording_menu(ui, p),
                 T::Summary => ui.label(dim(format!(
                     "{} clips, {}",
                     p.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
@@ -6233,6 +6236,7 @@ enum Toolbar {
     Automation,
     FollowsEdit,
     Pencil,
+    Recording,
     Marks,
     ZoomOut,
     ZoomIn,

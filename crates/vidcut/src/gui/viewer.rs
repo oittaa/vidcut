@@ -268,6 +268,7 @@ impl Workspace {
         let covering = self.snap.viewer_frame != ViewerFrame::Page;
         let shown: &[Header] = match (export, self.two_viewers(), mode) {
             (true, _, _) | (false, true, ViewerMode::Timeline) => &[],
+            (false, true, _) if self.audio_track_on(mode) => &SOURCE_AUDIO,
             (false, true, _) => &SOURCE_MODES,
             (false, false, _) => &modes,
         };
@@ -289,6 +290,8 @@ impl Workspace {
             leaving: &[
                 Header::Scopes,
                 Header::Multicam,
+                Header::AudioZoom,
+                Header::AudioTrack,
                 modes[3],
                 modes[1],
                 modes[0],
@@ -296,7 +299,7 @@ impl Workspace {
                 Header::FullScreen,
             ],
             group: |h| match h {
-                Header::Mode(_) | Header::Multicam => 0,
+                Header::Mode(_) | Header::Multicam | Header::AudioTrack | Header::AudioZoom => 0,
                 Header::Title => 1,
                 Header::Scopes | Header::FullScreen | Header::Duration => 2,
             },
@@ -310,12 +313,22 @@ impl Workspace {
                         ViewerMode::MultiSource => "Multi Source",
                         ViewerMode::Timeline => "Timeline",
                     };
-                    let r = ui.selectable_label(mode == m, label);
+                    let audio = ws.audio_track_on(mode);
+                    let r = ui.selectable_label(mode == m && !audio, label);
                     if r.clicked() {
+                        ws.edit_page.audio_track = false;
                         ws.send("viewer.set", json!({ "mode": m }));
                     }
                     r
                 }
+                Header::AudioTrack => {
+                    let r = ui.selectable_label(ws.audio_track_on(mode), "Audio Track");
+                    if r.clicked() {
+                        ws.edit_page.audio_track = true;
+                    }
+                    r
+                }
+                Header::AudioZoom => ws.audio_zoom_menu(ui),
                 Header::Multicam => {
                     let on = ws.snap.multicam && mode == ViewerMode::Timeline;
                     let r = ui.selectable_label(on, "Multicam");
@@ -429,6 +442,10 @@ impl Workspace {
             (picture.width() * ppp).round() as i32,
             (picture.height() * ppp).round() as i32,
         ];
+        if idle && self.audio_track_on(mode) {
+            self.audio_track_body(ui, area, id, true);
+            return;
+        }
         if idle {
             self.other_want = Some(want);
             ui.allocate_rect(area, Sense::hover());
@@ -478,6 +495,10 @@ impl Workspace {
                 Page::Edit => self.edit_trim_editor(ui, area, e),
                 _ => self.trim_editor_view(ui, area, e),
             }
+            return;
+        }
+        if self.audio_track_on(mode) {
+            self.audio_track_body(ui, area, id, false);
             return;
         }
         if mode == ViewerMode::MultiSource && !self.snap.multi_alone {
@@ -597,6 +618,13 @@ impl Workspace {
         } else {
             self.clip_edge_hint(ui);
         }
+        self.transport(ui, id, None);
+    }
+
+    fn audio_track_body(&mut self, ui: &mut egui::Ui, area: Rect, id: PlayerId, idle: bool) {
+        self.audio_track_view(ui, area, idle);
+        ui.add_space(4.0);
+        self.source_scroll_row(ui);
         self.transport(ui, id, None);
     }
 
@@ -2158,6 +2186,8 @@ impl Workspace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Header {
     Mode(ViewerMode),
+    AudioTrack,
+    AudioZoom,
     Multicam,
     Title,
     Scopes,
@@ -2173,10 +2203,19 @@ enum TrimRow {
 
 const TOOLS_ROW: f32 = 28.0;
 
-const SOURCE_MODES: [Header; 3] = [
+const SOURCE_MODES: [Header; 4] = [
     Header::Mode(ViewerMode::SourceClip),
     Header::Mode(ViewerMode::SourceTape),
     Header::Mode(ViewerMode::MultiSource),
+    Header::AudioTrack,
+];
+
+const SOURCE_AUDIO: [Header; 5] = [
+    Header::AudioZoom,
+    Header::Mode(ViewerMode::SourceClip),
+    Header::Mode(ViewerMode::SourceTape),
+    Header::Mode(ViewerMode::MultiSource),
+    Header::AudioTrack,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
