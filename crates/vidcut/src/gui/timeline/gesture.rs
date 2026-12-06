@@ -8,6 +8,7 @@ use vidcut_core::model::{
     Clip, EffectType, GeneratorKind, Handle, Keyframe, Marks, PictureTransition, Project,
     SoundFade, Track, TrackKind,
 };
+use vidcut_core::ops::implied::{Implied, retimed};
 use vidcut_core::ops::{Edge, MAIN};
 use vidcut_core::request::GeneratorSettings;
 use vidcut_core::validate::GAIN;
@@ -106,6 +107,10 @@ pub enum Gesture {
     Mark {
         is_in: bool,
         from: i64,
+    },
+    PreviewMark {
+        media: String,
+        implied: Implied,
     },
     Media {
         media: String,
@@ -213,6 +218,7 @@ pub struct Preview {
     pub row: Option<String>,
     pub cues: Vec<(i64, i64)>,
     pub marks: Option<Marks>,
+    pub source_marks: Option<(String, Marks)>,
     pub marker: Option<(String, i64)>,
     pub gains: Option<Gains>,
     pub trims: Vec<Trim>,
@@ -244,6 +250,7 @@ impl Preview {
             return applied(p, &self.trims, self.alone, self.ripple).ok();
         }
         if self.marks.is_none()
+            && self.source_marks.is_none()
             && self.marker.is_none()
             && self.gains.is_none()
             && self.fades.is_none()
@@ -253,6 +260,11 @@ impl Preview {
         let mut moved = p.clone();
         if let Some(m) = &self.marks {
             moved.marks = m.clone();
+        }
+        if let Some((id, marks)) = &self.source_marks
+            && let Some(m) = moved.media.iter_mut().find(|m| &m.id == id)
+        {
+            m.marks = marks.clone();
         }
         if let Some((id, to)) = &self.marker
             && let Some(k) = moved.markers.iter_mut().find(|k| &k.id == id)
@@ -580,6 +592,33 @@ impl Drag {
                     snapped,
                     delta: Some((to - from, None)),
                     marker: Some((id.clone(), to)),
+                    ..Preview::default()
+                }
+            }
+            Gesture::PreviewMark { media, implied } => {
+                let (f, snapped) = ctx.snapped(ctx.scale.boundary(pos.x).max(0));
+                let Some(m) = ctx.project.media(media) else {
+                    return Preview::default();
+                };
+                let Some(set) = retimed(ctx.project, m, &m.marks, implied.at(f)) else {
+                    return Preview::default();
+                };
+                let mut marks = m.marks.clone();
+                let (key, old) = match set.is_in() {
+                    true => ("in", marks.mark_in.replace(set.frame())),
+                    false => ("out", marks.mark_out.replace(set.frame())),
+                };
+                Preview {
+                    request: (old != Some(set.frame()))
+                        .then(|| {
+                            request(
+                                "media.marks.set",
+                                json!({ "media": media, key: set.frame() }),
+                            )
+                        })
+                        .flatten(),
+                    snapped,
+                    source_marks: Some((media.clone(), marks)),
                     ..Preview::default()
                 }
             }
