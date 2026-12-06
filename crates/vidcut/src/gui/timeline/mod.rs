@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vidcut_core::automation::Param;
 use vidcut_core::model::{
-    ADAPTIVE_MOST, Clip, ClipCache, ClipRetime, Ease, PictureTool, PictureTransition, Project,
-    Speed, Track, TrackFormat, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
+    ADAPTIVE_MOST, Clip, ClipCache, ClipRetime, Ease, MarkPart, PictureTool, PictureTransition,
+    Project, Speed, Track, TrackFormat, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
 };
 use vidcut_core::ops::implied::Implied;
 use vidcut_core::ops::{self, Edge, MAIN};
@@ -4545,6 +4545,7 @@ impl Workspace {
     }
 
     fn ruler_menu(&mut self, ui: &mut egui::Ui) {
+        self.mark_split_menu(ui, None, self.snap.timeline.position);
         if ui.button("Convert In and Out to Compound Clip…").clicked() {
             let (fps, drop) = self.new_compound_rate();
             self.new_compound = Some(NewCompound::of_marks(fps, drop));
@@ -6608,10 +6609,12 @@ fn mark_grab(
     pos: Pos2,
     preview: Option<&(String, Implied)>,
 ) -> Option<Gesture> {
-    let band = Rect::from_x_y_ranges(
-        ruler.x_range(),
-        ruler.bottom() - MARK_BAND..=ruler.bottom() + 2.0,
-    );
+    let split = p.marks.audio.is_some();
+    let top = match split {
+        true => ruler.top(),
+        false => ruler.bottom() - MARK_BAND,
+    };
+    let band = Rect::from_x_y_ranges(ruler.x_range(), top..=ruler.bottom() + 2.0);
     if !band.contains(pos) {
         return None;
     }
@@ -6622,7 +6625,12 @@ fn mark_grab(
             from: k.at,
         });
     }
-    let (is_in, from) = match (p.marks.mark_in, p.marks.mark_out) {
+    let part = split.then(|| match pos.y > ruler.center().y + 2.0 {
+        true => MarkPart::Audio,
+        false => MarkPart::Video,
+    });
+    let pair = p.marks.of(part.unwrap_or(MarkPart::Video));
+    let (is_in, from) = match (pair.mark_in, pair.mark_out) {
         (Some(i), _) if near(i) => (true, i),
         (_, Some(o)) if near(o) => (false, o),
         _ => {
@@ -6633,7 +6641,7 @@ fn mark_grab(
             });
         }
     };
-    Some(Gesture::Mark { is_in, from })
+    Some(Gesture::Mark { is_in, from, part })
 }
 
 fn focus(m: &crate::gui::history::Marks) -> Option<(i64, i64)> {

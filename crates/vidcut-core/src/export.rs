@@ -285,6 +285,26 @@ pub enum HdrMetadata {
     None,
 }
 
+/// Enable Flat Pass: which clips render with no grade.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FlatPass {
+    /// Each clip renders with its grade.
+    #[default]
+    Off,
+    /// With Clip Settings: a clip renders with no grade while its version
+    /// in use has Enable Flat Pass.
+    Clip,
+    /// Always On: each clip renders with no grade.
+    Always,
+}
+
+impl FlatPass {
+    fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+}
+
 impl HdrMetadata {
     fn is_default(&self) -> bool {
         *self == Self::default()
@@ -636,6 +656,11 @@ pub struct VideoSettings {
     /// read the original media, even while the viewer plays proxies.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub use_proxy_media: bool,
+    /// Enable Flat Pass: `clip` renders a clip with no grade while its
+    /// version in use has Enable Flat Pass, and `always` renders each clip
+    /// with no grade. Left out: `off`.
+    #[serde(default, skip_serializing_if = "FlatPass::is_off")]
+    pub flat_pass: FlatPass,
 }
 
 impl VideoSettings {
@@ -667,6 +692,7 @@ impl VideoSettings {
             compression_level: None,
             bypass_reencode: false,
             use_proxy_media: false,
+            flat_pass: FlatPass::Off,
         }
     }
 
@@ -1034,6 +1060,7 @@ impl MoreOutput {
         if let Some(f) = &first.video {
             (v.width, v.height) = (f.width, f.height);
             v.use_proxy_media = f.use_proxy_media;
+            v.flat_pass = f.flat_pass;
             if f.bitrate.is_none() {
                 v.quality = f.quality;
             }
@@ -1171,6 +1198,7 @@ fn video(codec: VideoCodec, quality: Option<u32>) -> VideoSettings {
         compression_level: None,
         bypass_reencode: false,
         use_proxy_media: false,
+        flat_pass: FlatPass::Off,
     }
 }
 

@@ -248,6 +248,7 @@ The Edit page has them (p. 1050).
 - **Resolve:**
   - A new take is the marked part of the Media Pool clip, else all of it. It starts at the start of the take selector, and it goes in use.
     - The newest take is at the top of the stack.
+    - vidcut: with split marks, a new take is the span from the leftmost split In to the rightmost split Out ([todo](../todo/edit-page.md)).
   - Only the picture has a take selector. The sound clip that is linked to it has no Take Selector item.
     - With only that sound selected, Take Selector and Finalize Take in the Clip menu are grey.
     - The linked sound clip follows the take in use: its media, its source In and its length.

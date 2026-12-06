@@ -10,13 +10,14 @@ use vidcut_core::editor::{media_context, source_context};
 use vidcut_core::export::color::{self, ColorChoice, PictureKind, PictureShare};
 use vidcut_core::export::metadata::{Measured, PieceMeta};
 use vidcut_core::export::{
-    Container, EncoderChoice, ExportSettings, FILENAME_DIGITS, HdrMetadata, HdrMode, Numbering,
-    Preset, VideoSettings, apply_overrides, builtin_presets, validate,
+    Container, EncoderChoice, ExportSettings, FILENAME_DIGITS, FlatPass, HdrMetadata, HdrMode,
+    Numbering, Preset, VideoSettings, apply_overrides, builtin_presets, validate,
 };
 use vidcut_core::fingerprint::short_digest;
 use vidcut_core::looks::checked_name;
 use vidcut_core::model::{Clip, Cue, Generator, padded_frame};
 use vidcut_core::ops::conform::Rates;
+use vidcut_core::ops::grade_versions;
 use vidcut_core::ops::titles::default_length;
 use vidcut_core::otio::{self, Locations};
 use vidcut_core::render::{self, RenderPlan};
@@ -757,7 +758,8 @@ struct ClipName<'a> {
     media: &'a str,
     source: &'a Path,
     place: String,
-    folder: String,
+    folder: Option<String>,
+    alt: Option<String>,
     count: i64,
 }
 
@@ -805,11 +807,14 @@ fn clip_path(params: &ExportParams, settings: &ExportSettings, c: &ClipName) -> 
     let mut dir = params.output.clone();
     let from = c.source.parent().unwrap_or(Path::new(""));
     dir.push(kept_levels(from, params.source_levels, params.levels_from)?);
-    if params.separate_folders {
-        dir.push(&c.folder);
+    if let Some(folder) = &c.folder {
+        dir.push(folder);
     }
     if let Some(sub) = params.subfolder.as_deref() {
         dir.push(sub.trim());
+    }
+    if let Some(alt) = &c.alt {
+        dir.push(sanitize(alt));
     }
     Ok(dir.join(format!(
         "{}.{}",
@@ -867,6 +872,20 @@ fn check_clip_names(params: &ExportParams) -> Result<()> {
     if params.source_names && params.unique.is_some() {
         return Err(Error::usage(
             "vidcut does not combine source_names and unique yet",
+        ));
+    }
+    let commercial = params.alt_offset.is_some() || params.clip_folders || params.version_folders;
+    if commercial && !params.commercial {
+        return Err(Error::usage(
+            "alt_offset, clip_folders and version_folders are for commercial",
+        ));
+    }
+    if params.commercial && !params.per_clip {
+        return Err(Error::usage("commercial is for per_clip"));
+    }
+    if params.commercial && params.separate_folders {
+        return Err(Error::usage(
+            "separate_folders is not for commercial: give clip_folders",
         ));
     }
     if let Some(sub) = params.subfolder.as_deref() {
@@ -1097,6 +1116,18 @@ pub fn prepare(
             proj.settings.channels = enc.channels;
         }
     }
+    let flat = (settings.video.as_ref()).map_or(FlatPass::Off, |v| v.flat_pass);
+    let graded = params.commercial.then(|| proj.clone());
+    grade_versions::flat_passed(&mut proj, flat);
+    let offset = match &params.alt_offset {
+        Some(d) => d.frames(&ctx, 0).map_err(Error::from)?,
+        None => 0,
+    };
+    if offset < 0 {
+        return Err(Error::usage(format!(
+            "alt_offset {offset} frames: it must not be below 0"
+        )));
+    }
     let drop_frame = p.counts_drop_frame();
     let mut outputs = Vec::new();
     let offline;
@@ -1131,8 +1162,7 @@ pub fn prepare(
             .collect();
         clips.sort();
         offline = p.offline_in(clips.iter().filter_map(|(_, id, _, _)| p.clip(id)));
-        for (i, (start, id, place, folder)) in clips.into_iter().enumerate() {
-            let plan = render::flatten_clip(&proj, &id)?;
+        for (i, (start, id, place, event)) in clips.into_iter().enumerate() {
             let range = proj
                 .clip(&id)
                 .map_or((start, start), |c| (c.start, c.end()));
@@ -1140,38 +1170,86 @@ pub fn prepare(
                 .clip(&id)
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
             let media = p.media(&clip.media);
-            let count = media.map_or(0, |m| {
-                let per = render::per_frame(m, p.settings.fps, p.fps());
-                let tc = m.timecode_at(m.rate(p.settings.fps)).round() as i64;
-                tc + render::shown_frame(per, clip.source_in as f64 + clip.phase)
-            });
-            let name = ClipName {
-                index: i + 1,
-                name: &plan.name,
-                clip: &id,
-                media: &clip.media,
-                source: media.map_or(Path::new(""), |m| m.path.as_path()),
-                place,
-                folder,
-                count,
+            let per = media.map(|m| render::per_frame(m, p.settings.fps, p.fps()));
+            let tc = media.map_or(0, |m| m.timecode_at(m.rate(p.settings.fps)).round() as i64);
+            let source = |x: f64| per.map_or(0, |per| tc + render::shown_frame(per, x));
+            let count = source(clip.source_in as f64 + clip.phase);
+            let last = source((clip.shown().1 - 1) as f64 + clip.phase);
+            let span = format!(
+                "{}_{}",
+                padded_frame(count.max(0) as u64, 8),
+                padded_frame(last.max(0) as u64, 8)
+            );
+            let passes = match &graded {
+                Some(_) => grade_versions::passes(p, clip)
+                    .into_iter()
+                    .map(Some)
+                    .collect(),
+                None => vec![None],
             };
-            let path = clip_path(params, &settings, &name)?;
-            let record = p.start_tc() + start;
-            let record = Rates::new(p.fps(), plan.fps).map_or(record, |r| r.frame(record));
-            let drop = drop_frame && plan.fps.has_drop_frame();
-            let mut numbering = settings.numbering(record, drop);
-            numbering.first = settings.first_number(count);
-            outputs.push(Output {
-                path,
-                numbering,
-                plan,
-                range,
-                settings: settings.clone(),
-                color: None,
-                metadata: None,
-                subtitles: Default::default(),
-                more: Vec::new(),
-            });
+            for (j, pass) in passes.into_iter().enumerate() {
+                let (one, flat_clip) = match (&pass, &graded) {
+                    (Some((kind, n, _)), Some(base)) => {
+                        let mut one = base.clone();
+                        grade_versions::rendered_with(&mut one, &id, (*kind, *n))?;
+                        let on =
+                            (one.clip(&id)).is_some_and(|c| grade_versions::is_flat(&one, c, flat));
+                        grade_versions::flat_passed(&mut one, flat);
+                        (std::borrow::Cow::Owned(one), on)
+                    }
+                    _ => (
+                        std::borrow::Cow::Borrowed(&proj),
+                        grade_versions::is_flat(p, clip, flat),
+                    ),
+                };
+                let mut plan = render::flatten_clip(&one, &id)?;
+                if flat_clip {
+                    plan.timeline_grade = None;
+                }
+                let moved = j as i64 * offset;
+                let count = count + per.map_or(0, |per| render::shown_frame(per, moved as f64));
+                let folder = match (
+                    params.commercial && params.clip_folders,
+                    params.separate_folders,
+                ) {
+                    (true, _) => Some(span.clone()),
+                    (false, true) => Some(event.clone()),
+                    (false, false) => None,
+                };
+                let alt = match (&pass, j, params.version_folders) {
+                    (_, 0, _) | (None, _, _) => None,
+                    (Some((_, _, name)), _, true) => Some(name.clone()),
+                    (Some(_), _, false) => Some(format!("Ev0000.Alt{j:02}.{span}")),
+                };
+                let name = ClipName {
+                    index: i + 1,
+                    name: &plan.name,
+                    clip: &id,
+                    media: &clip.media,
+                    source: media.map_or(Path::new(""), |m| m.path.as_path()),
+                    place: place.clone(),
+                    folder,
+                    alt,
+                    count,
+                };
+                let path = clip_path(params, &settings, &name)?;
+                let record = p.start_tc() + start + moved;
+                let record = Rates::new(p.fps(), plan.fps).map_or(record, |r| r.frame(record));
+                let drop = drop_frame && plan.fps.has_drop_frame();
+                let mut numbering = settings.numbering(record, drop);
+                numbering.first = settings.first_number(count);
+                outputs.push(Output {
+                    path,
+                    numbering,
+                    plan,
+                    range,
+                    settings: settings.clone(),
+                    color: None,
+                    metadata: None,
+                    subtitles: Default::default(),
+                    more: Vec::new(),
+                });
+            }
         }
         if outputs.is_empty() {
             return Err(Error::invalid("no clips in the export range"));

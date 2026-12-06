@@ -272,7 +272,35 @@ pub fn ruler(
         t += s;
     }
     let colors = theme::colors();
-    if p.marks.mark_in.is_some() || p.marks.mark_out.is_some() {
+    if p.marks.audio.is_some() {
+        for (pair, color, y) in [
+            (p.marks.video(), marker_color("blue"), rect.center().y),
+            (p.marks.audio(), marker_color("green"), rect.bottom()),
+        ] {
+            if pair.mark_in.is_none() && pair.mark_out.is_none() {
+                continue;
+            }
+            let x0 = scale.xf(pair.mark_in.unwrap_or(0));
+            let x1 = scale.xf(pair.mark_out.unwrap_or(p.end()));
+            painter.rect_filled(
+                Rect::from_x_y_ranges(x0..=x1, (y - 3.0)..=y),
+                CornerRadius::ZERO,
+                color,
+            );
+            for (x, w) in [
+                (pair.mark_in.map(|_| x0), 6.0),
+                (pair.mark_out.map(|_| x1), -6.0),
+            ] {
+                if let Some(x) = x {
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![pos2(x, y - 7.0), pos2(x + w, y), pos2(x, y)],
+                        color,
+                        Stroke::NONE,
+                    ));
+                }
+            }
+        }
+    } else if p.marks.mark_in.is_some() || p.marks.mark_out.is_some() {
         let x0 = scale.xf(p.marks.mark_in.unwrap_or(0));
         let x1 = scale.xf(p.marks.mark_out.unwrap_or(p.end()));
         painter.rect_filled(

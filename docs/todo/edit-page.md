@@ -29,7 +29,12 @@
 - Decide on the edit buttons of the Cut page under the Media Pool of the Edit page.
 - The preference "Timeline overlay retains the last performed action" (p. 820).
 - Measure a drop from the Media Pool with Ctrl or Shift held.
-- Split marks: the Mark Split keys and menu, the clear keys, and the edit rules (pp. 882, 977).
+- Measure an Overwrite with split marks over clips: the frames of the range outside each part.
+- Measure timeline split Outs: the end of each part, and the lines on the Timeline Ruler.
+- Measure a drop with split marks where the other part would start before frame 0.
+- Measure preview marks with timeline split marks, and a drag of a preview mark with source split marks.
+- Measure Match Frame from the Timeline Viewer when the file has split marks.
+- Measure a new take from a Media Pool clip with split marks.
 - Measure Show Preview Marks in a new project.
 - Measure an edit with an implied timeline In before frame 0.
 - Measure the preview mark of an implied source In before the start of the media.
@@ -73,7 +78,12 @@
 - The subtitles and the timeline grade of a nested timeline on its clip.
 - A nested timeline of another frame size fills the frame of a UHD timeline with no bars.
 - Measure how far a nested clip trims out after its timeline gets longer and then shorter, and after its timeline got shorter before the edit.
-- Full Screen Timeline and the Dual Screen layout (pp. 831–833).
+- The Timelines browser, the Metadata Editor and the Sound Library on the second screen of Dual Screen (pp. 831–832).
+- Primary Display on Linux: the names and the places of the monitors.
+- Measure the names in Primary Display on another PC, with other monitors (p. 58).
+- Dual Screen on the Media, Effects, Color and Audio pages (p. 57).
+- Measure Dual Screen on one 16:9 monitor (pp. 57, 831).
+- Measure whether the Dual Screen layout stays after a restart.
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
 - Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).
 - Move to the Edit page the keys with † that the Cut page of Resolve does not take.

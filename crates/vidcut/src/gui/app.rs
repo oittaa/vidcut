@@ -235,6 +235,10 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        super::screens::take_pointer(ctx, raw_input);
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let gate = self.gate.clone();
         let _open = gate.opened();
@@ -247,13 +251,13 @@ impl eframe::App for App {
                     ctx.request_screenshot(move |image| {
                         drop(capturing);
                         let rgba = image
-                            .pixels
+                            .pixels()
                             .iter()
                             .flat_map(|c| [c.r(), c.g(), c.b(), 255])
                             .collect();
                         done(Ok(Image {
-                            width: image.size[0] as u32,
-                            height: image.size[1] as u32,
+                            width: image.width() as u32,
+                            height: image.height() as u32,
                             rgba,
                         }));
                     });

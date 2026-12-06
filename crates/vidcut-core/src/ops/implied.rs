@@ -55,8 +55,24 @@ fn source_in(p: &Project, media: &Media, to: i64, len: i64) -> i64 {
     p.clip_span(media, ((y - len).max(x), y)).0
 }
 
+fn spanned(p: &Project, media: &Media, m: &Marks) -> Marks {
+    let len = p.clip_frames(media);
+    let (v, a) = (m.video(), m.audio());
+    let first = |x: Option<i64>| x.unwrap_or(0);
+    let last = |x: Option<i64>| x.unwrap_or(len);
+    Marks {
+        mark_in: (v.mark_in.or(a.mark_in)).map(|_| first(v.mark_in).min(first(a.mark_in))),
+        mark_out: (v.mark_out.or(a.mark_out)).map(|_| last(v.mark_out).max(last(a.mark_out))),
+        audio: None,
+    }
+}
+
 fn located(p: &Project, media: &Media, source: &Marks) -> Option<(Implied, bool)> {
     let t = &p.marks;
+    if t.audio.is_some() {
+        return None;
+    }
+    let source = &spanned(p, media, source);
     match (source.mark_in, source.mark_out, t.mark_in, t.mark_out) {
         (Some(a), Some(b), Some(i), None) => {
             Some((Implied::TimelineOut(i + length(p, media, (a, b))), true))
@@ -94,6 +110,10 @@ pub fn reached(p: &Project, media: &Media, source: &Marks) -> Option<Implied> {
 }
 
 pub fn retimed(p: &Project, media: &Media, source: &Marks, dragged: Implied) -> Option<Implied> {
+    if source.audio.is_some() && dragged.on_timeline() {
+        return None;
+    }
+    let source = &spanned(p, media, source);
     let t = &p.marks;
     match dragged {
         Implied::TimelineOut(f) => {

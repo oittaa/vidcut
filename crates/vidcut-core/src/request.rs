@@ -14,14 +14,14 @@ use crate::model::{
     FindModel, FindValues, FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade,
     GradeKeyKind, GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite,
     GrainPreset, Handle, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, LowerThirdLine,
-    MandelbrotGradient, MappingLevel, MappingType, MaskChannel, MergeEdges, MergeOperator, Node,
-    NoiseColoring, NumberConnect, PaintMode, PathBend, PathCenter, PathSample, PatternChannel,
-    PictureTool, PictureTransition, PivotType, Place, PlasmaOperation, ReferenceTime,
-    RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode, Stabilizing, SubPixel,
-    Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType,
-    TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping,
-    TransformSpace, TransformToneMapping, VersionKind, VignetteMode, VignetteShape, WindowFind,
-    WindowKind, WindowMethod, WindowTrack, ZoomBox,
+    MandelbrotGradient, MappingLevel, MappingType, MarkPart, MaskChannel, MergeEdges,
+    MergeOperator, Node, NoiseColoring, NumberConnect, PaintMode, PathBend, PathCenter, PathSample,
+    PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
+    ReferenceTime, RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode,
+    Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind,
+    TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma,
+    TransformGamutMapping, TransformSpace, TransformToneMapping, VersionKind, VignetteMode,
+    VignetteShape, WindowFind, WindowKind, WindowMethod, WindowTrack, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -666,7 +666,8 @@ pub enum Request {
     /// Set a media item's source In and/or Out (I/O in a source viewer or over
     /// a pool thumbnail). Source time, `out` exclusive. Edits without a `range`
     /// use these marks. With `compound`, the marks of a compound clip of the
-    /// Media tab: the In and Out of its own timeline.
+    /// Media tab: the In and Out of its own timeline. Without `part`, the
+    /// mark is for the video and the audio.
     #[serde(rename = "media.marks.set")]
     MediaMarksSet {
         /// Media id (`m1`). Omitted when `compound` is set.
@@ -675,6 +676,10 @@ pub enum Request {
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// A split mark: the In or Out of the video or of the audio only
+        /// (Mark Split).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<MarkPart>,
         #[serde(rename = "in", default)]
         mark_in: Option<TimeSpec>,
         #[serde(default)]
@@ -722,6 +727,9 @@ pub enum Request {
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// Clear only the video In and Out, or only the audio In and Out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<MarkPart>,
     },
     /// Set Source Tape In and/or Out. `in` and `out` are tape frames of `order`
     /// (the media ids in tape order); `out` is exclusive. A span on one clip is
@@ -2640,9 +2648,9 @@ pub enum Request {
         value: Option<f64>,
     },
     /// Change the points of automation of an audio track at the times
-    /// `at`: their value, or `by` an amount, or move them `shift` frames,
-    /// or move one point `to` a time between the points before and after
-    /// it.
+    /// `at`: their value, or `by` an amount, or `travel` on the scale of
+    /// the control, or move them `shift` frames, or move one point `to` a
+    /// time between the points before and after it.
     #[serde(rename = "automation.set")]
     AutomationSet {
         /// The audio track (`A1`).
@@ -2658,6 +2666,11 @@ pub enum Request {
         /// the pan at -100 and 100.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<f64>,
+        /// Moves each point the same distance on the scale of the control,
+        /// as a drag of several points does: a share of the height of the
+        /// scale, positive up. 1 is from the bottom to the top.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        travel: Option<f64>,
         /// The new time of the point.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<TimeSpec>,
@@ -2679,14 +2692,34 @@ pub enum Request {
         /// The times of the points.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<OneOrMany<TimeSpec>>,
-        /// A range, as Delete of a range selection removes it. Points at
-        /// its start and its end keep the values of the line there.
+        /// A range: its points go, its edges too, as Backspace of a range
+        /// selection removes them. The line joins the points that stay.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<RangeSpec>,
+        /// With `range`, the points after it also move back by its length,
+        /// as Delete of a range selection does. The clips stay.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ripple: bool,
+    },
+    /// Nudge a range of the automation of an audio track and the points
+    /// in it, as , and . do. A point that the range gets to moves with it
+    /// from the next frame. A point never lands on another point: it
+    /// pushes it. The nudge stops at frame 0. Returns the moved range
+    /// (`from`, `to`).
+    #[serde(rename = "automation.nudge")]
+    AutomationNudge {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The range.
+        range: RangeSpec,
+        /// The frames to move, later when positive.
+        by: i64,
     },
     /// Trim the line of the fader or the pan of an audio track over a
     /// range, as a drag of the line in a range selection does. The points
-    /// in the range take `by`. Points at its start and its end keep the
+    /// in the range take `by` or `travel`. Points at its start and its end keep the
     /// values of the line there, and points one frame inside them take
     /// the change.
     #[serde(rename = "automation.trim")]
@@ -2700,7 +2733,13 @@ pub enum Request {
         range: Option<RangeSpec>,
         /// Added to the values in the range: dB for the fader. The fader
         /// stops at -100 and 10 dB, and the pan at -100 and 100.
-        by: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<f64>,
+        /// Moves each point in the range the same distance on the scale of
+        /// the control, as a drag of the line in a range selection does: a
+        /// share of the height of the scale, positive up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        travel: Option<f64>,
     },
     /// Draw points of automation of an audio track, as the Pencil does.
     /// The points from the first to the last drawn frame go, and the
@@ -2715,17 +2754,17 @@ pub enum Request {
         /// later one stays.
         points: Vec<crate::automation::Point>,
     },
-    /// Copy points of automation of an audio track, as Ctrl+C does: those
-    /// in `range` with the values of the line at its start and its end,
-    /// or those at the times `at`. Without both, all points of the
-    /// control. Returns the `track` and the copy (`automation`), with its
+    /// Copy points of automation of an audio track, as Ctrl+C does: the
+    /// points of each control in `range`, with the values of the line at
+    /// its start and its end, or the points of `param` at the times `at`.
+    /// Without both, all points of `param`. Returns the `track` and the copy (`automation`), with its
     /// frames from its start. The GUI keeps the copy for
     /// `automation.paste`.
     #[serde(rename = "automation.copy")]
     AutomationCopy {
         /// The audio track (`A1`).
         track: String,
-        /// The control.
+        /// The control that the row shows.
         param: crate::automation::Param,
         /// The times of the points.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2736,8 +2775,7 @@ pub enum Request {
     },
     /// Cut points of automation of an audio track, as Ctrl+X does: copy
     /// them as `automation.copy` does, then remove them as
-    /// `automation.remove` does. The values at the start and the end of a
-    /// range stay.
+    /// `automation.remove` does.
     #[serde(rename = "automation.cut")]
     AutomationCut {
         /// The audio track (`A1`).
@@ -2751,9 +2789,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<RangeSpec>,
     },
-    /// Paste copied automation on an audio track, as Ctrl+V does. The
-    /// points from the first to the last pasted frame go, and the pasted
-    /// points take their place. A point one frame before them and one
+    /// Paste copied automation on an audio track, as Ctrl+V does. It
+    /// writes only one control: the one that the row of the track shows.
+    /// The points from the first to the last pasted frame go, and the
+    /// pasted points take their place. A point one frame before them and one
     /// frame after them keeps the line there. Returns the first and the
     /// last pasted frame.
     #[serde(rename = "automation.paste")]
@@ -2763,6 +2802,10 @@ pub enum Request {
         /// The time of the start of the copy. Left out, the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
+        /// The control to write. Left out, the control that the row
+        /// showed at the copy. A copy with no points of it is refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        param: Option<crate::automation::Param>,
         /// The copy, as `automation.copy` gives it. Left out, the GUI's
         /// clipboard.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3341,7 +3384,8 @@ pub enum Request {
     /// The timeline's In and Out marks. With `media`, also the source
     /// marks of that media and the preview mark: the fourth point that
     /// three marked points imply, as `timeline_in`, `timeline_out`,
-    /// `source_in` or `source_out`.
+    /// `source_in` or `source_out`. With split marks, `in` and `out` are
+    /// the video marks, and `audio` has the audio marks.
     #[serde(rename = "marks.get")]
     MarksGet {
         /// Media id (`m1`).
@@ -3349,8 +3393,13 @@ pub enum Request {
         media: Option<String>,
     },
     /// Set timeline marks; `out` is exclusive (the first frame after the range).
+    /// Without `part`, the mark is for the video and the audio.
     #[serde(rename = "marks.set")]
     MarksSet {
+        /// A split mark: the In or Out of the video or of the audio only
+        /// (Mark Split).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<MarkPart>,
         #[serde(rename = "in", default)]
         mark_in: Option<TimeSpec>,
         #[serde(default)]
@@ -3363,7 +3412,11 @@ pub enum Request {
     },
     /// Clear timeline In and Out (Alt+X).
     #[serde(rename = "marks.clear")]
-    MarksClear {},
+    MarksClear {
+        /// Clear only the video In and Out, or only the audio In and Out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<MarkPart>,
+    },
     /// The Edit Index: a row for each clip and each transition of the
     /// timeline, in the order of their numbers. A clip of the Thumbnail
     /// timeline has its number there. The other rows count on from the last
@@ -5889,6 +5942,26 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<VersionKind>,
     },
+    /// Render Disabled and Enable Flat Pass of a version of the grade of
+    /// each clip. A remote version has them for each clip of its media.
+    #[serde(rename = "grade.version.set")]
+    GradeVersionSet {
+        clips: OneOrMany<ClipRef>,
+        /// The number of the version, from 1.
+        version: usize,
+        /// The kind of the version. Left out: the kind of the version in
+        /// use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<VersionKind>,
+        /// Render Disabled: Commercial Workflow leaves the version out.
+        /// Left out: as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        render_disabled: Option<bool>,
+        /// Enable Flat Pass: with `video.flat_pass` `clip`, the version
+        /// renders with no grade. Left out: as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flat_pass: Option<bool>,
+    },
     /// Delete versions of the grade of each clip. The version in use stays,
     /// and so does a remote version that another clip uses.
     #[serde(rename = "grade.version.remove")]
@@ -7745,6 +7818,28 @@ pub enum Request {
     /// `gui.state` does.
     #[serde(rename = "gui.audio_zoom")]
     GuiAudioZoom { seconds: f64 },
+    /// The layout of the `edit` page, as the Workspace menu sets it.
+    /// `dual_screen` shows the page on two screens: the viewers, the
+    /// Inspector and the timeline on the first, and the Media Pool, the
+    /// Effects Library, the Index and the Mixer on the second.
+    /// `full_screen_timeline` needs `dual_screen`. It gives the first screen
+    /// to the timeline and the Inspector, and moves the viewers to the
+    /// second screen. A monitor more than twice as wide as it is high shows
+    /// the two screens side by side. On other monitors the second screen is
+    /// a window. Each value left out stays. Answers what `gui.state` does.
+    #[serde(rename = "gui.workspace")]
+    GuiWorkspace {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dual_screen: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        full_screen_timeline: Option<bool>,
+        /// The name of the monitor for the first screen, as Workspace >
+        /// Primary Display lists it. The window goes to that monitor. When
+        /// the second screen is on it, the two windows swap places. Not with
+        /// `full_screen_timeline`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        primary_display: Option<String>,
+    },
     /// The Trim Editor (spec §8.6): the viewer shows the outgoing clip's
     /// last frame beside the incoming clip's first, over their filmstrips,
     /// while the player is stopped. On the Cut page it shows while an edit
@@ -8453,9 +8548,31 @@ pub struct ExportParams {
     pub subfolder: Option<String>,
     /// Put each per-clip file in a folder of its own: `Event__`, the number
     /// of its track and its place on the track, 4 digits each
-    /// (`Event__0001_0002`). It goes in the `source_levels` folders.
+    /// (`Event__0001_0002`). It goes in the `source_levels` folders. Not
+    /// with `commercial`.
     #[serde(default)]
     pub separate_folders: bool,
+    /// Use commercial workflow: with `per_clip`, each clip renders each
+    /// version of the kind that it uses, but the versions with Render
+    /// Disabled. The first of them goes where `per_clip` puts it. The next
+    /// go into the folders `Ev0000.Alt01.FIRST_LAST`, `Ev0000.Alt02.FIRST_LAST`
+    /// and so on, after `subfolder`. FIRST and LAST are the first and the
+    /// last source frame count of the clip, 8 digits each.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub commercial: bool,
+    /// Alternative pass offset, with `commercial`: the files of `Alt01` move
+    /// their frame count and their start timecode by this length, the files
+    /// of `Alt02` by two times this length, and so on. Left out: no offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt_offset: Option<DurationSpec>,
+    /// With `commercial`: put the files of each clip in a folder
+    /// `FIRST_LAST`, in the `source_levels` folders.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clip_folders: bool,
+    /// With `commercial`: each folder of a version has the name of the
+    /// version.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub version_folders: bool,
     /// The number of folders of each clip's source path to make again in
     /// `output`. 0 makes none.
     #[serde(default)]
@@ -12862,6 +12979,7 @@ impl Request {
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)
                 | Self::GuiAudioZoom { .. }
+                | Self::GuiWorkspace { .. }
                 | Self::GuiTrimEditor { .. }
                 | Self::GuiDynamicTrim { .. }
                 | Self::GuiEditTool { .. }

@@ -153,12 +153,16 @@ impl Workspace {
     }
 
     pub(super) fn mark_in_out(&self, key: &str, value: i64) {
+        self.marks_set(json!({ key: value }));
+    }
+
+    pub(super) fn marks_set(&self, params: serde_json::Value) {
         if self.render_mode() == RenderRange::InOut {
-            self.send("marks.set", json!({ key: value }));
+            self.send("marks.set", params);
             return;
         }
         let commands = json!([
-            { "method": "marks.set", "params": { key: value } },
+            { "method": "marks.set", "params": params },
             { "method": "timeline.set", "params": { "render": RenderRange::InOut } },
         ]);
         self.send("apply", json!({ "commands": commands }));

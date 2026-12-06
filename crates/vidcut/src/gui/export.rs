@@ -364,6 +364,10 @@ pub(super) struct Render {
     unique: Option<UniqueAs>,
     subfolder: String,
     separate_folders: bool,
+    commercial: bool,
+    alt_offset: String,
+    clip_folders: bool,
+    version_folders: bool,
     source_levels: u32,
     levels_from: LevelsFrom,
     pub(super) name: String,
@@ -642,6 +646,10 @@ impl Render {
             unique: None,
             subfolder: String::new(),
             separate_folders: false,
+            commercial: false,
+            alt_offset: String::new(),
+            clip_folders: false,
+            version_folders: false,
             source_levels: 0,
             levels_from: LevelsFrom::Tail,
             name,
@@ -727,6 +735,10 @@ impl Render {
         self.unique = e.unique;
         self.subfolder = e.subfolder.clone().unwrap_or_default();
         self.separate_folders = e.separate_folders;
+        self.commercial = e.commercial;
+        self.alt_offset = (e.alt_offset.as_ref()).map_or_else(String::new, |d| d.to_string());
+        self.clip_folders = e.clip_folders;
+        self.version_folders = e.version_folders;
         self.source_levels = e.source_levels;
         self.levels_from = e.levels_from;
         match e.per_clip {
@@ -803,8 +815,20 @@ impl Render {
         if !self.subfolder.trim().is_empty() {
             p["subfolder"] = json!(self.subfolder.trim());
         }
-        if self.separate_folders {
+        if self.separate_folders && !self.commercial {
             p["separate_folders"] = json!(true);
+        }
+        if self.commercial {
+            p["commercial"] = json!(true);
+            if !self.alt_offset.trim().is_empty() {
+                p["alt_offset"] = json!(self.alt_offset.trim());
+            }
+            if self.clip_folders {
+                p["clip_folders"] = json!(true);
+            }
+            if self.version_folders {
+                p["version_folders"] = json!(true);
+            }
         }
         if self.source_levels > 0 {
             p["source_levels"] = json!(self.source_levels);
@@ -2912,6 +2936,7 @@ fn new_video(c: Container) -> VideoSettings {
         compression_level: None,
         bypass_reencode: false,
         use_proxy_media: false,
+        flat_pass: Default::default(),
     }
 }
 
@@ -3461,6 +3486,14 @@ fn video_advanced(
     super::dialog::row(ui, "", |ui| {
         ui.checkbox(&mut v.use_proxy_media, "Use Proxy Media")
     });
+    super::dialog::row(ui, "Enable Flat Pass", |ui| {
+        use vidcut_core::export::FlatPass;
+        super::dialog::switch(ui, |ui| {
+            ui.selectable_value(&mut v.flat_pass, FlatPass::Off, "Off");
+            ui.selectable_value(&mut v.flat_pass, FlatPass::Clip, "With Clip Settings");
+            ui.selectable_value(&mut v.flat_pass, FlatPass::Always, "Always On");
+        });
+    });
 }
 
 fn channel_text(c: u16) -> String {
@@ -3663,8 +3696,24 @@ fn clip_name_rows(ui: &mut egui::Ui, d: &mut Render) {
 
 fn clip_folder_rows(ui: &mut egui::Ui, d: &mut Render) {
     super::dialog::row(ui, "Separate Folders", |ui| {
-        ui.add(egui::Checkbox::without_text(&mut d.separate_folders))
+        let free = !d.commercial;
+        ui.add_enabled(free, egui::Checkbox::without_text(&mut d.separate_folders))
     });
+    super::dialog::row(ui, "Use Commercial Workflow", |ui| {
+        ui.add(egui::Checkbox::without_text(&mut d.commercial))
+    });
+    if d.commercial {
+        super::dialog::row(ui, "Alternative Pass Offset", |ui| {
+            let edit = egui::TextEdit::singleline(&mut d.alt_offset);
+            ui.add(edit.hint_text("00:00:00:00").desired_width(120.0))
+        });
+        super::dialog::row(ui, "Place Clips in Separate Folders", |ui| {
+            ui.add(egui::Checkbox::without_text(&mut d.clip_folders))
+        });
+        super::dialog::row(ui, "Use Version Name for Folders", |ui| {
+            ui.add(egui::Checkbox::without_text(&mut d.version_folders))
+        });
+    }
     super::dialog::row(ui, "Source Folder Levels", |ui| {
         ui.add(egui::DragValue::new(&mut d.source_levels).range(0..=99))
     });

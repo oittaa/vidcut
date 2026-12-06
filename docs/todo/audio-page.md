@@ -63,9 +63,11 @@
 - Focus mode and Range mode on the Audio page. A range selection sets the In and Out marks.
 - Measure the range trim and the Pencil: where the bounding keyframes go, and which keyframes a drawn line makes and removes.
 - Automation: Preview, Active Range and the Mix List. All Read, Punch In, Punch Out, Fill Range, Glide Range and Join Mix of the Automation menu.
-- Measure the paste of automation: the track that it goes to, the points that it writes over, and its edges.
-- Measure the nudge of automation keyframes: its keys, its step, and what stops it.
-- Measure a drag of selected keyframes and of the whole line: the same dB for each keyframe, or the same fader move.
+- Automation: a step at each edge of a paste and a trim, with two points at one time. vidcut ramps over one frame there.
+- Automation: a cut and a delete of the Range Selection tool with Follows Edit on. They keep the line up to the In and hold the value at the Out.
+- Automation: measure Erase of the Automation menu on a range, on two more timelines. On one timeline, it changed nothing.
+- Automation: measure the drag of the whole line after Ctrl+A on two more timelines.
+- Automation: measure Ctrl+X on a range of a track with fader and pan points: which points it removes.
 - Measure whether Resolve keeps the Automation Follows Edit setting for each project or for each user.
 - Automation: the sends, the Dynamics, the EQ, the effects, the buses and the VCAs, with their Enables.
 - Automation: a right-click on a control of the Mixer picks the control of the row.

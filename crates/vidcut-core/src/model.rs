@@ -3554,7 +3554,7 @@ pub struct Clip {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<u32>,
     /// The versions of its grade. Left out while it has one version with no
-    /// name.
+    /// name and no flag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub versions: Option<GradeVersions>,
     /// Its takes: it is a take selector, and it shows the take in use. Left
@@ -3695,6 +3695,14 @@ pub struct GradeVersion {
     /// clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade: Option<Grade>,
+    /// Render Disabled: Commercial Workflow leaves this version out. Left
+    /// out while off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub render_disabled: bool,
+    /// Enable Flat Pass: with `video.flat_pass` `clip`, a clip renders with
+    /// no grade while it uses this version. Left out while off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flat_pass: bool,
 }
 
 impl GradeVersion {
@@ -13567,18 +13575,90 @@ impl Clip {
 }
 
 /// In/Out marks (timeline or source); ranges are half-open, so `out` is the
-/// first frame after the marked range.
+/// first frame after the marked range. With split marks, `in` and `out` are
+/// the video marks, and `audio` has the audio marks.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Marks {
     #[serde(rename = "in", default, skip_serializing_if = "Option::is_none")]
     pub mark_in: Option<i64>,
     #[serde(rename = "out", default, skip_serializing_if = "Option::is_none")]
     pub mark_out: Option<i64>,
+    /// The audio In and Out of split marks. Left out when the audio has the
+    /// marks of the video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<MarkPair>,
+}
+
+/// An In and an Out; `out` is the first frame after the range.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MarkPair {
+    #[serde(rename = "in", default, skip_serializing_if = "Option::is_none")]
+    pub mark_in: Option<i64>,
+    #[serde(rename = "out", default, skip_serializing_if = "Option::is_none")]
+    pub mark_out: Option<i64>,
+}
+
+/// One part of a clip for split marks: its picture or its sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkPart {
+    Video,
+    Audio,
 }
 
 impl Marks {
     pub fn is_empty(&self) -> bool {
-        self.mark_in.is_none() && self.mark_out.is_none()
+        self.mark_in.is_none() && self.mark_out.is_none() && self.audio.is_none()
+    }
+
+    pub fn video(&self) -> MarkPair {
+        MarkPair {
+            mark_in: self.mark_in,
+            mark_out: self.mark_out,
+        }
+    }
+
+    pub fn audio(&self) -> MarkPair {
+        self.audio.unwrap_or(self.video())
+    }
+
+    pub fn of(&self, part: MarkPart) -> MarkPair {
+        match part {
+            MarkPart::Video => self.video(),
+            MarkPart::Audio => self.audio(),
+        }
+    }
+
+    pub fn with(
+        &self,
+        part: Option<MarkPart>,
+        mark_in: Option<Option<i64>>,
+        mark_out: Option<Option<i64>>,
+    ) -> Marks {
+        let mut pairs = [
+            (MarkPart::Video, self.video()),
+            (MarkPart::Audio, self.audio()),
+        ];
+        for (kind, pair) in &mut pairs {
+            if part.is_none_or(|x| x == *kind) {
+                pair.mark_in = mark_in.unwrap_or(pair.mark_in);
+                pair.mark_out = mark_out.unwrap_or(pair.mark_out);
+            }
+        }
+        let [(_, v), (_, a)] = pairs;
+        Marks {
+            mark_in: v.mark_in,
+            mark_out: v.mark_out,
+            audio: (a != v).then_some(a),
+        }
+    }
+
+    pub fn span(&self) -> MarkPair {
+        let (v, a) = (self.video(), self.audio());
+        MarkPair {
+            mark_in: v.mark_in.into_iter().chain(a.mark_in).min(),
+            mark_out: v.mark_out.into_iter().chain(a.mark_out).max(),
+        }
     }
 }
 
