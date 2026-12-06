@@ -1086,6 +1086,21 @@ fn with(mut v: Value, extra: Value) -> Value {
     v
 }
 
+fn picture_and_sound(p: &Project, source: &Value) -> bool {
+    if source["video_only"] == true || source["audio_only"] == true {
+        return false;
+    }
+    match (source["media"].as_str(), source["compound"].as_str()) {
+        (Some(m), _) => p
+            .media(m)
+            .is_some_and(|m| m.info.video.is_some() && !m.info.audio.is_empty()),
+        (None, Some(k)) => p
+            .pooled_compound(k)
+            .is_some_and(|k| k.has_picture() && k.has_sound()),
+        _ => false,
+    }
+}
+
 fn page_drop(
     ctx: &Ctx,
     (pos, keys): (Pos2, Modifiers),
@@ -1103,13 +1118,26 @@ fn page_drop(
     };
     let at = at.max(0);
     let insert = keys.command && keys.shift;
+    let p = ctx.project;
+    let number = dest[1..].to_string();
+    let on_top = dest == format!("V{}", p.tracks_of(TrackKind::Video).len() + 1);
+    let paired = p.track(&format!("A{number}")).is_some();
+    let after = format!("A{}", p.tracks_of(TrackKind::Audio).len() + 1);
     let mut next = at;
     let commands = (items.into_iter())
         .map(|(source, l)| {
-            let params = with(
+            let both = picture_and_sound(p, &source);
+            let track = match dest.starts_with('A') && both {
+                true => format!("V{number}"),
+                false => dest.clone(),
+            };
+            let mut params = with(
                 source,
-                json!({ "at": next, "use_marks": false, "track": dest }),
+                json!({ "at": next, "use_marks": false, "track": track }),
             );
+            if on_top && both && !paired {
+                params["source_tracks"] = json!({ "A1": after });
+            }
             next += l;
             match insert {
                 true => command("edit.insert", with(params, json!({ "across": true }))),

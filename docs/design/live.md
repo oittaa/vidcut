@@ -678,6 +678,8 @@ The bar and the Jobs button:
 - On the Edit page, `page_drop` makes the drop of a media item or a compound clip. It sends `edit.overwrite` at the frame under the pointer, on the track under it.
   - `Drag::keys` holds the keys of the drag. With Alt, the source has `video_only`, and with Shift, `audio_only` (`kinds`).
   - With Ctrl+Shift, it sends `edit.insert` with `across`.
+  - A clip with picture and sound on an audio track goes to the video track of the same number (`picture_and_sound`). The core puts its sound on the audio track of that number.
+  - On a new top video track with no audio track of its number, `source_tracks` sends the sound to a new audio track after the last.
   - `Gesture::Media` holds the other selected media in `rest`, in the order of `shown_media`. `page_drop` sends one `apply` with one edit for each, one after another.
 - F11, the Replace Clip button and the Replace item of the overlay call `Workspace::replace_clip`. It sends `edit.replace_clip` with the frame of the Source Viewer (`Snapshot::source_at`).
 - On the Edit page, a double-click on a timeline clip sends `viewer.load` with `clip`. `Live::load_timeline_clip` opens its file.
