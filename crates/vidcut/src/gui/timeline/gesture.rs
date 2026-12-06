@@ -1241,6 +1241,7 @@ fn page_drop(
         });
     let at = at.max(0) - lead;
     let insert = keys.command && keys.shift;
+    let layered = !insert && ctx.rows.layered && in_drop_row(p, ctx.rows, &dest, pos.y);
     let number = dest[1..].to_string();
     let on_top = dest == format!("V{}", p.tracks_of(TrackKind::Video).len() + 1);
     let paired = p.track(&format!("A{number}")).is_some();
@@ -1259,6 +1260,9 @@ fn page_drop(
             );
             if on_top && both && !paired {
                 params["source_tracks"] = json!({ "A1": after });
+            }
+            if layered {
+                params["layered"] = json!(true);
             }
             next += l;
             match insert {

@@ -15159,7 +15159,7 @@ impl Project {
     pub fn free_link(&self) -> u32 {
         self.tracks
             .iter()
-            .flat_map(|t| &t.clips)
+            .flat_map(Track::every_clip)
             .filter_map(|c| c.link)
             .max()
             .map_or(1, |n| n + 1)

@@ -127,6 +127,18 @@ pub(crate) fn shift(p: &mut Project, ti: usize, from: i64, d: i64) {
     }
 }
 
+pub(crate) fn close(p: &mut Project, ti: usize, a: i64, b: i64) -> Result<()> {
+    for layer in &mut p.tracks[ti].layers {
+        for c in layer.iter_mut().filter(|c| c.start >= a) {
+            c.start -= b - a;
+            if c.start < 0 {
+                return Err(Error::invalid(format!("{} would start before 0", c.id)));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn spanning(p: &mut Project, ti: usize, at: i64, from: i64, d: i64) -> Result<()> {
     for layer in &mut p.tracks[ti].layers {
         for c in layer.iter_mut().filter(|c| c.end() > at && c.start < from) {

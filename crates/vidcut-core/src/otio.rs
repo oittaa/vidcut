@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::error::{Error, Result};
 use crate::model::{
     Bus, Clip, ClipAudio, Compound, Grade, ImageSequence, Kept, Keyframe, Marks, Media, Picture,
-    Project, Section, Settings, Speed, Title, TrackKind,
+    Project, Section, Settings, Speed, Title, Track, TrackKind,
 };
 use crate::store::{absolute_elsewhere, is_drive, windows_absolute};
 use crate::time::Rational;
@@ -274,7 +274,7 @@ fn played<'a>(
             if !visiting.insert(k.id.as_str()) {
                 return;
             }
-            for c in p.compound_tracks(k).iter().flat_map(|t| &t.clips) {
+            for c in p.compound_tracks(k).iter().flat_map(Track::every_clip) {
                 played(p, c, used, seen, visiting);
             }
             visiting.remove(k.id.as_str());
@@ -287,7 +287,7 @@ fn played<'a>(
 pub fn played_by(p: &Project, k: &Compound) -> Vec<String> {
     let (mut used, mut seen, mut visiting) = (Vec::new(), HashSet::new(), HashSet::new());
     if visiting.insert(k.id.as_str()) {
-        for c in p.compound_tracks(k).iter().flat_map(|t| &t.clips) {
+        for c in p.compound_tracks(k).iter().flat_map(Track::every_clip) {
             played(p, c, &mut used, &mut seen, &mut visiting);
         }
     }
@@ -318,7 +318,7 @@ pub fn used_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
     let (a, b) = span.unwrap_or((0, p.end()));
     let mut used: Vec<String> = Vec::new();
     let (mut seen, mut visiting) = (HashSet::new(), HashSet::new());
-    for c in p.tracks.iter().flat_map(|t| &t.clips) {
+    for c in p.tracks.iter().flat_map(Track::every_clip) {
         if exported(c, a, b) {
             played(p, c, &mut used, &mut seen, &mut visiting);
         }

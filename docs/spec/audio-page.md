@@ -565,13 +565,15 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: the GUI keeps the mode for the user, with its timeline options. `gui.timeline` with `layered` sets it.
 - **Which edits layer:**
   - In the layered mode, a drop from the Media Pool on the Audio page layers, also with the layers hidden.
-  - In the layered mode, a paste on the Audio page layers.
+  - vidcut: in the layered mode, a paste on the Audio page layers.
   - The incoming clip goes on the layer above the highest clip that it overlaps. The covered clips stay whole on their layers.
   - On the Audio page, Place on Top, Replace and Ripple Overwrite are not available.
   - The source edits of the Edit page do not layer. They act as with the mode off.
-  - Overwrite (F10), Replace (F11), Ripple Overwrite (Shift+F10) and a drop from the Media Pool cut the bottom layer. The clips above stay.
+  - Overwrite (F10), Replace (F11), Ripple Overwrite (Shift+F10) and a drop from the Media Pool do not layer. They act on the bottom layer.
+  - Overwrite (F10) and a drop from the Media Pool keep the clips above.
+  - vidcut: Replace keeps the clips above. Ripple Overwrite moves the clips above that start at or after the end of the replaced clip.
   - Place on Top (F12) puts the sound on a new audio track.
-  - A nudge on the Edit page onto the next clip cuts that clip.
+  - vidcut: a nudge on the Edit page onto the next clip cuts that clip.
   - On both pages, a trim of a clip over the next clip layers. The trimmed clip stays on its layer. The next clip goes whole to a layer above.
   - On both pages, a drag of a clip onto another clip layers, and it cuts nothing.
   - With the layers shown, the dragged clip stays on its layer. The clip that it meets goes to a layer above.
@@ -583,10 +585,13 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a drag of a linked clip with Linked Selection on moves the clips linked to it, and it cuts as with the mode off.
 - **Edits of the bottom layer:**
   - An Insert (F9) and a ripple delete cut only the bottom layer of each track. The clips above stay whole.
-  - An Insert or a ripple delete moves a clip above that starts at or after the edit point.
-  - A clip above that starts before the edit point stays, also when it goes across the point.
+  - An Insert moves a clip above that starts at or after the insert point.
+  - A clip above that starts before the insert point stays, also when it goes across the point.
+  - A ripple delete of a range moves a clip above that starts at or after the range start, whole, by the range length.
+  - A clip above that starts before the range start stays.
+  - vidcut: a ripple delete of a selected clip and a closed gap move the clips above on their track in the same way.
   - A ripple trim moves the clips above, whole. It also moves a clip above that starts before the trim point and goes across it.
-  - vidcut: a ripple trim that moves a clip above to before frame 0 is refused.
+  - vidcut: a ripple trim or a ripple delete that moves a clip above to before frame 0 is refused.
   - The bottom clips of the other tracks are cut or trimmed as without layers.
   - A linked clip under a layer stays linked. A move of the picture moves its sound under the clips above, and they stay.
   - vidcut: when a ripple makes two clips of one layer overlap, the later clip goes on a new layer just above.

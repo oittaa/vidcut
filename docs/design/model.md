@@ -1144,9 +1144,12 @@ Writing:
 
 - `Track::clips` is the bottom layer of a track. `Track::layers` holds the layers above it on an audio track, the lowest first ([spec §9.5](../spec/audio-page.md#95-audio-track-layers-pp-37553757-38363837-3854-38883889)).
 - `Track::every_clip` gives the clips of all layers. `Track::end`, `Project::any_clip` and the checks of used media use it.
+  - `otio::used_media` uses it, so a bundle also copies the media of the clips above.
+  - `ops::linked::end_lone` and `Project::free_link` use it, so a clip on a layer keeps its link.
 - The edits of the bottom layer use `Track::clips`, as on a track with no layers. `ops::clear_range` cuts only the bottom layer.
 - `ops::shift_from` also moves the clips above that start at or after its frame (`ops::layers::shift`).
 - The ripple trims also move the clips above across the trim point (`ops::layers::spanning`). A move of one before frame 0 refuses the trim.
+- The ripple deletes and the closed gaps move the clips above from the start of the removed span (`ops::layers::close`). A move of one before frame 0 refuses the delete.
 - `edit.overwrite` and `edit.paste` with `layered` keep the audio tracks before the edit (`ops::layers::before`).
   - After the edit, `ops::layers::lift` gives each audio track its clips back. Then `ops::layers::put` puts each new clip on a layer.
   - `ops::layers::put` uses the layer above the highest layer with a clip in the span. It adds a layer on top when it is necessary.
@@ -1161,6 +1164,7 @@ Writing:
 - `editor::mutate` lets the other edits act on a clip of an upper layer.
   - For a request that names the clips of one upper layer, `ops::layers::swap_in` makes that layer the only layer of its track.
   - It reads the clip fields of the request only (`CLIP_KEYS`). A request with clips of two layers of one track is refused.
+  - A request that changes the open timeline makes no swap (`touches_timelines`). The parent timeline then keeps its layers.
   - `editor::query` reads a copy of the project with that layer swapped in (`ops::layers::swapped`). `edit.copy` and the queries find the clip there.
   - After the edit, `ops::layers::swap_out` puts the layers back. A layer that the edit added goes just above the edited layer.
 - `ops::layers::flatten` cuts each clip where the layers above cover it (`ops::layers::showing`).

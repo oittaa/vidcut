@@ -3986,7 +3986,10 @@ fn mutate(
         Request::EditPaste { .. } => None,
         _ => ops::automation::Before::of(p),
     };
-    let swapped = ops::layers::swap_in(p, request)?;
+    let swapped = match touches_timelines(request) {
+        true => None,
+        false => ops::layers::swap_in(p, request)?,
+    };
     let out = edited(p, request, env, playhead, dry_run);
     if let Some(s) = swapped {
         ops::layers::swap_out(p, s);
