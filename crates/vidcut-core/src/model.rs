@@ -14241,6 +14241,10 @@ impl Project {
     }
 
     pub fn pooled_compound(&self, id: &str) -> Option<&Compound> {
+        self.pool_compounds().find(|k| k.id == id)
+    }
+
+    pub fn source_compound(&self, id: &str) -> Option<&Compound> {
         self.compound(id).filter(|k| !k.removed)
     }
 

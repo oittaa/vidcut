@@ -3864,7 +3864,10 @@ fn batch(
                 labels.push(label_of(cmd, p, playhead));
             }
             ops::grade_versions::stores_filled(p);
-            mutate(p, cmd, env, playhead, dry_run).and_then(|v| need_timeline(p).map(|()| v))
+            let r =
+                mutate(p, cmd, env, playhead, dry_run).and_then(|v| need_timeline(p).map(|()| v));
+            ops::nested::synced(p);
+            r
         } else {
             query(p, &Labels::default(), cmd, env, playhead, dry_run)
         };
@@ -4760,7 +4763,7 @@ fn edited(
             routed(src, sources.iter().map(|(s, _)| s))?;
             let mut landed = Vec::with_capacity(sources.len());
             for (s, own) in &sources {
-                let marks = match s.compound.as_deref().and_then(|id| p.pooled_compound(id)) {
+                let marks = match s.compound.as_deref().and_then(|id| p.source_compound(id)) {
                     Some(k) => Some(p.compound_sheet(k).marks),
                     None => p.media(&s.media).map(|m| &m.marks),
                 };

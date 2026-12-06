@@ -690,15 +690,17 @@ fn spread(
     Ok(made)
 }
 
+fn path_ids(p: &Project) -> impl Iterator<Item = String> + '_ {
+    p.compound_path.iter().map(|c| c.compound.clone())
+}
+
 pub(crate) fn open_ids(p: &Project) -> HashSet<String> {
-    (p.compound_path.iter().map(|c| c.compound.clone()))
-        .chain(p.open_id().map(str::to_string))
-        .collect()
+    path_ids(p).chain(p.open_id().map(str::to_string)).collect()
 }
 
 pub(crate) fn open_sequence_ids(p: &Project) -> HashSet<String> {
-    (open_ids(p).iter())
-        .filter_map(|id| p.compound(id).map(|k| k.sequence_id.clone()))
+    path_ids(p)
+        .filter_map(|id| p.compound(&id).map(|k| k.sequence_id.clone()))
         .collect()
 }
 
@@ -771,7 +773,7 @@ pub(crate) fn check_clips_no_cycle(p: &Project, clip_ids: &[String]) -> Result<(
 }
 
 pub(crate) fn check_imported_no_cycle(p: &Project, clips: &[otio::ImportedClip]) -> Result<()> {
-    let open_ids = open_ids(p);
+    let open_ids: HashSet<String> = path_ids(p).collect();
     let open_seq = open_sequence_ids(p);
     if open_ids.is_empty() && open_seq.is_empty() {
         return Ok(());
