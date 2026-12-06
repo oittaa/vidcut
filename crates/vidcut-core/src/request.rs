@@ -2476,8 +2476,9 @@ pub enum Request {
         value: Option<f64>,
     },
     /// Change the points of automation of an audio track at the times
-    /// `at`: their value, or `by` an amount, or move one point `to` a time
-    /// between the points before and after it.
+    /// `at`: their value, or `by` an amount, or move them `shift` frames,
+    /// or move one point `to` a time between the points before and after
+    /// it.
     #[serde(rename = "automation.set")]
     AutomationSet {
         /// The audio track (`A1`).
@@ -2496,6 +2497,11 @@ pub enum Request {
         /// The new time of the point.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<TimeSpec>,
+        /// Moves the points by this many frames, later when positive, as
+        /// a nudge or a drag of selected points does. They stay between
+        /// the points that do not move.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shift: Option<i64>,
     },
     /// Remove points of automation of an audio track: those at the times
     /// `at`, those in `range`, or all points of the control. Without
@@ -2544,6 +2550,59 @@ pub enum Request {
         /// The drawn points, in any order. Of two points on one frame, the
         /// later one stays.
         points: Vec<crate::automation::Point>,
+    },
+    /// Copy points of automation of an audio track, as Ctrl+C does: those
+    /// in `range` with the values of the line at its start and its end,
+    /// or those at the times `at`. Without both, all points of the
+    /// control. Returns the `track` and the copy (`automation`), with its
+    /// frames from its start. The GUI keeps the copy for
+    /// `automation.paste`.
+    #[serde(rename = "automation.copy")]
+    AutomationCopy {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The times of the points.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<OneOrMany<TimeSpec>>,
+        /// A range of the line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<RangeSpec>,
+    },
+    /// Cut points of automation of an audio track, as Ctrl+X does: copy
+    /// them as `automation.copy` does, then remove them as
+    /// `automation.remove` does. The values at the start and the end of a
+    /// range stay.
+    #[serde(rename = "automation.cut")]
+    AutomationCut {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The times of the points.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<OneOrMany<TimeSpec>>,
+        /// A range of the line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<RangeSpec>,
+    },
+    /// Paste copied automation on an audio track, as Ctrl+V does. The
+    /// points from the first to the last pasted frame go, and the pasted
+    /// points take their place. A point one frame before them and one
+    /// frame after them keeps the line there. Returns the first and the
+    /// last pasted frame.
+    #[serde(rename = "automation.paste")]
+    AutomationPaste {
+        /// The audio track (`A1`).
+        track: String,
+        /// The time of the start of the copy. Left out, the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// The copy, as `automation.copy` gives it. Left out, the GUI's
+        /// clipboard.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        automation: Option<crate::automation::CopiedLine>,
     },
     /// Record a pass of automation: the moves of the controls of audio
     /// tracks while the timeline played, as the project's Mode, Touch, On
@@ -12594,6 +12653,7 @@ impl Request {
                     | Self::BusList {}
                     | Self::VcaList {}
                     | Self::AutomationList { .. }
+                    | Self::AutomationCopy { .. }
                     | Self::BinsList {}
                     | Self::MarksGet {}
                     | Self::KeyframesList { .. }
