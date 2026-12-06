@@ -73,7 +73,7 @@ windows-sys = { version = "0.101", features = [
 ] }
 # COM calls: Direct3D 11 textures the decoder and the viewer share. MIT or
 # Apache-2.0.
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
