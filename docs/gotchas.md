@@ -793,7 +793,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
     - Grab Still, Delete Selected of a still, Add Still Album, and a drag of a still onto an album;
     - Add into a New Group, Assign to Group, Remove from Group, Delete of a group and Collapse Group Grades.
   - Ctrl+Z took back the grade edit before the item, where there was one.
-  - vidcut: each of these edits is an undo step, and Undo takes it back ([spec §8.31](spec/color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405), [spec §8.33](spec/color-grades.md#833-color-groups-pp-33763381-3400)).
+  - vidcut: each of these edits is an undo step, and Undo takes it back ([spec §8.31](spec/color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405), [spec §8.33](spec/color-grades.md#833-color-groups-pp-33763382-3400)).
 - **"Copy the first mark only" copies each keyframe.**
   - A clip had keyframes on three frames. Create New Version with "Copy the first mark only" gave a version with each of them and its values.
   - The manual says that this choice copies only the first keyframe (p. 3357).
@@ -811,6 +811,9 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **A change of Render Disabled or Enable Flat Pass is not an undo step.**
   - Ctrl+Z and Edit > Undo left the tick as it was.
   - vidcut: `grade.version.set` is one undo step ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
+- **A change of the group version is not an undo step.**
+  - Ctrl+Z and Edit > Undo left the version in use as it was. Edit > Undo took back the last grade edit before the change.
+  - vidcut: each group version request is one undo step ([spec §8.33](spec/color-grades.md#833-color-groups-pp-33763382-3400)).
 - **A copy of a shared node in the timeline grade does not show a change from a clip.**
   - A copy in a clip was turned off. The node of the timeline grade did not turn grey.
   - Ctrl+D on that node then turned the copies in the clips on. Thus the node was off, and only its drawing was old.
@@ -823,11 +826,11 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - The Magic Mask palette is open in Group Pre Clip or Group Post Clip. A click on the viewer adds the tool "AI Magic Mask" to the group node.
   - The tool has no point and no mask. Track Forward does nothing, and no message shows.
   - Apply Grade of a still with a tracked Magic Mask, in a group mode, gives the same empty tool.
-  - vidcut: a group grade takes no Magic Mask. The Magic Mask requests and `gallery.apply` refuse it, with a message ([spec §8.33](spec/color-grades.md#833-color-groups-pp-33763381-3400)).
+  - vidcut: a group grade takes no Magic Mask. The Magic Mask requests and `gallery.apply` refuse it, with a message ([spec §8.33](spec/color-grades.md#833-color-groups-pp-33763382-3400)).
 - **The keyframe items of the Mark menu do nothing in a group mode.**
   - In Group Pre Clip, Add Keyframe, Add Static Keyframe, Delete Keyframe and Delete All Keyframes are active.
   - Add Keyframe at two frames adds no keyframe. The header of the Keyframes panel is dim.
-  - vidcut: a group grade has no keyframes. These items are grey in the group modes ([spec §8.33](spec/color-grades.md#833-color-groups-pp-33763381-3400)).
+  - vidcut: a group grade has no keyframes. These items are grey in the group modes ([spec §8.33](spec/color-grades.md#833-color-groups-pp-33763382-3400)).
 - **The order of `GetStills` is not fixed.**
   - After a Grab Still, `GetStills` gave the new still last in some reads and before an older still in others.
   - vidcut: `gallery.get` gives the stills in a fixed order, the oldest first.

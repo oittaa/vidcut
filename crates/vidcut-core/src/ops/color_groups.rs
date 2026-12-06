@@ -130,6 +130,7 @@ pub fn add(p: &mut Project, clips: &[String], name: Option<&str>) -> Result<Stri
         name,
         pre: None,
         post: None,
+        versions: None,
     });
     joined(p, clips, &id)?;
     Ok(id)
@@ -225,12 +226,16 @@ pub fn get(p: &Project) -> Value {
                 .filter(|c| c.color_group.as_deref() == Some(g.id.as_str()))
                 .map(|c| c.id.as_str())
                 .collect();
+            let v = super::group_versions::listed(g);
+            let names: Vec<&str> = v.list.iter().map(|x| x.name.as_str()).collect();
             json!({
                 "id": g.id,
                 "name": g.name,
                 "clips": members,
                 "pre_clip": g.pre.is_some(),
                 "post_clip": g.post.is_some(),
+                "versions": names,
+                "version": v.current,
             })
         })
         .collect();

@@ -118,6 +118,7 @@ impl Workspace {
         let takers = |from: &str| targets(list, selected, current, from);
         let mut apply = None;
         let group = self.current_color_group();
+        let clip_mode = self.shown_level().group().is_none();
         let mut grouping = None;
         let mut versioning = None;
         let tied = (current.map(|i| &list[i])).and_then(|t| Some((t.media.as_str(), t.remote?)));
@@ -219,7 +220,7 @@ impl Workspace {
                         picture.context_menu(|ui| {
                             if grading {
                                 let mut act = None;
-                                version_items(ui, p, &t.clip, &mut act);
+                                version_items(ui, p, (&t.clip, clip_mode), &mut act);
                                 versioning = act.map(|a| (a, t.clip.clone()));
                                 ui.separator();
                             }

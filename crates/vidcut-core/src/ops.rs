@@ -20,6 +20,7 @@ pub mod grade_masks;
 pub mod grade_mattes;
 pub mod grade_versions;
 pub mod grade_windows;
+pub mod group_versions;
 pub mod implied;
 pub mod index;
 pub mod input_sizing;
