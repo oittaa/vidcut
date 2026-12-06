@@ -12,6 +12,14 @@ updates:
       shadcn-egui:
         patterns:
           - "shadcn-egui*"
+      # eframe needs the egui of its own version, so one pull request takes
+      # every update of egui, eframe and the egui crates, breaking ones too.
+      egui:
+        patterns:
+          - "egui"
+          - "eframe"
+          - "egui-*"
+          - "egui_*"
       cargo-minor-and-patch:
         patterns:
           - "*"

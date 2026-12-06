@@ -1090,7 +1090,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **Match Frame to Source Clip from the timeline marks one frame too many.**
   - The In is the first frame of the clip inside the compound clip. The Out is one frame after its last frame.
   - From the Source Viewer, the same command marks the range of the inner clip.
-  - vidcut does not copy this fault. Both mark the range of the inner clip ([spec §4.4](spec/viewer.md#44-inout-pp-691693-700)).
+  - vidcut does not copy this fault. Both mark the range of the inner clip ([spec §4.4](spec/viewer.md#44-inout-pp-691693-700-882-973974)).
 
 ## Resolve's scopes
 
