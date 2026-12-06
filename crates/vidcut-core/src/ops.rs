@@ -4321,6 +4321,30 @@ pub fn paste_open_all(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<V
     paste(p, clips, at)
 }
 
+pub fn auto_select_tracks(p: &Project, clips: &mut [TrackClip]) {
+    if p.tracks.iter().all(|t| t.auto_select) {
+        return;
+    }
+    for kind in [TrackKind::Video, TrackKind::Audio] {
+        let mark = tracks::prefix(kind);
+        let number = |id: &str| id.strip_prefix(mark).and_then(|n| n.parse::<usize>().ok());
+        let Some(low) = clips.iter().filter_map(|c| number(&c.track)).min() else {
+            continue;
+        };
+        let all = p.tracks_of(kind);
+        let base = (all.iter().map(|&ti| &p.tracks[ti]))
+            .filter(|t| t.auto_select)
+            .map(Track::number)
+            .min()
+            .unwrap_or(all.len() + 1);
+        for c in clips.iter_mut() {
+            if let Some(n) = number(&c.track) {
+                c.track = format!("{mark}{}", base + n - low);
+            }
+        }
+    }
+}
+
 pub fn paste_across(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
     compound::check_no_cycle(p, clips)?;
     let first = clips.iter().map(|c| c.clip.start).min();

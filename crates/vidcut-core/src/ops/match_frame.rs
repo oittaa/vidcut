@@ -6,6 +6,7 @@ use crate::time::{Rational, rescale};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Source {
     pub media: String,
+    pub compound: Option<String>,
     pub frame: i64,
     pub marks: Marks,
 }
@@ -60,14 +61,27 @@ fn file_source(p: &Project, c: &Clip, m: &Media, fps: Rational, at: i64) -> Sour
     let (lo, hi) = c.shown();
     let mark_in = media_frame(p, m, fps, lo).clamp(0, end - 1);
     let mark_out = (media_frame(p, m, fps, hi - 1) + 1).clamp(mark_in + 1, end);
-    let frame = media_frame(p, m, fps, c.source_at(at));
     Source {
         media: m.id.clone(),
-        frame: if frame < 0 {
-            mark_in
-        } else {
-            frame.min(end - 1)
+        compound: None,
+        frame: media_frame(p, m, fps, c.source_at(at)).clamp(0, end - 1),
+        marks: Marks {
+            mark_in: Some(mark_in),
+            mark_out: Some(mark_out),
         },
+    }
+}
+
+fn compound_source(p: &Project, c: &Clip, k: &Compound, at: i64) -> Source {
+    let to = |x: i64| rescale(x, p.fps(), k.fps);
+    let end = k.frames.max(1);
+    let (lo, hi) = c.shown();
+    let mark_in = to(lo).clamp(0, end - 1);
+    let mark_out = to(hi).clamp(mark_in + 1, end);
+    Source {
+        media: String::new(),
+        compound: Some(k.id.clone()),
+        frame: to(c.source_at(at)).clamp(0, end - 1),
         marks: Marks {
             mark_in: Some(mark_in),
             mark_out: Some(mark_out),
@@ -92,11 +106,21 @@ fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Res
     source_in(p, under, k.fps, inner, depth + 1)
 }
 
-pub fn source_of(p: &Project, id: &str, at: i64) -> Result<Source> {
+pub fn source_of(p: &Project, id: &str, at: i64, inner: bool) -> Result<Source> {
     let c = p
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    source_in(p, c, p.fps(), at.min(c.end() - 1).max(c.start), 0)
+    let pooled = (p.clip_compound(c)).filter(|k| !inner && p.pooled_compound(&k.id).is_some());
+    match pooled {
+        Some(k) => Ok(compound_source(p, c, k, at)),
+        None => source_in(p, c, p.fps(), at, 0),
+    }
+}
+
+pub fn inside(p: &Project, k: &Compound, at: i64) -> Result<Source> {
+    let under = pick(p, p.compound_tracks(k), at)
+        .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name)))?;
+    source_in(p, under, k.fps, at, 0)
 }
 
 fn first_at(c: &Clip, hit: impl Fn(i64) -> bool) -> Option<i64> {
@@ -143,9 +167,7 @@ pub fn compound_on_timeline(p: &Project, k: &Compound, at: i64, after: i64) -> R
     if let Some(t) = next(nested, after) {
         return Ok(t);
     }
-    let under = pick(p, p.compound_tracks(k), at)
-        .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name)))?;
-    let s = source_in(p, under, k.fps, at, 0)?;
+    let s = inside(p, k, at)?;
     on_timeline(p, &s, after).ok_or_else(unmatched)
 }
 

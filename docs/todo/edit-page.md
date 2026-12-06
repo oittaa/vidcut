@@ -24,7 +24,7 @@
 - Timeline > Playback post-roll (p. 826).
 - A drag of the source destination controls, and their keys (pp. 896–897).
 - The keys of Auto Select and Lock: Option-F1 to F9, Option-Shift-1 to 9 and Option-Shift-F1 to F9 (pp. 905–907).
-- Auto Select in the gap delete, Mark Clip, Paste, the gap keys and the selection of edits (p. 906).
+- Auto Select in the gap delete, Mark Clip, the gap keys and the selection of edits (p. 906).
 - The track color in the Mixer and the audio meters (p. 823).
 - Replace Clip on the toolbar, with the Replace edit (p. 828).
 - Decide on the edit buttons of the Cut page under the Media Pool of the Edit page.
@@ -54,9 +54,6 @@
 - The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
 - The preference "Prioritize pasting to the in and out range": Cut, Copy and Paste with the timeline In and Out (pp. 953–954).
 - Match Frame with nested timelines (p. 1058).
-- Measure the target of Match Frame with only audio clips at the playhead, and with a title on the highest track.
-- Measure Match Frame from the Source Viewer with no match after the timeline playhead, and which viewer then has the focus.
-- Measure Paste with Auto Select off. The manual sends the paste to the lowest track with Auto Select on (p. 954).
 - Measure the first current color of the Flag button.
 - Measure whether an OTIO file keeps the flags of a clip.
 - Take selectors and nested timelines (pp. 1050–1058).

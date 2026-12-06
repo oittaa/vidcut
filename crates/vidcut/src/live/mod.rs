@@ -3699,11 +3699,15 @@ impl Live {
                 Ok(motion) => self.shown(motion),
                 Err(e) => Step::Now(Err(e)),
             },
-            Request::ViewerMatchFrame { clip, viewer } => {
+            Request::ViewerMatchFrame {
+                clip,
+                viewer,
+                inner,
+            } => {
                 if let Err(e) = self.use_viewer(viewer) {
                     return Step::Now(Err(e));
                 }
-                match self.match_frame(clip.as_deref()) {
+                match self.match_frame(clip.as_deref(), inner) {
                     Ok(motion) => self.shown(motion),
                     Err(e) => Step::Now(Err(e)),
                 }
@@ -6451,9 +6455,12 @@ impl Live {
         }
     }
 
-    fn match_frame(&mut self, clip: Option<&str>) -> Result<Option<u64>> {
+    fn match_frame(&mut self, clip: Option<&str>, inner: bool) -> Result<Option<u64>> {
         if clip.is_none() && self.viewer != ViewerMode::Timeline {
-            return self.match_to_timeline();
+            return match inner {
+                true => self.match_inside(),
+                false => self.match_to_timeline(),
+            };
         }
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
@@ -6463,7 +6470,7 @@ impl Live {
             None => match_frame::target(p, &self.selection.clips, playhead)
                 .ok_or_else(|| Error::not_found("no clip at the playhead to match"))?,
         };
-        let source = match_frame::source_of(p, &id, playhead)?;
+        let source = match_frame::source_of(p, &id, playhead, inner)?;
         let compound = (self.source_compound.as_deref())
             .filter(|_| self.last_source == ViewerMode::SourceClip && self.source_media.is_none())
             .and_then(|k| p.pooled_compound(k));
@@ -6471,18 +6478,40 @@ impl Live {
             let shown = self.set_viewer(ViewerMode::SourceClip);
             return Ok(self.seek(SOURCE, at, true).or(shown));
         }
-        let kept = p.media(&source.media).map(|m| &m.marks) == Some(&source.marks);
-        if !kept {
+        self.show_match(source)
+    }
+
+    fn match_inside(&mut self) -> Result<Option<u64>> {
+        let open = self.project.as_ref().ok_or_else(no_project)?;
+        let p = open.project();
+        let k = (self.open_compound().and_then(|k| p.pooled_compound(k)))
+            .ok_or_else(|| Error::usage("Match Frame to Source Clip needs a compound clip"))?;
+        let source = match_frame::inside(p, k, self.player.position(SOURCE))?;
+        self.show_match(source)
+    }
+
+    fn show_match(&mut self, source: match_frame::Source) -> Result<Option<u64>> {
+        let open = self.project.as_ref().ok_or_else(no_project)?;
+        let p = open.project();
+        let held = match &source.compound {
+            Some(k) => p.pooled_compound(k).map(|k| p.compound_sheet(k).marks),
+            None => p.media(&source.media).map(|m| &m.marks),
+        };
+        if held != Some(&source.marks) {
             let set = Request::MediaMarksSet {
                 media: source.media.clone(),
-                compound: None,
+                compound: source.compound.clone(),
                 mark_in: source.marks.mark_in.map(TimeSpec::Frames),
                 out: source.marks.mark_out.map(TimeSpec::Frames),
                 duration: None,
             };
             self.edit(Envelope::new(set), Origin::Session)?;
         }
-        self.load_source(&source.media, Some(&TimeSpec::Frames(source.frame)))
+        let at = TimeSpec::Frames(source.frame);
+        match &source.compound {
+            Some(k) => self.load_compound(k, Some(&at)),
+            None => self.load_source(&source.media, Some(&at)),
+        }
     }
 
     fn match_to_timeline(&mut self) -> Result<Option<u64>> {
@@ -6498,6 +6527,7 @@ impl Live {
                     .ok_or_else(|| Error::usage("Match Frame needs a clip in the Source Viewer"))?;
                 let source = match_frame::Source {
                     media,
+                    compound: None,
                     frame: at,
                     marks: Marks::default(),
                 };

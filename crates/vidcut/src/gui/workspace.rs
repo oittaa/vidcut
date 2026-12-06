@@ -1640,6 +1640,15 @@ impl Workspace {
                 self.audio_level_menu(ui);
                 ui.separator();
                 self.multicam_clip_menu(ui);
+                if self.effects_page.page == Page::Edit {
+                    ui.separator();
+                    let open = self.snap.project.is_some();
+                    let item = egui::Button::new("Match Frame to Source Clip");
+                    if ui.add_enabled(open, item).clicked() {
+                        self.send("viewer.match_frame", json!({ "inner": true }));
+                        ui.close();
+                    }
+                }
             });
             ui.menu_button("Mark", |ui| {
                 let shared = self.key_menu_why();

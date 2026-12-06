@@ -5735,10 +5735,13 @@ fn edited(
             if let Some(r) = rates {
                 ops::conform::clips(p, &mut clips, r);
             }
-            let clips = match duration {
+            let mut clips = match duration {
                 Some(d) => ops::cut_to(&clips, length(p, d)?),
                 None => clips,
             };
+            if !*insert || *across {
+                ops::auto_select_tracks(p, &mut clips);
+            }
             let from_main = clips.iter().any(|c| c.track == ops::MAIN);
             let before = ops::automation::Before::of(p);
             let ids = match (*insert, from_main, *all_tracks) {

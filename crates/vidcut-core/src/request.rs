@@ -2053,7 +2053,9 @@ pub enum Request {
         all_tracks: bool,
         /// With `insert`: open each unlocked track that takes a pasted clip,
         /// or has Auto Select on, at `at`, by the length of the clips (Paste
-        /// Insert on the Edit page).
+        /// Insert on the Edit page). Without `insert` or with `across`: with
+        /// Auto Select off on a track, the clips go to the lowest tracks with
+        /// Auto Select on, or to new tracks.
         #[serde(default)]
         across: bool,
         /// Paste only this much of the clips, from their start (Paste over
@@ -6956,10 +6958,11 @@ pub enum Request {
     /// and Out, at the frame in line with the timeline playhead. The clip is
     /// a selected clip at the playhead on any track, else the clip on the
     /// highest video track with Auto Select on, else on the lowest audio
-    /// track with Auto Select on. A compound clip gives the clip inside it.
-    /// With `clip` and the playhead outside it, its nearest frame counts.
-    /// With a compound clip as Source Clip, a frame inside it that shows the
-    /// same frame comes first. From Source Clip: the timeline playhead goes to the next
+    /// track with Auto Select on. A compound clip opens as itself, with the
+    /// range of the timeline clip as its In and Out. Before frame 0 of the
+    /// file, the source playhead goes to frame 0. With a compound clip as
+    /// Source Clip, a frame inside it that shows the same frame comes
+    /// first. From Source Clip: the timeline playhead goes to the next
     /// frame that shows the frame of the source playhead, first in a copy
     /// of the compound clip.
     #[serde(rename = "viewer.match_frame")]
@@ -6971,6 +6974,11 @@ pub enum Request {
         /// The viewer to match from. Default: the viewer with the focus.
         #[serde(default)]
         viewer: Option<ViewerMode>,
+        /// Open the clip inside a compound clip (Match Frame to Source
+        /// Clip). From Source Clip: the clip inside the compound clip at the
+        /// source playhead, and the timeline playhead stays.
+        #[serde(default)]
+        inner: bool,
     },
     /// Play the viewer (`speed` < 0 plays backwards). With `viewer`, switch to it first.
     #[serde(rename = "player.play")]
