@@ -142,6 +142,17 @@ impl OnStop {
     }
 }
 
+/// Copied automation: the points of one control, with their frames from
+/// the start of the copy. `automation.copy` gives it, and
+/// `automation.paste` takes it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CopiedLine {
+    /// The control.
+    pub param: Param,
+    /// The points, with their frames from the start of the copy.
+    pub points: Vec<Point>,
+}
+
 /// A control of an audio track that a pass of automation recording moved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Move {
