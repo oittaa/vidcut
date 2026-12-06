@@ -2497,9 +2497,9 @@ pub enum Request {
         /// The new time of the point.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<TimeSpec>,
-        /// Moves the points by this many frames, later when positive, as
-        /// a nudge or a drag of selected points does. They stay between
-        /// the points that do not move.
+        /// Moves the points by this many frames, later when positive. A
+        /// shift that puts a point before frame 0 or past a point that
+        /// does not move is refused.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shift: Option<i64>,
     },

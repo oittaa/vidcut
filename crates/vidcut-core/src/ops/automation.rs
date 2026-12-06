@@ -158,16 +158,33 @@ pub fn set(p: &mut Project, track: &str, param: Param, at: &[i64], change: &Chan
     Ok(())
 }
 
+fn moving(points: &[Point], frames: &[i64]) -> Vec<bool> {
+    let mut frames = frames.to_vec();
+    frames.sort_unstable();
+    (points.iter())
+        .map(|k| frames.binary_search(&k.frame).is_ok())
+        .collect()
+}
+
 pub fn shift_range(points: &[Point], frames: &[i64]) -> (i64, i64) {
-    let moves = |k: &Point| frames.contains(&k.frame);
+    let moves = moving(points, frames);
     let (mut low, mut high) = (i64::MIN, i64::MAX);
-    for (i, k) in points.iter().enumerate().filter(|(_, k)| moves(k)) {
-        low = low.max(-k.frame);
-        if let Some(x) = points[..i].iter().rev().find(|x| !moves(x)) {
-            low = low.max(x.frame + 1 - k.frame);
+    let mut still = None;
+    for (k, &moved) in points.iter().zip(&moves) {
+        match moved {
+            true => {
+                low = low
+                    .max(-k.frame)
+                    .max(still.map_or(i64::MIN, |s| s + 1 - k.frame))
+            }
+            false => still = Some(k.frame),
         }
-        if let Some(x) = points[i + 1..].iter().find(|x| !moves(x)) {
-            high = high.min(x.frame - 1 - k.frame);
+    }
+    let mut still = None;
+    for (k, &moved) in points.iter().zip(&moves).rev() {
+        match moved {
+            true => high = high.min(still.map_or(i64::MAX, |s| s - 1 - k.frame)),
+            false => still = Some(k.frame),
         }
     }
     (low, high)
@@ -180,15 +197,18 @@ pub fn shifted(points: &[Point], frames: &[i64], by: i64) -> Result<Vec<Point>> 
             "a shift of {by} frames puts a point before frame 0 or past a point that does not move"
         )));
     }
-    Ok((points.iter())
-        .map(|k| match frames.contains(&k.frame) {
-            true => Point {
-                frame: k.frame + by,
+    let moves = moving(points, frames);
+    (points.iter().zip(moves))
+        .map(|(k, moved)| match moved {
+            true => Ok(Point {
+                frame: (k.frame.checked_add(by)).ok_or_else(|| {
+                    Error::invalid(format!("a shift of {by} frames is too large"))
+                })?,
                 value: k.value,
-            },
-            false => *k,
+            }),
+            false => Ok(*k),
         })
-        .collect())
+        .collect()
 }
 
 pub enum Pick {
@@ -257,7 +277,9 @@ pub fn paste(p: &mut Project, track: &str, at: i64, copied: &CopiedLine) -> Resu
     let mut pasted = (copied.points.iter().rev())
         .map(|k| {
             Ok(Point {
-                frame: at + k.frame,
+                frame: (at.checked_add(k.frame))
+                    .filter(|f| *f < i64::MAX)
+                    .ok_or_else(|| Error::invalid("the paste goes past the last frame"))?,
                 value: param.checked(k.value)?,
             })
         })
@@ -817,12 +839,14 @@ pub fn pasted(p: &mut Project, clips: &[TrackClip], ids: &[String]) {
 }
 
 fn found(points: &[Point], param: Param, track: &str, frame: i64) -> Result<usize> {
-    points.iter().position(|k| k.frame == frame).ok_or_else(|| {
-        Error::not_found(format!(
-            "{track} has no {} point at frame {frame}",
-            param.title().to_lowercase()
-        ))
-    })
+    points
+        .binary_search_by_key(&frame, |k| k.frame)
+        .map_err(|_| {
+            Error::not_found(format!(
+                "{track} has no {} point at frame {frame}",
+                param.title().to_lowercase()
+            ))
+        })
 }
 
 fn audio<'a>(p: &'a Project, track: &str) -> Result<&'a Track> {

@@ -438,13 +438,13 @@ impl Workspace {
                 },
                 _ => 0,
             };
+            let chosen = self.automation.picked_on(&t.id, param);
             for k in &points {
                 let at = point_pos(band, scale, param, k);
                 if !r.x_range().contains(at.x) {
                     continue;
                 }
-                let picked = (self.automation.picked.iter())
-                    .any(|(id, pa, f)| *id == t.id && *pa == param && *f + shift == k.frame);
+                let picked = chosen.binary_search(&(k.frame - shift)).is_ok();
                 let fill = if picked {
                     theme::colors().accent
                 } else {
@@ -767,7 +767,7 @@ impl Workspace {
     fn whole_picked(&self, t: &Track, param: Param) -> bool {
         let points = t.automation.points(param);
         let picked = self.automation.picked_on(&t.id, param);
-        !points.is_empty() && points.iter().all(|k| picked.contains(&k.frame))
+        !points.is_empty() && (points.iter()).all(|k| picked.binary_search(&k.frame).is_ok())
     }
 
     fn trim_line(
@@ -854,7 +854,7 @@ impl Workspace {
             let moved = ((now.x - origin.x) / scale.ppf.max(1e-9) as f32).round() as i64;
             let shift = moved.clamp(low, high.max(low));
             let chosen: Vec<Point> = (points.iter())
-                .filter(|k| frames.contains(&k.frame))
+                .filter(|k| frames.binary_search(&k.frame).is_ok())
                 .copied()
                 .collect();
             let by = match m.param.switched() {
@@ -871,7 +871,7 @@ impl Workspace {
             m.how = How::Group(shift, by);
             m.shown = Some(
                 (points.iter())
-                    .map(|k| match frames.contains(&k.frame) {
+                    .map(|k| match frames.binary_search(&k.frame).is_ok() {
                         true => Point {
                             frame: k.frame + shift,
                             value: k.value + by,
@@ -1237,8 +1237,8 @@ impl Workspace {
             p.track(track).is_some_and(|t| {
                 p.followed(t)
                     .points(*param)
-                    .iter()
-                    .any(|k| k.frame == *frame)
+                    .binary_search_by_key(frame, |k| k.frame)
+                    .is_ok()
             })
         };
         for (track, param, frame) in picked.into_iter().filter(found) {
