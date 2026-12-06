@@ -310,11 +310,13 @@
   - Right-click a clip and choose an angle from Switch Multicam Clip Angle (p. 1044).
   - **vidcut:**
     - On the Cut page, Multicam in the viewer's top row shows the angles of the multicam clip at the playhead. They replace the timeline picture.
+    - With one viewer, on the Cut page or on the Edit page, the grid shows all the angles. It has the Audio/Video buttons, and no size menu and no pages.
     - On the Edit page, Multicam is in the top row of the Timeline viewer. The Source viewer then shows the angles.
     - With the focus on the Source viewer, it shows its clip. The grid comes back with the focus on the Timeline viewer.
     - `viewer.set` with `multicam` does the same. `tracks` sets Video and Audio, Video Only or Audio Only. `multicam_grid` sets the size, and `multicam_page` the page.
     - Default is the smallest square grid that holds all the angles, up to 5x5. The size holds for this session.
     - Each page holds the next angles in their order. The page arrows stop at the first and the last page.
+    - The size menu, the pages, Previous Page and Next Page are only for the grid in the Source viewer.
     - A change of the size shows the page with the first angle that showed before.
     - The three buttons under the grid have the names Video, Video and Audio, and Audio. vidcut has no SmartSwitch ([todo](../todo/sync-bin.md)).
     - `multicam.cut` cuts, and `multicam.switch` switches. A switch takes a number, `next` or `previous`.

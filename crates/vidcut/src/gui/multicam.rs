@@ -145,13 +145,18 @@ impl Workspace {
     }
 
     pub(super) fn multicam_view(&mut self, ui: &mut egui::Ui, area: Rect) {
-        let area = match self.snap.multicam_grid.pages(self.angles_here()) > 1 {
-            true => Rect::from_min_max(area.min, area.max - egui::vec2(0.0, 30.0)),
-            false => area,
-        };
-        self.angle_grid(ui, area);
+        self.angle_grid(ui, area, false);
         ui.add_space(4.0);
-        self.angle_controls(ui);
+        ui.horizontal(|ui| {
+            dialog::switch(ui, |ui| {
+                for (tracks, label) in ANGLE_TRACKS {
+                    let on = self.snap.angle_tracks == tracks;
+                    if ui.selectable_label(on, label).clicked() {
+                        self.set_angle_tracks(tracks);
+                    }
+                }
+            });
+        });
         self.transport(ui, PlayerId::Timeline, None);
     }
 
@@ -189,12 +194,12 @@ impl Workspace {
         let below = if pages { 64.0 } else { 34.0 };
         let avail = ui.available_rect_before_wrap();
         let area = Rect::from_min_max(avail.min, avail.max - egui::vec2(0.0, below));
-        self.angle_grid(ui, area);
+        self.angle_grid(ui, area, true);
         ui.add_space(4.0);
         self.angle_controls(ui);
     }
 
-    fn angle_grid(&mut self, ui: &mut egui::Ui, area: Rect) {
+    fn angle_grid(&mut self, ui: &mut egui::Ui, area: Rect, paged: bool) {
         let Some(p) = self.shown_project() else {
             return;
         };
@@ -209,11 +214,14 @@ impl Workspace {
             .map(|c| angle_cells(&p, c, player.position))
             .unwrap_or_default();
         let angles = all.len() as u32;
-        let page = self.page_shown(angles);
-        let skip = (page - 1) as usize * grid.cells(angles);
-        let cells: Vec<GridCell> = (all.into_iter().skip(skip))
-            .take(grid.cells(angles))
-            .collect();
+        let (cells, shape): (Vec<GridCell>, _) = match paged {
+            true => {
+                let skip = (self.page_shown(angles) - 1) as usize * grid.cells(angles);
+                let cells = all.into_iter().skip(skip).take(grid.cells(angles));
+                (cells.collect(), Some(grid.shape(angles)))
+            }
+            false => (all, None),
+        };
         if cells.is_empty() {
             ui.allocate_rect(area, Sense::hover());
             ui.painter_at(area).text(
@@ -225,7 +233,6 @@ impl Workspace {
             );
             return;
         }
-        let shape = Some(grid.shape(angles));
         if let Some(i) = self.camera_grid(ui, area, &p, &cells, speed, shape)
             && let Some(n) = cells[i].number
         {
@@ -349,6 +356,7 @@ impl Workspace {
             let angles = self.angles_here();
             let pages = self.snap.multicam_grid.pages(angles);
             let page = self.page_shown(angles);
+            let paged = self.multicam_in_source();
             for (label, action, step, on) in [
                 (
                     "Previous Page",
@@ -365,7 +373,7 @@ impl Workspace {
             ] {
                 let item = egui::Button::new(label)
                     .shortcut_text(bindings.first(action).unwrap_or_default());
-                if ui.add_enabled(on, item).clicked() {
+                if ui.add_enabled(on && paged, item).clicked() {
                     self.send("viewer.set", json!({ "multicam_page": step }));
                     ui.close();
                 }
@@ -444,7 +452,7 @@ impl Workspace {
             (Action::PreviousAnglePage, AngleStep::Previous),
             (Action::NextAnglePage, AngleStep::Next),
         ] {
-            if fired.pressed(action) {
+            if fired.pressed(action) && self.multicam_in_source() {
                 self.send("viewer.set", json!({ "multicam_page": step }));
             }
         }

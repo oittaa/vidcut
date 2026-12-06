@@ -6971,13 +6971,15 @@ pub enum Request {
         /// `video` or `audio`, as in `multicam.cut`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tracks: Option<crate::model::AngleTracks>,
-        /// How many angles the grid shows at once. The grid then shows the
-        /// page with the first angle that it showed before.
+        /// How many angles the grid in the Source viewer shows at once. The
+        /// grid then shows the page with the first angle that it showed
+        /// before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         multicam_grid: Option<crate::model::MulticamGrid>,
-        /// The page of angles in the grid: its number from 1, or `next` or
-        /// `previous`. The pages stop at the first and the last. When the
-        /// playhead reaches another multicam clip, the page goes back to 1.
+        /// The page of angles in the Source viewer: its number from 1, or
+        /// `next` or `previous`. The pages stop at the first and the last.
+        /// When the playhead reaches another multicam clip, the page goes
+        /// back to 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         multicam_page: Option<crate::model::AngleChoice>,
     },

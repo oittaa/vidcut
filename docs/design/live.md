@@ -1250,10 +1250,10 @@ The bar and the Jobs button:
 - `multicam::multicam_at` picks the multicam clip at the playhead. `angle_cells` gives each cell the file and the frame of its angle.
 - `Workspace::angle_grid` takes the cells of the page. `camera_grid` lays them out in the shape of the grid, and gives the clicked cell. An angle with no file at the playhead takes a click too.
 - `angle_grid` then sends `multicam.cut` with the playhead as `at`.
-- With one viewer, `Workspace::multicam_view` draws the grid in the place of the timeline.
+- With one viewer, `Workspace::multicam_view` draws the grid in the place of the timeline. It shows all the angles, with no size menu and no pages.
 - With two viewers, `Workspace::multicam_in_source` is true. `edit_viewers` then draws `Workspace::multicam_source` in the place of the idle Source viewer. The Timeline viewer stays the active viewer.
 - `multicam_source` draws the row over the grid: the length of the multicam clip, its name with the angle and `timeline_title`, and its source timecode.
-- `angle_controls` draws the Audio/Video buttons, the page controls and the grid menu.
+- In the Source viewer, `angle_controls` draws the page controls, the Audio/Video buttons and the size menu.
 
 **The Sync Bin** ([spec §7.4](../spec/edit-functions.md#74-sync-bin-pp-708710)).
 
