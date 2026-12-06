@@ -1594,9 +1594,10 @@ pub enum Request {
         alone: bool,
     },
     /// Take Selector: make a clip a take selector. Its take 1 is the clip
-    /// itself. Not a title, a generator or the sound clip of a linked
-    /// picture: the sound follows the take selector of its picture. Ripple
-    /// Take starts off.
+    /// itself. Not a title, a generator, a clip with a speed change or the
+    /// sound clip of a linked picture: the sound follows the take selector
+    /// of its picture. Ripple Take starts off. A take selector with a speed
+    /// change takes no take requests but `take.finalize`.
     #[serde(rename = "take.create")]
     TakeCreate { clip: ClipRef },
     /// Add a take to a take selector: media or a compound clip of the Media
@@ -1618,7 +1619,8 @@ pub enum Request {
         range: Option<RangeSpec>,
     },
     /// Use a take of a take selector. The clip keeps its settings, grade
-    /// and effects, and its linked sound clips follow. With Ripple Take on,
+    /// and effects, and its linked sound clips follow. The clip color of
+    /// the clip and of its linked sound clips goes. With Ripple Take on,
     /// the clip gets the length of the take, and the clips after it move.
     /// With it off, the clip keeps the length of the take selector: a
     /// shorter take leaves a gap.
@@ -1628,7 +1630,9 @@ pub enum Request {
         /// The number of the take, from 1.
         take: usize,
     },
-    /// Delete a take of a take selector. The take in use stays.
+    /// Delete a take of a take selector. When it is the take in use, the
+    /// oldest take that is left goes in use first, as with `take.select`.
+    /// The last take stays.
     #[serde(rename = "take.remove")]
     TakeRemove {
         clip: ClipRef,
@@ -1651,7 +1655,8 @@ pub enum Request {
     #[serde(rename = "take.ripple")]
     TakeRipple { clip: ClipRef, on: bool },
     /// Finalize Take: the clip keeps the take in use and stops being a take
-    /// selector. The other takes go.
+    /// selector. The other takes go. A take selector with one take is
+    /// refused.
     #[serde(rename = "take.finalize")]
     TakeFinalize { clip: ClipRef },
     /// New Compound Clip: the clips become one compound clip from the start

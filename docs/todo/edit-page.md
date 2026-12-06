@@ -52,7 +52,6 @@
 - Measure whether an OTIO file keeps the flags of a clip.
 - Option and a double-click on a clip open a match frame of the clip (p. 947).
 - Nested timelines (pp. 1055–1058).
-- Measure a delete of the take in use, and Take Selector with more than one clip selected (pp. 1051, 4342).
 - Timelines as takes of a take selector, after nested timelines.
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).

@@ -90,7 +90,9 @@ impl Workspace {
             self.open_takes(c);
             ui.close();
         }
-        let selector = one.as_ref().is_some_and(|c| c.takes.is_some());
+        let selector = (one.as_ref())
+            .and_then(|c| c.takes.as_ref())
+            .is_some_and(|t| t.list.len() > 1);
         if ui
             .add_enabled(selector, egui::Button::new("Finalize Take"))
             .clicked()
@@ -169,7 +171,7 @@ impl Workspace {
                 if rippled.on_hover_text("Ripple Take").clicked() {
                     sent.push(("take.ripple", json!({ "clip": c.id, "on": !takes.ripple })));
                 }
-                let removable = picked != takes.current;
+                let removable = takes.list.len() > 1;
                 let deleted = ui
                     .add_enabled_ui(removable, |ui| {
                         ui.put(trash, egui::Button::new(TRASH).frame(false))

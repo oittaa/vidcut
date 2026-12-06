@@ -4,10 +4,14 @@ use crate::model::{Clip, Project, Take, TakeSource, Takes};
 
 fn selector(p: &Project, id: &str) -> Result<(usize, usize, Takes)> {
     let (ti, ci) = locate(p, id)?;
-    let takes = p.tracks[ti].clips[ci]
-        .takes
-        .clone()
-        .ok_or_else(|| Error::invalid(format!("{id} is not a take selector")))?;
+    let c = &p.tracks[ti].clips[ci];
+    let takes =
+        (c.takes.clone()).ok_or_else(|| Error::invalid(format!("{id} is not a take selector")))?;
+    if c.speed.is_some() {
+        return Err(Error::invalid(format!(
+            "{id} has a speed change: its takes cannot change"
+        )));
+    }
     Ok((ti, ci, takes))
 }
 
@@ -44,6 +48,12 @@ pub fn able(p: &Project, c: &Clip) -> Result<()> {
             c.id
         )));
     }
+    if c.speed.is_some() {
+        return Err(Error::invalid(format!(
+            "{} has a speed change: it takes no takes",
+            c.id
+        )));
+    }
     Ok(())
 }
 
@@ -68,6 +78,7 @@ fn tried(c: &Clip, s: &TakeSource) -> Clip {
     let mut t = c.clone();
     s.clone().put(&mut t);
     t.duration = s.duration;
+    t.speed = None;
     t
 }
 
@@ -183,10 +194,8 @@ fn settled(c: &Clip, mut t: Takes) -> Takes {
         false => t.frames(c).min(t.length),
     };
     if c.duration != shown {
-        match t.ripple {
-            true => t.out = c.source_in + c.duration,
-            false => t.length = c.duration,
-        }
+        t.out = c.source_in + c.duration;
+        t.length = c.duration;
     }
     t
 }
@@ -201,6 +210,7 @@ fn follow(p: &mut Project, id: &str, offsets: &[(String, i64)]) -> Result<()> {
         let mut x = heard(p, &p.tracks[ti].clips[ci], &c);
         x.source_in += offset;
         x.duration = p.tracks[ti].clips[ci].duration;
+        x.color = None;
         p.tracks[ti].clips[ci] = x;
     }
     Ok(())
@@ -258,6 +268,7 @@ pub fn select(p: &mut Project, id: &str, n: usize) -> Result<()> {
     };
     let ripple = takes.ripple;
     new.put(&mut c);
+    c.color = None;
     c.takes = Some(takes);
     p.tracks[ti].clips[ci] = c;
     follow(p, id, &offsets)?;
@@ -265,13 +276,15 @@ pub fn select(p: &mut Project, id: &str, n: usize) -> Result<()> {
 }
 
 pub fn remove(p: &mut Project, id: &str, n: usize) -> Result<()> {
-    let (_, _, mut takes) = selector(p, id)?;
+    let (_, _, takes) = selector(p, id)?;
     numbered(&takes, n)?;
-    if n == takes.current {
-        return Err(Error::invalid(format!(
-            "take {n} is in use: use another take first"
-        )));
+    if takes.list.len() == 1 {
+        return Err(Error::invalid("the last take cannot be deleted"));
     }
+    if n == takes.current {
+        select(p, id, if n == 1 { 2 } else { 1 })?;
+    }
+    let (_, _, mut takes) = selector(p, id)?;
     takes.list.remove(n - 1);
     if takes.current > n {
         takes.current -= 1;
@@ -326,9 +339,18 @@ pub fn set_ripple(p: &mut Project, id: &str, on: bool) -> Result<()> {
 }
 
 pub fn finalize(p: &mut Project, id: &str) -> Result<()> {
-    let (ti, ci, _) = selector(p, id)?;
-    p.tracks[ti].clips[ci].takes = None;
-    Ok(())
+    let (ti, ci) = locate(p, id)?;
+    let c = &mut p.tracks[ti].clips[ci];
+    match c.takes.as_ref().map(|t| t.list.len()) {
+        None => Err(Error::invalid(format!("{id} is not a take selector"))),
+        Some(1) => Err(Error::invalid(format!(
+            "{id} has one take: nothing to finalize"
+        ))),
+        Some(_) => {
+            c.takes = None;
+            Ok(())
+        }
+    }
 }
 
 pub fn problem(p: &Project, c: &Clip) -> Option<String> {

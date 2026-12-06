@@ -4133,7 +4133,9 @@ impl Workspace {
                 self.open_trim_editor(c.end(), track);
             } else if let Hit::Clip(id) | Hit::Slip(id) = &what
                 && self.effects_page.page == Page::Edit
-                && let Some(c) = p.clip(id).filter(|c| c.takes.is_some())
+                && let Some(c) = p
+                    .clip(id)
+                    .filter(|c| c.takes.is_some() && c.speed.is_none())
                 && let Some(row) = rows.at(pos.y)
                 && pos.y - row.rect.rect.top() < BADGE
                 && pos.x - scale.xf(c.start).max(row.rect.rect.left()) < BADGE
@@ -4739,7 +4741,8 @@ impl Workspace {
                 self.open_takes(c);
                 ui.close();
             }
-            if c.takes.is_some() && ui.button("Finalize Take").clicked() {
+            let more = c.takes.as_ref().is_some_and(|t| t.list.len() > 1);
+            if more && ui.button("Finalize Take").clicked() {
                 self.send("take.finalize", json!({ "clip": c.id }));
                 ui.close();
             }
