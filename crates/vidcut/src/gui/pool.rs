@@ -835,7 +835,7 @@ impl Workspace {
                 {
                     self.compound_click = None;
                     let (a, b) = compound::host_span(p, k, compound::marked(p, k));
-                    self.start_compound_drag(&k.id, &k.name, b - a, press);
+                    self.start_compound_drag((&k.id, false), &k.name, b - a, press);
                 }
                 r.context_menu(|ui| {
                     if ui.button("Open in Viewer").clicked() {
