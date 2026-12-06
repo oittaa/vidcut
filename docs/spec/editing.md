@@ -174,7 +174,6 @@
   - On the Cut page, a clip from V1 is pasted as an insert on V1 and A1. The later clips move by the length of the paste.
     - A clip on V2 after the playhead moves with V1. A clip on V2 over the playhead keeps its place, and it is not cut.
   - On the Cut page, a clip from V2 is pasted on V2 as an overwrite. V1 does not move.
-  - The manual says that with Auto Select off on a track, the paste goes to the lowest track with Auto Select on (p. 954).
   - Auto Select on or off does not change the paste on either page.
   - After each paste, the playhead is at the latest end of the pasted clips, also when that clip is on V2. The pasted clips are selected, and the clips selected before are not.
   - With a clip selected, Paste does what it does with nothing selected.
