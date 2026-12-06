@@ -140,7 +140,7 @@
     - The source playhead goes to the frame in line with the timeline playhead.
     - Then the Source Viewer has the focus.
   - With clips on more than one track, the clip on the highest video track is the target (p. 1032).
-    - A lower clip at the playhead becomes the target when it is selected.
+    - A lower clip at the playhead becomes the target when it is selected. This holds also on a track with Auto Select off.
     - Match Frame skips the tracks with Auto Select off (p. 906).
     - Auto Select off on the tracks above, or Option and a click on the Auto Select of its track, also targets a lower clip (p. 1032).
     - Match Frame skips a title on the top video track. The highest clip under the title is the target.
@@ -161,7 +161,6 @@
   - With a compound clip in the Source Viewer, a match from the timeline first looks for the same source frame in that compound clip.
   - With a compound clip in the Source Viewer, a match to the timeline first looks for a copy of that compound clip. Then it looks for its source clip.
   - vidcut: `viewer.match_frame` does Match Frame. With `clip`, it matches that clip, as Alt and a double-click do. With `inner`, it does Match Frame to Source Clip.
-  - vidcut: a selected clip at the playhead is the target, also on a track with Auto Select off.
   - vidcut: with sound clips on two tracks, the clip on the lowest audio track is the target.
   - vidcut: a generator and an adjustment clip are never the target either.
   - vidcut: F on a compound clip marks the range that the timeline clip uses.

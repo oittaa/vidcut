@@ -209,10 +209,11 @@
   - A clip of a rippled track inside the cut range goes. It is not on the clipboard.
   - vidcut: `edit.cut` with `across` does it. The playhead moves as after Delete on the Edit page (§8.4).
 - Edit > Paste Insert (Ctrl+Shift+V) pastes the copied clips as an insert at the playhead (p. 953).
-  - The clips after the playhead move right to make room. Only the tracks with Auto Select on move.
-  - The pasted clips are selected.
-  - vidcut: each unlocked track with Auto Select on opens at the playhead. Sync Lock does not change it.
-  - vidcut: the clips go to their tracks by the Auto Select rule of Paste. A track that takes a pasted clip opens too.
+  - The clips after the playhead move right to make room.
+  - The clips go to their tracks by the Auto Select rule of Paste. With Auto Select off on V1, the picture goes to V2 and the sound to A1.
+  - A track with Sync Lock on and Auto Select off opens too. Its clip at the playhead is cut, and the part after it moves right. A gap stays.
+  - The pasted clips are selected. The playhead goes to the end of the paste. One undo takes back the paste.
+  - vidcut: each unlocked track with Auto Select or Sync Lock on opens at the playhead. A track that takes a pasted clip opens too.
   - vidcut: the room is the length from the start of the first copied clip to the end of the last.
   - vidcut: `edit.paste` with `insert` and `across` does it.
 - vidcut: the Edit menu has Cut, Copy, Paste, Ripple Cut and Paste Insert. Ripple Cut and Paste Insert act only on the Edit page.
