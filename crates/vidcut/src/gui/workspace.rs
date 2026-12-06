@@ -2108,6 +2108,7 @@ impl Workspace {
                 || self.copy_curve_keys(cut)
                 || self.copy_editor_keys(cut)
                 || self.copy_line_keys(cut)
+                || self.copy_automation(cut)
             {
                 continue;
             }
@@ -2133,7 +2134,11 @@ impl Workspace {
                 self.send(method, json!({ "cues": cues }));
             }
         }
-        if fired.pressed(Action::Paste) && !self.paste_curve_keys() && !self.paste_editor_keys() {
+        if fired.pressed(Action::Paste)
+            && !self.paste_curve_keys()
+            && !self.paste_editor_keys()
+            && !self.paste_automation()
+        {
             let insert = self.effects_page.page == Page::Cut && self.snap.clipboard > 0;
             self.send("edit.paste", json!({ "insert": insert }));
         }
@@ -2464,8 +2469,10 @@ impl Workspace {
         }
         let all = fired.pressed(Action::SelectAll);
         let nothing = fired.pressed(Action::SelectNothing);
-        let taken =
-            (all || nothing) && (self.select_curve_keys(all) || self.select_editor_keys(all));
+        let taken = (all || nothing)
+            && (self.select_curve_keys(all)
+                || self.select_editor_keys(all)
+                || (!self.pool_takes_keys() && self.select_automation(all)));
         let (all, nothing) = match taken {
             true => (false, false),
             false => (all, nothing),

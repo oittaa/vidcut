@@ -42,6 +42,7 @@ pub enum Gesture {
         compound: String,
         name: String,
         len: i64,
+        nested: bool,
     },
     Scrub {
         drag_content: bool,
@@ -457,9 +458,12 @@ impl Drag {
                 &under,
                 &hovered,
             ),
-            Gesture::Compound { compound, len, .. } => {
-                compound_preview(ctx, pos, compound, *len, &under, &hovered)
-            }
+            Gesture::Compound {
+                compound,
+                len,
+                nested,
+                ..
+            } => compound_preview(ctx, pos, (compound, *nested), *len, &under, &hovered),
             Gesture::Bin { .. }
             | Gesture::Volume { .. }
             | Gesture::Key { .. }
@@ -1031,17 +1035,24 @@ fn media_preview(
 fn compound_preview(
     ctx: &Ctx,
     pos: Pos2,
-    compound: &str,
+    (compound, nested): (&str, bool),
     len: i64,
     under: &Option<String>,
     hovered: &dyn Fn(&str) -> Duration,
 ) -> Preview {
     let has_video = ctx
         .project
-        .pooled_compound(compound)
+        .compound(compound)
         .is_some_and(|k| k.has_picture() || !k.has_sound());
-    let source = json!({ "compound": compound });
+    let source = compound_source(compound, nested);
     source_preview(ctx, pos, source, (len, has_video), under, hovered)
+}
+
+pub(crate) fn compound_source(compound: &str, nested: bool) -> Value {
+    match nested {
+        true => json!({ "timeline": compound }),
+        false => json!({ "compound": compound }),
+    }
 }
 
 fn source_preview(

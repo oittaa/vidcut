@@ -716,15 +716,20 @@ fn clip(
                     .as_ref()
                     .map(|g| vidcut_core::generators::name(g).to_string())
             })
-            .or_else(|| p.clip_compound(c).map(vidcut_core::otio::compound_kind))
+            .or_else(|| (p.clip_compound(c)).map(|k| vidcut_core::otio::compound_kind(p, k)))
             .unwrap_or_default();
         let told = c.audio.is_some() && assets.transcribed.contains(&c.media);
         let multicam = c.angle.is_some() && p.clip_compound(c).is_some_and(|k| k.multicam);
-        let badges = f32::from(u8::from(told) + u8::from(multicam));
+        let nested =
+            (c.compound.as_deref()).is_some_and(|id| vidcut_core::ops::nested::is_nested(p, id));
+        let badges = f32::from(u8::from(told) + u8::from(multicam) + u8::from(nested));
         let room = x1 - left - 16.0 * badges - flag_room;
         let mut label = elide(&name, ((room - 8.0) / 6.5).max(3.0) as usize);
         if multicam {
             label = format!("{} {label}", egui_phosphor::regular::SQUARES_FOUR);
+        }
+        if nested {
+            label = format!("{} {label}", egui_phosphor::regular::FILM_STRIP);
         }
         if told {
             label = format!("{} {label}", egui_phosphor::regular::CHAT_TEXT);

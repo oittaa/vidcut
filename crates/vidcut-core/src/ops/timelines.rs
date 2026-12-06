@@ -239,6 +239,7 @@ pub fn delete(p: &mut Project, timelines: &[String]) -> Result<Vec<String>> {
     if !ids.is_empty() {
         super::compound::close_all(p)?;
     }
+    super::nested::offline(p, &ids);
     let open = p.open_id().map(str::to_string);
     let next = open.as_ref().filter(|o| ids.contains(o)).and_then(|o| {
         let at = p.timelines.iter().position(|t| &t.id == o)?;

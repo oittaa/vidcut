@@ -3965,6 +3965,8 @@ fn plan_lanes(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec
     if a < 0 || b <= a {
         return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
     }
+    let lowered = crate::ops::nested::lowered(p);
+    let p = lowered.as_ref().unwrap_or(p);
     let offline = offline(p);
     let p = offline.as_ref().unwrap_or(p);
     let grouped = grouped(p);

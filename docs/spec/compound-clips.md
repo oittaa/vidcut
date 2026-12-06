@@ -1,4 +1,4 @@
-# Compound clips
+# Compound clips and nested timelines
 
 ### 8.18 Compound clips (pp. 1052–1054, 1126)
 
@@ -216,3 +216,54 @@ The Edit page has them (p. 1052).
   - Each section plays at its own speed, in its picture and in its sound, as on a plain clip.
   - vidcut gives an edit to the picture and to the sound of the compound clip.
   - An OTIO file holds them as a `TimeEffect` on the `Stack`, as on a clip. Its source positions count from the start of the compound clip.
+
+### 8.38 Nested timelines (pp. 1055–1058)
+
+- A timeline, whole or a part of it, can go into another timeline (p. 1055).
+- A nested timeline has a badge to the left of its name (pp. 1055–1056).
+- A timeline edits as any clip (p. 1056):
+  - a drag into a timeline or onto the edit overlay;
+  - the edit buttons of the toolbar and their keys.
+- A double-click on a timeline in the Media Pool, or Return, opens it in the timeline (p. 1056).
+- For In and Out, a timeline goes into the Source Viewer by a drag (p. 1056).
+- The Filmstrip of the Media Pool also sets In and Out of a timeline (p. 1056).
+- A double-click on a nested timeline opens it in the Source Viewer (p. 1056).
+- Open in Timeline on a nested timeline opens its timeline. No path bar shows (p. 1056).
+- An edit in the timeline does not change the length of its nested copies. A part that is trimmed or deleted plays black in them (p. 1056).
+- Swap Timeline and Source Viewer (Ctrl+Page Up) swaps the timeline of the Source Viewer and the open timeline (p. 1056).
+- Create Timeline Using Selected Clips with timelines selected makes a timeline of nested timelines (p. 1056).
+- Decompose Compound Clips On Edit also puts the clips of a timeline on the timeline (pp. 1056, 1058).
+- Mark Clip (X) on a timeline in the Source Viewer marks the clip at the playhead (p. 1057).
+- Decompose in Place works on one or more nested timelines. Missing video, audio and subtitle tracks are added (pp. 1057–1058).
+- A nested timeline is one clip on the Fusion page and on the Color page (p. 1058).
+- Its sound is Main 1 of its timeline, with the Sub and Aux routing of that timeline (p. 1058).
+- Match Frame works with nested timelines (p. 1058).
+- **Resolve:**
+  - A timeline that is edited in is one clip on V1 and one on A1, linked. Its inner tracks do not change this.
+  - Its length is its In to Out, else the whole timeline.
+    - The marks of the timeline in the Media Pool and its own In and Out are one pair. A change of one changes the other.
+    - The frames of the marks count from the first frame of the timeline.
+  - After the timeline gets longer, its nested clip keeps its length. Its end can then be trimmed out to the new end, on V1 and A1 together.
+  - After the timeline gets shorter, the end of its nested clip can be trimmed out to the old end of the timeline. Past the new end, it has no picture and no sound.
+  - Remove Timeline in the Media Pool, or Shift+Backspace, asks "Delete Selected Timeline?" with Cancel and Delete. The dialog does not tell that the timeline is nested.
+    - After Delete, each nested clip of the timeline stays on V1 and A1, with its name, place and length.
+    - The nested clip is then offline. It is red, its thumbnails show "?", and the viewer shows Media Offline.
+  - The nested clip shows the subtitles of its timeline. The subtitle text takes no grade.
+  - The nested clip shows the timeline grade of its timeline, in the viewer and in the thumbnails.
+  - A timeline with another frame rate keeps its length in seconds.
+  - In a UHD timeline, a nested timeline of another frame size fills the frame with no bars. Scaling Fit and Stretch on the nested clip give the same.
+  - Create Timeline Using Selected Clips with only timelines selected puts them in the sort order of the Media Pool. The order of the clicks does not count.
+  - An OTIO export holds a nested timeline as a `Stack` with the `Sequence Type` `Timeline Clip`, on the video and the audio track.
+    - The `Stack` has the name of the timeline and holds all its tracks.
+    - Its `source_range` starts at 0, also with another start timecode.
+    - The import of such a `Stack` gives an offline clip with the name of the timeline: [Resolve's OTIO files](../gotchas.md#resolves-otio-files).
+- **vidcut:**
+  - The edits of [§7.2](edit-functions.md#72-edit-functions) take `timeline`, by id or by name. Without `range`, they take its In to Out, else all of it.
+  - A drag of a timeline from the Media tab edits it.
+  - A timeline cannot go into itself or into a timeline that it holds. The edit is refused.
+  - A deleted timeline leaves each nested clip as a clip with no media, with the name of the timeline ([interchange](interchange.md#decisions)). Undo brings the timeline back, and its nested clips with it.
+  - `compound.open` with a nested timeline opens its timeline. The clip menu has Open in Timeline.
+  - `edit.decompose` and Decompose Compound Clips On Edit give the clips new ids.
+  - OTIO export writes a nested timeline as Resolve does. The `vidcut` metadata of the clip names its timeline.
+  - OTIO import makes a timeline from each `Stack` with the `Sequence Type` `Timeline Clip`, and nests it.
+  - The badge is a film strip.
