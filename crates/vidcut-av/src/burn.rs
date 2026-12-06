@@ -1,4 +1,4 @@
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 use cosmic_text::{
     Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Color, Fallback, Family, Font, FontSystem,
@@ -804,21 +804,74 @@ const LINES_BYTES: usize = 64 << 20;
 
 const LINE_ENTRY_BYTES: usize = 4 << 10;
 
-fn lines() -> MutexGuard<'static, ByBytes<Line, Laid>> {
-    static LINES_KEPT: Mutex<ByBytes<Line, Laid>> = Mutex::new(ByBytes::new());
-    LINES_KEPT.lock().unwrap_or_else(|e| e.into_inner())
+struct Lines {
+    kept: ByBytes<Line, Laid>,
+    building: Vec<Line>,
+}
+
+struct LineStore {
+    inner: Mutex<Lines>,
+    ready: Condvar,
+}
+
+fn line_store() -> &'static LineStore {
+    static LINES_KEPT: OnceLock<LineStore> = OnceLock::new();
+    LINES_KEPT.get_or_init(|| LineStore {
+        inner: Mutex::new(Lines {
+            kept: ByBytes::new(),
+            building: Vec::new(),
+        }),
+        ready: Condvar::new(),
+    })
+}
+
+struct BuildingLine<'a> {
+    store: &'a LineStore,
+    line: Option<Line>,
+}
+
+impl Drop for BuildingLine<'_> {
+    fn drop(&mut self) {
+        if let Some(line) = self.line.take() {
+            let mut inner = self.store.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(at) = inner.building.iter().position(|l| *l == line) {
+                inner.building.swap_remove(at);
+            }
+            self.store.ready.notify_all();
+        }
+    }
 }
 
 fn laid_line(line: Line, look: &Typeset) -> Option<Laid> {
-    if let Some(laid) = lines().get(&line) {
-        return Some(laid.clone());
+    let store = line_store();
+    {
+        let mut inner = store.inner.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(laid) = inner.kept.get(&line) {
+                return Some(laid.clone());
+            }
+            if !inner.building.contains(&line) {
+                inner.building.push(line.clone());
+                break;
+            }
+            inner = store.ready.wait(inner).unwrap_or_else(|e| e.into_inner());
+        }
     }
+    let mut guard = BuildingLine {
+        store,
+        line: Some(line),
+    };
     let laid = lay_out(look)?;
     let pixels = laid.sprite.as_ref().map_or(0, |s| s.rgba.len());
     let bytes = pixels * size_of::<[f32; 4]>() + LINE_ENTRY_BYTES;
-    let mut kept = lines();
-    kept.insert(line, laid.clone(), bytes);
-    kept.fit(LINES_BYTES);
+    let line = guard.line.take().expect("claimed above");
+    let mut inner = store.inner.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(at) = inner.building.iter().position(|l| *l == line) {
+        inner.building.swap_remove(at);
+    }
+    inner.kept.insert(line, laid.clone(), bytes);
+    inner.kept.fit(LINES_BYTES);
+    store.ready.notify_all();
     Some(laid)
 }
 
@@ -2853,5 +2906,47 @@ mod tests {
             ..Piece::default()
         });
         assert_eq!((d.lines.len(), d.pops.len()), (0, 1));
+    }
+
+    #[test]
+    fn concurrent_draws_of_one_line_return_the_same_sprites() {
+        let barrier = std::sync::Barrier::new(4);
+        let style = SubtitleStyle::default();
+        let pieces = vec![
+            Piece {
+                text: "Concurrent ".into(),
+                ..Piece::default()
+            },
+            Piece {
+                text: "pop".into(),
+                popped: true,
+                ..Piece::default()
+            },
+        ];
+        let results: Vec<Drawing> = std::thread::scope(|s| {
+            let handles: Vec<_> = [1.05, 1.10, 1.15, 1.20]
+                .into_iter()
+                .map(|pop| {
+                    let barrier = &barrier;
+                    let style = &style;
+                    let pieces = &pieces;
+                    s.spawn(move || {
+                        let shown = Shown {
+                            pieces: pieces.clone(),
+                            spoken: Some(1),
+                            step: Some(0),
+                            pop,
+                        };
+                        barrier.wait();
+                        draw(&[(&shown, Place::Bottom)], 320, 180, style)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        for d in &results {
+            assert_eq!((d.lines.len(), d.pops.len()), (1, 1));
+            assert_eq!(d.lines, results[0].lines);
+        }
     }
 }

@@ -59,6 +59,7 @@ The values in the Priority column:
 | `vidcut-play-video`, `vidcut-play-audio`, `vidcut-play-windows` | `Player::new`; windows once followed | the decoding, mix and two-up windows of an engine | inherited |
 | `vidcut-audio-out` | `CpalOutput`, `PacedOutput` | the stream of the device, or paced silence | inherited |
 | `vidcut-encode` | `Worker::spawn` | the encoders and muxer of an output | starter's |
+| `vidcut-burn-N` | `Subtitles::burn_ahead` | burned-in subtitle pictures drawn ahead during export | starter's |
 | `vidcut-open` | `Ahead::start` | opens sources ahead | starter's |
 | `vidcut-light-N`, `vidcut-scenes` | `Lights::analysis`, `analysis::picture_stats` | HDR light; frame scores | starter's |
 | `vidcut-pyramid` | `stabilize::measure` on the CPU, per frame | the gray picture and the pyramid of the next frame, while the pair before it is measured | starter's |

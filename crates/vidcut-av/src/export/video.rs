@@ -2396,7 +2396,16 @@ impl VideoFrames {
         style: SubtitleStyle,
         timeline_height: u32,
     ) -> Self {
-        self.subtitles.burned(&cues, &style);
+        let (w, h, _) = self.maker.out();
+        let frames = self.pieces.iter().map(VideoPiece::frames).sum();
+        self.subtitles.burn_ahead(
+            &cues,
+            &style,
+            self.fps.as_f64(),
+            (w, h),
+            timeline_height,
+            frames,
+        );
         self.timeline_height = timeline_height;
         self
     }
@@ -2699,6 +2708,9 @@ impl VideoFrames {
     pub fn skip_frame(&mut self) -> Result<bool> {
         let skipped = self.next(Take::Pass)?.is_some();
         self.drawn += i64::from(skipped);
+        if skipped {
+            self.subtitles.skip_to(self.drawn);
+        }
         Ok(skipped)
     }
 
@@ -2710,6 +2722,9 @@ impl VideoFrames {
                 ));
             }
             self.drawn += 1;
+        }
+        if frames > 0 {
+            self.subtitles.skip_to(self.drawn);
         }
         Ok(())
     }
