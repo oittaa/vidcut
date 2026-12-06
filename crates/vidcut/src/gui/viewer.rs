@@ -576,7 +576,7 @@ impl Workspace {
         {
             let media = media.to_string();
             let range = self.marked_range(&media);
-            self.start_media_drag((&media, range), Vec::new(), press);
+            self.start_media_drag((&media, range), Vec::new(), 0, press);
             if mode == ViewerMode::SourceClip
                 && let Some(d) = &mut self.timeline.drag
             {
@@ -601,7 +601,7 @@ impl Workspace {
             use vidcut_core::ops::compound::{host_span, marked};
             let (a, b) = host_span(&p, k, marked(&p, k));
             let (id, name) = (k.id.clone(), k.name.clone());
-            self.start_compound_drag(&id, &name, b - a, press);
+            self.start_compound_drag((&id, false), &name, b - a, press);
         }
         let video = self.picture;
         let (played, offline) =

@@ -58,6 +58,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - The clip under the playhead on the destination track gives the length (p. 983). A timeline In and Out give it instead (p. 985).
   - On an empty track with no timeline marks, all of the source goes in (p. 985).
   - It does not ripple (p. 983).
+  - The destination controls of the Source Track Selector give the tracks of the picture and the sound (p. 983).
   - F11, the Replace Clip button of the toolbar and the Replace item of the Timeline Viewer overlay make it (p. 984).
   - The source In and Out do not count. The new clip can start before the source In or go past the source Out.
   - With too few source frames, the new clip stops at the first or the last frame of the source. The rest of the old clip stays, with its own frames.
@@ -68,6 +69,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: a gap before the first clip starts at frame 0. Past the last clip, the new clip has the rest of the source.
   - vidcut: on an empty track, the edit is refused when the clip would start before frame 0.
   - vidcut: the marks clear.
+  - vidcut: the frames of `media.leave_out` do not go in, as with the other edits.
   - vidcut: a pool clip dropped on the Replace item gives its In as the source frame. When the Source Viewer shows that clip, its playhead gives the frame.
 - **Split marks** (p. 977):
   - The leftmost split In of the source goes on the playhead. The other split In is offset to the right (p. 977).
@@ -523,6 +525,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: the Timeline Viewer of the Edit page shows the overlay during a drag of a pool item or a source clip.
     - An item makes the edit of its button, at the playhead. A script sends the same request.
     - Replace makes the Replace edit (§7.2). vidcut does not have the preference for the last edit.
+    - With several pool clips in the drag, an item makes its edit with the dragged clip ([todo](../todo/edit-page.md)).
 - **D15. Playhead after an edit function.**
   - After an edit function, the playhead moves to the frame after the new clips.
     - The edit functions are Smart Insert, Insert, Append, Overwrite, Ripple Overwrite, Fit to Fill, Place On Top, Close Up and Paste.

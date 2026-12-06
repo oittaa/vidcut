@@ -27,6 +27,7 @@ pub mod inserts;
 pub mod keyframes;
 pub mod linked;
 pub mod motion;
+pub mod nested;
 pub mod normalize;
 pub mod parts;
 pub mod picture;
@@ -445,7 +446,7 @@ fn lead_sound(m: &Media, k: usize) -> ClipAudio {
 
 fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
     let k = p
-        .pooled_compound(cid)
+        .source_compound(cid)
         .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;
     let video = !src.audio_only && (k.has_picture() || !k.has_sound());
     if !video && (src.video_only || !k.has_sound()) {
@@ -946,15 +947,23 @@ pub fn replace_clip(p: &mut Project, src: &Source, at: i64, aligned: i64) -> Res
     if last <= first {
         return Err(Error::invalid("the media has no frames for the range"));
     }
-    p.marks = Default::default();
-    overwrite_block(
-        p,
-        &[Source {
-            range: (first, last),
+    let left_out = (p.media(&src.media))
+        .map(|m| p.left_out_frames(m, src.phase))
+        .unwrap_or_default();
+    let kept: Vec<Source> = crate::model::uncovered(first, last, &left_out)
+        .into_iter()
+        .map(|range| Source {
+            range,
             ..src.clone()
-        }],
-        at - (aligned - first),
-    )
+        })
+        .collect();
+    if kept.is_empty() {
+        return Err(Error::invalid(
+            "every frame of the range is left out (media.leave_out)",
+        ));
+    }
+    p.marks = Default::default();
+    overwrite_block(p, &kept, at - (aligned - first))
 }
 
 fn gap_around(t: &Track, at: i64) -> (Option<i64>, Option<i64>) {
@@ -2305,7 +2314,7 @@ pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result
     ripple_across(p, edges, by, &[])
 }
 
-fn edit_near(p: &Project, t: &Track, at: i64) -> Option<i64> {
+fn edit_near(p: &Project, t: &Track, at: i64, least: i64) -> Option<i64> {
     let fps = p.fps();
     let edits = || {
         let start = t.clips.first().map(|_| 0);
@@ -2313,7 +2322,7 @@ fn edit_near(p: &Project, t: &Track, at: i64) -> Option<i64> {
         start
             .into_iter()
             .chain(cuts)
-            .filter(|&x| (x - at).abs() * fps.den() <= fps.num())
+            .filter(|&x| (x - at).abs() * fps.den() <= fps.num() && x >= least)
     };
     (edits().filter(|&x| x <= at).max()).or_else(|| edits().filter(|&x| x > at).min())
 }
@@ -2351,13 +2360,17 @@ fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[Stri
     else {
         return Ok(());
     };
+    let least = match edge {
+        Edge::Tail => (-by).max(0),
+        Edge::Head => 0,
+    };
     for ti in 0..p.tracks.len() {
         let home = taken.iter().find(|(t, ..)| *t == p.tracks[ti].id);
         if p.tracks[ti].locked || (home.is_none() && !p.tracks[ti].sync_lock) {
             continue;
         }
         let edit = (home.is_none() && !cut.contains(&p.tracks[ti].id))
-            .then(|| edit_near(p, &p.tracks[ti], was))
+            .then(|| edit_near(p, &p.tracks[ti], was, least))
             .flatten()
             .map(|x| match edge {
                 Edge::Tail => x,

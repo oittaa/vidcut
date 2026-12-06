@@ -835,7 +835,7 @@ impl Workspace {
                 {
                     self.compound_click = None;
                     let (a, b) = compound::host_span(p, k, compound::marked(p, k));
-                    self.start_compound_drag(&k.id, &k.name, b - a, press);
+                    self.start_compound_drag((&k.id, false), &k.name, b - a, press);
                 }
                 r.context_menu(|ui| {
                     if ui.button("Open in Viewer").clicked() {
@@ -2160,8 +2160,9 @@ impl Workspace {
             if all.is_empty() {
                 return;
             }
+            let grab = all.iter().position(|(id, _)| *id == m.id).unwrap_or(0);
             let (first, range) = all.remove(0);
-            self.start_media_drag((&first, range), all, press);
+            self.start_media_drag((&first, range), all, grab, press);
             return;
         }
         if resp.double_clicked() {

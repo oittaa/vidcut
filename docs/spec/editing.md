@@ -53,12 +53,12 @@
       - With two clips selected, Ctrl+Up starts from the upper clip on the screen, and Ctrl+Down from the lower clip.
         - On the audio tracks, the lower clip is on the track with the higher number.
       - With a video clip and an audio clip selected, both keys start from the video clip.
+        - When the video clip has no clip in that direction, they start from the audio clip. With none from either, the selection stays.
+        - The order of the clicks, the starts of the clips and the track numbers have no effect.
       - With two video clips and an audio clip selected, Ctrl+Up starts from the upper video clip, and Ctrl+Down from the lower one.
         - Without a clip in that direction, they start from the audio clip. The other video clip is not used.
       - With Linked Selection on and two linked pairs selected, Ctrl+Up starts from the upper video clip. Ctrl+Down starts from the audio clip on the highest audio track.
       - The timeline scrolls to show the new clip.
-        - When the video clip has no clip in that direction, they start from the audio clip. With none from either, the selection stays.
-        - The order of the clicks, the starts of the clips and the track numbers have no effect.
     - Clips of the same start go in the order V1, A1, V2, A2, V3. Ctrl+Left goes in the reverse order.
       - The track number comes first. For one number, the video track comes before the audio track.
       - The order in which the tracks were made has no effect.
@@ -97,7 +97,7 @@
   - With the Trim tool, a new In or Out ripples all tracks, also for a clip that is not on V1.
     - A locked track does not change, and the ripple is not refused. A linked clip on an unlocked track still changes and goes out of sync.
     - Each other track takes the frames out, or opens the room, at an edit within 1 second of the old Out or In. A drag of the Trim tool does the same (§8.6).
-    - A track with no edit within 1 second does not change, and its later clips go out of sync.
+    - For a new Out, a track with no edit within 1 second does not change, and its later clips go out of sync.
       - This is a fault ([gotchas](../gotchas.md#resolves-edits)). vidcut cuts the clip there, as a drag does.
   - Each new mark is one undo step. The undo also gives back the marks in the Source Viewer.
   - The timeline playhead does not move.
@@ -354,6 +354,7 @@
       - vidcut: an edit at or before the old Out or In comes before a nearer edit after it ([todo](../todo/edit-page.md)).
       - vidcut: an edit after the old Out or In counts when no edit before it is within 1 second.
       - vidcut: a longer In opens a gap at that edit.
+      - vidcut: for a shorter Out, an edit with fewer frames before it than the trim does not count.
     - A track with no edit within 1 second is cut at the trim point. The trimmed frames come out of the clip there, or a gap opens there.
     - Trim Start and Trim End use the edge of the trimmed clip on the tracks with Auto Select on. Their clips there are cut to the playhead first.
   - vidcut: with the Trim tool, the upper half of a clip slips it, and the lower half slides it.

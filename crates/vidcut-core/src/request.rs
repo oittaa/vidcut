@@ -1112,14 +1112,16 @@ pub enum Request {
     },
     /// Delete timelines. When the open one goes, the timeline made before
     /// it opens, else the one after it. After the last one, no timeline is
-    /// open, and the frame rate of the project can change again.
+    /// open, and the frame rate of the project can change again. Each
+    /// nested clip of a deleted timeline stays, offline, with its name.
     #[serde(rename = "timeline.delete")]
     TimelineDelete { timeline: OneOrMany<String> },
     /// Change a timeline's settings. Default: the open timeline.
     #[serde(rename = "timeline.set")]
     TimelineSet(TimelineSet),
     /// Open a compound clip into the timeline: pass `clip` (on the timeline)
-    /// or `compound` (from the Media tab).
+    /// or `compound` (from the Media tab). A nested timeline (`clip`) opens
+    /// its timeline, with no path.
     #[serde(rename = "compound.open")]
     CompoundOpen {
         #[serde(default)]
@@ -1600,9 +1602,10 @@ pub enum Request {
         /// takes out, or gets the room that it adds, at the edge of its own
         /// trimmed clip. Another track does it at an edit within 1 second of
         /// the old Out or In of `clip`: the last edit at or before it, else
-        /// the first edit after it. Without such an edit, it does it at the
-        /// trim point, and a clip across those frames is cut. Not with
-        /// `ripple` false.
+        /// the first edit after it. For a shorter Out, an edit with fewer
+        /// frames before it than the trim does not count. Without such an
+        /// edit, it does it at the trim point, and a clip across those
+        /// frames is cut. Not with `ripple` false.
         #[serde(default)]
         across: bool,
         /// With `across`: more clip edges at the same frame that trim in
@@ -2531,8 +2534,9 @@ pub enum Request {
         value: Option<f64>,
     },
     /// Change the points of automation of an audio track at the times
-    /// `at`: their value, or `by` an amount, or move one point `to` a time
-    /// between the points before and after it.
+    /// `at`: their value, or `by` an amount, or move them `shift` frames,
+    /// or move one point `to` a time between the points before and after
+    /// it.
     #[serde(rename = "automation.set")]
     AutomationSet {
         /// The audio track (`A1`).
@@ -2551,6 +2555,11 @@ pub enum Request {
         /// The new time of the point.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<TimeSpec>,
+        /// Moves the points by this many frames, later when positive. A
+        /// shift that puts a point before frame 0 or past a point that
+        /// does not move is refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shift: Option<i64>,
     },
     /// Remove points of automation of an audio track: those at the times
     /// `at`, those in `range`, or all points of the control. Without
@@ -2599,6 +2608,59 @@ pub enum Request {
         /// The drawn points, in any order. Of two points on one frame, the
         /// later one stays.
         points: Vec<crate::automation::Point>,
+    },
+    /// Copy points of automation of an audio track, as Ctrl+C does: those
+    /// in `range` with the values of the line at its start and its end,
+    /// or those at the times `at`. Without both, all points of the
+    /// control. Returns the `track` and the copy (`automation`), with its
+    /// frames from its start. The GUI keeps the copy for
+    /// `automation.paste`.
+    #[serde(rename = "automation.copy")]
+    AutomationCopy {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The times of the points.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<OneOrMany<TimeSpec>>,
+        /// A range of the line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<RangeSpec>,
+    },
+    /// Cut points of automation of an audio track, as Ctrl+X does: copy
+    /// them as `automation.copy` does, then remove them as
+    /// `automation.remove` does. The values at the start and the end of a
+    /// range stay.
+    #[serde(rename = "automation.cut")]
+    AutomationCut {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The times of the points.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<OneOrMany<TimeSpec>>,
+        /// A range of the line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<RangeSpec>,
+    },
+    /// Paste copied automation on an audio track, as Ctrl+V does. The
+    /// points from the first to the last pasted frame go, and the pasted
+    /// points take their place. A point one frame before them and one
+    /// frame after them keeps the line there. Returns the first and the
+    /// last pasted frame.
+    #[serde(rename = "automation.paste")]
+    AutomationPaste {
+        /// The audio track (`A1`).
+        track: String,
+        /// The time of the start of the copy. Left out, the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// The copy, as `automation.copy` gives it. Left out, the GUI's
+        /// clipboard.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        automation: Option<crate::automation::CopiedLine>,
     },
     /// Record a pass of automation: the moves of the controls of audio
     /// tracks while the timeline played, as the project's Mode, Touch, On
@@ -10035,8 +10097,8 @@ impl GeneratorSettings {
 /// an adjustment clip, and where.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SourceParams {
-    /// Media id (`m1`). Omitted when `tape`, `generator`, `compound` or
-    /// `adjustment` is set.
+    /// Media id (`m1`). Omitted when `tape`, `generator`, `compound`,
+    /// `timeline` or `adjustment` is set.
     #[serde(default)]
     pub media: String,
     /// A compound clip of the Media tab (by id or name) as the source. It goes
@@ -10044,6 +10106,11 @@ pub struct SourceParams {
     /// with `compound`) pick the part, as for a media item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compound: Option<String>,
+    /// A timeline (by id or name) as the source: it goes in as a nested
+    /// timeline, as a compound clip does. Default: its In to Out, else all
+    /// of it. The open timeline and a timeline that holds it are refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<String>,
     /// Edit the Source Tape In–Out span instead of one media item. Both marks
     /// must be set.
     #[serde(default)]
@@ -12738,6 +12805,7 @@ impl Request {
                     | Self::BusList {}
                     | Self::VcaList {}
                     | Self::AutomationList { .. }
+                    | Self::AutomationCopy { .. }
                     | Self::BinsList {}
                     | Self::MarksGet { .. }
                     | Self::KeyframesList { .. }
