@@ -4732,7 +4732,8 @@ impl Workspace {
             }
             self.clip_angle_menu(ui, c);
         }
-        if self.effects_page.page == Page::Edit && vidcut_core::ops::takes::able(c).is_ok() {
+        let able = (self.project()).is_some_and(|p| vidcut_core::ops::takes::able(p, c).is_ok());
+        if self.effects_page.page == Page::Edit && able {
             ui.separator();
             if ui.button("Take Selector").clicked() {
                 self.open_takes(c);

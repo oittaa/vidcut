@@ -472,6 +472,14 @@ Take selectors:
 - `ops::takes::problem` checks the takes of each clip in `validate::violations`.
 - The GUI draws an open take selector over its clip (`TakePanel`). While it is open, the timeline takes no clicks.
 
+Take selectors:
+
+- `Clip::takes` holds the takes. The clip itself is the take in use. Playback, the render and the edits then need no change.
+- `Takes::length` is the length of the take selector, and `Takes::out` is the end of the take in use.
+  - `ops::takes` reads a trim of the clip from them at the next take request.
+- The linked sound clips follow the picture: its media, its source position and its length (`ops::takes`).
+- OTIO export puts the `Takes` of a clip in its `vidcut` metadata. Only the import of a vidcut project keeps them (`ops::takes::kept`).
+
 Media fields:
 
 - `camera` is the name of the camera, as text (spec §3). The file does not give it, and `media.set` sets it.

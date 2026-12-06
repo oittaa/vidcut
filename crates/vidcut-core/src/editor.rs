@@ -9328,7 +9328,7 @@ fn place_imported(
                 color_group: c.color_group.clone().filter(|_| keep_ids),
                 angle: c.compound.as_ref().and_then(|ic| ic.angle),
                 versions: c.versions.clone(),
-                takes: None,
+                takes: c.takes.clone().filter(|_| keep_ids),
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -9495,7 +9495,7 @@ fn place_imported(
             color_group: c.color_group.clone().filter(|_| keep_ids),
             angle: None,
             versions,
-            takes: None,
+            takes: c.takes.clone().filter(|_| keep_ids),
         });
         placed.insert(track_of(&c.track));
     }
@@ -10443,6 +10443,7 @@ pub fn open_otio(
         &mut warnings,
     );
     p.marks = t.marks.clone();
+    ops::takes::kept(&mut p, &mut warnings);
     let problems = validate::violations(&p);
     if !problems.is_empty() {
         return Err(Error::invalid(format!(

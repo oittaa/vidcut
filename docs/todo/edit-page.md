@@ -52,10 +52,8 @@
 - Measure whether an OTIO file keeps the flags of a clip.
 - Option and a double-click on a clip open a match frame of the clip (p. 947).
 - Nested timelines (pp. 1055–1058).
-- Measure which part of a Media Pool clip becomes a take, and if a take selector changes the linked sound (p. 1051).
-- Measure if Ripple Take is a setting of each take selector, and if it is on at the start (p. 1051).
 - Measure a delete of the take in use, and Take Selector with more than one clip selected (pp. 1051, 4342).
-- Keep the takes of a take selector in an OTIO file.
+- Timelines as takes of a take selector, after nested timelines.
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
 - Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).

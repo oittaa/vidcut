@@ -40,7 +40,7 @@ fn sources(c: &Clip, takes: &Takes) -> Vec<TakeSource> {
     (takes.list.iter().enumerate())
         .map(|(i, t)| match (i + 1 == takes.current, &t.source) {
             (false, Some(s)) => s.clone(),
-            _ => TakeSource::of(c),
+            _ => TakeSource::of(c, takes.frames(c)),
         })
         .collect()
 }
@@ -79,9 +79,9 @@ impl Workspace {
             _ => None,
         };
         let one = one.filter(|_| edit);
-        let able = one
-            .as_ref()
-            .is_some_and(|c| vidcut_core::ops::takes::able(c).is_ok());
+        let able = (one.as_ref()).is_some_and(|c| {
+            (self.project()).is_some_and(|p| vidcut_core::ops::takes::able(p, c).is_ok())
+        });
         if ui
             .add_enabled(able, egui::Button::new("Take Selector"))
             .clicked()

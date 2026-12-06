@@ -239,18 +239,30 @@ The Edit page has them (p. 1050).
   - The trash button at the upper right deletes the picked take.
   - The Ripple Take button is to the left of the trash button.
     - On, a longer or a shorter take moves the clips after it (pp. 1051, 1074).
-    - Off, a longer take writes over the next clip, and a shorter take leaves a gap.
+    - Off, the manual says that a longer take writes over the next clip, and a shorter take leaves a gap.
 - **Finalize Take** (p. 1051) is on the context menu of a closed take selector. The take in use stays as a plain clip, and the other takes go.
 - **Grades and compositions** (p. 1051):
   - The grade and the composition belong to the take selector. Each take shows them.
   - Keyframes count from the start of the take selector. A switch to another take can make them late or early.
+- **Resolve:**
+  - A new take is the marked part of the Media Pool clip, else all of it. It starts at the start of the take selector, and it goes in use.
+  - Only the picture has a take selector. The sound clip that is linked to it has no Take Selector item.
+    - The linked sound clip follows the take in use: its media, its source In and its length.
+  - Ripple Take is off on a new take selector. Each take selector keeps its own setting.
+  - With Ripple Take off, a longer take keeps the length of the take selector. It does not write over the next clip.
+  - With Ripple Take off, a shorter take makes the clip as long as the take. The video and the audio track then have a gap.
+    - A longer take after it gives the length of the take selector again.
+  - Ripple Take on makes the clip as long as the take in use at once. The clips after it move.
+  - The closed take selector shows the name of the take in use.
+  - An OTIO export holds the plain clip of the take in use.
 - **vidcut:**
   - The requests are `take.create`, `take.add`, `take.select`, `take.remove`, `take.slip`, `take.ripple` and `take.finalize`. Each is one undo step.
   - Each take keeps its length and its source frames. At a switch, the clip keeps its settings, its effects and its grade.
   - `take.add` makes a plain clip a take selector. The new take goes in use.
   - `take.add` uses the marks of the source, else all of it. `range` picks another part.
-  - Ripple Take is a setting of each take selector. It is off on a new one.
-  - The take in use stays at a delete. A title, a generator, an adjustment clip and an angle of a multicam clip take no takes.
-  - A take selector changes the frames of its own clip only. A linked clip keeps its frames.
+  - With Ripple Take off, a trim of the closed take selector sets its length. When Ripple Take goes off, the clip's length becomes that length.
+  - The take in use stays at a delete.
+  - A take is media or a compound clip of the Media Pool.
+  - A take with no sound is refused for a picture with a linked sound clip.
   - The Clip menu and the context menu of a clip have Take Selector and Finalize Take on the Edit page.
-  - An OTIO file holds the take in use as a plain clip ([todo](../todo/edit-page.md)).
+  - An OTIO file holds the take in use as a plain clip, as Resolve writes it. The `vidcut` metadata of that clip holds the takes, the take in use and Ripple Take.

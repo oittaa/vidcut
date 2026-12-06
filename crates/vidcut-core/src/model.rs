@@ -3553,11 +3553,24 @@ pub struct Takes {
     pub list: Vec<Take>,
     /// The number of the take in use, from 1.
     pub current: usize,
-    /// Ripple Take: a take of another length moves the clips after the
-    /// clip. Off, a longer take writes over the next clip, and a shorter
-    /// one leaves a gap. Left out when off.
+    /// Ripple Take: the clip is as long as the take in use, and the clips
+    /// after it move. Off, the clip is as long as the take in use up to
+    /// `length`, and a shorter take leaves a gap. Left out when off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ripple: bool,
+    /// The length of the take selector in frames: the longest that a take
+    /// shows with Ripple Take off. A trim of the clip with Ripple Take off
+    /// sets it.
+    pub length: i64,
+    /// The source position after the last frame of the take in use, as
+    /// `source_in` of the clip.
+    pub out: i64,
+}
+
+impl Takes {
+    pub fn frames(&self, c: &Clip) -> i64 {
+        self.out.max(c.source_in + c.duration) - c.source_in
+    }
 }
 
 /// A take of a take selector.
@@ -3583,18 +3596,27 @@ pub struct TakeSource {
     /// As `phase` of a clip. Left out at 0.
     #[serde(default, skip_serializing_if = "is_zero_f64")]
     pub phase: f64,
-    /// Its length on the timeline, in frames.
+    /// Its length in frames: all of it, also where the take selector shows
+    /// less.
     pub duration: i64,
+    /// An adjustment clip. Left out for other clips.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adjustment: bool,
+    /// The angle of a multicam clip. Left out for other clips.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<u32>,
 }
 
 impl TakeSource {
-    pub fn of(c: &Clip) -> Self {
+    pub fn of(c: &Clip, duration: i64) -> Self {
         Self {
             media: c.media.clone(),
             compound: c.compound.clone(),
             source_in: c.source_in,
             phase: c.phase,
-            duration: c.duration,
+            duration,
+            adjustment: c.adjustment,
+            angle: c.angle,
         }
     }
 
@@ -3603,7 +3625,8 @@ impl TakeSource {
         c.compound = self.compound;
         c.source_in = self.source_in;
         c.phase = self.phase;
-        c.duration = self.duration;
+        c.adjustment = self.adjustment;
+        c.angle = self.angle;
     }
 }
 

@@ -1594,13 +1594,15 @@ pub enum Request {
         alone: bool,
     },
     /// Take Selector: make a clip a take selector. Its take 1 is the clip
-    /// itself. Not a title, a generator, an adjustment clip or an angle of a
-    /// multicam clip.
+    /// itself. Not a title, a generator or the sound clip of a linked
+    /// picture: the sound follows the take selector of its picture. Ripple
+    /// Take starts off.
     #[serde(rename = "take.create")]
     TakeCreate { clip: ClipRef },
     /// Add a take to a take selector: media or a compound clip of the Media
     /// Pool. A clip that is not a take selector becomes one. The new take
-    /// goes in use, as with `take.select`. Returns its number as `take`.
+    /// goes in use, as with `take.select`. A picture with a linked sound
+    /// clip takes only a take with sound. Returns its number as `take`.
     #[serde(rename = "take.add")]
     TakeAdd {
         clip: ClipRef,
@@ -1615,10 +1617,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<RangeSpec>,
     },
-    /// Use a take of a take selector. The clip gets the length of the take,
-    /// and keeps its settings, grade and effects. With Ripple Take on, the
-    /// clips after it move. With it off, a longer take writes over the next
-    /// clip, and a shorter one leaves a gap.
+    /// Use a take of a take selector. The clip keeps its settings, grade
+    /// and effects, and its linked sound clips follow. With Ripple Take on,
+    /// the clip gets the length of the take, and the clips after it move.
+    /// With it off, the clip keeps the length of the take selector: a
+    /// shorter take leaves a gap.
     #[serde(rename = "take.select")]
     TakeSelect {
         clip: ClipRef,
@@ -1642,7 +1645,9 @@ pub enum Request {
         take: Option<usize>,
         by: TimeSpec,
     },
-    /// Turn Ripple Take of a take selector on or off.
+    /// Turn Ripple Take of a take selector on or off. On, the clip gets the
+    /// length of the take in use at once, and the clips after it move. Off,
+    /// the clip's length becomes the length of the take selector.
     #[serde(rename = "take.ripple")]
     TakeRipple { clip: ClipRef, on: bool },
     /// Finalize Take: the clip keeps the take in use and stops being a take
