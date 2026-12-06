@@ -1598,10 +1598,17 @@ pub enum ElasticWave {
     Voice,
     /// For music and effects. The pitch stays.
     GeneralPurpose,
+    /// The pitch goes up and down with the speed.
+    Varispeed,
 }
 
 impl ElasticWave {
-    pub const ALL: [Self; 3] = [Self::Off, Self::Voice, Self::GeneralPurpose];
+    pub const ALL: [Self; 4] = [
+        Self::Off,
+        Self::Voice,
+        Self::GeneralPurpose,
+        Self::Varispeed,
+    ];
 
     pub fn is_off(&self) -> bool {
         *self == Self::Off
@@ -1612,6 +1619,7 @@ impl ElasticWave {
             Self::Off => "Off",
             Self::Voice => "Voice",
             Self::GeneralPurpose => "General Purpose",
+            Self::Varispeed => "Varispeed",
         }
     }
 }
@@ -13373,7 +13381,8 @@ impl Clip {
 
     pub fn heard(&self) -> std::borrow::Cow<'_, Clip> {
         let off = self.audio.as_ref().is_some_and(|a| a.elastic_wave.is_off());
-        if !off || self.speed.as_ref().is_none_or(|s| s.sections.len() < 2) {
+        let keyed = self.speed.as_ref().is_some_and(|s| s.sections.len() > 1);
+        if !off || !keyed || self.video || self.is_block() {
             return std::borrow::Cow::Borrowed(self);
         }
         let at = self.sound_at(self.start as f64);

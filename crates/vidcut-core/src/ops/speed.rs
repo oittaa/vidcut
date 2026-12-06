@@ -1,5 +1,5 @@
 use super::keyframes::{Pick, picked_as};
-use super::{Refit, change_speed, check_source, linked, repaced, retimed, split_clip};
+use super::{Refit, change_speed, check_source, clear_range, linked, repaced, retimed, split_clip};
 use crate::error::{Error, Result};
 use crate::model::{Clip, Ease, ElasticWave, Project, Section, Speed};
 use crate::render::source_frame;
@@ -555,27 +555,19 @@ fn grip(p: &Project, id: &str, t: i64, to: i64) -> Result<(Clip, Grip)> {
     }
 }
 
-fn room(p: &Project, c: &Clip, grip: Grip) -> Result<(i64, i64)> {
+fn room(c: &Clip, grip: Grip) -> (i64, i64) {
     let (map, skip) = sections(c);
     let end = skip + c.duration;
     let map = clipped(map, skip, end);
-    let (ti, ci) = super::locate(p, &c.id)?;
-    let clips = &p.tracks[ti].clips;
-    Ok(match grip {
+    match grip {
         Grip::Key(i) => {
             let lo = if i >= 2 { map[i - 1].at } else { skip };
             let hi = map.get(i + 1).map_or(end, |n| n.at);
             (lo - map[i].at, hi - map[i].at)
         }
-        Grip::Head => {
-            let before = ci.checked_sub(1).map_or(0, |b| clips[b].end());
-            (before - c.start, c.duration - 1)
-        }
-        Grip::Tail => {
-            let after = clips.get(ci + 1).map_or(i64::MAX / 4, |n| n.start);
-            (1 - c.duration, after - c.end())
-        }
-    })
+        Grip::Head => (-c.start, c.duration - 1),
+        Grip::Tail => (1 - c.duration, i64::MAX / 4),
+    }
 }
 
 fn line(
@@ -686,7 +678,7 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
     }
     let (mut lo, mut hi) = (i64::MIN, i64::MAX);
     for (c, g) in &targets {
-        let (a, b) = room(p, c, *g)?;
+        let (a, b) = room(c, *g);
         (lo, hi) = (lo.max(a), hi.min(b));
     }
     if lo > hi {
@@ -701,12 +693,16 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
     }
     let mut made = Vec::new();
     for (c, g) in targets {
-        let n = moved(p, &c, g, d, slide)?;
-        made.push((c, n));
+        let mut n = moved(p, &c, g, d, slide)?;
+        let keeps = matches!(g, Grip::Tail) && !ids.contains(&c.id);
+        if keeps {
+            n.duration = c.duration;
+        }
+        made.push((c, n, keeps));
     }
-    for (c, n) in made {
-        let want = n.duration;
-        if repaced(p, &c, n, want, "with this move")? < want {
+    for (c, n, keeps) in made {
+        let got = placed(p, &c, n, "with this move")?;
+        if got < 0 && !keeps {
             return Err(Error::invalid(format!(
                 "{} has no media to play with this move",
                 c.id
@@ -716,40 +712,66 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
     Ok(())
 }
 
+fn placed(p: &mut Project, c: &Clip, n: Clip, how: &str) -> Result<i64> {
+    let (ti, _) = super::locate(p, &c.id)?;
+    if n.start < c.start {
+        clear_range(p, ti, n.start, c.start);
+    }
+    if n.end() > c.end() {
+        clear_range(p, ti, c.end(), n.end());
+    }
+    let want = n.duration;
+    let got = repaced(p, c, n, want, how)?;
+    if got < want {
+        let (ti, ci) = super::locate(p, &c.id)?;
+        p.tracks[ti].clips[ci].duration = got;
+        return Ok(got - want);
+    }
+    Ok(0)
+}
+
+pub fn relength(p: &mut Project, id: &str, off: bool) -> Result<()> {
+    let c = clip_of(p, id)?;
+    if !has_keys(&c) || c.video {
+        return Ok(());
+    }
+    let first = c.sound_at(c.start as f64);
+    let len = if off {
+        (c.sound_at(c.end() as f64) - first).abs().round() as i64
+    } else {
+        let span = c.duration as f64 - 0.5;
+        let most = c.duration.saturating_mul(1000).max(1);
+        (1..=most)
+            .find(|&k| (c.sound_at((c.start + k) as f64) - first).abs() >= span)
+            .unwrap_or(c.duration)
+    };
+    let mut n = c.clone();
+    n.duration = len.max(1);
+    placed(p, &c, n, "with this mode")?;
+    Ok(())
+}
+
 pub fn clear(p: &mut Project, ids: &[String]) -> Result<()> {
     let ties = linked::with_ties(p, ids);
-    let keyed: Vec<String> = ties
+    let keyed: Vec<Clip> = ties
         .iter()
-        .filter(|id| p.clip(id).is_some_and(has_keys))
+        .filter_map(|id| p.clip(id))
+        .filter(|c| has_keys(c))
         .cloned()
         .collect();
     if keyed.is_empty() {
         let id = ties.first().map_or("", String::as_str);
         return Err(Error::invalid(format!("{id} has no speed keyframes")));
     }
-    let mut want = i64::MAX;
-    for id in &keyed {
-        let c = clip_of(p, id)?;
-        let (a, b) = (c.sound_at(c.start as f64), c.sound_at(c.end() as f64));
-        let (ti, ci) = super::locate(p, id)?;
-        let next = p.tracks[ti].clips.get(ci + 1).map(|x| x.start - c.start);
-        want = want
-            .min(((a - b).abs().round() as i64).max(1))
-            .min(next.unwrap_or(i64::MAX));
-    }
-    for (id, lead) in latest_first(p, &keyed) {
-        let c = clip_of(p, &id)?;
+    for c in keyed {
         let (a, b) = (c.sound_at(c.start as f64), c.sound_at(c.end() as f64));
         let lo = a.min(b);
         let mut n = c.clone();
         n.speed = None;
         n.source_in = lo.floor() as i64;
         n.phase = lo - lo.floor();
-        if lead {
-            retimed(p, &c, n, want, false, "at 100%")?;
-        } else {
-            repaced(p, &c, n, want, "at 100%")?;
-        }
+        n.duration = ((a - b).abs().round() as i64).max(1);
+        placed(p, &c, n, "at 100%")?;
     }
     for id in &ties {
         if let Some((ti, ci)) = p.find_clip(id)

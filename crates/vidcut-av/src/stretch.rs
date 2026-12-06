@@ -19,6 +19,7 @@ pub(crate) struct Stretch {
     k: i64,
     prev: Option<i64>,
     tail: Vec<f32>,
+    varies: bool,
 }
 
 impl Stretch {
@@ -39,7 +40,7 @@ impl Stretch {
     ) -> Self {
         let per_second = match wave {
             ElasticWave::GeneralPurpose => 48,
-            ElasticWave::Off | ElasticWave::Voice => 96,
+            ElasticWave::Off | ElasticWave::Voice | ElasticWave::Varispeed => 96,
         };
         let hop = (rate as usize / per_second).max(8);
         let window = 2 * hop;
@@ -62,6 +63,7 @@ impl Stretch {
             k: 0,
             prev: None,
             tail: Vec::new(),
+            varies: wave == ElasticWave::Varispeed,
         }
     }
 
@@ -69,11 +71,14 @@ impl Stretch {
         self.base + self.mono.len() as i64
     }
 
-    fn ideal(&self, k: i64) -> i64 {
-        let out = k as f64 * self.hop as f64;
+    fn source(&self, out: f64) -> f64 {
         let i = self.map.partition_point(|m| m.0 <= out).saturating_sub(1);
         let (from, at, speed) = self.map[i];
-        (at + (out - from) * speed).round() as i64
+        at + (out - from) * speed
+    }
+
+    fn ideal(&self, k: i64) -> i64 {
+        self.source(k as f64 * self.hop as f64).round() as i64
     }
 
     pub(crate) fn push(&mut self, input: &[f32]) -> Vec<Block> {
@@ -107,7 +112,66 @@ impl Stretch {
         out
     }
 
+    fn resampled(&mut self, finishing: bool) -> Option<Block> {
+        let first = self.k * self.hop as i64;
+        let xs: Vec<f64> = (first..first + self.hop as i64)
+            .map(|j| self.source(j as f64).max(0.0))
+            .collect();
+        let need = xs.iter().fold(0.0f64, |m, &x| m.max(x)).floor() as i64 + 3;
+        if self.end() < need {
+            if !finishing {
+                return None;
+            }
+            self.pad(need);
+        }
+        let ch = self.channels;
+        let sample = |n: i64, c: usize| {
+            let n = (n.max(self.base) - self.base) as usize;
+            self.input.get(n * ch + c).copied().unwrap_or(0.0)
+        };
+        let mut samples = Vec::with_capacity(xs.len() * ch);
+        for &x in &xs {
+            let i = x.floor() as i64;
+            let f = (x - i as f64) as f32;
+            for c in 0..ch {
+                let (a, b, d, e) = (
+                    sample(i - 1, c),
+                    sample(i, c),
+                    sample(i + 1, c),
+                    sample(i + 2, c),
+                );
+                let m = (d - a) * 0.5;
+                let n = (e - b) * 0.5;
+                let f2 = f * f;
+                let f3 = f2 * f;
+                samples.push(
+                    (2.0 * f3 - 3.0 * f2 + 1.0) * b
+                        + (f3 - 2.0 * f2 + f) * m
+                        + (-2.0 * f3 + 3.0 * f2) * d
+                        + (f3 - f2) * n,
+                );
+            }
+        }
+        self.k += 1;
+        let next = self.source((self.k * self.hop as i64) as f64).max(0.0);
+        let keep = (next.floor() as i64 - 1).clamp(self.base, self.end());
+        let drop = (keep - self.base) as usize;
+        if drop > 0 {
+            self.input.drain(..drop * ch);
+            self.mono.drain(..drop);
+            self.base = keep;
+        }
+        Some(Block {
+            samples,
+            at: first as f64,
+            rate: 1.0,
+        })
+    }
+
     fn next(&mut self, finishing: bool) -> Option<Block> {
+        if self.varies {
+            return self.resampled(finishing);
+        }
         let (hop, window, search) = (self.hop as i64, self.window as i64, self.search as i64);
         let n = self.ideal(self.k);
         let pos = match self.prev {

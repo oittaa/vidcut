@@ -361,9 +361,12 @@ Speeds ([spec D48](../spec/editing.md#decisions)):
   - Each section keeps the straight line between its two ends. The ends that do not move keep their source positions.
   - A section of no length is a jump of the source. Its speed is 100%.
   - An edge scales the times of all the speed keyframes of the clip (`stretched`).
+  - An edge and `speed.clear` cut the clips under the part that they add (`placed`).
   - All the clips of the edit move by the same frames. `room` gives the limits of each clip, and the edit takes the smallest.
 - `speed.clear` (`ops::speed::clear`) gives the clip and its linked clips 100%, and sets their `ElasticWave` to `Off`.
 - The sound of a clip at `ElasticWave::Off` with speed keyframes plays at 100% (`Clip::heard`). The picture plays the speed keyframes.
+  - The source checks of such a sound clip use `Clip::heard`.
+  - A change to or from `Off` sets the length of the sound clip (`ops::speed::relength`).
 - `freeze_from` makes the freeze frame of a speed under `Speed::RANGE`. `ops::split_clip` cuts the clip, and `ops::change_speed` freezes the right part.
   - Why two clips: the spec gives two clips, one after the other. `speed.freeze` gives one clip with a freeze section.
 - A compound clip takes speed keyframes as a plain clip does. `linked::with_ties` gives the edit to its picture block and its sound block.

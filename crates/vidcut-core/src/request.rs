@@ -1988,8 +1988,9 @@ pub enum Request {
     /// the speed keyframe or edge next to it, and the source jumps there.
     /// An edge changes the speed of the whole clip. Each speed keyframe
     /// keeps its source frame, and its time scales with the clip's length.
-    /// An edge stops at the clip next to it. First, the speed keyframes
-    /// outside the clip go.
+    /// The clip cuts the clips that it reaches, with no ripple. After a move
+    /// of the end, a linked picture clip keeps its length. First, the speed
+    /// keyframes outside the clip go.
     #[serde(rename = "speed.move")]
     SpeedMove {
         clips: OneOrMany<ClipRef>,
@@ -2002,7 +2003,8 @@ pub enum Request {
     },
     /// Clear Timing Points: the speed keyframes of each clip go. The clip
     /// plays its source at 100% from its start, for the length of the
-    /// source that it played, up to the next clip. Elastic Wave goes off.
+    /// source that it played. It cuts the clips that it reaches, with no
+    /// ripple. Elastic Wave goes off.
     #[serde(rename = "speed.clear")]
     SpeedClear { clips: OneOrMany<ClipRef> },
     /// Copy clips (Ctrl+C): returns them with their tracks as `clips`,
@@ -2848,8 +2850,9 @@ pub enum Request {
         render_cache: Option<crate::model::ClipCache>,
         /// Elastic Wave: how the sound plays the speed keyframes. `off`
         /// plays the sound at 100%. `voice` is for speech and singing, and
-        /// `general_purpose` for music and effects: both keep the pitch. A
-        /// picture clip passes it to its linked sound clips.
+        /// `general_purpose` for music and effects: both keep the pitch.
+        /// `varispeed` changes the pitch with the speed. A picture clip
+        /// passes it to its linked sound clips.
         #[serde(default)]
         elastic_wave: Option<crate::model::ElasticWave>,
         /// Audio Channel: the channel of the file, counted from 1 over all

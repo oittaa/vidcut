@@ -396,7 +396,7 @@ pub fn violations(p: &Project) -> Vec<String> {
                                 c.id, a.stream, m.id
                             ));
                         }
-                        let (s, e) = c.sound_span().unwrap_or((0.0, 1.0));
+                        let (s, e) = c.heard().sound_span().unwrap_or((0.0, 1.0));
                         if s < -1e-6 || e > frames as f64 + 1e-6 {
                             v.push(format!(
                                 "{}: audio source {}..{} outside media {} (0..{frames})",

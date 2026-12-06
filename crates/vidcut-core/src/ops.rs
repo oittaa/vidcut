@@ -2130,6 +2130,8 @@ pub fn move_replace(p: &mut Project, id: &str, onto: &str) -> Result<()> {
 }
 
 fn check_source(p: &Project, c: &Clip) -> Result<()> {
+    let heard = c.heard();
+    let c: &Clip = &heard;
     if c.duration < 1 {
         return Err(Error::invalid(format!(
             "{} would be shorter than one frame",
@@ -3206,6 +3208,7 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
             c.render_cache = r;
         }
     }
+    let mut flips = Vec::new();
     for id in &heard {
         let (ti, ci) = locate(p, id)?;
         let channels = p.tracks[ti].format.channels();
@@ -3221,6 +3224,9 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
                 a.muted = m;
             }
             if let Some(w) = props.elastic_wave {
+                if a.elastic_wave.is_off() != w.is_off() {
+                    flips.push((id.clone(), w.is_off()));
+                }
                 a.elastic_wave = w;
             }
             match (pan, at) {
@@ -3312,6 +3318,9 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
         if !raised {
             return Err(Error::invalid("none of these clips has sound"));
         }
+    }
+    for (id, off) in flips {
+        speed::relength(p, &id, off)?;
     }
     Ok(())
 }

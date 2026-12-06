@@ -84,4 +84,4 @@
 - Measure the channel order of a 5.1 Film clip on a timeline.
 - Measure the sound tracks of 5.1 streams from cameras and phones, and of AAC 7.1 from another encoder.
 - The Pitch and the Music Remixer of a clip in the Inspector.
-- Varispeed in the Elastic Wave menu of a sound clip. Measure first what it does to the sound.
+- Measure whether Pitch Correction off in the speed menu changes the sound of Elastic Wave.
