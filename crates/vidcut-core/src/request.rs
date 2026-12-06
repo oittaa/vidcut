@@ -79,7 +79,7 @@ pub enum Request {
     },
 
     /// Add files to the project's media (probing them); returns their media ids.
-    /// A subtitle file (SRT, WebVTT, TTML) becomes a subtitle item, with no
+    /// A subtitle file (SRT, SRTX, WebVTT, TTML) becomes a subtitle item, with no
     /// pictures or sound, for `subtitles.import` with `media`. The file of a
     /// removed item brings that item and its removed subclips back, with
     /// their ids, and their clips are online again. A file that changed so
@@ -3642,7 +3642,7 @@ pub enum Request {
     /// result keeps only the first cue's text, words and keyframes.
     #[serde(rename = "subtitles.join")]
     SubtitlesJoin { cues: OneOrMany<String> },
-    /// Put a subtitle file's cues on a subtitle track: SRT, WebVTT, or TTML
+    /// Put a subtitle file's cues on a subtitle track: SRT, SRTX, WebVTT, or TTML
     /// (`.ttml`, `.dfxp`, `.xml`, IMSC1 too), in UTF-8, UTF-16 or
     /// Windows-1252, a file (`path`) or a subtitle item in the pool (`media`),
     /// whose file is read again. Each time goes to the nearest frame. A cue
@@ -3859,21 +3859,22 @@ pub enum Request {
         #[serde(default)]
         sound_db: Option<f64>,
     },
-    /// Synchronize Word Timings: time each word of a subtitle track's cues
-    /// to the speech. The words heard, as `subtitles.transcribe` hears them
-    /// (`hear`) with Parakeet Ultra, are matched to the cues' words in
-    /// order across the cues timed, so cues off from the speech still find
-    /// their words. A word matched starts where it is heard, kept inside its
-    /// cue; the others are spread between their matched neighbors by their
-    /// characters. The answer counts the words matched and names the cues
-    /// with none.
+    /// Synchronize Word Timings (for a track) or Update Word Timings (for
+    /// `cues`): time each word of the cues to the speech. The words heard, as
+    /// `subtitles.transcribe` hears them (`hear`) with Parakeet Ultra, are
+    /// matched to the cues' words in order across the cues timed, so cues off
+    /// from the speech still find their words. A word matched starts where it
+    /// is heard, kept inside its cue; the others are spread between their
+    /// matched neighbors by their characters. The answer counts the words
+    /// matched and names the cues with none.
     #[serde(rename = "subtitles.time_words")]
     SubtitlesTimeWords {
-        /// Default: the shown subtitle track.
+        /// Default: the track of `cues` when given, else the shown subtitle
+        /// track.
         #[serde(default)]
         track: Option<String>,
-        /// These cues only (`q3`, or `S1@15s`). Default: the track's cues in
-        /// `range`.
+        /// These cues only (`q3`, or `S1@15s`), outside In–Out marks too unless
+        /// `range` is also given. Default: the track's cues in `range`.
         #[serde(default)]
         cues: Option<OneOrMany<String>>,
         /// Default: In–Out when both are set, else everything.

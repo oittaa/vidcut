@@ -8,7 +8,7 @@ mod vtt;
 use std::path::Path;
 
 use crate::error::{Error, Result};
-use crate::model::{Place, SubtitleStyle};
+use crate::model::{Place, SubtitleFileFormat, SubtitleStyle};
 use crate::request::SubtitleFormat;
 
 pub use languages::three_letter;
@@ -64,6 +64,17 @@ pub fn format_of(path: &Path) -> Option<SubtitleFormat> {
     }
 }
 
+pub fn read_format(path: &Path) -> Option<SubtitleFileFormat> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "srt" => Some(SubtitleFileFormat::Srt),
+        "srtx" => Some(SubtitleFileFormat::Srtx),
+        "vtt" | "webvtt" => Some(SubtitleFileFormat::Vtt),
+        "ttml" | "dfxp" | "xml" => Some(SubtitleFileFormat::Ttml),
+        _ => None,
+    }
+}
+
 pub fn extension(format: SubtitleFormat) -> &'static str {
     match format {
         SubtitleFormat::Srt => "srt",
@@ -72,21 +83,30 @@ pub fn extension(format: SubtitleFormat) -> &'static str {
     }
 }
 
-pub fn sniff(source: &str) -> Option<SubtitleFormat> {
+pub fn read_extension(format: SubtitleFileFormat) -> &'static str {
+    match format {
+        SubtitleFileFormat::Srt => "srt",
+        SubtitleFileFormat::Srtx => "srtx",
+        SubtitleFileFormat::Vtt => "vtt",
+        SubtitleFileFormat::Ttml => "ttml",
+    }
+}
+
+pub fn sniff(source: &str) -> Option<SubtitleFileFormat> {
     let head = source.trim_start();
     if head.starts_with("WEBVTT") {
-        Some(SubtitleFormat::Vtt)
+        Some(SubtitleFileFormat::Vtt)
     } else if head.starts_with('<') {
-        Some(SubtitleFormat::Ttml)
+        Some(SubtitleFileFormat::Ttml)
     } else if head.lines().take(4).any(|l| l.contains("-->")) {
-        Some(SubtitleFormat::Srt)
+        Some(SubtitleFileFormat::Srt)
     } else {
         None
     }
 }
 
 pub fn is_file(path: &Path) -> bool {
-    format_of(path).is_some()
+    read_format(path).is_some()
 }
 
 pub fn pool_item(
@@ -101,7 +121,7 @@ pub fn pool_item(
         .ok_or_else(|| Error::invalid(format!("{}: no cues", path.display())))?;
     let end = read.cues.iter().map(|c| c.end).fold(first.end, f64::max);
     let info = crate::model::MediaInfo {
-        format: extension(format).to_string(),
+        format: read_extension(format).to_string(),
         duration: end,
         start_time: first.start,
         video: None,
@@ -119,18 +139,23 @@ pub fn pool_item(
     Ok((info, file))
 }
 
-pub fn parse(bytes: &[u8], path: &Path) -> Result<(Read, SubtitleFormat, Encoding)> {
+pub fn parse(bytes: &[u8], path: &Path) -> Result<(Read, SubtitleFileFormat, Encoding)> {
     let (source, encoding) = text::decode(bytes);
-    let format = sniff(&source).or_else(|| format_of(path)).ok_or_else(|| {
-        Error::invalid(format!(
-            "{}: not a subtitle file vidcut reads (SRT, WebVTT, TTML)",
-            path.display()
-        ))
-    })?;
+    let format = match (sniff(&source), read_format(path)) {
+        (Some(SubtitleFileFormat::Srt), Some(SubtitleFileFormat::Srtx)) => SubtitleFileFormat::Srtx,
+        (Some(f), _) | (None, Some(f)) => f,
+        (None, None) => {
+            return Err(Error::invalid(format!(
+                "{}: not a subtitle file vidcut reads (SRT, SRTX, WebVTT, TTML)",
+                path.display()
+            )));
+        }
+    };
     let mut read = match format {
-        SubtitleFormat::Srt => srt::read(&source),
-        SubtitleFormat::Vtt => vtt::read(&source)?,
-        SubtitleFormat::Ttml => ttml::read(&source)?,
+        SubtitleFileFormat::Srt => srt::read(&source),
+        SubtitleFileFormat::Srtx => srt::read_extended(&source),
+        SubtitleFileFormat::Vtt => vtt::read(&source)?,
+        SubtitleFileFormat::Ttml => ttml::read(&source)?,
     };
     read.cues.retain(|c| !c.text.trim().is_empty());
     Ok((read, format, encoding))
@@ -314,4 +339,108 @@ pub fn beside(
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use serde_json::json;
+
+    use super::{format_of, is_file, parse, pool_item};
+    use crate::model::{Place, SubtitleFileFormat};
+    use crate::ops::subtitles::import;
+    use crate::test_support::Fixture;
+
+    #[test]
+    fn srtx_reads_first_line_as_speaker_and_rest_as_text() {
+        let raw = "1\n00:00:01,000 --> 00:00:03,000\nSpeaker 1\nLine one\nLine two\n\n";
+        let (read, format, _) = parse(raw.as_bytes(), Path::new("show.srtx")).unwrap();
+        assert_eq!(format, SubtitleFileFormat::Srtx);
+        assert_eq!(read.cues.len(), 1);
+        assert_eq!(read.cues[0].start, 1.0);
+        assert_eq!(read.cues[0].end, 3.0);
+        assert_eq!(read.cues[0].speaker.as_deref(), Some("Speaker 1"));
+        assert_eq!(read.cues[0].text, "Line one\nLine two");
+    }
+
+    #[test]
+    fn srtx_consumes_a_blank_or_whitespace_speaker_line() {
+        let raw = "1\n00:00:01,000 --> 00:00:02,000\n\nHello\n\n\
+                   2\n00:00:03,000 --> 00:00:04,000\n   \nWorld\n";
+        let (read, _, _) = parse(raw.as_bytes(), Path::new("a.srtx")).unwrap();
+        let got: Vec<(Option<&str>, &str)> = read
+            .cues
+            .iter()
+            .map(|c| (c.speaker.as_deref(), c.text.as_str()))
+            .collect();
+        assert_eq!(got, vec![(None, "Hello"), (None, "World")]);
+    }
+
+    #[test]
+    fn srtx_leaves_out_a_cue_with_only_a_speaker_line() {
+        let raw = "1\n00:00:01,000 --> 00:00:02,000\nSpeaker 1\n\n\
+                   2\n00:00:03,000 --> 00:00:04,000\nSpeaker 2\nHello\n";
+        let (read, _, _) = parse(raw.as_bytes(), Path::new("a.srtx")).unwrap();
+        assert_eq!(read.cues.len(), 1);
+        assert_eq!(read.cues[0].speaker.as_deref(), Some("Speaker 2"));
+        assert_eq!(read.cues[0].text, "Hello");
+    }
+
+    #[test]
+    fn srtx_ends_a_cue_on_the_second_blank_line_after_timecode() {
+        let raw = "1\n00:00:01,000 --> 00:00:02,000\n\n\nStray\n";
+        let (read, _, _) = parse(raw.as_bytes(), Path::new("a.srtx")).unwrap();
+        assert!(read.cues.is_empty());
+        assert_eq!(read.warnings, vec!["line 5: text outside a cue, left out"]);
+    }
+
+    #[test]
+    fn srtx_reads_uppercase_extension_with_markup_and_place() {
+        let raw = "1\n00:00:01,000 --> 00:00:02,500\nNikki\n{\\an8}<i>Hi</i>\n";
+        let (read, format, _) = parse(raw.as_bytes(), Path::new("SHOW.SRTX")).unwrap();
+        assert_eq!(format, SubtitleFileFormat::Srtx);
+        assert_eq!(read.cues[0].speaker.as_deref(), Some("Nikki"));
+        assert_eq!(read.cues[0].text, "<i>Hi</i>");
+        assert_eq!(read.cues[0].place, Place::Top);
+    }
+
+    #[test]
+    fn srtx_is_a_subtitle_file_but_not_an_export_format() {
+        assert!(is_file(Path::new("a.srtx")));
+        assert!(is_file(Path::new("A.SRTX")));
+        assert_eq!(format_of(Path::new("a.srtx")), None);
+    }
+
+    #[test]
+    fn srtx_pool_item_and_import_keep_format_and_speaker() {
+        let raw = "1\n00:00:01,000 --> 00:00:02,000\nNikki\nHello there\n";
+        let path = Path::new("talk.srtx");
+        let (info, file) = pool_item(raw.as_bytes(), path).unwrap();
+        assert_eq!(info.format, "srtx");
+        assert_eq!(file.format, SubtitleFileFormat::Srtx);
+        assert_eq!(file.first, "Hello there");
+        let (read, _, _) = parse(raw.as_bytes(), path).unwrap();
+        let mut p = Fixture::new(&[]).editor.project().clone();
+        import(&mut p, read, None, None, None, None).unwrap();
+        assert_eq!(p.subtitles[0].cues[0].speaker.as_deref(), Some("Nikki"));
+        assert_eq!(p.subtitles[0].cues[0].text, "Hello there");
+    }
+
+    #[test]
+    fn exporting_to_an_srtx_path_without_format_is_refused() {
+        let mut f = Fixture::new(&[]);
+        f.ok(json!({
+            "method": "subtitles.add",
+            "params": {"text": "Hi", "at": "0f", "duration": "25f"}
+        }));
+        let e = f.err(json!({
+            "method": "subtitles.export",
+            "params": {"out": "out.srtx"}
+        }));
+        assert_eq!(
+            e.message,
+            "out.srtx: name a format (srt, vtt, ttml) or use one of their extensions"
+        );
+    }
 }

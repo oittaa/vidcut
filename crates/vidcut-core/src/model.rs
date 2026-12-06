@@ -1345,7 +1345,7 @@ pub struct Media {
     /// newest transcript is taken as it is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<ChosenWords>,
-    /// A subtitle file (SRT, WebVTT, TTML): what was read from it when it
+    /// A subtitle file (SRT, SRTX, WebVTT, TTML): what was read from it when it
     /// was added or relinked. It has no pictures or sound; its cues are read
     /// again when it is placed on a subtitle track (`subtitles.import` with
     /// `media`).
@@ -1457,10 +1457,24 @@ pub struct ChangedWord {
     pub joined: bool,
 }
 
+/// The format of a subtitle file vidcut reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SubtitleFileFormat {
+    /// SubRip (`.srt`).
+    Srt,
+    /// Extended SubRip with a speaker line before each cue's text (`.srtx`).
+    Srtx,
+    /// WebVTT (`.vtt`, `.webvtt`).
+    Vtt,
+    /// TTML (`.ttml`, `.dfxp`, `.xml`, IMSC1 too).
+    Ttml,
+}
+
 /// A subtitle file in the Media tab.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SubtitleFile {
-    pub format: crate::request::SubtitleFormat,
+    pub format: SubtitleFileFormat,
     /// The text encoding it was read in, such as UTF-8 or Windows-1252.
     pub encoding: String,
     /// How many cues it holds.

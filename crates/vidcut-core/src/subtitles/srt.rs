@@ -46,22 +46,37 @@ fn is_index(line: &str) -> bool {
     !t.is_empty() && t.chars().all(|c| c.is_ascii_digit())
 }
 
+struct Pending<'a> {
+    start: f64,
+    end: f64,
+    speaker: Option<Option<&'a str>>,
+    lines: Vec<&'a str>,
+}
+
 pub fn read(source: &str) -> Read {
+    read_lines(source, false)
+}
+
+pub fn read_extended(source: &str) -> Read {
+    read_lines(source, true)
+}
+
+fn read_lines(source: &str, extended: bool) -> Read {
     let lines: Vec<&str> = source.lines().collect();
     let mut cues = Vec::new();
     let mut warnings = Vec::new();
-    let mut current: Option<(f64, f64, Vec<&str>)> = None;
+    let mut current: Option<Pending<'_>> = None;
     let mut i = 0;
-    let finish = |c: Option<(f64, f64, Vec<&str>)>, cues: &mut Vec<Timed>| {
-        if let Some((start, end, lines)) = c {
-            let (body, place) = text::markup(&lines.join("\n"), Dialect::Srt, &[]);
+    let finish = |c: Option<Pending<'_>>, cues: &mut Vec<Timed>| {
+        if let Some(p) = c {
+            let (body, place) = text::markup(&p.lines.join("\n"), Dialect::Srt, &[]);
             cues.push(Timed {
-                start,
-                end,
+                start: p.start,
+                end: p.end,
                 text: text::clean(&body),
                 place: place.unwrap_or_default(),
                 words: Vec::new(),
-                speaker: None,
+                speaker: p.speaker.flatten().map(String::from),
                 style: None,
                 word_styles: Vec::new(),
             });
@@ -77,13 +92,26 @@ pub fn read(source: &str) -> Read {
         }
         if let Some((start, end)) = timing(line) {
             finish(current.take(), &mut cues);
-            current = Some((start, end, Vec::new()));
+            current = Some(Pending {
+                start,
+                end,
+                speaker: (!extended).then_some(None),
+                lines: Vec::new(),
+            });
             i += 1;
             continue;
         }
         match current.as_mut() {
-            Some(_) if line.trim().is_empty() => {}
-            Some((_, _, body)) => body.push(line),
+            Some(p) if p.speaker.is_none() => {
+                let name = line.trim();
+                p.speaker = Some((!name.is_empty()).then_some(name));
+            }
+            Some(_) if line.trim().is_empty() => {
+                if extended {
+                    finish(current.take(), &mut cues);
+                }
+            }
+            Some(p) => p.lines.push(line),
             None if !line.trim().is_empty() => {
                 warnings.push(format!("line {}: text outside a cue, left out", i + 1));
             }

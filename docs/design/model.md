@@ -830,7 +830,7 @@ Relinking:
 
 **Files.**
 
-- A subtitle file in the pool is a `Media` with `subtitles` (`SubtitleFile`: its format, encoding, cue count, language, first cue and warnings).
+- A subtitle file in the pool is a `Media` with `subtitles` (`SubtitleFile`: its `SubtitleFileFormat`, encoding, cue count, language, first cue and warnings).
 - `subtitles::pool_item` makes it when `Env::probe` meets a subtitle extension.
 - It has no streams. Thus `Project::media_frames` gives it no frames, and `ops::make_clip` refuses it.
 - `subtitles.import` reads its cues from the file again when it places it.
@@ -838,8 +838,9 @@ Relinking:
 Reading:
 
 - `subtitles::parse` decodes the bytes (`Encoding`): a BOM, else UTF-8, else UTF-16 by its zero bytes, else Windows-1252.
-- It tells the format by the first lines, then by the extension.
-- It reads SRT and WebVTT line by line, the `::cue` colors of a WebVTT STYLE block too.
+- It tells the format by the first lines, then by the extension (`subtitles::read_format`). A `.srtx` extension chooses `SubtitleFileFormat::Srtx` over plain SRT.
+- It reads SRT and SRTX (`srt::read`, `srt::read_extended`) and WebVTT line by line, the `::cue` colors of a WebVTT STYLE block too.
+- `srt::read_extended` takes the first line after each timecode as the speaker, and ends the cue on a blank line after it.
 - It reads TTML with roxmltree:
   - its styles and regions, down to each span
   - its time base: media, or smpte with its drop mode, as appendix N.3 of TTML1 counts

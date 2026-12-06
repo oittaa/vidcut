@@ -14,7 +14,7 @@ pub const IMAGE_TYPES: &[&str] = &[
     "png", "jpg", "jpeg", "tif", "tiff", "exr", "dpx", "tga", "bmp", "webp",
 ];
 
-pub const SUBTITLE_TYPES: &[&str] = &["srt", "vtt", "webvtt", "ttml", "dfxp", "xml"];
+pub const SUBTITLE_TYPES: &[&str] = &["srt", "srtx", "vtt", "webvtt", "ttml", "dfxp", "xml"];
 
 pub const NOT_MEDIA: &str = "not a media file";
 
