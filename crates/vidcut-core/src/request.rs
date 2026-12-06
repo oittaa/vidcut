@@ -1489,6 +1489,19 @@ pub enum Request {
     /// the gap move back with V1. A clip that starts in the gap stays.
     #[serde(rename = "edit.close_gap")]
     EditCloseGap { at: TimeSpec },
+    /// Ripple a gap, as the Trim tool does on the edge of a gap: the `edge`
+    /// of the gap of `track` at `at` moves by `by`, and the gap gets shorter
+    /// or longer. The clips after the gap move, on `track` and on each
+    /// unlocked track with Sync Lock on. On those tracks, a clip across the
+    /// frames that go out or the frame where room opens is cut. The gap needs
+    /// a clip after it.
+    #[serde(rename = "edit.ripple_gap")]
+    EditRippleGap {
+        track: String,
+        at: TimeSpec,
+        edge: Edge,
+        by: TimeSpec,
+    },
     /// Delete Gaps: close each gap that is empty on every video and audio
     /// track, from the first clip to the last. Each unlocked track with
     /// Sync Lock on moves back. A track with Sync Lock off stays. When it
@@ -1671,20 +1684,25 @@ pub enum Request {
     /// goes to the clips it holds.
     #[serde(rename = "edit.decompose")]
     EditDecompose { clips: OneOrMany<ClipRef> },
-    /// Slide a clip (Dynamic Trim's Slide mode, or a drag of the lower half
-    /// of a clip with the Trim tool): it keeps its media and moves, the clip
-    /// before it getting longer and the one after it shorter (or the
-    /// reverse). On a side with a gap, the gap changes in place of a clip. The
-    /// slide stops one frame short of a clip that does not touch it, and at
-    /// the timeline's start.
+    /// Slide clips (Dynamic Trim's Slide mode, or a drag of the lower half
+    /// of a clip with the Trim tool): each keeps its media and moves, the
+    /// clip before it getting longer and the one after it shorter (or the
+    /// reverse). Clips of one track that touch slide together as one. On a
+    /// side with a gap, the gap changes in place of a clip. The slide stops
+    /// one frame short of a clip that does not touch it, and at the
+    /// timeline's start.
     #[serde(rename = "edit.slide")]
     EditSlide {
-        clip: ClipRef,
+        clips: OneOrMany<ClipRef>,
         by: TimeSpec,
         /// Act on these clips alone, not on the clips linked to them
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
+        /// The clips of other tracks follow the V1 frames under their first
+        /// frame (the Cut page). Without it, they stay.
+        #[serde(default)]
+        attached: bool,
     },
     /// Ripple Delete Silence: cut the silent parts out of `clips` and close the
     /// gaps, as one undo step. `dry_run` reports the parts without cutting (the
@@ -1823,6 +1841,13 @@ pub enum Request {
         clips: Vec<ClipRef>,
         #[serde(default)]
         ripple: Option<bool>,
+        /// As Trim Start and Trim End on the Edit page. Without `clips`, the
+        /// clips under `at` on each unlocked track with Auto Select on. With
+        /// `ripple`, each unlocked track with Sync Lock on moves too. When
+        /// the edges are at different frames, the clip of the lowest video
+        /// track ripples, and the others are trimmed first with no ripple.
+        #[serde(default)]
+        across: bool,
     },
     /// Roll clips' head or tail to `at` (Trim > Roll > Start or End to
     /// Playhead), as `edit.roll` does. Without `clips`, the clip under `at`

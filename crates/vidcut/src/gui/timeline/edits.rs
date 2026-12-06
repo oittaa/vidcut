@@ -59,6 +59,8 @@ pub enum Cut {
     AudioHead(String),
     Tail(String),
     Head(String),
+    GapTail(String),
+    GapHead(String),
 }
 
 impl Cut {
@@ -74,8 +76,10 @@ impl Cut {
         let inc = t.clips.iter().find(|c| c.start == e.at);
         Some(match (e.side, out, inc) {
             (Side::Both, Some(o), Some(_)) => Self::Roll(o.id.clone()),
-            (Side::Out | Side::Both, Some(o), _) => Self::Tail(o.id.clone()),
-            (Side::In | Side::Both, _, Some(i)) => Self::Head(i.id.clone()),
+            (Side::Both, Some(o), None) => Self::GapTail(o.id.clone()),
+            (Side::Both, None, Some(i)) => Self::GapHead(i.id.clone()),
+            (Side::Out, Some(o), _) => Self::Tail(o.id.clone()),
+            (Side::In, _, Some(i)) => Self::Head(i.id.clone()),
             _ => return None,
         })
     }
@@ -86,12 +90,26 @@ impl Cut {
             | Self::Audio(id)
             | Self::AudioHead(id)
             | Self::Tail(id)
-            | Self::Head(id) => id,
+            | Self::Head(id)
+            | Self::GapTail(id)
+            | Self::GapHead(id) => id,
         }
     }
 
     pub fn rolls(&self) -> bool {
-        matches!(self, Self::Roll(_) | Self::Audio(_) | Self::AudioHead(_))
+        !matches!(self, Self::Tail(_) | Self::Head(_))
+    }
+
+    fn by_gap(&self) -> bool {
+        matches!(self, Self::GapTail(_) | Self::GapHead(_))
+    }
+
+    fn as_trim(&self, ripple: Ripple) -> Option<Self> {
+        match self {
+            Self::GapTail(id) if ripple == Ripple::Setting => Some(Self::Tail(id.clone())),
+            Self::GapHead(id) if ripple == Ripple::Setting => Some(Self::Head(id.clone())),
+            _ => None,
+        }
     }
 
     fn edge(&self) -> Option<Edge> {
@@ -109,9 +127,14 @@ impl Cut {
         alone: bool,
         ripple: Ripple,
     ) -> vidcut_core::Result<()> {
+        if let Some(c) = self.as_trim(ripple) {
+            return c.apply(p, by, alone, ripple);
+        }
         let freed = match self {
             Self::Roll(id) => ops::linked::touching(p, id),
-            Self::Tail(id) | Self::Head(id) => vec![id.clone()],
+            Self::Tail(id) | Self::Head(id) | Self::GapTail(id) | Self::GapHead(id) => {
+                vec![id.clone()]
+            }
             Self::Audio(_) | Self::AudioHead(_) => Vec::new(),
         };
         ops::linked::apart(p, alone, &freed, |p| match self {
@@ -120,14 +143,21 @@ impl Cut {
             Self::AudioHead(id) => ops::audio_roll(p, id, Edge::Head, by),
             Self::Tail(id) => ripple.trim(p, id, Edge::Tail, by),
             Self::Head(id) => ripple.trim(p, id, Edge::Head, by),
+            Self::GapTail(id) => ops::roll(p, id, Edge::Tail, by),
+            Self::GapHead(id) => ops::roll(p, id, Edge::Head, by),
         })
     }
 
     pub fn command(&self, by: i64, ripple: Ripple) -> Value {
+        if let Some(c) = self.as_trim(ripple) {
+            return c.command(by, ripple);
+        }
         let (method, edge) = match self {
             Self::Roll(_) => ("edit.roll", "tail"),
             Self::Audio(_) => ("edit.audio_roll", "tail"),
             Self::AudioHead(_) => ("edit.audio_roll", "head"),
+            Self::GapTail(_) => ("edit.roll", "tail"),
+            Self::GapHead(_) => ("edit.roll", "head"),
             Self::Tail(_) => ("edit.trim", "tail"),
             Self::Head(_) => ("edit.trim", "head"),
         };
@@ -143,13 +173,16 @@ impl Cut {
         Some(match self {
             Self::Audio(id) => audio_edge(p, id, Edge::Tail)?,
             Self::AudioHead(id) => audio_edge(p, id, Edge::Head)?,
-            Self::Head(_) => c.start,
-            Self::Roll(_) | Self::Tail(_) => c.end(),
+            Self::Head(_) | Self::GapHead(..) => c.start,
+            Self::Roll(_) | Self::Tail(_) | Self::GapTail(..) => c.end(),
         })
     }
 
     fn ripples(&self, p: &Project, ripple: Ripple) -> bool {
-        !self.rolls() && ripple.rippling(p, self.clip())
+        match self.as_trim(ripple) {
+            Some(c) => c.ripples(p, ripple),
+            None => !self.rolls() && ripple.rippling(p, self.clip()),
+        }
     }
 }
 
@@ -174,7 +207,7 @@ impl Plan {
         let mut cuts = Vec::new();
         for e in edits {
             let c = resolved(e)?;
-            if c.rolls() != first.rolls() {
+            if c.rolls() != first.rolls() && !c.by_gap() && !first.by_gap() {
                 return Err(vidcut_core::Error::usage(
                     "a roll and a trim cannot move together",
                 ));
@@ -238,7 +271,9 @@ impl Plan {
         self.cuts
             .iter()
             .flat_map(|(_, c, _)| match c {
-                Cut::Tail(id) | Cut::Head(id) => vec![id.clone()],
+                Cut::Tail(id) | Cut::Head(id) | Cut::GapTail(id) | Cut::GapHead(id) => {
+                    vec![id.clone()]
+                }
                 Cut::Roll(id) => {
                     let end = p.clip(id).map(|x| x.end());
                     let incoming = p.find_clip(id).and_then(|(ti, _)| {
