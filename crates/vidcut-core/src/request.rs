@@ -1618,12 +1618,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<RangeSpec>,
     },
-    /// Use a take of a take selector. The clip keeps its settings, grade
-    /// and effects, and its linked sound clips follow. The clip color of
-    /// the clip and of its linked sound clips goes. With Ripple Take on,
-    /// the clip gets the length of the take, and the clips after it move.
-    /// With it off, the clip keeps the length of the take selector: a
-    /// shorter take leaves a gap.
+    /// Use a take of a take selector. The clip keeps its settings, grade,
+    /// effects and clip color, and its linked sound clips follow. With
+    /// Ripple Take on, the clip gets the length of the take, and the clips
+    /// after it move. With it off, the clip keeps the length of the take
+    /// selector: a shorter take leaves a gap.
     #[serde(rename = "take.select")]
     TakeSelect {
         clip: ClipRef,

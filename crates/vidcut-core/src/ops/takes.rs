@@ -210,7 +210,6 @@ fn follow(p: &mut Project, id: &str, offsets: &[(String, i64)]) -> Result<()> {
         let mut x = heard(p, &p.tracks[ti].clips[ci], &c);
         x.source_in += offset;
         x.duration = p.tracks[ti].clips[ci].duration;
-        x.color = None;
         p.tracks[ti].clips[ci] = x;
     }
     Ok(())
@@ -268,7 +267,6 @@ pub fn select(p: &mut Project, id: &str, n: usize) -> Result<()> {
     };
     let ripple = takes.ripple;
     new.put(&mut c);
-    c.color = None;
     c.takes = Some(takes);
     p.tracks[ti].clips[ci] = c;
     follow(p, id, &offsets)?;

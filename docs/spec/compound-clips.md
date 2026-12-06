@@ -227,6 +227,7 @@ The Edit page has them (p. 1050).
   - A badge to the left of the name of the clip shows a take selector. A double-click on the badge opens it.
 - **The menu items:**
   - Take Selector is on the context menu of a clip that is not a title or a generator (p. 1050).
+    - A sound clip with no linked picture is such a clip (p. 1050).
     - On a plain clip, it makes a take selector and opens it. The rest of the timeline then takes no edits.
     - On a take selector, it opens it again (p. 1051).
   - The Clip menu has Take Selector and Finalize Take (p. 4342).
@@ -260,7 +261,7 @@ The Edit page has them (p. 1050).
     - Its length is the length of the take selector for a longer take, and the length of the take for a shorter one.
     - The last take stays. The trash does nothing then, with no message.
   - At a switch, the transform, the effects and the volume stay.
-    - The clip color of the clip and of its linked sound goes. A switch back does not bring it back.
+    - The clip color of the clip and of its linked sound goes. A switch back does not bring it back: [Resolve's edits](../gotchas.md#resolves-edits).
   - The closed take selector shows the name of the take in use. So does the Inspector.
   - A clip with a speed change has no Take Selector item, and Take Selector in the Clip menu is grey. Its takes then cannot change.
   - Finalize Take keeps the LUT, the transform, the effects and the volume of the clip.
@@ -277,5 +278,6 @@ The Edit page has them (p. 1050).
   - When Ripple Take goes off, the clip's length becomes the length of the take selector.
   - A take is media or a compound clip of the Media Pool.
   - A take with no sound is refused for a picture with a linked sound clip.
+  - At a switch, the clip and its linked sound keep their clip color.
   - The Clip menu and the context menu of a clip have Take Selector and Finalize Take on the Edit page.
   - An OTIO file holds the take in use as a plain clip, as Resolve writes it. The `vidcut` metadata of that clip holds the takes, the take in use and Ripple Take.
