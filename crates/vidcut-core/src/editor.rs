@@ -3822,6 +3822,7 @@ pub fn trimmed(p: &Project, request: &Request, env: &dyn Env) -> Result<Project>
     let one = |q: &mut Project, r: &Request| match r {
         Request::EditTrim { .. }
         | Request::EditRoll { .. }
+        | Request::EditAudioRoll { .. }
         | Request::EditSlip { .. }
         | Request::EditSlide { .. } => mutate(q, r, env, None, true).map(drop),
         _ => Err(Error::usage(format!("{} is not a trim", r.method()))),
