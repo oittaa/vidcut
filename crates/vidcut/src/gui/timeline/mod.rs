@@ -3559,7 +3559,8 @@ impl Workspace {
                 r => r,
             };
             let hit = self.tool_hit(rows, press, what);
-            let gap = (tool == Some(EditTool::Trim) && !upper && hit == Hit::Empty)
+            let open = matches!(hit, Hit::Empty | Hit::AudioEdit { .. });
+            let gap = (tool == Some(EditTool::Trim) && !upper && open)
                 .then(|| gap_grab(p, rows, &scale, press))
                 .flatten();
             if let Some(g) = gap {
@@ -5462,14 +5463,26 @@ impl Workspace {
         let Some(r) = self.extend_request(&p, &trims, ripple) else {
             return;
         };
-        self.send(
-            r["method"].as_str().unwrap_or_default(),
-            r["params"].clone(),
-        );
+        let method = r["method"].as_str().unwrap_or_default().to_string();
+        let params = self.linked(&method, r["params"].clone());
+        let tried = vidcut_core::request::Request::from_parts(&method, Some(params.clone()))
+            .ok()
+            .and_then(|q| vidcut_core::editor::trimmed(&p, &q, &crate::env::AvEnv::new()).ok());
+        self.send(&method, params);
+        let Some(q) = tried else {
+            return;
+        };
+        let moved = edits::moved(&trims, &q);
+        self.trim_sent(q);
+        let place = |x: &EditSel| {
+            moved
+                .iter()
+                .find(|(old, _)| old.same(x))
+                .map_or(*x, |(_, new)| *new)
+        };
         let tv = &mut self.timeline;
-        let place = |x: EditSel| EditSel { at, ..x };
-        tv.edit = tv.edit.map(place);
-        tv.edits = tv.edits.iter().copied().map(place).collect();
+        tv.edit = tv.edit.map(|x| place(&x));
+        tv.edits = tv.edits.iter().map(place).collect();
     }
 
     fn extend_request(
@@ -5478,22 +5491,22 @@ impl Workspace {
         trims: &[edits::Trim],
         ripple: edits::Ripple,
     ) -> Option<Value> {
-        let moving: Vec<&edits::Trim> = trims.iter().filter(|(.., by)| *by != 0).collect();
-        let mut frames: Vec<i64> = moving.iter().map(|(e, ..)| e.at).collect();
+        let mut frames: Vec<i64> = trims.iter().map(|(e, ..)| e.at).collect();
         frames.sort_unstable();
         frames.dedup();
-        if ripple != edits::Ripple::Across || frames.len() < 2 || moving.iter().any(|t| t.1.rolls())
+        if ripple != edits::Ripple::Across || frames.len() < 2 || trims.iter().any(|t| t.1.rolls())
         {
             return edits::request(trims, ripple);
         }
         let picks = |e: &EditSel| p.track(&e.track.id()).is_some_and(|t| t.auto_select);
-        let lead = moving
+        let lead = trims
             .iter()
             .min_by_key(|(e, ..)| (e.track.audio, !picks(e), e.track.n))?
             .0
             .at;
+        let moving = trims.iter().filter(|(.., by)| *by != 0).cloned();
         let (group, rest): (Vec<edits::Trim>, Vec<edits::Trim>) =
-            (moving.into_iter().cloned()).partition(|(e, ..)| e.at == lead);
+            moving.partition(|(e, ..)| e.at == lead);
         let to = self.snap.timeline.position;
         let commands: Vec<Value> = edits::request(&group, ripple)
             .into_iter()

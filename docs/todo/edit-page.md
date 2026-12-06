@@ -32,6 +32,7 @@
 - Measure a slide past the room of a clip beside a block. A clip can go to no frames and leave the timeline.
 - In Trim mode, a click on the gap side of an edit selects the gap edge for `,` and `.`.
 - Measure the playhead after a gap ripple. It moved with the edge in one try.
+- Measure Trim Start and Trim End with the source control of a track off and Auto Select on. p. 1088 names both controls.
 - With the Trim tool, Change Clip Duration and the Retime controls ripple each unlocked track, as a Trim tool drag does (pp. 910, 946, 1062, 1219).
 - Measure a title, a generator and an adjustment clip dropped past the end of Track 1 on the Edit page.
 - Measure the first state of Ripple Timeline in the Inspector of the Edit page.

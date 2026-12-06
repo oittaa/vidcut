@@ -2691,34 +2691,55 @@ pub fn trim_to_across(
         return Err(Error::invalid("no clip under the playhead"));
     }
     let mut moves = Vec::new();
-    for id in linked::leads(p, &found) {
-        let (ti, ci) = locate(p, &id)?;
+    for id in &found {
+        let (ti, ci) = locate(p, id)?;
         let c = &p.tracks[ti].clips[ci];
         let frame = if edge == Edge::Head { c.start } else { c.end() };
         let rank = (p.tracks[ti].kind == TrackKind::Audio, ti);
-        let delta = frames_to_playhead(p, &id, edge, at)?;
-        if delta != 0 {
-            moves.push((rank, frame, id, delta));
-        }
+        let delta = frames_to_playhead(p, id, edge, at)?;
+        moves.push((rank, frame, id.clone(), delta));
     }
-    if !ripple {
-        for (.., id, delta) in moves {
+    unlinked(p, &found, |p| {
+        if !ripple {
+            for (.., id, delta) in moves.into_iter().filter(|m| m.3 != 0) {
+                trim(p, &id, edge, delta, Some(false))?;
+            }
+            return Ok(None);
+        }
+        moves.sort_by_key(|m| m.0);
+        let Some(&(_, frame, _, delta)) = moves.first() else {
+            return Ok(None);
+        };
+        let (group, rest): (Vec<_>, Vec<_>) = moves.into_iter().partition(|m| m.1 == frame);
+        for (.., id, delta) in rest.into_iter().filter(|m| m.3 != 0) {
             trim(p, &id, edge, delta, Some(false))?;
         }
-        return Ok(None);
+        let edges: Vec<(String, Edge)> = group.into_iter().map(|(.., id, _)| (id, edge)).collect();
+        let by = if edge == Edge::Head { -delta } else { delta };
+        trim_across(p, &edges, by)?;
+        Ok((edge == Edge::Head).then_some(frame))
+    })
+}
+
+fn unlinked<T>(
+    p: &mut Project,
+    ids: &[String],
+    edit: impl FnOnce(&mut Project) -> Result<T>,
+) -> Result<T> {
+    let mut kept = Vec::new();
+    for id in ids {
+        let (ti, ci) = locate(p, id)?;
+        if let Some(l) = p.tracks[ti].clips[ci].link.take() {
+            kept.push((id.clone(), l));
+        }
     }
-    moves.sort_by_key(|m| m.0);
-    let Some(&(_, frame, _, delta)) = moves.first() else {
-        return Ok(None);
-    };
-    let (group, rest): (Vec<_>, Vec<_>) = moves.into_iter().partition(|m| m.1 == frame);
-    for (.., id, delta) in rest {
-        trim(p, &id, edge, delta, Some(false))?;
+    let out = edit(p);
+    for (id, l) in kept {
+        if let Some((ti, ci)) = p.find_clip(&id) {
+            p.tracks[ti].clips[ci].link = Some(l);
+        }
     }
-    let edges: Vec<(String, Edge)> = group.into_iter().map(|(.., id, _)| (id, edge)).collect();
-    let by = if edge == Edge::Head { -delta } else { delta };
-    trim_across(p, &edges, by)?;
-    Ok((edge == Edge::Head).then_some(frame))
+    out
 }
 
 pub fn ripple_gap(p: &mut Project, track: &str, at: i64, edge: Edge, by: i64) -> Result<()> {
