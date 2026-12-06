@@ -905,7 +905,8 @@ fn cpu_deconv(
     src: &[f32],
     weights: &[f32],
     bias: &[f32],
-    alpha: &[f32],
+    act: Act,
+    alpha: Option<&[f32]>,
 ) -> Vec<f64> {
     let (oh, ow) = (h * 2, w * 2);
     let mut out = vec![0.0; n * oh * ow * cout];
@@ -939,8 +940,8 @@ fn cpu_deconv(
                             }
                         }
                     }
-                    out[((b * oh + oy) * ow + ox) * cout + co] =
-                        act64(acc, Act::Prelu, f64::from(alpha[co]));
+                    let pa = alpha.map_or(0.0, |a| f64::from(a[co]));
+                    out[((b * oh + oy) * ow + ox) * cout + co] = act64(acc, act, pa);
                 }
             }
         }
@@ -991,10 +992,270 @@ fn check_deconv_f16_case(
         &src_data,
         &wt_data,
         &bias_data,
-        &alpha_data,
+        Act::Prelu,
+        Some(&alpha_data),
     );
     let tol = if half { (2.5e-2, 1.5e-2) } else { (5e-4, 5e-4) };
     check_guarded(gpu, &dst_g, &exp, tol, label)
+}
+
+fn check_deconv_shuffled_f16_case(
+    gpu: &Gpu,
+    basic: &Kernels,
+    rng: &mut Rng,
+    (h, w, cin, cout): (u32, u32, u32, u32),
+    out_half: bool,
+    label: &str,
+) -> Result<()> {
+    let in_half = gpu.f16();
+    let out_half = out_half && gpu.f16();
+    let src_data = rng.vec((h * w * cin) as usize, -1.0, 1.0);
+    let wt_data = rng.vec((cin * cout * 16) as usize, -0.25, 0.25);
+    let bias_data = rng.vec(cout as usize, -0.3, 0.3);
+    let dec = deconv_f16(gpu, cin, cout, &wt_data, Some(&bias_data), Act::None, None);
+    let g = GUARD as u32;
+    let out_c = cout / 4;
+    let (oh, ow) = (h * 4, w * 4);
+    let src_g = guarded_as(gpu, (1, h, w, cin), (g, cin, 0), &src_data, in_half);
+    let dst_g = guarded_out_as(gpu, (1, oh, ow, out_c), (g, out_c, 0), out_half);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        let mut ops = Ops {
+            gpu,
+            k: basic,
+            pass: &mut pass,
+        };
+        ops.deconv(&dec, &src_g.view, &dst_g.view, 2);
+    }
+    gpu.flush();
+    gpu.queue.submit([enc.finish()]);
+    gpu.wait()?;
+    let raw = cpu_deconv(
+        (1, h as usize, w as usize, cin as usize),
+        cout as usize,
+        &src_data,
+        &wt_data,
+        &bias_data,
+        Act::None,
+        None,
+    );
+    let mut exp = vec![0.0; (oh * ow * out_c) as usize];
+    let (dh, dw) = ((h * 2) as usize, (w * 2) as usize);
+    for oy in 0..dh {
+        for ox in 0..dw {
+            for co in 0..cout as usize {
+                let fy = oy * 2 + (co % 4) / 2;
+                let fx = ox * 2 + (co % 2);
+                let fc = co / 4;
+                exp[(fy * ow as usize + fx) * out_c as usize + fc] =
+                    raw[(oy * dw + ox) * cout as usize + co];
+            }
+        }
+    }
+    let tol = if in_half {
+        (2.5e-2, 1.5e-2)
+    } else {
+        (5e-4, 5e-4)
+    };
+    check_guarded(gpu, &dst_g, &exp, tol, label)
+}
+
+fn check_conv_shuffled_case(
+    gpu: &Gpu,
+    basic: &Kernels,
+    rng: &mut Rng,
+    (h, w, cin, out_c, k, pad): (u32, u32, u32, u32, u32, i32),
+    (half, res_mode, act, label): (bool, u8, Act, &str),
+) -> Result<()> {
+    let half = half && gpu.f16();
+    let cout = out_c * 4;
+    let (oh, ow) = (h * 2, w * 2);
+    let src_data = rng.vec((h * w * cin) as usize, -1.0, 1.0);
+    let wt_data = rng.vec((cout * cin * k * k) as usize, -0.25, 0.25);
+    let bias_data = rng.vec(cout as usize, -0.3, 0.3);
+    let res_data = rng.vec((oh * ow * out_c) as usize, -0.6, 0.6);
+    let conv = if k == 1 {
+        conv_half(
+            gpu,
+            Shape::square(cin, cout, k, 1, pad),
+            &wt_data,
+            Some(&bias_data),
+            act,
+            None,
+        )
+    } else {
+        conv_f16(
+            gpu,
+            Shape::square(cin, cout, k, 1, pad),
+            &wt_data,
+            Some(&bias_data),
+            act,
+            None,
+        )
+    };
+    let g = GUARD as u32;
+    let src_g = guarded_as(gpu, (1, h, w, cin), (g, cin, 0), &src_data, half);
+    let dst_g = guarded_out_as(gpu, (1, oh, ow, out_c), (g, out_c, 0), half);
+    let res_g = guarded_as(gpu, (1, oh, ow, out_c), (g, out_c, 0), &res_data, half);
+    let res = match res_mode {
+        1 => Res::Before(&res_g.view),
+        2 => Res::After(&res_g.view),
+        _ => Res::None,
+    };
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        let mut ops = Ops {
+            gpu,
+            k: basic,
+            pass: &mut pass,
+        };
+        ops.conv_shuffled(&conv, &src_g.view, &dst_g.view, res, 2);
+    }
+    gpu.flush();
+    gpu.queue.submit([enc.finish()]);
+    gpu.wait()?;
+    let raw = cpu_conv_2d(
+        (1, h as usize, w as usize, cin as usize),
+        cout as usize,
+        (k as usize, k as usize, 1, pad as isize, 1),
+        &src_data,
+        &wt_data,
+        &bias_data,
+        None,
+        (None, 0, Act::None),
+    );
+    let mut exp = vec![0.0; (oh * ow * out_c) as usize];
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            for co in 0..cout as usize {
+                let fy = y * 2 + (co % 4) / 2;
+                let fx = x * 2 + (co % 2);
+                let fc = co / 4;
+                let idx = (fy * ow as usize + fx) * out_c as usize + fc;
+                let mut v = raw[(y * w as usize + x) * cout as usize + co];
+                if res_mode == 1 {
+                    v += f64::from(res_data[idx]);
+                }
+                v = act64(v, act, 0.0);
+                if res_mode == 2 {
+                    v += f64::from(res_data[idx]);
+                }
+                exp[idx] = v;
+            }
+        }
+    }
+    let tol = if gpu.coop_tile().is_some() || half {
+        (2.5e-2, 1.5e-2)
+    } else {
+        (5e-4, 5e-4)
+    };
+    check_guarded(gpu, &dst_g, &exp, tol, label)
+}
+
+fn cpu_resize(
+    (ih, iw, oh, ow, c): (usize, usize, usize, usize, usize),
+    src: &[f32],
+    (scy, scx): (f64, f64),
+    (mul, mulc): (f64, usize),
+    nearest: bool,
+) -> Vec<f64> {
+    let mut out = vec![0.0; oh * ow * c];
+    for y in 0..oh {
+        for x in 0..ow {
+            for ch in 0..c {
+                let mut v = if nearest {
+                    let ny = ((y as f64 * scy) as usize).min(ih - 1);
+                    let nx = ((x as f64 * scx) as usize).min(iw - 1);
+                    f64::from(src[(ny * iw + nx) * c + ch])
+                } else {
+                    let fy = ((y as f64 + 0.5) * scy - 0.5).max(0.0);
+                    let fx = ((x as f64 + 0.5) * scx - 0.5).max(0.0);
+                    let y0 = (fy.floor() as usize).min(ih - 1);
+                    let x0 = (fx.floor() as usize).min(iw - 1);
+                    let y1 = (y0 + 1).min(ih - 1);
+                    let x1 = (x0 + 1).min(iw - 1);
+                    let ly = fy - y0 as f64;
+                    let lx = fx - x0 as f64;
+                    let a = f64::from(src[(y0 * iw + x0) * c + ch]);
+                    let b = f64::from(src[(y0 * iw + x1) * c + ch]);
+                    let cc = f64::from(src[(y1 * iw + x0) * c + ch]);
+                    let d = f64::from(src[(y1 * iw + x1) * c + ch]);
+                    (1.0 - ly) * ((1.0 - lx) * a + lx * b) + ly * ((1.0 - lx) * cc + lx * d)
+                };
+                if ch < mulc {
+                    v *= mul;
+                }
+                out[(y * ow + x) * c + ch] = v;
+            }
+        }
+    }
+    out
+}
+
+fn check_resize_cases(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
+    let half = gpu.f16();
+    let g = GUARD as u32;
+    let cases = [
+        (16u32, 20u32, 8u32, 10u32, 8u32, 8u32, 0u32, 4u32, false),
+        (16, 20, 8, 10, 6, 32, 12, 3, false),
+        (8, 10, 16, 20, 8, 8, 0, 0, true),
+        (8, 10, 16, 20, 6, 10, 2, 0, true),
+    ];
+    for (ih, iw, oh, ow, c, dst_stride, dst_at, mulc, nearest) in cases {
+        let src_data = rng.vec((ih * iw * c) as usize, -1.5, 2.0);
+        let scy = ih as f32 / oh as f32;
+        let scx = iw as f32 / ow as f32;
+        let mul = if nearest { 1.0 } else { 0.5 };
+        let exp = cpu_resize(
+            (
+                ih as usize,
+                iw as usize,
+                oh as usize,
+                ow as usize,
+                c as usize,
+            ),
+            &src_data,
+            (f64::from(scy), f64::from(scx)),
+            (f64::from(mul), mulc as usize),
+            nearest,
+        );
+        for (in_h, out_h) in [(false, false), (false, half), (half, false), (half, half)] {
+            let src_g = guarded_as(gpu, (1, ih, iw, c), (g, c, 0), &src_data, in_h);
+            let dst_g = guarded_out_as(gpu, (1, oh, ow, c), (g, dst_stride, dst_at), out_h);
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                let mut ops = Ops {
+                    gpu,
+                    k: basic,
+                    pass: &mut pass,
+                };
+                if nearest {
+                    ops.nearest(&src_g.view, &dst_g.view);
+                } else {
+                    ops.resize(&src_g.view, &dst_g.view, (scy, scx), mul, mulc);
+                }
+            }
+            gpu.flush();
+            gpu.queue.submit([enc.finish()]);
+            gpu.wait()?;
+            let tol = if in_h || out_h {
+                (4e-3, 4e-3)
+            } else {
+                (2e-4, 2e-4)
+            };
+            check_guarded(
+                gpu,
+                &dst_g,
+                &exp,
+                tol,
+                &format!("resize c={c} nearest={nearest} {in_h}->{out_h}"),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn check_dwconv_case(
@@ -1675,6 +1936,45 @@ pub fn run_all() -> Result<()> {
         },
         Conv2dCase {
             n: 1,
+            h: 13,
+            w: 11,
+            shape: Shape::square(16, 16, 3, 1, 1),
+            dst_stride: 16,
+            dst_at: 0,
+            in_half: true,
+            out_half: true,
+            res_mode: 0,
+            act: Act::Leaky(0.2),
+            label: "conv_f16 3x3 s1 bk16 narrow f16->f16",
+        },
+        Conv2dCase {
+            n: 1,
+            h: 16,
+            w: 16,
+            shape: Shape::square(48, 96, 3, 2, 1),
+            dst_stride: 96,
+            dst_at: 0,
+            in_half: true,
+            out_half: true,
+            res_mode: 0,
+            act: Act::Leaky(0.2),
+            label: "conv_f16 3x3 s2 bk16 wide f16->f16",
+        },
+        Conv2dCase {
+            n: 1,
+            h: 16,
+            w: 16,
+            shape: Shape::square(16, 32, 3, 2, 1),
+            dst_stride: 32,
+            dst_at: 0,
+            in_half: true,
+            out_half: true,
+            res_mode: 0,
+            act: Act::Leaky(0.2),
+            label: "conv_f16 3x3 s2 bk16 mid f16->f16",
+        },
+        Conv2dCase {
+            n: 1,
             h: 9,
             w: 11,
             shape: Shape::square(64, 64, 1, 1, 0),
@@ -1704,6 +2004,67 @@ pub fn run_all() -> Result<()> {
         (7, 9, 128, 128, 256),
         "deconv_f16 wide slice",
     )?;
+    check_deconv_shuffled_f16_case(
+        &gpu,
+        &basic,
+        &mut rng,
+        (9, 11, 64, 52),
+        false,
+        "deconv_f16 shuffled 64->52 f32",
+    )?;
+    check_deconv_shuffled_f16_case(
+        &gpu,
+        &basic,
+        &mut rng,
+        (7, 9, 32, 52),
+        false,
+        "deconv_f16 shuffled 32->52 f32",
+    )?;
+    check_deconv_shuffled_f16_case(
+        &gpu,
+        &basic,
+        &mut rng,
+        (7, 9, 32, 20),
+        false,
+        "deconv_f16 shuffled 32->20 f32",
+    )?;
+    check_deconv_shuffled_f16_case(
+        &gpu,
+        &basic,
+        &mut rng,
+        (7, 9, 32, 52),
+        true,
+        "deconv_f16 shuffled 32->52 f16",
+    )?;
+    check_conv_shuffled_case(
+        &gpu,
+        &basic,
+        &mut rng,
+        (9, 11, 256, 64, 1, 0),
+        (false, 2, Act::None, "conv_shuffled 1x1 res after f32"),
+    )?;
+    check_conv_shuffled_case(
+        &gpu,
+        &basic,
+        &mut rng,
+        (11, 13, 64, 32, 1, 0),
+        (false, 1, Act::Gelu, "conv_shuffled 1x1 res before f32"),
+    )?;
+    check_conv_shuffled_case(
+        &gpu,
+        &basic,
+        &mut rng,
+        (11, 13, 64, 32, 1, 0),
+        (true, 1, Act::Gelu, "conv_shuffled 1x1 res before f16"),
+    )?;
+    check_conv_shuffled_case(
+        &gpu,
+        &basic,
+        &mut rng,
+        (11, 13, 16, 4, 3, 1),
+        (true, 0, Act::None, "conv_shuffled 3x3 bk16 f16"),
+    )?;
+    check_resize_cases(&gpu, &basic, &mut rng)?;
     check_dwconv_case(&gpu, &basic, &mut rng, (11, 13, 32, false), "dwconv4 f32")?;
     check_dwconv_case(&gpu, &basic, &mut rng, (11, 13, 32, true), "dwconv4 f16")?;
     check_dwconv_case(&gpu, &basic, &mut rng, (11, 13, 6, true), "dwconv f16")?;

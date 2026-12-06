@@ -491,18 +491,6 @@ pub(crate) struct Deconv {
     pub(crate) parts: Vec<Conv>,
 }
 
-pub(crate) fn deconv(
-    gpu: &Gpu,
-    cin: u32,
-    cout: u32,
-    weights: &[f32],
-    bias: Option<&[f32]>,
-    act: Act,
-    alpha: Option<&[f32]>,
-) -> Deconv {
-    deconv_inner(gpu, cin, cout, weights, bias, act, alpha, false)
-}
-
 pub(crate) fn deconv_f16(
     gpu: &Gpu,
     cin: u32,
@@ -511,20 +499,6 @@ pub(crate) fn deconv_f16(
     bias: Option<&[f32]>,
     act: Act,
     alpha: Option<&[f32]>,
-) -> Deconv {
-    deconv_inner(gpu, cin, cout, weights, bias, act, alpha, true)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn deconv_inner(
-    gpu: &Gpu,
-    cin: u32,
-    cout: u32,
-    weights: &[f32],
-    bias: Option<&[f32]>,
-    act: Act,
-    alpha: Option<&[f32]>,
-    half: bool,
 ) -> Deconv {
     let mut parts = Vec::new();
     for py in 0..2usize {
@@ -551,12 +525,7 @@ fn deconv_inner(
                 pad: (pad(py), pad(px)),
                 dil: 1,
             };
-            let c = if half {
-                conv_f16(gpu, shape, &w, bias, act, alpha)
-            } else {
-                conv(gpu, shape, &w, bias, act, alpha)
-            };
-            parts.push(c);
+            parts.push(conv_f16(gpu, shape, &w, bias, act, alpha));
         }
     }
     Deconv { parts }
@@ -566,6 +535,9 @@ pub(crate) struct Kernels {
     conv: wgpu::ComputePipeline,
     conv4: wgpu::ComputePipeline,
     conv_coop: [OnceLock<wgpu::ComputePipeline>; 24],
+    conv_coop_k1: [OnceLock<wgpu::ComputePipeline>; 12],
+    conv_coop_shuffle: [OnceLock<wgpu::ComputePipeline>; 12],
+    conv_coop_shuffle_k1: [OnceLock<wgpu::ComputePipeline>; 12],
     conv_typed: [OnceLock<wgpu::ComputePipeline>; 8],
     conv4_typed: [OnceLock<wgpu::ComputePipeline>; 8],
     wino_in: wgpu::ComputePipeline,
@@ -575,8 +547,11 @@ pub(crate) struct Kernels {
     dwconv4: [OnceLock<wgpu::ComputePipeline>; 2],
     dwconv_half: OnceLock<wgpu::ComputePipeline>,
     resize: wgpu::ComputePipeline,
+    resize4: [OnceLock<wgpu::ComputePipeline>; 4],
+    resize_typed: [OnceLock<wgpu::ComputePipeline>; 4],
     pool: wgpu::ComputePipeline,
     warp: wgpu::ComputePipeline,
+    warp3: wgpu::ComputePipeline,
     warp4: [OnceLock<wgpu::ComputePipeline>; 4],
     warp_typed: [OnceLock<wgpu::ComputePipeline>; 4],
     shuffle: wgpu::ComputePipeline,
@@ -589,7 +564,6 @@ pub(crate) struct Kernels {
     norm_half: OnceLock<wgpu::ComputePipeline>,
     fill: wgpu::ComputePipeline,
     fill_half: OnceLock<wgpu::ComputePipeline>,
-    finish: wgpu::ComputePipeline,
     load: wgpu::ComputePipeline,
     store: wgpu::ComputePipeline,
     predict: wgpu::ComputePipeline,
@@ -679,6 +653,9 @@ impl Kernels {
             conv: make("ops-conv", CONV),
             conv4: make("ops-conv4", CONV4),
             conv_coop: locks(),
+            conv_coop_k1: locks(),
+            conv_coop_shuffle: locks(),
+            conv_coop_shuffle_k1: locks(),
             conv_typed: locks(),
             conv4_typed: locks(),
             wino_in: make("ops-wino-in", WINO_IN),
@@ -688,8 +665,11 @@ impl Kernels {
             dwconv4: locks(),
             dwconv_half: OnceLock::new(),
             resize: make("ops-resize", RESIZE),
+            resize4: locks(),
+            resize_typed: locks(),
             pool: make("ops-pool", POOL),
             warp: make("ops-warp", WARP),
+            warp3: make("ops-warp3", WARP3),
             warp4: locks(),
             warp_typed: locks(),
             shuffle: make("ops-shuffle", SHUFFLE),
@@ -706,7 +686,6 @@ impl Kernels {
             norm_half: OnceLock::new(),
             fill: make("ops-fill", FILL),
             fill_half: OnceLock::new(),
-            finish: make("ops-finish", FINISH),
             load: make("ops-load", LOAD),
             store: make("ops-store", STORE),
             predict: make("ops-predict", PREDICT),
@@ -914,16 +893,66 @@ impl Ops<'_, '_> {
             && let Some(wts_f16) = &c.weights_f16
             && m >= 32
         {
+            let spatial_k = if c.cin.is_multiple_of(2 * tile) {
+                Some(2u32)
+            } else if tile == 16 && c.cin.is_multiple_of(tile) {
+                Some(1u32)
+            } else {
+                None
+            };
             let spatial = !pointwise
                 && self.k.profile.vec4
                 && shuffle == 1
-                && c.cin.is_multiple_of(2 * tile)
+                && spatial_k.is_some()
                 && c.cout.is_multiple_of(4)
                 && aligned
                 && res_match;
-            if pointwise || spatial {
-                let (n_mode, cfg) = CoopTile::for_conv(tile, c.cout);
-                let pipe = self.k.conv_coop[(n_mode << 3) | idx3(spatial, src.half, dst.half)]
+            let shuffled = shuffle > 1
+                && self.k.profile.vec4
+                && spatial_k.is_some()
+                && c.cout.is_multiple_of(4)
+                && src.aligned4()
+                && res_match;
+            if pointwise || spatial || shuffled {
+                let bk_tiles = if pointwise { 2 } else { spatial_k.unwrap() };
+                let (n_mode, cfg) = CoopTile::for_conv(tile, c.cout, bk_tiles);
+                let pipe = match (shuffled, bk_tiles) {
+                    (true, 1) => self.k.conv_coop_shuffle_k1
+                        [(n_mode << 2) | idx2(src.half, dst.half)]
+                    .get_or_init(|| {
+                        let key = format!(
+                            "ops-conv-coop-shuf-k1-{tile}-{n_mode}-{}-{}",
+                            u8::from(src.half),
+                            u8::from(dst.half),
+                        );
+                        self.gpu.pipe(&key, || {
+                            conv_coop_source(cfg, true, true, src.half, dst.half)
+                        })
+                    }),
+                    (true, _) => self.k.conv_coop_shuffle[(n_mode << 2) | idx2(src.half, dst.half)]
+                        .get_or_init(|| {
+                            let key = format!(
+                                "ops-conv-coop-shuf-{tile}-{n_mode}-{}-{}",
+                                u8::from(src.half),
+                                u8::from(dst.half),
+                            );
+                            self.gpu.pipe(&key, || {
+                                conv_coop_source(cfg, true, true, src.half, dst.half)
+                            })
+                        }),
+                    (false, 1) => self.k.conv_coop_k1[(n_mode << 2) | idx2(src.half, dst.half)]
+                        .get_or_init(|| {
+                            let key = format!(
+                                "ops-conv-coop-k1-{tile}-{n_mode}-{}-{}",
+                                u8::from(src.half),
+                                u8::from(dst.half),
+                            );
+                            self.gpu.pipe(&key, || {
+                                conv_coop_source(cfg, true, false, src.half, dst.half)
+                            })
+                        }),
+                    (false, _) => self.k.conv_coop
+                        [(n_mode << 3) | idx3(spatial, src.half, dst.half)]
                     .get_or_init(|| {
                         let key = format!(
                             "ops-conv-coop-{tile}-{n_mode}-{}-{}-{}",
@@ -931,9 +960,11 @@ impl Ops<'_, '_> {
                             u8::from(src.half),
                             u8::from(dst.half),
                         );
-                        self.gpu
-                            .pipe(&key, || conv_coop_source(cfg, spatial, src.half, dst.half))
-                    });
+                        self.gpu.pipe(&key, || {
+                            conv_coop_source(cfg, spatial, false, src.half, dst.half)
+                        })
+                    }),
+                };
                 let tiles = m.div_ceil(cfg.bm()) * c.cout.div_ceil(cfg.bn());
                 self.gpu.dispatch(
                     self.pass,
@@ -1089,14 +1120,32 @@ impl Ops<'_, '_> {
             ],
         ]);
         let param = self.gpu.uniform(&p);
+        if self.k.profile.vec4
+            && src.c.is_multiple_of(4)
+            && mulc.is_multiple_of(4)
+            && src.aligned4()
+            && dst.aligned4()
+        {
+            let pipe = self.k.resize4[idx2(src.half, dst.half)].get_or_init(|| {
+                let key = format!("ops-resize4-{}-{}", u8::from(src.half), u8::from(dst.half));
+                self.gpu.pipe(&key, || resize4_source(src.half, dst.half))
+            });
+            let items = src.n as u64 * dst.h as u64 * dst.w as u64 * (src.c / 4) as u64;
+            self.gpu
+                .dispatch(self.pass, pipe, param, &[&src.buf, &dst.buf], groups(items));
+            return;
+        }
         let items = src.n as u64 * dst.h as u64 * dst.w as u64 * src.c as u64;
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.resize,
-            param,
-            &[&src.buf, &dst.buf],
-            groups(items),
-        );
+        let pipe = if !src.half && !dst.half {
+            &self.k.resize
+        } else {
+            self.k.resize_typed[idx2(src.half, dst.half)].get_or_init(|| {
+                let key = format!("ops-resize-{}-{}", u8::from(src.half), u8::from(dst.half));
+                self.gpu.pipe(&key, || resize_source(src.half, dst.half))
+            })
+        };
+        self.gpu
+            .dispatch(self.pass, pipe, param, &[&src.buf, &dst.buf], groups(items));
     }
 
     pub(crate) fn pool(&mut self, src: &View, dst: &View, k: u32, stride: u32, pad: i32) {
@@ -1146,6 +1195,17 @@ impl Ops<'_, '_> {
             &[oy, u32::from(flip)],
         ]);
         let param = self.gpu.uniform(&p);
+        if self.k.profile.vec4 && src.c == 3 && !src.half && !dst.half {
+            let items = dst.n as u64 * dst.h as u64 * dst.w as u64;
+            self.gpu.dispatch(
+                self.pass,
+                &self.k.warp3,
+                param,
+                &[&src.buf, &flow.buf, &dst.buf],
+                groups(items),
+            );
+            return;
+        }
         if self.k.profile.vec4 && src.c.is_multiple_of(4) && src.aligned4() && dst.aligned4() {
             let pipe = self.k.warp4[idx2(src.half, dst.half)].get_or_init(|| {
                 let key = format!("ops-warp4-{}-{}", u8::from(src.half), u8::from(dst.half));
@@ -1391,7 +1451,7 @@ impl Ops<'_, '_> {
         ]);
         let param = self.gpu.uniform(&p);
         let items = dst.h as u64 * dst.w as u64 * 3;
-        self.gpu.dispatch(
+        self.gpu.dispatch_once(
             self.pass,
             &self.k.load,
             param,
@@ -1452,37 +1512,6 @@ impl Ops<'_, '_> {
             param,
             &[&w0.buf, &w1.buf, &mask.buf, &res.buf, &dst.buf],
             groups(items),
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn finish(
-        &mut self,
-        w0: &View,
-        w1: &View,
-        mask: &View,
-        res: Option<&View>,
-        (top, left): (u32, u32),
-        (ow, oh): (u32, u32),
-        out: &wgpu::Buffer,
-    ) {
-        let pixels = ow * oh;
-        let r = res.cloned().unwrap_or_else(|| mask.clone());
-        let p = words(&[
-            &[1],
-            &w0.words(),
-            &w1.words(),
-            &mask.words(),
-            &r.words(),
-            &[top, left, ow, pixels, u32::from(res.is_some()), oh],
-        ]);
-        let param = self.gpu.uniform(&p);
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.finish,
-            param,
-            &[&w0.buf, &w1.buf, &mask.buf, &r.buf, out],
-            groups(u64::from(pixels)),
         );
     }
 }
@@ -1700,10 +1729,10 @@ impl Kernels {
 mod tests {
     use super::profile::CoopTile;
     use super::{
-        attend_fast_source, attend_source, combine_source, conv_coop_source, conv_source,
-        conv4_source, copy_source, copy4_source, cor_source, dwconv_source, dwconv4_source,
-        fill_source, norm_source, norm4_source, warp_source, warp4_source, window_source,
-        window4_source,
+        HEADER, WARP3, attend_fast_source, attend_source, combine_source, conv_coop_source,
+        conv_source, conv4_source, copy_source, copy4_source, cor_source, dwconv_source,
+        dwconv4_source, fill_source, norm_source, norm4_source, resize_source, resize4_source,
+        warp_source, warp4_source, window_source, window4_source,
     };
 
     fn compiles(full: &str) {
@@ -1726,22 +1755,40 @@ mod tests {
                 }
                 for spatial in [false, true] {
                     for cout in [32, 64, 128] {
-                        let (_, cfg) = CoopTile::for_conv(16, cout);
-                        compiles(&conv_coop_source(cfg, spatial, in_half, out_half));
+                        let (_, cfg) = CoopTile::for_conv(16, cout, 2);
+                        compiles(&conv_coop_source(cfg, spatial, false, in_half, out_half));
                     }
                     compiles(&conv_coop_source(
                         CoopTile::wide(8),
                         spatial,
+                        false,
                         in_half,
                         out_half,
                     ));
                 }
+                for cout in [32, 64, 128] {
+                    for bk_tiles in [1, 2] {
+                        let (_, cfg) = CoopTile::for_conv(16, cout, bk_tiles);
+                        compiles(&conv_coop_source(cfg, true, false, in_half, out_half));
+                        compiles(&conv_coop_source(cfg, true, true, in_half, out_half));
+                    }
+                }
+                compiles(&conv_coop_source(
+                    CoopTile::wide(8),
+                    true,
+                    true,
+                    in_half,
+                    out_half,
+                ));
+                compiles(&resize_source(in_half, out_half));
+                compiles(&resize4_source(in_half, out_half));
                 compiles(&warp_source(in_half, out_half));
                 compiles(&warp4_source(in_half, out_half));
                 compiles(&copy_source(in_half, out_half));
                 compiles(&copy4_source(in_half, out_half));
             }
         }
+        compiles(&format!("{HEADER}{WARP3}"));
         for half in [false, true] {
             for sg in [false, true] {
                 compiles(&norm_source(sg, half));
