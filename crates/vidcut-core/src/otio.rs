@@ -478,12 +478,15 @@ fn ramp(effect: &Value, fps: f64) -> Option<Vec<Section>> {
     let mut out: Vec<Section> = Vec::new();
     for w in points.windows(2) {
         let ((u0, s0, ease), (u1, s1, _)) = (w[0], w[1]);
-        let speed = ((s1 - s0) / (u1 - u0) * 1e9).round() / 1e9;
-        if u1 <= u0 || !speed.is_finite() {
+        let speed = match u1 == u0 {
+            true => 1.0,
+            false => ((s1 - s0) / (u1 - u0) * 1e9).round() / 1e9,
+        };
+        if u1 < u0 || !speed.is_finite() {
             return None;
         }
         let at = u0.round() as i64;
-        if out.last().is_some_and(|s| s.at >= at) {
+        if out.last().is_some_and(|s| s.at > at) {
             return None;
         }
         out.push(Section {
@@ -1016,7 +1019,9 @@ fn export_with(
                 if let Some(v) = au.voice_isolation {
                     meta["voice_isolation"] = json!(v);
                 }
-                if !au.elastic_wave.is_off() {
+                if !au.elastic_wave.is_off()
+                    || c.speed.as_ref().is_some_and(|s| s.sections.len() > 1)
+                {
                     meta["elastic_wave"] = json!(au.elastic_wave);
                 }
                 own_pace(&mut meta, c, s);
@@ -2812,8 +2817,12 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                 voice_isolation: serde_json::from_value(meta["voice_isolation"].clone()).ok(),
                 fade_in: effects::sound_fade(item, true),
                 fade_out: effects::sound_fade(item, false),
-                elastic_wave: serde_json::from_value(meta["elastic_wave"].clone())
-                    .unwrap_or_default(),
+                elastic_wave: serde_json::from_value(meta["elastic_wave"].clone()).unwrap_or(
+                    match speed.as_ref().is_some_and(|s| s.sections.len() > 1) {
+                        true => crate::model::ElasticWave::Voice,
+                        false => crate::model::ElasticWave::Off,
+                    },
+                ),
                 speed,
                 ..ImportedClip::block(clips.len(), &id, item, (start, len), fps)
             };

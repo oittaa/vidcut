@@ -5362,6 +5362,11 @@ fn edited(
             ops::speed::move_keyframe(p, &ids, at, to, *slide)?;
             Value::Null
         }
+        Request::SpeedClear { clips } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::speed::clear(p, &ids)?;
+            Value::Null
+        }
         Request::ClipSet {
             clips,
             enabled,

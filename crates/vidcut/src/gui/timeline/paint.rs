@@ -74,7 +74,7 @@ pub struct Assets<'a> {
     pub sync: &'a HashMap<String, i64>,
     pub pointer: Option<Pos2>,
     pub fading: Option<&'a str>,
-    pub elastic_closed: &'a std::collections::BTreeSet<String>,
+    pub elastic_view: Option<&'a str>,
 }
 
 pub type Placed = HashMap<String, Vec<(i64, usize)>>;
@@ -649,7 +649,7 @@ fn clip(
     }
     let how = (true, sound_only);
     sound(track_painter, tr, scale, p, t, c, assets, look, fps, how);
-    let controls = (look.elastic && !assets.elastic_closed.contains(&c.id))
+    let controls = (look.elastic && assets.elastic_view == Some(c.id.as_str()))
         .then(|| elastic_strip(tr, scale, c))
         .flatten();
     let strip = speed_strip(tr, scale, c).or(controls);
@@ -1265,6 +1265,8 @@ fn waveform(
     let Some(w) = w.sources.get(stream) else {
         return;
     };
+    let heard = c.heard();
+    let c = &*heard;
     let source = |at: f64| c.sound_at(at);
     let origin = p.media(&c.media).map_or(0.0, |m| m.origin());
     let f = fps.as_f64();

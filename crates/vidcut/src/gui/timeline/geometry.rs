@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{Pos2, Rect, pos2, vec2};
 use vidcut_core::model::{Clip, Keyframe, Project, Track, TrackKind, Transition};
@@ -722,13 +722,13 @@ pub fn elastic_target(
     scale: &Scale,
     tr: &TrackRect,
     pos: Pos2,
-    closed: &BTreeSet<String>,
+    view: Option<&str>,
 ) -> Option<(String, OnElastic)> {
     let f = scale.under(pos.x);
     let near = &t.clips[clips_in(t, f - 1, f + 2)];
     let open = || {
         near.iter()
-            .filter(|c| elastic(c) && !closed.contains(&c.id))
+            .filter(|c| elastic(c) && view == Some(c.id.as_str()))
     };
     let band = |c: &Clip, grow: f32| {
         sound_band(tr, scale, c).is_some_and(|b| b.expand2(vec2(grow, 0.0)).contains(pos))
@@ -738,7 +738,7 @@ pub fn elastic_target(
     if elastic_close(strip).contains(pos) {
         return Some((c.id.clone(), OnElastic::Close));
     }
-    let key = speed_keyframes(c)
+    let key = elastic_keys(c)
         .into_iter()
         .filter(|_| strip.y_range().contains(pos.y))
         .find(|&k| (scale.xf(k) - pos.x).abs() <= ELASTIC_KEY);
@@ -751,6 +751,16 @@ pub fn elastic_target(
         (None, None) => OnElastic::Clip(f),
     };
     Some((c.id.clone(), on))
+}
+
+pub fn elastic_keys(c: &Clip) -> Vec<i64> {
+    c.speed.as_ref().map_or(Vec::new(), |s| {
+        s.keyframes()
+            .iter()
+            .map(|k| c.start + k.frame - s.skip)
+            .filter(|t| (c.start..=c.end()).contains(t))
+            .collect()
+    })
 }
 
 pub fn speed_keyframes(c: &Clip) -> Vec<i64> {

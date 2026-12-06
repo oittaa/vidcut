@@ -1590,12 +1590,13 @@ impl RenderCache {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ElasticWave {
-    /// Elastic Wave is off. The sound still keeps its pitch at each speed.
+    /// Elastic Wave is off. The sound does not play the speed keyframes:
+    /// it plays at 100%. A speed with no keyframes keeps its pitch.
     #[default]
     Off,
-    /// For speech and singing.
+    /// For speech and singing. The pitch stays.
     Voice,
-    /// For music and effects.
+    /// For music and effects. The pitch stays.
     GeneralPurpose,
 }
 
@@ -13368,6 +13369,19 @@ impl Clip {
             }
         }
         (lo, hi + 1)
+    }
+
+    pub fn heard(&self) -> std::borrow::Cow<'_, Clip> {
+        let off = self.audio.as_ref().is_some_and(|a| a.elastic_wave.is_off());
+        if !off || self.speed.as_ref().is_none_or(|s| s.sections.len() < 2) {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let at = self.sound_at(self.start as f64);
+        let mut n = self.clone();
+        n.speed = None;
+        n.source_in = at.floor() as i64;
+        n.phase = at - at.floor();
+        std::borrow::Cow::Owned(n)
     }
 
     pub fn sound_span(&self) -> Option<(f64, f64)> {

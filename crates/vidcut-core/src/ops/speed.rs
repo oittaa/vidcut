@@ -1,7 +1,7 @@
 use super::keyframes::{Pick, picked_as};
 use super::{Refit, change_speed, check_source, linked, repaced, retimed, split_clip};
 use crate::error::{Error, Result};
-use crate::model::{Clip, Ease, Project, Section, Speed};
+use crate::model::{Clip, Ease, ElasticWave, Project, Section, Speed};
 use crate::render::source_frame;
 use crate::request::KeyTiming;
 
@@ -111,7 +111,18 @@ fn with(c: &Clip, mut map: Vec<Section>, skip: i64) -> Clip {
     };
     n.source_in = offset(c) + crate::render::Pace::mapped(speed.sections.clone(), skip).shown();
     n.speed = (speed.scalar() != Some(1.0)).then_some(speed);
+    if has_keys(&n)
+        && !has_keys(c)
+        && let Some(a) = n.audio.as_mut()
+        && a.elastic_wave.is_off()
+    {
+        a.elastic_wave = ElasticWave::Voice;
+    }
     n
+}
+
+fn has_keys(c: &Clip) -> bool {
+    c.speed.as_ref().is_some_and(|s| s.sections.len() > 1)
 }
 
 fn takes_keyframe(p: &Project, id: &str, t: i64) -> Result<Clip> {
@@ -437,7 +448,7 @@ fn eased(p: &Project, map: &mut [Section], i: usize, on: bool, [start, end]: [i6
 }
 
 fn keyed(c: &Clip) -> Result<()> {
-    if c.speed.as_ref().is_none_or(|s| s.sections.len() < 2) {
+    if !has_keys(c) {
         return Err(Error::invalid(format!("{} has no speed keyframes", c.id)));
     }
     Ok(())
@@ -511,25 +522,33 @@ enum Grip {
 }
 
 fn clipped(mut map: Vec<Section>, skip: i64, end: i64) -> Vec<Section> {
-    let first = index(&map, skip);
+    let first = map.partition_point(|s| s.at < skip).saturating_sub(1);
     map.drain(..first);
     map[0].ease = None;
-    let n = 1 + map[1..].iter().take_while(|s| s.at < end).count();
+    let n = 1 + map[1..].iter().take_while(|s| s.at <= end).count();
     map.truncate(n);
     map
 }
 
-fn grip(p: &Project, id: &str, t: i64) -> Result<(Clip, Grip)> {
+fn grip(p: &Project, id: &str, t: i64, to: i64) -> Result<(Clip, Grip)> {
     let c = clip_of(p, id)?;
     let (map, skip) = sections(&c);
     let map = clipped(map, skip, skip + c.duration);
-    if let Some(i) = map[1..].iter().position(|s| c.start + s.at - skip == t) {
-        return Ok((c, Grip::Key(i + 1)));
-    }
-    match t {
-        _ if t == c.start => Ok((c, Grip::Head)),
-        _ if t == c.end() => Ok((c, Grip::Tail)),
-        _ => Err(Error::invalid(format!(
+    let on: Vec<usize> = (1..map.len())
+        .filter(|&i| c.start + map[i].at - skip == t)
+        .collect();
+    let key = if to > t { on.last() } else { on.first() };
+    let edge = match t {
+        _ if t == c.start && to <= t => Some(Grip::Head),
+        _ if t == c.end() && to >= t => Some(Grip::Tail),
+        _ => None,
+    };
+    match (edge, key) {
+        (Some(g), _) => Ok((c, g)),
+        (None, Some(&i)) => Ok((c, Grip::Key(i))),
+        (None, None) if t == c.start => Ok((c, Grip::Head)),
+        (None, None) if t == c.end() => Ok((c, Grip::Tail)),
+        (None, None) => Err(Error::invalid(format!(
             "{id} has no speed keyframe or edge at {}",
             p.timecode(t)
         ))),
@@ -546,21 +565,15 @@ fn room(p: &Project, c: &Clip, grip: Grip) -> Result<(i64, i64)> {
         Grip::Key(i) => {
             let lo = if i >= 2 { map[i - 1].at } else { skip };
             let hi = map.get(i + 1).map_or(end, |n| n.at);
-            (lo + 1 - map[i].at, hi - 1 - map[i].at)
+            (lo - map[i].at, hi - map[i].at)
         }
         Grip::Head => {
             let before = ci.checked_sub(1).map_or(0, |b| clips[b].end());
-            let first = map.get(1).map_or(end, |n| n.at);
-            (before - c.start, first - 1 - skip)
+            (before - c.start, c.duration - 1)
         }
         Grip::Tail => {
             let after = clips.get(ci + 1).map_or(i64::MAX / 4, |n| n.start);
-            let last = if map.len() > 1 {
-                map[map.len() - 1].at
-            } else {
-                skip
-            };
-            (last + 1 - end, after - c.end())
+            (1 - c.duration, after - c.end())
         }
     })
 }
@@ -572,7 +585,11 @@ fn line(
     (a, x): (i64, f64),
     (b, y): (i64, f64),
 ) -> Result<()> {
-    let v = (y - x) / (b - a) as f64;
+    let v = if b == a {
+        1.0
+    } else {
+        (y - x) / (b - a) as f64
+    };
     if v != 0.0 && !(v.is_finite() && Speed::RANGE.contains(&v.abs())) {
         return Err(Error::invalid(format!(
             "{} would play at {}% there: a section plays from 0.01% to 100000%",
@@ -585,12 +602,29 @@ fn line(
     Ok(())
 }
 
+fn stretched(c: &Clip, map: &mut [Section], skip: i64, len: i64) -> Result<()> {
+    let r = len as f64 / c.duration as f64;
+    let first = pos(&map[0], skip);
+    let last = pos(&map[map.len() - 1], skip + c.duration);
+    let mut points = vec![(skip, first)];
+    for s in map[1..].iter_mut() {
+        s.at = skip + ((s.at - skip) as f64 * r).round() as i64;
+        s.ease = s.ease.map(|[a, b]| [a * r, b * r]);
+        points.push((s.at, s.from));
+    }
+    points.push((skip + len, last));
+    for i in 0..map.len() {
+        line(c, map, i, points[i], points[i + 1])?;
+    }
+    Ok(())
+}
+
 fn moved(p: &Project, c: &Clip, grip: Grip, d: i64, slide: bool) -> Result<Clip> {
     let (map, skip) = sections(c);
     let end = skip + c.duration;
     let mut map = clipped(map, skip, end);
     let first = pos(&map[0], skip);
-    let (mut start, mut duration, mut skip_to) = (c.start, c.duration, skip);
+    let (mut start, mut duration) = (c.start, c.duration);
     match grip {
         Grip::Key(i) => {
             let k = map[i].at + d;
@@ -617,33 +651,16 @@ fn moved(p: &Project, c: &Clip, grip: Grip, d: i64, slide: bool) -> Result<Clip>
             }
         }
         Grip::Head => {
-            skip_to = skip + d;
-            let right = match map.get(1) {
-                Some(r) => (r.at, r.from),
-                None => (end, pos(&map[0], end)),
-            };
-            map[0].at = skip_to;
-            line(c, &mut map, 0, (skip_to, first), right)?;
+            stretched(c, &mut map, skip, c.duration - d)?;
             start += d;
             duration -= d;
         }
         Grip::Tail => {
-            let l = map.len() - 1;
-            let left = if l >= 1 {
-                (map[l].at, map[l].from)
-            } else {
-                (skip, first)
-            };
-            let last = pos(&map[l], end);
-            line(c, &mut map, l, left, (end + d, last))?;
-            if l >= 1 && map[l].ease.is_some() {
-                map[l].ease = None;
-                eased(p, &mut map, l, true, [skip, end + d]);
-            }
+            stretched(c, &mut map, skip, c.duration + d)?;
             duration += d;
         }
     }
-    let mut n = with(c, map, skip_to);
+    let mut n = with(c, map, skip);
     (n.start, n.duration) = (start, duration);
     Ok(n)
 }
@@ -652,7 +669,7 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
     let mut why = None;
     let mut targets = Vec::new();
     for id in &linked::with_ties(p, ids) {
-        match grip(p, id, t) {
+        match grip(p, id, t, to) {
             Ok(x) => targets.push(x),
             Err(e) => {
                 why.get_or_insert(e);
@@ -694,6 +711,51 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
                 "{} has no media to play with this move",
                 c.id
             )));
+        }
+    }
+    Ok(())
+}
+
+pub fn clear(p: &mut Project, ids: &[String]) -> Result<()> {
+    let ties = linked::with_ties(p, ids);
+    let keyed: Vec<String> = ties
+        .iter()
+        .filter(|id| p.clip(id).is_some_and(has_keys))
+        .cloned()
+        .collect();
+    if keyed.is_empty() {
+        let id = ties.first().map_or("", String::as_str);
+        return Err(Error::invalid(format!("{id} has no speed keyframes")));
+    }
+    let mut want = i64::MAX;
+    for id in &keyed {
+        let c = clip_of(p, id)?;
+        let (a, b) = (c.sound_at(c.start as f64), c.sound_at(c.end() as f64));
+        let (ti, ci) = super::locate(p, id)?;
+        let next = p.tracks[ti].clips.get(ci + 1).map(|x| x.start - c.start);
+        want = want
+            .min(((a - b).abs().round() as i64).max(1))
+            .min(next.unwrap_or(i64::MAX));
+    }
+    for (id, lead) in latest_first(p, &keyed) {
+        let c = clip_of(p, &id)?;
+        let (a, b) = (c.sound_at(c.start as f64), c.sound_at(c.end() as f64));
+        let lo = a.min(b);
+        let mut n = c.clone();
+        n.speed = None;
+        n.source_in = lo.floor() as i64;
+        n.phase = lo - lo.floor();
+        if lead {
+            retimed(p, &c, n, want, false, "at 100%")?;
+        } else {
+            repaced(p, &c, n, want, "at 100%")?;
+        }
+    }
+    for id in &ties {
+        if let Some((ti, ci)) = p.find_clip(id)
+            && let Some(a) = p.tracks[ti].clips[ci].audio.as_mut()
+        {
+            a.elastic_wave = ElasticWave::Off;
         }
     }
     Ok(())

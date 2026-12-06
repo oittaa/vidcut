@@ -4613,8 +4613,14 @@ fn track_lanes(
                 );
             } else {
                 let m = found(pool.get(c.media.as_str()).copied(), &c.media)?;
-                for (x, y) in split_at_fades(c.runs(x, y), around) {
-                    let mut piece = source_audio(p, c, m, track.format, x, sample(y) - sample(x));
+                let heard = c.heard();
+                let dry = match &heard {
+                    std::borrow::Cow::Owned(h) => h.start + p.media_limit(m) - h.source_in,
+                    std::borrow::Cow::Borrowed(_) => i64::MAX,
+                };
+                for (x, y) in split_at_fades(heard.runs(x, y.min(dry).max(x)), around) {
+                    let mut piece =
+                        source_audio(p, &heard, m, track.format, x, sample(y) - sample(x));
                     if let AudioPiece::Source {
                         silent,
                         joined,
@@ -4626,7 +4632,8 @@ fn track_lanes(
                     } = &mut piece
                     {
                         *silent = silent_fader;
-                        *joined = x > start.max(a) && c.pace().steady(x - 1 - c.start) == Some(1);
+                        *joined =
+                            x > start.max(a) && heard.pace().steady(x - 1 - c.start) == Some(1);
                         *opens = opening;
                         *f2 = fade(f, x, falling).map(Box::new);
                         *edges = around
@@ -4652,6 +4659,14 @@ fn track_lanes(
                     }
                     opening &= piece.samples() <= 0;
                     push_audio(lane, piece);
+                }
+                if y > dry {
+                    push_audio(
+                        lane,
+                        AudioPiece::Silence {
+                            samples: sample(y) - sample(x.max(dry)),
+                        },
+                    );
                 }
             }
             *t = y;

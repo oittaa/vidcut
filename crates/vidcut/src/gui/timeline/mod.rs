@@ -428,8 +428,9 @@ pub struct TimelineView {
     pub keys: Vec<(String, i64)>,
     pub keys_copied: Option<String>,
     pub key_menu: Option<(bool, String, i64)>,
-    pub speed_key_menu: Option<(bool, String, i64)>,
-    pub elastic_closed: std::collections::BTreeSet<String>,
+    pub elastic_key: Option<(String, i64)>,
+    pub elastic_view: Option<(String, String)>,
+    pub clear_timing: Option<Vec<String>>,
     pub scrub_sent: Option<i64>,
     pub swipe: Option<(f64, Instant)>,
     pub smart: smart::Idle,
@@ -512,8 +513,9 @@ impl Default for TimelineView {
             keys: Vec::new(),
             keys_copied: None,
             key_menu: None,
-            speed_key_menu: None,
-            elastic_closed: Default::default(),
+            elastic_key: None,
+            elastic_view: None,
+            clear_timing: None,
             scrub_sent: None,
             swipe: None,
             smart: smart::Idle::default(),
@@ -1124,6 +1126,10 @@ impl Workspace {
         };
         self.take_edit_only(ui);
         self.history_update(ui.ctx());
+        if self.timeline.elastic_view.is_some() && self.elastic_clip(&p).is_none() {
+            self.timeline.elastic_view = None;
+        }
+        self.clear_timing_dialog(ui.ctx());
         self.timeline_toolbar(ui, &p);
         let trimmed = self.trim_drawn(&p);
         let before = match trimmed {
@@ -1322,7 +1328,7 @@ impl Workspace {
             }
             _ => None,
         };
-        let elastic_closed = self.timeline.elastic_closed.clone();
+        let elastic_view = self.elastic_clip(drawn).map(str::to_string);
         let assets = Assets {
             waveforms: &waveforms,
             tiles: tiles.as_ref(),
@@ -1335,7 +1341,7 @@ impl Workspace {
             sync: &sync,
             pointer,
             fading: fading.as_deref(),
-            elastic_closed: &elastic_closed,
+            elastic_view: elastic_view.as_deref(),
         };
         let overview = Assets {
             audio_trim: &[],
@@ -3837,25 +3843,60 @@ impl Workspace {
         }
         let r = rows.at(pos.y)?;
         let t = p.track(&r.track)?;
-        geometry::elastic_target(t, scale, &r.rect, pos, &self.timeline.elastic_closed)
+        geometry::elastic_target(t, scale, &r.rect, pos, self.elastic_clip(p))
     }
 
-    pub(crate) fn show_elastic(&mut self, clips: &[String], shown: bool) -> Result<(), String> {
+    pub(crate) fn elastic_clip(&self, p: &Project) -> Option<&str> {
+        let (timeline, clip) = self.timeline.elastic_view.as_ref()?;
+        (p.open_id() == Some(timeline.as_str())).then_some(clip.as_str())
+    }
+
+    fn view_elastic(&mut self, p: &Project, clip: Option<&str>) {
+        self.timeline.elastic_view = p
+            .open_id()
+            .zip(clip)
+            .map(|(t, c)| (t.to_string(), c.to_string()));
+    }
+
+    pub(crate) fn show_elastic(&mut self, clip: Option<String>) -> Result<(), String> {
         let p = self.project().ok_or("Open a project first")?;
-        for id in clips {
+        if let Some(id) = &clip {
             let c = p.clip(id).ok_or_else(|| format!("there is no clip {id}"))?;
             if !geometry::elastic(c) {
                 return Err(format!("{id} has Elastic Wave off"));
             }
         }
-        for id in clips {
-            if shown {
-                self.timeline.elastic_closed.remove(id);
-            } else {
-                self.timeline.elastic_closed.insert(id.clone());
+        let open = p.open_id().map(str::to_string);
+        self.timeline.elastic_view = open.zip(clip);
+        Ok(())
+    }
+
+    fn clear_timing_dialog(&mut self, ctx: &egui::Context) {
+        let Some(clips) = self.timeline.clear_timing.clone() else {
+            return;
+        };
+        let mut answer = None;
+        let modal = egui::Modal::new(egui::Id::unique("clear-timing-points")).show(ctx, |ui| {
+            ui.set_width(super::dialog::WIDTH);
+            ui.heading("Clear Timing Points?");
+            super::dialog::footer(ui, |ui| {
+                if super::dialog::main_button(ui, "Clear", true) {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if super::workspace::escape_cancels(ctx, &modal) {
+            answer = Some(false);
+        }
+        if let Some(clear) = answer {
+            self.timeline.clear_timing = None;
+            if clear {
+                self.send("speed.clear", json!({ "clips": clips }));
             }
         }
-        Ok(())
     }
 
     fn fade_on(
@@ -4177,24 +4218,16 @@ impl Workspace {
             });
         if resp.secondary_clicked() {
             self.timeline.ruler_menu = None;
-            self.timeline.speed_key_menu = None;
+            self.timeline.elastic_key = resp
+                .interact_pointer_pos()
+                .and_then(|pos| self.elastic_on(p, rows, &scale, pos, upper))
+                .and_then(|(clip, on)| match on {
+                    geometry::OnElastic::Key(at) => Some((clip, at)),
+                    _ => None,
+                });
         }
-        let elastic_key = resp
-            .interact_pointer_pos()
-            .and_then(|pos| self.elastic_on(p, rows, &scale, pos, upper))
-            .and_then(|(clip, on)| match on {
-                geometry::OnElastic::Key(at) => Some((clip, at)),
-                _ => None,
-            });
         if resp.secondary_clicked()
-            && let Some((clip, at)) = elastic_key
-        {
-            self.timeline.speed_key_menu = Some((upper, clip, at));
-            self.timeline.key_menu = None;
-            self.timeline.clip_menu = None;
-            self.timeline.transition_menu = None;
-            self.timeline.cue_menu = None;
-        } else if resp.secondary_clicked()
+            && self.timeline.elastic_key.is_none()
             && let Some((clip, f)) = key_hit.clone()
         {
             if !self.timeline.keys.contains(&(clip.clone(), f)) {
@@ -4260,14 +4293,6 @@ impl Workspace {
         {
             self.timeline.key_menu = None;
         }
-        if let Some((on_upper, clip, at)) = self.timeline.speed_key_menu.clone()
-            && on_upper == upper
-            && resp
-                .context_menu(|ui| self.speed_key_menu(ui, &clip, at))
-                .is_none()
-        {
-            self.timeline.speed_key_menu = None;
-        }
         if let Some((on_upper, id)) = self.timeline.clip_menu.clone()
             && on_upper == upper
         {
@@ -4307,7 +4332,7 @@ impl Workspace {
         {
             match on {
                 geometry::OnElastic::Close => {
-                    self.timeline.elastic_closed.insert(clip);
+                    self.timeline.elastic_view = None;
                     return;
                 }
                 geometry::OnElastic::Clip(at) if mods.command => {
@@ -4596,16 +4621,6 @@ impl Workspace {
         if ui.button("Create Compound Clip…").clicked() {
             let (fps, drop) = self.new_compound_rate();
             self.new_compound = Some(NewCompound::in_pool(fps, drop));
-            ui.close();
-        }
-    }
-
-    fn speed_key_menu(&mut self, ui: &mut egui::Ui, clip: &str, at: i64) {
-        if ui.button("Remove Speed Keyframe").clicked() {
-            self.send(
-                "keyframes.remove",
-                json!({ "clips": [clip], "param": "speed", "at": [at] }),
-            );
             ui.close();
         }
     }
@@ -5066,7 +5081,7 @@ impl Workspace {
             }
         }
         if self.effects_page.page == Page::Audio && c.takes_speed() && !sounding.is_empty() {
-            self.elastic_menu(ui, c, &sounding);
+            self.elastic_menu(ui, &sounding);
         }
         if let Some(first) = sounding.first() {
             let heard = self
@@ -5123,8 +5138,11 @@ impl Workspace {
         self.audio_channel_menu(ui, c);
     }
 
-    fn elastic_menu(&mut self, ui: &mut egui::Ui, c: &Clip, sounding: &[String]) {
+    fn elastic_menu(&mut self, ui: &mut egui::Ui, sounding: &[String]) {
         let Some(p) = self.project_shared() else {
+            return;
+        };
+        let Some(first) = sounding.first() else {
             return;
         };
         let waves: Vec<ElasticWave> = sounding
@@ -5135,6 +5153,18 @@ impl Workspace {
             .first()
             .copied()
             .filter(|w| waves.iter().all(|x| x == w));
+        let shown = self
+            .elastic_clip(&p)
+            .is_some_and(|v| sounding.iter().any(|id| id == v));
+        let keyed = sounding
+            .iter()
+            .filter_map(|id| p.clip(id))
+            .any(|c| !geometry::elastic_keys(c).is_empty());
+        let key = self
+            .timeline
+            .elastic_key
+            .clone()
+            .filter(|(clip, _)| sounding.contains(clip));
         ui.separator();
         ui.menu_button("Elastic Wave", |ui| {
             for w in ElasticWave::ALL {
@@ -5142,24 +5172,41 @@ impl Workspace {
                     if current != Some(w) {
                         self.send("clip.set", json!({ "clips": sounding, "elastic_wave": w }));
                     }
-                    for id in sounding {
-                        self.timeline.elastic_closed.remove(id);
+                    if !w.is_off() {
+                        self.view_elastic(&p, Some(first));
+                    } else if shown {
+                        self.timeline.elastic_view = None;
                     }
                     ui.close();
                 }
             }
+            if current.is_none_or(|w| w.is_off()) {
+                return;
+            }
+            ui.separator();
+            if ui.selectable_label(shown, "Elastic View").clicked() {
+                self.view_elastic(&p, (!shown).then_some(first.as_str()));
+                ui.close();
+            }
+            if ui
+                .add_enabled(keyed, egui::Button::new("Clear Timing Points"))
+                .clicked()
+            {
+                self.timeline.clear_timing = Some(sounding.to_vec());
+                ui.close();
+            }
+            if ui
+                .add_enabled(key.is_some(), egui::Button::new("Remove Speed Keyframe"))
+                .clicked()
+                && let Some((clip, at)) = &key
+            {
+                self.send(
+                    "keyframes.remove",
+                    json!({ "clips": [clip], "param": "speed", "at": [at] }),
+                );
+                ui.close();
+            }
         });
-        let keyed = geometry::elastic(c) && !geometry::speed_keyframes(c).is_empty();
-        if ui
-            .add_enabled(keyed, egui::Button::new("Reset Speed Curve"))
-            .clicked()
-        {
-            self.send(
-                "edit.change_speed",
-                json!({ "clips": [c.id], "speed": 1.0 }),
-            );
-            ui.close();
-        }
     }
 
     fn render_cache_menu(&mut self, ui: &mut egui::Ui, clips: &[String]) {

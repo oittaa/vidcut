@@ -913,6 +913,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - An example is "Delete 3 Speed keyframes of Clip 2?". Then it removes all the speed keyframes ([D48](spec/editing.md#decisions)).
   - With no row and no keyframe selected, Delete All Keyframes is off.
   - Delete All Keyframes removes only the keyframes of the selected rows. A value with no keyframes keeps its value.
+- **Elastic Wave after Off does not retime the sound.**
+  - On the Fairlight page, a pick of Off and then of a mode brings back the controls and the speed curve.
+  - The render still plays the sound at 100%. An undo, or a drag of a speed keyframe, makes the render retimed again.
+  - vidcut plays the speed keyframes as soon as the mode is on ([§9.5](spec/audio-page.md#95-elastic-wave-pp-40014003)).
 - **A speed slower than 100% at the end of the media loses the last source frame.**
   - The last key of the speed of a clip is one frame of the retimed media before the end of the media.
   - Its source time is the end of the media less the speed of the last section.

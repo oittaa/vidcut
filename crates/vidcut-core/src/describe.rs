@@ -313,6 +313,7 @@ pub fn describe_at(
             d.time("at"),
             d.time("to")
         ),
+        "speed.clear" => format!("Clear Timing Points of {}", d.clips("clips")),
         "edit.copy" if !params["cues"].is_null() => format!("Copy {}", d.cues("cues")),
         "edit.copy" => format!("Copy {}", d.clips("clips")),
         "edit.cut" if d.params["range"].is_string() => format!("Cut {}", d.range("range")),

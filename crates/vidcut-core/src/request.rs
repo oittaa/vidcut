@@ -1981,17 +1981,15 @@ pub enum Request {
         ease: Ease,
     },
     /// Move the speed keyframe of each clip at the timeline frame `at` to
-    /// `to`, or move the clip's first frame or its end there. The pitch of
-    /// the sound stays.
+    /// `to`, or move the clip's first frame or its end there.
     /// A speed keyframe keeps its source frame. The sections on its two
     /// sides change speed, up to the speed keyframes next to it or the
-    /// clip's edges, and the clip keeps its length.
-    /// An edge keeps its source frame. The section next to it changes
-    /// speed, and the clip's length changes.
-    /// A speed keyframe stops one frame before the speed keyframe or edge
-    /// next to it. An edge stops one frame before the next speed keyframe,
-    /// and at the clip next to it. First, the speed keyframes outside the
-    /// clip go.
+    /// clip's edges, and the clip keeps its length. It stops at the time of
+    /// the speed keyframe or edge next to it, and the source jumps there.
+    /// An edge changes the speed of the whole clip. Each speed keyframe
+    /// keeps its source frame, and its time scales with the clip's length.
+    /// An edge stops at the clip next to it. First, the speed keyframes
+    /// outside the clip go.
     #[serde(rename = "speed.move")]
     SpeedMove {
         clips: OneOrMany<ClipRef>,
@@ -2002,6 +2000,11 @@ pub enum Request {
         #[serde(default)]
         slide: bool,
     },
+    /// Clear Timing Points: the speed keyframes of each clip go. The clip
+    /// plays its source at 100% from its start, for the length of the
+    /// source that it played, up to the next clip. Elastic Wave goes off.
+    #[serde(rename = "speed.clear")]
+    SpeedClear { clips: OneOrMany<ClipRef> },
     /// Copy clips (Ctrl+C): returns them with their tracks as `clips`,
     /// their compound definitions as `compounds` when needed, and the
     /// timeline's frame rate as `fps`, ready for `edit.paste`. The GUI
@@ -2843,11 +2846,10 @@ pub enum Request {
         /// AI Upscale out of both.
         #[serde(default)]
         render_cache: Option<crate::model::ClipCache>,
-        /// Elastic Wave: how the sound keeps its pitch at a speed change.
-        /// `voice` is for speech and singing, `general_purpose` for music
-        /// and effects. With either, the Audio page shows the speed
-        /// keyframes on the clip. A picture clip passes it to its linked
-        /// sound clips.
+        /// Elastic Wave: how the sound plays the speed keyframes. `off`
+        /// plays the sound at 100%. `voice` is for speech and singing, and
+        /// `general_purpose` for music and effects: both keep the pitch. A
+        /// picture clip passes it to its linked sound clips.
         #[serde(default)]
         elastic_wave: Option<crate::model::ElasticWave>,
         /// Audio Channel: the channel of the file, counted from 1 over all
@@ -7588,16 +7590,14 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pencil: Option<bool>,
     },
-    /// The Elastic Wave controls of `clips` on the timeline of the `audio`
-    /// page: the speed keyframes to drag, and the close button. They show
-    /// on each clip with Elastic Wave on, until closed. `closed` closes
-    /// them, as the close button does. Without it, they show again. The
-    /// choice lasts for this session. Answers what `gui.state` does.
-    #[serde(rename = "gui.elastic_wave")]
-    GuiElasticWave {
-        clips: OneOrMany<ClipRef>,
+    /// Elastic View: the one clip that shows its Elastic Wave controls on
+    /// the timeline of the `audio` page, as a pick of a mode or the close
+    /// button gives. Without `clip`, no clip shows them. It lasts until the
+    /// timeline changes. Answers what `gui.state` does.
+    #[serde(rename = "gui.elastic_view")]
+    GuiElasticView {
         #[serde(default)]
-        closed: bool,
+        clip: Option<ClipRef>,
     },
     /// The target track, as a click on a track header's name picks it:
     /// edit functions put clips there (spec D3). Answers what `gui.state`
@@ -12708,7 +12708,7 @@ impl Request {
                 | Self::GuiState {}
                 | Self::GuiOnly { .. }
                 | Self::GuiAutomation { .. }
-                | Self::GuiElasticWave { .. }
+                | Self::GuiElasticView { .. }
                 | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)

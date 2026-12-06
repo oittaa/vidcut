@@ -757,6 +757,7 @@
     - vidcut: `speed.set` refuses such a speed on a clip with speed keyframes, or with the playhead before the clip
   - **Speed keyframes:**
     - A speed keyframe cuts a clip into two sections. Each section has a speed of its own. The sound of the clip gets the same sections.
+    - With Elastic Wave at Off, the sound does not play the speed keyframes ([§9.5](audio-page.md#95-elastic-wave-pp-40014003)).
     - A new speed keyframe gives both sections the speed of the section that it cuts.
     - Each timeline frame shows `floor` of its source position plus 0.002 frames. The source position is on the line of its section.
       - A position that is 0.002 frames or less below a whole number shows that number.
