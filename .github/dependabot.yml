@@ -26,6 +26,20 @@ updates:
         update-types:
           - minor
           - patch
+    # These crates are the versions wgpu-hal uses (Cargo.toml, at wgpu), so
+    # they move by hand, together with wgpu-hal. Patch updates keep the one
+    # version that both use, so they still come.
+    ignore:
+      - dependency-name: "windows"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "ash"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "objc2"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "objc2-*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "block2"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   # rust-toolchain.toml's channel. Raising it takes rust-version in
   # Cargo.toml with it and fixes for what the new clippy finds, which the

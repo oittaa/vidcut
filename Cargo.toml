@@ -71,8 +71,8 @@ windows-sys = { version = "0.101", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
-# COM calls: Direct3D 11 textures the decoder and the viewer share. MIT or
-# Apache-2.0.
+# COM calls: Direct3D 11 textures the decoder and the viewer share. The
+# version wgpu-hal uses (see wgpu). MIT or Apache-2.0.
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
@@ -82,12 +82,12 @@ windows = { version = "0.62", features = [
     "Wdk_Graphics_Direct3D",
     "Win32_Security",
 ] }
-# Vulkan calls on wgpu's own device (the version wgpu-hal uses): memory the
-# viewer shares with CUDA. MIT or Apache-2.0.
+# Vulkan calls on wgpu's own device: memory the viewer shares with CUDA.
+# The version wgpu-hal uses (see wgpu). MIT or Apache-2.0.
 ash = { version = "0.38", default-features = false, features = ["std"] }
 # Metal textures of VideoToolbox's IOSurfaces, and the Metal buffers of
-# held pictures that two wgpu devices share (macOS), the versions wgpu-hal
-# uses. Zlib, Apache-2.0 or MIT.
+# held pictures that two wgpu devices share (macOS). The versions wgpu-hal
+# uses (see wgpu). Zlib, Apache-2.0 or MIT.
 objc2-metal = { version = "0.3", default-features = false, features = [
     "std",
     "MTLAllocation",
@@ -216,6 +216,9 @@ egui = { version = "0.38", default-features = false, features = ["monochrome_emo
 # The GPU the GUI draws with (eframe's renderer), the viewer's pictures are
 # converted on and the AI upscaler runs on: Vulkan on Linux and
 # Windows, Metal on macOS, DX12 on Windows. No OpenGL backend.
+# wgpu-hal's textures, buffers and handles go into vidcut's own GPU calls,
+# so windows, ash, objc2, block2 and the objc2-* crates are the versions
+# wgpu-hal uses. They move by hand, with wgpu (.github/dependabot.yml).
 wgpu = { version = "30", default-features = false, features = [
     "std",
     "wgsl",
