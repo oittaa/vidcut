@@ -1489,6 +1489,19 @@ pub enum Request {
     /// the gap move back with V1. A clip that starts in the gap stays.
     #[serde(rename = "edit.close_gap")]
     EditCloseGap { at: TimeSpec },
+    /// Ripple a gap, as the Trim tool does on the edge of a gap: the `edge`
+    /// of the gap of `track` at `at` moves by `by`, and the gap gets shorter
+    /// or longer. The clips after the gap move, on `track` and on each
+    /// unlocked track with Sync Lock on. On those tracks, a clip across the
+    /// frames that go out or the frame where room opens is cut. The gap needs
+    /// a clip after it.
+    #[serde(rename = "edit.ripple_gap")]
+    EditRippleGap {
+        track: String,
+        at: TimeSpec,
+        edge: Edge,
+        by: TimeSpec,
+    },
     /// Delete Gaps: close each gap that is empty on every video and audio
     /// track, from the first clip to the last. Each unlocked track with
     /// Sync Lock on moves back. A track with Sync Lock off stays. When it
@@ -1671,20 +1684,25 @@ pub enum Request {
     /// goes to the clips it holds.
     #[serde(rename = "edit.decompose")]
     EditDecompose { clips: OneOrMany<ClipRef> },
-    /// Slide a clip (Dynamic Trim's Slide mode, or a drag of the lower half
-    /// of a clip with the Trim tool): it keeps its media and moves, the clip
-    /// before it getting longer and the one after it shorter (or the
-    /// reverse). On a side with a gap, the gap changes in place of a clip. The
-    /// slide stops one frame short of a clip that does not touch it, and at
-    /// the timeline's start.
+    /// Slide clips (Dynamic Trim's Slide mode, or a drag of the lower half
+    /// of a clip with the Trim tool): each keeps its media and moves, the
+    /// clip before it getting longer and the one after it shorter (or the
+    /// reverse). Clips of one track that touch slide together as one. On a
+    /// side with a gap, the gap changes in place of a clip. The slide stops
+    /// one frame short of a clip that does not touch it, and at the
+    /// timeline's start.
     #[serde(rename = "edit.slide")]
     EditSlide {
-        clip: ClipRef,
+        clips: OneOrMany<ClipRef>,
         by: TimeSpec,
         /// Act on these clips alone, not on the clips linked to them
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
+        /// The clips of other tracks follow the V1 frames under their first
+        /// frame (the Cut page). Without it, they stay.
+        #[serde(default)]
+        attached: bool,
     },
     /// Ripple Delete Silence: cut the silent parts out of `clips` and close the
     /// gaps, as one undo step. `dry_run` reports the parts without cutting (the
@@ -1823,6 +1841,13 @@ pub enum Request {
         clips: Vec<ClipRef>,
         #[serde(default)]
         ripple: Option<bool>,
+        /// As Trim Start and Trim End on the Edit page. Without `clips`, the
+        /// clips under `at` on each unlocked track with Auto Select on. With
+        /// `ripple`, each unlocked track with Sync Lock on moves too. When
+        /// the edges are at different frames, the clip of the lowest video
+        /// track ripples, and the others are trimmed first with no ripple.
+        #[serde(default)]
+        across: bool,
     },
     /// Roll clips' head or tail to `at` (Trim > Roll > Start or End to
     /// Playhead), as `edit.roll` does. Without `clips`, the clip under `at`
@@ -9334,10 +9359,49 @@ pub struct TimelineOptions {
     /// Display Clip Status.
     #[serde(default)]
     pub status: Option<bool>,
+    /// How a video clip shows its pictures.
     #[serde(default)]
-    pub filmstrips: Option<bool>,
+    pub clip_view: Option<ClipView>,
+    /// Display Audio Waveforms. Off, the audio tracks of the Edit page are
+    /// at their least height.
     #[serde(default)]
     pub waveforms: Option<bool>,
+    /// Display Subtitle Tracks: the Edit page shows the subtitle tracks.
+    #[serde(default)]
+    pub subtitle_tracks: Option<bool>,
+    /// The height of each video track of the open timeline on the Edit
+    /// page, 22 to 300 points. It also sets the tracks with a height of
+    /// their own. Each timeline keeps its own heights.
+    #[serde(default)]
+    pub video_height: Option<f32>,
+    /// The height of each audio track of the open timeline on the Edit
+    /// page, 22 to 300 points. It also sets the tracks with a height of
+    /// their own.
+    #[serde(default)]
+    pub audio_height: Option<f32>,
+    /// Heights of single tracks of the open timeline on the Edit page, 22
+    /// to 300 points, by track id.
+    #[serde(default)]
+    pub track_heights: BTreeMap<String, f32>,
+    /// Where the fixed playhead of the Edit page stands: 0.1 (left) to 0.9
+    /// (right) of the width of the tracks.
+    #[serde(default)]
+    pub fixed_at: Option<f32>,
+    /// Display Non-Rectified Waveforms: each waveform is centered and
+    /// mirrored. Off, it rises from the bottom of the clip.
+    #[serde(default)]
+    pub non_rectified: Option<bool>,
+    /// Display Full Waveforms: the waveform of a clip on an audio track
+    /// fills the clip. Off, the name of the clip has a band of its own.
+    #[serde(default)]
+    pub full_waveforms: Option<bool>,
+    /// Display Waveform Borders: a dark edge around each waveform.
+    #[serde(default)]
+    pub waveform_borders: Option<bool>,
+    /// The zoom of the waveforms, 0.25 to 8. 1 shows full scale at the
+    /// edge of the clip.
+    #[serde(default)]
+    pub waveform_zoom: Option<f32>,
     /// The Boring Detector (decision D31).
     #[serde(default)]
     pub boring: Option<bool>,
@@ -9367,6 +9431,20 @@ pub struct TimelineOptions {
     /// Flags). An empty list shows all.
     #[serde(default)]
     pub hidden_flags: Option<Vec<String>>,
+}
+
+/// How a video clip of the timeline shows its pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipView {
+    /// A row of its frames along its length.
+    #[default]
+    Filmstrip,
+    /// Its color, with its first frame at its start and its last frame at
+    /// its end. A short clip shows only its first frame.
+    Thumbnail,
+    /// Only its color.
+    None,
 }
 
 /// What Dynamic Trim does with selected clips.
@@ -9576,6 +9654,9 @@ pub enum GuiPanel {
     /// The viewer's Dynamic Zoom boxes on the selected clip: the start box
     /// and the end box.
     DynamicZoom,
+    /// The viewer's Speed tool on the selected clip: Add Speed Point, the
+    /// speed keyframe buttons, Speed as a multiplier, Duration and Reset.
+    SpeedTool,
     /// The viewer's Color tool on the selected clip: the switch, Auto Color
     /// and Reset of the Auto Color tool of node 1.
     ColorTool,
