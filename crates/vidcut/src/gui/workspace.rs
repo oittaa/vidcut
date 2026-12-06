@@ -2107,12 +2107,16 @@ impl Workspace {
 
         for (action, how) in [(Action::Copy, Clipping::Copy), (Action::Cut, Clipping::Cut)] {
             let cut = how == Clipping::Cut;
-            if !fired.pressed(action) || self.copy_editor_keys(cut) || self.copy_line_keys(cut) {
+            if !fired.pressed(action)
+                || self.copy_editor_keys(cut)
+                || self.copy_line_keys(cut)
+                || self.copy_automation(cut)
+            {
                 continue;
             }
             self.clip_selection(ctx, how);
         }
-        if fired.pressed(Action::Paste) && !self.paste_editor_keys() {
+        if fired.pressed(Action::Paste) && !self.paste_editor_keys() && !self.paste_automation() {
             self.paste_clips(false);
         }
         if self.effects_page.page == Page::Edit {
@@ -2452,7 +2456,10 @@ impl Workspace {
         }
         let all = fired.pressed(Action::SelectAll);
         let nothing = fired.pressed(Action::SelectNothing);
-        let (all, nothing) = match (all || nothing) && self.select_editor_keys(all) {
+        let taken = (all || nothing)
+            && (self.select_editor_keys(all)
+                || (!self.pool_takes_keys() && self.select_automation(all)));
+        let (all, nothing) = match taken {
             true => (false, false),
             false => (all, nothing),
         };

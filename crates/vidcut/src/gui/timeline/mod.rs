@@ -5134,7 +5134,7 @@ impl Workspace {
 
     pub(crate) fn start_compound_drag(
         &mut self,
-        compound: &str,
+        (compound, nested): (&str, bool),
         name: &str,
         len: i64,
         press: Pos2,
@@ -5146,6 +5146,7 @@ impl Workspace {
                     compound: compound.to_string(),
                     name: name.to_string(),
                     len,
+                    nested,
                 },
                 press,
             ),
@@ -5453,6 +5454,7 @@ impl Workspace {
             }
             let all = self.timeline.selected_edits();
             self.trim_edits(&all, nudge);
+        } else if nudge != 0 && self.nudge_automation(nudge) {
         } else if nudge != 0 && matches!(self.effects_page.page, Page::Cut | Page::Edit) {
             self.nudge_clips(nudge);
         }

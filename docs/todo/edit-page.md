@@ -53,10 +53,18 @@
 - Measure which clip takes the volume keyframes that are copied on the timeline and pasted (p. 1113).
 - The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
 - The preference "Prioritize pasting to the in and out range": Cut, Copy and Paste with the timeline In and Out (pp. 953–954).
-- Match Frame with nested timelines (p. 1058).
 - Measure the first current color of the Flag button.
 - Measure whether an OTIO file keeps the flags of a clip.
-- Take selectors and nested timelines (pp. 1050–1058).
+- Take selectors (pp. 1050–1051).
+- Nested timelines in the Source Viewer: a double-click, a drag into it, In and Out, and Swap Timeline and Source Viewer (p. 1056).
+- In and Out of a timeline in the Filmstrip (p. 1056).
+- Create Timeline Using Selected Clips (p. 1056).
+- Mark Clip and Match Frame on nested timelines (pp. 1057–1058).
+- The sound of a nested timeline as Main 1 of its own mix (p. 1058).
+- Decompose in Place of the subtitles of a nested timeline (p. 1058).
+- The subtitles and the timeline grade of a nested timeline on its clip.
+- A nested timeline of another frame size fills the frame of a UHD timeline with no bars.
+- Measure how far a nested clip trims out after its timeline gets longer and then shorter, and after its timeline got shorter before the edit.
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
 - Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).

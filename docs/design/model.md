@@ -238,7 +238,12 @@ Timelines (spec §3):
   - `ops::automation::erase` removes the points inside a range. Points at its start and at its end keep the values of the line there.
     - A control with no points gets none.
   - `ops::automation::draw` puts the drawn points in the place of the points from the first to the last drawn frame (`with_drawn`). Of two points on one frame, the later one stays.
-  - The GUI keeps the Pencil, the range and the drag in `AutomationView`.
+  - `ops::automation::copy` gives a `CopiedLine`: the points of one control, with frames from the start of the copy. A copy of a range adds the values of the line at its edges.
+  - `ops::automation::cut` copies, then removes as Delete does. `ops::automation::paste` writes a `CopiedLine` over its frames, with a point one frame before it and one frame after it.
+  - `ops::automation::shifted` moves points by a number of frames. `shift_range` gives the shifts that keep them between the points that do not move.
+  - The GUI keeps the Pencil, the range, the selected points, the row that was clicked last and the drag in `AutomationView`.
+    - A drag of a selected point moves all selected points of the row (`Workspace::move_group`). With all points selected, a drag on the line moves the whole line (`Workspace::trim_line`).
+    - On the Audio page, `Workspace::select_automation`, `nudge_automation`, `copy_automation` and `paste_automation` take Select All, the nudge keys, Copy, Cut and Paste.
     - A drag in the upper half of a row selects a range (`Workspace::automation_pointer`). A drag from a clip edge, a fade or the clip volume line does not.
     - A drag on the line in the range trims it. The preview and the request use `trimmed`.
     - The Pencil puts a point on the frame under the pointer at each move of the pointer. On one frame, the last point stays. The preview uses `with_drawn`.
@@ -461,6 +466,30 @@ Multicam clips:
   - `angle_count` gives the number of angles: the most video or audio tracks of the multicam clip.
 - The OTIO export writes the `Sequence Type` "Multicam Clip" and the angle of each clip (`compound_item`).
   - The import reads such a `Stack` with an angle as a multicam clip (`angle_of`). `multicam_name` takes the angle's name off the name of the clip.
+
+Nested timelines:
+
+- `Clip::compound` holds the id of a timeline (`t<N>`) for a nested timeline.
+- `Project.nested` holds one `Compound` for each timeline. The file leaves them out.
+  - `ops::nested::synced` makes them on load, after each request, after each command of `apply` and after each undo step (`undo_step`).
+  - Each has the id, the name, the tracks, the markers, the frame rate and the start timecode of its timeline.
+  - `frames` is the end of the timeline, or `Timeline::nested_end` when that is later. It is also at least the last frame that a nested clip shows.
+- `ops::nested::ends_kept` sets `Timeline::nested_end` after each request and after each command of `apply`, before `ops::nested::synced`.
+  - When a timeline that a nested clip holds gets shorter, `nested_end` keeps the earlier `frames`. Its nested clips can then trim out to there.
+  - It reads the earlier `frames` from `Project.nested`. The undo steps do not call it. The undo of a request gives back its `nested_end`.
+  - With a `Compound`, the code of compound clips does the edits, the trims, the linked sound and `edit.decompose`. It also gives the OTIO `Stack`.
+- OTIO import first makes a compound clip of each `Stack`. `ops::nested::adopted` then moves each one with the `Sequence Type` `Timeline Clip` into a new timeline.
+- `Project::compound` finds a compound clip or a nested timeline. `Project::source_compound` finds one that a source can take: a compound clip in the pool or a nested timeline.
+- `Project::pool_compounds` and `Project::pooled_compound` give only the compound clips in the pool.
+- `Project::compound_sheet` gives the live tracks of the open timeline for its `Compound`.
+- `render::plan_lanes` first calls `ops::nested::lowered`. It puts the nested timelines among the compound clips of a copy of the project.
+- `SourceParams` takes `timeline`. `ops::nested::placeable` refuses the open timeline and a timeline that holds it.
+- `ops::compound::open_ids` puts the open timeline among the open compound clips. The cycle checks then refuse a timeline in itself.
+  - `ops::compound::open_sequence_ids` and `ops::compound::check_imported_no_cycle` use only the open compound clips. An OTIO import makes new copies of its nested timelines. These copies cannot hold the open timeline.
+- `timeline.delete` calls `ops::nested::offline`. It makes each nested clip of a deleted timeline a clip with no media: `Generator::Carried` with a `MissingReference` that has the name of the timeline.
+- `ops::compound::open_clip` opens the timeline of a nested clip with `ops::timelines::open`.
+- `put_back` gives the clips of a nested timeline new ids, as `timeline.duplicate` does.
+- In the GUI, `Gesture::Compound` with `nested` sends `timeline`. `pooled_timelines` starts the drag of a timeline from the Media tab.
 
 Media fields:
 
