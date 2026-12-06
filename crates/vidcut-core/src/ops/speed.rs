@@ -1,5 +1,7 @@
 use super::keyframes::{Pick, picked_as};
-use super::{Refit, change_speed, check_source, clear_range, linked, repaced, retimed, split_clip};
+use super::{
+    Refit, change_speed, check_source, clear_range, fitting, linked, repaced, retimed, split_clip,
+};
 use crate::error::{Error, Result};
 use crate::model::{Clip, Ease, ElasticWave, Project, Section, Speed};
 use crate::render::source_frame;
@@ -712,7 +714,9 @@ pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bo
     Ok(())
 }
 
-fn placed(p: &mut Project, c: &Clip, n: Clip, how: &str) -> Result<i64> {
+fn placed(p: &mut Project, c: &Clip, mut n: Clip, how: &str) -> Result<i64> {
+    let want = n.duration;
+    n.duration = fitting(p, c, &n, want, how)?;
     let (ti, _) = super::locate(p, &c.id)?;
     if n.start < c.start {
         clear_range(p, ti, n.start, c.start);
@@ -720,14 +724,55 @@ fn placed(p: &mut Project, c: &Clip, n: Clip, how: &str) -> Result<i64> {
     if n.end() > c.end() {
         clear_range(p, ti, c.end(), n.end());
     }
-    let want = n.duration;
-    let got = repaced(p, c, n, want, how)?;
-    if got < want {
-        let (ti, ci) = super::locate(p, &c.id)?;
-        p.tracks[ti].clips[ci].duration = got;
-        return Ok(got - want);
+    let got = n.duration;
+    repaced(p, c, n, got, how)?;
+    Ok(got - want)
+}
+
+fn curve_len(c: &Clip, want: f64) -> Option<i64> {
+    let first = c.sound_at(c.start as f64);
+    let gone = |k: i64| (c.sound_at((c.start + k) as f64) - first).abs();
+    let reach = |lo: i64, hi: i64| {
+        let (mut lo, mut hi) = (lo, hi);
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            match gone(mid) >= want {
+                true => hi = mid,
+                false => lo = mid,
+            }
+        }
+        match hi > 1 && want - gone(hi - 1) < gone(hi) - want {
+            true => hi - 1,
+            false => hi,
+        }
+    };
+    let pace = c.pace();
+    let (map, skip) = sections(c);
+    let mut marks = vec![0];
+    for (i, s) in map.iter().enumerate().skip(1) {
+        let k = s.at - skip;
+        marks.push(k);
+        if let Some([a, b]) = pace.bend(i).filter(|e| e.iter().all(|x| x.is_finite())) {
+            marks.extend([(k as f64 + a).floor() as i64, (k as f64 + b).ceil() as i64]);
+        }
     }
-    Ok(0)
+    marks.retain(|&k| k >= 0);
+    marks.sort_unstable();
+    marks.dedup();
+    let mut lo = 0;
+    for &k in &marks[1..] {
+        if gone(k) >= want {
+            return Some(reach(lo, k));
+        }
+        lo = k;
+    }
+    let v = pace.speed_at(lo);
+    if v == 0.0 {
+        return None;
+    }
+    let d = c.sound_at((c.start + lo) as f64) - first;
+    let x = ((want - d) / v).max((-want - d) / v);
+    Some(reach(lo, lo + x.ceil() as i64 + 1))
 }
 
 pub fn relength(p: &mut Project, id: &str, off: bool) -> Result<()> {
@@ -735,15 +780,11 @@ pub fn relength(p: &mut Project, id: &str, off: bool) -> Result<()> {
     if !has_keys(&c) || c.video {
         return Ok(());
     }
-    let first = c.sound_at(c.start as f64);
     let len = if off {
+        let first = c.sound_at(c.start as f64);
         (c.sound_at(c.end() as f64) - first).abs().round() as i64
     } else {
-        let span = c.duration as f64 - 0.5;
-        let most = c.duration.saturating_mul(1000).max(1);
-        (1..=most)
-            .find(|&k| (c.sound_at((c.start + k) as f64) - first).abs() >= span)
-            .unwrap_or(c.duration)
+        curve_len(&c, c.duration as f64).unwrap_or(c.duration)
     };
     let mut n = c.clone();
     n.duration = len.max(1);

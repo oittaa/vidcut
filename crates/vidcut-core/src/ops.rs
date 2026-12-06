@@ -2994,7 +2994,7 @@ fn retimed(p: &mut Project, c: &Clip, n: Clip, want: i64, ripple: bool, how: &st
     Ok(())
 }
 
-fn repaced(p: &mut Project, c: &Clip, mut n: Clip, want: i64, how: &str) -> Result<i64> {
+fn fitting(p: &Project, c: &Clip, n: &Clip, want: i64, how: &str) -> Result<i64> {
     let fits = |d: i64| {
         let mut x = n.clone();
         x.duration = d;
@@ -3015,6 +3015,11 @@ fn repaced(p: &mut Project, c: &Clip, mut n: Clip, want: i64, how: &str) -> Resu
             hi = mid;
         }
     }
+    Ok(lo)
+}
+
+fn repaced(p: &mut Project, c: &Clip, mut n: Clip, want: i64, how: &str) -> Result<i64> {
+    let lo = fitting(p, c, &n, want, how)?;
     let keys = n.audio.as_ref().map(|a| {
         (
             crate::keyframes::retimed(&a.gain_keys, c, &n),
