@@ -398,6 +398,7 @@ pub fn describe_at(
             )
         }
         "automation.trim" => format!("Trim {} Range on {}", param_title(params), d.text("track")),
+        "automation.nudge" => format!("Nudge {} Range on {}", param_title(params), d.text("track")),
         "automation.draw" => format!("Draw {} Points on {}", param_title(params), d.text("track")),
         "automation.cut" => format!("Cut {} Points on {}", param_title(params), d.text("track")),
         "automation.paste" => format!("Paste Automation on {}", d.text("track")),
@@ -685,6 +686,12 @@ pub fn describe_at(
         ),
         "grade.version.rename" => format!(
             "Rename {}grade version {} of {}",
+            kind_word(&d),
+            d.text("version"),
+            d.clips("clips")
+        ),
+        "grade.version.set" => format!(
+            "Set the render flags of {}grade version {} of {}",
             kind_word(&d),
             d.text("version"),
             d.clips("clips")
@@ -1078,6 +1085,7 @@ pub fn describe_at(
         "gui.target" => format!("Target track {}", d.text("track")),
         "gui.timeline" => format!("Timeline view: {}", compact(params)),
         "gui.audio_zoom" => format!("Audio Track zoom: {} s", d.text("seconds")),
+        "gui.workspace" => format!("Edit page layout: {}", compact(params)),
         "gui.screenshot" => "Screenshot".into(),
         "jobs.cancel" => format!("Cancel job {}", d.text("job")),
         "render.add" => format!("Add {} to the render queue", d.file("output")),

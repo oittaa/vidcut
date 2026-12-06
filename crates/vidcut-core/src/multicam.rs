@@ -1131,10 +1131,11 @@ pub fn pick(p: &mut Project, media: &str, at: i64) -> Result<Marks> {
             m.name
         )));
     }
-    ops::set_media_marks(p, media, Some(Some(a)), Some(Some(b)))?;
+    ops::set_media_marks(p, media, None, Some(Some(a)), Some(Some(b)))?;
     Ok(Marks {
         mark_in: Some(a),
         mark_out: Some(b),
+        audio: None,
     })
 }
 
@@ -1230,6 +1231,7 @@ impl SourceGrid {
                 .map(|o| o - file.at)
                 .filter(|o| *o > 0)
                 .map(|o| o.min(file.frames)),
+            audio: None,
         }
     }
 }

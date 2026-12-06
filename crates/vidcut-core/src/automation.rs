@@ -142,15 +142,37 @@ impl OnStop {
     }
 }
 
-/// Copied automation: the points of one control, with their frames from
-/// the start of the copy. `automation.copy` gives it, and
+/// Copied automation: the points of each control in the copy, with their
+/// frames from the start of the copy. `automation.copy` gives it, and
 /// `automation.paste` takes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CopiedLine {
+    /// The control that the row showed at the copy.
+    pub param: Param,
+    /// The points of each control. A control with no points in the copy
+    /// is left out.
+    pub lines: Vec<CopiedControl>,
+}
+
+/// The copied points of one control.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CopiedControl {
     /// The control.
     pub param: Param,
     /// The points, with their frames from the start of the copy.
     pub points: Vec<Point>,
+}
+
+impl CopiedLine {
+    pub fn points(&self, param: Param) -> Option<&[Point]> {
+        (self.lines.iter())
+            .find(|l| l.param == param)
+            .map(|l| l.points.as_slice())
+    }
+
+    pub fn params(&self) -> Vec<Param> {
+        self.lines.iter().map(|l| l.param).collect()
+    }
 }
 
 /// A control of an audio track that a pass of automation recording moved.

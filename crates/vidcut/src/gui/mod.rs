@@ -70,6 +70,7 @@ mod retime_process;
 mod reverb;
 mod row;
 mod scopes;
+mod screens;
 pub(crate) mod shortcuts;
 mod shuttle;
 mod speech;

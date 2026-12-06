@@ -1232,6 +1232,7 @@ fn export_with(
             .mark_out
             .filter(|o| *o > a && *o <= b)
             .map(|o| o - a),
+        audio: None,
     };
     let mut ours = json!({ "fps": p.fps(), "marks": marks });
     if let Some(grade) = p.timeline_grade() {

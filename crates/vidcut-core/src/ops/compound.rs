@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 use super::{Source, block_clip, clear_range, linked, locate, split_at, tracks, unlocked};
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, Compound, CompoundTarget, ElasticWave, Marker, Marks, OpenCompound, Project, Settings,
-    Track, TrackClip, TrackKind,
+    Clip, Compound, CompoundTarget, ElasticWave, MarkPart, Marker, Marks, OpenCompound, Project,
+    Settings, Track, TrackClip, TrackKind,
 };
 use crate::otio;
 use crate::time::{Rational, TimeSpec, format_timecode, rescale};
@@ -285,6 +285,7 @@ pub fn pooled_id(p: &Project, query: &str) -> Result<String> {
 pub fn set_marks(
     p: &mut Project,
     id: &str,
+    part: Option<MarkPart>,
     mark_in: Option<Option<i64>>,
     mark_out: Option<Option<i64>>,
 ) -> Result<Marks> {
@@ -294,7 +295,7 @@ pub fn set_marks(
     let open = p.checked_out_compound() == Some(id);
     let frames = length(p, k);
     let held = p.compound_sheet(k).marks;
-    let marks = super::merged_marks(held, mark_in, mark_out, frames, &k.name)?;
+    let marks = super::merged_marks(held, part, mark_in, mark_out, frames, &k.name)?;
     match open {
         true => p.marks = marks.clone(),
         false => p.compound_mut(id).expect("found above").marks = marks.clone(),

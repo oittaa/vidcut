@@ -752,6 +752,17 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
     - A clip on a locked track stays outside, whole. The other clips in the range go in.
     - A cue on a locked subtitle track stays whole.
     - With only clips on locked tracks in the range, the request is refused, with a message.
+- **A Trim tool ripple from the Source Viewer leaves a track with no edit near out of sync.**
+  - With the Trim tool, a new In or Out of a timeline clip ripples the other tracks with Sync Lock on.
+  - For a new Out, a track with no edit within 1 second of the old Out does not change. Its later clips go out of sync, for a shorter and for a longer trim.
+  - A drag of the same trim cuts the clip on that track at the trim point, and the sync stays.
+  - vidcut does not copy this fault. The Source Viewer ripples as a drag does ([spec §8.1](spec/editing.md#81-selection-pp-719720)).
+- **Timeline split Ins put the later part out of sync.**
+  - The timeline has a Video In and an Audio In at different frames. The source has one In and one Out.
+  - An edit starts each part at its own split In, both with the source In. Both parts end on the same frame.
+  - The later part is then out of sync with the other part, and shorter. The clips show no sync offset.
+  - The manual says that split marks make edits where the video is offset from the audio (p. 882). Source split marks keep the sync.
+  - vidcut does not copy this fault. The later part starts at the source In plus the offset ([spec §7.2](spec/edit-functions.md#72-edit-functions)).
 - **The Source Viewer of a timeline still does not step.**
   - A double-click on a still clip on the Edit page opens it with a length of 5 seconds. The bar covers many hours.
   - The timecode shows 00:00:00:00 at each position, and Left and Right do not move the playhead.
@@ -797,6 +808,9 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **Use Local Grades and Copy Remote Grades To Local are not undo steps.**
   - The manual says so (p. 3356).
   - vidcut: `grade.version.use` and `grade.version.copy` are each one undo step ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
+- **A change of Render Disabled or Enable Flat Pass is not an undo step.**
+  - Ctrl+Z and Edit > Undo left the tick as it was.
+  - vidcut: `grade.version.set` is one undo step ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
 - **A copy of a shared node in the timeline grade does not show a change from a clip.**
   - A copy in a clip was turned off. The node of the timeline grade did not turn grey.
   - Ctrl+D on that node then turned the copies in the clips on. Thus the node was off, and only its drawing was old.
@@ -1128,6 +1142,9 @@ These facts come from measurements in Resolve Studio 21.2, on the floating Scope
 
 These facts come from renders in Resolve Studio 21.2. The picture renders are float, without color management.
 
+- **A render with Use commercial workflow changes the version in use of each clip.**
+  - After the render, each clip uses the last version that rendered. The Color page and the scripting API show it.
+  - vidcut: an export leaves each clip on its version in use ([spec §10.1](spec/export.md#101-export-page-pp-41034132)).
 - **Resolve reads some curve tables of the Color page half a step off.**
   - Shadows, Highlights and Midtone Detail share one table. In 0..1, it moves a value by up to 1/1023 where the curve makes no change.
   - With Shadows 100, the ratio of the curve to the smoothed luma enlarges this move near black. Dark colored pixels then move by up to 0.061.
@@ -1514,7 +1531,7 @@ These facts come from imports in Resolve Studio 21.1.1, by hand and through its 
 
 ## transcribe.cpp and its models
 
-- **Qwen3-ASR gives no times** (transcribe.cpp 0.4.2).
+- **Qwen3-ASR gives no times** (transcribe.cpp 0.4.2 and 0.5.2).
   - One segment spans each run.
   - Spread over the speech of a long run, its text drifts from the words.
   - Against Parakeet Ultra's word times on `nasa-speech-1979`, 90% of the cue starts are within:

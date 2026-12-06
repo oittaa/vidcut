@@ -29,7 +29,12 @@
 - Decide on the edit buttons of the Cut page under the Media Pool of the Edit page.
 - The preference "Timeline overlay retains the last performed action" (p. 820).
 - Measure a drop from the Media Pool with Ctrl or Shift held.
-- Split marks: the Mark Split keys and menu, the clear keys, and the edit rules (pp. 882, 977).
+- Measure an Overwrite with split marks over clips: the frames of the range outside each part.
+- Measure timeline split Outs: the end of each part, and the lines on the Timeline Ruler.
+- Measure a drop with split marks where the other part would start before frame 0.
+- Measure preview marks with timeline split marks, and a drag of a preview mark with source split marks.
+- Measure Match Frame from the Timeline Viewer when the file has split marks.
+- Measure a new take from a Media Pool clip with split marks.
 - Measure Show Preview Marks in a new project.
 - Measure an edit with an implied timeline In before frame 0.
 - Measure the preview mark of an implied source In before the start of the media.
@@ -44,7 +49,8 @@
 - Measure a slide past the room of a clip beside a block. A clip can go to no frames and leave the timeline.
 - In Trim mode, a click on the gap side of an edit selects the gap edge for `,` and `.`.
 - Measure the playhead after a gap ripple. It moved with the edge in one try.
-- Measure Trim Start and Trim End with the source control of a track off and Auto Select on. p. 1088 names both controls.
+- Measure Ripple End to Playhead on a track with Sync Lock on and Auto Select off.
+- Measure Ripple Start to Playhead on a track with Auto Select on and Sync Lock off.
 - With the Trim tool, Change Clip Duration and the Retime controls ripple each unlocked track, as a Trim tool drag does (pp. 910, 946, 1062, 1219).
 - Measure a title, a generator and an adjustment clip dropped past the end of Track 1 on the Edit page.
 - Measure the first state of Ripple Timeline in the Inspector of the Edit page.
@@ -72,7 +78,12 @@
 - The subtitles and the timeline grade of a nested timeline on its clip.
 - A nested timeline of another frame size fills the frame of a UHD timeline with no bars.
 - Measure how far a nested clip trims out after its timeline gets longer and then shorter, and after its timeline got shorter before the edit.
-- Full Screen Timeline and the Dual Screen layout (pp. 831–833).
+- The Timelines browser, the Metadata Editor and the Sound Library on the second screen of Dual Screen (pp. 831–832).
+- Primary Display on Linux: the names and the places of the monitors.
+- Measure the names in Primary Display on another PC, with other monitors (p. 58).
+- Dual Screen on the Media, Effects, Color and Audio pages (p. 57).
+- Measure Dual Screen on one 16:9 monitor (pp. 57, 831).
+- Measure whether the Dual Screen layout stays after a restart.
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
 - Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).
 - Move to the Edit page the keys with † that the Cut page of Resolve does not take.
@@ -91,7 +102,8 @@
 - Measure Delete Track on a locked track and on a pair with a locked track, on each page.
 - Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
 - A clip at another speed in the Source Viewer: Left and Right step one timeline frame, and a new In or Out trims the clip.
-- Measure a Trim tool ripple on a track with a clip over the trimmed frames. From the Source Viewer, that clip kept its frames, and the frames came out at the next edit of its track.
+- Measure a Trim tool ripple with edits within 1 second before and after the old Out or In on another track.
+- Measure a Trim tool ripple on another track with only an edit after the old Out or In, and with a longer In.
 - The Source Viewer of a timeline still covers many hours. Then each still clip takes a trim from the viewer. An In after the Out makes the still one frame long.
 - Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
 - Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
