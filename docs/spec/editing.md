@@ -701,7 +701,7 @@
       - The clip stays selected, and the timeline does not change.
   - An edit selected by a click stays on its track for `,`/`.`, U, the Trim Editor and Dynamic Trim.
 - **D48. Clips at another speed** (§1, §8.6; D40; [gotchas](../gotchas.md#resolves-edits)).
-  - A clip's speed comes from Change Clip Speed, the Speed section of the Inspector, speed keyframes, or an OTIO file.
+  - A clip's speed comes from Change Clip Speed, the Inspector, the Speed tool of the viewer, speed keyframes, or an OTIO file.
   - The speed applies wherever its pictures and sound go.
   - Change Clip Speed takes 0.01% to 100000%, forward or backward.
   - It also takes 0, which freezes the frame under the playhead.
@@ -798,6 +798,18 @@
       - With the tray open, the tab closed, and no row or keyframe selected, it does the same.
     - Then Mark > Delete Keyframe (Alt+]) removes the speed keyframe at the playhead, or else the nearest one before it.
     - Then Mark > Delete All Keyframes asks first. Then it removes all the speed keyframes of the selected clips.
+  - **Speed tool** (p. 769):
+    - The Speed tool of the Cut page viewer has Add Speed Point, Speed and Duration (p. 769).
+    - Add Speed Point adds a speed keyframe at the playhead (p. 769).
+    - Speed is a multiplier. A negative value plays the clip backward (p. 769).
+    - Duration shows the new duration of the clip (p. 769).
+    - vidcut: the Speed button of the Tools row comes after Dynamic Zoom. A click shows the tool, and a second click hides it.
+    - vidcut: the tool acts on the clip of the Tools row: the selected clip at the playhead, else the top clip there.
+    - vidcut: the row has Add Speed Point, the speed keyframe buttons, Speed, Duration and Reset.
+    - vidcut: Speed shows the speed of the section under the playhead, as 1.00x for 100%. 0 freezes the frame at the playhead.
+    - vidcut: on a clip with speed keyframes, Speed takes only forward speeds. It is off on a section that plays backward or is frozen.
+    - vidcut: Duration follows the rules of the Duration field of the Inspector ([todo](../todo/edit-page.md)). Reset gives the whole clip 100%.
+    - vidcut: `gui.show speed_tool` shows the tool, and `gui.close speed_tool` hides it. The edits send the requests of the Inspector.
   - **Requests:** `keyframes.add` and `keyframes.remove` with the `param` `speed` add and remove speed keyframes.
     - `speed.set`, `speed.freeze`, `speed.reverse` and `speed.ease` change the sections. All six act at a time, the playhead by default.
     - `keyframes.add` skips a clip that cannot take a speed keyframe at `at`. It fails only when no clip can.

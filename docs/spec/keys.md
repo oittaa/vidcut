@@ -203,7 +203,7 @@
       - Playback > Go To > Timeline Start goes to the start on the Cut page. On the Edit page, Home goes to the start.
     - R with a clip selected opens the Speed tool under the viewer, not a window. With nothing selected, R does nothing.
       - On the Edit page, R opens the Change Clip Speed window.
-      - vidcut has no Speed tool yet. R opens the Change Clip Speed window on each page ([todo](../todo/edit-page.md)).
+      - vidcut does the same. On the Cut page, R also shows the Tools row.
     - With nothing selected, `,` and `.` change nothing, also with Shift. [ and ] with no keyframes do not move the playhead.
     - In the Keyboard Customization window of Resolve, only Ctrl with the arrows, Delete, Backspace and Shift+Backspace have a command of the Cut Timeline level.
     - Delete, Backspace and Shift+Backspace do the same thing ([§8.4](editing.md#84-delete-pp-721-724725)).
