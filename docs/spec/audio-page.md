@@ -666,7 +666,7 @@ The Audio page follows the Fairlight page of the manual.
   - Cmd+drag moves a speed keyframe to another part of the waveform (p. 4003).
   - Remove Speed Keyframe removes the speed keyframe under the right-click (p. 4003).
     - The clip keeps its length. The section goes in a straight line between the speed keyframes next to it.
-  - Reset Speed Curve removes all the speed keyframes and the retiming (p. 4003). The menu calls it Clear Timing Points (p. 4004). A dialog asks first.
+  - Reset Speed Curve removes all the speed keyframes and the retiming (p. 4003). The menu calls it Clear Timing Points. A dialog asks first.
     - It removes the speed keyframes from the clip and from its linked clip. The mode goes to Off.
     - The clip plays its source at 100% from its start, for the length of the source that it played.
     - It cuts the head of the next clip. Nothing moves, and no layer is made.
