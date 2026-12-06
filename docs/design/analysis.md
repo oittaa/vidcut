@@ -113,11 +113,12 @@ flowchart TD
     - One convolution gives the class values and the box of a stride together (`HEAD`).
     - The score of a box is the softmax of the two class values. The box decodes from its anchor with `VARIANCE`.
   - Of the boxes that overlap more than `retinaface::SAME`, the box with the highest score stays (`subjects::apart`).
-  - Layers 2 to 4, the merge layers and the context modules use `ops::layer`. The first layer uses `Ops::conv`.
+  - Layers 2 to 4, the merge layers and the context modules use `ops::layer_f16`. The first layer uses `Ops::conv`.
     - Why: with 64 channels, Winograd measured slower than the direct convolution.
   - The work buffers have one size for each find (`plan`). The picture planes, the first feature map and the middle of each residual block share one buffer (`Work::wide`).
     - Why: no two of them are in use at the same time. A buffer that a layer reads is never the buffer that it writes.
   - Two more buffers hold the transformed pictures of Winograd (`Work::scratch`).
+  - Feature maps use 16-bit floats when `Gpu::f16` is true. The input and the heads keep 32-bit floats.
 - `yolox` finds people and vehicles with the YOLOX-S model, by the code of its maker (the files yolox.py and demo.py of OpenCV Zoo):
   - The model takes a square picture with a side of `yolox::SIDE`. The picture is at its top left, and the rest has the value of `PAD`.
     - Thus the model also runs on the part without a picture. Why: the code of the maker gives the model this square.
@@ -140,9 +141,11 @@ flowchart TD
     - A concatenation is two parts of the channels of one buffer. Each layer writes its part.
       - A layer never reads its own buffer. Thus the 1×1 convolution before the pools of the last stage writes a buffer of its own. A copy puts it into its part (`Ops::copy`).
     - The pools keep the largest value in windows of 5, 9 and 13 pixels (`Ops::pool`). The feature pyramid enlarges with `Ops::nearest`.
-    - The last convolutions of each stride write the rows of the output, as the file gives them. A row holds the box, the object score and the class scores. The object and class scores take their sigmoid in the same pass.
+    - Each output row has `HEAD_ROW` values: the box, the padded object score and the class scores. The object and class scores take their sigmoid in the same pass.
+      - Why: padding the object score aligns the class scores to 4 channels for cooperative-matrix heads.
     - The CPU and the GPU decode the rows with the same code (`yolox::boxes`).
-    - The 3×3 convolutions with a stride of 1 use `ops::layer`. The others use `Ops::conv`.
+    - The 3×3 convolutions with a stride of 1 use `ops::layer_f16`. The others use `Ops::conv`.
+    - Feature maps use 16-bit floats when `Gpu::f16` is true. The input and the heads keep 32-bit floats.
 - `ppocr` finds text with the PP-OCRv5 mobile detection model, by the rules of the config of that model:
   - The picture goes in as blue, green and red values, each less its mean and divided by its spread (`MEAN`, `SPREAD`).
   - The model gives one map of the picture. A value tells how sure the model is that the pixel is in the middle part of a line of text.
@@ -211,7 +214,9 @@ flowchart TD
 - It reads the frames as `subjects::find` does. `subjects::looked` decodes, seeks and measures the scene scores and the `SEED` pictures for both.
   - The `Looker` trait is the part that is different. `Looking` finds boxes. `Seeing` makes saliency maps.
 - The model is UNISAL (`unisal`), with its weights for DHF1K.
-  - With `gpu.acceleration` on, it runs in the GPU kernels of vidcut (`compute::ops`).
+  - With `gpu.acceleration` on, it runs in the GPU kernels of vidcut (`compute::ops`), with 16-bit feature maps when `Gpu::f16` is true.
+    - `gru_source` runs the convolutional GRU update in 16-bit or 32-bit floats.
+    - `collapse_smooth` collapses the 41×41 smoothing filter after 8× nearest upsampling into a 7×7 kernel for each 8×8 output phase (`SMOOTHING`).
   - With `gpu.acceleration` off, `unisal::cpu` runs the same steps on the CPU, one row of each output on each slice of the pool (`pool::run`). Why: the GPU works only where the user lets it ([AGENTS.md](../../AGENTS.md), rule 9).
   - One reader gives the weights to both paths. A `Make` gives the layers of each path.
   - Its picture has from 100 to 120 cells of 32 pixels. Of these sizes, it has the one with the aspect nearest to the source (`unisal::sized`). Why: the code of the authors selects its size so.
