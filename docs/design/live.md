@@ -509,6 +509,20 @@ The bar and the Jobs button:
   - `Workspace::multiview_view` draws them with the cells of the two-up.
   - A Selection tool drag of a clip end, and a drag of an audio edit, give one frame of the whole timeline. `Workspace::draw_whole` draws it.
 
+**Timeline view of the Edit page** ([spec](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823-1258-1260)).
+
+- `crates/vidcut/src/gui/timeline/view.rs` holds the Timeline View Options of the Edit page. `Options` keeps them in `timeline.json`.
+- `TimelineView::heights` holds a `TrackHeights` for each timeline and compound clip, by its id: the height of each kind and of single tracks.
+- `Workspace::row_height` gives the height of a track. It is the height of that track, else the height of its kind (`Workspace::kind_row`).
+  - With Display Audio Waveforms off, an audio track has `LEAST_ROW`.
+- `Rows::layout` takes the heights as `Heights`. On the Edit page, `fit` is off: the tracks keep their heights, and the rows scroll.
+- `TimelineView::heights` is not kept between runs. `Workspace::track_dividers` drops the heights of removed timelines, compound clips and tracks.
+- `Workspace::track_dividers` adds a strip on the top edge of each track header, after the headers. A drag of the strip sets the height of that track.
+- `Workspace::height_wheel` takes Shift and the wheel before `Workspace::wheel` scrolls.
+- `Workspace::view_drag` runs before `Workspace::start_drag`. A middle drag pans. A drag of the head of the fixed playhead sets `Options::fixed_at`, which `Workspace::fixed_x` reads.
+- `Workspace::pointer_playhead` moves the playhead to the pointer while the Skim key is held.
+- `paint::Wave` carries the Audio View Options. `paint::Strip` gets the tiles for `ClipView::Filmstrip` and `ClipView::Thumbnail`.
+
 **Edit page tools** ([spec §8.6](../spec/editing.md#86-trimming-pp-693-716-718-726732)).
 
 - `TimelineView::tool` holds the tool of the Edit page (`EditTool`). The toolbar, the A, T and B keys and `gui.edit_tool` set it. It is not kept between runs.
@@ -989,6 +1003,12 @@ The bar and the Jobs button:
   - `Act::Drag` stops a drag at the start of `SpeedDialog::PERCENT`.
   - The Ease row shows `ops::speed::section_eases` and sends `speed.ease` for each clip (`Workspace::ease_sections`).
   - `speed_keys` draws the diamond and the arrows of the header. They act as the keyframe buttons of the picture and volume fields.
+- `Workspace::speed_tools` draws the Speed tool of the viewer's Tools row (`Overlay::Speed`). It acts on the clip of the Tools row (`Workspace::paced_of`).
+  - Its keyframe buttons and Reset go through `Workspace::inspect`, as in `speed_section`.
+  - Speed and Duration keep a dragged value in the temp data of their own `egui::Ui`. Duration sends its value through `Workspace::put`.
+  - Why: the Inspector's fields share one held value. With the Inspector open, two Duration fields would release the drag of each other.
+  - Speed is a multiplier, and a negative value plays backward. `Workspace::send_factor` sends the direction and the speed in one request.
+  - Why: a separate direction and speed would be two undo steps.
 - `Workspace::stabilization_section` shows the Stabilization section for the selected clips that take a stabilization (`ops::picture::steadies`).
   - Each change sends `picture.set` with `stabilization` for all of them. Reset sends `picture.clear`.
   - A dragged number keeps its value in `Drag` until the release. Thus one drag is one undo step.
