@@ -697,11 +697,14 @@ Relinking:
   - `follow::Edit::kept` holds the spans of the deleted clips. The other clips of other tracks that start there stay where they are.
   - With `across`, `ops::delete` takes each span of the clips out of the unlocked tracks (`take_out`). A track takes part when it has one of the clips, Sync Lock or Auto Select.
   - Under `ops::position_held`, `ops::delete` with `across` lifts.
+  - `edit.cut` with `across` is Ripple Cut. It deletes with `across` after the copy.
+  - `ops::paste_across` is Paste Insert of the Edit page. It opens the tracks as `ops::insert_across` does (`open_all`), by the length of the copied clips. Then it pastes.
   - `ops::delete_gaps` finds the gaps that are empty on all tracks. It takes each one out of the unlocked tracks with Sync Lock on (`take_out`).
   - `ops::delete`, `ops::close_gap` and `ops::delete_gaps` return the spans that they take out. `edit.delete`, `edit.cut`, `edit.close_gap` and `edit.delete_gaps` return the new `playhead`.
     - `editor::moved_to` gives it to the GUI.
-    - `ops::past_cuts` moves the playhead for `edit.delete` with `across`, `edit.close_gap` and `edit.delete_gaps` ([spec §8.4](../spec/editing.md#84-delete-pp-721-724725)).
-    - `ops::back_by` moves it for `edit.delete` without `across` and for `edit.cut`. For `edit.delete`, `ops::first_start` gives the frame that it does not go before.
+    - `ops::past_cuts` moves the playhead for `edit.delete` and `edit.cut` with `across`, `edit.close_gap` and `edit.delete_gaps` ([spec §8.4](../spec/editing.md#84-delete-pp-721-724725)).
+    - `editor::deleted_playhead` gives the rule of `across` to `edit.delete` and `edit.cut`.
+    - `ops::back_by` moves it for `edit.delete` and `edit.cut` without `across`. For `edit.delete`, `ops::first_start` gives the frame that it does not go before.
   - `ops::nudge` moves clips with no ripple. With `attached`, `follow::follow` moves the clips over a moved V1 clip, and skips the moved clips (`placed`).
 - `remap` maps each frame of a cue. A frame survives when it has a place, and the next frame does not land on the same place.
 - The surviving frames, in runs, are the new spans of the cue. The first span keeps the id of the cue, and the other spans get new ids.

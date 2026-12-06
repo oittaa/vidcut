@@ -286,6 +286,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("history.revert", &["step"]),
     ("viewer.set", &["mode"]),
     ("viewer.load", &["media"]),
+    ("viewer.match_frame", &["clip"]),
     ("frame.scope", &["scope"]),
     ("player.seek", &["at"]),
     ("player.step", &["frames"]),

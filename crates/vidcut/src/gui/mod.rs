@@ -8,6 +8,7 @@ mod cache_manager;
 mod cells;
 mod clip_filter;
 mod clip_info;
+mod clipboard;
 mod color_groups;
 mod color_page;
 mod compound;

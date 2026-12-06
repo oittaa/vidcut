@@ -1644,6 +1644,9 @@ impl Workspace {
         let player = self.snap.player(id).clone();
         let shuttling = player.speed != 0.0 && player.speed != 1.0;
         let tools = id == PlayerId::Timeline && trim.is_none();
+        let matching = trim.is_none()
+            && self.effects_page.page == Page::Edit
+            && (id == PlayerId::Timeline || self.snap.last_source == ViewerMode::SourceClip);
         let left: Vec<Transport> = [
             tools.then_some(T::Tools),
             trim.map(|_| T::TrimOut),
@@ -1656,6 +1659,7 @@ impl Workspace {
             Some(T::Loop),
             Some(T::FastReview),
             trim.map(|_| T::TrimIn),
+            matching.then_some(T::MatchFrame),
             Some(T::MarkIn),
             Some(T::MarkOut),
             Some(T::Clear),
@@ -1673,6 +1677,7 @@ impl Workspace {
                 T::Clear,
                 T::MarkOut,
                 T::MarkIn,
+                T::MatchFrame,
                 T::Tools,
                 T::FastReview,
                 T::Jog,
@@ -1698,7 +1703,7 @@ impl Workspace {
                 | T::Loop
                 | T::FastReview => 1,
                 T::TrimIn => 2,
-                T::MarkIn | T::MarkOut | T::Clear | T::Speed => 3,
+                T::MatchFrame | T::MarkIn | T::MarkOut | T::Clear | T::Speed => 3,
                 T::SafeArea => 6,
                 T::Timecode => 4,
             },
@@ -1771,6 +1776,18 @@ impl Workspace {
                         let r = ui.selectable_label(on, "Fast Review");
                         if r.clicked() {
                             ws.send("player.fast_review", json!({ "on": !on }));
+                        }
+                        r
+                    }
+                    T::MatchFrame => {
+                        let tip = ws.snap.bindings.named("Match Frame", Action::MatchFrame);
+                        let r = ui.button("Match Frame").on_hover_text(tip);
+                        if r.clicked() {
+                            let viewer = match id {
+                                PlayerId::Timeline => ViewerMode::Timeline,
+                                PlayerId::Source => ViewerMode::SourceClip,
+                            };
+                            ws.send("viewer.match_frame", json!({ "viewer": viewer }));
                         }
                         r
                     }
@@ -2175,6 +2192,7 @@ enum Transport {
     Loop,
     FastReview,
     TrimIn,
+    MatchFrame,
     MarkIn,
     MarkOut,
     Clear,

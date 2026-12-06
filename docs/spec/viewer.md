@@ -131,6 +131,29 @@
   - It shows the marked duration.
   - A change to it moves the Out mark (p. 693; D60).
   - It takes a number of frames, + or − and a number to change it by, or a timecode.
+- **Match Frame** (pp. 906, 947, 1031–1032, 1058):
+  - On the Edit page, F and the Match Frame button of a viewer do Match Frame (p. 1032).
+  - The button is at the bottom right of each viewer, at the left of the In and Out buttons.
+  - From the Timeline Viewer, the file of the clip at the playhead opens in the Source Viewer (p. 1031).
+    - The In and Out of the file become those of the timeline clip.
+    - The source playhead goes to the frame in line with the timeline playhead.
+  - With clips on more than one track, the clip on the highest video track is the target (p. 1032).
+    - A lower clip at the playhead becomes the target when it is selected.
+    - Match Frame skips the tracks with Auto Select off (p. 906).
+  - Option and a double-click on a timeline clip open a match frame of that clip (pp. 947, 1031).
+  - From the Source Viewer, the timeline playhead goes to the next frame that shows the source frame (p. 1032).
+    - When no clip of the timeline shows that frame, Match Frame does not work.
+  - A compound clip at the timeline playhead gives its source clip (p. 1058).
+  - With a compound clip in the Source Viewer, a match from the timeline first looks for the same source frame in that compound clip.
+  - With a compound clip in the Source Viewer, a match to the timeline first looks for a copy of that compound clip. Then it looks for its source clip.
+  - vidcut: `viewer.match_frame` does Match Frame. With `clip`, it matches that clip, as Alt and a double-click do.
+  - vidcut: the new In and Out are an undo step of the file, as `media.marks.set` is.
+  - vidcut: with no video clip at the playhead, the clip on the lowest audio track is the target.
+  - vidcut: a title, a generator and an adjustment clip are never the target.
+  - vidcut: inside a compound clip, the highest video track at that frame gives the source clip.
+  - vidcut: when no frame after the playhead matches, the first match in the timeline is the target.
+  - vidcut: from the Source Viewer, the focus stays on the Source Viewer. With no match, an error message shows.
+  - vidcut: nested timelines are still to do ([todo](../todo/edit-page.md)).
 
 ### 4.5 Other viewer features
 - Full Screen (Shift+F) fills the display with the viewer.

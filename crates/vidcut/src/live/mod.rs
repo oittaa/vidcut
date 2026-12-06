@@ -24,7 +24,7 @@ use vidcut_core::editor::{
 };
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{ApplyKeys, Format, Generator, GeneratorKind, Marks, RenderStatus, Title};
-use vidcut_core::ops::ClipSpans;
+use vidcut_core::ops::{ClipSpans, match_frame};
 use vidcut_core::render::{self, RenderPlan, TapeEntry};
 use vidcut_core::request::{
     Client, ClientKind, Detect, DynamicTrimMode, ExportParams, GeneratorSettings, GradeLevel,
@@ -3670,6 +3670,15 @@ impl Live {
                 Ok(motion) => self.shown(motion),
                 Err(e) => Step::Now(Err(e)),
             },
+            Request::ViewerMatchFrame { clip, viewer } => {
+                if let Err(e) = self.use_viewer(viewer) {
+                    return Step::Now(Err(e));
+                }
+                match self.match_frame(clip.as_deref()) {
+                    Ok(motion) => self.shown(motion),
+                    Err(e) => Step::Now(Err(e)),
+                }
+            }
             Request::ViewerFrame { mode } => {
                 self.viewer_frame = mode;
                 Step::Now(Ok(self.state_response()))
@@ -6408,6 +6417,62 @@ impl Live {
             (None, true) => Err(Error::usage("viewer.load needs media or generator")),
             (None, false) => self.load_source(media, at),
         }
+    }
+
+    fn match_frame(&mut self, clip: Option<&str>) -> Result<Option<u64>> {
+        if clip.is_none() && self.viewer != ViewerMode::Timeline {
+            return self.match_to_timeline();
+        }
+        let open = self.project.as_ref().ok_or_else(no_project)?;
+        let p = open.project();
+        let playhead = self.player.position(TIMELINE);
+        let id = match clip {
+            Some(c) => resolve_clip(p, &c.to_string(), Some(playhead))?,
+            None => match_frame::target(p, &self.selection.clips, playhead)
+                .ok_or_else(|| Error::not_found("no clip at the playhead to match"))?,
+        };
+        let source = match_frame::source_of(p, &id, playhead)?;
+        let compound = (self.source_compound.as_deref())
+            .filter(|_| self.last_source == ViewerMode::SourceClip && self.source_media.is_none())
+            .and_then(|k| p.pooled_compound(k));
+        if let Some(at) = compound.and_then(|k| match_frame::in_compound(p, k, &source)) {
+            let shown = self.set_viewer(ViewerMode::SourceClip);
+            return Ok(self.seek(SOURCE, at, true).or(shown));
+        }
+        let kept = p.media(&source.media).map(|m| &m.marks) == Some(&source.marks);
+        if !kept {
+            let set = Request::MediaMarksSet {
+                media: source.media.clone(),
+                compound: None,
+                mark_in: source.marks.mark_in.map(TimeSpec::Frames),
+                out: source.marks.mark_out.map(TimeSpec::Frames),
+                duration: None,
+            };
+            self.edit(Envelope::new(set), Origin::Session)?;
+        }
+        self.load_source(&source.media, Some(&TimeSpec::Frames(source.frame)))
+    }
+
+    fn match_to_timeline(&mut self) -> Result<Option<u64>> {
+        let open = self.project.as_ref().ok_or_else(no_project)?;
+        let p = open.project();
+        let after = self.player.position(TIMELINE);
+        let at = self.player.position(SOURCE);
+        let found = match self.open_compound().and_then(|k| p.pooled_compound(k)) {
+            Some(k) => match_frame::compound_on_timeline(p, k, at, after)?,
+            None => {
+                let media = (self.source_media.clone())
+                    .filter(|_| self.viewer == ViewerMode::SourceClip)
+                    .ok_or_else(|| Error::usage("Match Frame needs a clip in the Source Viewer"))?;
+                let source = match_frame::Source {
+                    media,
+                    frame: at,
+                    marks: Marks::default(),
+                };
+                match_frame::on_timeline(p, &source, after).ok_or_else(match_frame::unmatched)?
+            }
+        };
+        Ok(self.seek(TIMELINE, found, true))
     }
 
     fn load_compound(&mut self, query: &str, at: Option<&TimeSpec>) -> Result<Option<u64>> {

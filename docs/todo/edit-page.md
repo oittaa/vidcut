@@ -16,7 +16,7 @@
 - Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
 - A drag of the source destination controls, and their keys (pp. 896–897).
 - The keys of Auto Select and Lock: Option-F1 to F9, Option-Shift-1 to 9 and Option-Shift-F1 to F9 (pp. 905–907).
-- Auto Select in the gap delete, Mark Clip, Match Frame, Paste, the gap keys and the selection of edits (p. 906).
+- Auto Select in the gap delete, Mark Clip, Paste, the gap keys and the selection of edits (p. 906).
 - The track color in the Mixer and the audio meters (p. 823).
 - Replace Clip on the toolbar, with the Replace edit (p. 828).
 - Decide on the edit buttons of the Cut page under the Media Pool of the Edit page.
@@ -45,11 +45,13 @@
 - Measure an Alt-drag on the volume overlay: whether it changes the level of the new keyframe, or only its time (p. 1113).
 - Measure which clip takes the volume keyframes that are copied on the timeline and pasted (p. 1113).
 - The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
-- Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1031–1033).
-- Clear All in the Flag dropdown of the toolbar, to take the flags off the selected clips (p. 1012).
+- The preference "Prioritize pasting to the in and out range": Cut, Copy and Paste with the timeline In and Out (pp. 953–954).
+- Match Frame with nested timelines (p. 1058).
+- Measure the target of Match Frame with only audio clips at the playhead, and with a title on the highest track.
+- Measure Match Frame from the Source Viewer with no match after the timeline playhead, and which viewer then has the focus.
+- Measure whether Paste Insert opens a track with Sync Lock on and Auto Select off.
 - Measure the first current color of the Flag button.
 - Measure whether an OTIO file keeps the flags of a clip.
-- Option and a double-click on a clip open a match frame of the clip (p. 947).
 - Take selectors and nested timelines (pp. 1050–1058).
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
