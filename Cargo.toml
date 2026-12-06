@@ -208,7 +208,7 @@ eframe = { version = "0.37", default-features = false, features = [
 ] }
 # eframe's egui, with the emoji fonts the viewer's transport, the pool and the
 # mixer draw their symbols from.
-egui = { version = "0.37", default-features = false, features = ["monochrome_emoji_fonts"] }
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
 # The GPU the GUI draws with (eframe's renderer), the viewer's pictures are
 # converted on and the AI upscaler runs on: Vulkan on Linux and
 # Windows, Metal on macOS, DX12 on Windows. No OpenGL backend.
