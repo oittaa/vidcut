@@ -1590,10 +1590,14 @@ pub enum Request {
         #[serde(default)]
         alone: bool,
         /// Ripple each unlocked track that has a trimmed clip or Sync Lock,
-        /// whatever Ripple On is. Each track loses the frames that the trim takes out, or gets the room that
-        /// it adds, at the edge of its own trimmed clip, else at the edge of
-        /// `clip`. A clip across those frames is cut. Not with `ripple`
-        /// false.
+        /// whatever Ripple On is. Each track loses the frames that the trim
+        /// takes out, or gets the room that it adds, at the edge of its own
+        /// trimmed clip. Another track does it at an edit within 1 second of
+        /// the old Out or In of `clip`: the last edit at or before it, else
+        /// the first edit after it. For a shorter Out, an edit with fewer
+        /// frames before it than the trim does not count. Without such an
+        /// edit, it does it at the trim point, and a clip across those
+        /// frames is cut. Not with `ripple` false.
         #[serde(default)]
         across: bool,
         /// With `across`: more clip edges at the same frame that trim in
@@ -1935,6 +1939,8 @@ pub enum Request {
         /// `ripple`, each unlocked track with Sync Lock on moves too. When
         /// the edges are at different frames, the clip of the lowest video
         /// track ripples, and the others are trimmed first with no ripple.
+        /// A track with no trimmed clip moves at an edit within 1 second of
+        /// the old edge, as with `edit.trim`.
         #[serde(default)]
         across: bool,
     },

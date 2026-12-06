@@ -752,6 +752,11 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
     - A clip on a locked track stays outside, whole. The other clips in the range go in.
     - A cue on a locked subtitle track stays whole.
     - With only clips on locked tracks in the range, the request is refused, with a message.
+- **A Trim tool ripple from the Source Viewer leaves a track with no edit near out of sync.**
+  - With the Trim tool, a new In or Out of a timeline clip ripples the other tracks with Sync Lock on.
+  - For a new Out, a track with no edit within 1 second of the old Out does not change. Its later clips go out of sync, for a shorter and for a longer trim.
+  - A drag of the same trim cuts the clip on that track at the trim point, and the sync stays.
+  - vidcut does not copy this fault. The Source Viewer ripples as a drag does ([spec §8.1](spec/editing.md#81-selection-pp-719720)).
 - **The Source Viewer of a timeline still does not step.**
   - A double-click on a still clip on the Edit page opens it with a length of 5 seconds. The bar covers many hours.
   - The timecode shows 00:00:00:00 at each position, and Left and Right do not move the playhead.

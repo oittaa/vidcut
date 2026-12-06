@@ -538,7 +538,10 @@ The bar and the Jobs button:
   - `Ripple::Off` with Selection and Blade, and `Ripple::Across` with Trim. On the other pages, `Ripple::Setting` lets Ripple On decide.
   - `Gesture::Trim`, `Ctx` and `Preview` carry it. On the other pages, Alt sets `Ripple::Off`.
   - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` acts on the tracks of the trimmed clips and each unlocked track with Sync Lock on. It takes the trimmed frames out of them, or opens the same room there.
-  - On a track with a trimmed clip or a clip linked to it, this occurs at the edge of that clip. A J-cut or an L-cut stays. The other tracks use the edge of the clip given.
+  - On a track with a trimmed clip or a clip linked to it, this occurs at the edge of that clip. A J-cut or an L-cut stays.
+  - The other tracks use an edit within 1 second of the old Out or In of the clip given (`edit_near`). It is the last edit at or before that point, else the first edit after it. Frame 0 counts as an edit. For a shorter Out, an edit with fewer frames before it than the trim does not count.
+  - Without such an edit, they use the trim point.
+  - `ops::trim_to_across` gives `ripple_across` the tracks of the clips that it cut to the playhead. Those tracks use the trim point, and the other tracks use `edit_near`.
 - A drag of the lower half of a clip with the Trim tool is `Gesture::Slide`. It sends `edit.slide` in the limits of `ops::slide_room`.
   - When the clip is selected, all the selected clips slide. `ops::slide` moves each block of touching clips on a track as one.
 - A drag near the edge of a gap with the Trim tool is `Gesture::GapTrim`. It sends `edit.ripple_gap`, and `ops::ripple_gap` takes frames out or opens room on the tracks that a ripple trim moves.

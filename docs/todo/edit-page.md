@@ -44,7 +44,8 @@
 - Measure a slide past the room of a clip beside a block. A clip can go to no frames and leave the timeline.
 - In Trim mode, a click on the gap side of an edit selects the gap edge for `,` and `.`.
 - Measure the playhead after a gap ripple. It moved with the edge in one try.
-- Measure Trim Start and Trim End with the source control of a track off and Auto Select on. p. 1088 names both controls.
+- Measure Ripple End to Playhead on a track with Sync Lock on and Auto Select off.
+- Measure Ripple Start to Playhead on a track with Auto Select on and Sync Lock off.
 - With the Trim tool, Change Clip Duration and the Retime controls ripple each unlocked track, as a Trim tool drag does (pp. 910, 946, 1062, 1219).
 - Measure a title, a generator and an adjustment clip dropped past the end of Track 1 on the Edit page.
 - Measure the first state of Ripple Timeline in the Inspector of the Edit page.
@@ -91,7 +92,8 @@
 - Measure Delete Track on a locked track and on a pair with a locked track, on each page.
 - Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
 - A clip at another speed in the Source Viewer: Left and Right step one timeline frame, and a new In or Out trims the clip.
-- Measure a Trim tool ripple on a track with a clip over the trimmed frames. From the Source Viewer, that clip kept its frames, and the frames came out at the next edit of its track.
+- Measure a Trim tool ripple with edits within 1 second before and after the old Out or In on another track.
+- Measure a Trim tool ripple on another track with only an edit after the old Out or In, and with a longer In.
 - The Source Viewer of a timeline still covers many hours. Then each still clip takes a trim from the viewer. An In after the Out makes the still one frame long.
 - Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
 - Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.

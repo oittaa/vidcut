@@ -2313,6 +2313,23 @@ fn trim_one(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
 }
 
 pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result<()> {
+    ripple_across(p, edges, by, &[])
+}
+
+fn edit_near(p: &Project, t: &Track, at: i64, least: i64) -> Option<i64> {
+    let fps = p.fps();
+    let edits = || {
+        let start = t.clips.first().map(|_| 0);
+        let cuts = t.clips.iter().flat_map(|c| [c.start, c.end()]);
+        start
+            .into_iter()
+            .chain(cuts)
+            .filter(|&x| (x - at).abs() * fps.den() <= fps.num() && x >= least)
+    };
+    (edits().filter(|&x| x <= at).max()).or_else(|| edits().filter(|&x| x > at).min())
+}
+
+fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[String]) -> Result<()> {
     if by == 0 {
         return Ok(());
     }
@@ -2334,19 +2351,34 @@ pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result
         Edge::Tail => c.end(),
         Edge::Head => c.start + (-by).max(0),
     };
-    let Some(first) = edges
+    let old = |c: &Clip, edge: Edge| match edge {
+        Edge::Tail => c.end(),
+        Edge::Head => c.start,
+    };
+    let Some((first, was, edge)) = edges
         .first()
         .and_then(|(id, _)| taken.iter().find(|(_, c, _)| c.id == *id))
-        .map(|(_, c, e)| from(c, *e))
+        .map(|(_, c, e)| (from(c, *e), old(c, *e), *e))
     else {
         return Ok(());
+    };
+    let least = match edge {
+        Edge::Tail => (-by).max(0),
+        Edge::Head => 0,
     };
     for ti in 0..p.tracks.len() {
         let home = taken.iter().find(|(t, ..)| *t == p.tracks[ti].id);
         if p.tracks[ti].locked || (home.is_none() && !p.tracks[ti].sync_lock) {
             continue;
         }
-        let at = home.map_or(first, |(_, c, e)| from(c, *e));
+        let edit = (home.is_none() && !cut.contains(&p.tracks[ti].id))
+            .then(|| edit_near(p, &p.tracks[ti], was, least))
+            .flatten()
+            .map(|x| match edge {
+                Edge::Tail => x,
+                Edge::Head => x + (-by).max(0),
+            });
+        let at = home.map_or(edit.unwrap_or(first), |(_, c, e)| from(c, *e));
         if by < 0 {
             clear_range(p, ti, at + by, at);
         } else {
@@ -2726,12 +2758,16 @@ pub fn trim_to_across(
             return Ok(None);
         };
         let (group, rest): (Vec<_>, Vec<_>) = moves.into_iter().partition(|m| m.1 == frame);
-        for (.., id, delta) in rest.into_iter().filter(|m| m.3 != 0) {
-            trim(p, &id, edge, delta, Some(false))?;
+        let mut cut = Vec::with_capacity(rest.len());
+        for (.., id, delta) in rest {
+            cut.push(p.tracks[locate(p, &id)?.0].id.clone());
+            if delta != 0 {
+                trim(p, &id, edge, delta, Some(false))?;
+            }
         }
         let edges: Vec<(String, Edge)> = group.into_iter().map(|(.., id, _)| (id, edge)).collect();
         let by = if edge == Edge::Head { -delta } else { delta };
-        trim_across(p, &edges, by)?;
+        ripple_across(p, &edges, by, &cut)?;
         Ok((edge == Edge::Head).then_some(frame))
     })
 }
