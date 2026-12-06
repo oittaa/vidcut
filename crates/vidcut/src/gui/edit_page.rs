@@ -24,7 +24,7 @@ const OVERWRITE: usize = 1;
 const OVERLAY: [(&str, Option<&str>); 7] = [
     ("Insert", Some("edit.insert")),
     ("Overwrite", Some("edit.overwrite")),
-    ("Replace", None),
+    ("Replace", Some("edit.replace_clip")),
     ("Fit to Fill", Some("edit.fit_to_fill")),
     ("Place On Top", Some("edit.place_on_top")),
     ("Append at End", Some("edit.append")),
@@ -45,12 +45,30 @@ fn overlay_rows(area: Rect) -> impl Iterator<Item = Rect> {
     })
 }
 
-fn overlay_source(g: &Gesture) -> Option<Value> {
-    match g {
-        Gesture::Media { media, range, .. } => Some(json!({
+fn dragged(g: &Gesture) -> Option<(&str, (i64, i64))> {
+    let Gesture::Media {
+        media,
+        range,
+        rest,
+        grab,
+        ..
+    } = g
+    else {
+        return None;
+    };
+    std::iter::once((media.as_str(), *range))
+        .chain(rest.iter().map(|(m, r)| (m.as_str(), *r)))
+        .nth(*grab)
+}
+
+pub(crate) fn overlay_source(g: &Gesture) -> Option<Value> {
+    if let Some((media, range)) = dragged(g) {
+        return Some(json!({
             "media": media,
             "range": format!("{}f..{}f", range.0, range.1),
-        })),
+        }));
+    }
+    match g {
         Gesture::Compound {
             compound, nested, ..
         } => Some(super::timeline::gesture::compound_source(compound, *nested)),
@@ -356,11 +374,22 @@ impl Workspace {
     }
 
     pub(super) fn overlay_drop(&mut self, item: usize, g: &Gesture) {
+        if OVERLAY[item].1 == Some("edit.replace_clip") {
+            if let Some((media, range)) = dragged(g) {
+                let frame = match self.snap.source_at() {
+                    Some((m, f)) if m == media => f,
+                    _ => range.0,
+                };
+                let source = json!({ "media": media, "source_at": format!("{frame}f") });
+                self.edit_from("edit.replace_clip", vec![source]);
+            }
+            return;
+        }
         if let (Some(method), Some(mut source)) = (OVERLAY[item].1, overlay_source(g)) {
             if method == "edit.ripple_overwrite" {
                 source["keep_marks"] = json!(true);
             }
-            if let Gesture::Media { media, .. } = g
+            if let Some((media, _)) = dragged(g)
                 && self.backtimed(media)
             {
                 source["backtime"] = json!(true);

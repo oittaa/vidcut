@@ -20,12 +20,14 @@ pub mod grade_masks;
 pub mod grade_mattes;
 pub mod grade_versions;
 pub mod grade_windows;
+pub mod implied;
 pub mod index;
 pub mod input_sizing;
 pub mod inserts;
 pub mod keyframes;
 pub mod layers;
 pub mod linked;
+pub mod match_frame;
 pub mod motion;
 pub mod nested;
 pub mod normalize;
@@ -38,6 +40,7 @@ pub mod shared;
 mod source_overwrite;
 pub mod speed;
 pub mod subtitles;
+pub mod takes;
 pub mod timelines;
 pub mod titles;
 mod tracks;
@@ -327,6 +330,7 @@ pub(crate) fn block_clip(
         color_group: None,
         angle: None,
         versions: None,
+        takes: None,
     }
 }
 
@@ -431,6 +435,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         color_group: None,
         angle: None,
         versions: None,
+        takes: None,
     };
     grade_versions::for_new_clip(p, &mut c);
     Ok(c)
@@ -927,6 +932,48 @@ pub fn overwrite_block(p: &mut Project, srcs: &[Source], at: i64) -> Result<Vec<
     let mut clips = make_clips(p, &srcs)?;
     let ti = home(p, &mut clips, &srcs[0])?;
     put_over(p, ti, clips, start, &srcs[0])
+}
+
+pub fn replace_clip(p: &mut Project, src: &Source, at: i64, aligned: i64) -> Result<Vec<String>> {
+    let (lo, hi) = src.range;
+    let mut probe = make_clips(p, std::slice::from_ref(src))?;
+    let ti = home(p, &mut probe, src)?;
+    let t = &p.tracks[ti];
+    let (a, b) = match (p.marks.mark_in, p.marks.mark_out) {
+        (Some(i), Some(o)) => (Some(i), Some(o)),
+        _ => match t.clip_at(at) {
+            Some(ci) => (Some(t.clips[ci].start), Some(t.clips[ci].end())),
+            None => gap_around(t, at),
+        },
+    };
+    let first = a.map_or(lo, |a| (aligned - (at - a)).max(lo));
+    let last = b.map_or(hi, |b| (aligned + (b - at)).min(hi));
+    if last <= first {
+        return Err(Error::invalid("the media has no frames for the range"));
+    }
+    let left_out = (p.media(&src.media))
+        .map(|m| p.left_out_frames(m, src.phase))
+        .unwrap_or_default();
+    let kept: Vec<Source> = crate::model::uncovered(first, last, &left_out)
+        .into_iter()
+        .map(|range| Source {
+            range,
+            ..src.clone()
+        })
+        .collect();
+    if kept.is_empty() {
+        return Err(Error::invalid(
+            "every frame of the range is left out (media.leave_out)",
+        ));
+    }
+    p.marks = Default::default();
+    overwrite_block(p, &kept, at - (aligned - first))
+}
+
+fn gap_around(t: &Track, at: i64) -> (Option<i64>, Option<i64>) {
+    let before = t.clips.iter().map(Clip::end).filter(|&e| e <= at).max();
+    let after = t.clips.iter().map(|c| c.start).filter(|&s| s > at).min();
+    (before.or(after.map(|_| 0)), after)
 }
 
 pub fn ripple_overwrite(p: &mut Project, src: &Source, at: i64) -> Result<String> {
@@ -2285,6 +2332,23 @@ fn trim_one(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
 }
 
 pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result<()> {
+    ripple_across(p, edges, by, &[])
+}
+
+fn edit_near(p: &Project, t: &Track, at: i64, least: i64) -> Option<i64> {
+    let fps = p.fps();
+    let edits = || {
+        let start = t.clips.first().map(|_| 0);
+        let cuts = t.clips.iter().flat_map(|c| [c.start, c.end()]);
+        start
+            .into_iter()
+            .chain(cuts)
+            .filter(|&x| (x - at).abs() * fps.den() <= fps.num() && x >= least)
+    };
+    (edits().filter(|&x| x <= at).max()).or_else(|| edits().filter(|&x| x > at).min())
+}
+
+fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, cut: &[String]) -> Result<()> {
     if by == 0 {
         return Ok(());
     }
@@ -2306,19 +2370,34 @@ pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result
         Edge::Tail => c.end(),
         Edge::Head => c.start + (-by).max(0),
     };
-    let Some(first) = edges
+    let old = |c: &Clip, edge: Edge| match edge {
+        Edge::Tail => c.end(),
+        Edge::Head => c.start,
+    };
+    let Some((first, was, edge)) = edges
         .first()
         .and_then(|(id, _)| taken.iter().find(|(_, c, _)| c.id == *id))
-        .map(|(_, c, e)| from(c, *e))
+        .map(|(_, c, e)| (from(c, *e), old(c, *e), *e))
     else {
         return Ok(());
+    };
+    let least = match edge {
+        Edge::Tail => (-by).max(0),
+        Edge::Head => 0,
     };
     for ti in 0..p.tracks.len() {
         let home = taken.iter().find(|(t, ..)| *t == p.tracks[ti].id);
         if p.tracks[ti].locked || (home.is_none() && !p.tracks[ti].sync_lock) {
             continue;
         }
-        let at = home.map_or(first, |(_, c, e)| from(c, *e));
+        let edit = (home.is_none() && !cut.contains(&p.tracks[ti].id))
+            .then(|| edit_near(p, &p.tracks[ti], was, least))
+            .flatten()
+            .map(|x| match edge {
+                Edge::Tail => x,
+                Edge::Head => x + (-by).max(0),
+            });
+        let at = home.map_or(edit.unwrap_or(first), |(_, c, e)| from(c, *e));
         if by < 0 {
             clear_range(p, ti, at + by, at);
         } else {
@@ -2701,12 +2780,16 @@ pub fn trim_to_across(
             return Ok(None);
         };
         let (group, rest): (Vec<_>, Vec<_>) = moves.into_iter().partition(|m| m.1 == frame);
-        for (.., id, delta) in rest.into_iter().filter(|m| m.3 != 0) {
-            trim(p, &id, edge, delta, Some(false))?;
+        let mut cut = Vec::with_capacity(rest.len());
+        for (.., id, delta) in rest {
+            cut.push(p.tracks[locate(p, &id)?.0].id.clone());
+            if delta != 0 {
+                trim(p, &id, edge, delta, Some(false))?;
+            }
         }
         let edges: Vec<(String, Edge)> = group.into_iter().map(|(.., id, _)| (id, edge)).collect();
         let by = if edge == Edge::Head { -delta } else { delta };
-        trim_across(p, &edges, by)?;
+        ripple_across(p, &edges, by, &cut)?;
         Ok((edge == Edge::Head).then_some(frame))
     })
 }
@@ -3936,6 +4019,10 @@ fn shift_source(c: &mut Clip, (per, file_by): (crate::time::Rational, i64)) {
     if c.speed.is_some() {
         return;
     }
+    keys_by(c, by);
+}
+
+fn keys_by(c: &mut Clip, by: i64) {
     let shared = c.shares_grade();
     if let Some(picture) = c.picture.as_mut() {
         picture.keeping_grade(shared, |pic| pic.retarget(|f| f + by));
@@ -4340,6 +4427,47 @@ fn paste_room(p: &Project, clips: &[TrackClip], at: i64) -> Result<i64> {
 pub fn paste_open_all(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
     let len = paste_room(p, clips, at)?;
     open_all(p, at, len, |_| true);
+    paste(p, clips, at)
+}
+
+pub fn auto_select_tracks(p: &Project, clips: &mut [TrackClip]) {
+    for kind in [TrackKind::Video, TrackKind::Audio] {
+        let all = p.tracks_of(kind);
+        if all.iter().all(|&ti| p.tracks[ti].auto_select) {
+            continue;
+        }
+        let mark = tracks::prefix(kind);
+        let number = |id: &str| id.strip_prefix(mark).and_then(|n| n.parse::<usize>().ok());
+        let Some(low) = clips.iter().filter_map(|c| number(&c.track)).min() else {
+            continue;
+        };
+        let base = (all.iter().map(|&ti| &p.tracks[ti]))
+            .filter(|t| t.auto_select)
+            .map(Track::number)
+            .min()
+            .unwrap_or(all.len() + 1);
+        for c in clips.iter_mut() {
+            if let Some(n) = number(&c.track) {
+                c.track = format!("{mark}{}", base + n - low);
+            }
+        }
+    }
+}
+
+pub fn paste_across(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
+    compound::check_no_cycle(p, clips)?;
+    let first = clips.iter().map(|c| c.clip.start).min();
+    let end = clips.iter().map(|c| c.clip.end()).max();
+    let (Some(first), Some(end)) = (first, end) else {
+        return Err(Error::usage("nothing to paste"));
+    };
+    if at < 0 {
+        return Err(Error::invalid("paste position before 0"));
+    }
+    let takes: Vec<&str> = clips.iter().map(|c| c.track.as_str()).collect();
+    open_all(p, at, end - first, |t| {
+        takes.contains(&t.id.as_str()) || t.sync_lock || t.auto_select
+    });
     paste(p, clips, at)
 }
 

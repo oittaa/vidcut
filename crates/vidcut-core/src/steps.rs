@@ -292,6 +292,7 @@ pub fn category(kind: &str) -> &'static str {
         | "edit.smart_insert"
         | "edit.ripple_overwrite"
         | "edit.fit_to_fill"
+        | "edit.replace_clip"
         | "edit.place_on_top"
         | "edit.close_up"
         | "edit.source_overwrite"

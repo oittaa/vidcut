@@ -727,7 +727,7 @@ fn holds_compound_inner(
     p.compound_tracks(k)
         .iter()
         .flat_map(|t| &t.clips)
-        .filter_map(|c| c.compound.as_deref())
+        .flat_map(Clip::compound_refs)
         .any(|inner| holds_compound_inner(p, inner, open_ids, open_seq, seen))
 }
 
@@ -748,7 +748,7 @@ pub(crate) fn check_no_cycle(p: &Project, clips: &[crate::model::TrackClip]) -> 
     }
     if clips
         .iter()
-        .filter_map(|tc| tc.clip.compound.as_deref())
+        .flat_map(|tc| tc.clip.compound_refs())
         .any(|cid| holds_compound(p, cid, &open_ids, &open_seq))
     {
         return Err(Error::invalid("a compound clip cannot hold itself"));
@@ -764,7 +764,8 @@ pub(crate) fn check_clips_no_cycle(p: &Project, clip_ids: &[String]) -> Result<(
     }
     let hit = clip_ids
         .iter()
-        .filter_map(|id| p.clip(id).and_then(|c| c.compound.as_deref()))
+        .filter_map(|id| p.clip(id))
+        .flat_map(Clip::compound_refs)
         .any(|cid| holds_compound(p, cid, &open_ids, &open_seq));
     if hit {
         return Err(Error::invalid("a compound clip cannot hold itself"));
@@ -794,9 +795,8 @@ pub(crate) fn check_imported_no_cycle(p: &Project, clips: &[otio::ImportedClip])
 pub(crate) fn copied_compounds(p: &Project, clips: &[TrackClip]) -> Vec<Compound> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
-    let mut pending: Vec<String> = clips
-        .iter()
-        .filter_map(|tc| tc.clip.compound.clone())
+    let mut pending: Vec<String> = (clips.iter())
+        .flat_map(|tc| tc.clip.compound_refs().map(str::to_string))
         .collect();
     while let Some(cid) = pending.pop() {
         if !seen.insert(cid.clone()) {
@@ -807,9 +807,7 @@ pub(crate) fn copied_compounds(p: &Project, clips: &[TrackClip]) -> Vec<Compound
         };
         let sheet = p.compound_sheet(k);
         for c in sheet.tracks.iter().flat_map(|t| &t.clips) {
-            if let Some(child) = &c.compound {
-                pending.push(child.clone());
-            }
+            pending.extend(c.compound_refs().map(str::to_string));
         }
         let mut copy = k.clone();
         copy.tracks = sheet.tracks.to_vec().into();
@@ -832,7 +830,7 @@ fn check_cycle_from<'a>(
     state.insert(cid, 1);
     if let Some(k) = p.compound(cid) {
         for c in p.compound_tracks(k).iter().flat_map(|t| &t.clips) {
-            if let Some(inner) = &c.compound {
+            for inner in c.compound_refs() {
                 check_cycle_from(p, inner, state)?;
             }
         }
@@ -896,18 +894,18 @@ pub(crate) fn restore_copied(
     for id in &added {
         let k = p.compound_mut(id).expect("added above");
         for c in k.tracks.iter_mut().flat_map(|t| &mut t.clips) {
-            if let Some(cid) = c.compound.as_mut()
-                && let Some(new_id) = remap.get(cid.as_str())
-            {
-                cid.clone_from(new_id);
+            for cid in c.compound_refs_mut() {
+                if let Some(new_id) = remap.get(cid.as_str()) {
+                    cid.clone_from(new_id);
+                }
             }
         }
     }
     for tc in clips.iter_mut() {
-        if let Some(cid) = tc.clip.compound.as_mut()
-            && let Some(new_id) = remap.get(cid.as_str())
-        {
-            cid.clone_from(new_id);
+        for cid in tc.clip.compound_refs_mut() {
+            if let Some(new_id) = remap.get(cid.as_str()) {
+                cid.clone_from(new_id);
+            }
         }
     }
     if added.is_empty() {

@@ -221,6 +221,7 @@
   - **Edit page:** the keys of the Edit chapters (pp. 795, 889–890, 967–968, 1069–1070). Some keys of §11 do another thing there:
     - F9 is Insert at the playhead, not Smart Insert (pp. 889, 982).
     - Shift+F11 is Fit to Fill (p. 987). vidcut: Shift+F11 does nothing on the Cut page.
+    - F11 is Replace (p. 984). vidcut: F11 does nothing on the Cut page.
     - A, T and B choose the Selection, Trim and Blade tools (pp. 950, 1069).
       - vidcut: Transform has no key. The Transform button of the viewer's Tools row and the clip menu show its handles.
     - Q goes between the Source Viewer and the Timeline Viewer (p. 795).

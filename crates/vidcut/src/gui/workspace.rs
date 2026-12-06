@@ -7,6 +7,7 @@ use vidcut_core::model::{
     FindModel, Marker, PictureTool, Project, RenderCache, Subject, WindowFind,
 };
 use vidcut_core::ops::beside::{Toward, clip_beside};
+use vidcut_core::ops::implied::Implied;
 use vidcut_core::preferences::Scope;
 use vidcut_core::request::{EditTool, GradeLevel, Page, Request, ViewerMode};
 use vidcut_core::shortcuts::{Action, Panel};
@@ -16,6 +17,7 @@ pub use super::timeline::tools::{DynamicMode, DynamicTarget, heard};
 pub use super::timeline::{EditSel, Side, TrackRef};
 pub use super::viewer::{TwoUp, TwoUpCell, TwoUpMode};
 
+use super::clipboard::Clipping;
 use super::effect_browser::EffectsTab;
 use super::placing::Overlay;
 use super::shortcuts::Fired;
@@ -50,6 +52,11 @@ pub(super) enum Drag {
     },
     TapeMark {
         is_in: bool,
+        frame: i64,
+    },
+    PreviewMark {
+        media: String,
+        implied: Implied,
         frame: i64,
     },
 }
@@ -1045,6 +1052,10 @@ impl Workspace {
         if self.snap.open_timeline_clip().is_some() && !self.linked_selection() {
             params["alone"] = json!(true);
         }
+        let across = matches!(self.trim_ripple(), super::timeline::edits::Ripple::Across);
+        if self.snap.open_timeline_clip().is_some() && across && params["slip"] != json!(true) {
+            params["ripple"] = json!(true);
+        }
         self.send("viewer.marks.set", params);
     }
 
@@ -1055,6 +1066,31 @@ impl Workspace {
                 marks.mark_out.unwrap_or(self.snap.source.frames),
             )
         })
+    }
+
+    fn implied_media<'a>(&self, p: &'a Project) -> Option<&'a vidcut_core::model::Media> {
+        let s = &self.snap;
+        let mode = match s.viewer.is_source() {
+            true => s.viewer,
+            false => s.last_source,
+        };
+        let media = s.source_media.as_deref()?;
+        let opened = s.source_timeline.as_ref().is_some_and(|t| t.media == media);
+        if self.effects_page.page != Page::Edit || mode != ViewerMode::SourceClip || opened {
+            return None;
+        }
+        p.media(media)
+    }
+
+    pub(super) fn implied_mark(&self, p: &Project) -> Option<(String, Implied)> {
+        let m = self.implied_media(p)?;
+        let implied = vidcut_core::ops::implied::implied(p, m, &m.marks)?;
+        Some((m.id.clone(), implied))
+    }
+
+    pub(super) fn preview_mark(&self, p: &Project) -> Option<(String, Implied)> {
+        self.implied_mark(p)
+            .filter(|_| self.timeline.options.preview_marks)
     }
 
     fn multi_part(&self) -> Option<vidcut_core::multicam::GridPart> {
@@ -1232,6 +1268,15 @@ impl Workspace {
         }
     }
 
+    pub(super) fn replace_clip(&mut self) {
+        let Some((media, frame)) = self.snap.source_at().map(|(m, f)| (m.to_string(), f)) else {
+            self.say("Open a clip in the Source Viewer first");
+            return;
+        };
+        let source = json!({ "media": media, "source_at": format!("{frame}f") });
+        self.edit_from("edit.replace_clip", vec![source]);
+    }
+
     pub(super) fn edit_from(&mut self, method: &str, sources: Vec<Value>) {
         let playhead = self.snap.timeline.position;
         let multi = self.multi_on();
@@ -1248,9 +1293,10 @@ impl Workspace {
                     }
                 }
                 "edit.append" if edit => s["across"] = json!(true),
-                "edit.overwrite" | "edit.ripple_overwrite" | "edit.fit_to_fill" => {
-                    s["at"] = json!(playhead)
-                }
+                "edit.overwrite"
+                | "edit.ripple_overwrite"
+                | "edit.fit_to_fill"
+                | "edit.replace_clip" => s["at"] = json!(playhead),
                 "edit.place_on_top" => {
                     s["at"] = json!(playhead);
                     s["to_edit"] = json!(cut);
@@ -1575,6 +1621,8 @@ impl Workspace {
                     ui.menu_button("History", |ui| self.history_menu(ui));
                 });
                 ui.separator();
+                self.clipboard_menu(ui);
+                ui.separator();
                 let export = self.effects_page.page == Page::Export;
                 let clips = self.snap.selection.clips.clone();
                 let pasted = !clips.is_empty() && self.snap.copied_clip.is_some();
@@ -1669,6 +1717,17 @@ impl Workspace {
                 self.audio_level_menu(ui);
                 ui.separator();
                 self.multicam_clip_menu(ui);
+                ui.separator();
+                self.take_clip_menu(ui);
+                if self.effects_page.page == Page::Edit {
+                    ui.separator();
+                    let open = self.snap.project.is_some();
+                    let item = egui::Button::new("Match Frame to Source Clip");
+                    if ui.add_enabled(open, item).clicked() {
+                        self.send("viewer.match_frame", json!({ "inner": true }));
+                        ui.close();
+                    }
+                }
             });
             ui.menu_button("Mark", |ui| {
                 let shared = self.key_menu_why();
@@ -1723,6 +1782,14 @@ impl Workspace {
                     ui.close();
                 }
                 let audio = matches!(self.effects_page.page, Page::Edit | Page::Audio);
+                let o = &mut self.timeline.options;
+                if ui
+                    .checkbox(&mut o.preview_marks, "Show Preview Marks")
+                    .changed()
+                {
+                    o.save();
+                    ui.close();
+                }
                 let o = &mut self.timeline.options;
                 if ui
                     .checkbox(&mut o.multiview, "Enable Multiview Edit Preview")
@@ -2134,10 +2201,8 @@ impl Workspace {
             self.key_cmd(super::keyframe_editor::KeyCmd::Delete);
         }
 
-        for (action, cut, method) in [
-            (Action::Copy, false, "edit.copy"),
-            (Action::Cut, true, "edit.cut"),
-        ] {
+        for (action, how) in [(Action::Copy, Clipping::Copy), (Action::Cut, Clipping::Cut)] {
+            let cut = how == Clipping::Cut;
             if !fired.pressed(action)
                 || self.copy_editor_keys(cut)
                 || self.copy_line_keys(cut)
@@ -2145,35 +2210,21 @@ impl Workspace {
             {
                 continue;
             }
-            if !self.snap.selection.clips.is_empty() {
-                let clips = self.snap.selection.clips.clone();
-                if let Some(p) = self.project()
-                    && let Ok(data) = vidcut_core::ops::copy_clips(p, &clips)
-                {
-                    ctx.copy_text(json!(data).to_string());
-                }
-                let mut params = json!({ "clips": clips });
-                if cut {
-                    params["lift"] = json!(self.effects_page.page == Page::Edit);
-                }
-                self.send(method, params);
-            } else if !self.snap.selection.cues.is_empty() {
-                let cues = self.snap.selection.cues.clone();
-                if let Some(p) = self.project()
-                    && let Ok(data) = vidcut_core::ops::subtitles::copy_cues(p, &cues)
-                {
-                    ctx.copy_text(json!(data).to_string());
-                }
-                self.send(method, json!({ "cues": cues }));
-            }
+            self.clip_selection(ctx, how);
         }
         if fired.pressed(Action::Paste) && !self.paste_editor_keys() && !self.paste_automation() {
-            let insert = self.effects_page.page == Page::Cut && self.snap.clipboard > 0;
-            let mut params = json!({ "insert": insert });
-            if self.effects_page.page == Page::Audio && self.layering() {
-                params["layered"] = json!(true);
+            self.paste_clips(false);
+        }
+        if self.effects_page.page == Page::Edit {
+            if fired.pressed(Action::RippleCut) {
+                self.clip_selection(ctx, Clipping::RippleCut);
             }
-            self.send("edit.paste", params);
+            if fired.pressed(Action::PasteInsert) {
+                self.paste_clips(true);
+            }
+            if fired.pressed(Action::MatchFrame) {
+                self.send("viewer.match_frame", json!({}));
+            }
         }
         self.multicam_keys(&fired);
         if fired.pressed(Action::PasteAttributes)
@@ -2333,6 +2384,9 @@ impl Workspace {
         let edit_page = self.effects_page.page == Page::Edit;
         if edit_page && fired.pressed(Action::FitToFill) {
             self.edit_function("edit.fit_to_fill");
+        }
+        if edit_page && fired.pressed(Action::ReplaceClip) {
+            self.replace_clip();
         }
         for (action, method) in [
             (
@@ -2577,7 +2631,7 @@ impl Workspace {
                     true => vidcut_core::ops::linked::with_ties(p, picked),
                     false => picked.clone(),
                 };
-                clip_beside(p, &chosen, at, toward, across)
+                clip_beside(p, &chosen, at, toward, across, linked)
             });
             if let Some(clip) = clip {
                 self.send("selection.set", json!({ "clips": [clip], "cues": [] }));
@@ -2721,6 +2775,13 @@ impl Workspace {
         }
     }
 
+    fn implied_frame(&self, is_in: bool, on_timeline: bool) -> Option<i64> {
+        let p = self.project()?;
+        let m = self.implied_media(p)?;
+        let i = vidcut_core::ops::implied::reached(p, m, &m.marks)?;
+        (i.is_in() == is_in && i.on_timeline() == on_timeline).then_some(i.frame())
+    }
+
     fn go_to_mark(&self, is_in: bool) {
         if self.snap.viewer == ViewerMode::SourceTape
             && let Some((a, b)) = self.crossing_span()
@@ -2754,9 +2815,9 @@ impl Workspace {
                     _ => 0,
                 };
                 let mark = if is_in {
-                    m.marks.mark_in
+                    m.marks.mark_in.or_else(|| self.implied_frame(true, false))
                 } else {
-                    m.marks.mark_out.map(|o| o - 1)
+                    (m.marks.mark_out.map(|o| o - 1)).or_else(|| self.implied_frame(false, false))
                 };
                 let tape = matches!(
                     self.snap.viewer,
@@ -2770,9 +2831,9 @@ impl Workspace {
             None => {
                 let marks = self.project().map(|p| p.marks.clone()).unwrap_or_default();
                 let mark = if is_in {
-                    marks.mark_in
+                    marks.mark_in.or_else(|| self.implied_frame(true, true))
                 } else {
-                    marks.mark_out.map(|o| o - 1)
+                    (marks.mark_out.map(|o| o - 1)).or_else(|| self.implied_frame(false, true))
                 };
                 if let Some(f) = mark {
                     self.seek(PlayerId::Timeline, f, false);
@@ -2807,13 +2868,13 @@ impl Workspace {
         }
     }
 
-    pub(super) fn delete_key(&self, lift: bool, gap: bool) {
+    pub(super) fn delete_key(&mut self, lift: bool, gap: bool) {
         if self.delete_transition() {
             return;
         }
         let edit = self.effects_page.page == Page::Edit;
         let leaves = lift || (gap && edit);
-        if self.delete_edit(leaves) || self.delete_gap(lift) {
+        if self.delete_edit(lift, edit) || self.delete_gap(lift) {
             return;
         }
         let lift = leaves;

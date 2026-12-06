@@ -33,7 +33,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - [Transform and Crop](transform.md): §8.15
 - [Effects](effects.md): §8.16
 - [Generators](generators.md): §8.17
-- [Compound clips and nested timelines](compound-clips.md): §8.18, §8.38
+- [Compound clips, take selectors and nested timelines](compound-clips.md): §8.18, §8.37, §8.38
 - [Compositions](compositions.md): §8.19, part 1
 - [Compositions: the tools](compositions-tools.md): §8.19, part 2
 - [Compositions: the Effects page](compositions-page.md): §8.19, part 3
@@ -72,6 +72,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - video effects: the four groups of the Effects tab, with keyframes of their values (§8.16)
 - generators: the twelve kinds of the Generators section (§8.17)
 - compound clips (§8.18)
+- take selectors (§8.37)
 - nested timelines (§8.38)
 - adjustment clips (§8.24)
 - compositions of nodes on the Effects page: Blur, the six effects, and Ellipse, Rectangle and Polygon masks (§8.19)
@@ -127,10 +128,10 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Place On Top | a button (pp. 696, 699–700) | the edit overlay, F12 (pp. 819–820, 890) | §7.2 | Cut page; the edit overlay of the Edit page |
 | Close Up | yes (pp. 698–699) | not named | §7.2 | Cut page |
 | Source Overwrite | yes (pp. 700–701) | Insert Selected Clips Using Timecode (pp. 895, 991) | §7.2 | Cut page |
-| Replace | no | yes (pp. 820, 983–986) | — | no |
+| Replace | no | yes (pp. 820, 983–986) | §7.2 | Edit page |
 | Fit to Fill | no | the edit overlay, Shift+F11 (pp. 820, 986–988) | §7.2 | Edit page |
-| Drag and drop from the pool | its own rules (pp. 694–695) | other rules (pp. 890–896) | §7.3 | Cut page |
-| Video Only, Audio Only | yes (p. 694) | Alt-drag, Shift-drag and the overlays of the Source Viewer (pp. 893–894) | §2 | Cut page |
+| Drag and drop from the pool | its own rules (pp. 694–695) | other rules (pp. 890–896) | §7.3 | Cut page and Edit page |
+| Video Only, Audio Only | yes (p. 694) | Alt-drag, Shift-drag and the overlays of the Source Viewer (pp. 893–894) | §2, §7.3 | Cut page; Alt-drag and Shift-drag on the Edit page |
 | Sync Bin, Sync Clips window | yes (pp. 706–711) | not named | §7.4, §7.5 | Cut page |
 | Source controls, Automatically Create Tracks on Edit | not named | the Source Track Selector (pp. 896–897, 968–970) | §7.6 | Cut page; [moves](../todo/edit-page.md) |
 | Select clips, Alt+Shift+V | yes (p. 719) | yes (pp. 899–900) | §8.1 | Cut page |
@@ -139,6 +140,8 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Several selected edits | Ctrl+click selects them (p. 720); a trim rolls them all | yes (pp. 1078–1082) | §8.1 | both pages, with the trim of several |
 | Move clips | the rules of Track 1 (pp. 720–723) | the Selection tool overwrites (pp. 943–945) | §8.2 | Cut page |
 | Copy, cut, paste | yes (p. 723) | yes, with other rules for the track (pp. 953–954) | §8.3 | Cut page |
+| Ripple Cut, Paste Insert | not named | yes (p. 953) | §8.3 | Edit page |
+| Match Frame | not named | yes (pp. 947, 1031–1032, 1058) | §4.4 | Edit page |
 | Delete | ripples on Track 1, up to the clips over the gap (p. 725) | on a Mac, Delete lifts and Forward Delete ripples (p. 909); on Windows, Backspace lifts, and Delete and Shift+Backspace ripple | §8.4, D9 | both pages |
 | Split | the Split button, Ctrl+\ (pp. 646, 723) | the Blade tool, Ctrl+\ (p. 950) | §8.5, §8.6, D2 | both pages |
 | Join Match Edit Clips | yes (p. 646); Delete on a through edit | Delete on a through edit (p. 951) | D49 | both pages |
@@ -162,6 +165,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Text-based editing | yes (p. 714) | yes (pp. 994–1009) | §8.13 | Cut page |
 | Titles, generators, effects | yes (pp. 762–766) | yes (pp. 1143–1156, 1175–1197) | §8.14, §8.16, §8.17 | Cut page |
 | Compound clips | New Compound Clip only; Open in Timeline and Decompose in Place are gray | yes (pp. 1051–1055) | §8.18 | New Compound Clip: both pages; Open in Timeline and Decompose in Place: Edit page and Audio page |
+| Take selectors | not in the manual | yes (pp. 1050–1051, 4342) | §8.37 | Edit page |
 | Nested timelines | not in the manual | yes (pp. 1055–1058) | §8.38 | Edit page |
 | The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | both pages |
 | The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | both pages |

@@ -6,6 +6,7 @@ pub mod geometry;
 pub mod gesture;
 pub mod paint;
 pub mod smart;
+pub mod takes;
 pub mod tools;
 mod view;
 
@@ -21,6 +22,7 @@ use vidcut_core::model::{
     ADAPTIVE_MOST, Clip, ClipCache, ClipRetime, Ease, PictureTool, PictureTransition, Project,
     Speed, Track, TrackFormat, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
 };
+use vidcut_core::ops::implied::Implied;
 use vidcut_core::ops::{self, Edge, MAIN};
 use vidcut_core::render_cache::Part;
 use vidcut_core::request::{ClipView, EditTool, Page, ViewerMode};
@@ -357,6 +359,7 @@ pub struct Options {
     pub multiview: bool,
     pub layers: bool,
     pub layered: bool,
+    pub preview_marks: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
 }
@@ -391,6 +394,7 @@ impl Default for Options {
             multiview: true,
             layers: false,
             layered: false,
+            preview_marks: true,
             flag_color: ops::MARKER_COLORS[0].to_string(),
             hidden_flags: Vec::new(),
         }
@@ -483,6 +487,7 @@ pub struct TimelineView {
     pub(super) retime: Option<crate::gui::retime::Retime>,
     pub(crate) subtitles_sent: Option<crate::gui::subtitles::SubtitlesKey>,
     pub project: Option<std::path::PathBuf>,
+    pub takes: Option<takes::TakePanel>,
 }
 
 impl Default for TimelineView {
@@ -565,6 +570,7 @@ impl Default for TimelineView {
             retime: None,
             subtitles_sent: None,
             project: None,
+            takes: None,
         }
     }
 }
@@ -719,6 +725,7 @@ const BOX_CONTROL: f32 = 18.0;
 const SWATCH: f32 = 20.0;
 const SWATCH_GAP: f32 = 4.0;
 const RING: f32 = 3.0;
+const BADGE: f32 = 24.0;
 const EDGE_GLOW: f32 = 0.68;
 
 mod icon {
@@ -1353,6 +1360,10 @@ impl Workspace {
             ..assets
         };
         let look = self.look();
+        let preview_mark = (self.preview_mark(drawn))
+            .map(|(_, i)| i)
+            .filter(|i| i.on_timeline())
+            .map(|i| i.frame());
         let smart = (end > 0).then(|| {
             let at = ops::nearest_edit(drawn, playhead);
             self.timeline.smart.smart(ui.ctx(), drawn, at, playhead)
@@ -1389,6 +1400,7 @@ impl Workspace {
                 &upper_scale,
                 drawn,
                 smart.as_ref(),
+                preview_mark,
                 true,
             );
             paint::cache_line(&painter, upper_ruler, &upper_scale, cache_line);
@@ -1491,6 +1503,7 @@ impl Workspace {
                 &lower_scale,
                 drawn,
                 smart.as_ref(),
+                preview_mark,
                 false,
             );
             paint::cache_line(&ruler_painter, lower_ruler, &lower_scale, cache_line);
@@ -1635,7 +1648,7 @@ impl Workspace {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
                     None
                 }
-                Gesture::Mark { .. } | Gesture::Marker { .. } => {
+                Gesture::Mark { .. } | Gesture::Marker { .. } | Gesture::PreviewMark { .. } => {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     None
                 }
@@ -1673,6 +1686,7 @@ impl Workspace {
             && !on_stripe
             && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
         {
+            let preview = self.preview_mark(&p);
             for (rows, scale, area, ruler) in [
                 (&layout.upper, &upper_scale, upper_rect, upper_ruler),
                 (&layout.lower, &lower_scale, content, lower_ruler),
@@ -1680,7 +1694,7 @@ impl Workspace {
                 if !area.contains(pos) {
                     continue;
                 }
-                if mark_grab(&p, ruler, scale, pos).is_some() {
+                if mark_grab(&p, ruler, scale, pos, preview.as_ref()).is_some() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     continue;
                 }
@@ -1848,6 +1862,8 @@ impl Workspace {
 
         let now =
             self.timeline.epoch + std::time::Duration::from_secs_f64(ui.input(|i| i.time).max(0.0));
+        self.take_panel(ui, &p, &layout);
+        let swallowed = swallowed || self.timeline.takes.is_some();
         for (resp, is_upper) in [(&upper_resp, true), (&lower_resp, false)] {
             if swallowed {
                 continue;
@@ -2000,6 +2016,7 @@ impl Workspace {
                     T::Snap,
                     T::Linked,
                     T::PositionLock,
+                    T::Flag,
                 ],
                 _ => &[T::Title],
             },
@@ -2010,6 +2027,7 @@ impl Workspace {
                 T::Summary,
                 T::ZoomOut,
                 T::ZoomIn,
+                T::Flag,
                 T::PositionLock,
                 T::Linked,
                 T::Snap,
@@ -2032,6 +2050,7 @@ impl Workspace {
                 T::Summary => 2,
                 T::Insert | T::Overwrite | T::Replace => 3,
                 T::Snap | T::Linked | T::PositionLock => 4,
+                T::Flag => 5,
             },
         };
         ui.horizontal(|ui| {
@@ -2045,6 +2064,7 @@ impl Workspace {
                 T::Insert | T::Overwrite | T::Replace | T::Snap | T::Linked | T::PositionLock => {
                     ws.edit_tools(ui, p, t)
                 }
+                T::Flag => ws.flag_tool(ui),
                 T::Render => ws.render_range_menu(ui),
                 T::Clips => {
                     let r = ui.selectable_label(!ws.export.hide_clips, "Clips");
@@ -2515,12 +2535,13 @@ impl Workspace {
                 r
             }
             Toolbar::Replace => {
-                let text = RichText::new(icon::REPLACE_CLIP).size(15.0);
-                let r = ui.add_enabled(false, egui::Button::selectable(false, text));
-                r.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::Button, false, false, "Replace Clip")
-                });
-                r.on_disabled_hover_text("Replace Clip")
+                let tip = named(self, "Replace Clip", Action::ReplaceClip);
+                let r =
+                    icon_toggle(ui, icon::REPLACE_CLIP, "Replace Clip", false).on_hover_text(tip);
+                if r.clicked() {
+                    self.replace_clip();
+                }
+                r
             }
             Toolbar::Snap => {
                 let tip = named(self, "Snap", Action::Snapping);
@@ -3596,10 +3617,12 @@ impl Workspace {
         let (track, what) = hit_rows(p, rows, &scale, press);
         let gesture = if ruler.expand2(vec2(0.0, 2.0)).contains(press) || track.is_none() && !upper
         {
-            mark_grab(p, ruler, &scale, press).unwrap_or(Gesture::Scrub {
-                drag_content: fixed,
-                from: playhead as f64,
-            })
+            mark_grab(p, ruler, &scale, press, self.preview_mark(p).as_ref()).unwrap_or(
+                Gesture::Scrub {
+                    drag_content: fixed,
+                    from: playhead as f64,
+                },
+            )
         } else if let Some(g) = self.cue_gesture(p, rows, &scale, press, upper, mods.command) {
             g
         } else if let Some((track, at, end, x, sound)) = rows.at(press.y).and_then(|r| {
@@ -3905,6 +3928,15 @@ impl Workspace {
             self.timeline.snap_flipped = false;
             return;
         }
+        if released
+            && let Some(mut src) = crate::gui::edit_page::overlay_source(&d.drag.gesture)
+            && let Some(clip) = self.take_drop(pos)
+        {
+            src["clip"] = json!(clip);
+            self.send("take.add", src);
+            self.timeline.snap_flipped = false;
+            return;
+        }
         if let Some(item) = self.overlay_item(pos, &d.drag.gesture) {
             if released {
                 self.overlay_drop(item, &d.drag.gesture);
@@ -3949,6 +3981,7 @@ impl Workspace {
             .cloned()
             .collect();
         d.drag.fine = ui.input(|i| i.modifiers.shift);
+        d.drag.keys = ui.input(|i| i.modifiers);
         let (preview, request) = {
             let ctx = self.ctx_for(p, d.upper, layout, Some(&snap), &picked);
             let preview = d.drag.update(pos, now, &ctx);
@@ -4280,6 +4313,23 @@ impl Workspace {
                 self.open_trim_editor(c.end(), track);
             } else if let Hit::Clip(id) | Hit::Slip(id) = &what
                 && self.effects_page.page == Page::Edit
+                && let Some(c) = p
+                    .clip(id)
+                    .filter(|c| c.takes.is_some() && c.speed.is_none())
+                && let Some(row) = rows.at(pos.y)
+                && on_badge(c, &row.rect, pos, scale.xf(c.start))
+            {
+                let c = c.clone();
+                self.open_takes(&c);
+            } else if let Hit::Clip(id) | Hit::Slip(id) = &what
+                && self.effects_page.page == Page::Edit
+                && ui.input(|i| i.modifiers.alt)
+                && p.clip(id)
+                    .is_some_and(|c| c.compound.is_some() || !c.is_generator())
+            {
+                self.send("viewer.match_frame", json!({ "clip": id }));
+            } else if let Hit::Clip(id) | Hit::Slip(id) = &what
+                && self.effects_page.page == Page::Edit
                 && p.clip(id).is_some_and(|c| {
                     c.compound.is_none() && !c.is_generator() && p.pooled(&c.media).is_some()
                 })
@@ -4329,9 +4379,12 @@ impl Workspace {
                         if !self.snap.selection.clips.is_empty() {
                             self.send("selection.set", json!({ "clips": [] }));
                         }
+                        let held = self.timeline.selected_edits();
+                        let kept =
+                            !mods.shift && held.iter().any(|x| x.same(&e) && x.side == e.side);
                         if mods.command {
                             self.timeline.toggle_edit(e);
-                        } else {
+                        } else if !kept {
                             self.timeline.set_edit(Some(e));
                         }
                     }
@@ -4616,23 +4669,42 @@ impl Workspace {
         };
     }
 
-    pub(crate) fn delete_edit(&self, lift: bool) -> bool {
-        let Some(e) = self.timeline.lead_edit() else {
+    pub(crate) fn delete_edit(&mut self, lift: bool, clears: bool) -> bool {
+        let edits = self.timeline.selected_edits();
+        if edits.is_empty() {
             return false;
+        }
+        let both: Vec<EditSel> = edits.into_iter().filter(|e| e.side == Side::Both).collect();
+        if both.is_empty() && clears && !lift {
+            self.timeline.edit = None;
+            self.timeline.edits.clear();
+        }
+        let Some(p) = self.project_shared().filter(|_| !lift) else {
+            return true;
         };
-        if e.side == Side::Both
-            && !lift
-            && let Some(p) = self.project()
-            && let Some(t) = p.track(&e.track.id())
-        {
-            let clips: Vec<&str> = t
+        let join = |q: &Project, e: &EditSel| {
+            let t = q.track(&e.track.id())?;
+            let clips = t
                 .clips
                 .iter()
-                .filter(|c| c.end() == e.at || c.start == e.at)
-                .map(|c| c.id.as_str())
-                .collect();
-            self.send("edit.join", json!({ "at": e.at, "clips": clips }));
+                .filter(|c| c.end() == e.at || c.start == e.at);
+            let clips: Vec<String> = clips.map(|c| c.id.clone()).collect();
+            Some(json!({ "at": e.at, "clips": clips }))
+        };
+        let mut q = (*p).clone();
+        let mut joins = Vec::new();
+        for e in &both {
+            let Some(params) = join(&q, e) else { continue };
+            let clips: Vec<String> =
+                serde_json::from_value(params["clips"].clone()).unwrap_or_default();
+            if vidcut_core::ops::join(&mut q, Some(e.at), &clips).is_ok() {
+                joins.push(params);
+            }
         }
+        if joins.is_empty() {
+            joins.extend(both.last().and_then(|e| join(&p, e)));
+        }
+        self.send_each("edit.join", joins);
         true
     }
 
@@ -4682,7 +4754,7 @@ impl Workspace {
                     .map(|s| s.to_string())
                     .collect();
             }
-        } else {
+        } else if !sel.iter().any(|c| c == id) {
             sel = vec![id.to_string()];
         }
         self.timeline.set_edit(None);
@@ -4872,6 +4944,19 @@ impl Workspace {
                 ui.close();
             }
             self.clip_angle_menu(ui, c);
+        }
+        let able = (self.project()).is_some_and(|p| vidcut_core::ops::takes::able(p, c).is_ok());
+        if self.effects_page.page == Page::Edit && able {
+            ui.separator();
+            if ui.button("Take Selector").clicked() {
+                self.open_takes(c);
+                ui.close();
+            }
+            let more = c.takes.as_ref().is_some_and(|t| t.list.len() > 1);
+            if more && ui.button("Finalize Take").clicked() {
+                self.send("take.finalize", json!({ "clip": c.id }));
+                ui.close();
+            }
         }
         match attributes {
             Some(true) => self.open_paste_attributes(clips.clone()),
@@ -5117,7 +5202,13 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn start_media_drag(&mut self, media: &str, range: (i64, i64), press: Pos2) {
+    pub(crate) fn start_media_drag(
+        &mut self,
+        (media, range): (&str, (i64, i64)),
+        rest: Vec<(String, (i64, i64))>,
+        grab: usize,
+        press: Pos2,
+    ) {
         if range.1 <= range.0 {
             return;
         }
@@ -5129,6 +5220,8 @@ impl Workspace {
                     range,
                     video_only: self.video_only,
                     audio_only: self.audio_only,
+                    rest,
+                    grab,
                 },
                 press,
             ),
@@ -6404,6 +6497,7 @@ impl Workspace {
         o.multiview = set.multiview.unwrap_or(o.multiview);
         o.layers = set.layers.unwrap_or(o.layers);
         o.layered = set.layered.unwrap_or(o.layered);
+        o.preview_marks = set.preview_marks.unwrap_or(o.preview_marks);
         if let Some(c) = &set.flag_color {
             o.flag_color.clone_from(c);
         }
@@ -6453,6 +6547,7 @@ impl Workspace {
             multiview: o.multiview,
             layers: o.layers,
             layered: o.layered,
+            preview_marks: o.preview_marks,
             flag_color: o.flag_color.clone(),
             hidden_flags: o.hidden_flags.clone(),
         }
@@ -6498,7 +6593,21 @@ impl From<Side> for vidcut_core::request::TrimSide {
     }
 }
 
-fn mark_grab(p: &Project, ruler: Rect, scale: &Scale, pos: Pos2) -> Option<Gesture> {
+fn on_badge(c: &Clip, r: &geometry::TrackRect, pos: Pos2, x0: f32) -> bool {
+    let dy = match c.video && r.audio_top - r.rect.top() > 3.0 {
+        true => r.audio_top - pos.y,
+        false => pos.y - r.rect.top(),
+    };
+    (0.0..BADGE).contains(&dy) && pos.x - x0.max(r.rect.left()) < BADGE
+}
+
+fn mark_grab(
+    p: &Project,
+    ruler: Rect,
+    scale: &Scale,
+    pos: Pos2,
+    preview: Option<&(String, Implied)>,
+) -> Option<Gesture> {
     let band = Rect::from_x_y_ranges(
         ruler.x_range(),
         ruler.bottom() - MARK_BAND..=ruler.bottom() + 2.0,
@@ -6516,7 +6625,13 @@ fn mark_grab(p: &Project, ruler: Rect, scale: &Scale, pos: Pos2) -> Option<Gestu
     let (is_in, from) = match (p.marks.mark_in, p.marks.mark_out) {
         (Some(i), _) if near(i) => (true, i),
         (_, Some(o)) if near(o) => (false, o),
-        _ => return None,
+        _ => {
+            let (media, implied) = preview.filter(|(_, i)| i.on_timeline() && near(i.frame()))?;
+            return Some(Gesture::PreviewMark {
+                media: media.clone(),
+                implied: *implied,
+            });
+        }
     };
     Some(Gesture::Mark { is_in, from })
 }
@@ -6537,6 +6652,7 @@ enum Toolbar {
     Snap,
     Linked,
     PositionLock,
+    Flag,
     Render,
     Clips,
     Filter,
@@ -6634,6 +6750,7 @@ mod tests {
             color_group: None,
             angle: None,
             versions: None,
+            takes: None,
         }
     }
 

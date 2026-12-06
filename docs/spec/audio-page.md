@@ -582,7 +582,7 @@ The Audio page follows the Fairlight page of the manual.
   - A drag of a clip on a lower layer into the empty area puts it on top.
   - With the layers hidden, each track shows only the top clips, as one flat row.
   - The view is one setting for all timelines. A change of the view is not an undo step.
-  - With the layers shown, a drop into the empty area or onto the bottom clip layers, also with the mode off.
+  - On the Audio page, with the layers shown, a drop into the empty area or onto the bottom clip layers, also with the mode off.
   - With the layers shown, a drag of a clip keeps it on its layer.
   - With the layers hidden, a click selects a lower clip where it shows. A drag of it puts it on top.
   - vidcut: the view acts on the Edit page and on the Audio page.

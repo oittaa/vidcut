@@ -1,4 +1,5 @@
-use eframe::egui;
+use eframe::egui::{self, RichText};
+use egui_phosphor::regular::{CARET_DOWN, FLAG};
 use serde_json::{Value, json};
 use vidcut_core::model::Project;
 use vidcut_core::ops::MARKER_COLORS;
@@ -7,6 +8,7 @@ use vidcut_core::shortcuts::Action;
 
 use super::shortcuts::Fired;
 use super::theme;
+use super::timeline::paint::marker_color;
 use super::workspace::Workspace;
 
 impl Workspace {
@@ -16,10 +18,54 @@ impl Workspace {
             let (media, _) = self.snap.source_at()?;
             return p.pooled(media).map(|_| json!({ "media": media }));
         }
+        self.flagged_clips()
+    }
+
+    fn flagged_clips(&self) -> Option<Value> {
+        let p = self.project()?;
         let clips: Vec<&String> = (self.snap.selection.clips.iter())
             .filter(|id| p.clip(id).is_some_and(|c| p.pooled(&c.media).is_some()))
             .collect();
         (!clips.is_empty()).then(|| json!({ "clips": clips }))
+    }
+
+    pub(super) fn flag_tool(&mut self, ui: &mut egui::Ui) -> egui::Response {
+        let current = self.timeline.options.flag_color.clone();
+        let target = self.flagged_clips();
+        let tip = self.snap.bindings.named("Flag", Action::AddFlag);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let text = RichText::new(FLAG).size(15.0).color(marker_color(&current));
+            let r = ui.add(egui::Button::selectable(false, text));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Flag"));
+            if r.on_hover_text(tip).clicked()
+                && let Some(mut params) = target.clone()
+            {
+                params["color"] = json!(current);
+                self.send("media.flags.add", params);
+            }
+            ui.menu_button(CARET_DOWN, |ui| {
+                let clear = ui.add_enabled(target.is_some(), egui::Button::new("Clear All"));
+                if clear.clicked()
+                    && let Some(params) = target.clone()
+                {
+                    self.send("media.flags.clear", params);
+                    ui.close();
+                }
+                ui.separator();
+                for c in MARKER_COLORS {
+                    if ui
+                        .selectable_label(current == *c, theme::color_title(c))
+                        .clicked()
+                    {
+                        self.timeline.options.flag_color = c.to_string();
+                        self.timeline.options.save();
+                        ui.close();
+                    }
+                }
+            });
+        })
+        .response
     }
 
     fn add_flag(&self, color: &str) {
