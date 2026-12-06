@@ -35,6 +35,7 @@ pub mod position_lock;
 pub mod recording;
 pub mod render;
 pub mod ripple;
+pub mod samples;
 pub mod shared;
 mod source_overwrite;
 pub mod speed;

@@ -404,6 +404,8 @@ pub fn describe_at(
         }
         "clip.fade_to_playhead" => format!("Fade In to Playhead on {}", d.clips("clips")),
         "clip.batch_fades" => format!("Batch Fades on {}", d.clips("clips")),
+        "clip.samples" => format!("Edit samples of {}", d.clips("clip")),
+        "clip.reset_samples" => format!("Reset Edited Samples of {}", d.clips("clips")),
         "clip.paste_attributes" => format!("Paste Attributes to {}", d.clips("clips")),
         "clip.remove_attributes" => format!("Remove Attributes of {}", d.clips("clips")),
         "keyframes.add" => format!(

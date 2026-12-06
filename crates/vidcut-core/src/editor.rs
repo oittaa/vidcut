@@ -5493,6 +5493,20 @@ fn edited(
             }
             Value::Null
         }
+        Request::ClipSamples {
+            clip,
+            channel,
+            at,
+            values,
+        } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::samples::set(p, &id, *channel, *at, values)?;
+            Value::Null
+        }
+        Request::ClipResetSamples { clips } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            json!({ "clips": ops::samples::reset(p, &ids)? })
+        }
         Request::ClipFadeToPlayhead { clips, fade, at } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             let at = match at {
@@ -9632,6 +9646,7 @@ fn place_imported(
                 .filter(|v| ops::ISOLATION.contains(&v.amount)),
             fade_in: c.fade_in.filter(|f| crate::fades::problem(f).is_none()),
             fade_out: c.fade_out.filter(|f| crate::fades::problem(f).is_none()),
+            samples: c.samples.clone(),
         });
         if audio.is_some() && !GAIN.contains(&c.gain_db) {
             warnings.push(format!(

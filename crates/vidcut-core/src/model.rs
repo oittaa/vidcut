@@ -12786,6 +12786,23 @@ pub struct ClipAudio {
     /// The fade out at its end. Left out when the clip has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fade_out: Option<SoundFade>,
+    /// Samples drawn by hand (Sample Editing), in place of the samples of
+    /// the source. They go with the clip through a split, a copy and a
+    /// trim. Sorted by channel and sample. Left out when the clip has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub samples: Option<Shared<Vec<SampleRun>>>,
+}
+
+/// A run of samples of one channel, drawn by hand.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SampleRun {
+    /// The channel of the track, from 0.
+    pub channel: u16,
+    /// The first sample, counted at the project's sample rate from the start
+    /// of the media.
+    pub at: i64,
+    /// A value for each sample from `at` on, from -1 to 1.
+    pub values: Vec<f32>,
 }
 
 /// A fade at one end of a clip's sound: from silence at the edge of the
@@ -13212,6 +13229,7 @@ impl ClipAudio {
             voice_isolation: None,
             fade_in: None,
             fade_out: None,
+            samples: None,
         }
     }
 }

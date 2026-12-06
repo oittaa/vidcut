@@ -344,6 +344,12 @@ The bar and the Jobs button:
   - `copy_range_keys` and `delete_range_keys` send the range with `tracks`. They run after the keys of the automation.
   - Each copy with `tracks` gives the frame of the playhead to the snapshot, as a distance (`Snapshot::clipboard_lead`).
   - On the Audio page, `Workspace::paste_clips` sends `at` at that distance from the playhead, and `onto` with the first selected track.
+- `gui::timeline::samples` draws and edits the samples at the sample zoom ([spec §9.7](../spec/audio-page.md#97-sample-editing-p-3899)).
+  - `render::sample_source` gives the source of a clip, and the shift from a sample of the timeline to a sample of the source.
+  - `SampleWindows` reads blocks of samples on its own thread (`waveform::samples`), and keeps them in an `Lru`. The reads leave out the edits by hand.
+  - `paint_lane` draws the points, the zero line, and the old level under each edited sample.
+  - `Workspace::sample_pointer` runs before `range_pointer`. `SampleDrag` holds the drag, and the release sends one `clip.samples`.
+  - `Workspace::most_ppf` gives the most zoom of the page. Past `ZOOM`, `lower_scale` uses `fine_scale`, and the view follows the `scroll` between frames.
 - `audio_headers` draws the headers. The fader value (`fader_field`) sends what the fader of the Mixer sends.
 - `meter_row` draws the meters of the meter panel, and the loudness meter (`loudness_meter`) at their right.
   - In the Mixer, the loudness meter is as tall as the Mix strip (`master_strip`).

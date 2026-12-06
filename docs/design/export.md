@@ -510,6 +510,9 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - An Adaptive type of more than 24 channels has the 24 speakers of 22.2 (`channel_layout`). Its other channels have no column.
   - The source that `AudioMix` opens ahead is known by its file, stream, start and `render::Heard`.
   - Why a matrix: the stream's own layout does not tell which channels the track plays, or in which order.
+- A piece with samples drawn by hand holds them in `edited` (`render::Edited`), with the type of its track.
+  - `SourceAudio::read` writes them over the samples that it reads (`apply_edits`). Playback, scrub, export and the speed stage all read there.
+  - The index of a sample counts from `origin` at the rate of the mix. Channel k of a run goes to speaker k of the track type in the mask of the lane.
 - A piece has the Pan of its clip (`pan` of an `AudioPiece`), or its pan keyframes (`pan_keyed`). `PanLaw::clip_gains` gives the gain of each side.
   - The pan of a clip adds to the pan of its track ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779), Track pan). `PanLaw::db` gives the law of the sum.
   - A strip has the `PanLaw` of its track (`PanLaw::of`): `PanLaw::Mono` on a mono track, `PanLaw::Stereo` on the other tracks.

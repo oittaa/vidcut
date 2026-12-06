@@ -582,3 +582,24 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: while Follows Edit is on, a cut and a delete keep the value at each end of the range ([§9.4](#94-automation-pp-3896-39733979-39893991-3994)).
   - vidcut: `edit.copy`, `edit.cut` and `edit.delete_range` with `tracks` do these edits. Each edit is one undo step.
   - vidcut: `edit.paste` with `from`, `lines` and `onto` pastes the copy of a range.
+
+### 9.7 Sample editing (p. 3899)
+
+- At full zoom, the samples of an audio clip show as points.
+- A drag of a point up or down changes that sample. A drag to the left or the right redraws the samples that it crosses.
+- Reset Edited Samples in the right-click menu of a clip sets all its samples back.
+- Black points show the old levels of the edited samples.
+- The edits can be undone. The project keeps them, and the media file does not change.
+- At the sample level, the waveform shows the zero crossing line.
+- vidcut: the points are the samples at the project sample rate, after the channels of the clip go to its track. Each channel of the track has its lane.
+- vidcut: the edits go with the clip through a split, a copy and a trim. They stay on the samples of the source, and a speed change moves them with the source.
+- vidcut: a value is from -1 to 1.
+- vidcut: on the Audio page, the zoom goes to 16 pixels a sample. The points show from 4 pixels a sample.
+- vidcut: past 40 pixels a frame, the view can stop between two frames. A scroll moves the playhead to the frame under the center of the view.
+- vidcut: a drag that starts on a point changes that sample. A drag to the left or the right from another place on the clip redraws.
+- vidcut: Reset Edited Samples is in the right-click menu of a clip on the Audio page.
+- vidcut: a clip with a speed change, a compound clip and a multicam clip show no points ([todo](../todo/audio-page.md)).
+- vidcut: playback, scrub and export play the edited samples.
+- vidcut: `clip.samples` sets samples of one channel, and `clip.reset_samples` sets them back. Each is one undo step.
+- vidcut: `project get` gives the edits in `samples` of the audio of the clip.
+- vidcut: an OTIO file keeps the edits in the `vidcut` metadata of the clip.

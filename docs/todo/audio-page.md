@@ -2,7 +2,7 @@
 
 - Display Individual Audio Channels in the clip menu of the timeline.
 - Convert to Linked Group for a stereo track.
-- Audio track layers and sample editing.
+- Audio track layers.
 - Elastic Wave.
 - Effect inserts: the Effects Order menu of a strip. Its orders: FX DY EQ (the default), FX EQ DY, DY EQ FX, DY FX EQ, EQ DY FX, EQ FX DY.
 - Effect inserts: Paste to Selected in the right-click menu of the name of a Mixer strip.
@@ -56,6 +56,8 @@
 - Automation recording: the arm button in the track header.
 - Automation recording: hear the pan, a fader move over a silent old line, and an unmute over mute points, during a pass.
 - Focus mode on the Audio page.
+- Sample editing: keep the edits on their samples when the project sample rate changes.
+- Sample editing: the points on a clip with a speed change, a compound clip and a multicam clip.
 - Measure the range trim and the Pencil: where the bounding keyframes go, and which keyframes a drawn line makes and removes.
 - Automation: Preview, Active Range and the Mix List. All Read, Punch In, Punch Out, Fill Range, Glide Range and Join Mix of the Automation menu.
 - Automation: a step at each edge of a paste and a trim, with two points at one time. vidcut ramps over one frame there.

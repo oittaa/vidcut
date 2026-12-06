@@ -9,7 +9,8 @@ use vidcut_core::model::{
     ClipCompressor, Equalizer, Insert, TrackDynamics, TrackEqualizer, TrackFormat,
 };
 use vidcut_core::render::{
-    AudioPiece, BusMix, Dip, Ducking, Fade, Heard, PanLaw, RenderPlan, SidechainMix, Strip,
+    AudioPiece, BusMix, Dip, Ducking, Edited, Fade, Heard, PanLaw, RenderPlan, SampleSource,
+    SidechainMix, Strip,
 };
 
 use super::ahead::Ahead;
@@ -664,9 +665,46 @@ struct SourceAudio {
     held: Option<frame::Audio>,
     end: Option<f64>,
     eof: bool,
+    edited: Option<(f64, Box<Edited>)>,
 }
 
 const DECODE_AHEAD: i64 = 1;
+
+fn apply_edits(e: &Edited, mask: u64, ch: usize, start: i64, out: &mut [f32]) {
+    let n = (out.len() / ch.max(1)) as i64;
+    let order = speakers(e.format);
+    for r in e.runs.iter() {
+        let k = usize::from(r.channel);
+        let slot = match order.get(k) {
+            Some(&bit) if mask & bit != 0 => (mask & (bit - 1)).count_ones() as usize,
+            _ if k < ch => k,
+            _ => continue,
+        };
+        let (a, b) = (
+            r.at.max(start),
+            (r.at + r.values.len() as i64).min(start + n),
+        );
+        for i in a..b {
+            out[(i - start) as usize * ch + slot] = r.values[(i - r.at) as usize];
+        }
+    }
+}
+
+pub(crate) fn source_samples(s: &SampleSource, at: i64, n: usize) -> Result<Vec<Vec<f32>>> {
+    let mask = mask_of(s.format);
+    let start = s.origin + at as f64 / f64::from(s.rate);
+    let mut source = SourceAudio::open(&s.path, s.stream, s.heard.clone(), start, s.rate, mask)?;
+    let ch = usize::from(source.channels).max(1);
+    let mut out = Vec::with_capacity(n * ch);
+    source.fetch(n, &mut out)?;
+    Ok(speakers(s.format)
+        .into_iter()
+        .map(|bit| {
+            let slot = (mask & (bit - 1)).count_ones() as usize;
+            out.iter().skip(slot).step_by(ch).copied().collect()
+        })
+        .collect())
+}
 
 impl SourceAudio {
     fn open(
@@ -730,6 +768,7 @@ impl SourceAudio {
             held: None,
             end,
             eof: false,
+            edited: None,
         };
         s.seek(start)?;
         Ok(s)
@@ -882,6 +921,17 @@ impl SourceAudio {
     }
 
     fn read(&mut self, n: usize, out: &mut Vec<f32>) -> Result<()> {
+        let (first, from) = (self.at, out.len());
+        self.fetch(n, out)?;
+        if let Some((origin, e)) = &self.edited {
+            let start = ((self.t0 - origin) * f64::from(self.rate)).round() as i64 + first;
+            let ch = usize::from(self.channels);
+            apply_edits(e, self.mask, ch, start, &mut out[from..]);
+        }
+        Ok(())
+    }
+
+    fn fetch(&mut self, n: usize, out: &mut Vec<f32>) -> Result<()> {
         let ch = usize::from(self.channels);
         self.at += n as i64;
         loop {
@@ -1165,7 +1215,14 @@ impl Lane {
                     ..
                 } if *samples > 0 => {
                     let heard = heard.as_deref().cloned().unwrap_or_default();
-                    Some((i, path.clone(), *stream, heard, *origin, *source_sample))
+                    Some((
+                        i,
+                        path.to_path_buf(),
+                        *stream,
+                        heard,
+                        *origin,
+                        *source_sample,
+                    ))
                 }
                 _ => None,
             });
@@ -1233,6 +1290,7 @@ impl Lane {
                 compressor,
                 noise_reduction,
                 reverb,
+                edited,
                 opens: first,
                 ..
             } = &piece
@@ -1352,6 +1410,7 @@ impl Lane {
                 }
                 self.scratch.clear();
                 let source = self.source.as_mut().expect("open");
+                source.edited = edited.as_ref().map(|e| (*origin, e.clone()));
                 let (isolator, paced) = (&mut self.isolator, &mut self.paced);
                 let mut read = |n: usize, out: &mut Vec<f32>| -> Result<()> {
                     match (isolator.as_mut(), paced.as_mut()) {

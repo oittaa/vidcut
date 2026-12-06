@@ -232,7 +232,7 @@ impl Workspace {
         let Some(width) = self.timeline.layout.as_ref().map(|l| l.lower_ruler.width()) else {
             return;
         };
-        let page = f64::from(width) / self.timeline.options.ppf;
+        let page = (f64::from(width) / self.timeline.options.ppf).max(1.0);
         let by = if forward { page } else { -page };
         let end = self.shown_project().map_or(0, |p| p.end());
         let at = self.snap.timeline.position;

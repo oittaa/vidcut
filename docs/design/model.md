@@ -67,7 +67,7 @@ classDiagram
   class ClipAudio {
     stream, channels
     gain_db, muted, pan, equalizer, dialogue_leveler, compressor, noise_reduction, reverb, voice_isolation
-    fade_in, fade_out
+    fade_in, fade_out, samples
   }
   class Keyframe {
     frame, value
@@ -181,6 +181,7 @@ classDiagram
   - `ops::ensure_sound_track` gives a new audio track the type of its sound track. A new A1 is Stereo.
   - Why: a new timeline has only V1, and the first sound makes A1. A new timeline in Resolve starts with a Stereo A1 (spec §6).
   - `MediaInfo::embedded` and `MediaInfo::of_embedded` count the channels of a file from 1, over all its streams (Audio Channel).
+- `ClipAudio::samples` holds the samples drawn by hand, as a `SampleRun` for each run of one channel. `ops::samples::set` merges a new run into them.
 - `tape_marks` holds the In and Out of the source tape.
 - `MediaInfo` keeps what the probe found: streams, duration, start timecode.
 

@@ -72,6 +72,7 @@ pub struct Assets<'a> {
     pub sync: &'a HashMap<String, i64>,
     pub pointer: Option<Pos2>,
     pub fading: Option<&'a str>,
+    pub samples: Option<&'a super::samples::SampleView>,
 }
 
 pub type Placed = HashMap<String, Vec<(i64, usize)>>;
@@ -507,19 +508,14 @@ fn sound(
     };
     let ap = painter.with_clip_rect(tr.rect.intersect(audio.expand(1.0)));
     ap.rect_filled(parted(audio), corners, color);
-    let named = !look.wave.full && !c.video && audio.height() >= NAME_BAND * 2.0;
-    let waves = match named {
-        true => {
-            let line = audio.top() + NAME_BAND;
-            ap.hline(
-                audio.x_range(),
-                line,
-                Stroke::new(1.0, Color32::from_black_alpha(120)),
-            );
-            Rect::from_x_y_ranges(audio.x_range(), line + 1.0..=audio.bottom())
-        }
-        false => audio,
-    };
+    let waves = wave_band(audio, c, look.wave);
+    if waves != audio {
+        ap.hline(
+            audio.x_range(),
+            audio.top() + NAME_BAND,
+            Stroke::new(1.0, Color32::from_black_alpha(120)),
+        );
+    }
     if (look.waveforms || sound_only) && !muted && !offline && waves.height() >= 8.0 {
         let held = held_channels(c, media);
         let wave = look.wave;
@@ -1210,6 +1206,24 @@ fn held_channels(c: &Clip, media: Option<&Media>) -> Vec<u32> {
     }
 }
 
+pub fn wave_band(audio: Rect, c: &Clip, wave: Wave) -> Rect {
+    match !wave.full && !c.video && audio.height() >= NAME_BAND * 2.0 {
+        true => Rect::from_x_y_ranges(
+            audio.x_range(),
+            audio.top() + NAME_BAND + 1.0..=audio.bottom(),
+        ),
+        false => audio,
+    }
+}
+
+pub fn lane_rect(rect: Rect, n: usize, k: usize) -> Rect {
+    let h = rect.height() / n.max(1) as f32;
+    Rect::from_x_y_ranges(
+        rect.x_range(),
+        rect.top() + h * k as f32..=rect.top() + h * (k + 1) as f32,
+    )
+}
+
 fn lanes(
     painter: &Painter,
     rect: Rect,
@@ -1222,10 +1236,7 @@ fn lanes(
     let n = t.format.channels().max(1);
     let h = rect.height() / n as f32;
     for k in 0..n {
-        let lane = Rect::from_x_y_ranges(
-            rect.x_range(),
-            rect.top() + h * k as f32..=rect.top() + h * (k + 1) as f32,
-        );
+        let lane = lane_rect(rect, n, k);
         if k > 0 {
             painter.hline(
                 rect.x_range(),
@@ -1237,7 +1248,10 @@ fn lanes(
             [only] => Some(*only),
             _ => held.get(k).copied(),
         };
-        if let Some(ch) = one.filter(|_| h >= 4.0) {
+        let sampled = |view| super::samples::paint_lane(painter, lane, scale, c, view, k);
+        if let Some(ch) = one.filter(|_| h >= 4.0)
+            && !assets.samples.is_some_and(sampled)
+        {
             waveform(painter, lane, scale, (p, c), assets, fps, &[ch]);
         }
     }

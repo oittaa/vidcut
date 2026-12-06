@@ -4,7 +4,7 @@ use crate::decode::decode_stream;
 use crate::error::{Context, Error, Result};
 use crate::export::audio::{Resampler, discard_others, frame_channels};
 use crate::ffmpeg::{codec, frame, media};
-use vidcut_core::render::Heard;
+use vidcut_core::render::{Heard, SampleSource};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waveform {
@@ -123,6 +123,10 @@ impl Waveform {
             sources: Vec::new(),
         })
     }
+}
+
+pub fn samples(source: &SampleSource, at: i64, n: usize) -> Result<Vec<Vec<f32>>> {
+    crate::export::audio::source_samples(source, at, n)
 }
 
 pub fn waveform(path: &Path, ordinal: u32, per_second: u32, channels: u16) -> Result<Waveform> {

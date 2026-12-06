@@ -2977,6 +2977,24 @@ pub enum Request {
     /// group with one clip left ends. One undo step.
     #[serde(rename = "clip.unlink")]
     ClipUnlink { clips: OneOrMany<ClipRef> },
+    /// Sample Editing: set samples of the sound of `clip` by hand. `values`
+    /// go to the samples from `at` on, in one `channel` of its track. A
+    /// picture clip gives its linked sound clip. One undo step.
+    #[serde(rename = "clip.samples")]
+    ClipSamples {
+        clip: ClipRef,
+        /// The channel of the track, from 0.
+        channel: u16,
+        /// The first sample, counted at the project's sample rate from the
+        /// start of the media.
+        at: i64,
+        /// A value for each sample, from -1 to 1.
+        values: Vec<f32>,
+    },
+    /// Reset Edited Samples: the sound of `clips` plays its source samples
+    /// again. One undo step.
+    #[serde(rename = "clip.reset_samples")]
+    ClipResetSamples { clips: OneOrMany<ClipRef> },
     /// Fade In to Playhead and Fade Out to Playhead: the fade in of each
     /// sound clip that `at` (default: the playhead) is inside ends at `at`,
     /// or its fade out starts there. A picture clip gives its linked sound
@@ -9463,7 +9481,8 @@ pub enum TrimSide {
 /// What `gui.timeline` changes (omitted: stays as it is).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TimelineOptions {
-    /// The lower timeline's zoom: pixels a frame, 0.01 to 40.
+    /// The lower timeline's zoom: pixels a frame, 0.01 to 40. On the Audio
+    /// page it goes up to 16 pixels a sample.
     #[serde(default)]
     pub zoom: Option<f64>,
     /// The lower timeline's playhead stays in the middle (decision D1).

@@ -666,7 +666,7 @@ pub fn voice_activity(
     let total = (secs * f64::from(RATE)).ceil() as i64;
     let lane = vec![AudioPiece::Source {
         media: media.id.as_str().into(),
-        path: media.path.clone(),
+        path: media.path.as_path().into(),
         stream,
         heard: None,
         origin: a.first_pts,
@@ -688,6 +688,7 @@ pub fn voice_activity(
         compressor: None,
         noise_reduction: None,
         reverb: None,
+        edited: None,
     }];
     let model = vad_model(&models.join(SILERO_VAD.name))?;
     let frame = model.vad_info().map_err(tc_error)?.frame_samples.max(1);

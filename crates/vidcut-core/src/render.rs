@@ -1516,7 +1516,7 @@ pub struct Numbered {
     pub rate: Rational,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct Heard {
     /// The channels of the stream that its track plays, from 0, in the
     /// order of the track's channels. On a Mono or Stereo track, one
@@ -1537,12 +1537,20 @@ impl Heard {
     }
 }
 
+/// The samples of a clip that were drawn by hand, with the channels of its
+/// track.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Edited {
+    pub format: TrackFormat,
+    pub runs: Shared<Vec<crate::model::SampleRun>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum AudioPiece {
     Source {
         media: Box<str>,
-        path: PathBuf,
+        path: Box<Path>,
         /// Which of the media's audio streams.
         stream: u32,
         /// The channels of the stream that its track plays. Left out, all of
@@ -1611,6 +1619,9 @@ pub enum AudioPiece {
         /// Its clip's Reverb, left out when it changes nothing.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reverb: Option<Box<crate::model::Reverb>>,
+        /// Its clip's samples drawn by hand. Left out when it has none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edited: Option<Box<Edited>>,
     },
     Silence {
         samples: i64,
@@ -2583,6 +2594,7 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
                 compressor,
                 noise_reduction,
                 reverb,
+                edited,
                 ..
             }),
             AudioPiece::Source {
@@ -2604,6 +2616,7 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
                 compressor: c2,
                 noise_reduction: nr2,
                 reverb: rv2,
+                edited: ed2,
                 opens: o2,
                 ..
             },
@@ -2618,6 +2631,7 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
             && compressor == c2
             && noise_reduction == nr2
             && reverb == rv2
+            && edited == ed2
             && !(*o2 && rv2.is_some())
             && keyed
                 .as_ref()
@@ -4939,7 +4953,7 @@ fn source_audio(
     });
     AudioPiece::Source {
         media: c.media.as_str().into(),
-        path,
+        path: path.into(),
         stream: audio.stream,
         heard,
         origin,
@@ -4981,7 +4995,46 @@ fn source_audio(
             .reverb
             .filter(crate::model::Reverb::heard)
             .map(Box::new),
+        edited: audio
+            .samples
+            .clone()
+            .map(|runs| Box::new(Edited { format, runs })),
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SampleSource {
+    pub path: PathBuf,
+    pub stream: u32,
+    pub heard: Heard,
+    pub origin: f64,
+    pub format: TrackFormat,
+    pub rate: u32,
+    pub shift: i64,
+}
+
+pub fn sample_source(p: &Project, id: &str) -> Option<SampleSource> {
+    let (ti, ci) = p.find_clip(id)?;
+    let (t, c) = (&p.tracks[ti], &p.tracks[ti].clips[ci]);
+    if t.kind != TrackKind::Audio || c.speed.is_some() || c.compound.is_some() || c.angle.is_some()
+    {
+        return None;
+    }
+    let audio = c.audio.as_ref()?;
+    let m = p.media(&c.media)?;
+    let (path, origin) = origin_of(m);
+    let (fps, rate) = (p.fps(), p.settings.sample_rate);
+    let per_frame = f64::from(rate) / fps.as_f64();
+    let first = fps.frame_to_sample(c.source_in, rate) + (c.phase * per_frame).round() as i64;
+    Some(SampleSource {
+        path,
+        stream: audio.stream,
+        heard: played(m, audio, t.format).map(|h| *h).unwrap_or_default(),
+        origin,
+        format: t.format,
+        rate,
+        shift: first - fps.frame_to_sample(c.start, rate),
+    })
 }
 
 pub fn composition_size(p: &Project, c: &Clip) -> (u32, u32) {
@@ -5529,7 +5582,7 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
         joined: false,
         opens: true,
         media: m.id.as_str().into(),
-        path,
+        path: path.into(),
         stream: 0,
         heard: None,
         origin,
@@ -5548,6 +5601,7 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
         compressor: None,
         noise_reduction: None,
         reverb: None,
+        edited: None,
     }
 }
 

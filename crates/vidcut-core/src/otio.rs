@@ -1016,6 +1016,9 @@ fn export_with(
                 if let Some(v) = au.voice_isolation {
                     meta["voice_isolation"] = json!(v);
                 }
+                if let Some(s) = &au.samples {
+                    meta["samples"] = json!(s);
+                }
                 own_pace(&mut meta, c, s);
                 if let Some(x) = c.linked_at {
                     meta["linked_at"] = json!(x);
@@ -1710,6 +1713,7 @@ pub struct ImportedClip {
     pub voice_isolation: Option<crate::model::VoiceIsolation>,
     pub fade_in: Option<crate::model::SoundFade>,
     pub fade_out: Option<crate::model::SoundFade>,
+    pub samples: Option<crate::shared::Shared<Vec<crate::model::SampleRun>>>,
     pub link: Option<i64>,
     pub linked_at: Option<i64>,
     pub color_group: Option<String>,
@@ -1815,6 +1819,7 @@ impl ImportedClip {
             voice_isolation: None,
             fade_in: None,
             fade_out: None,
+            samples: None,
             link: link_group(item),
             linked_at: item["metadata"][VIDCUT]["linked_at"].as_i64(),
             color_group: our_str(item, "color_group"),
@@ -2807,6 +2812,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                 voice_isolation: serde_json::from_value(meta["voice_isolation"].clone()).ok(),
                 fade_in: effects::sound_fade(item, true),
                 fade_out: effects::sound_fade(item, false),
+                samples: serde_json::from_value(meta["samples"].clone()).ok(),
                 speed,
                 ..ImportedClip::block(clips.len(), &id, item, (start, len), fps)
             };

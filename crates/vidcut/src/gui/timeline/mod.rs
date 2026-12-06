@@ -6,6 +6,7 @@ pub mod geometry;
 pub mod gesture;
 pub mod paint;
 pub mod range;
+pub mod samples;
 pub mod smart;
 pub mod tools;
 mod view;
@@ -461,6 +462,10 @@ pub struct TimelineView {
     pub tool: EditTool,
     pub tool_hold: Option<(Action, EditTool, bool)>,
     pub range_drag: Option<range::RangeDrag>,
+    pub samples: samples::SampleWindows,
+    pub sample_drag: Option<samples::SampleDrag>,
+    pub sample_sent: Option<(u64, Instant, samples::SampleDrag)>,
+    pub fine_seen: Option<i64>,
     pub strip_drag: Option<(EditSel, i64)>,
     pub landing: Option<(i64, Instant, i64)>,
     pub heard: bool,
@@ -545,6 +550,10 @@ impl Default for TimelineView {
             tool: EditTool::Selection,
             tool_hold: None,
             range_drag: None,
+            samples: samples::SampleWindows::default(),
+            sample_drag: None,
+            sample_sent: None,
+            fine_seen: None,
             strip_drag: None,
             landing: None,
             heard: false,
@@ -1123,6 +1132,10 @@ impl Workspace {
         let Some(p) = self.shown_project() else {
             return;
         };
+        let most = self.most_ppf();
+        if self.timeline.options.ppf > most {
+            self.timeline.options.ppf = most;
+        }
         self.take_edit_only(ui);
         self.history_update(ui.ctx());
         self.timeline_toolbar(ui, &p);
@@ -1323,6 +1336,7 @@ impl Workspace {
             }
             _ => None,
         };
+        let sample_view = self.sample_view(ui.ctx(), drawn, &layout.lower, &lower_scale);
         let assets = Assets {
             waveforms: &waveforms,
             tiles: tiles.as_ref(),
@@ -1335,11 +1349,13 @@ impl Workspace {
             sync: &sync,
             pointer,
             fading: fading.as_deref(),
+            samples: sample_view.as_ref(),
         };
         let overview = Assets {
             audio_trim: &[],
             pointer: None,
             fading: None,
+            samples: None,
             ..assets
         };
         let look = self.look();
@@ -1854,10 +1870,18 @@ impl Workspace {
                 !is_upper && self.stripe_press(ui, resp, &p, &layout.lower, &layout.lower_scale);
             let automated =
                 !is_upper && audio_page && self.automation_pointer(ui, resp, &p, &layout);
-            let ranged =
-                !is_upper && !striped && !automated && self.range_pointer(ui, resp, &p, &layout);
+            let sampled = !is_upper
+                && audio_page
+                && !striped
+                && !automated
+                && self.sample_pointer(ui, resp, &p, &layout, sample_view.as_ref());
+            let ranged = !is_upper
+                && !striped
+                && !automated
+                && !sampled
+                && self.range_pointer(ui, resp, &p, &layout);
             let viewed = !is_upper && !ranged && self.view_drag(ui, resp, &p, &layout, now);
-            let taken = striped || automated || ranged || viewed;
+            let taken = striped || automated || sampled || ranged || viewed;
             if resp.drag_started() && !taken {
                 self.start_drag(ui, &p, is_upper, &layout);
             }
@@ -1960,6 +1984,10 @@ impl Workspace {
 
     fn lower_scale(&mut self, content: Rect, playhead: f64) -> Scale {
         let ppf = self.timeline.options.ppf;
+        if ppf > *ZOOM.end() {
+            return self.fine_scale(content, playhead, ppf);
+        }
+        self.timeline.fine_seen = None;
         if self.timeline.options.fixed_playhead {
             return Scale::anchored(self.fixed_x(content), playhead, ppf);
         }
@@ -2124,8 +2152,9 @@ impl Workspace {
                 T::ZoomIn => {
                     let r = ui.small_button("+");
                     if r.clicked() {
+                        let most = ws.most_ppf();
                         let o = &mut ws.timeline.options;
-                        o.ppf = (o.ppf * 1.5).min(*ZOOM.end());
+                        o.ppf = (o.ppf * 1.5).min(most);
                         o.save();
                     }
                     r
@@ -4083,12 +4112,18 @@ impl Workspace {
             false => zoom,
         };
         if !upper && zoom != 1.0 {
+            let most = self.most_ppf();
             let o = &mut self.timeline.options;
-            o.ppf = (o.ppf * f64::from(zoom)).clamp(*ZOOM.start(), *ZOOM.end());
+            o.ppf = (o.ppf * f64::from(zoom)).clamp(*ZOOM.start(), most);
             o.save();
             return;
         }
         if scroll.x == 0.0 {
+            return;
+        }
+        if !upper && self.timeline.options.ppf > *ZOOM.end() {
+            let by = -f64::from(scroll.x) / layout.lower_scale.ppf;
+            self.fine_scroll(by, p.end(), now);
             return;
         }
         if !upper && !self.timeline.options.fixed_playhead {
@@ -5056,6 +5091,18 @@ impl Workspace {
                     ui.close();
                 }
             });
+            if self.effects_page.page == Page::Audio {
+                let edited = self.project().is_some_and(|p| {
+                    (ops::linked::sounds(p, std::slice::from_ref(&c.id)).iter())
+                        .filter_map(|id| p.clip(id)?.audio.as_ref())
+                        .any(|a| a.samples.is_some())
+                });
+                let reset = egui::Button::new("Reset Edited Samples");
+                if ui.add_enabled(edited, reset).clicked() {
+                    self.send("clip.reset_samples", json!({ "clips": [c.id] }));
+                    ui.close();
+                }
+            }
         }
         if c.video && ui.button("Detect Scene Cuts").clicked() {
             self.send("edit.detect_scene_cuts", json!({ "clips": clips }));
@@ -6283,7 +6330,8 @@ impl Workspace {
             let v = i.viewport();
             v.minimized != Some(true) && v.occluded != Some(true)
         });
-        let pixels_per_second = ppf * g.rate.abs() * f64::from(ctx.pixels_per_point());
+        let pixels_per_second =
+            ppf.min(*ZOOM.end()) * g.rate.abs() * f64::from(ctx.pixels_per_point());
         if shown && pixels_per_second > 0.0 {
             ctx.request_repaint_after(Duration::from_secs_f64(1.0 / pixels_per_second));
         }
@@ -6434,8 +6482,15 @@ impl Workspace {
         &mut self,
         set: &vidcut_core::request::TimelineOptions,
     ) -> Result<(), String> {
-        if set.zoom.is_some_and(|z| !ZOOM.contains(&z)) {
-            return Err("The zoom goes from 0.01 to 40 pixels a frame".into());
+        let most = self.most_ppf();
+        if set
+            .zoom
+            .is_some_and(|z| !(*ZOOM.start()..=most).contains(&z))
+        {
+            return Err(format!(
+                "The zoom goes from 0.01 to {} pixels a frame",
+                most.floor()
+            ));
         }
         if set.boring_secs.is_some_and(|s| !BORING_SECS.contains(&s)) {
             return Err("Boring Clips goes from 1 to 300 seconds".into());
