@@ -158,7 +158,7 @@ vidcut has none of the other stages of the spec:
 
 ### LUT files
 
-The [spec](../spec/order-of-operations.md#the-lut-tables) gives the math of a table. vidcut reads a `.cube` or a `.vlt` file with `cube::read` and draws it on the GPU.
+The [spec](../spec/order-of-operations.md#the-lut-tables) gives the math of a LUT. vidcut reads `.cube`, `.vlt`, `.clf` and `.xml` files with `cube::read` and draws them on the GPU.
 
 - A media item holds its `input_lut`. The project settings hold an `input_lut`, the `output_lut` and the `video_monitor_lut`. The project file stores each path as it stores a media path ([model](model.md)).
   - The settings also hold the `color_viewer_lut` and the `scopes_lut` (`MonitorLut`). Each one follows the `video_monitor_lut`, has no LUT, or names a file (`MonitorLut::file`).
@@ -166,20 +166,23 @@ The [spec](../spec/order-of-operations.md#the-lut-tables) gives the math of a ta
   - Thus the render cache, a proxy and an export see one input LUT for each clip, as for a LUT of the media.
   - The plans of the source viewer and of the tiles use the same rule (`Media::input_lut_in`). Thus they show the input LUT too.
 - Each table gets the code values of the timeline. vidcut converts nothing for a LUT.
-- A table is a texture of 32-bit floats, and the shader interpolates its rows (`table_rows`, `table_cube`). Why: that format has no texture filter without an extra device feature.
+- vidcut stores each table in a 2D texture of 32-bit floats (`table_rows`), and the shader interpolates its rows. Why: that format has no texture filter without an extra device feature.
 - With no LUT, the draw does not change: the pipelines of the LUTs do not exist (`Gpu::luts`).
 - A `Lut` holds the rows of its file and its table on the GPU. Each picture, `Screen`, `VideoFrames` and player plan that uses it holds it. The memory goes with the last holder. No global map keeps a table.
 - `VideoFrames` keeps its last input LUTs (`VideoFrames::input_lut`), and a new player plan takes the output LUT of the plan before it (`Plan::keeping_output_lut_of`). Why: a cut or an edit does not read the file again.
   - The key holds the path, the size and the time of the file (`cube::stamp`). Thus a changed file gives a new table on the next piece or plan.
-- `cube::read` reads a `.vlt` file with `cube::parse_vlt`, and a file with another extension with `cube::parse`.
+- `cube::read` reads a `.vlt` file with `cube::parse_vlt`, a `.clf` or `.xml` file with `clf::parse`, and another extension with `cube::parse`.
+- `Cube` holds an ordered list of `Step` operations (`Lut1D`, `Lut1DHalf`, `Lut3D`, `Matrix`, `Range`, `AscCdl`, `Log`, `Exponent`). `Cube::apply` evaluates them on the CPU.
 - `cube::parse` refuses a file that does not give a whole table, and names the reason:
   - no size line, or a size below 2;
   - a keyword in lower case;
   - too few rows, or a row that is not three finite numbers.
 - `cube::parse_vlt` reads the file with `cube::parse`. Then it refuses what the Panasonic spec does not allow, and divides each value by 4095.
-- The grid points of a `.vlt` file are evenly spaced, as in a `.cube` file ([spec](../spec/order-of-operations.md#the-lut-tables)). Thus `parse_vlt` gives only a 3D table, and a `.vlt` file needs no other shader.
+- `clf::parse` parses CLF v2 and v3 XML with `roxmltree`. It folds `inBitDepth` and `outBitDepth` into normalized float parameters, and transposes `LUT3D` from blue-fastest to red-fastest.
+- On the GPU, `screen::lut` packs the `Step` list into a `LutOp` storage buffer (`table_ops`). It concatenates all 1D and 3D tables into `table_rows`.
+  - `looked_up` runs each `LutOp` in sequence in one fragment pass.
 - `Editor` reads the file when a request sets the path (`checked_lut`). Thus a request cannot put a broken file into the project.
-- The menus of LUTs list the `.cube` and `.vlt` files (`cube::EXTENSIONS`) that `LutList::read` finds:
+- The menus of LUTs list the `.cube`, `.vlt`, `.clf` and `.xml` files (`cube::EXTENSIONS`) that `LutList::read` finds:
   - in the LUT folder of vidcut (`luts::dir`, `LUT` in the config dir);
   - in the folders of `luts.folders` in the preferences (`LutPrefs`);
   - in their subfolders.

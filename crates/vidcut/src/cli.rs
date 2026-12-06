@@ -446,7 +446,7 @@ const GROUPS: &[(&str, &str)] = &[
     ),
     (
         "luts",
-        "LUTs: the .cube and .vlt files in vidcut's LUT folder and in the folders of the preferences",
+        "LUTs: the .cube, .vlt, .clf and .xml files in vidcut's LUT folder and in the folders of the preferences",
     ),
     ("markers", "Timeline markers"),
     ("marks", "Timeline In and Out marks"),

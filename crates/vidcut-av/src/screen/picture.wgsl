@@ -511,67 +511,350 @@ fn fs_convert(in: Out) -> @location(0) vec4<f32> {
 }
 
 struct Table {
-    ranges: vec4<f32>,
-    sizes: vec4<u32>,
+    counts: vec4<u32>,
+};
+
+struct LutOp {
+    head: vec4<u32>,
+    dims: vec4<u32>,
+    a: vec4<f32>,
+    b: vec4<f32>,
+    c: vec4<f32>,
 };
 
 @group(1) @binding(1) var<uniform> table: Table;
 @group(1) @binding(2) var table_rows: texture_2d<f32>;
-@group(1) @binding(3) var table_cube: texture_3d<f32>;
+@group(1) @binding(3) var<storage, read> table_ops: array<LutOp>;
 
-fn table_place(c: vec3<f32>, low: f32, high: f32, size: u32) -> vec3<f32> {
+const LUT_MIN_POS: f32 = 1.17549435e-38;
+
+fn table_place(c: vec3<f32>, low: f32, high: f32, sizes: vec3<u32>) -> vec3<f32> {
     if low == high {
         return vec3<f32>(0.0);
     }
-    return clamp((c - vec3<f32>(low)) / (high - low), vec3<f32>(0.0), vec3<f32>(1.0)) * f32(size - 1u);
+    return clamp((c - vec3<f32>(low)) / (high - low), vec3<f32>(0.0), vec3<f32>(1.0)) * vec3<f32>(sizes - vec3<u32>(1u));
 }
 
-fn table_row(i: u32) -> vec3<f32> {
-    let width = table.sizes.z;
+fn table_entry(i: u32) -> vec3<f32> {
+    let width = table.counts.y;
     return textureLoad(table_rows, vec2<u32>(i % width, i / width), 0).rgb;
 }
 
-fn table_cell(i: vec3<u32>) -> vec3<f32> {
-    return textureLoad(table_cube, i, 0).rgb;
+fn table_cell(offset: u32, dims: vec3<u32>, i: vec3<u32>) -> vec3<f32> {
+    return table_entry(offset + (i.z * dims.y + i.y) * dims.x + i.x);
 }
 
-fn through_rows(c: vec3<f32>) -> vec3<f32> {
-    let n = table.sizes.x;
-    let t = table_place(c, table.ranges.x, table.ranges.y, n);
+fn through_rows(c: vec3<f32>, offset: u32, n: u32, low: f32, high: f32) -> vec3<f32> {
+    let t = table_place(c, low, high, vec3<u32>(n));
     let i = min(vec3<u32>(t), vec3<u32>(n - 2u));
     let f = t - vec3<f32>(i);
     return vec3<f32>(
-        mix(table_row(i.x).x, table_row(i.x + 1u).x, f.x),
-        mix(table_row(i.y).y, table_row(i.y + 1u).y, f.y),
-        mix(table_row(i.z).z, table_row(i.z + 1u).z, f.z),
+        mix(table_entry(offset + i.x).x, table_entry(offset + i.x + 1u).x, f.x),
+        mix(table_entry(offset + i.y).y, table_entry(offset + i.y + 1u).y, f.y),
+        mix(table_entry(offset + i.z).z, table_entry(offset + i.z + 1u).z, f.z),
     );
 }
 
-fn through_cube(c: vec3<f32>) -> vec3<f32> {
-    let n = table.sizes.y;
-    let t = table_place(c, table.ranges.z, table.ranges.w, n);
-    let i = min(vec3<u32>(t), vec3<u32>(n - 2u));
+fn through_half_ch(x: f32, offset: u32, ch: u32) -> f32 {
+    if x != x {
+        return table_entry(offset + 0x7E00u)[ch];
+    }
+    if x > 65504.0 {
+        return table_entry(offset + 0x7C00u)[ch];
+    }
+    if x < -65504.0 {
+        return table_entry(offset + 0xFC00u)[ch];
+    }
+    if x == 0.0 {
+        return table_entry(offset)[ch];
+    }
+    var h = pack2x16float(vec2<f32>(x, 0.0)) & 0xFFFFu;
+    if x < 0.0 && (h & 0x7FFFu) == 0u {
+        h = 0x8000u;
+    }
+    let v = unpack2x16float(h).x;
+    if x == v {
+        return table_entry(offset + h)[ch];
+    }
+    var h0 = h;
+    var h1 = h;
+    if x > 0.0 {
+        if v < x {
+            h1 = h + 1u;
+        } else {
+            h0 = h - 1u;
+        }
+    } else {
+        if v > x {
+            h1 = h + 1u;
+        } else {
+            h0 = h - 1u;
+        }
+    }
+    let v0 = unpack2x16float(h0).x;
+    let v1 = unpack2x16float(h1).x;
+    let f = (x - v0) / (v1 - v0);
+    return mix(table_entry(offset + h0)[ch], table_entry(offset + h1)[ch], f);
+}
+
+fn through_half(c: vec3<f32>, offset: u32) -> vec3<f32> {
+    return vec3<f32>(
+        through_half_ch(c.x, offset, 0u),
+        through_half_ch(c.y, offset, 1u),
+        through_half_ch(c.z, offset, 2u),
+    );
+}
+
+fn through_cube(c: vec3<f32>, op: LutOp) -> vec3<f32> {
+    let dims = op.dims.xyz;
+    let offset = op.head.z;
+    let t = table_place(c, op.a.x, op.a.y, dims);
+    let i = min(vec3<u32>(t), dims - vec3<u32>(2u));
     let f = t - vec3<f32>(i);
-    let near = mix(
-        mix(table_cell(i), table_cell(i + vec3<u32>(1u, 0u, 0u)), f.x),
-        mix(table_cell(i + vec3<u32>(0u, 1u, 0u)), table_cell(i + vec3<u32>(1u, 1u, 0u)), f.x),
-        f.y,
-    );
-    let far = mix(
-        mix(table_cell(i + vec3<u32>(0u, 0u, 1u)), table_cell(i + vec3<u32>(1u, 0u, 1u)), f.x),
-        mix(table_cell(i + vec3<u32>(0u, 1u, 1u)), table_cell(i + vec3<u32>(1u, 1u, 1u)), f.x),
-        f.y,
-    );
+    let c000 = table_cell(offset, dims, i);
+    let c100 = table_cell(offset, dims, i + vec3<u32>(1u, 0u, 0u));
+    let c010 = table_cell(offset, dims, i + vec3<u32>(0u, 1u, 0u));
+    let c110 = table_cell(offset, dims, i + vec3<u32>(1u, 1u, 0u));
+    let c001 = table_cell(offset, dims, i + vec3<u32>(0u, 0u, 1u));
+    let c101 = table_cell(offset, dims, i + vec3<u32>(1u, 0u, 1u));
+    let c011 = table_cell(offset, dims, i + vec3<u32>(0u, 1u, 1u));
+    let c111 = table_cell(offset, dims, i + vec3<u32>(1u, 1u, 1u));
+    if op.head.y == 1u {
+        if f.x >= f.y {
+            if f.y >= f.z {
+                return (1.0 - f.x) * c000 + (f.x - f.y) * c100 + (f.y - f.z) * c110 + f.z * c111;
+            }
+            if f.x >= f.z {
+                return (1.0 - f.x) * c000 + (f.x - f.z) * c100 + (f.z - f.y) * c101 + f.y * c111;
+            }
+            return (1.0 - f.z) * c000 + (f.z - f.x) * c001 + (f.x - f.y) * c101 + f.y * c111;
+        }
+        if f.z >= f.y {
+            return (1.0 - f.z) * c000 + (f.z - f.y) * c001 + (f.y - f.x) * c011 + f.x * c111;
+        }
+        if f.z >= f.x {
+            return (1.0 - f.y) * c000 + (f.y - f.z) * c010 + (f.z - f.x) * c011 + f.x * c111;
+        }
+        return (1.0 - f.y) * c000 + (f.y - f.x) * c010 + (f.x - f.z) * c110 + f.z * c111;
+    }
+    let near = mix(mix(c000, c100, f.x), mix(c010, c110, f.x), f.y);
+    let far = mix(mix(c001, c101, f.x), mix(c011, c111, f.x), f.y);
     return mix(near, far, f.z);
+}
+
+fn lut_pos_pow(x: f32, e: f32) -> f32 {
+    if x > 0.0 {
+        return pow(x, e);
+    }
+    return 0.0;
+}
+
+fn lut_pass_pow(x: f32, e: f32) -> f32 {
+    if x > 0.0 {
+        return pow(x, e);
+    }
+    return x;
+}
+
+fn through_cdl(c: vec3<f32>, op: LutOp) -> vec3<f32> {
+    let slope = op.a.xyz;
+    let sat = op.a.w;
+    let off = op.b.xyz;
+    let power = op.c.xyz;
+    let style = op.head.y;
+    if style == 0u {
+        let t = clamp(c * slope + off, vec3<f32>(0.0), vec3<f32>(1.0));
+        let v = vec3<f32>(
+            lut_pos_pow(t.x, power.x),
+            lut_pos_pow(t.y, power.y),
+            lut_pos_pow(t.z, power.z),
+        );
+        let luma = dot(BT709, v);
+        return clamp(vec3<f32>(luma) + sat * (v - vec3<f32>(luma)), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if style == 2u {
+        let t = c * slope + off;
+        let v = vec3<f32>(
+            lut_pass_pow(t.x, power.x),
+            lut_pass_pow(t.y, power.y),
+            lut_pass_pow(t.z, power.z),
+        );
+        let luma = max(dot(BT709, v), 0.0);
+        return vec3<f32>(luma) + sat * (v - vec3<f32>(luma));
+    }
+    let clamp_it = style == 1u;
+    let x = select(c, clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), clamp_it);
+    let luma = dot(BT709, x);
+    let u = vec3<f32>(luma) + (x - vec3<f32>(luma)) / sat;
+    let p = vec3<f32>(
+        lut_pass_pow(u.x, 1.0 / power.x),
+        lut_pass_pow(u.y, 1.0 / power.y),
+        lut_pass_pow(u.z, 1.0 / power.z),
+    );
+    let v = (p - off) / slope;
+    return select(v, clamp(v, vec3<f32>(0.0), vec3<f32>(1.0)), clamp_it);
+}
+
+fn through_log_ch(x: f32, style: u32, a: vec4<f32>, b: vec4<f32>) -> f32 {
+    switch style {
+        case 0u: {
+            return a.x * log2(max(a.z * x + a.w, LUT_MIN_POS)) + a.y;
+        }
+        case 1u: {
+            return (exp2((x - a.y) / a.x) - a.w) / a.z;
+        }
+        case 2u: {
+            if x <= b.x {
+                return b.y * x + b.z;
+            }
+            return a.x * log2(max(a.z * x + a.w, LUT_MIN_POS)) + a.y;
+        }
+        default: {
+            if x <= b.x {
+                return (x - b.z) / b.y;
+            }
+            return (exp2((x - a.y) / a.x) - a.w) / a.z;
+        }
+    }
+}
+
+fn through_log(c: vec3<f32>, op: LutOp) -> vec3<f32> {
+    var out = c;
+    let style = op.head.y;
+    let mask = op.head.z;
+    if (mask & 1u) != 0u {
+        out.x = through_log_ch(out.x, style, op.a, op.b);
+    }
+    if (mask & 2u) != 0u {
+        out.y = through_log_ch(out.y, style, op.a, op.b);
+    }
+    if (mask & 4u) != 0u {
+        out.z = through_log_ch(out.z, style, op.a, op.b);
+    }
+    return out;
+}
+
+fn mon_curve_fwd(x: f32, g: f32, k: f32) -> f32 {
+    if k == 0.0 {
+        return lut_pos_pow(x, g);
+    }
+    let x_break = k / (g - 1.0);
+    if x >= x_break {
+        return pow((x + k) / (1.0 + k), g);
+    }
+    let y_break = pow((k * g) / ((g - 1.0) * (1.0 + k)), g);
+    let s = ((g - 1.0) / k) * y_break;
+    return x * s;
+}
+
+fn mon_curve_rev(y: f32, g: f32, k: f32) -> f32 {
+    if k == 0.0 {
+        return lut_pos_pow(y, 1.0 / g);
+    }
+    let y_break = pow((k * g) / ((g - 1.0) * (1.0 + k)), g);
+    if y >= y_break {
+        return (1.0 + k) * pow(y, 1.0 / g) - k;
+    }
+    let s = ((g - 1.0) / k) * y_break;
+    return y / s;
+}
+
+fn through_exp_ch(x: f32, style: u32, g: f32, k: f32) -> f32 {
+    switch style {
+        case 0u: {
+            return lut_pos_pow(x, g);
+        }
+        case 1u: {
+            if x > 0.0 {
+                return pow(x, g);
+            }
+            if x < 0.0 {
+                return -pow(-x, g);
+            }
+            return 0.0;
+        }
+        case 2u: {
+            return lut_pass_pow(x, g);
+        }
+        case 3u: {
+            return mon_curve_fwd(x, g, k);
+        }
+        case 4u: {
+            return mon_curve_rev(x, g, k);
+        }
+        case 5u: {
+            if x < 0.0 {
+                return -mon_curve_fwd(-x, g, k);
+            }
+            return mon_curve_fwd(x, g, k);
+        }
+        default: {
+            if x < 0.0 {
+                return -mon_curve_rev(-x, g, k);
+            }
+            return mon_curve_rev(x, g, k);
+        }
+    }
+}
+
+fn through_exponent(c: vec3<f32>, op: LutOp) -> vec3<f32> {
+    var out = c;
+    let style = op.head.y;
+    let mask = op.head.z;
+    if (mask & 1u) != 0u {
+        out.x = through_exp_ch(out.x, style, op.a.x, op.b.x);
+    }
+    if (mask & 2u) != 0u {
+        out.y = through_exp_ch(out.y, style, op.a.y, op.b.y);
+    }
+    if (mask & 4u) != 0u {
+        out.z = through_exp_ch(out.z, style, op.a.z, op.b.z);
+    }
+    return out;
 }
 
 fn looked_up(c: vec3<f32>) -> vec3<f32> {
     var out = c;
-    if table.sizes.x > 0u {
-        out = through_rows(out);
-    }
-    if table.sizes.y > 0u {
-        out = through_cube(out);
+    let count = table.counts.x;
+    for (var i = 0u; i < count; i++) {
+        let op = table_ops[i];
+        switch op.head.x {
+            case 1u: {
+                out = through_rows(out, op.head.z, op.head.w, op.a.x, op.a.y);
+            }
+            case 2u: {
+                out = through_half(out, op.head.z);
+            }
+            case 3u: {
+                out = through_cube(out, op);
+            }
+            case 4u: {
+                out = vec3<f32>(
+                    dot(op.a.xyz, out) + op.a.w,
+                    dot(op.b.xyz, out) + op.b.w,
+                    dot(op.c.xyz, out) + op.c.w,
+                );
+            }
+            case 5u: {
+                out = out * op.a.x + vec3<f32>(op.a.y);
+                if (op.head.y & 1u) != 0u {
+                    out = max(out, vec3<f32>(op.a.z));
+                }
+                if (op.head.y & 2u) != 0u {
+                    out = min(out, vec3<f32>(op.a.w));
+                }
+            }
+            case 6u: {
+                out = through_cdl(out, op);
+            }
+            case 7u: {
+                out = through_log(out, op);
+            }
+            case 8u: {
+                out = through_exponent(out, op);
+            }
+            default: {}
+        }
     }
     return out;
 }
