@@ -143,9 +143,29 @@ actions! {
     AddMarker "add_marker",
     DeleteMarker "delete_marker",
     CreateSubclip "create_subclip",
+    MatchFrame "match_frame",
+    AddFlag "add_flag",
+    FlagBlue "flag_blue",
+    FlagCyan "flag_cyan",
+    FlagGreen "flag_green",
+    FlagYellow "flag_yellow",
+    FlagRed "flag_red",
+    FlagPink "flag_pink",
+    FlagPurple "flag_purple",
+    FlagFuchsia "flag_fuchsia",
+    FlagRose "flag_rose",
+    FlagLavender "flag_lavender",
+    FlagSky "flag_sky",
+    FlagMint "flag_mint",
+    FlagLemon "flag_lemon",
+    FlagSand "flag_sand",
+    FlagCocoa "flag_cocoa",
+    FlagCream "flag_cream",
     SmartInsert "smart_insert",
     Overwrite "overwrite",
     RippleOverwrite "ripple_overwrite",
+    FitToFill "fit_to_fill",
+    ReplaceClip "replace_clip",
     CloseUp "close_up",
     PlaceOnTop "place_on_top",
     Append "append",
@@ -156,7 +176,9 @@ actions! {
     Lift "lift",
     Copy "copy",
     Cut "cut",
+    RippleCut "ripple_cut",
     Paste "paste",
+    PasteInsert "paste_insert",
     PasteAttributes "paste_attributes",
     PictureOff "picture_off",
     CutToAngle1 "cut_to_angle_1",
@@ -216,6 +238,11 @@ actions! {
     SelectionTool "selection_tool",
     TrimTool "trim_tool",
     BladeTool "blade_tool",
+    ExtendEdit "extend_edit",
+    TrimStart "trim_start",
+    TrimEnd "trim_end",
+    RippleStart "ripple_start",
+    RippleEnd "ripple_end",
     FadeInToPlayhead "fade_in_to_playhead",
     FadeOutToPlayhead "fade_out_to_playhead",
     LouderBy1 "increase_audio_level_1db",
@@ -294,6 +321,25 @@ actions! {
 }
 
 impl Action {
+    pub const FLAGS: [Action; 16] = [
+        Action::FlagBlue,
+        Action::FlagCyan,
+        Action::FlagGreen,
+        Action::FlagYellow,
+        Action::FlagRed,
+        Action::FlagPink,
+        Action::FlagPurple,
+        Action::FlagFuchsia,
+        Action::FlagRose,
+        Action::FlagLavender,
+        Action::FlagSky,
+        Action::FlagMint,
+        Action::FlagLemon,
+        Action::FlagSand,
+        Action::FlagCocoa,
+        Action::FlagCream,
+    ];
+
     pub fn panel(self) -> Panel {
         match self {
             Action::SelectSentence => Panel::Transcription,
@@ -1217,13 +1263,49 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Some("In the Source Clip viewer, from the In and Out of the clip."),
     ),
     own(
+        Mark,
+        Action::MatchFrame,
+        &["F"],
+        "Match Frame",
+        Some(
+            "On the Edit page. From the timeline, opens the file of the clip at the playhead in \
+             the Source Viewer, at the same frame. From the Source Viewer, moves the timeline \
+             playhead to the next frame that shows the source frame.",
+        ),
+    ),
+    own(
+        Mark,
+        Action::AddFlag,
+        &["G"],
+        "Add a flag",
+        Some("The current flag color, on the media of the selected clips."),
+    ),
+    own(Mark, Action::FlagBlue, &[], "Add a blue flag", None),
+    own(Mark, Action::FlagCyan, &[], "Add a cyan flag", None),
+    own(Mark, Action::FlagGreen, &[], "Add a green flag", None),
+    own(Mark, Action::FlagYellow, &[], "Add a yellow flag", None),
+    own(Mark, Action::FlagRed, &[], "Add a red flag", None),
+    own(Mark, Action::FlagPink, &[], "Add a pink flag", None),
+    own(Mark, Action::FlagPurple, &[], "Add a purple flag", None),
+    own(Mark, Action::FlagFuchsia, &[], "Add a fuchsia flag", None),
+    own(Mark, Action::FlagRose, &[], "Add a rose flag", None),
+    own(Mark, Action::FlagLavender, &[], "Add a lavender flag", None),
+    own(Mark, Action::FlagSky, &[], "Add a sky flag", None),
+    own(Mark, Action::FlagMint, &[], "Add a mint flag", None),
+    own(Mark, Action::FlagLemon, &[], "Add a lemon flag", None),
+    own(Mark, Action::FlagSand, &[], "Add a sand flag", None),
+    own(Mark, Action::FlagCocoa, &[], "Add a cocoa flag", None),
+    own(Mark, Action::FlagCream, &[], "Add a cream flag", None),
+    own(
         Edit,
         Action::SmartInsert,
         &["F9"],
         "Smart Insert",
         Some(
             "Puts the source in at the cut nearest the playhead, so you never split a shot by \
-             accident. On Track 1 everything after it moves right to make room.",
+             accident. On Track 1 everything after it moves right to make room. On the Edit \
+             page, it is Insert: the source goes in at the playhead, and every track moves \
+             right.",
         ),
     ),
     own(
@@ -1245,6 +1327,27 @@ pub const SHORTCUTS: &[Shortcut] = &[
             "Swaps the clip under the playhead for the source, even when they're different \
              lengths. Everything after it moves, so nothing is cut short or left over. Use it \
              to try a better take.",
+        ),
+    ),
+    own(
+        Edit,
+        Action::FitToFill,
+        &["Shift+F11"],
+        "Fit to Fill",
+        Some(
+            "On the Edit page, changes the speed of the source so it fills the timeline In and \
+             Out, or the clip or gap under the playhead. Nothing else moves.",
+        ),
+    ),
+    own(
+        Edit,
+        Action::ReplaceClip,
+        &["F11"],
+        "Replace Clip",
+        Some(
+            "On the Edit page, puts the frame at the source playhead on the frame at the \
+             timeline playhead. The clip fills the timeline In and Out, or the clip under \
+             the playhead. Nothing else moves.",
         ),
     ),
     own(
@@ -1357,11 +1460,31 @@ pub const SHORTCUTS: &[Shortcut] = &[
     ),
     own(
         Clips,
+        Action::RippleCut,
+        &["Ctrl+Shift+X"],
+        "Ripple Cut",
+        Some(
+            "On the Edit page. Copies the selected clips and removes them, and the clips after \
+             them move back to close the gap, as Delete does.",
+        ),
+    ),
+    own(
+        Clips,
         Action::Paste,
         &["Ctrl+V"],
         "Paste",
         Some(
             "Pastes copied clips at the playhead on the clips' own track, over what is there. After a click in the Keyframes tab or the keyframe tray, it pastes copied keyframes on the selected clips: the first at the playhead, the others at their distance.",
+        ),
+    ),
+    own(
+        Clips,
+        Action::PasteInsert,
+        &["Ctrl+Shift+V"],
+        "Paste Insert",
+        Some(
+            "On the Edit page. Pastes copied clips at the playhead as an insert: the clips after \
+             the playhead move on by the length of the paste.",
         ),
     ),
     own(
@@ -1886,6 +2009,47 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["B"],
         "Blade Edit Mode",
         Some("On the Edit page, a click on a clip cuts it at the frame under the pointer."),
+    ),
+    own(
+        Trim,
+        Action::ExtendEdit,
+        &["E"],
+        "Extend Edit",
+        Some(
+            "On the Edit page, the selected edits go to the playhead. The Trim tool ripples. With one clip selected and no edit, the frame at the playhead slips to its start.",
+        ),
+    ),
+    own(
+        Trim,
+        Action::TrimStart,
+        &["Shift+["],
+        "Trim Start",
+        Some(
+            "On the Edit page, the start of each clip under the playhead on a track with Auto Select goes to the playhead. The Trim tool ripples.",
+        ),
+    ),
+    own(
+        Trim,
+        Action::TrimEnd,
+        &["Shift+]"],
+        "Trim End",
+        Some(
+            "On the Edit page, the end of each clip under the playhead on a track with Auto Select goes to the playhead. The Trim tool ripples.",
+        ),
+    ),
+    own(
+        Trim,
+        Action::RippleStart,
+        &["Ctrl+Shift+["],
+        "Ripple Start to Playhead",
+        Some("As Trim Start, and it always ripples."),
+    ),
+    own(
+        Trim,
+        Action::RippleEnd,
+        &["Ctrl+Shift+]"],
+        "Ripple End to Playhead",
+        Some("As Trim End, and it always ripples."),
     ),
     own(
         Trim,

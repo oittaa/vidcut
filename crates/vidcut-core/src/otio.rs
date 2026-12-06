@@ -22,6 +22,7 @@ pub mod transitions;
 const VIDCUT: &str = "vidcut";
 const EDITOR: &str = "Resolve_OTIO";
 const MULTICAM: &str = "Multicam Clip";
+const TIMELINE_CLIP: &str = "Timeline Clip";
 pub const COMPOUNDS_KEPT: &str =
     "compound clips and nested timelines kept as blocks, playing their clips";
 const EFFECTS_KEPT: &str = "clip effects kept on their clips but not shown or played";
@@ -1117,6 +1118,9 @@ fn export_with(
         if !t.effects_in {
             meta["effects_in"] = json!(false);
         }
+        if t.kind == TrackKind::Audio && t.automation_armed {
+            meta["automation_armed"] = json!(true);
+        }
         if let Some(d) = &t.dynamics {
             meta["dynamics"] = json!(d);
         }
@@ -1149,6 +1153,18 @@ fn export_with(
         }
         if !t.render_cache {
             meta["render_cache"] = json!(false);
+        }
+        if !t.sync_lock {
+            meta["sync_lock"] = json!(false);
+        }
+        if !t.auto_select {
+            meta["auto_select"] = json!(false);
+        }
+        if let Some(c) = &t.color {
+            meta["color"] = json!(c);
+        }
+        if t.position_lock {
+            meta["position_lock"] = json!(true);
         }
         let mut sound = json!({ "Locked": t.locked, "SoloOn": t.solo });
         if t.kind == TrackKind::Audio {
@@ -1413,6 +1429,7 @@ fn stack_for(
         .filter(|other| other.id != k.id)
         .cloned()
         .collect();
+    inner.nested = p.nested.clone();
     let mut stack = if !tracks.is_empty() && frames > 0 {
         export_with(
             &inner,
@@ -1441,7 +1458,7 @@ fn stack_for(
         .unwrap_or_default();
     meta.remove(VIDCUT);
     stack["metadata"] = Value::Object(meta);
-    stack["metadata"][EDITOR]["Sequence Type"] = json!(compound_kind(k));
+    stack["metadata"][EDITOR]["Sequence Type"] = json!(compound_kind(p, k));
     stack["metadata"][EDITOR]["Sequence Fps"] = json!(k.fps.as_f64());
     if let Some(o) = stack.as_object_mut() {
         for key in ["source_range", "effects", "markers"] {
@@ -1614,9 +1631,14 @@ fn tie(it: &mut Value, k: &Compound, group: Option<i64>) {
     }
 }
 
-pub fn compound_kind(k: &Compound) -> String {
+pub(crate) fn is_timeline_stack(v: &Value) -> bool {
+    v["metadata"][EDITOR]["Sequence Type"] == TIMELINE_CLIP
+}
+
+pub fn compound_kind(p: &Project, k: &Compound) -> String {
     match &k.kept_otio {
         _ if k.multicam => MULTICAM,
+        _ if p.nested.iter().any(|n| n.id == k.id) => TIMELINE_CLIP,
         Some(kept) => kept["metadata"][EDITOR]["Sequence Type"]
             .as_str()
             .filter(|n| !n.is_empty())
@@ -1844,11 +1866,16 @@ pub struct ImportedTrack {
     pub pan_on: bool,
     pub video_enabled: bool,
     pub render_cache: bool,
+    pub sync_lock: bool,
+    pub auto_select: bool,
+    pub color: Option<String>,
+    pub position_lock: bool,
     pub format: crate::model::TrackFormat,
     pub outputs: Vec<String>,
     pub sends: Vec<crate::model::BusSend>,
     pub vca: Option<String>,
     pub automation: crate::automation::Automation,
+    pub automation_armed: bool,
     pub name: Option<String>,
 }
 
@@ -1907,6 +1934,13 @@ impl ImportedTrack {
             pan_on: !audio || meta["pan_on"].as_bool().unwrap_or(true),
             video_enabled: meta["video_enabled"].as_bool().unwrap_or(audio || enabled),
             render_cache: meta["render_cache"].as_bool().unwrap_or(true),
+            sync_lock: meta["sync_lock"].as_bool().unwrap_or(true),
+            auto_select: meta["auto_select"].as_bool().unwrap_or(true),
+            color: meta["color"]
+                .as_str()
+                .filter(|c| crate::ops::track_colors().iter().any(|(x, _)| x == c))
+                .map(String::from),
+            position_lock: meta["position_lock"].as_bool().unwrap_or(false),
             format: meta["format"]
                 .as_str()
                 .and_then(crate::model::TrackFormat::parse)
@@ -1926,6 +1960,7 @@ impl ImportedTrack {
                 .ok()
                 .filter(|a: &crate::automation::Automation| audio && a.problem().is_none())
                 .unwrap_or_default(),
+            automation_armed: audio && meta["automation_armed"] == json!(true),
             name: match meta.get("name") {
                 Some(name) => name.as_str().map(String::from),
                 None => otio["name"]

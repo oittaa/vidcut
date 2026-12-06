@@ -7,8 +7,10 @@ use eframe::egui::{
 };
 use vidcut_av::waveform::Waveform;
 use vidcut_core::model::{Clip, Media, Project, Speed, Track, Transition};
+use vidcut_core::ops;
 use vidcut_core::otio::transitions;
 use vidcut_core::render_cache::Part;
+use vidcut_core::request::ClipView;
 use vidcut_core::time::Rational;
 
 use super::geometry::{
@@ -26,13 +28,37 @@ pub struct Look {
     pub names: bool,
     pub durations: bool,
     pub status: bool,
-    pub filmstrips: bool,
+    pub clip_view: ClipView,
     pub waveforms: bool,
+    pub wave: Wave,
+    pub below: bool,
     pub target: bool,
     pub fades: bool,
     pub lanes: bool,
     pub volume: bool,
+    pub flags: u16,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wave {
+    pub centered: bool,
+    pub full: bool,
+    pub borders: bool,
+    pub zoom: f32,
+}
+
+impl Default for Wave {
+    fn default() -> Self {
+        Self {
+            centered: true,
+            full: true,
+            borders: false,
+            zoom: 1.0,
+        }
+    }
+}
+
+const NAME_BAND: f32 = 15.0;
 
 pub struct Assets<'a> {
     pub waveforms: &'a HashMap<String, Arc<Waveform>>,
@@ -200,6 +226,15 @@ pub fn cache_reasons(rect: Rect, scale: &Scale, line: &[Part], pos: Pos2) -> Opt
     })
 }
 
+pub(crate) fn preview_mark(painter: &Painter, x: f32, top: f32, bottom: f32) {
+    let color = theme::colors().clip.lerp_to_gamma(Color32::WHITE, 0.5);
+    let stroke = Stroke::new(1.5, color);
+    painter.line_segment([pos2(x, top), pos2(x, bottom)], stroke);
+    for y in [top, bottom] {
+        painter.line_segment([pos2(x - 3.0, y), pos2(x + 3.0, y)], stroke);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn ruler(
     painter: &Painter,
@@ -207,6 +242,7 @@ pub fn ruler(
     scale: &Scale,
     p: &Project,
     smart: Option<&super::smart::Smart>,
+    preview: Option<i64>,
     compact: bool,
 ) {
     painter.rect_filled(rect, CornerRadius::ZERO, theme::colors().panel_dark);
@@ -257,6 +293,10 @@ pub fn ruler(
                 ));
             }
         }
+    }
+    if let Some(f) = preview {
+        let top = rect.bottom() - super::geometry::MARK_BAND;
+        preview_mark(painter, scale.xf(f), top, rect.bottom() - 1.0);
     }
     let (w, h, shoulder, tip, dot) = match compact {
         true => (4.0, 11.0, 5.5, 1.5, 1.4),
@@ -467,11 +507,25 @@ fn sound(
     };
     let ap = painter.with_clip_rect(tr.rect.intersect(audio.expand(1.0)));
     ap.rect_filled(parted(audio), corners, color);
-    if (look.waveforms || sound_only) && !muted && !offline && audio.height() >= 8.0 {
+    let named = !look.wave.full && !c.video && audio.height() >= NAME_BAND * 2.0;
+    let waves = match named {
+        true => {
+            let line = audio.top() + NAME_BAND;
+            ap.hline(
+                audio.x_range(),
+                line,
+                Stroke::new(1.0, Color32::from_black_alpha(120)),
+            );
+            Rect::from_x_y_ranges(audio.x_range(), line + 1.0..=audio.bottom())
+        }
+        false => audio,
+    };
+    if (look.waveforms || sound_only) && !muted && !offline && waves.height() >= 8.0 {
         let held = held_channels(c, media);
+        let wave = look.wave;
         match look.lanes {
-            true => lanes(&ap, audio, scale, (p, t, c), assets, fps, &held),
-            false => waveform(&ap, audio, scale, (p, c), assets, fps, &held),
+            true => lanes(&ap, waves, scale, (p, t, c), assets, (fps, wave), &held),
+            false => waveform(&ap, waves, scale, (p, c), assets, (fps, wave), &held),
         }
     }
     let fades = look.fades && line;
@@ -577,14 +631,18 @@ fn clip(
         );
     }
     let width = x1 - x0;
-    if look.filmstrips
+    if look.clip_view != ClipView::None
         && enabled
         && !offline
         && has_picture
         && video.height() >= 24.0
         && width > 24.0
     {
-        filmstrip(&painter, video.shrink2(vec2(1.0, 1.0)), scale, p, c, assets);
+        let inner = video.shrink2(vec2(1.0, 1.0));
+        match look.clip_view {
+            ClipView::Thumbnail => thumbnails(&painter, inner, p, c, assets),
+            _ => filmstrip(&painter, inner, scale, p, c, assets),
+        }
         if let Some(t) = tint {
             painter.rect_filled(parted(video), corners, t.gamma_multiply(0.35));
         }
@@ -650,6 +708,18 @@ fn clip(
         painter.galley(badge.min + vec2(2.0, 0.0), galley, Color32::WHITE);
         left = badge.right();
     }
+    let below = look.below && has_picture;
+    let mut after_name = x0.max(painter.clip_rect().left()) + 4.0;
+    let mut bar = left;
+    let mut bar_top = match below {
+        true => video.bottom() - 16.0,
+        false => top + 2.0,
+    };
+    let flagged = flag_colors(media, look.flags);
+    let flag_room = match flagged.len() {
+        0 => 0.0,
+        n => FLAG * n as f32 + 4.0,
+    };
     if look.names && width > 30.0 {
         let name = p
             .clip_name(c)
@@ -659,37 +729,51 @@ fn clip(
                     .as_ref()
                     .map(|g| vidcut_core::generators::name(g).to_string())
             })
-            .or_else(|| p.clip_compound(c).map(vidcut_core::otio::compound_kind))
+            .or_else(|| (p.clip_compound(c)).map(|k| vidcut_core::otio::compound_kind(p, k)))
             .unwrap_or_default();
         let told = c.audio.is_some() && assets.transcribed.contains(&c.media);
         let multicam = c.angle.is_some() && p.clip_compound(c).is_some_and(|k| k.multicam);
-        let badges = f32::from(u8::from(told) + u8::from(multicam));
-        let room = x1 - left - 16.0 * badges;
+        let nested =
+            (c.compound.as_deref()).is_some_and(|id| vidcut_core::ops::nested::is_nested(p, id));
+        let badges = f32::from(u8::from(told) + u8::from(multicam) + u8::from(nested));
+        let room = x1 - left - 16.0 * badges - flag_room;
         let mut label = elide(&name, ((room - 8.0) / 6.5).max(3.0) as usize);
         if multicam {
             label = format!("{} {label}", egui_phosphor::regular::SQUARES_FOUR);
         }
+        if nested {
+            label = format!("{} {label}", egui_phosphor::regular::FILM_STRIP);
+        }
         if told {
             label = format!("{} {label}", egui_phosphor::regular::CHAT_TEXT);
         }
-        let pos = pos2(left + 4.0, top + 2.0);
         let galley = painter.layout_no_wrap(label, FontId::proportional(11.0), Color32::WHITE);
-        painter.rect_filled(
-            Rect::from_min_size(pos - vec2(2.0, 0.0), galley.size() + vec2(4.0, 1.0)),
-            CornerRadius::same(2),
-            Color32::from_black_alpha(110),
-        );
+        let pos = match below {
+            true => pos2(left + 4.0, video.bottom() - 3.0 - galley.size().y),
+            false => pos2(left + 4.0, top + 2.0),
+        };
+        let back = Rect::from_min_size(pos - vec2(2.0, 0.0), galley.size() + vec2(4.0, 1.0));
+        painter.rect_filled(back, CornerRadius::same(2), Color32::from_black_alpha(110));
         painter.galley(pos, galley, Color32::WHITE);
+        bar = back.right();
+        bar_top = pos.y;
+        if below {
+            after_name = bar + 4.0;
+        }
+    }
+    if width > 30.0 {
+        let x = (bar + 2.0).min(x1 - flag_room);
+        let end = flags(&painter, &flagged, pos2(x, bar_top), x1 - 2.0);
+        if let Some(end) = end.filter(|_| below) {
+            after_name = after_name.max(end + 4.0);
+        }
     }
     if look.durations && width > 70.0 && video.height() > 30.0 {
         let f = fps.as_f64().round().max(1.0) as i64;
         let text = format!("{}:{:02}", c.duration / f, c.duration % f);
         let colors = theme::colors();
         let galley = painter.layout_no_wrap(text, FontId::monospace(10.0), colors.text);
-        let at = pos2(
-            x0.max(painter.clip_rect().left()) + 4.0,
-            video.bottom() - 3.0 - galley.size().y,
-        );
+        let at = pos2(after_name, video.bottom() - 3.0 - galley.size().y);
         painter.rect_filled(
             Rect::from_min_size(at, galley.size()).expand2(vec2(3.0, 1.0)),
             CornerRadius::same(3),
@@ -824,6 +908,37 @@ fn volume_line(painter: &Painter, band: Rect, scale: &Scale, c: &Clip, chosen: &
             Stroke::new(1.0, Color32::from_black_alpha(180)),
         ));
     }
+}
+
+const FLAG: f32 = 9.0;
+
+fn flag_colors(media: Option<&Media>, shown: u16) -> Vec<&'static str> {
+    (ops::MARKER_COLORS.iter().enumerate())
+        .filter(|(i, c)| {
+            shown & (1 << i) != 0 && media.is_some_and(|m| m.flags.iter().any(|f| f == *c))
+        })
+        .map(|(_, c)| *c)
+        .collect()
+}
+
+fn flags(painter: &Painter, colors: &[&str], at: Pos2, right: f32) -> Option<f32> {
+    let fit = ((right - at.x - 2.0) / FLAG).max(0.0) as usize;
+    let colors = &colors[..colors.len().min(fit)];
+    if colors.is_empty() {
+        return None;
+    }
+    let back = Rect::from_min_size(at, vec2(FLAG * colors.len() as f32 + 2.0, 13.0));
+    painter.rect_filled(back, CornerRadius::same(2), Color32::from_black_alpha(110));
+    for (i, c) in colors.iter().enumerate() {
+        let pole = at + vec2(2.0 + FLAG * i as f32, 1.0);
+        painter.line_segment(
+            [pole, pole + vec2(0.0, 11.0)],
+            Stroke::new(1.0, Color32::WHITE),
+        );
+        let cloth = Rect::from_min_size(pole + vec2(1.0, 0.0), vec2(6.0, 6.0));
+        painter.rect_filled(cloth, CornerRadius::ZERO, marker_color(c));
+    }
+    Some(back.right())
 }
 
 fn sync_text(d: i64, fps: Rational) -> String {
@@ -991,14 +1106,75 @@ fn tag(painter: &Painter, text: String, at: impl FnOnce(egui::Vec2) -> Pos2) {
     painter.galley(pos, galley, theme::colors().accent);
 }
 
-fn filmstrip(painter: &Painter, rect: Rect, scale: &Scale, p: &Project, c: &Clip, assets: &Assets) {
-    let Some(m) = assets.pool.get(c.media.as_str()) else {
+struct Strip<'a> {
+    media: &'a Media,
+    tile_w: f32,
+    height: u32,
+    width: u32,
+}
+
+impl<'a> Strip<'a> {
+    fn of(painter: &Painter, rect: Rect, c: &Clip, assets: &Assets<'a>) -> Option<Self> {
+        let media = *assets.pool.get(c.media.as_str())?;
+        let aspect = tiles::media_aspect(media).unwrap_or(16.0 / 9.0);
+        let height = tiles::tile_height(rect.height() * painter.ctx().pixels_per_point());
+        Some(Self {
+            media,
+            tile_w: (rect.height() * aspect).max(8.0),
+            height,
+            width: (height as f32 * aspect).round().max(1.0) as u32,
+        })
+    }
+
+    fn texture(
+        &self,
+        p: &Project,
+        c: &Clip,
+        assets: &Assets,
+        frame: i64,
+        span: i64,
+    ) -> Option<egui::TextureId> {
+        let key = TileKey {
+            media: c.media.clone(),
+            frame,
+            height: self.height,
+        };
+        assets.tiles.and_then(|t| {
+            t.want(&key, || t.job(p, self.media, &key, self.width))
+                .or_else(|| t.nearest(&c.media, self.height, frame, span))
+                .or_else(|| t.nearest_any_height(&c.media, frame))
+        })
+    }
+}
+
+fn thumbnails(painter: &Painter, rect: Rect, p: &Project, c: &Clip, assets: &Assets) {
+    let Some(s) = Strip::of(painter, rect, c, assets) else {
         return;
     };
-    let aspect = tiles::media_aspect(m).unwrap_or(16.0 / 9.0);
-    let tile_w = (rect.height() * aspect).max(8.0);
-    let height = tiles::tile_height(rect.height() * painter.ctx().pixels_per_point());
-    let width = (height as f32 * aspect).round().max(1.0) as u32;
+    let pace = c.pace();
+    let last = (c.duration - 1).max(0) as f64;
+    let both = rect.width() >= s.tile_w * 2.0;
+    for (x, edge) in [(rect.left(), 0.0), (rect.right() - s.tile_w, last)] {
+        if edge > 0.0 && !both {
+            continue;
+        }
+        let frame = tiles::tile_frame(c.source_in, &pace, edge, c.duration);
+        if let Some(texture) = s.texture(p, c, assets, frame, 1) {
+            painter.image(
+                texture,
+                Rect::from_min_size(pos2(x, rect.top()), vec2(s.tile_w, rect.height())),
+                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                Color32::from_white_alpha(225),
+            );
+        }
+    }
+}
+
+fn filmstrip(painter: &Painter, rect: Rect, scale: &Scale, p: &Project, c: &Clip, assets: &Assets) {
+    let Some(s) = Strip::of(painter, rect, c, assets) else {
+        return;
+    };
+    let tile_w = s.tile_w;
     let pace = c.pace();
     let fastest = pace.map.iter().map(|s| s.speed.abs()).fold(0.0, f64::max);
     let span = (f64::from(tile_w) / scale.ppf * fastest).ceil().max(1.0) as i64;
@@ -1014,17 +1190,7 @@ fn filmstrip(painter: &Painter, rect: Rect, scale: &Scale, p: &Project, c: &Clip
             scale.frame(x) - c.start as f64
         };
         let frame = tiles::tile_frame(c.source_in, &pace, edge, c.duration);
-        let key = TileKey {
-            media: c.media.clone(),
-            frame,
-            height,
-        };
-        let texture = assets.tiles.and_then(|t| {
-            t.want(&key, || t.job(p, m, &key, width))
-                .or_else(|| t.nearest(&c.media, height, frame, span))
-                .or_else(|| t.nearest_any_height(&c.media, frame))
-        });
-        if let Some(texture) = texture {
+        if let Some(texture) = s.texture(p, c, assets, frame, span) {
             let tile = Rect::from_min_size(pos2(x, rect.top()), vec2(tile_w, rect.height()));
             painter.image(
                 texture,
@@ -1050,7 +1216,7 @@ fn lanes(
     scale: &Scale,
     (p, t, c): (&Project, &Track, &Clip),
     assets: &Assets,
-    fps: Rational,
+    fps: (Rational, Wave),
     held: &[u32],
 ) {
     let n = t.format.channels().max(1);
@@ -1083,7 +1249,7 @@ fn waveform(
     scale: &Scale,
     (p, c): (&Project, &Clip),
     assets: &Assets,
-    fps: Rational,
+    (fps, wave): (Rational, Wave),
     held: &[u32],
 ) {
     let Some(w) = assets.waveforms.get(&c.media) else {
@@ -1099,7 +1265,7 @@ fn waveform(
     let source = |at: f64| c.sound_at(at);
     let origin = p.media(&c.media).map_or(0.0, |m| m.origin());
     let f = fps.as_f64();
-    wave_columns(painter, rect, |x| {
+    wave_columns_as(painter, rect, wave, |x| {
         let (a, b) = (source(scale.frame(x)), source(scale.frame(x + 1.0)));
         let (t0, t1) = (a.min(b), a.max(b));
         if c.speed_at(scale.frame(x).floor() as i64) == 0.0 {
@@ -1112,21 +1278,46 @@ fn waveform(
 }
 
 pub fn wave_columns(painter: &Painter, rect: Rect, range_at: impl Fn(f32) -> Option<(f32, f32)>) {
+    wave_columns_as(painter, rect, Wave::default(), range_at);
+}
+
+fn wave_columns_as(
+    painter: &Painter,
+    rect: Rect,
+    wave: Wave,
+    range_at: impl Fn(f32) -> Option<(f32, f32)>,
+) {
     let visible = painter.clip_rect().intersect(rect);
     if visible.width() <= 0.0 {
         return;
     }
-    let (mid, half) = (rect.center().y, rect.height() / 2.0 - 1.0);
+    let edge = Color32::from_black_alpha(170);
     let mut x = visible.left().floor();
     while x < visible.right() {
         if let Some((lo, hi)) = range_at(x) {
+            let (lo, hi) = (
+                (lo * wave.zoom).clamp(-1.0, 1.0),
+                (hi * wave.zoom).clamp(-1.0, 1.0),
+            );
+            let (top, bottom) = match wave.centered {
+                true => {
+                    let (mid, half) = (rect.center().y, rect.height() / 2.0 - 1.0);
+                    (mid - hi * half, mid - lo * half + 0.5)
+                }
+                false => {
+                    let peak = hi.abs().max(lo.abs());
+                    (rect.bottom() - peak * (rect.height() - 1.0), rect.bottom())
+                }
+            };
             painter.line_segment(
-                [
-                    pos2(x + 0.5, mid - hi * half),
-                    pos2(x + 0.5, mid - lo * half + 0.5),
-                ],
+                [pos2(x + 0.5, top), pos2(x + 0.5, bottom)],
                 Stroke::new(1.0, theme::WAVEFORM),
             );
+            if wave.borders {
+                let dot = |y: f32| Rect::from_min_size(pos2(x, y - 0.5), vec2(1.0, 1.0));
+                painter.rect_filled(dot(top), 0.0, edge);
+                painter.rect_filled(dot(bottom), 0.0, edge);
+            }
         }
         x += 1.0;
     }
@@ -1150,7 +1341,7 @@ pub fn playhead(painter: &Painter, x: f32, ruler: Rect, bottom: f32, color: Colo
 }
 
 pub fn preview(painter: &Painter, rows: &Rows, scale: &Scale, p: &Project, pv: &Preview) {
-    let track = pv.row.as_deref().unwrap_or(vidcut_core::ops::MAIN);
+    let track = pv.row.as_deref().unwrap_or(ops::MAIN);
     let tr = rows.rect_of(track);
     let rect = tr.rect;
     let new_track = rows.get(track).is_none();

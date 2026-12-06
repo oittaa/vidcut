@@ -31,7 +31,8 @@ fn sound_on_video(t: &Track, v: &mut Vec<String>) {
         || t.outputs != [crate::model::FIRST_BUS]
         || !t.sends.is_empty()
         || t.vca.is_some()
-        || !t.automation.is_empty();
+        || !t.automation.is_empty()
+        || t.automation_armed;
     if set {
         v.push(format!("video track {} has a sound setting", t.id));
     }
@@ -99,7 +100,7 @@ fn compounds(p: &Project, pool: &HashMap<&str, &Media>, v: &mut Vec<String>) {
         }
     }
     let mut state: HashMap<&str, u8> = HashMap::new();
-    for k in &p.compounds {
+    for k in p.compounds.iter().chain(p.nested.iter()) {
         compound_cycle(p, &k.id, &mut state, v);
     }
 }

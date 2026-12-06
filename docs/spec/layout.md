@@ -22,7 +22,7 @@
   - A Keyframes tab sits beside the Inspector. Both pages have it (pp. 636, 795, 1255).
   - The Timeline menu opens that tab.
   - `gui.show keyframes` opens that tab.
-  - Resolve opens the editor in a window of its own only on the Edit page (p. 1260).
+  - Resolve opens the editor in a window of its own only on the Edit page (p. 1260, [§2.1](#21-the-edit-page-pp-794795-810815-822823-1258-1260)).
   - The tab shows the item selected first, a clip or a subtitle.
   - When that item leaves the selection, the tab shows the next item selected, not the earliest on the timeline. Clips and subtitles share this order.
   - **Tracks** (pp. 1255–1256):
@@ -310,7 +310,7 @@
     - Ripple On, Snap, Fixed Playhead, Trim to Audio, Trim with Safe Edit.
     - Display Clip Names, Durations and Status.
     - Minimize Subtitle Track, Boring Detector.
-    - vidcut also has Filmstrips and Waveforms.
+    - vidcut also has Filmstrip, Thumbnail and None, and Waveforms. The Edit page has them in Timeline View Options.
     - The toolbar of the Edit page has no Ripple On (pp. 827–828). vidcut: Timeline Options has no Ripple On on the Edit page.
   - **Timeline Actions**, in this order:
     - Create Subtitles from Audio, Detect Scene Cuts, Audio Assistant, Voice Convert.
@@ -336,7 +336,7 @@
   - The two cannot both be on.
   - `gui.only` sets them. The choice lasts for this session.
 
-### 2.1 The Edit page (pp. 794–795, 810–815, 822–823)
+### 2.1 The Edit page (pp. 794–795, 810–815, 822–823, 1258, 1260)
 
 - `gui.page edit` shows the Edit page. Its button is between Cut and Effects in the page bar.
 - **Main areas** (p. 794):
@@ -347,8 +347,21 @@
   - Media, Effects, Index, Inspector and Mixer in the top bar show or hide their panels (pp. 794–795).
   - vidcut: `gui.show` and `gui.close` with `media`, `effects_library`, `edit_index`, `inspector` and `mixer` do the same.
   - vidcut: the Mixer shows at the right, above the timeline.
+  - Keyframes in the top bar opens the Keyframes and Curves Editor (p. 795).
+    - From left to right, the top bar has Media Pool, Effects Library, Index, Sound Library, Keyframes and Quick Export (pp. 794–795).
+    - vidcut: the buttons are Media, Effects, Index, Keyframes and Quick Export, in this order.
+    - vidcut: the editor shows at the left of the viewers. When Media, Effects or Index shows its browser, the editor is at the right of it.
+    - On the Edit page, `gui.show keyframes` opens the editor. `gui.close keyframes` closes it, also when it is in its own window.
+    - Timeline > Keyframes opens the editor too.
+  - Expand in the header of the editor opens it in a window of its own (pp. 1258, 1260). The Cut page has no Expand.
+    - Expand is between the zoom slider and the ⋯ menu (p. 1258).
+    - vidcut: Expand in the window, or the close button of the window, puts the editor back in its panel.
+    - vidcut: the window keeps its size and place.
+    - `gui.show keyframe_window` opens the window. `gui.close keyframe_window` puts the editor back. On other pages, both give an error.
   - vidcut: at first, the Media Pool shows and the Inspector is hidden.
-  - vidcut: the edit buttons of the Cut page are under the Media Pool. They stay there until the Edit page has its own ([todo](../todo/edit-page.md)).
+  - The timeline toolbar of the Edit page has Insert Clip, Overwrite Clip and Replace Clip (p. 828).
+    - vidcut: they are in the row over the timeline, with Snap, Linked Selection, Position Lock and Flag. Replace Clip is gray ([todo](../todo/edit-page.md)).
+  - vidcut: the edit buttons of the Cut page also stay under the Media Pool ([todo](../todo/edit-page.md)).
   - A double-click on a transition opens the Inspector when it is closed (p. 822).
   - vidcut: a double-click on a title or a subtitle opens the Inspector too.
 - **Effects Library** (pp. 794, 802–804):
@@ -382,7 +395,7 @@
   - C is C for a cut and D for a transition. Dur is the length of a transition in frames (p. 805).
   - vidcut: a row of a transition has its Record In, Record Out, Record Duration and name. It has no source timecodes.
   - Color has the colors of the flags and the markers of the clip (p. 806).
-  - vidcut: Color has the colors of the markers in the clip. vidcut has no flags.
+  - vidcut: Color has the colors of the flags of the clip, then those of the markers in the clip. Each color shows once.
   - vidcut: Notes has the notes of the markers in the clip: those of its media, then those of the timeline.
   - vidcut: a clip on an audio track shows the codec of its sound, and no resolution.
   - A right-click on a column header shows or hides a column. A drag of a header moves the column. A drag of the border between two columns changes their widths (p. 806).
@@ -425,7 +438,17 @@
   - vidcut: the name shows in the accent color. `viewer.set` with `mode` gives the focus too.
   - The title bar of the Timeline Viewer shows the name of the timeline (p. 813).
   - The Source Viewer Mode menu has Source, Offline, Audio Track and Multicam (p. 815).
-  - vidcut: the Source Viewer has the modes of the Cut page viewer: Source Clip, Source Tape and Multi Source. The other modes are still to do ([todo](../todo/edit-page.md)).
+  - vidcut: the Source Viewer has the modes of the Cut page viewer (Source Clip, Source Tape and Multi Source) and Audio Track. The Offline and Multicam modes are still to do ([todo](../todo/edit-page.md)).
+  - The Audio Track mode shows the waveform of each channel of the open clip. A line at the top shows the waveform of the whole clip (p. 815).
+  - The main part of the Audio Track mode shows a zoomed part of the sound. The zoom menu at the top left of the Source Viewer sets the zoom (p. 815).
+  - vidcut: the zoom menu has 0.5 s, 1 s, 2 s, 5 s, 10 s, 30 s and 1 min. The first zoom is 5 s ([todo](../todo/edit-page.md)).
+  - vidcut: the zoomed part has the playhead at its center. The line at the top shows the zoomed part in a box.
+  - vidcut: a click or a drag in the line at the top moves the playhead to that frame.
+  - vidcut: a click in the zoomed part moves the playhead to that frame. A drag there moves the sound with the pointer.
+  - vidcut: both parts show the In and Out of the clip. Each channel has its number at its top left.
+  - vidcut: a click on Source Clip, Source Tape or Multi Source shows the picture again.
+  - vidcut: `gui.show audio_track` turns the Audio Track mode on, and `gui.close audio_track` turns it off. `gui.audio_zoom` with `seconds` sets the zoom. `gui.state` gives both.
+  - vidcut: in Single Viewer Mode, `gui.show audio_track` answers with an error. A clip with no sound stream shows that it has no sound.
   - vidcut: the viewer without the focus shows the frame at its own playhead.
   - vidcut: a click on that viewer only gives it the focus. The next click acts on its controls.
   - vidcut: the Timeline Viewer shows no subtitles while the Source Viewer has the focus ([todo](../todo/edit-page.md)).
@@ -437,6 +460,50 @@
   - The timeline shows the timeline that is open (p. 822). Each track has a header at its left (p. 823).
   - vidcut: the timeline is the lower timeline of the Cut page, with its track headers. The keyframe tray is under the tracks.
   - vidcut: the Timeline Options, Timeline Actions and Edit Actions menus and the tools of the Cut page are at the top left of the timeline.
+- **Timeline View Options** (pp. 824–827, 846–848):
+  - The Timeline View Options menu is at the left end of the toolbar of the Edit page (pp. 827, 846).
+  - vidcut: on the Edit page, Timeline Options does not repeat its items.
+  - Display Stacked Timelines shows the open timelines one over the other (p. 847). vidcut: still to do ([todo](../todo/edit-page.md)).
+  - Display Subtitle Tracks shows or hides the subtitle tracks. A hidden subtitle track still shows its subtitles (p. 847).
+  - Display Audio Waveforms shows or hides the waveforms. With the waveforms off, the audio tracks are minimized (p. 847).
+  - Display Clip Names and Display Clip Durations show the name and the duration of each clip at its bottom left (p. 847).
+  - vidcut: the duration follows the name. A clip with no picture shows its name at its top left.
+  - The Thumbnail View Options are Filmstrip, Thumbnail and None (p. 847).
+    - Filmstrip shows the frames of the clip along its length. The zoom sets how many (p. 847).
+    - Thumbnail shows the color of the clip, with the In frame at its start and the Out frame at its end (p. 847).
+    - A clip with no room for both shows only the In frame (p. 847).
+    - None shows only the color of the clip (p. 847).
+  - Viewer Background sets the color of the clear parts in the viewer: Checkerboard, Black, Grey or Alert Red (p. 847). vidcut: still to do ([todo](../todo/edit-page.md)).
+  - Fixed Playhead keeps the playhead still while the tracks move under it. Free Playhead moves the playhead along the timeline (pp. 824, 847).
+  - A drag of the top of the fixed playhead in the ruler moves it to a new place (p. 847).
+    - vidcut: the place goes from 0.1 to 0.9 of the width. It is kept between runs.
+  - The Audio View Options are Display Non-Rectified Waveforms, Display Full Waveforms, Display Waveform Borders and Display Scaled Waveforms (p. 847).
+    - Non-Rectified draws each waveform centered and mirrored. Off, the waveform rises from the bottom of the track (p. 847).
+    - Full Waveforms takes away the bar between the waveform and the name of an audio clip (p. 847).
+    - Waveform Borders draws a dark edge around each waveform (p. 847).
+    - Scaled Waveforms scales the waveform with the size of the track (p. 847). vidcut: still to do ([todo](../todo/edit-page.md)).
+    - vidcut: at first, Non-Rectified and Full Waveforms are on, and Waveform Borders is off.
+  - The video track height slider sets the height of all video tracks. The audio track height slider sets all audio tracks (p. 847).
+  - A drag of the top edge of a track header sets the height of that track (pp. 824, 848).
+  - The track heights do not depend on the view options. A track below the least height for filmstrips or thumbnails collapses into Simple view (p. 848).
+  - Each timeline keeps its own track heights (measured, 3 timelines).
+  - View > Zoom Audio Waveform makes the waveforms larger or smaller, or resets them (p. 848).
+  - vidcut: a track height goes from 22 to 300 points. At first, a video track is 80 points high and an audio track 60.
+  - vidcut: a slider sets each track of its kind, also the tracks with a height of their own.
+  - vidcut: each timeline and each open compound clip has its own heights. The heights are not kept between runs ([todo](../todo/edit-page.md)).
+  - vidcut: a track of 40 points or less shows as None.
+  - vidcut: the tracks keep their heights. The rows scroll when they do not fit.
+  - vidcut: each step of Zoom Audio Waveform is 1.25 times. The zoom goes from 0.25 to 8.
+  - vidcut: `gui.timeline` sets each option and the height of each track. `gui.state` gives them.
+- **Scrolling the timeline** (p. 853):
+  - The wheel scrolls the tracks up and down. A middle drag scrolls in any direction.
+  - Shift and the wheel change the heights of all video tracks or all audio tracks, by the part under the pointer.
+  - Alt and the wheel zoom. Ctrl and the wheel move along the timeline.
+  - Playback > Next > Timeline Page and Playback > Previous > Timeline Page scroll one page at the zoom.
+  - vidcut: the playhead moves one page too. With the fixed playhead, a middle drag across moves the playhead.
+  - With the playhead out of view, a small mark in the bottom scroll bar shows it. vidcut: the timeline has no such scroll bar ([todo](../todo/edit-page.md)).
+  - C moves the playhead to the pointer on the timeline.
+  - vidcut: with C held, the playhead follows the pointer, as Skim does in the viewer.
 
 ## Decisions
 

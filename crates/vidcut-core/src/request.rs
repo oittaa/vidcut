@@ -685,6 +685,33 @@ pub enum Request {
         #[serde(default)]
         duration: Option<DurationSpec>,
     },
+    /// Flag media, or the media of timeline clips. A flag marks the media
+    /// and each of its clips. Media have one flag of each color at most.
+    #[serde(rename = "media.flags.add")]
+    MediaFlagsAdd {
+        /// Media ids (`m1`).
+        #[serde(default)]
+        media: Option<OneOrMany<String>>,
+        /// Timeline clips: the media of each gets the flag.
+        #[serde(default)]
+        clips: Option<OneOrMany<ClipRef>>,
+        /// A marker color, such as `blue` or `cream`.
+        color: String,
+    },
+    /// Take flags off media, or off the media of timeline clips: all their
+    /// flags, or the flag of `color`.
+    #[serde(rename = "media.flags.clear")]
+    MediaFlagsClear {
+        /// Media ids (`m1`).
+        #[serde(default)]
+        media: Option<OneOrMany<String>>,
+        /// Timeline clips: the media of each loses the flags.
+        #[serde(default)]
+        clips: Option<OneOrMany<ClipRef>>,
+        /// Only the flag of this marker color.
+        #[serde(default)]
+        color: Option<String>,
+    },
     /// Clear a media item's source In and Out, or those of a compound clip
     /// of the Media tab.
     #[serde(rename = "media.marks.clear")]
@@ -1077,14 +1104,16 @@ pub enum Request {
     },
     /// Delete timelines. When the open one goes, the timeline made before
     /// it opens, else the one after it. After the last one, no timeline is
-    /// open, and the frame rate of the project can change again.
+    /// open, and the frame rate of the project can change again. Each
+    /// nested clip of a deleted timeline stays, offline, with its name.
     #[serde(rename = "timeline.delete")]
     TimelineDelete { timeline: OneOrMany<String> },
     /// Change a timeline's settings. Default: the open timeline.
     #[serde(rename = "timeline.set")]
     TimelineSet(TimelineSet),
     /// Open a compound clip into the timeline: pass `clip` (on the timeline)
-    /// or `compound` (from the Media tab).
+    /// or `compound` (from the Media tab). A nested timeline (`clip`) opens
+    /// its timeline, with no path.
     #[serde(rename = "compound.open")]
     CompoundOpen {
         #[serde(default)]
@@ -1135,6 +1164,10 @@ pub enum Request {
         /// `true` keeps the timeline In and Out.
         #[serde(default)]
         keep_marks: bool,
+        /// A picture goes after the last clip of the timeline, on any
+        /// track, as Append at End on the Edit page.
+        #[serde(default)]
+        across: bool,
     },
     /// Smart Insert (F9): at the edit point nearest `playhead`. With timeline
     /// marks, at the timeline In, or backtimed to a lone Out; In and Out cut
@@ -1165,6 +1198,42 @@ pub enum Request {
         /// clip at the end of V1.
         #[serde(default)]
         gap: bool,
+        /// Open the unlocked tracks, as Insert on the Edit page: a clip
+        /// across the frame is cut, and the clips after it move right by
+        /// the length of the new clip. A track with Sync Lock and Auto
+        /// Select both off stays as it is, unless it takes a part of the
+        /// new clip. The clip goes in at its frame, also past the end of V1.
+        /// Not with `gap`.
+        #[serde(default)]
+        across: bool,
+    },
+    /// Fit to Fill (Shift+F11): the source fills the timeline In–Out, else
+    /// the clip or gap at `at` on the target track. A lone In or Out does
+    /// not count. Its speed changes to fit. It writes over the range, and
+    /// nothing moves. The marks clear after the edit.
+    #[serde(rename = "edit.fit_to_fill")]
+    EditFitToFill {
+        #[serde(flatten)]
+        source: SourceParams,
+        #[serde(default)]
+        at: Option<TimeSpec>,
+    },
+    /// Replace (F11): the frame `source_at` of the media goes on the frame
+    /// `at` of the timeline. The new clip fills the timeline In–Out, else the
+    /// clip or the gap between clips at `at` on the target track, else it
+    /// has all of the media. It stops at the first and the last frame of the
+    /// media, and the rest of the range keeps its clips. The source marks do
+    /// not count. Nothing moves, and the playhead stays. The marks clear
+    /// after the edit.
+    #[serde(rename = "edit.replace_clip")]
+    EditReplaceClip {
+        #[serde(flatten)]
+        source: SourceParams,
+        /// The frame of the timeline. Default: the playhead.
+        #[serde(default)]
+        at: Option<TimeSpec>,
+        /// The frame of the media, from its start, that goes on `at`.
+        source_at: TimeSpec,
     },
     /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at
     /// `at`. In and Out cut the clip to their length. Past the end of V1, it
@@ -1413,10 +1482,11 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
-        /// Ripple every unlocked track, whatever Ripple On is: take the
-        /// frames of the clips out of all tracks, as Delete on the Edit
-        /// page does. A clip on a locked track stays. With `lift`, the
-        /// clips go and leave a gap.
+        /// Ripple the tracks, whatever Ripple On is: take the frames of the
+        /// clips out of each unlocked track that has one of the clips, Sync
+        /// Lock or Auto Select, as Delete on the Edit page does. A clip on
+        /// a locked track stays. With `lift`, or with Position Lock on a
+        /// track, the clips go and leave a gap.
         #[serde(default)]
         across: bool,
     },
@@ -1438,6 +1508,25 @@ pub enum Request {
     /// the gap move back with V1. A clip that starts in the gap stays.
     #[serde(rename = "edit.close_gap")]
     EditCloseGap { at: TimeSpec },
+    /// Ripple a gap, as the Trim tool does on the edge of a gap: the `edge`
+    /// of the gap of `track` at `at` moves by `by`, and the gap gets shorter
+    /// or longer. The clips after the gap move, on `track` and on each
+    /// unlocked track with Sync Lock on. On those tracks, a clip across the
+    /// frames that go out or the frame where room opens is cut. The gap needs
+    /// a clip after it.
+    #[serde(rename = "edit.ripple_gap")]
+    EditRippleGap {
+        track: String,
+        at: TimeSpec,
+        edge: Edge,
+        by: TimeSpec,
+    },
+    /// Delete Gaps: close each gap that is empty on every video and audio
+    /// track, from the first clip to the last. Each unlocked track with
+    /// Sync Lock on moves back. A track with Sync Lock off stays. When it
+    /// moves the playhead, returns the new `playhead`.
+    #[serde(rename = "edit.delete_gaps")]
+    EditDeleteGaps {},
     /// Move clips to an edit point (`insert`) or over whatever is there
     /// (`overwrite`). `to` is where the first clip starts, in the timeline as
     /// it is before the move; `track` moves them to another track (the next
@@ -1500,8 +1589,8 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
-        /// Ripple every unlocked track, whatever Ripple On is. Each track
-        /// loses the frames that the trim takes out, or gets the room that
+        /// Ripple each unlocked track that has a trimmed clip or Sync Lock,
+        /// whatever Ripple On is. Each track loses the frames that the trim takes out, or gets the room that
         /// it adds, at the edge of its own trimmed clip, else at the edge of
         /// `clip`. A clip across those frames is cut. Not with `ripple`
         /// false.
@@ -1614,20 +1703,25 @@ pub enum Request {
     /// goes to the clips it holds.
     #[serde(rename = "edit.decompose")]
     EditDecompose { clips: OneOrMany<ClipRef> },
-    /// Slide a clip (Dynamic Trim's Slide mode, or a drag of the lower half
-    /// of a clip with the Trim tool): it keeps its media and moves, the clip
-    /// before it getting longer and the one after it shorter (or the
-    /// reverse). On a side with a gap, the gap changes in place of a clip. The
-    /// slide stops one frame short of a clip that does not touch it, and at
-    /// the timeline's start.
+    /// Slide clips (Dynamic Trim's Slide mode, or a drag of the lower half
+    /// of a clip with the Trim tool): each keeps its media and moves, the
+    /// clip before it getting longer and the one after it shorter (or the
+    /// reverse). Clips of one track that touch slide together as one. On a
+    /// side with a gap, the gap changes in place of a clip. The slide stops
+    /// one frame short of a clip that does not touch it, and at the
+    /// timeline's start.
     #[serde(rename = "edit.slide")]
     EditSlide {
-        clip: ClipRef,
+        clips: OneOrMany<ClipRef>,
         by: TimeSpec,
         /// Act on these clips alone, not on the clips linked to them
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
+        /// The clips of other tracks follow the V1 frames under their first
+        /// frame (the Cut page). Without it, they stay.
+        #[serde(default)]
+        attached: bool,
     },
     /// Ripple Delete Silence: cut the silent parts out of `clips` and close the
     /// gaps, as one undo step. `dry_run` reports the parts without cutting (the
@@ -1766,6 +1860,13 @@ pub enum Request {
         clips: Vec<ClipRef>,
         #[serde(default)]
         ripple: Option<bool>,
+        /// As Trim Start and Trim End on the Edit page. Without `clips`, the
+        /// clips under `at` on each unlocked track with Auto Select on. With
+        /// `ripple`, each unlocked track with Sync Lock on moves too. When
+        /// the edges are at different frames, the clip of the lowest video
+        /// track ripples, and the others are trimmed first with no ripple.
+        #[serde(default)]
+        across: bool,
     },
     /// Roll clips' head or tail to `at` (Trim > Roll > Start or End to
     /// Playhead), as `edit.roll` does. Without `clips`, the clip under `at`
@@ -1932,6 +2033,10 @@ pub enum Request {
         /// page).
         #[serde(default)]
         lift: bool,
+        /// With `clips`: ripple the tracks as `edit.delete` with `across`
+        /// does (Ripple Cut on the Edit page).
+        #[serde(default)]
+        across: bool,
     },
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
     /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`
@@ -1965,6 +2070,14 @@ pub enum Request {
         /// Transcription window).
         #[serde(default)]
         all_tracks: bool,
+        /// With `insert`: open each unlocked track that takes a pasted clip,
+        /// or has Auto Select or Sync Lock on, at `at`, by the length of the
+        /// clips (Paste Insert on the Edit page). Without `insert` or with
+        /// `across`: with Auto Select off on a track, the clips of its kind go
+        /// to the lowest track of that kind with Auto Select on, or to a new
+        /// track.
+        #[serde(default)]
+        across: bool,
         /// Paste only this much of the clips, from their start (Paste over
         /// selected words in the Transcription window).
         #[serde(default)]
@@ -2006,8 +2119,8 @@ pub enum Request {
         #[serde(default)]
         force: bool,
     },
-    /// Track header toggles (lock, mute, video on or off, render cache), the track type and the mixer
-    /// (solo, volume in dB, Voice Isolation, Dialogue Leveler, ducking, Dynamics, equalizer, pan).
+    /// Track header toggles (lock, mute, video on or off, render cache, Sync Lock, Auto Select, Position Lock),
+    /// the color, the track type and the mixer (solo, volume in dB, Voice Isolation, Dialogue Leveler, ducking, Dynamics, equalizer, pan).
     /// Only an audio track takes the sound settings and a type. A subtitle track (`S1`) takes
     /// `locked`, `name`, `shown`, `destination`, `language`, and `style` or a `look`.
     #[serde(rename = "track.set")]
@@ -2116,6 +2229,11 @@ pub enum Request {
         /// ones it has: at most 6, in the order that they run.
         #[serde(default)]
         inserts: Option<Vec<crate::model::Insert>>,
+        /// The automation arm button of an audio track. With Touch off, a
+        /// control of an armed track writes in a pass of automation
+        /// recording, as in Latch.
+        #[serde(default)]
+        automation_armed: Option<bool>,
         /// Download what this computer doesn't have yet: Voice Isolation's
         /// model, or the speech detector of ducking by speech, each checked
         /// against its SHA-256. Without it, a missing file is an error that
@@ -2132,6 +2250,27 @@ pub enum Request {
         /// Empty string clears the name.
         #[serde(default)]
         name: Option<String>,
+        /// Sync Lock: the track moves with the ripple of an edit on another
+        /// track.
+        #[serde(default)]
+        sync_lock: Option<bool>,
+        /// Auto Select: the edits of the timeline take the track in. An
+        /// insert or a delete with `across` leaves a track as it is when its
+        /// Sync Lock and its Auto Select are both off and the edit has no
+        /// clip on it.
+        #[serde(default)]
+        auto_select: Option<bool>,
+        /// The color of the track header: orange, apricot, yellow, lime,
+        /// olive, green, teal, navy, blue, purple, violet, pink, tan or
+        /// beige. Empty string gives the default color back: blue for a
+        /// video track, green for an audio track.
+        #[serde(default)]
+        color: Option<String>,
+        /// Position Lock of this track: an edit that moves its clips left,
+        /// right or to another track, or that ripples it, is refused. A
+        /// delete with `across` lifts.
+        #[serde(default)]
+        position_lock: Option<bool>,
         /// A subtitle track's cues show in the viewer. Showing one hides the
         /// others.
         #[serde(default)]
@@ -2393,8 +2532,9 @@ pub enum Request {
         value: Option<f64>,
     },
     /// Change the points of automation of an audio track at the times
-    /// `at`: their value, or `by` an amount, or move one point `to` a time
-    /// between the points before and after it.
+    /// `at`: their value, or `by` an amount, or move them `shift` frames,
+    /// or move one point `to` a time between the points before and after
+    /// it.
     #[serde(rename = "automation.set")]
     AutomationSet {
         /// The audio track (`A1`).
@@ -2413,6 +2553,11 @@ pub enum Request {
         /// The new time of the point.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<TimeSpec>,
+        /// Moves the points by this many frames, later when positive. A
+        /// shift that puts a point before frame 0 or past a point that
+        /// does not move is refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shift: Option<i64>,
     },
     /// Remove points of automation of an audio track: those at the times
     /// `at`, those in `range`, or all points of the control. Without
@@ -2461,6 +2606,72 @@ pub enum Request {
         /// The drawn points, in any order. Of two points on one frame, the
         /// later one stays.
         points: Vec<crate::automation::Point>,
+    },
+    /// Copy points of automation of an audio track, as Ctrl+C does: those
+    /// in `range` with the values of the line at its start and its end,
+    /// or those at the times `at`. Without both, all points of the
+    /// control. Returns the `track` and the copy (`automation`), with its
+    /// frames from its start. The GUI keeps the copy for
+    /// `automation.paste`.
+    #[serde(rename = "automation.copy")]
+    AutomationCopy {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The times of the points.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<OneOrMany<TimeSpec>>,
+        /// A range of the line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<RangeSpec>,
+    },
+    /// Cut points of automation of an audio track, as Ctrl+X does: copy
+    /// them as `automation.copy` does, then remove them as
+    /// `automation.remove` does. The values at the start and the end of a
+    /// range stay.
+    #[serde(rename = "automation.cut")]
+    AutomationCut {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The times of the points.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<OneOrMany<TimeSpec>>,
+        /// A range of the line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<RangeSpec>,
+    },
+    /// Paste copied automation on an audio track, as Ctrl+V does. The
+    /// points from the first to the last pasted frame go, and the pasted
+    /// points take their place. A point one frame before them and one
+    /// frame after them keeps the line there. Returns the first and the
+    /// last pasted frame.
+    #[serde(rename = "automation.paste")]
+    AutomationPaste {
+        /// The audio track (`A1`).
+        track: String,
+        /// The time of the start of the copy. Left out, the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// The copy, as `automation.copy` gives it. Left out, the GUI's
+        /// clipboard.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        automation: Option<crate::automation::CopiedLine>,
+    },
+    /// Record a pass of automation: the moves of the controls of audio
+    /// tracks while the timeline played, as the project's Mode, Touch, On
+    /// Stop and Enables write them. The Automation button must be on.
+    /// Returns the frames that each control wrote, `to` left out when it
+    /// wrote to the end.
+    #[serde(rename = "automation.record")]
+    AutomationRecord {
+        /// The frame where the pass stopped. Left out, the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<TimeSpec>,
+        /// The controls that the pass moved.
+        moves: Vec<crate::automation::Move>,
     },
     /// Clear Track Automation: remove all points of automation of an audio
     /// track.
@@ -3019,9 +3230,16 @@ pub enum Request {
         #[serde(default)]
         keyframes: Option<Vec<CopiedKey>>,
     },
-    /// The timeline's In and Out marks.
+    /// The timeline's In and Out marks. With `media`, also the source
+    /// marks of that media and the preview mark: the fourth point that
+    /// three marked points imply, as `timeline_in`, `timeline_out`,
+    /// `source_in` or `source_out`.
     #[serde(rename = "marks.get")]
-    MarksGet {},
+    MarksGet {
+        /// Media id (`m1`).
+        #[serde(default)]
+        media: Option<String>,
+    },
     /// Set timeline marks; `out` is exclusive (the first frame after the range).
     #[serde(rename = "marks.set")]
     MarksSet {
@@ -6706,9 +6924,10 @@ pub enum Request {
     /// `media.marks.set` sets them. A timeline clip's marks are its ends: a
     /// new In or Out trims the clip, as `edit.trim` does. Without `ripple`,
     /// the clip keeps its place, so a gap opens or the next clip is
-    /// overwritten. A linked clip on a locked track stays as it is. An In
-    /// that would start the clip or a linked clip before 0 changes nothing.
-    /// The answer gives the marks after the trim.
+    /// overwritten. A linked clip on a locked track stays as it is, also
+    /// with `ripple`. An In that would start the clip or a linked clip
+    /// before 0 stops where the earliest of them starts at 0. The answer
+    /// gives the marks after the trim.
     #[serde(rename = "viewer.marks.set")]
     ViewerMarksSet {
         #[serde(rename = "in", default)]
@@ -6721,7 +6940,7 @@ pub enum Request {
         #[serde(default)]
         duration: Option<DurationSpec>,
         /// With a timeline clip: the trim ripples the clips after it, as the
-        /// Trim tool does. Not with `slip`.
+        /// Trim tool does: `edit.trim` with `across`. Not with `slip`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ripple: bool,
         /// With a timeline clip: both marks move by the change of the one
@@ -6840,6 +7059,33 @@ pub enum Request {
         settings: GeneratorSettings,
         #[serde(default)]
         at: Option<TimeSpec>,
+    },
+    /// Match Frame (F). From the timeline: the file of the clip at the
+    /// playhead opens as Source Clip, with the range of the clip as its In
+    /// and Out, at the frame in line with the timeline playhead. The clip is
+    /// a selected clip at the playhead on any track, else the clip on the
+    /// highest video track with Auto Select on, else on the lowest audio
+    /// track with Auto Select on. A compound clip opens as itself, with the
+    /// range of the timeline clip as its In and Out. Before frame 0 of the
+    /// file, the source playhead goes to frame 0. With a compound clip as
+    /// Source Clip, a frame inside it that shows the same frame comes
+    /// first. From Source Clip: the timeline playhead goes to the next
+    /// frame that shows the frame of the source playhead, first in a copy
+    /// of the compound clip.
+    #[serde(rename = "viewer.match_frame")]
+    ViewerMatchFrame {
+        /// A timeline clip to match from, as Alt and a double-click do: an
+        /// id (`c3`), or the clip under a frame of a track (`V1@1m`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<String>,
+        /// The viewer to match from. Default: the viewer with the focus.
+        #[serde(default)]
+        viewer: Option<ViewerMode>,
+        /// Open the clip inside a compound clip (Match Frame to Source
+        /// Clip). From Source Clip: the clip inside the compound clip at the
+        /// source playhead, and the timeline playhead stays.
+        #[serde(default)]
+        inner: bool,
     },
     /// Play the viewer (`speed` < 0 plays backwards). With `viewer`, switch to it first.
     #[serde(rename = "player.play")]
@@ -7406,6 +7652,11 @@ pub enum Request {
     /// between runs. Answers what `gui.state` does.
     #[serde(rename = "gui.timeline")]
     GuiTimeline(TimelineOptions),
+    /// How many seconds the Audio Track mode of the Source Viewer shows
+    /// around the playhead: 0.5, 1, 2, 5, 10, 30 or 60. Answers what
+    /// `gui.state` does.
+    #[serde(rename = "gui.audio_zoom")]
+    GuiAudioZoom { seconds: f64 },
     /// The Trim Editor (spec §8.6): the viewer shows the outgoing clip's
     /// last frame beside the incoming clip's first, over their filmstrips,
     /// while the player is stopped. On the Cut page it shows while an edit
@@ -9216,10 +9467,49 @@ pub struct TimelineOptions {
     /// Display Clip Status.
     #[serde(default)]
     pub status: Option<bool>,
+    /// How a video clip shows its pictures.
     #[serde(default)]
-    pub filmstrips: Option<bool>,
+    pub clip_view: Option<ClipView>,
+    /// Display Audio Waveforms. Off, the audio tracks of the Edit page are
+    /// at their least height.
     #[serde(default)]
     pub waveforms: Option<bool>,
+    /// Display Subtitle Tracks: the Edit page shows the subtitle tracks.
+    #[serde(default)]
+    pub subtitle_tracks: Option<bool>,
+    /// The height of each video track of the open timeline on the Edit
+    /// page, 22 to 300 points. It also sets the tracks with a height of
+    /// their own. Each timeline keeps its own heights.
+    #[serde(default)]
+    pub video_height: Option<f32>,
+    /// The height of each audio track of the open timeline on the Edit
+    /// page, 22 to 300 points. It also sets the tracks with a height of
+    /// their own.
+    #[serde(default)]
+    pub audio_height: Option<f32>,
+    /// Heights of single tracks of the open timeline on the Edit page, 22
+    /// to 300 points, by track id.
+    #[serde(default)]
+    pub track_heights: BTreeMap<String, f32>,
+    /// Where the fixed playhead of the Edit page stands: 0.1 (left) to 0.9
+    /// (right) of the width of the tracks.
+    #[serde(default)]
+    pub fixed_at: Option<f32>,
+    /// Display Non-Rectified Waveforms: each waveform is centered and
+    /// mirrored. Off, it rises from the bottom of the clip.
+    #[serde(default)]
+    pub non_rectified: Option<bool>,
+    /// Display Full Waveforms: the waveform of a clip on an audio track
+    /// fills the clip. Off, the name of the clip has a band of its own.
+    #[serde(default)]
+    pub full_waveforms: Option<bool>,
+    /// Display Waveform Borders: a dark edge around each waveform.
+    #[serde(default)]
+    pub waveform_borders: Option<bool>,
+    /// The zoom of the waveforms, 0.25 to 8. 1 shows full scale at the
+    /// edge of the clip.
+    #[serde(default)]
+    pub waveform_zoom: Option<f32>,
     /// The Boring Detector (decision D31).
     #[serde(default)]
     pub boring: Option<bool>,
@@ -9242,6 +9532,32 @@ pub struct TimelineOptions {
     /// playhead.
     #[serde(default)]
     pub multiview: Option<bool>,
+    /// Show Preview Marks: on the Edit page, three marked points show the
+    /// fourth point that they imply, on the Timeline Ruler or in the jog
+    /// bar of the Source Viewer.
+    #[serde(default)]
+    pub preview_marks: Option<bool>,
+    /// The current flag color, which Mark > Add Flag > Current Selected adds.
+    #[serde(default)]
+    pub flag_color: Option<String>,
+    /// The flag colors that the Edit page timeline hides (View > Show
+    /// Flags). An empty list shows all.
+    #[serde(default)]
+    pub hidden_flags: Option<Vec<String>>,
+}
+
+/// How a video clip of the timeline shows its pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipView {
+    /// A row of its frames along its length.
+    #[default]
+    Filmstrip,
+    /// Its color, with its first frame at its start and its last frame at
+    /// its end. A short clip shows only its first frame.
+    Thumbnail,
+    /// Only its color.
+    None,
 }
 
 /// What Dynamic Trim does with selected clips.
@@ -9433,12 +9749,16 @@ pub enum GuiPanel {
     /// The Inspector tab, in the Media tab's place: the transform, crop
     /// and Dynamic Zoom of the selected clips, as numbers to type or drag.
     Inspector,
-    /// The Keyframes tab, in the Media tab's place: the keyed values of
-    /// the first selected clip.
+    /// The Keyframes tab: the keyed values of the first selected clip. On
+    /// the Edit page it is a panel of its own at the left of the viewers.
+    /// On the other pages it takes the Media tab's place.
     Keyframes,
     /// The keyframe tray under the timeline's tracks: the keyed values of
     /// the first selected clip, on the timeline's time.
     KeyframeTray,
+    /// The Keyframes tab in a window of its own, on the Edit page. Closing
+    /// it puts the tab back in its panel.
+    KeyframeWindow,
     /// The viewer's Transform handles on the selected clip: move, zoom,
     /// stretch and turn its picture.
     Transform,
@@ -9447,6 +9767,9 @@ pub enum GuiPanel {
     /// The viewer's Dynamic Zoom boxes on the selected clip: the start box
     /// and the end box.
     DynamicZoom,
+    /// The viewer's Speed tool on the selected clip: Add Speed Point, the
+    /// speed keyframe buttons, Speed as a multiplier, Duration and Reset.
+    SpeedTool,
     /// The viewer's Color tool on the selected clip: the switch, Auto Color
     /// and Reset of the Auto Color tool of node 1.
     ColorTool,
@@ -9517,6 +9840,10 @@ pub enum GuiPanel {
     /// The Markers tab of the Index of the Edit page: a row for each marker
     /// of the timeline.
     MarkerIndex,
+    /// The Audio Track mode of the Source Viewer of the Edit page: the
+    /// waveform of each sound channel of the open clip, under a line of the
+    /// whole clip. `gui.close` shows the picture again.
+    AudioTrack,
 }
 
 /// The rows that the Edit Index shows.
@@ -9588,7 +9915,7 @@ pub enum IndexColumn {
     Codec,
     SourceFps,
     Resolution,
-    /// The colors of the markers in the clip.
+    /// The colors of the flags of the clip, then those of the markers in it.
     Color,
     /// The notes of the markers in the clip: those of its media, then
     /// those of the timeline.
@@ -9827,8 +10154,8 @@ impl GeneratorSettings {
 /// an adjustment clip, and where.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SourceParams {
-    /// Media id (`m1`). Omitted when `tape`, `generator`, `compound` or
-    /// `adjustment` is set.
+    /// Media id (`m1`). Omitted when `tape`, `generator`, `compound`,
+    /// `timeline` or `adjustment` is set.
     #[serde(default)]
     pub media: String,
     /// A compound clip of the Media tab (by id or name) as the source. It goes
@@ -9836,6 +10163,11 @@ pub struct SourceParams {
     /// with `compound`) pick the part, as for a media item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compound: Option<String>,
+    /// A timeline (by id or name) as the source: it goes in as a nested
+    /// timeline, as a compound clip does. Default: its In to Out, else all
+    /// of it. The open timeline and a timeline that holds it are refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<String>,
     /// Edit the Source Tape In–Out span instead of one media item. Both marks
     /// must be set.
     #[serde(default)]
@@ -9885,6 +10217,11 @@ pub struct SourceParams {
     /// Tracks on Edit off, that sound track is left out.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_tracks: BTreeMap<String, Option<String>>,
+    /// The source has an Out and no In. With a timeline In and Out, the
+    /// source Out goes on the timeline Out, and the timeline marks give the
+    /// length.
+    #[serde(default)]
+    pub backtime: bool,
     /// A part of the Multi Source viewer: the frames left empty before the
     /// clip. `edit.append`, `edit.smart_insert`, `edit.ripple_overwrite` and
     /// `edit.place_on_top` read it. With it, `edit.place_on_top` keeps the
@@ -10113,10 +10450,29 @@ pub struct ProjectSet {
     pub channels: Option<u16>,
     #[serde(default)]
     pub ripple_on: Option<bool>,
+    /// Position Lock of all tracks: an edit that moves a clip left, right or
+    /// to another track, or that ripples, is refused. A delete with `across`
+    /// lifts. Replace, slip, roll, Overwrite, a lift and a trim that leaves
+    /// a gap still work.
+    #[serde(default)]
+    pub position_lock: Option<bool>,
     /// Automation Follows Edit: the automation of an audio track goes with
     /// the clips under it when they move, are copied or are deleted.
     #[serde(default)]
     pub automation_follows_edit: Option<bool>,
+    /// Write or Trim: how a pass of automation recording writes.
+    #[serde(default)]
+    pub automation_mode: Option<crate::automation::RecordMode>,
+    /// The Touch mode of automation recording.
+    #[serde(default)]
+    pub automation_touch: Option<crate::automation::Touch>,
+    /// On Stop: what a pass of automation recording writes after its stop.
+    #[serde(default)]
+    pub automation_on_stop: Option<crate::automation::OnStop>,
+    /// The Enables: the whole list of the controls that automation
+    /// recording writes. An empty list writes none.
+    #[serde(default)]
+    pub automation_enables: Option<Vec<crate::automation::Param>>,
     /// Count record timecode drop-frame: at 29.97, 59.94 and 119.88 (decision D47).
     /// It changes only while the project has no timelines.
     #[serde(default)]
@@ -12387,6 +12743,7 @@ impl Request {
                 | Self::ViewerMarksClear {}
                 | Self::ViewerFrame { .. }
                 | Self::ViewerLoad { .. }
+                | Self::ViewerMatchFrame { .. }
                 | Self::PlayerPlay { .. }
                 | Self::PlayerPause { .. }
                 | Self::PlayerToggle { .. }
@@ -12426,6 +12783,7 @@ impl Request {
                 | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)
+                | Self::GuiAudioZoom { .. }
                 | Self::GuiTrimEditor { .. }
                 | Self::GuiDynamicTrim { .. }
                 | Self::GuiEditTool { .. }
@@ -12505,8 +12863,9 @@ impl Request {
                     | Self::BusList {}
                     | Self::VcaList {}
                     | Self::AutomationList { .. }
+                    | Self::AutomationCopy { .. }
                     | Self::BinsList {}
-                    | Self::MarksGet {}
+                    | Self::MarksGet { .. }
                     | Self::KeyframesList { .. }
                     | Self::KeyframesCopy { .. }
                     | Self::GradeCopy { .. }

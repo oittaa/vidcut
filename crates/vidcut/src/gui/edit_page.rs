@@ -13,6 +13,7 @@ use super::workspace::{BOTTOM_SHARE, Workspace};
 
 const SIDE_WIDTH: f32 = 380.0;
 const SIDE_LEAST: f32 = 260.0;
+const KEYS_WIDTH: f32 = 560.0;
 const MIXER_WIDTH: f32 = 320.0;
 const VIEWERS_LEAST: f32 = 220.0;
 const VIEWER_GAP: f32 = 6.0;
@@ -23,8 +24,8 @@ const OVERWRITE: usize = 1;
 const OVERLAY: [(&str, Option<&str>); 7] = [
     ("Insert", Some("edit.insert")),
     ("Overwrite", Some("edit.overwrite")),
-    ("Replace", None),
-    ("Fit to Fill", None),
+    ("Replace", Some("edit.replace_clip")),
+    ("Fit to Fill", Some("edit.fit_to_fill")),
     ("Place On Top", Some("edit.place_on_top")),
     ("Append at End", Some("edit.append")),
     ("Ripple Overwrite", Some("edit.ripple_overwrite")),
@@ -44,13 +45,33 @@ fn overlay_rows(area: Rect) -> impl Iterator<Item = Rect> {
     })
 }
 
+fn dragged(g: &Gesture) -> Option<(&str, (i64, i64))> {
+    let Gesture::Media {
+        media,
+        range,
+        rest,
+        grab,
+        ..
+    } = g
+    else {
+        return None;
+    };
+    std::iter::once((media.as_str(), *range))
+        .chain(rest.iter().map(|(m, r)| (m.as_str(), *r)))
+        .nth(*grab)
+}
+
 fn overlay_source(g: &Gesture) -> Option<Value> {
-    match g {
-        Gesture::Media { media, range, .. } => Some(json!({
+    if let Some((media, range)) = dragged(g) {
+        return Some(json!({
             "media": media,
             "range": format!("{}f..{}f", range.0, range.1),
-        })),
-        Gesture::Compound { compound, .. } => Some(json!({ "compound": compound })),
+        }));
+    }
+    match g {
+        Gesture::Compound {
+            compound, nested, ..
+        } => Some(super::timeline::gesture::compound_source(compound, *nested)),
         _ => None,
     }
 }
@@ -67,6 +88,10 @@ pub struct EditPage {
     pub left: Option<EditLeft>,
     pub inspector: bool,
     pub source: bool,
+    pub audio_track: bool,
+    pub audio_zoom: usize,
+    pub keyframes: bool,
+    pub key_window: bool,
     pub bin: Bin,
     pub bins: bool,
     pub index: IndexTab,
@@ -78,6 +103,10 @@ impl Default for EditPage {
             left: Some(EditLeft::Media),
             inspector: false,
             source: true,
+            audio_track: false,
+            audio_zoom: super::audio_track::USUAL_SPAN,
+            keyframes: false,
+            key_window: false,
             bin: Bin::Toolbox,
             bins: true,
             index: IndexTab::Edits,
@@ -116,6 +145,8 @@ impl EditPage {
         match panel {
             GuiPanel::Inspector => self.inspector = true,
             GuiPanel::SourceViewer => self.source = true,
+            GuiPanel::AudioTrack => self.audio_track = true,
+            GuiPanel::Keyframes => self.keyframes = true,
             _ => {
                 let Some((left, bin, index)) = Self::place(panel) else {
                     return false;
@@ -136,6 +167,11 @@ impl EditPage {
         match panel {
             GuiPanel::Inspector => self.inspector = false,
             GuiPanel::SourceViewer => self.source = false,
+            GuiPanel::AudioTrack => self.audio_track = false,
+            GuiPanel::Keyframes => {
+                self.keyframes = false;
+                self.key_window = false;
+            }
             _ => {
                 let Some(place) = Self::place(panel) else {
                     return false;
@@ -158,6 +194,8 @@ impl EditPage {
         match panel {
             GuiPanel::Inspector => Some(self.inspector),
             GuiPanel::SourceViewer => Some(self.source),
+            GuiPanel::AudioTrack => Some(self.audio_track),
+            GuiPanel::Keyframes => Some(self.keyframes),
             _ => Self::place(panel).map(|place| self.is_open(place)),
         }
     }
@@ -218,6 +256,13 @@ impl Workspace {
         match self.effects_page.page {
             Page::Edit => self.edit_page.inspector = true,
             _ => self.left = LeftTab::Inspector,
+        }
+    }
+
+    pub(super) fn open_keyframes(&mut self) {
+        match self.effects_page.page {
+            Page::Edit => self.edit_page.keyframes = true,
+            _ => self.left = LeftTab::Keyframes,
         }
     }
 
@@ -283,10 +328,21 @@ impl Workspace {
         if !page.shows(EditLeft::Media) {
             self.pool_gone();
         }
+        let docked = page.keyframes && !page.key_window;
+        if docked {
+            egui::Panel::left("edit-keyframes")
+                .resizable(true)
+                .default_size(KEYS_WIDTH)
+                .min_size(SIDE_LEAST)
+                .frame(theme::card(panel))
+                .show(ui, |ui| {
+                    theme::decorated(ui, Deco::Card, |ui| self.keyframe_panel(ui))
+                });
+        }
         if !self.library_titles_shown() {
             self.end_title_hover();
         }
-        if !self.key_tray {
+        if !self.key_tray && !page.keyframes {
             self.key_editor.leave();
         }
         self.sync_tick();
@@ -318,9 +374,25 @@ impl Workspace {
     }
 
     pub(super) fn overlay_drop(&mut self, item: usize, g: &Gesture) {
+        if OVERLAY[item].1 == Some("edit.replace_clip") {
+            if let Some((media, range)) = dragged(g) {
+                let frame = match self.snap.source_at() {
+                    Some((m, f)) if m == media => f,
+                    _ => range.0,
+                };
+                let source = json!({ "media": media, "source_at": format!("{frame}f") });
+                self.edit_from("edit.replace_clip", vec![source]);
+            }
+            return;
+        }
         if let (Some(method), Some(mut source)) = (OVERLAY[item].1, overlay_source(g)) {
             if method == "edit.ripple_overwrite" {
                 source["keep_marks"] = json!(true);
+            }
+            if let Some((media, _)) = dragged(g)
+                && self.backtimed(media)
+            {
+                source["backtime"] = json!(true);
             }
             self.edit_from(method, vec![source]);
         }

@@ -238,7 +238,12 @@ Timelines (spec §3):
   - `ops::automation::erase` removes the points inside a range. Points at its start and at its end keep the values of the line there.
     - A control with no points gets none.
   - `ops::automation::draw` puts the drawn points in the place of the points from the first to the last drawn frame (`with_drawn`). Of two points on one frame, the later one stays.
-  - The GUI keeps the Pencil, the range and the drag in `AutomationView`.
+  - `ops::automation::copy` gives a `CopiedLine`: the points of one control, with frames from the start of the copy. A copy of a range adds the values of the line at its edges.
+  - `ops::automation::cut` copies, then removes as Delete does. `ops::automation::paste` writes a `CopiedLine` over its frames, with a point one frame before it and one frame after it.
+  - `ops::automation::shifted` moves points by a number of frames. `shift_range` gives the shifts that keep them between the points that do not move.
+  - The GUI keeps the Pencil, the range, the selected points, the row that was clicked last and the drag in `AutomationView`.
+    - A drag of a selected point moves all selected points of the row (`Workspace::move_group`). With all points selected, a drag on the line moves the whole line (`Workspace::trim_line`).
+    - On the Audio page, `Workspace::select_automation`, `nudge_automation`, `copy_automation` and `paste_automation` take Select All, the nudge keys, Copy, Cut and Paste.
     - A drag in the upper half of a row selects a range (`Workspace::automation_pointer`). A drag from a clip edge, a fade or the clip volume line does not.
     - A drag on the line in the range trims it. The preview and the request use `trimmed`.
     - The Pencil puts a point on the frame under the pointer at each move of the pointer. On one frame, the last point stays. The preview uses `with_drawn`.
@@ -250,7 +255,7 @@ Timelines (spec §3):
   - With fader points, `Project::fader_silent` takes only the VCA. `Project::fader_db_at` and `Project::audible_at` give the fader and the mute at a frame, for the meters.
   - `Automation::problem` refuses points out of order and values out of range. `validate::violations` uses it.
   - While a compound clip is open, the edits of `ops::automation` refuse.
-  - An OTIO file carries `Track::automation` in the metadata of the track, and `Timeline::automation` in the metadata of the timeline.
+  - An OTIO file carries `Track::automation` and `Track::automation_armed` in the metadata of the track, and `Timeline::automation` in the metadata of the timeline.
   - An OTIO export of a range writes `Automation::cut`. It keeps the points in the range and moves them by its start.
     - An edge with points past it gets a point with the value there.
   - `render::sound_alone` clears the automation, as it clears the other controls of the track.
@@ -280,6 +285,20 @@ Timelines (spec §3):
       - A clip that holds the same place, as a compound clip, keeps them.
     - A point on the cut between two clips goes with the clip that starts there. The points over other gaps stay.
     - `edit.copy` puts `ops::automation::of_clip` in each `TrackClip`. After `edit.paste` and its ripple, `ops::automation::pasted` puts it under each new clip, while the Automation button is on.
+  - `ops::recording::record` writes a pass of automation recording (`automation.record`). A pass holds the moves of the controls (`Move`): their points and their release.
+    - `Settings` holds the Mode (`RecordMode`), the `Touch`, the `OnStop` and the Enables. `Track::automation_armed` is the arm button.
+    - `recording::latched` tells whether a control records, and whether it latches. It refuses a control with its Enable off, and a track that is not armed while Touch is off.
+    - In Latch, the moves of a control become one run, from the first move to the stop. Between two moves, the last value holds.
+    - In Snap, each move is a run to its release, then a glide to the old line. The runs write one after the other.
+    - A run without a release ends with On Stop. A run writes over the points from its first frame to its end. A point one frame before it keeps the old line.
+    - `Pass::trims` is true for the fader and the pan in Trim. Then a run is a trim curve.
+      - The old line plus the trim gives a value on each frame of the run.
+      - `fitted` keeps the old frames and the fewest points that follow these values on the scale of the ramp.
+    - The glide is the Glide Time in frames (`glide_frames`), one frame at least. `Env::automation_glide_ms` reads the preference.
+    - The GUI keeps the pass in `Recorder`. `Workspace::follow_pass` sends it at the stop, without the moves of controls that `latched` refuses.
+    - During the pass, `follow_pass` plays the fader and the mute through `mixer.preview`.
+    - A pass belongs to the project, the timeline and the open compound clips where its first move was. When they change, `follow_pass` drops the moves.
+    - `recording::written` gives the line of the pass at the playhead. The Mixer and the row of the track show it in red.
   - `Project::fps`, `width`, `height`, `start_tc` and `counts_drop_frame` give the values of the open timeline. `Settings` holds the project's own values.
   - `Project::flat_settings` gives `Settings` with the format of the open timeline. The export, the render cache and ducking use it.
 - A timeline in the project locks the project's frame rate and drop-frame (`project_set`). A timeline with its own settings changes them only while it has no clips (`ops::timelines::set`).
@@ -448,6 +467,30 @@ Multicam clips:
 - The OTIO export writes the `Sequence Type` "Multicam Clip" and the angle of each clip (`compound_item`).
   - The import reads such a `Stack` with an angle as a multicam clip (`angle_of`). `multicam_name` takes the angle's name off the name of the clip.
 
+Nested timelines:
+
+- `Clip::compound` holds the id of a timeline (`t<N>`) for a nested timeline.
+- `Project.nested` holds one `Compound` for each timeline. The file leaves them out.
+  - `ops::nested::synced` makes them on load, after each request, after each command of `apply` and after each undo step (`undo_step`).
+  - Each has the id, the name, the tracks, the markers, the frame rate and the start timecode of its timeline.
+  - `frames` is the end of the timeline, or `Timeline::nested_end` when that is later. It is also at least the last frame that a nested clip shows.
+- `ops::nested::ends_kept` sets `Timeline::nested_end` after each request and after each command of `apply`, before `ops::nested::synced`.
+  - When a timeline that a nested clip holds gets shorter, `nested_end` keeps the earlier `frames`. Its nested clips can then trim out to there.
+  - It reads the earlier `frames` from `Project.nested`. The undo steps do not call it. The undo of a request gives back its `nested_end`.
+  - With a `Compound`, the code of compound clips does the edits, the trims, the linked sound and `edit.decompose`. It also gives the OTIO `Stack`.
+- OTIO import first makes a compound clip of each `Stack`. `ops::nested::adopted` then moves each one with the `Sequence Type` `Timeline Clip` into a new timeline.
+- `Project::compound` finds a compound clip or a nested timeline. `Project::source_compound` finds one that a source can take: a compound clip in the pool or a nested timeline.
+- `Project::pool_compounds` and `Project::pooled_compound` give only the compound clips in the pool.
+- `Project::compound_sheet` gives the live tracks of the open timeline for its `Compound`.
+- `render::plan_lanes` first calls `ops::nested::lowered`. It puts the nested timelines among the compound clips of a copy of the project.
+- `SourceParams` takes `timeline`. `ops::nested::placeable` refuses the open timeline and a timeline that holds it.
+- `ops::compound::open_ids` puts the open timeline among the open compound clips. The cycle checks then refuse a timeline in itself.
+  - `ops::compound::open_sequence_ids` and `ops::compound::check_imported_no_cycle` use only the open compound clips. An OTIO import makes new copies of its nested timelines. These copies cannot hold the open timeline.
+- `timeline.delete` calls `ops::nested::offline`. It makes each nested clip of a deleted timeline a clip with no media: `Generator::Carried` with a `MissingReference` that has the name of the timeline.
+- `ops::compound::open_clip` opens the timeline of a nested clip with `ops::timelines::open`.
+- `put_back` gives the clips of a nested timeline new ids, as `timeline.duplicate` does.
+- In the GUI, `Gesture::Compound` with `nested` sends `timeline`. `pooled_timelines` starts the drag of a timeline from the Media tab.
+
 Media fields:
 
 - `camera` is the name of the camera, as text (spec §3). The file does not give it, and `media.set` sets it.
@@ -577,6 +620,14 @@ Ranges and resolution:
 - The GUI sends no `range` for media (`edit_from`). The core then reads `Media.marks`, and it can tell source marks from no marks.
 - The GUI sends `range` for a generator with marks. Why: its marks are in the live session, not in the project.
 
+## Replace
+
+`ops::replace_clip` holds `edit.replace_clip`. The behavior is in [spec §7.2](../spec/edit-functions.md#72-edit-functions).
+
+- The editor gives it all of the media as the source, and the timeline frame of `source_at` (`aligned`).
+- `home` gives the target track. The timeline marks, the clip at `at` on that track, or all of the media give the span.
+- The source range is the span, moved to put `aligned` on `at`. `ops::overwrite_block` then writes it.
+
 ## Close Up
 
 `ops::close_up` holds `edit.close_up`. The behavior is in [spec §7.2](../spec/edit-functions.md#72-edit-functions).
@@ -695,11 +746,19 @@ Relinking:
 - `ops::delete` of a Track 1 clip closes the last part of the gap that is empty on all tracks (`empty_run`) ([spec §8.4](../spec/editing.md#84-delete-pp-721-724725)).
   - The clips of other tracks from the end of that part move back with Track 1. `follow::follow` skips them (`placed`).
   - `follow::Edit::kept` holds the spans of the deleted clips. The other clips of other tracks that start there stay where they are.
-  - With `across`, `ops::delete` takes each span of the clips out of every unlocked track (`take_out`).
-  - `ops::delete` and `ops::close_gap` return the spans that they take out. `edit.delete`, `edit.cut` and `edit.close_gap` return the new `playhead`. `editor::moved_to` gives it to the GUI.
-    - `ops::past_cuts` moves the playhead for `edit.delete` with `across` and for `edit.close_gap` ([spec §8.4](../spec/editing.md#84-delete-pp-721-724725)).
-    - `ops::back_by` moves it for `edit.delete` without `across` and for `edit.cut`. For `edit.delete`, `ops::first_start` gives the frame that it does not go before.
+  - With `across`, `ops::delete` takes each span of the clips out of the unlocked tracks (`take_out`). A track takes part when it has one of the clips, Sync Lock or Auto Select.
+  - Under `ops::position_held`, `ops::delete` with `across` lifts.
+  - `edit.cut` with `across` is Ripple Cut. It deletes with `across` after the copy.
+  - `ops::auto_select_tracks` moves the copied clips of each kind to the tracks with Auto Select on, before a paste of the Edit page.
+  - `ops::paste_across` is Paste Insert of the Edit page. It opens each track with Auto Select or Sync Lock on, and each track that takes a pasted clip (`open_all`). Then it pastes.
+  - `ops::delete_gaps` finds the gaps that are empty on all tracks. It takes each one out of the unlocked tracks with Sync Lock on (`take_out`).
+  - `ops::delete`, `ops::close_gap` and `ops::delete_gaps` return the spans that they take out. `edit.delete`, `edit.cut`, `edit.close_gap` and `edit.delete_gaps` return the new `playhead`.
+    - `editor::moved_to` gives it to the GUI.
+    - `ops::past_cuts` moves the playhead for `edit.delete` and `edit.cut` with `across`, `edit.close_gap` and `edit.delete_gaps` ([spec §8.4](../spec/editing.md#84-delete-pp-721-724725)).
+    - `editor::deleted_playhead` gives the rule of `across` to `edit.delete` and `edit.cut`.
+    - `ops::back_by` moves it for `edit.delete` and `edit.cut` without `across`. For `edit.delete`, `ops::first_start` gives the frame that it does not go before.
   - `ops::nudge` moves clips with no ripple. With `attached`, `follow::follow` moves the clips over a moved V1 clip, and skips the moved clips (`placed`).
+  - `ops::slide` calls `follow::follow` after a slide on V1 only with `attached`. Off the Edit page, the GUI sends `attached`.
 - `remap` maps each frame of a cue. A frame survives when it has a place, and the next frame does not land on the same place.
 - The surviving frames, in runs, are the new spans of the cue. The first span keeps the id of the cue, and the other spans get new ids.
 - The frame of each word goes through the same mapping. A word on a removed frame starts on the next kept frame. Each span counts its words from its own start.

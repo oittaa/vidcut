@@ -7,6 +7,7 @@ pub mod gesture;
 pub mod paint;
 pub mod smart;
 pub mod tools;
+mod view;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,9 +21,10 @@ use vidcut_core::model::{
     ADAPTIVE_MOST, Clip, ClipCache, ClipRetime, Ease, PictureTool, PictureTransition, Project,
     Speed, Track, TrackFormat, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
 };
+use vidcut_core::ops::implied::Implied;
 use vidcut_core::ops::{self, Edge, MAIN};
 use vidcut_core::render_cache::Part;
-use vidcut_core::request::{EditTool, Page, ViewerMode};
+use vidcut_core::request::{ClipView, EditTool, Page, ViewerMode};
 use vidcut_core::shortcuts::Action;
 
 use crate::gui::compound::NewCompound;
@@ -31,7 +33,7 @@ use crate::gui::subclip::NewSubclip;
 use crate::gui::theme;
 use crate::gui::workspace::{Workspace, dim};
 use crate::live::PlayerId;
-use geometry::{Hit, MARK_BAND, NEW_TRACK_STRIP, Rows, Scale, Snap, hit_rows};
+use geometry::{Heights, Hit, MARK_BAND, NEW_TRACK_STRIP, Rows, Scale, Snap, hit_rows};
 use gesture::{Ctx, Drag, Gesture, HELD_FRAME, Preview, swipe};
 use paint::{Assets, Look};
 
@@ -99,6 +101,25 @@ pub(crate) fn gap_at(t: &Track, f: i64) -> Option<(i64, i64)> {
     Some((prev.unwrap_or(0), next))
 }
 
+const GAP_EDGE: f32 = 10.0;
+
+fn gap_grab(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> Option<Gesture> {
+    let row = rows.at(pos.y)?;
+    let t = p.track(&row.track)?;
+    let (a, b) = gap_at(t, scale.frame(pos.x).floor() as i64)?;
+    let near = |x: i64| (pos.x - scale.xf(x)).abs() <= GAP_EDGE;
+    let edge = match (near(a), near(b)) {
+        (_, true) => Edge::Tail,
+        (true, false) => Edge::Head,
+        (false, false) => return None,
+    };
+    Some(Gesture::GapTrim {
+        track: t.id.clone(),
+        gap: (a, b),
+        edge,
+    })
+}
+
 pub(crate) fn ripples(p: &Project, clip: &str) -> bool {
     p.find_clip(clip).is_some_and(|(ti, ci)| {
         let start = p.tracks[ti].clips[ci].start;
@@ -116,6 +137,37 @@ fn blade_at(p: &Project, id: &str, scale: &Scale, x: f32, playhead: Option<i64>)
     p.clip(id)
         .filter(|c| c.start < at && at < c.end())
         .map(|_| at)
+}
+
+fn linked_edits(p: &Project, found: Vec<EditSel>) -> Vec<EditSel> {
+    let mut out = found.clone();
+    for e in &found {
+        let Some(t) = p.track(&e.track.id()) else {
+            continue;
+        };
+        for c in t
+            .clips
+            .iter()
+            .filter(|c| c.start == e.at || c.end() == e.at)
+        {
+            let head = c.start == e.at;
+            for id in p.tied(&c.id) {
+                let (Some(x), Some(track)) = (p.clip(&id), TrackRef::of_clip(p, &id)) else {
+                    continue;
+                };
+                let at = if head { x.start } else { x.end() };
+                let s = EditSel {
+                    at,
+                    side: Side::Both,
+                    track,
+                };
+                if !out.iter().any(|y| y.same(&s)) {
+                    out.push(s);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn hit_edit(p: &Project, what: &Hit) -> Option<EditSel> {
@@ -276,7 +328,7 @@ impl TrackRef {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
     pub fixed_playhead: bool,
@@ -287,8 +339,14 @@ pub struct Options {
     pub names: bool,
     pub durations: bool,
     pub status: bool,
-    pub filmstrips: bool,
+    pub clip_view: ClipView,
     pub waveforms: bool,
+    pub subtitle_tracks: bool,
+    pub fixed_at: f32,
+    pub non_rectified: bool,
+    pub full_waveforms: bool,
+    pub waveform_borders: bool,
+    pub waveform_zoom: f32,
     pub ppf: f64,
     pub boring: bool,
     pub boring_secs: f64,
@@ -298,6 +356,9 @@ pub struct Options {
     pub extend_beyond: bool,
     pub exclusive_solo: bool,
     pub multiview: bool,
+    pub preview_marks: bool,
+    pub flag_color: String,
+    pub hidden_flags: Vec<String>,
 }
 
 impl Default for Options {
@@ -311,8 +372,14 @@ impl Default for Options {
             names: true,
             durations: true,
             status: true,
-            filmstrips: true,
+            clip_view: ClipView::Filmstrip,
             waveforms: true,
+            subtitle_tracks: true,
+            fixed_at: 0.5,
+            non_rectified: true,
+            full_waveforms: true,
+            waveform_borders: false,
+            waveform_zoom: 1.0,
             ppf: 4.0,
             boring: false,
             boring_secs: 30.0,
@@ -322,6 +389,9 @@ impl Default for Options {
             extend_beyond: false,
             exclusive_solo: false,
             multiview: true,
+            preview_marks: true,
+            flag_color: ops::MARKER_COLORS[0].to_string(),
+            hidden_flags: Vec::new(),
         }
     }
 }
@@ -340,6 +410,9 @@ pub struct TimelineView {
     pub snap_flipped: bool,
     pub scroll: f64,
     pub rows_lift: f32,
+    pub heights: HashMap<String, view::TrackHeights>,
+    pub resizing: Option<(String, f32)>,
+    pub placing_playhead: bool,
     pub drag: Option<ActiveDrag>,
     pub edit: Option<EditSel>,
     pub edits: Vec<EditSel>,
@@ -385,6 +458,7 @@ pub struct TimelineView {
     pub boring_dialog: Option<(f64, i64)>,
     pub dynamic: Option<tools::Dynamic>,
     pub tool: EditTool,
+    pub tool_hold: Option<(Action, EditTool, bool)>,
     pub strip_drag: Option<(EditSel, i64)>,
     pub landing: Option<(i64, Instant, i64)>,
     pub heard: bool,
@@ -418,6 +492,9 @@ impl Default for TimelineView {
             snap_flipped: false,
             scroll: 0.0,
             rows_lift: 0.0,
+            heights: HashMap::new(),
+            resizing: None,
+            placing_playhead: false,
             drag: None,
             edit: None,
             trim_open: false,
@@ -464,6 +541,7 @@ impl Default for TimelineView {
             boring_dialog: None,
             dynamic: None,
             tool: EditTool::Selection,
+            tool_hold: None,
             strip_drag: None,
             landing: None,
             heard: false,
@@ -629,6 +707,8 @@ const UPPER_OTHER: f32 = 18.0;
 const LOWER_ROWS: [f32; 3] = [130.0, 80.0, 60.0];
 const LOWER_SUBTITLE: f32 = 40.0;
 const LOWER_SUBTITLE_MINIMIZED: f32 = 22.0;
+const LEAST_ROW: f32 = 22.0;
+const PICTURES_LEAST: f32 = 40.0;
 const LOWER_RULER: f32 = 30.0;
 const AUDIO_PAGE_ROW: f32 = 96.0;
 const TRAY_GAP: f32 = 4.0;
@@ -642,15 +722,18 @@ const EDGE_GLOW: f32 = 0.68;
 
 mod icon {
     pub use egui_phosphor::regular::{
-        ARROWS_IN_LINE_HORIZONTAL as DYNAMIC_TRIM, ARROWS_IN_LINE_VERTICAL as SHRINK,
-        ARROWS_LEFT_RIGHT as RIPPLE, ARROWS_OUT_LINE_VERTICAL as ENLARGE,
+        ARROW_SQUARE_IN as INSERT_CLIP, ARROWS_IN_LINE_HORIZONTAL as DYNAMIC_TRIM,
+        ARROWS_IN_LINE_VERTICAL as SHRINK, ARROWS_LEFT_RIGHT as RIPPLE,
+        ARROWS_OUT_LINE_HORIZONTAL as SYNC_LOCK, ARROWS_OUT_LINE_VERTICAL as ENLARGE,
         BOOKMARK_SIMPLE as MARKER, BRACKETS_SQUARE as TRIM_TOOL, CARET_DOWN as CLIP_FILTER,
         CURSOR as SELECTION_TOOL, DIAMONDS_FOUR as KEYFRAMES, EYE as VIDEO_ON,
         EYE_SLASH as VIDEO_OFF, FILM_STRIP as VIDEO_ONLY, KNIFE as BLADE_TOOL,
-        LIST_PLUS as TIMELINE_ACTIONS, LOCK_SIMPLE as LOCKED, LOCK_SIMPLE_OPEN as UNLOCKED,
-        MAGNET as SNAP, MUSIC_NOTES as AUDIO_ONLY, PENCIL_SIMPLE as EDIT_ACTIONS,
-        SCISSORS as SPLIT, SLIDERS_HORIZONTAL as TIMELINE_OPTIONS, SPEAKER_HIGH as AUDIO_ON,
-        SPEAKER_SLASH as AUDIO_OFF,
+        LAYOUT as VIEW_OPTIONS, LINK as LINKED, LINK_BREAK as UNLINKED,
+        LIST_PLUS as TIMELINE_ACTIONS, LOCK_KEY as POSITION_LOCK, LOCK_SIMPLE as LOCKED,
+        LOCK_SIMPLE_OPEN as UNLOCKED, MAGNET as SNAP, MUSIC_NOTES as AUDIO_ONLY,
+        PENCIL_SIMPLE as EDIT_ACTIONS, SCISSORS as SPLIT, SLIDERS_HORIZONTAL as TIMELINE_OPTIONS,
+        SPEAKER_HIGH as AUDIO_ON, SPEAKER_SLASH as AUDIO_OFF, SWAP as REPLACE_CLIP,
+        TRAY_ARROW_DOWN as OVERWRITE_CLIP,
     };
 }
 
@@ -670,7 +753,8 @@ fn tracks_least(p: &Project, one: bool) -> f32 {
 }
 
 fn icon_toggle(ui: &mut egui::Ui, icon: &str, name: &str, on: bool) -> egui::Response {
-    let r = ui.add(egui::Button::selectable(on, RichText::new(icon).size(15.0)));
+    let size = (ui.max_rect().width() - 4.0).clamp(11.0, 15.0);
+    let r = ui.add(egui::Button::selectable(on, RichText::new(icon).size(size)));
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
     r
 }
@@ -715,11 +799,79 @@ fn format_label(ui: &egui::Ui, at: Rect, t: &Track) {
         );
 }
 
+fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
+    let mut picked = None;
+    if ui
+        .add(egui::Button::selectable(current.is_none(), "Default Color"))
+        .clicked()
+    {
+        picked = Some(String::new());
+    }
+    for (name, [r, g, b]) in ops::track_colors() {
+        let title = theme::color_title(name);
+        let clicked = ui
+            .horizontal(|ui| {
+                let (swatch, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+                let color = egui::Color32::from_rgb(*r, *g, *b);
+                ui.painter().rect_filled(swatch, 2.0, color);
+                ui.add(egui::Button::selectable(current == Some(*name), title))
+                    .clicked()
+            })
+            .inner;
+        if clicked {
+            picked = Some(name.to_string());
+        }
+    }
+    picked
+}
+
+fn track_title(t: &Track) -> String {
+    t.name.clone().unwrap_or_else(|| match t.kind {
+        TrackKind::Video => format!("Video {}", t.number()),
+        TrackKind::Audio => format!("Audio {}", t.number()),
+    })
+}
+
+fn every_track(p: &Project, kind: Option<TrackKind>, field: &str, on: bool, label: &str) -> Value {
+    let commands: Vec<Value> = (p.tracks.iter())
+        .filter(|x| kind.is_none_or(|k| x.kind == k))
+        .map(|x| {
+            let mut params = json!({ "track": x.id });
+            params[field] = json!(on);
+            json!({ "method": "track.set", "params": params })
+        })
+        .collect();
+    json!({ "commands": commands, "label": label })
+}
+
+fn kind_title(kind: TrackKind) -> &'static str {
+    match kind {
+        TrackKind::Video => "All Video Tracks",
+        TrackKind::Audio => "All Audio Tracks",
+    }
+}
+
 fn header_button(ui: &mut egui::Ui, at: Rect, icon: &str, name: &str, lit: bool) -> egui::Response {
     let r = ui.put(
         at,
         egui::Button::selectable(lit, RichText::new(icon).size(13.0)),
     );
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, lit, name));
+    r
+}
+
+fn colored_header_button(
+    ui: &mut egui::Ui,
+    at: Rect,
+    icon: &str,
+    name: &str,
+    (lit, red): (bool, bool),
+) -> egui::Response {
+    if !red {
+        return header_button(ui, at, icon, name, lit);
+    }
+    let text = RichText::new(icon).size(13.0).color(theme::colors().error);
+    let r = ui.put(at, egui::Button::selectable(lit, text));
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, lit, name));
     r
 }
@@ -777,6 +929,12 @@ fn options_path() -> std::path::PathBuf {
 }
 
 impl Options {
+    fn shown_flags(&self) -> u16 {
+        (ops::MARKER_COLORS.iter().enumerate())
+            .filter(|(_, c)| !self.hidden_flags.iter().any(|h| h == *c))
+            .fold(0, |shown, (i, _)| shown | 1 << i)
+    }
+
     pub fn load() -> Self {
         std::fs::read_to_string(options_path())
             .ok()
@@ -806,6 +964,10 @@ impl Workspace {
         self.timeline.options.linked_selection || self.effects_page.page == Page::Cut
     }
 
+    fn paired_rows(&self) -> bool {
+        self.linked_selection() && self.effects_page.page != Page::Edit
+    }
+
     fn volume_shown(&self) -> bool {
         self.effects_page.page != Page::Cut
     }
@@ -820,12 +982,18 @@ impl Workspace {
             names: o.names,
             durations: o.durations,
             status: o.status,
-            filmstrips: o.filmstrips,
+            clip_view: o.clip_view,
             waveforms: o.waveforms,
+            wave: self.wave_look(),
+            below: self.effects_page.page == Page::Edit,
             target: false,
             fades: self.fades_shown(),
             lanes: self.effects_page.page == Page::Audio,
             volume: self.volume_shown(),
+            flags: match self.effects_page.page {
+                Page::Edit => o.shown_flags(),
+                _ => 0,
+            },
         }
     }
 
@@ -908,7 +1076,7 @@ impl Workspace {
 
     fn tool_count(&self) -> usize {
         match self.edit_tool() {
-            Some(_) => 7,
+            Some(_) => 6,
             None => 6,
         }
     }
@@ -928,22 +1096,18 @@ impl Workspace {
     pub(crate) fn timeline_wanted(&mut self) -> Option<f32> {
         let p = self.shown_project()?;
         let upper = upper_height(&p, self.one_timeline());
-        let [v1, video, audio] = LOWER_ROWS;
-        let subtitle = if self.timeline.options.minimize_subtitles {
-            LOWER_SUBTITLE_MINIMIZED
-        } else {
-            LOWER_SUBTITLE
-        };
+        let edit_rows = self.effects_page.page == Page::Edit;
         let rows: f32 = p
             .tracks
             .iter()
             .map(|t| match t.kind {
-                TrackKind::Audio => audio,
-                _ if t.id == MAIN => v1,
-                _ => video,
+                _ if edit_rows => self.row_height(t),
+                TrackKind::Audio => LOWER_ROWS[2],
+                _ if t.id == MAIN => LOWER_ROWS[0],
+                _ => LOWER_ROWS[1],
             })
             .sum::<f32>()
-            + subtitle * p.subtitles.len() as f32;
+            + self.subtitle_row().unwrap_or(0.0) * p.subtitles.len() as f32;
         let bar = if p.compound_path.is_empty() {
             0.0
         } else {
@@ -1047,21 +1211,29 @@ impl Workspace {
                     pos2(upper_rect.left(), upper_ruler.bottom() + 1.0),
                     upper_rect.max,
                 ),
-                [UPPER_TRACK, UPPER_OTHER, UPPER_OTHER, UPPER_OTHER],
+                Heights {
+                    of: &|t| match t.id == MAIN {
+                        true => UPPER_TRACK,
+                        false => UPPER_OTHER,
+                    },
+                    subtitle: Some(UPPER_OTHER),
+                    fit: true,
+                },
                 4.0,
                 0.0,
                 None,
                 0.0,
-                self.linked_selection(),
+                self.paired_rows(),
             ),
         };
         let lower_ruler = Rect::from_min_size(content.min, vec2(content.width(), LOWER_RULER));
-        let [v1_h, video_h, audio_h] = LOWER_ROWS;
-        let subtitle_h = if self.timeline.options.minimize_subtitles {
-            LOWER_SUBTITLE_MINIMIZED
-        } else {
-            LOWER_SUBTITLE
+        let edit_rows = self.effects_page.page == Page::Edit;
+        let cut_rows = |t: &Track| match t.kind {
+            TrackKind::Audio => LOWER_ROWS[2],
+            _ if t.id == MAIN => LOWER_ROWS[0],
+            _ => LOWER_ROWS[1],
         };
+        let edit_height = |t: &Track| self.row_height(t);
         let rows_area = Rect::from_min_max(
             pos2(content.left(), lower_ruler.bottom() + 2.0),
             content.max,
@@ -1077,12 +1249,17 @@ impl Workspace {
             false => Rows::layout(
                 shape,
                 rows_area,
-                [v1_h, video_h, audio_h, subtitle_h],
-                22.0,
+                Heights {
+                    of: if edit_rows { &edit_height } else { &cut_rows },
+                    subtitle: self.subtitle_row(),
+                    fit: !edit_rows,
+                },
+                LEAST_ROW,
                 NEW_TRACK_STRIP,
-                self.timeline.enlarged.as_deref(),
+                (self.timeline.enlarged.as_deref())
+                    .filter(|_| self.effects_page.page != Page::Edit),
                 self.timeline.rows_lift,
-                self.linked_selection(),
+                self.paired_rows(),
             ),
         };
         self.timeline.rows_lift = self.timeline.rows_lift.min(lower.overflow(NEW_TRACK_STRIP));
@@ -1163,6 +1340,10 @@ impl Workspace {
             ..assets
         };
         let look = self.look();
+        let preview_mark = (self.preview_mark(drawn))
+            .map(|(_, i)| i)
+            .filter(|i| i.on_timeline())
+            .map(|i| i.frame());
         let smart = (end > 0).then(|| {
             let at = ops::nearest_edit(drawn, playhead);
             self.timeline.smart.smart(ui.ctx(), drawn, at, playhead)
@@ -1199,6 +1380,7 @@ impl Workspace {
                 &upper_scale,
                 drawn,
                 smart.as_ref(),
+                preview_mark,
                 true,
             );
             paint::cache_line(&painter, upper_ruler, &upper_scale, cache_line);
@@ -1220,7 +1402,7 @@ impl Workspace {
                     continue;
                 };
                 let compact = Look {
-                    filmstrips: false,
+                    clip_view: ClipView::None,
                     waveforms: false,
                     durations: false,
                     fades: false,
@@ -1301,6 +1483,7 @@ impl Workspace {
                 &lower_scale,
                 drawn,
                 smart.as_ref(),
+                preview_mark,
                 false,
             );
             paint::cache_line(&ruler_painter, lower_ruler, &lower_scale, cache_line);
@@ -1322,7 +1505,10 @@ impl Workspace {
                     continue;
                 };
                 let look = Look {
-                    filmstrips: look.filmstrips && row.rect.rect.height() >= 40.0,
+                    clip_view: match row.rect.rect.height() >= PICTURES_LEAST {
+                        true => look.clip_view,
+                        false => ClipView::None,
+                    },
                     durations: look.durations && row.rect.rect.height() >= 40.0,
                     target: self.is_target(&row.track),
                     ..look
@@ -1388,7 +1574,14 @@ impl Workspace {
         headers.set_clip_rect(rows_clip.intersect(ui.clip_rect()));
         match audio_page {
             true => self.audio_headers(&mut headers, lower_rect, &layout.lower, &p),
-            false => self.track_headers(&mut headers, lower_rect, &layout.lower, &p),
+            false => {
+                self.track_headers(&mut headers, lower_rect, &layout.lower, &p);
+                let header = Rect::from_min_max(
+                    lower_rect.min,
+                    pos2(content.left() - 1.0, lower_rect.bottom()),
+                );
+                self.track_dividers(&headers, header, &layout.lower, &p);
+            }
         }
         self.row_scrollbar(ui, &layout.lower);
         let upper_box =
@@ -1418,6 +1611,10 @@ impl Workspace {
                 Gesture::Roll { .. } | Gesture::AudioRoll { .. } | Gesture::Fade { .. } => {
                     Some(paint::TrimPointer::Roll)
                 }
+                Gesture::GapTrim { edge, .. } => Some(match edge {
+                    Edge::Head => paint::TrimPointer::Start,
+                    Edge::Tail => paint::TrimPointer::End,
+                }),
                 Gesture::Edits { lead, .. } => Some(match lead.side {
                     Side::In => paint::TrimPointer::Start,
                     Side::Out => paint::TrimPointer::End,
@@ -1431,7 +1628,7 @@ impl Workspace {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
                     None
                 }
-                Gesture::Mark { .. } | Gesture::Marker { .. } => {
+                Gesture::Mark { .. } | Gesture::Marker { .. } | Gesture::PreviewMark { .. } => {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     None
                 }
@@ -1469,6 +1666,7 @@ impl Workspace {
             && !on_stripe
             && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
         {
+            let preview = self.preview_mark(&p);
             for (rows, scale, area, ruler) in [
                 (&layout.upper, &upper_scale, upper_rect, upper_ruler),
                 (&layout.lower, &lower_scale, content, lower_ruler),
@@ -1476,7 +1674,7 @@ impl Workspace {
                 if !area.contains(pos) {
                     continue;
                 }
-                if mark_grab(&p, ruler, scale, pos).is_some() {
+                if mark_grab(&p, ruler, scale, pos, preview.as_ref()).is_some() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     continue;
                 }
@@ -1652,14 +1850,16 @@ impl Workspace {
                 !is_upper && self.stripe_press(ui, resp, &p, &layout.lower, &layout.lower_scale);
             let automated =
                 !is_upper && audio_page && self.automation_pointer(ui, resp, &p, &layout);
-            if resp.drag_started() && !striped && !automated {
+            let viewed = !is_upper && self.view_drag(ui, resp, &p, &layout, now);
+            if resp.drag_started() && !striped && !automated && !viewed {
                 self.start_drag(ui, &p, is_upper, &layout);
             }
             self.wheel(ui, resp, &p, is_upper, &layout, now);
-            if !striped && !automated {
+            if !striped && !automated && !viewed {
                 self.clicks(ui, resp, &p, is_upper, &layout);
             }
         }
+        self.pointer_playhead(ui, &p, &layout);
         self.scroll_rows(ui, rows_clip, &layout.lower);
         self.end_swipe(ui.ctx(), now);
         self.run_drag(ui, &p, &layout, now);
@@ -1754,7 +1954,7 @@ impl Workspace {
     fn lower_scale(&mut self, content: Rect, playhead: f64) -> Scale {
         let ppf = self.timeline.options.ppf;
         if self.timeline.options.fixed_playhead {
-            return Scale::anchored(content.center().x, playhead, ppf);
+            return Scale::anchored(self.fixed_x(content), playhead, ppf);
         }
         let visible = f64::from(content.width()) / ppf;
         let first = self.timeline.scroll;
@@ -1782,29 +1982,67 @@ impl Workspace {
                     T::Automation,
                     T::FollowsEdit,
                     T::Pencil,
+                    T::Recording,
                 ],
                 vidcut_core::request::Page::Audio => &[T::Title, T::Monitor, T::Automation],
+                vidcut_core::request::Page::Edit => &[
+                    T::ViewOptions,
+                    T::Title,
+                    T::Insert,
+                    T::Overwrite,
+                    T::Replace,
+                    T::Snap,
+                    T::Linked,
+                    T::PositionLock,
+                    T::Flag,
+                ],
                 _ => &[T::Title],
             },
             fill: None,
             right: &[T::Marks, T::ZoomOut, T::ZoomIn, T::Summary],
-            leaving: &[T::Marks, T::Summary, T::ZoomOut, T::ZoomIn],
+            leaving: &[
+                T::Marks,
+                T::Summary,
+                T::ZoomOut,
+                T::ZoomIn,
+                T::Flag,
+                T::PositionLock,
+                T::Linked,
+                T::Snap,
+                T::Replace,
+                T::Overwrite,
+                T::Insert,
+            ],
             group: |t| match t {
-                T::Title
+                T::ViewOptions
+                | T::Title
                 | T::Render
                 | T::Clips
                 | T::Filter
                 | T::Monitor
                 | T::Automation
                 | T::FollowsEdit
-                | T::Pencil => 0,
+                | T::Pencil
+                | T::Recording => 0,
                 T::Marks | T::ZoomOut | T::ZoomIn => 1,
                 T::Summary => 2,
+                T::Insert | T::Overwrite | T::Replace => 3,
+                T::Snap | T::Linked | T::PositionLock => 4,
+                T::Flag => 5,
             },
         };
         ui.horizontal(|ui| {
             self.fit_row(ui, row, |ws, ui, t| match t {
                 T::Title => ui.label(RichText::new("Timeline").strong()),
+                T::ViewOptions => {
+                    let glyph = RichText::new(icon::VIEW_OPTIONS).size(15.0);
+                    let r = ui.menu_button(glyph, |ui| ws.view_options_menu(ui));
+                    r.response.on_hover_text("Timeline View Options")
+                }
+                T::Insert | T::Overwrite | T::Replace | T::Snap | T::Linked | T::PositionLock => {
+                    ws.edit_tools(ui, p, t)
+                }
+                T::Flag => ws.flag_tool(ui),
                 T::Render => ws.render_range_menu(ui),
                 T::Clips => {
                     let r = ui.selectable_label(!ws.export.hide_clips, "Clips");
@@ -1850,6 +2088,7 @@ impl Workspace {
                     }
                     r
                 }
+                T::Recording => ws.recording_menu(ui, p),
                 T::Summary => ui.label(dim(format!(
                     "{} clips, {}",
                     p.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
@@ -2013,6 +2252,52 @@ impl Workspace {
                 }
             }
         });
+    }
+
+    fn empty_source_slot(
+        &mut self,
+        ui: &mut egui::Ui,
+        at: Rect,
+        t: &Track,
+        rows: &[(String, String)],
+    ) {
+        let want = match t.kind {
+            TrackKind::Video => "V1",
+            TrackKind::Audio => "A1",
+        };
+        if rows.iter().all(|(id, _)| id != want) {
+            return;
+        }
+        let r = ui.interact(at, egui::Id::unique(("source-slot", &t.id)), Sense::click());
+        let name = format!("Source Slot {}", t.id);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        r.context_menu(|ui| {
+            if ui.button(want).clicked() {
+                self.target = (t.id != MAIN).then(|| t.id.clone());
+                ui.close();
+            }
+        });
+    }
+
+    fn track_name_edit(&mut self, ui: &mut egui::Ui, t: &Track) {
+        let field = egui::Id::unique(("track-name", &t.id));
+        let Some((_, text)) = self.timeline.track_naming.as_mut() else {
+            return;
+        };
+        let r = ui.add(
+            egui::TextEdit::singleline(text)
+                .id(field)
+                .font(egui::TextStyle::Small)
+                .desired_width(f32::INFINITY),
+        );
+        if r.has_focus() {
+            return;
+        }
+        let text = text.trim().to_string();
+        self.timeline.track_naming = None;
+        if !ui.input(|i| i.key_pressed(egui::Key::Escape)) && text != track_title(t) {
+            self.send("track.set", json!({ "track": t.id, "name": text }));
+        }
     }
 
     fn source_only_rows(
@@ -2187,18 +2472,83 @@ impl Workspace {
         {
             self.send("markers.add", json!({ "at": self.snap.timeline.position }));
         }
-        if icon_toggle(&mut tool(ui), icon::SNAP, "Snap", self.snapping())
-            .on_hover_text("Snap")
-            .clicked()
+        if self.edit_tool().is_none()
+            && icon_toggle(&mut tool(ui), icon::SNAP, "Snap", self.snapping())
+                .on_hover_text("Snap")
+                .clicked()
         {
-            self.timeline.options.snapping = !self.timeline.options.snapping;
-            self.timeline.options.save();
+            self.toggle_snap();
         }
         if icon_toggle(&mut tool(ui), icon::KEYFRAMES, "Keyframes", self.key_tray)
             .on_hover_text("Keyframes")
             .clicked()
         {
             self.key_tray = !self.key_tray;
+        }
+    }
+
+    fn toggle_snap(&mut self) {
+        self.timeline.options.snapping = !self.timeline.options.snapping;
+        self.timeline.options.save();
+    }
+
+    fn edit_tools(&mut self, ui: &mut egui::Ui, p: &Project, which: Toolbar) -> egui::Response {
+        let named = |ws: &Self, name: &str, action: Action| ws.snap.bindings.named(name, action);
+        match which {
+            Toolbar::Insert => {
+                let tip = named(self, "Insert Clip", Action::SmartInsert);
+                let r = icon_toggle(ui, icon::INSERT_CLIP, "Insert Clip", false).on_hover_text(tip);
+                if r.clicked() {
+                    self.edit_function("edit.insert");
+                }
+                r
+            }
+            Toolbar::Overwrite => {
+                let tip = named(self, "Overwrite Clip", Action::Overwrite);
+                let r = icon_toggle(ui, icon::OVERWRITE_CLIP, "Overwrite Clip", false)
+                    .on_hover_text(tip);
+                if r.clicked() {
+                    self.edit_function("edit.overwrite");
+                }
+                r
+            }
+            Toolbar::Replace => {
+                let tip = named(self, "Replace Clip", Action::ReplaceClip);
+                let r =
+                    icon_toggle(ui, icon::REPLACE_CLIP, "Replace Clip", false).on_hover_text(tip);
+                if r.clicked() {
+                    self.replace_clip();
+                }
+                r
+            }
+            Toolbar::Snap => {
+                let tip = named(self, "Snap", Action::Snapping);
+                let r = icon_toggle(ui, icon::SNAP, "Snap", self.snapping()).on_hover_text(tip);
+                if r.clicked() {
+                    self.toggle_snap();
+                }
+                r
+            }
+            Toolbar::Linked => {
+                let linked = self.timeline.options.linked_selection;
+                let glyph = if linked { icon::LINKED } else { icon::UNLINKED };
+                let tip = named(self, "Linked Selection", Action::LinkedSelection);
+                let r = icon_toggle(ui, glyph, "Linked Selection", linked).on_hover_text(tip);
+                if r.clicked() {
+                    self.timeline.options.linked_selection = !linked;
+                    self.timeline.options.save();
+                }
+                r
+            }
+            _ => {
+                let on = p.settings.position_lock;
+                let r = icon_toggle(ui, icon::POSITION_LOCK, "Position Lock", on)
+                    .on_hover_text("Position Lock");
+                if r.clicked() {
+                    self.send("project.set", json!({ "position_lock": !on }));
+                }
+                r
+            }
         }
     }
 
@@ -2229,21 +2579,28 @@ impl Workspace {
             .bindings
             .named("Linked Selection", Action::LinkedSelection);
         let cut = self.effects_page.page == Page::Cut;
+        let edit = self.effects_page.page == Page::Edit;
         let o = &mut self.timeline.options;
-        let before = *o;
+        let before = o.clone();
         ui.checkbox(&mut o.snapping, snap);
-        ui.checkbox(&mut o.fixed_playhead, "Fixed Playhead");
+        if !edit {
+            ui.checkbox(&mut o.fixed_playhead, "Fixed Playhead");
+        }
         ui.checkbox(&mut o.trim_to_audio, "Trim to Audio");
         if !cut {
             ui.checkbox(&mut o.linked_selection, linked);
         }
         ui.checkbox(&mut o.safe_edit, "Trim with Safe Edit");
         ui.separator();
-        ui.checkbox(&mut o.names, "Display Clip Names");
-        ui.checkbox(&mut o.durations, "Display Clip Durations");
+        if !edit {
+            ui.checkbox(&mut o.names, "Display Clip Names");
+            ui.checkbox(&mut o.durations, "Display Clip Durations");
+        }
         ui.checkbox(&mut o.status, "Display Clip Status");
-        ui.checkbox(&mut o.filmstrips, "Filmstrips");
-        ui.checkbox(&mut o.waveforms, "Waveforms");
+        if !edit {
+            view::clip_view_items(ui, &mut o.clip_view);
+            ui.checkbox(&mut o.waveforms, "Waveforms");
+        }
         ui.checkbox(&mut o.minimize_subtitles, "Minimize Subtitle Track");
         ui.separator();
         ui.checkbox(&mut o.boring, "Boring Detector");
@@ -2381,12 +2738,13 @@ impl Workspace {
             ("Trim End to Playhead", "tail"),
         ] {
             if ui.button(label).clicked() {
-                let mut params =
-                    json!({ "edge": edge, "at": at, "clips": self.snap.selection.clips });
-                if let Some(tool) = self.edit_tool() {
-                    params["ripple"] = json!(tool == EditTool::Trim);
+                if self.effects_page.page == Page::Edit {
+                    self.trim_start_end(edge, None);
+                } else {
+                    let params =
+                        json!({ "edge": edge, "at": at, "clips": self.snap.selection.clips });
+                    self.send("edit.trim_to_playhead", params);
                 }
-                self.send("edit.trim_to_playhead", params);
                 ui.close();
             }
         }
@@ -2444,10 +2802,12 @@ impl Workspace {
         if over <= 0.0 || self.timeline.drag.is_some() || !ui.rect_contains_pointer(band) {
             return;
         }
-        let dy = ui.input(|i| match i.modifiers.command || i.modifiers.alt {
-            true => 0.0,
-            false => i.smooth_scroll_delta.y,
-        });
+        let dy = ui.input(
+            |i| match i.modifiers.command || i.modifiers.alt || i.modifiers.shift {
+                true => 0.0,
+                false => i.smooth_scroll_delta.y,
+            },
+        );
         if dy != 0.0 {
             self.timeline.rows_lift = (self.timeline.rows_lift + dy).clamp(0.0, over);
             ui.ctx().request_repaint();
@@ -2510,15 +2870,25 @@ impl Workspace {
             Sense::click(),
         );
         let subtitle = p.subtitle_track(track);
-        let (on, text) = match subtitle {
-            Some(s) => (false, format!("ST{}", s.id.trim_start_matches('S'))),
-            None => (self.is_target(track), track.to_string()),
+        let auto = p
+            .track(track)
+            .filter(|_| self.effects_page.page == Page::Edit && !upper);
+        let (on, text) = match (subtitle, auto) {
+            (Some(s), _) => (false, format!("ST{}", s.id.trim_start_matches('S'))),
+            (None, Some(t)) => (t.auto_select, track.to_string()),
+            (None, None) => (self.is_target(track), track.to_string()),
         };
-        r.widget_info(|| match subtitle {
-            Some(s) => {
+        r.widget_info(|| match (subtitle, auto) {
+            (Some(s), _) => {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Inspector {}", s.id))
             }
-            None => {
+            (None, Some(_)) => egui::WidgetInfo::selected(
+                egui::Role::Button,
+                true,
+                on,
+                format!("Auto Select {track}"),
+            ),
+            (None, None) => {
                 egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("Target {track}"))
             }
         });
@@ -2533,7 +2903,7 @@ impl Workspace {
         let font = egui::TextStyle::Small.resolve(ui.style());
         let under = p
             .track(track)
-            .filter(|_| self.linked_selection())
+            .filter(|_| self.paired_rows())
             .and_then(|t| geometry::over(p, t));
         let lines = |s: String| ui.painter().layout_no_wrap(s, font.clone(), color);
         let mut galley = lines(match &under {
@@ -2552,12 +2922,65 @@ impl Workspace {
                 .galley(pos, galley, color);
         }
         if r.clicked() {
-            match subtitle {
-                Some(s) => self.open_track_dialog(s),
-                None => self.target = (track != MAIN).then(|| track.to_string()),
+            match (subtitle, auto) {
+                (Some(s), _) => self.open_track_dialog(s),
+                (None, Some(t)) => {
+                    let keys = ui.input(|i| i.modifiers);
+                    self.auto_select_click(p, t, keys);
+                }
+                (None, None) => self.target = (track != MAIN).then(|| track.to_string()),
             }
         }
         r
+    }
+
+    fn auto_select_click(&mut self, p: &Project, t: &Track, keys: egui::Modifiers) {
+        let kind = |x: &&Track| x.kind == t.kind;
+        let (change, label): (Vec<(&str, bool)>, String) = if keys.alt {
+            let all = p.tracks.iter().filter(kind);
+            let change = all.map(|x| (x.id.as_str(), x.id == t.id)).collect();
+            (change, format!("Auto Select Only {}", t.id))
+        } else if keys.shift {
+            let on = !t.auto_select;
+            let change = p
+                .tracks
+                .iter()
+                .filter(kind)
+                .map(|x| (x.id.as_str(), on))
+                .collect();
+            let what = if on { "On" } else { "Off" };
+            (
+                change,
+                format!("Auto Select {what} for {}", kind_title(t.kind)),
+            )
+        } else {
+            let change = vec![(t.id.as_str(), !t.auto_select)];
+            (change, format!("Auto Select {}", t.id))
+        };
+        let change: Vec<(&str, bool)> = change
+            .into_iter()
+            .filter(|(id, on)| p.track(id).is_some_and(|x| x.auto_select != *on))
+            .collect();
+        self.set_tracks(&change, "auto_select", label);
+    }
+
+    fn set_tracks(&mut self, change: &[(&str, bool)], field: &str, label: String) {
+        let params = |id: &str, on: bool| {
+            let mut params = json!({ "track": id });
+            params[field] = json!(on);
+            params
+        };
+        match change {
+            [] => {}
+            [(id, on)] => self.send("track.set", params(id, *on)),
+            _ => {
+                let commands: Vec<Value> = change
+                    .iter()
+                    .map(|(id, on)| json!({ "method": "track.set", "params": params(id, *on) }))
+                    .collect();
+                self.send("apply", json!({ "commands": commands, "label": label }));
+            }
+        }
     }
 
     fn track_headers(&mut self, ui: &mut egui::Ui, lower_rect: Rect, rows: &Rows, p: &Project) {
@@ -2581,9 +3004,19 @@ impl Workspace {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             child.set_clip_rect(rect.intersect(child.clip_rect()));
             child.spacing_mut().button_padding.x = 3.0;
+            let edit = self.effects_page.page == Page::Edit;
+            if let Some(color) = theme::clip_color(ops::track_color(t)).filter(|_| edit) {
+                let bar = Rect::from_min_max(
+                    pos2(lower_rect.left(), r.top()),
+                    pos2(lower_rect.left() + 2.0, r.bottom()),
+                );
+                ui.painter().rect_filled(bar, 0.0, color);
+            }
             let (source_at, rect) = geometry::source_strip(rect);
             if let Some((id, _)) = source.1.iter().find(|(_, r)| *r == t.id) {
                 self.source_control(&mut child, source_at, id, &source.1);
+            } else if edit {
+                self.empty_source_slot(&mut child, source_at, t, &source.1);
             }
             let parts = geometry::header_parts(rect);
             label_line(&child, parts.label);
@@ -2592,20 +3025,49 @@ impl Workspace {
                 egui::Id::unique(("track-header", &t.id)),
                 Sense::click(),
             );
-            if let Some(n) = &t.name {
-                let mut name = child.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(parts.name)
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
+            let naming =
+                edit && (self.timeline.track_naming.as_ref()).is_some_and(|(id, _)| *id == t.id);
+            let shown = match edit {
+                true => Some(track_title(t)),
+                false => t.name.clone(),
+            };
+            let mut name = child.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(parts.name)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            if naming {
+                self.track_name_edit(&mut name, t);
+            } else if let Some(n) = shown {
                 name.add(
                     egui::Label::new(RichText::new(n).small())
                         .truncate()
                         .selectable(false),
                 );
             }
-            if area.clicked() {
-                self.target = (t.id != MAIN).then(|| t.id.clone());
+            if edit && r.height() >= geometry::TWO_LINES {
+                let n = t.clips.len();
+                let text = match n {
+                    1 => "1 Clip".to_string(),
+                    _ => format!("{n} Clips"),
+                };
+                child.painter().text(
+                    pos2(parts.name.left(), parts.name.bottom() + 2.0),
+                    Align2::LEFT_TOP,
+                    text,
+                    egui::TextStyle::Small.resolve(child.style()),
+                    theme::colors().text_dim,
+                );
+            }
+            if area.clicked() && !naming {
+                match edit {
+                    true => {
+                        let field = egui::Id::unique(("track-name", &t.id));
+                        self.timeline.track_naming = Some((t.id.clone(), track_title(t)));
+                        child.memory_mut(|m| m.request_focus(field));
+                    }
+                    false => self.target = (t.id != MAIN).then(|| t.id.clone()),
+                }
             }
             if t.has_sound() {
                 format_label(&child, parts.name, t);
@@ -2661,6 +3123,14 @@ impl Workspace {
                 if !cut && t.has_sound() {
                     self.track_type_menu(ui, t);
                 }
+                if edit {
+                    ui.menu_button("Change Track Color", |ui| {
+                        if let Some(color) = track_color_menu(ui, t.color.as_deref()) {
+                            self.send("track.set", json!({ "track": t.id, "color": color }));
+                            ui.close();
+                        }
+                    });
+                }
                 if t.kind == TrackKind::Video {
                     ui.separator();
                     let mut excluded = !t.render_cache;
@@ -2676,33 +3146,61 @@ impl Workspace {
                     }
                 }
             });
-            let enlarged = self.timeline.enlarged.as_deref() == Some(t.id.as_str());
-            let glyph = if enlarged {
-                icon::SHRINK
-            } else {
-                icon::ENLARGE
+            let (lock_at, second) = match edit {
+                true => (parts.icons[0], parts.icons[1]),
+                false => (parts.icons[1], parts.icons[0]),
             };
-            let name = format!("Enlarge {}", t.id);
-            if header_button(&mut child, parts.icons[0], glyph, &name, enlarged)
-                .on_hover_text("Enlarge Track")
-                .clicked()
-            {
-                self.timeline.enlarged = (!enlarged).then(|| t.id.clone());
+            if !edit {
+                let enlarged = self.timeline.enlarged.as_deref() == Some(t.id.as_str());
+                let glyph = if enlarged {
+                    icon::SHRINK
+                } else {
+                    icon::ENLARGE
+                };
+                let name = format!("Enlarge {}", t.id);
+                if header_button(&mut child, second, glyph, &name, enlarged)
+                    .on_hover_text("Enlarge Track")
+                    .clicked()
+                {
+                    self.timeline.enlarged = (!enlarged).then(|| t.id.clone());
+                }
             }
+            let shift = edit && child.input(|i| i.modifiers.shift);
             let lock = if t.locked {
                 icon::LOCKED
             } else {
                 icon::UNLOCKED
             };
-            let mut buttons = vec![(
-                "Lock",
-                "Lock Track",
-                t.locked,
-                lock,
-                json!({ "track": t.id, "locked": !t.locked }),
-                parts.icons[1],
-            )];
-            if t.has_sound() || self.linked_selection() {
+            let command = edit && child.input(|i| i.modifiers.command);
+            let held = edit && (p.settings.position_lock || t.position_lock);
+            let locks = match (shift, t.locked) {
+                _ if command => json!({ "track": t.id, "position_lock": true }),
+                _ if edit && t.position_lock => json!({ "track": t.id, "position_lock": false }),
+                (true, false) => every_track(p, None, "locked", true, "Lock All Tracks"),
+                (true, true) => every_track(p, None, "locked", false, "Unlock All Tracks"),
+                (false, _) => json!({ "track": t.id, "locked": !t.locked }),
+            };
+            let tip = if held { "Position Lock" } else { "Lock Track" };
+            let mut buttons = vec![("Lock", tip, t.locked, lock, locks, lock_at)];
+            if edit {
+                let syncs = match shift {
+                    true => {
+                        let label = format!("Sync Lock {}", kind_title(t.kind));
+                        every_track(p, Some(t.kind), "sync_lock", !t.sync_lock, &label)
+                    }
+                    false => json!({ "track": t.id, "sync_lock": !t.sync_lock }),
+                };
+                let tip = "Sync Lock";
+                buttons.push((
+                    "Sync Lock",
+                    tip,
+                    t.sync_lock,
+                    icon::SYNC_LOCK,
+                    syncs,
+                    second,
+                ));
+            }
+            if t.has_sound() || self.paired_rows() {
                 let (shown, heard) = if t.has_sound() {
                     (Some(t.id.clone()), vec![t.id.clone()])
                 } else {
@@ -2754,7 +3252,8 @@ impl Workspace {
             }
             for (what, tip, lit, glyph, change, at) in buttons {
                 let name = format!("{what} {}", t.id);
-                if header_button(&mut child, at, glyph, &name, lit)
+                let red = held && what == "Lock";
+                if colored_header_button(&mut child, at, glyph, &name, (lit, red))
                     .on_hover_text(tip)
                     .clicked()
                     && !change.is_null()
@@ -2768,7 +3267,7 @@ impl Workspace {
                 }
             }
             let paired = geometry::over(p, t)
-                .filter(|_| self.linked_selection())
+                .filter(|_| self.paired_rows())
                 .and_then(|id| p.track(&id));
             let solo = if t.kind == TrackKind::Audio {
                 Some(t)
@@ -3096,10 +3595,12 @@ impl Workspace {
         let (track, what) = hit_rows(p, rows, &scale, press);
         let gesture = if ruler.expand2(vec2(0.0, 2.0)).contains(press) || track.is_none() && !upper
         {
-            mark_grab(p, ruler, &scale, press).unwrap_or(Gesture::Scrub {
-                drag_content: fixed,
-                from: playhead as f64,
-            })
+            mark_grab(p, ruler, &scale, press, self.preview_mark(p).as_ref()).unwrap_or(
+                Gesture::Scrub {
+                    drag_content: fixed,
+                    from: playhead as f64,
+                },
+            )
         } else if let Some(g) = self.cue_gesture(p, rows, &scale, press, upper, mods.command) {
             g
         } else if let Some((track, at, end, x, sound)) = rows.at(press.y).and_then(|r| {
@@ -3150,7 +3651,16 @@ impl Workspace {
                 edits::Ripple::Setting if mods.alt && p.settings.ripple_on => edits::Ripple::Off,
                 r => r,
             };
-            match self.tool_hit(rows, press, what) {
+            let hit = self.tool_hit(rows, press, what);
+            let open = matches!(hit, Hit::Empty | Hit::AudioEdit { .. });
+            let gap = (tool == Some(EditTool::Trim) && !upper && open)
+                .then(|| gap_grab(p, rows, &scale, press))
+                .flatten();
+            if let Some(g) = gap {
+                self.start_gesture(g, press, upper);
+                return;
+            }
+            match hit {
                 Hit::Edge(clip, edge) => Gesture::Trim {
                     from: p
                         .clip(&clip)
@@ -3176,7 +3686,14 @@ impl Workspace {
                     edge,
                 },
                 Hit::Clip(_) if tool == Some(EditTool::Blade) => return,
-                Hit::Clip(clip) if tool == Some(EditTool::Trim) => Gesture::Slide { clip },
+                Hit::Clip(clip) if tool == Some(EditTool::Trim) => Gesture::Slide {
+                    clips: if self.snap.selection.clips.contains(&clip) {
+                        self.snap.selection.clips.clone()
+                    } else {
+                        vec![clip.clone()]
+                    },
+                    clip,
+                },
                 Hit::Clip(id) => {
                     let mut clips = if self.snap.selection.clips.contains(&id) {
                         self.snap.selection.clips.clone()
@@ -3205,9 +3722,14 @@ impl Workspace {
                 },
                 Hit::Empty => Gesture::Marquee {
                     additive: mods.command,
+                    edits: tool == Some(EditTool::Trim),
                 },
             }
         };
+        self.start_gesture(gesture, press, upper);
+    }
+
+    fn start_gesture(&mut self, gesture: Gesture, press: Pos2, upper: bool) {
         if vidcut_av::debug() {
             eprintln!("[gesture] {gesture:?}");
         }
@@ -3428,6 +3950,7 @@ impl Workspace {
             .cloned()
             .collect();
         d.drag.fine = ui.input(|i| i.modifiers.shift);
+        d.drag.keys = ui.input(|i| i.modifiers);
         let (preview, request) = {
             let ctx = self.ctx_for(p, d.upper, layout, Some(&snap), &picked);
             let preview = d.drag.update(pos, now, &ctx);
@@ -3474,6 +3997,11 @@ impl Workspace {
             if matches!(d.drag.gesture, Gesture::Edits { .. }) {
                 self.timeline.set_edit(None);
             }
+            if let (Some(found), Gesture::Marquee { additive, .. }) =
+                (d.preview.edits.clone(), &d.drag.gesture)
+            {
+                self.marquee_edits(found, *additive);
+            }
             self.timeline.snap_flipped = false;
             return;
         }
@@ -3491,6 +4019,9 @@ impl Workspace {
         now: Instant,
     ) {
         if !resp.hovered() || self.timeline.drag.is_some() {
+            return;
+        }
+        if !upper && self.height_wheel(ui, p, layout) {
             return;
         }
         let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
@@ -3751,6 +4282,13 @@ impl Workspace {
                 self.open_trim_editor(c.end(), track);
             } else if let Hit::Clip(id) | Hit::Slip(id) = &what
                 && self.effects_page.page == Page::Edit
+                && ui.input(|i| i.modifiers.alt)
+                && p.clip(id)
+                    .is_some_and(|c| c.compound.is_some() || !c.is_generator())
+            {
+                self.send("viewer.match_frame", json!({ "clip": id }));
+            } else if let Hit::Clip(id) | Hit::Slip(id) = &what
+                && self.effects_page.page == Page::Edit
                 && p.clip(id).is_some_and(|c| {
                     c.compound.is_none() && !c.is_generator() && p.pooled(&c.media).is_some()
                 })
@@ -3797,9 +4335,15 @@ impl Workspace {
                 Hit::Clip(id) | Hit::Slip(id) => self.click_clip(id, mods, p),
                 Hit::Edge(..) | Hit::Roll { .. } | Hit::AudioEdit { .. } => {
                     if let Some(e) = hit_edit(p, &what) {
+                        if !self.snap.selection.clips.is_empty() {
+                            self.send("selection.set", json!({ "clips": [] }));
+                        }
+                        let held = self.timeline.selected_edits();
+                        let kept =
+                            !mods.shift && held.iter().any(|x| x.same(&e) && x.side == e.side);
                         if mods.command {
                             self.timeline.toggle_edit(e);
-                        } else {
+                        } else if !kept {
                             self.timeline.set_edit(Some(e));
                         }
                     }
@@ -4084,23 +4628,42 @@ impl Workspace {
         };
     }
 
-    pub(crate) fn delete_edit(&self, lift: bool) -> bool {
-        let Some(e) = self.timeline.lead_edit() else {
+    pub(crate) fn delete_edit(&mut self, lift: bool, clears: bool) -> bool {
+        let edits = self.timeline.selected_edits();
+        if edits.is_empty() {
             return false;
+        }
+        let both: Vec<EditSel> = edits.into_iter().filter(|e| e.side == Side::Both).collect();
+        if both.is_empty() && clears && !lift {
+            self.timeline.edit = None;
+            self.timeline.edits.clear();
+        }
+        let Some(p) = self.project_shared().filter(|_| !lift) else {
+            return true;
         };
-        if e.side == Side::Both
-            && !lift
-            && let Some(p) = self.project()
-            && let Some(t) = p.track(&e.track.id())
-        {
-            let clips: Vec<&str> = t
+        let join = |q: &Project, e: &EditSel| {
+            let t = q.track(&e.track.id())?;
+            let clips = t
                 .clips
                 .iter()
-                .filter(|c| c.end() == e.at || c.start == e.at)
-                .map(|c| c.id.as_str())
-                .collect();
-            self.send("edit.join", json!({ "at": e.at, "clips": clips }));
+                .filter(|c| c.end() == e.at || c.start == e.at);
+            let clips: Vec<String> = clips.map(|c| c.id.clone()).collect();
+            Some(json!({ "at": e.at, "clips": clips }))
+        };
+        let mut q = (*p).clone();
+        let mut joins = Vec::new();
+        for e in &both {
+            let Some(params) = join(&q, e) else { continue };
+            let clips: Vec<String> =
+                serde_json::from_value(params["clips"].clone()).unwrap_or_default();
+            if vidcut_core::ops::join(&mut q, Some(e.at), &clips).is_ok() {
+                joins.push(params);
+            }
         }
+        if joins.is_empty() {
+            joins.extend(both.last().and_then(|e| join(&p, e)));
+        }
+        self.send_each("edit.join", joins);
         true
     }
 
@@ -4150,7 +4713,7 @@ impl Workspace {
                     .map(|s| s.to_string())
                     .collect();
             }
-        } else {
+        } else if !sel.iter().any(|c| c == id) {
             sel = vec![id.to_string()];
         }
         self.timeline.set_edit(None);
@@ -4585,7 +5148,13 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn start_media_drag(&mut self, media: &str, range: (i64, i64), press: Pos2) {
+    pub(crate) fn start_media_drag(
+        &mut self,
+        (media, range): (&str, (i64, i64)),
+        rest: Vec<(String, (i64, i64))>,
+        grab: usize,
+        press: Pos2,
+    ) {
         if range.1 <= range.0 {
             return;
         }
@@ -4597,6 +5166,8 @@ impl Workspace {
                     range,
                     video_only: self.video_only,
                     audio_only: self.audio_only,
+                    rest,
+                    grab,
                 },
                 press,
             ),
@@ -4607,7 +5178,7 @@ impl Workspace {
 
     pub(crate) fn start_compound_drag(
         &mut self,
-        compound: &str,
+        (compound, nested): (&str, bool),
         name: &str,
         len: i64,
         press: Pos2,
@@ -4619,6 +5190,7 @@ impl Workspace {
                     compound: compound.to_string(),
                     name: name.to_string(),
                     len,
+                    nested,
                 },
                 press,
             ),
@@ -4926,8 +5498,24 @@ impl Workspace {
             }
             let all = self.timeline.selected_edits();
             self.trim_edits(&all, nudge);
+        } else if nudge != 0 && self.nudge_automation(nudge) {
         } else if nudge != 0 && matches!(self.effects_page.page, Page::Cut | Page::Edit) {
             self.nudge_clips(nudge);
+        }
+        if self.effects_page.page == Page::Edit {
+            if fired.pressed(Action::ExtendEdit) {
+                self.extend_edit();
+            }
+            for (action, edge, ripple) in [
+                (Action::TrimStart, "head", None),
+                (Action::TrimEnd, "tail", None),
+                (Action::RippleStart, "head", Some(true)),
+                (Action::RippleEnd, "tail", Some(true)),
+            ] {
+                if fired.pressed(action) {
+                    self.trim_start_end(edge, ripple);
+                }
+            }
         }
         if fired.pressed(Action::ChangeDuration) {
             if !self.snap.selection.clips.is_empty() {
@@ -4937,7 +5525,13 @@ impl Workspace {
             }
         }
         if fired.pressed(Action::ChangeSpeed) && !self.snap.selection.clips.is_empty() {
-            self.open_speed_dialog();
+            match self.effects_page.page {
+                Page::Cut => {
+                    self.timeline.picture_grab.row = true;
+                    self.show_speed_tool();
+                }
+                _ => self.open_speed_dialog(),
+            }
         }
         if fired.pressed(Action::DynamicTrim) {
             self.toggle_dynamic();
@@ -4951,6 +5545,120 @@ impl Workspace {
             }
         }
         self.silence_keys(fired);
+    }
+
+    fn trim_start_end(&self, edge: &str, ripple: Option<bool>) {
+        let ripple = ripple.unwrap_or(self.edit_tool() == Some(EditTool::Trim));
+        let at = self.snap.timeline.position;
+        let params = json!({ "edge": edge, "at": at, "ripple": ripple, "across": true });
+        self.send("edit.trim_to_playhead", params);
+    }
+
+    fn marquee_edits(&mut self, found: Vec<EditSel>, additive: bool) {
+        if !additive {
+            self.timeline.set_edit(None);
+        }
+        self.send("selection.set", json!({ "clips": [], "cues": [] }));
+        let found = match self.shown_project() {
+            Some(p) if self.linked_selection() => linked_edits(&p, found),
+            _ => found,
+        };
+        for e in found {
+            if !self.timeline.selected_edits().iter().any(|x| x.same(&e)) {
+                self.timeline.toggle_edit(e);
+            }
+        }
+        self.timeline.transition = None;
+    }
+
+    fn extend_edit(&mut self) {
+        let Some(p) = self.shown_project() else {
+            return;
+        };
+        let at = self.snap.timeline.position;
+        let all = self.timeline.selected_edits();
+        let Some(&lead) = all.last() else {
+            if let [id] = self.snap.selection.clips.as_slice()
+                && let Some(c) = p.clip(id)
+                && c.start < at
+                && at < c.end()
+            {
+                self.send("edit.slip", json!({ "clip": id, "by": at - c.start }));
+            }
+            return;
+        };
+        let ripple = self.trim_ripple();
+        let alone = !self.linked_selection();
+        let Ok(plan) = edits::Plan::new(&p, &all, lead, alone) else {
+            return;
+        };
+        let trims: Vec<edits::Trim> = (plan.each(1).into_iter())
+            .map(|(e, c, _)| (e, c, at - e.at))
+            .collect();
+        let Some(r) = self.extend_request(&p, &trims, ripple) else {
+            return;
+        };
+        let method = r["method"].as_str().unwrap_or_default().to_string();
+        let params = self.linked(&method, r["params"].clone());
+        let tried = vidcut_core::request::Request::from_parts(&method, Some(params.clone()))
+            .ok()
+            .and_then(|q| vidcut_core::editor::trimmed(&p, &q, &crate::env::AvEnv::new()).ok());
+        self.send(&method, params);
+        let Some(q) = tried else {
+            return;
+        };
+        let moved = edits::moved(&trims, &q);
+        self.trim_sent(q);
+        let place = |x: &EditSel| {
+            moved
+                .iter()
+                .find(|(old, _)| old.same(x))
+                .map_or(*x, |(_, new)| *new)
+        };
+        let tv = &mut self.timeline;
+        tv.edit = tv.edit.map(|x| place(&x));
+        tv.edits = tv.edits.iter().map(place).collect();
+    }
+
+    fn extend_request(
+        &self,
+        p: &Project,
+        trims: &[edits::Trim],
+        ripple: edits::Ripple,
+    ) -> Option<Value> {
+        let mut frames: Vec<i64> = trims.iter().map(|(e, ..)| e.at).collect();
+        frames.sort_unstable();
+        frames.dedup();
+        if ripple != edits::Ripple::Across || frames.len() < 2 || trims.iter().any(|t| t.1.rolls())
+        {
+            return edits::request(trims, ripple);
+        }
+        let picks = |e: &EditSel| p.track(&e.track.id()).is_some_and(|t| t.auto_select);
+        let lead = trims
+            .iter()
+            .min_by_key(|(e, ..)| (e.track.audio, !picks(e), e.track.n))?
+            .0
+            .at;
+        let moving = trims.iter().filter(|(.., by)| *by != 0).cloned();
+        let (group, rest): (Vec<edits::Trim>, Vec<edits::Trim>) =
+            moving.partition(|(e, ..)| e.at == lead);
+        let to = self.snap.timeline.position;
+        let commands: Vec<Value> = edits::request(&group, ripple)
+            .into_iter()
+            .chain(rest.iter().map(|(_, c, _)| {
+                let edge = if matches!(c, edits::Cut::Head(_)) {
+                    "head"
+                } else {
+                    "tail"
+                };
+                let params = json!({ "clip": c.clip(), "edge": edge, "to": to, "ripple": false });
+                json!({ "method": "edit.trim", "params": params })
+            }))
+            .collect();
+        Some(json!({
+            "method": "apply",
+            "params": { "commands": commands, "label": "Extend Edit" },
+        }))
     }
 
     fn nudge_clips(&self, by: i64) {
@@ -5706,8 +6414,16 @@ impl Workspace {
         if set.jump_frames.is_some_and(|f| !JUMP_FRAMES.contains(&f)) {
             return Err("Jump Cuts goes from 1 to 120 frames".into());
         }
+        self.check_view(set)?;
+        let mut colors = (set.flag_color.iter()).chain(set.hidden_flags.iter().flatten());
+        if let Some(c) = colors.find(|c| !ops::MARKER_COLORS.contains(&c.as_str())) {
+            return Err(format!(
+                "unknown flag color {c:?}; use one of {}",
+                ops::MARKER_COLORS.join(", ")
+            ));
+        }
         let o = &mut self.timeline.options;
-        let before = *o;
+        let before = o.clone();
         o.ppf = set.zoom.unwrap_or(o.ppf);
         o.fixed_playhead = set.fixed_playhead.unwrap_or(o.fixed_playhead);
         o.snapping = set.snap.unwrap_or(o.snapping);
@@ -5717,7 +6433,7 @@ impl Workspace {
         o.names = set.names.unwrap_or(o.names);
         o.durations = set.durations.unwrap_or(o.durations);
         o.status = set.status.unwrap_or(o.status);
-        o.filmstrips = set.filmstrips.unwrap_or(o.filmstrips);
+        o.clip_view = set.clip_view.unwrap_or(o.clip_view);
         o.waveforms = set.waveforms.unwrap_or(o.waveforms);
         o.boring = set.boring.unwrap_or(o.boring);
         o.boring_secs = set.boring_secs.unwrap_or(o.boring_secs);
@@ -5725,9 +6441,20 @@ impl Workspace {
         o.minimize_subtitles = set.minimize_subtitles.unwrap_or(o.minimize_subtitles);
         o.exclusive_solo = set.exclusive_solo.unwrap_or(o.exclusive_solo);
         o.multiview = set.multiview.unwrap_or(o.multiview);
+        o.preview_marks = set.preview_marks.unwrap_or(o.preview_marks);
+        if let Some(c) = &set.flag_color {
+            o.flag_color.clone_from(c);
+        }
+        if let Some(hidden) = &set.hidden_flags {
+            o.hidden_flags = (ops::MARKER_COLORS.iter())
+                .filter(|c| hidden.iter().any(|h| h == *c))
+                .map(|c| c.to_string())
+                .collect();
+        }
         if *o != before {
             o.save();
         }
+        self.set_view_options(set);
         Ok(())
     }
 
@@ -5743,14 +6470,28 @@ impl Workspace {
             names: o.names,
             durations: o.durations,
             status: o.status,
-            filmstrips: o.filmstrips,
+            clip_view: o.clip_view,
             waveforms: o.waveforms,
+            subtitle_tracks: o.subtitle_tracks,
+            video_height: self.kind_row(TrackKind::Video),
+            audio_height: self.kind_row(TrackKind::Audio),
+            track_heights: self.shown_heights().map_or_else(Default::default, |h| {
+                h.tracks().iter().map(|(k, v)| (k.clone(), *v)).collect()
+            }),
+            fixed_at: o.fixed_at,
+            non_rectified: o.non_rectified,
+            full_waveforms: o.full_waveforms,
+            waveform_borders: o.waveform_borders,
+            waveform_zoom: o.waveform_zoom,
             boring: o.boring,
             boring_secs: o.boring_secs,
             jump_frames: o.jump_frames,
             minimize_subtitles: o.minimize_subtitles,
             exclusive_solo: o.exclusive_solo,
             multiview: o.multiview,
+            preview_marks: o.preview_marks,
+            flag_color: o.flag_color.clone(),
+            hidden_flags: o.hidden_flags.clone(),
         }
     }
 
@@ -5794,7 +6535,13 @@ impl From<Side> for vidcut_core::request::TrimSide {
     }
 }
 
-fn mark_grab(p: &Project, ruler: Rect, scale: &Scale, pos: Pos2) -> Option<Gesture> {
+fn mark_grab(
+    p: &Project,
+    ruler: Rect,
+    scale: &Scale,
+    pos: Pos2,
+    preview: Option<&(String, Implied)>,
+) -> Option<Gesture> {
     let band = Rect::from_x_y_ranges(
         ruler.x_range(),
         ruler.bottom() - MARK_BAND..=ruler.bottom() + 2.0,
@@ -5812,7 +6559,13 @@ fn mark_grab(p: &Project, ruler: Rect, scale: &Scale, pos: Pos2) -> Option<Gestu
     let (is_in, from) = match (p.marks.mark_in, p.marks.mark_out) {
         (Some(i), _) if near(i) => (true, i),
         (_, Some(o)) if near(o) => (false, o),
-        _ => return None,
+        _ => {
+            let (media, implied) = preview.filter(|(_, i)| i.on_timeline() && near(i.frame()))?;
+            return Some(Gesture::PreviewMark {
+                media: media.clone(),
+                implied: *implied,
+            });
+        }
     };
     Some(Gesture::Mark { is_in, from })
 }
@@ -5825,7 +6578,15 @@ fn focus(m: &crate::gui::history::Marks) -> Option<(i64, i64)> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Toolbar {
+    ViewOptions,
     Title,
+    Insert,
+    Overwrite,
+    Replace,
+    Snap,
+    Linked,
+    PositionLock,
+    Flag,
     Render,
     Clips,
     Filter,
@@ -5833,6 +6594,7 @@ enum Toolbar {
     Automation,
     FollowsEdit,
     Pencil,
+    Recording,
     Marks,
     ZoomOut,
     ZoomIn,

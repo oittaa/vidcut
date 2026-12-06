@@ -246,8 +246,15 @@ pub fn print(method: &str, r: &Response, json: bool) {
             }
         }
         "marks.get" => {
-            let tc = |k: &str| r.result[k]["tc"].as_str().unwrap_or("-").to_string();
-            println!("in {}  out {}", tc("in"), tc("out"));
+            let tc = |v: &Value| v["tc"].as_str().unwrap_or("-").to_string();
+            let res = &r.result;
+            println!("in {}  out {}", tc(&res["in"]), tc(&res["out"]));
+            if let Some(s) = res.get("source") {
+                println!("source in {}  out {}", tc(&s["in"]), tc(&s["out"]));
+            }
+            if let Some(m) = res["preview"]["mark"].as_str() {
+                println!("preview {m} {}", tc(&res["preview"]));
+            }
         }
         "timeline.new" | "timeline.duplicate" => {
             let id = r.result["id"].as_str().unwrap_or_default();
@@ -1528,6 +1535,7 @@ fn live(method: &str, r: &Response) -> Option<()> {
         | "player.bounds"
         | "viewer.set"
         | "viewer.load"
+        | "viewer.match_frame"
         | "viewer.guides"
         | "viewer.scopes"
         | "project.open" => {
@@ -1608,8 +1616,8 @@ fn live(method: &str, r: &Response) -> Option<()> {
             println!("ok {method}")
         }
         "gui.state" | "gui.show" | "gui.close" | "gui.viewer_overlay" | "gui.target"
-        | "gui.timeline" | "gui.page" | "gui.nodes" | "gui.grade_nodes" | "gui.node_view"
-        | "gui.gallery" | "gui.viewers" | "gui.page_time" => {
+        | "gui.timeline" | "gui.audio_zoom" | "gui.page" | "gui.nodes" | "gui.grade_nodes"
+        | "gui.node_view" | "gui.gallery" | "gui.viewers" | "gui.page_time" => {
             let t = &v["timeline"];
             let nodes: Vec<&str> = v["nodes"]
                 .as_array()
@@ -1693,12 +1701,26 @@ fn live(method: &str, r: &Response) -> Option<()> {
                 on("safe_edit")
             );
             println!(
-                "clips show names {}, durations {}, status {}, filmstrips {}, waveforms {}",
+                "clips show names {}, durations {}, status {}, pictures as {}, waveforms {}",
                 on("names"),
                 on("durations"),
                 on("status"),
-                on("filmstrips"),
+                t["clip_view"].as_str().unwrap_or("-"),
                 on("waveforms")
+            );
+            println!(
+                "edit page tracks: video {} pt, audio {} pt, subtitles {}, fixed playhead at {}",
+                t["video_height"],
+                t["audio_height"],
+                on("subtitle_tracks"),
+                t["fixed_at"]
+            );
+            println!(
+                "waveforms: non-rectified {}, full {}, borders {}, zoom {}",
+                on("non_rectified"),
+                on("full_waveforms"),
+                on("waveform_borders"),
+                t["waveform_zoom"]
             );
             println!(
                 "boring detector {} (longer than {} s, shorter than {} frames)",
@@ -1715,6 +1737,7 @@ fn live(method: &str, r: &Response) -> Option<()> {
                     windows.join(" ")
                 }
             );
+            println!("audio track zoom {} s", v["audio_zoom"]);
             let hidden = v["hidden_overlay"].as_str();
             println!("hidden overlay {}", hidden.unwrap_or("-"));
         }

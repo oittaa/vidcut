@@ -181,6 +181,9 @@
 | Alt+B | Create a subclip of the clip in the Source Clip viewer |
 | Click an edit | Trim Editor (D52) |
 | W | Dynamic Trim on/off |
+| E (Edit page) | Extend Edit (§8.6) |
+| Shift+[ / Shift+] (Edit page) | Trim Start / Trim End (§8.6) |
+| Ctrl+Shift+[ / Ctrl+Shift+] (Edit page) | Ripple Start / Ripple End (§8.6) |
 | Shift+S | Audio scrubbing on/off |
 | Alt+wheel | Zoom the lower timeline |
 | Ctrl+wheel | Move along the timeline |
@@ -203,7 +206,7 @@
       - Playback > Go To > Timeline Start goes to the start on the Cut page. On the Edit page, Home goes to the start.
     - R with a clip selected opens the Speed tool under the viewer, not a window. With nothing selected, R does nothing.
       - On the Edit page, R opens the Change Clip Speed window.
-      - vidcut has no Speed tool yet. R opens the Change Clip Speed window on each page ([todo](../todo/edit-page.md)).
+      - vidcut does the same. On the Cut page, R also shows the Tools row.
     - With nothing selected, `,` and `.` change nothing, also with Shift. [ and ] with no keyframes do not move the playhead.
     - In the Keyboard Customization window of Resolve, only Ctrl with the arrows, Delete, Backspace and Shift+Backspace have a command of the Cut Timeline level.
     - Delete, Backspace and Shift+Backspace do the same thing ([§8.4](editing.md#84-delete-pp-721-724725)).
@@ -217,6 +220,8 @@
       - Dynamic Trim Mode, Toggle Slip/Slide Mode and Trim Editor are on.
   - **Edit page:** the keys of the Edit chapters (pp. 795, 889–890, 967–968, 1069–1070). Some keys of §11 do another thing there:
     - F9 is Insert at the playhead, not Smart Insert (pp. 889, 982).
+    - Shift+F11 is Fit to Fill (p. 987). vidcut: Shift+F11 does nothing on the Cut page.
+    - F11 is Replace (p. 984). vidcut: F11 does nothing on the Cut page.
     - A, T and B choose the Selection, Trim and Blade tools (pp. 950, 1069).
       - vidcut: Transform has no key. The Transform button of the viewer's Tools row and the clip menu show its handles.
     - Q goes between the Source Viewer and the Timeline Viewer (p. 795).

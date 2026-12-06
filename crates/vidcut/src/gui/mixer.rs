@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
 use serde_json::json;
+use vidcut_core::automation::Param;
 pub(crate) use vidcut_core::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
@@ -570,14 +571,34 @@ impl Workspace {
             (!p.followed(t).points(param).is_empty())
                 .then(|| vidcut_core::ops::automation::value_at(t, param, now))
         };
-        let fader_auto = auto(vidcut_core::automation::Param::Fader);
-        let mute_auto = auto(vidcut_core::automation::Param::Mute);
-        let pan_auto = auto(vidcut_core::automation::Param::Pan);
+        let fader_auto = auto(Param::Fader);
+        let mute_auto = auto(Param::Mute);
+        let pan_auto = auto(Param::Pan);
+        let pass = self.pass_frame();
+        let rec_fader = self.recorded(p, t, Param::Fader);
+        let rec_mute = self.recorded(p, t, Param::Mute);
+        let rec_pan = self.recorded(p, t, Param::Pan);
+        let fader_above = match rec_fader.as_ref().is_some_and(|r| r.trim) {
+            true => 0.0,
+            false => vca.volume_db,
+        };
         ui.vertical(|ui| {
             ui.set_width(meter_column_width(n) + STRIP_SPARE_W);
             let name = t.name.clone().unwrap_or_else(|| t.id.clone());
             let header = egui::Label::new(RichText::new(name).strong()).sense(egui::Sense::click());
-            ui.add(header).context_menu(|ui| self.strip_menu(ui, t));
+            ui.horizontal(|ui| {
+                ui.add(header).context_menu(|ui| self.strip_menu(ui, t));
+                if p.automation_on() && p.compound_path.is_empty() {
+                    let arm = RichText::new("Arm").small();
+                    if ui.selectable_label(t.automation_armed, arm).clicked() {
+                        let armed = !t.automation_armed;
+                        self.send(
+                            "track.set",
+                            json!({ "track": t.id, "automation_armed": armed }),
+                        );
+                    }
+                }
+            });
             let held = self.hold_channels(&t.id, level);
             let (number, _) = ui.allocate_exact_size(
                 vec2(
@@ -590,25 +611,46 @@ impl Workspace {
             let row = ui.horizontal_top(|ui| {
                 self.channel_bars(ui, level, &held, bars, "track meter");
                 let f = Fader::Track(&t.id);
-                match fader_auto {
-                    Some(db) => self.fader(ui, f, db, vca.volume_db, bars, true),
-                    None => self.fader(ui, f, t.volume_db, vca.volume_db, bars, false),
-                }
+                let shown = rec_fader.as_ref().and_then(|r| r.value).or(fader_auto);
+                let held = shown.is_some() || (pass.is_some() && rec_fader.is_some());
+                let own = shown.unwrap_or(t.volume_db);
+                self.fader(ui, f, own, fader_above, bars, held)
             });
-            let (value, fader) = row.inner;
-            let green = fader_auto.map(|_| theme::AUTOMATION);
-            fader_number(ui, number, fader, value, green);
+            let (value, fader, dragged) = row.inner;
+            if let (Some(now), Some(_)) = (pass, &rec_fader) {
+                let own = dragged.map(|v| own_fader(v, fader_above));
+                self.recording.hold(&t.id, Param::Fader, now, own);
+            }
+            let look = (rec_fader.as_ref())
+                .and_then(super::recording::Recorded::color)
+                .or(fader_auto.map(|_| theme::AUTOMATION));
+            fader_number(ui, number, fader, value, look);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                match mute_auto {
-                    Some(v) => {
+                match (pass.zip(rec_mute.as_ref()), mute_auto) {
+                    (Some((now, r)), _) => {
+                        let on = r.value.or(mute_auto).map_or(t.muted, |v| v == 1.0);
+                        let look = r.color().or(mute_auto.map(|_| theme::AUTOMATION));
+                        let text = match look {
+                            Some(c) => RichText::new("M").color(c),
+                            None => RichText::new("M"),
+                        };
+                        if ui
+                            .add(egui::Button::selectable(on || vca.muted, text))
+                            .clicked()
+                        {
+                            let to = if on { 0.0 } else { 1.0 };
+                            self.recording.click(&t.id, Param::Mute, now, to);
+                        }
+                    }
+                    (None, Some(v)) => {
                         let text = RichText::new("M").color(theme::AUTOMATION);
                         ui.add_enabled(
                             false,
                             egui::Button::selectable(v == 1.0 || vca.muted, text),
                         );
                     }
-                    None => {
+                    (None, None) => {
                         if ui.selectable_label(t.muted || vca.muted, "M").clicked() {
                             self.send("track.set", json!({ "track": t.id, "muted": !t.muted }));
                         }
@@ -625,7 +667,14 @@ impl Workspace {
             self.inserts_row(ui, t);
             self.dynamics_controls(ui, t);
             self.equalizer_controls(ui, p, t);
-            self.pan_controls(ui, super::track_pan::PanOf::track(t).at(pan_auto));
+            let mut pan = super::track_pan::PanOf::track(t).at(pan_auto);
+            if let Some(r) = &rec_pan {
+                pan = pan.at(r.value).recording(pass.is_some(), r.color());
+            }
+            let dragged = self.pan_controls(ui, pan);
+            if let (Some(now), Some(_)) = (pass, &rec_pan) {
+                self.recording.hold(&t.id, Param::Pan, now, dragged);
+            }
             self.outputs_row(ui, p, Fader::Track(&t.id), &t.outputs);
             self.vca_row(ui, p, &t.id, t.vca.as_deref());
             self.sends_row(ui, p, t);
@@ -642,7 +691,7 @@ impl Workspace {
         above: f64,
         bars: f32,
         held: bool,
-    ) -> (f64, Rect) {
+    ) -> (f64, Rect, Option<f64>) {
         let key = f.id().to_string();
         let current = shown_fader(own, above);
         let grab = ui.make_persistent_id(("held-fader", &key));
@@ -693,7 +742,7 @@ impl Workspace {
                 }
                 false => ui.data_mut(|d| d.remove::<f64>(grab)),
             }
-            return (current, r.rect);
+            return (current, r.rect, m.dragged().then_some(value));
         }
         if knob.double_clicked() {
             self.mixer.dragging.remove(&key);
@@ -719,7 +768,7 @@ impl Workspace {
                 f.params("volume_db", json!(own_fader(v, above))),
             );
         }
-        (value, r.rect)
+        (value, r.rect, None)
     }
 
     fn bus_strip(&mut self, ui: &mut egui::Ui, p: &Project, i: usize, line: f32) -> f32 {
@@ -742,7 +791,7 @@ impl Workspace {
             let row = ui.horizontal_top(|ui| {
                 self.fader(ui, Fader::Bus(&id), b.volume_db, vca.volume_db, bars, false)
             });
-            let (value, fader) = row.inner;
+            let (value, fader, _) = row.inner;
             fader_number(ui, number, fader, value, None);
             if ui.selectable_label(b.muted || vca.muted, "M").clicked() {
                 self.send("bus.set", json!({ "bus": id, "muted": !b.muted }));
@@ -782,7 +831,7 @@ impl Workspace {
                     false,
                 )
             });
-            let (value, fader) = row.inner;
+            let (value, fader, _) = row.inner;
             fader_number(ui, number, fader, value, None);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;

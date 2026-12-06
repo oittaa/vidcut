@@ -412,6 +412,10 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
 - **Resolve drops metadata it doesn't know**, which includes the `vidcut` key of the clip.
   - Thus a title comes back from Resolve by its parameters alone.
   - A placed clip comes back by its Transform, Cropping, Dynamic Zoom, Composite and Retime and Scaling alone.
+- **Resolve imports its own nested timeline as an offline clip.**
+  - Its export writes a nested timeline as a `Stack` with the `Sequence Type` `Timeline Clip`, on the video and the audio track.
+  - Its import of that file puts an offline clip in the place of the nested timeline.
+  - vidcut's import makes a timeline from that `Stack`, and nests it (`ops::nested::adopted`).
 - **Resolve's import loses the own name of a copy of a compound clip** (measured in Resolve Studio 21.2).
   - Its export writes on the `Stack` of each copy the name that the copy shows.
   - Its import gives each copy of one compound clip the name of the first `Stack`.
@@ -744,6 +748,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
     - A clip on a locked track stays outside, whole. The other clips in the range go in.
     - A cue on a locked subtitle track stays whole.
     - With only clips on locked tracks in the range, the request is refused, with a message.
+- **The Source Viewer of a timeline still does not step.**
+  - A double-click on a still clip on the Edit page opens it with a length of 5 seconds. The bar covers many hours.
+  - The timecode shows 00:00:00:00 at each position, and Left and Right do not move the playhead.
+  - vidcut does not copy this fault. The Source Viewer of a still steps as it does for a video file ([spec §8.1](spec/editing.md#81-selection-pp-719720)).
 - **Redo does not give back the legacy Auto Color.**
   - Use Legacy Auto Color is on. Two clicks on the A button of the Primaries palette, then one Ctrl+Z, take back both results.
   - Ctrl+Shift+Z then gives nothing back. The Edit menu shows Redo.
@@ -1082,6 +1090,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - The box kept its dragged size. A drag of its left edge then gave keyframes at 0, 46, 60, 120, 134 and 180.
   - The undone keyframes came back, scaled. The keyframes at 60 and 120 stayed.
   - vidcut does not copy this fault. The next drag scales only the keyframes inside the box ([spec §2](spec/layout.md#2-layout-pp-636637)).
+- **Match Frame to Source Clip from the timeline marks one frame too many.**
+  - The In is the first frame of the clip inside the compound clip. The Out is one frame after its last frame.
+  - From the Source Viewer, the same command marks the range of the inner clip.
+  - vidcut does not copy this fault. Both mark the range of the inner clip ([spec §4.4](spec/viewer.md#44-inout-pp-691693-700-882-973974)).
 
 ## Resolve's scopes
 

@@ -294,6 +294,14 @@ fn word(v: &Value) -> String {
     v.as_str().map_or_else(|| raw(v), title_case)
 }
 
+fn words(v: &Value) -> String {
+    match v.as_array().map(|a| a.iter().map(word).collect::<Vec<_>>()) {
+        Some(a) if a.is_empty() => "none".into(),
+        Some(a) => a.join(", "),
+        None => word(v),
+    }
+}
+
 pub(super) fn title_case(s: &str) -> String {
     s.split(['_', ' ', '.'])
         .filter(|w| !w.is_empty())
@@ -782,8 +790,13 @@ impl Words<'_> {
                     "pan_on": t.pan_on,
                     "format": t.format,
                     "outputs": t.outputs,
+                    "sync_lock": t.sync_lock,
+                    "auto_select": t.auto_select,
+                    "color": crate::ops::track_color(t),
+                    "position_lock": t.position_lock,
                     "effects_in": t.effects_in,
                     "inserts": t.inserts,
+                    "automation_armed": t.automation_armed,
                 })),
                 (None, Some(t)) => Some(json!({
                     "locked": t.locked,
@@ -797,6 +810,17 @@ impl Words<'_> {
             });
         let mut s = Set::new(Fields::new(id.clone(), "Track"), old.iter().collect(), p);
         s.put("locked", "Lock", &raw, |t| t["locked"].clone());
+        s.put("position_lock", "Position Lock", &raw, |t| {
+            t["position_lock"].clone()
+        });
+        s.put("sync_lock", "Sync Lock", &raw, |t| t["sync_lock"].clone());
+        s.put("auto_select", "Auto Select", &raw, |t| {
+            t["auto_select"].clone()
+        });
+        let usual = (self.project.and_then(|pr| pr.track(&id))).map_or(Value::Null, |t| {
+            json!(crate::ops::usual_track_color(t.kind))
+        });
+        s.usual("color", "Color", &raw, usual, |t| t["color"].clone());
         s.put("muted", "Mute", &raw, |t| t["muted"].clone());
         s.put("solo", "Solo", &raw, |t| t["solo"].clone());
         s.put("solo_safe", "Solo Safe", &raw, |t| t["solo_safe"].clone());
@@ -824,6 +848,9 @@ impl Words<'_> {
         });
         s.put("inserts", "Effects", &effect_names, |t| {
             t["inserts"].clone()
+        });
+        s.put("automation_armed", "Automation Arm", &raw, |t| {
+            t["automation_armed"].clone()
         });
         s.put("shown", "Show", &raw, |t| t["shown"].clone());
         s.put("destination", "Destination", &raw, |t| {
@@ -1073,12 +1100,27 @@ impl Words<'_> {
         s.put("sample_rate", "Sample Rate", &hz, |x| json!(x.sample_rate));
         s.put("channels", "Channels", &raw, |x| json!(x.channels));
         s.put("ripple_on", "Ripple", &raw, |x| json!(x.ripple_on));
+        s.put("position_lock", "Position Lock", &raw, |x| {
+            json!(x.position_lock)
+        });
         s.put(
             "automation_follows_edit",
             "Automation Follows Edit",
             &raw,
             |x| json!(x.automation_follows_edit),
         );
+        s.put("automation_mode", "Automation Mode", &word, |x| {
+            json!(x.automation_mode)
+        });
+        s.put("automation_touch", "Touch", &word, |x| {
+            json!(x.automation_touch)
+        });
+        s.put("automation_on_stop", "On Stop", &word, |x| {
+            json!(x.automation_on_stop)
+        });
+        s.put("automation_enables", "Enables", &words, |x| {
+            json!(x.automation_enables)
+        });
         s.put("drop_frame", "Drop Frame", &raw, |x| json!(x.drop_frame));
         s.put("use_proxies", "Proxies", &raw, |x| json!(x.use_proxies));
         let colors = |v: &Value| match v.as_str() {
