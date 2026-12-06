@@ -252,7 +252,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("take.slip", &["clip"]),
     ("take.ripple", &["clip"]),
     ("take.finalize", &["clip"]),
-    ("edit.slide", &["clip"]),
+    ("edit.slide", &["clips"]),
     ("edit.audio_roll", &["clip"]),
     ("edit.resync", &["clip"]),
     ("clip.link", &["clips"]),

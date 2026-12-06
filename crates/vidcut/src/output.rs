@@ -1693,12 +1693,26 @@ fn live(method: &str, r: &Response) -> Option<()> {
                 on("safe_edit")
             );
             println!(
-                "clips show names {}, durations {}, status {}, filmstrips {}, waveforms {}",
+                "clips show names {}, durations {}, status {}, pictures as {}, waveforms {}",
                 on("names"),
                 on("durations"),
                 on("status"),
-                on("filmstrips"),
+                t["clip_view"].as_str().unwrap_or("-"),
                 on("waveforms")
+            );
+            println!(
+                "edit page tracks: video {} pt, audio {} pt, subtitles {}, fixed playhead at {}",
+                t["video_height"],
+                t["audio_height"],
+                on("subtitle_tracks"),
+                t["fixed_at"]
+            );
+            println!(
+                "waveforms: non-rectified {}, full {}, borders {}, zoom {}",
+                on("non_rectified"),
+                on("full_waveforms"),
+                on("waveform_borders"),
+                t["waveform_zoom"]
             );
             println!(
                 "boring detector {} (longer than {} s, shorter than {} frames)",

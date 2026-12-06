@@ -302,6 +302,7 @@ pub fn category(kind: &str) -> &'static str {
         | "edit.roll"
         | "edit.slip"
         | "edit.slide"
+        | "edit.ripple_gap"
         | "edit.audio_roll"
         | "edit.trim_to_playhead"
         | "edit.roll_to_playhead"

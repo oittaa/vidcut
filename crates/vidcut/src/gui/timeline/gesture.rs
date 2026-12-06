@@ -12,13 +12,13 @@ use vidcut_core::ops::{Edge, MAIN};
 use vidcut_core::request::GeneratorSettings;
 use vidcut_core::validate::GAIN;
 
-use super::EditSel;
 use super::edits::{Plan, Ripple, Trim, applied};
 use super::geometry::{
     Hit, Rows, SNAP_PX, Scale, Snap, clip_edge_near, clips_in, edit_near, fade_gain, fade_span,
     hit_rows, is_subtitle, level_at, sound_band, transition_over, transition_span, volume_gain,
     volume_level, volume_span, volume_y,
 };
+use super::{EditSel, Side, TrackRef};
 
 pub const HOVER: Duration = Duration::from_millis(800);
 
@@ -75,6 +75,12 @@ pub enum Gesture {
     },
     Slide {
         clip: String,
+        clips: Vec<String>,
+    },
+    GapTrim {
+        track: String,
+        gap: (i64, i64),
+        edge: Edge,
     },
     Fade {
         track: String,
@@ -91,6 +97,7 @@ pub enum Gesture {
     },
     Marquee {
         additive: bool,
+        edits: bool,
     },
     Marker {
         id: String,
@@ -208,6 +215,7 @@ pub struct Preview {
     pub marker: Option<(String, i64)>,
     pub gains: Option<Gains>,
     pub trims: Vec<Trim>,
+    pub edits: Option<Vec<EditSel>>,
     pub alone: bool,
     pub ripple: Ripple,
     pub fades: Option<Fades>,
@@ -499,7 +507,11 @@ impl Drag {
                 edits_preview(ctx, target, (edits, *lead), *each)
             }
             Gesture::Slip { clips } => slip_preview(ctx, pos, self.press, clips),
-            Gesture::Slide { clip } => slide_preview(ctx, pos, self.press, clip),
+            Gesture::Slide { clip, clips } => slide_preview(ctx, pos, self.press, clip, clips),
+            Gesture::GapTrim { track, gap, edge } => {
+                let from = if *edge == Edge::Head { gap.0 } else { gap.1 };
+                gap_preview(ctx, from + moved(ctx, self.press, pos), track, *gap, *edge)
+            }
             Gesture::Fade {
                 track,
                 at,
@@ -536,7 +548,11 @@ impl Drag {
             Gesture::AudioRoll { clip, edge, from } => {
                 audio_roll_preview(ctx, *from + moved(ctx, self.press, pos), clip, *edge, *from)
             }
-            Gesture::Marquee { additive } => marquee_preview(ctx, self.press, pos, *additive),
+            Gesture::Marquee {
+                edits: false,
+                additive,
+            } => marquee_preview(ctx, self.press, pos, *additive),
+            Gesture::Marquee { edits: true, .. } => edits_marquee(ctx, self.press, pos),
             Gesture::CueMove {
                 cues,
                 from,
@@ -1656,22 +1672,45 @@ fn slip_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clips: &[String]) -> Preview 
     }
 }
 
-fn slide_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clip: &str) -> Preview {
+fn slide_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clip: &str, clips: &[String]) -> Preview {
     let (Some(c), Some(t)) = (ctx.clip(clip), ctx.track_of(clip)) else {
         return Preview::default();
     };
-    let Some((least, most)) = vidcut_core::ops::slide_room(ctx.project, clip) else {
+    let Some((least, most)) = vidcut_core::ops::slide_room(ctx.project, clips) else {
         return Preview::default();
     };
     let moved = (f64::from(pos.x - press.x) / ctx.scale.ppf).round() as i64;
     let by = moved.clamp(least, most);
     Preview {
         request: (by != 0)
-            .then(|| request("edit.slide", json!({ "clip": clip, "by": by })))
+            .then(|| request("edit.slide", json!({ "clips": clips, "by": by })))
             .flatten(),
         ghost: Some((c.start + by, c.end() + by)),
         delta: Some((by, None)),
         row: Some(t.id.clone()),
+        ..Preview::default()
+    }
+}
+
+fn gap_preview(ctx: &Ctx, target: i64, track: &str, (a, b): (i64, i64), edge: Edge) -> Preview {
+    let (target, snapped) = ctx.snapped(target);
+    let by = match edge {
+        Edge::Head => (target - a).min(b - a),
+        Edge::Tail => (target - b).max(a - b),
+    };
+    let len = match edge {
+        Edge::Head => b - a - by,
+        Edge::Tail => b - a + by,
+    };
+    let params = json!({ "track": track, "at": a, "edge": edge, "by": by });
+    Preview {
+        request: (by != 0)
+            .then(|| request("edit.ripple_gap", params))
+            .flatten(),
+        ghost: Some((a, a + len)),
+        snapped,
+        delta: Some((by, Some(len))),
+        row: Some(track.to_string()),
         ..Preview::default()
     }
 }
@@ -1800,6 +1839,38 @@ fn marquee_preview(ctx: &Ctx, press: Pos2, pos: Pos2, additive: bool) -> Preview
     }
     Preview {
         request: request("selection.set", json!({ "clips": clips, "cues": cues })),
+        marquee: Some(rect),
+        ..Preview::default()
+    }
+}
+
+fn edits_marquee(ctx: &Ctx, press: Pos2, pos: Pos2) -> Preview {
+    let rect = Rect::from_two_pos(press, pos);
+    let mut found: Vec<EditSel> = Vec::new();
+    for row in &ctx.rows.rows {
+        let (Some(t), Some(track)) = (ctx.project.track(&row.track), TrackRef::of(&row.track))
+        else {
+            continue;
+        };
+        if !rect.intersects(row.rect.rect) {
+            continue;
+        }
+        let mut cuts: Vec<i64> = t.clips.iter().flat_map(|c| [c.start, c.end()]).collect();
+        cuts.sort_unstable();
+        cuts.dedup();
+        for at in cuts {
+            let x = ctx.scale.xf(at);
+            if rect.left() <= x && x <= rect.right() {
+                found.push(EditSel {
+                    at,
+                    side: Side::Both,
+                    track,
+                });
+            }
+        }
+    }
+    Preview {
+        edits: Some(found),
         marquee: Some(rect),
         ..Preview::default()
     }
@@ -2310,7 +2381,10 @@ mod tests {
         let w = World::with_v2(vec![clip("b1", 40, 30, 0)]);
         let r = w
             .drag(
-                Gesture::Marquee { additive: false },
+                Gesture::Marquee {
+                    additive: false,
+                    edits: false,
+                },
                 pos2(60.0, 30.0),
                 &[pos2(120.0, 180.0)],
                 Duration::ZERO,

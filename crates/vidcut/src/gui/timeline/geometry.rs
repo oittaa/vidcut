@@ -275,29 +275,32 @@ pub fn is_subtitle(track: &str) -> bool {
 const ENLARGE: f32 = 3.0;
 const ENLARGED_MIN: f32 = 180.0;
 
+pub struct Heights<'a> {
+    pub of: &'a dyn Fn(&Track) -> f32,
+    pub subtitle: Option<f32>,
+    pub fit: bool,
+}
+
 impl Rows {
     #[allow(clippy::too_many_arguments)]
     pub fn layout(
         p: &Project,
         area: Rect,
-        heights: [f32; 4],
+        heights: Heights,
         min: f32,
         strip: f32,
         enlarged: Option<&str>,
         lift: f32,
         linked: bool,
     ) -> Self {
-        let [v1, video, audio, subtitle] = heights;
-        let mut order: Vec<(&str, f32, f32)> = p
-            .subtitles
-            .iter()
-            .rev()
-            .map(|t| (t.id.as_str(), subtitle, 0.0))
-            .collect();
-        let track = |t: &'_ Track| match t.kind {
-            TrackKind::Audio => audio,
-            TrackKind::Video if t.id == MAIN => v1,
-            TrackKind::Video => video,
+        let mut order: Vec<(&str, f32, f32)> = match heights.subtitle {
+            Some(h) => p
+                .subtitles
+                .iter()
+                .rev()
+                .map(|t| (t.id.as_str(), h, 0.0))
+                .collect(),
+            None => Vec::new(),
         };
         let share = |t: &'_ Track| match t.kind {
             TrackKind::Audio => 1.0,
@@ -317,9 +320,9 @@ impl Rows {
                 .chain(p.tracks_of(TrackKind::Audio))
                 .map(|i| &p.tracks[i])
                 .filter(|t| !linked || t.kind != TrackKind::Audio || rowed.contains(t.id.as_str()))
-                .map(|t| (t.id.as_str(), track(t), share(t))),
+                .map(|t| (t.id.as_str(), (heights.of)(t), share(t))),
         );
-        let mut rows = Self::stack(&order, area, min, strip, enlarged);
+        let mut rows = Self::stack(&order, area, min, strip, enlarged, heights.fit);
         let over = (rows.used() - (area.height() - strip).max(1.0)).max(0.0);
         rows.lift(area.bottom() + 1.0 - rows.used() + lift.clamp(0.0, over));
         Self { bands, ..rows }
@@ -331,7 +334,7 @@ impl Rows {
             .into_iter()
             .map(|i| (p.tracks[i].id.as_str(), height, 1.0))
             .collect();
-        let mut rows = Self::stack(&order, area, height, strip, None);
+        let mut rows = Self::stack(&order, area, height, strip, None, true);
         let over = (rows.used() - (area.height() - strip).max(1.0)).max(0.0);
         rows.lift(area.top() - over + lift.clamp(0.0, over));
         Self {
@@ -363,6 +366,7 @@ impl Rows {
         min: f32,
         strip: f32,
         enlarged: Option<&str>,
+        fit: bool,
     ) -> Self {
         let big = order.iter().position(|t| Some(t.0) == enlarged);
         let want: Vec<f32> = order
@@ -379,7 +383,7 @@ impl Rows {
         let room = (area.height() - strip).max(1.0);
         let total: f32 = want.iter().sum();
         let kept = big.map_or(0.0, |b| want[b]);
-        let factor = if total > room {
+        let factor = if fit && total > room {
             ((room - kept) / (total - kept)).clamp(0.0, 1.0)
         } else {
             1.0
@@ -387,7 +391,7 @@ impl Rows {
         let mut heights: Vec<f32> = want.iter().map(|h| (h * factor).floor().max(min)).collect();
         if let Some(b) = big {
             let others: f32 = heights.iter().sum::<f32>() - heights[b];
-            heights[b] = if total > room {
+            heights[b] = if fit && total > room {
                 (room - others).floor().max(min)
             } else {
                 want[b]

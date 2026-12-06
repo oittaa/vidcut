@@ -237,9 +237,15 @@ pub fn describe_at(
         },
         "edit.slide" => format!(
             "Slide {} {}{}",
-            d.clips("clip"),
+            d.clips("clips"),
             d.by(),
-            d.place("clip", None)
+            d.place("clips", None)
+        ),
+        "edit.ripple_gap" => format!(
+            "Ripple the {} of the gap on {} {}",
+            d.edge(),
+            d.text("track"),
+            d.by()
         ),
         "edit.audio_roll" => format!(
             "Move the audio cut at the {} of {} {}{}",
