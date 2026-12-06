@@ -137,7 +137,7 @@ impl Workspace {
     }
 
     fn left_button(&mut self, ui: &mut egui::Ui, left: EditLeft, label: &str) -> egui::Response {
-        let r = ui.selectable_label(self.edit_page.shows(left), label);
+        let r = ui.selectable_label(self.edit_page.visible(left), label);
         if r.clicked() {
             self.edit_page.flip(left);
         }

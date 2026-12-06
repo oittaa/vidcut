@@ -58,7 +58,14 @@
 - Measure whether an OTIO file keeps the flags of a clip.
 - Option and a double-click on a clip open a match frame of the clip (p. 947).
 - Take selectors and nested timelines (pp. 1050–1058).
-- Full Screen Timeline and the Dual Screen layout (pp. 831–833).
+- The Timelines browser and the Metadata Editor on the second screen of Dual Screen (p. 831).
+- Primary Display on Linux: the names and the places of the monitors.
+- Dual Screen on the Media, Color and Audio pages (p. 57).
+- Measure Workspace > Full Screen Timeline in single-screen mode: what it hides, and if the Cut page has it (p. 832).
+- Measure Dual Screen on one 16:9 monitor (pp. 57, 831).
+- Measure whether Primary Display maximizes the window or makes it full screen (p. 58).
+- Measure whether Dual Screen is one setting for all pages, and what the second monitor shows on the Cut, Fusion and Deliver pages (p. 57).
+- Measure the buttons of the second screen, where the Keyframe Editor opens, and if the layout stays after a restart (p. 832).
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
 - Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).
 - Move to the Edit page the keys with † that the Cut page of Resolve does not take.

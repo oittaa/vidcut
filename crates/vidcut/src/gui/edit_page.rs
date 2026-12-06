@@ -6,6 +6,7 @@ use vidcut_core::request::{GuiPanel, Page, ViewerFrame, ViewerMode};
 
 use super::edit_index::IndexTab;
 use super::library::Bin;
+use super::screens::Screen;
 use super::theme::{self, Deco};
 use super::timeline::gesture::Gesture;
 use super::title_browser::LeftTab;
@@ -16,6 +17,7 @@ const SIDE_LEAST: f32 = 260.0;
 const KEYS_WIDTH: f32 = 560.0;
 const MIXER_WIDTH: f32 = 320.0;
 const VIEWERS_LEAST: f32 = 220.0;
+const LOWER_SHARE: f32 = 0.45;
 const VIEWER_GAP: f32 = 6.0;
 const OVERLAY_WIDTH: f32 = 150.0;
 const OVERLAY_ROW: f32 = 34.0;
@@ -57,6 +59,12 @@ fn overlay_source(g: &Gesture) -> Option<Value> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditLeft {
     Media,
     Effects,
@@ -75,6 +83,8 @@ pub struct EditPage {
     pub bin: Bin,
     pub bins: bool,
     pub index: IndexTab,
+    pub dual: bool,
+    pub full_timeline: bool,
 }
 
 impl Default for EditPage {
@@ -90,6 +100,8 @@ impl Default for EditPage {
             bin: Bin::Toolbox,
             bins: true,
             index: IndexTab::Edits,
+            dual: false,
+            full_timeline: false,
         }
     }
 }
@@ -165,7 +177,7 @@ impl EditPage {
     }
 
     fn is_open(&self, (left, bin, index): (EditLeft, Option<Bin>, Option<IndexTab>)) -> bool {
-        self.shows(left)
+        self.visible(left)
             && bin.is_none_or(|b| b == self.bin)
             && index.is_none_or(|t| t == self.index)
     }
@@ -248,9 +260,187 @@ impl Workspace {
 
     pub(super) fn edit_page_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let panel = theme::colors().panel;
         let page = self.edit_page;
-        let frame = theme::card(panel);
+        let (first, second) = page.screens();
+        let mut hint = None;
+        match second {
+            Some(second) if !super::screens::split(&ctx) => {
+                self.edit_screen(ui, first, &mut hint);
+                self.second_screen(&ctx, second);
+            }
+            Some(second) => {
+                let all = ui.available_rect_before_wrap();
+                let half = all.width() / 2.0;
+                let left = Rect::from_min_size(all.min, vec2(half, all.height()));
+                let right = Rect::from_min_max(pos2(left.right(), all.top()), all.max);
+                for (rect, screen, salt) in [
+                    (left, first, "left-screen"),
+                    (right, second, "right-screen"),
+                ] {
+                    let builder = egui::UiBuilder::new().max_rect(rect).id_salt(salt);
+                    let mut child = ui.new_child(builder);
+                    self.edit_screen(&mut child, screen, &mut hint);
+                }
+                ui.allocate_rect(all, Sense::hover());
+            }
+            None => self.edit_screen(ui, first, &mut hint),
+        }
+        if !page.inspector {
+            self.leave_inspector();
+            self.watch_inspector();
+            self.settle_transition_drafts(None, &ctx);
+        }
+        if !page.visible(EditLeft::Media) {
+            self.pool_gone();
+        }
+        if !self.library_titles_shown() {
+            self.end_title_hover();
+        }
+        if !self.key_tray && !page.keyframes {
+            self.key_editor.leave();
+        }
+        self.sync_tick();
+        self.settle_picture_wheel(&ctx);
+        self.media_drag_overlay(&ctx);
+        if let Some(hint) = hint {
+            self.drop_hint(&ctx, hint);
+        }
+    }
+
+    pub(super) fn edit_screen(
+        &mut self,
+        ui: &mut egui::Ui,
+        screen: Screen,
+        hint: &mut Option<Rect>,
+    ) {
+        let page = self.edit_page;
+        let docked = page.keyframes && !page.key_window;
+        let root = ui.ctx().viewport_id() == egui::ViewportId::ROOT;
+        let shown = match screen {
+            Screen::Whole => {
+                self.edit_timeline(ui);
+                if self.show_mixer {
+                    self.edit_side(
+                        ui,
+                        Side::Right,
+                        "edit-mixer",
+                        MIXER_WIDTH,
+                        Self::mixer_panel,
+                    );
+                }
+                self.edit_inspector(ui);
+                let media = page.left.map(|left| {
+                    let add: fn(&mut Self, &mut egui::Ui) = match left {
+                        EditLeft::Media => Self::pool_panel,
+                        EditLeft::Effects => Self::library_panel,
+                        EditLeft::Index => Self::index_panel,
+                    };
+                    self.edit_side(ui, Side::Left, "edit-media", SIDE_WIDTH, add)
+                });
+                if docked {
+                    self.edit_side(
+                        ui,
+                        Side::Left,
+                        "edit-keyframes",
+                        KEYS_WIDTH,
+                        Self::keyframe_panel,
+                    );
+                }
+                let viewers = self.edit_viewers_panel(ui);
+                media.unwrap_or(viewers)
+            }
+            Screen::Primary => {
+                self.edit_timeline(ui);
+                self.edit_inspector(ui);
+                self.edit_viewers_panel(ui)
+            }
+            Screen::Timeline => {
+                self.edit_inspector(ui);
+                egui::CentralPanel::default()
+                    .frame(theme::card(theme::colors().panel))
+                    .show(ui, |ui| {
+                        theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(ui))
+                    })
+                    .response
+                    .rect
+            }
+            Screen::Secondary => {
+                self.edit_side(
+                    ui,
+                    Side::Right,
+                    "edit-library",
+                    SIDE_WIDTH,
+                    Self::library_panel,
+                );
+                self.edit_lower(ui, |ws, ui| {
+                    if ws.show_mixer {
+                        ws.edit_side(ui, Side::Left, "edit-mixer", MIXER_WIDTH, Self::mixer_panel);
+                    }
+                    if docked {
+                        ws.edit_side(
+                            ui,
+                            Side::Left,
+                            "edit-keyframes",
+                            KEYS_WIDTH,
+                            Self::keyframe_panel,
+                        );
+                    }
+                    ws.edit_center(ui, Self::index_panel);
+                });
+                self.edit_center(ui, Self::pool_panel)
+            }
+            Screen::SecondaryViewers => {
+                let pool = self.edit_lower(ui, |ws, ui| {
+                    ws.edit_side(
+                        ui,
+                        Side::Left,
+                        "edit-index",
+                        ui.available_width() / 2.0,
+                        Self::index_panel,
+                    );
+                    if ws.show_mixer {
+                        ws.edit_side(
+                            ui,
+                            Side::Right,
+                            "edit-mixer",
+                            MIXER_WIDTH,
+                            Self::mixer_panel,
+                        );
+                    }
+                    if docked {
+                        ws.edit_side(
+                            ui,
+                            Side::Left,
+                            "edit-keyframes",
+                            KEYS_WIDTH,
+                            Self::keyframe_panel,
+                        );
+                    }
+                    ws.edit_center(ui, Self::pool_panel)
+                });
+                self.edit_side(
+                    ui,
+                    Side::Right,
+                    "edit-library",
+                    SIDE_WIDTH,
+                    Self::library_panel,
+                );
+                self.edit_viewers_panel(ui);
+                pool
+            }
+        };
+        if screen.has_viewers() {
+            let ctx = ui.ctx().clone();
+            self.edit_overlay(&ctx);
+        }
+        if root && hint.is_none() {
+            *hint = Some(shown);
+        }
+    }
+
+    fn edit_timeline(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let frame = theme::card(theme::colors().panel);
         let spacing = ctx.global_style().spacing.clone();
         let chrome =
             frame.total_margin().sum().y + spacing.interact_size.y + spacing.item_spacing.y;
@@ -266,77 +456,77 @@ impl Workspace {
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(ui))
             });
-        if self.show_mixer {
-            egui::Panel::right("edit-mixer")
-                .resizable(true)
-                .default_size(MIXER_WIDTH)
-                .frame(theme::card(panel))
-                .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.mixer_panel(ui))
-                });
+    }
+
+    fn edit_inspector(&mut self, ui: &mut egui::Ui) {
+        if self.edit_page.inspector {
+            self.edit_side(
+                ui,
+                Side::Right,
+                "edit-inspector",
+                SIDE_WIDTH,
+                Self::inspector_panel,
+            );
         }
-        if page.inspector {
-            egui::Panel::right("edit-inspector")
-                .resizable(true)
-                .default_size(SIDE_WIDTH)
-                .min_size(SIDE_LEAST)
-                .frame(theme::card(panel))
-                .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.inspector_panel(ui))
-                });
-        } else {
-            self.leave_inspector();
-            self.watch_inspector();
-            self.settle_transition_drafts(None, &ctx);
-        }
-        let media = page.left.map(|left| {
-            egui::Panel::left("edit-media")
-                .resizable(true)
-                .default_size(SIDE_WIDTH)
-                .min_size(SIDE_LEAST)
-                .frame(theme::card(panel))
-                .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| match left {
-                        EditLeft::Media => self.pool_panel(ui),
-                        EditLeft::Effects => self.library_panel(ui),
-                        EditLeft::Index => self.index_panel(ui),
-                    })
-                })
-                .response
-                .rect
-        });
-        if !page.shows(EditLeft::Media) {
-            self.pool_gone();
-        }
-        let docked = page.keyframes && !page.key_window;
-        if docked {
-            egui::Panel::left("edit-keyframes")
-                .resizable(true)
-                .default_size(KEYS_WIDTH)
-                .min_size(SIDE_LEAST)
-                .frame(theme::card(panel))
-                .show(ui, |ui| {
-                    theme::decorated(ui, Deco::Card, |ui| self.keyframe_panel(ui))
-                });
-        }
-        if !self.library_titles_shown() {
-            self.end_title_hover();
-        }
-        if !self.key_tray && !page.keyframes {
-            self.key_editor.leave();
-        }
-        self.sync_tick();
-        let viewers = egui::CentralPanel::default()
+    }
+
+    fn edit_side(
+        &mut self,
+        ui: &mut egui::Ui,
+        side: Side,
+        id: &'static str,
+        width: f32,
+        add: fn(&mut Self, &mut egui::Ui),
+    ) -> Rect {
+        let panel = match side {
+            Side::Left => egui::Panel::left(id),
+            Side::Right => egui::Panel::right(id),
+        };
+        panel
+            .resizable(true)
+            .default_size(width)
+            .min_size(SIDE_LEAST.min(width))
+            .frame(theme::card(theme::colors().panel))
+            .show(ui, |ui| {
+                theme::decorated(ui, Deco::Card, |ui| add(self, ui))
+            })
+            .response
+            .rect
+    }
+
+    fn edit_center(&mut self, ui: &mut egui::Ui, add: fn(&mut Self, &mut egui::Ui)) -> Rect {
+        egui::CentralPanel::default()
+            .frame(theme::card(theme::colors().panel))
+            .show(ui, |ui| {
+                theme::decorated(ui, Deco::Card, |ui| add(self, ui))
+            })
+            .response
+            .rect
+    }
+
+    fn edit_lower<R>(
+        &mut self,
+        ui: &mut egui::Ui,
+        add: impl FnOnce(&mut Self, &mut egui::Ui) -> R,
+    ) -> R {
+        let height = ui.available_height() * LOWER_SHARE;
+        egui::Panel::bottom("edit-lower")
+            .resizable(true)
+            .default_size(height)
+            .min_size(VIEWERS_LEAST)
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| add(self, ui))
+            .inner
+    }
+
+    fn edit_viewers_panel(&mut self, ui: &mut egui::Ui) -> Rect {
+        egui::CentralPanel::default()
             .frame(theme::card(theme::colors().panel_dark))
             .show(ui, |ui| {
                 theme::decorated(ui, Deco::Viewer, |ui| self.edit_viewers(ui))
             })
             .response
-            .rect;
-        self.settle_picture_wheel(&ctx);
-        self.edit_overlay(&ctx);
-        self.media_drag_overlay(&ctx);
-        self.drop_hint(&ctx, media.unwrap_or(viewers));
+            .rect
     }
 
     pub(super) fn overlay_item(&self, pos: Pos2, g: &Gesture) -> Option<usize> {

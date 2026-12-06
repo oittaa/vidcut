@@ -456,6 +456,34 @@
   - vidcut: the one viewer shows the source or the timeline, as the focus picks.
   - vidcut: `gui.close source_viewer` turns Single Viewer Mode on. `gui.show source_viewer` turns it off.
   - vidcut: Full Screen shows the viewer with the focus.
+- **Dual Screen** (pp. 57–59, 831–833):
+  - Workspace > Dual Screen > On shows the Edit page on two monitors (p. 831).
+  - The primary monitor has the timeline and the viewers. The secondary monitor has the Media Pool, a Timelines browser, the Edit Index, the Effects Library and the Metadata Editor (p. 831).
+  - In the picture on p. 832, the Inspector is on the primary monitor and the Mixer is on the secondary monitor.
+  - The second screen can be resized but not reorganized (p. 831).
+  - On one ultra-wide monitor, the two screens show side by side, as on two monitors (pp. 57, 831).
+  - Workspace > Primary Display > (monitor name) swaps the contents of the two monitors in Dual Screen (pp. 58, 832).
+  - In single-screen mode, Primary Display picks the monitor that shows the UI (p. 58).
+  - Workspace > Full Screen Timeline shows only the timeline on a monitor (p. 832).
+  - Workspace > Dual Screen > Full Screen Timeline gives all of the primary monitor to the timeline (pp. 58, 833).
+  - The Media Pool, the viewers, the Mixer, the Edit Index and the Effects Library then go to the secondary monitor (p. 833).
+  - In the picture on p. 59, the Inspector is beside the timeline on the primary monitor.
+  - vidcut: Dual Screen, Primary Display and Full Screen Timeline are in the Workspace menu of the Edit page.
+  - vidcut: the first screen has the viewers, the Inspector and the timeline.
+  - vidcut: the second screen has the Media Pool, the Effects Library, the Index and the Mixer. The Keyframes editor in its panel is there too.
+  - vidcut: the second screen has no Timelines browser and no Metadata Editor ([todo](../todo/edit-page.md)).
+  - vidcut: in Dual Screen, Media, Effects and Index in the top bar do not hide their panels.
+  - vidcut: Full Screen Timeline gives a screen to the timeline and the Inspector.
+  - vidcut: with Dual Screen, Full Screen Timeline moves the viewers to the second screen, over the Index and the Media Pool.
+  - vidcut: on a monitor more than twice as wide as it is high, the two screens show side by side in the window. The first screen is at the left.
+  - vidcut: on other monitors, the second screen is the Second Screen window. The window keeps its size and place. Its close button turns Dual Screen off.
+  - vidcut: a drag from the Second Screen window to the timeline or the viewers of the main window drops there.
+  - vidcut: Primary Display lists the monitors by their names. When two monitors have the same name, the second gets "(2)".
+  - vidcut: Primary Display moves the window to the chosen monitor. A maximized window stays maximized.
+  - vidcut: in Dual Screen, when the Second Screen window is on the chosen monitor, the two windows swap places.
+  - vidcut: on Linux, Primary Display lists no monitors ([todo](../todo/edit-page.md)).
+  - vidcut: `gui.workspace` sets `dual_screen`, `full_screen_timeline` and `primary_display`, the name of a monitor. `gui.state` gives them.
+  - vidcut: Dual Screen, Full Screen Timeline and Primary Display are not kept between runs.
 - **Timeline** (pp. 822–823):
   - The timeline shows the timeline that is open (p. 822). Each track has a header at its left (p. 823).
   - vidcut: the timeline is the lower timeline of the Cut page, with its track headers. The keyframe tray is under the tracks.

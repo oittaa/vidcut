@@ -60,7 +60,7 @@ impl Workspace {
     pub(super) fn library_titles_shown(&self) -> bool {
         let e = &self.edit_page;
         self.effects_page.page == vidcut_core::request::Page::Edit
-            && e.shows(EditLeft::Effects)
+            && e.visible(EditLeft::Effects)
             && e.bin.parts().contains(&Bin::Titles)
     }
 

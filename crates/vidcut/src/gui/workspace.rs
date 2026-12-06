@@ -89,6 +89,9 @@ pub struct Workspace {
     pub main_window: Option<eframe::wgpu::rwh::RawWindowHandle>,
     pub(super) search: String,
     pub(super) bins: super::pool::BinsUi,
+    pub(super) second_window: super::window::Tool,
+    pub(super) second_drawn: bool,
+    pub(super) primary_display: Option<String>,
     pub(super) timecode: Option<TimecodeEntry>,
     pub(super) paste_timecode: PasteWatch,
     pub(super) duration_text: Option<String>,
@@ -249,6 +252,9 @@ impl Workspace {
             main_window: None,
             search: String::new(),
             bins: Default::default(),
+            second_window: Default::default(),
+            second_drawn: false,
+            primary_display: None,
             timecode: None,
             paste_timecode: PasteWatch::Off,
             duration_text: None,
@@ -502,6 +508,7 @@ impl Workspace {
                     return Err("The Effects Library and the Index are on the Edit page".into());
                 }
                 live::GuiChange::AudioZoom(seconds) => self.set_audio_zoom(seconds)?,
+                live::GuiChange::Workspace(s) => self.set_screens(s, ctx)?,
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
@@ -670,7 +677,7 @@ impl Workspace {
         let edit = (self.effects_page.page == Page::Edit).then_some(self.edit_page);
         let media = match (audio, edit) {
             (Some(a), _) => a.media,
-            (_, Some(e)) => e.shows(super::edit_page::EditLeft::Media),
+            (_, Some(e)) => e.visible(super::edit_page::EditLeft::Media),
             (None, None) => self.left == LeftTab::Pool,
         };
         let edit_open = |panel: GuiPanel, other: bool| match edit {
@@ -828,6 +835,9 @@ impl Workspace {
                 .unwrap_or_else(|| vidcut_core::ops::MAIN.into()),
             timeline: self.timeline_state(),
             audio_zoom: self.audio_zoom(),
+            dual_screen: self.edit_page.dual,
+            full_screen_timeline: self.edit_page.full_timeline,
+            primary_display: self.primary_display.clone(),
             windows: open
                 .into_iter()
                 .filter_map(|(panel, open)| open.then_some(panel))
@@ -1702,15 +1712,7 @@ impl Workspace {
             ui.menu_button("Playback", |ui| self.playback_menu(ui));
             ui.menu_button("Color", |ui| self.color_menu(ui));
             ui.menu_button("Audio", |ui| self.audio_menu(ui));
-            ui.menu_button("Workspace", |ui| {
-                let edit = self.effects_page.page == Page::Edit;
-                let mut single = !self.edit_page.source;
-                let item = egui::Checkbox::new(&mut single, "Single Viewer Mode");
-                if ui.add_enabled(edit, item).clicked() {
-                    self.edit_page.source = !single;
-                    ui.close();
-                }
-            });
+            ui.menu_button("Workspace", |ui| self.workspace_menu(ui));
             ui.separator();
             self.bar_buttons(ui);
         });
@@ -2785,6 +2787,9 @@ impl Workspace {
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if !std::mem::take(&mut self.second_drawn) {
+            self.second_window.close();
+        }
         self.snap = self.live.snapshot();
         self.shots_want = None;
         self.other_want = None;

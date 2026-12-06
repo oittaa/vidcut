@@ -319,7 +319,7 @@ The bar and the Jobs button:
 
 **Separate windows.**
 
-- The Transcription, Jobs, History, Keyboard Customization, Sync Clips and Keyframe Editor windows are system windows of their own (`dialog::separate_window`). They can go to another screen.
+- The Transcription, Jobs, History, Keyboard Customization, Sync Clips, Keyframe Editor and Second Screen windows are system windows of their own (`dialog::separate_window`). They can go to another screen.
 - They are immediate viewports of egui. Thus eframe draws them each time that it draws the main window.
   - Why: they use the state of the `Workspace`, which a deferred viewport cannot borrow.
 - A window opens without the keyboard focus. With no kept place, it opens at the center of the main window.
@@ -357,6 +357,19 @@ The bar and the Jobs button:
   - `EditPage::left` holds the one browser at the left: the Media Pool, the Effects Library or the Index (`EditLeft`). `EditPage::flip` gives the buttons of the top bar.
   - While the page shows, `gui.show` and `gui.close` set these switches (`EditPage::show`, `EditPage::close`). `EditPage::open` gives `gui.state`.
   - `Workspace::open_inspector` opens the Inspector of the page that shows.
+- `EditPage::screens` gives the screens of the layout (`Screen`). `Workspace::edit_screen` draws one screen.
+  - `EditPage::dual` and `EditPage::full_timeline` hold the Workspace menu. `Workspace::primary_display` holds the chosen monitor. `Workspace::set_screens` sets them for the menu and for `gui.workspace`.
+  - `EditPage::visible` tells if a browser shows. With `EditPage::dual`, the second screen shows the three browsers.
+  - `screens::split` looks at the monitor of the main window. On a monitor more than twice as wide as it is high, the two screens are the two halves of the main window.
+  - Else `Workspace::second_screen` draws the second screen in the Second Screen window.
+  - `screens::displays` lists the monitors with their names and places: the display configuration on Windows, and `NSScreen` on macOS.
+  - Primary Display moves the main window to a monitor (`move_window`). When the Second Screen window is on that monitor, `swap_windows` swaps the places of the two windows.
+  - Why: pointer events go only from the Second Screen window to the main window. Thus the main window always has the first screen.
+- The window with the press of a drag gets all pointer events until the release. A drag from the Second Screen window ends in the main window by these steps:
+  - `Workspace::hand_to_root` copies the moves and the release of the drag into the input of the next frame of the main window (`screens::take_pointer`, in `raw_input_hook`).
+  - `screens::Map` changes a point of the Second Screen window into a point of the main window.
+  - `hand_to_root` also changes the drop targets of the pool and the viewers, and the press of a new drag.
+  - Why: `run_drag` runs with the timeline in the main window. It then sees one pointer and one set of targets.
 - `Workspace::library_panel` draws the Effects Library. `EditPage::bin` holds the bin, and `EditPage::bins` shows or hides the bin list.
   - Each `Bin` has its parts. A bin with one part shows the browser of the Cut page tab.
   - The Toolbox shows its parts one under the other, in one scroll area. Each browser then draws with `flat` on, with no scroll area of its own (`cards_area`).
