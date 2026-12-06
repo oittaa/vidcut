@@ -666,7 +666,7 @@ fn space(gpu: &Gpu, plans: &[Plan]) -> Space {
             pad: (0, 0),
             dil: (1, 1),
             cols: 64,
-            weights: gpu.buffer((HYPER * 64 * 4) as usize),
+            weights: Some(gpu.buffer((HYPER * 64 * 4) as usize)),
             weights_f16: None,
             bias: gpu.upload(&bytes(&[0.0; 64])),
             alpha: gpu.upload(&bytes(&[0.0; 64])),
@@ -1189,9 +1189,10 @@ impl Net {
                 stride: 1,
                 at: 0,
                 buf: s.hy.buf.clone(),
+                half: false,
             };
             let to = View {
-                buf: s.dynamic.weights.clone(),
+                buf: s.dynamic.weights.as_ref().expect("f32 weights").clone(),
                 base: 0,
                 n: 1,
                 h: 1,
@@ -1199,6 +1200,7 @@ impl Net {
                 c: 1,
                 stride: 64,
                 at: i,
+                half: false,
             };
             ops.copy(&from, &to, 1.0, 0.0, Act::None);
         }
