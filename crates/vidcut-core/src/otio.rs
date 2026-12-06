@@ -1016,6 +1016,9 @@ fn export_with(
                 if let Some(v) = au.voice_isolation {
                     meta["voice_isolation"] = json!(v);
                 }
+                if !au.elastic_wave.is_off() {
+                    meta["elastic_wave"] = json!(au.elastic_wave);
+                }
                 own_pace(&mut meta, c, s);
                 if let Some(x) = c.linked_at {
                     meta["linked_at"] = json!(x);
@@ -1710,6 +1713,7 @@ pub struct ImportedClip {
     pub voice_isolation: Option<crate::model::VoiceIsolation>,
     pub fade_in: Option<crate::model::SoundFade>,
     pub fade_out: Option<crate::model::SoundFade>,
+    pub elastic_wave: crate::model::ElasticWave,
     pub link: Option<i64>,
     pub linked_at: Option<i64>,
     pub color_group: Option<String>,
@@ -1815,6 +1819,7 @@ impl ImportedClip {
             voice_isolation: None,
             fade_in: None,
             fade_out: None,
+            elastic_wave: crate::model::ElasticWave::Off,
             link: link_group(item),
             linked_at: item["metadata"][VIDCUT]["linked_at"].as_i64(),
             color_group: our_str(item, "color_group"),
@@ -2807,6 +2812,8 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                 voice_isolation: serde_json::from_value(meta["voice_isolation"].clone()).ok(),
                 fade_in: effects::sound_fade(item, true),
                 fade_out: effects::sound_fade(item, false),
+                elastic_wave: serde_json::from_value(meta["elastic_wave"].clone())
+                    .unwrap_or_default(),
                 speed,
                 ..ImportedClip::block(clips.len(), &id, item, (start, len), fps)
             };

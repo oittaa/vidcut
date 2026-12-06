@@ -105,6 +105,7 @@ pub enum GuiChange {
         std::collections::BTreeMap<String, vidcut_core::request::AutomationRow>,
         Option<bool>,
     ),
+    ElasticWave(Vec<String>, bool),
     Page(Page),
     Grade(GradeLevel),
     Layer(usize),
@@ -266,6 +267,7 @@ pub struct GuiState {
     pub edit_job: Option<String>,
     pub automation_rows: std::collections::BTreeMap<String, vidcut_core::automation::Param>,
     pub automation_pencil: bool,
+    pub elastic_closed: Vec<String>,
 }
 
 pub type GuiDone = Box<dyn FnOnce(std::result::Result<GuiState, String>) + Send>;
@@ -4143,6 +4145,10 @@ impl Live {
             }
             Request::GuiAutomation { tracks, pencil } => {
                 self.gui_change(vec![GuiChange::Automation(tracks, pencil)], |s| json!(s))
+            }
+            Request::GuiElasticWave { clips, closed } => {
+                let change = GuiChange::ElasticWave(clips.to_vec(), !closed);
+                self.gui_change(vec![change], |s| json!(s))
             }
             Request::GuiPage {
                 tracker_height,

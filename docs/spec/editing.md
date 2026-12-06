@@ -818,7 +818,8 @@
     - The list opens only on a section that plays forward. `speed.set` changes only such a section.
     - Add Speed Point in the right-click menu adds a speed keyframe at the playhead.
     - The Speed row of the Keyframes tab and the keyframe tray shows the speed keyframes ([gotchas](../gotchas.md#resolves-edits)).
-      - A speed keyframe does not move or copy. Its value is the speed of the section after it.
+      - A speed keyframe does not move or copy there. Its value is the speed of the section after it.
+      - On the Audio page, Elastic Wave moves speed keyframes ([§9.5](audio-page.md#95-elastic-wave-pp-40014003)).
       - Its ease menu has Linear and Ease In and Out ([gotchas](../gotchas.md#resolves-edits)).
       - Ctrl+X leaves the selected speed keyframes in place, and they stay selected.
       - A change of its value in the tab sends `speed.set`. The field takes 0.01% to 100000%.

@@ -356,7 +356,10 @@ Speeds ([spec D48](../spec/editing.md#decisions)):
 - `render::Pace` gives the source frame at each frame of the retimed source. `source_in` is the first source frame that the clip shows.
 - A trim or a split moves only `skip` and `source_in` (`Clip::walk`). Thus all the speed keyframes stay.
 - The keyframes of a clip with a speed are on its retimed source (`Clip::content_at`). Thus they stay on their frames of the clip.
-- `ops::speed` adds and removes speed keyframes, and holds `speed.set`, `speed.freeze`, `speed.reverse` and `speed.ease`. `ops::change_speed` gives a clip one speed.
+- `ops::speed` adds and removes speed keyframes, and holds `speed.set`, `speed.freeze`, `speed.reverse`, `speed.ease` and `speed.move`. `ops::change_speed` gives a clip one speed.
+- `speed.move` (`ops::speed::move_keyframe`) moves a speed keyframe or an edge of the clip (`Grip`).
+  - Each section keeps the straight line between its two ends. The ends that do not move keep their source positions.
+  - All the clips of the edit move by the same frames. `room` gives the limits of each clip, and the edit takes the smallest.
 - `freeze_from` makes the freeze frame of a speed under `Speed::RANGE`. `ops::split_clip` cuts the clip, and `ops::change_speed` freezes the right part.
   - Why two clips: the spec gives two clips, one after the other. `speed.freeze` gives one clip with a freeze section.
 - A compound clip takes speed keyframes as a plain clip does. `linked::with_ties` gives the edit to its picture block and its sound block.

@@ -1567,6 +1567,10 @@ pub enum AudioPiece {
         /// clip's speed: the sound plays on through the change.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         joined: bool,
+        /// Its clip's Elastic Wave: how the sound keeps its pitch at
+        /// `speed`. Left out when off.
+        #[serde(default, skip_serializing_if = "crate::model::ElasticWave::is_off")]
+        elastic_wave: crate::model::ElasticWave,
         /// The first piece of its clip: its clip's Reverb starts here, with
         /// nothing from the clip before.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -4949,6 +4953,7 @@ fn source_audio(
         silent: false,
         speed: c.pace().rate(x - c.start),
         joined: false,
+        elastic_wave: audio.elastic_wave,
         opens: false,
         fade: None,
         edges: Box::default(),
@@ -5527,6 +5532,7 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
     AudioPiece::Source {
         speed: 1.0,
         joined: false,
+        elastic_wave: crate::model::ElasticWave::Off,
         opens: true,
         media: m.id.as_str().into(),
         path,

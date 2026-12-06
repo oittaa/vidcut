@@ -1586,6 +1586,35 @@ impl RenderCache {
     }
 }
 
+/// How a clip's sound keeps its pitch at a speed change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ElasticWave {
+    /// Elastic Wave is off. The sound still keeps its pitch at each speed.
+    #[default]
+    Off,
+    /// For speech and singing.
+    Voice,
+    /// For music and effects.
+    GeneralPurpose,
+}
+
+impl ElasticWave {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Voice, Self::GeneralPurpose];
+
+    pub fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Voice => "Voice",
+            Self::GeneralPurpose => "General Purpose",
+        }
+    }
+}
+
 /// A clip's Render Cache.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -12781,6 +12810,11 @@ pub struct ClipAudio {
     /// The fade out at its end. Left out when the clip has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fade_out: Option<SoundFade>,
+    /// Elastic Wave: how the sound keeps its pitch at a speed change, and
+    /// whether the Audio page shows the speed keyframes on the clip. Left
+    /// out when off.
+    #[serde(default, skip_serializing_if = "ElasticWave::is_off")]
+    pub elastic_wave: ElasticWave,
 }
 
 /// A fade at one end of a clip's sound: from silence at the edge of the
@@ -13207,6 +13241,7 @@ impl ClipAudio {
             voice_isolation: None,
             fade_in: None,
             fade_out: None,
+            elastic_wave: ElasticWave::Off,
         }
     }
 }

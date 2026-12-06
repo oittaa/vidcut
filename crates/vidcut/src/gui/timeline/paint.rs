@@ -15,8 +15,9 @@ use vidcut_core::time::Rational;
 
 use super::geometry::{
     Banded, Bands, FADE_HANDLE, KEY_GRAB, Rows, Scale, TrackRect, VOLUME_BAND, band, chosen_on,
-    clips_in, covered, curve_y, fade_handle, fade_point, fade_span, fade_y, handle_point,
-    key_point, over, sound_band, speed_keyframes, speed_labels, speed_strip, volume_y,
+    clips_in, covered, curve_y, elastic_close, elastic_strip, fade_handle, fade_point, fade_span,
+    fade_y, handle_point, key_point, over, sound_band, speed_keyframes, speed_labels, speed_strip,
+    volume_y,
 };
 use super::gesture::{Preview, Target};
 use crate::gui::pool::elide;
@@ -36,6 +37,7 @@ pub struct Look {
     pub fades: bool,
     pub lanes: bool,
     pub volume: bool,
+    pub elastic: bool,
     pub flags: u16,
 }
 
@@ -72,6 +74,7 @@ pub struct Assets<'a> {
     pub sync: &'a HashMap<String, i64>,
     pub pointer: Option<Pos2>,
     pub fading: Option<&'a str>,
+    pub elastic_closed: &'a std::collections::BTreeSet<String>,
 }
 
 pub type Placed = HashMap<String, Vec<(i64, usize)>>;
@@ -646,7 +649,10 @@ fn clip(
     }
     let how = (true, sound_only);
     sound(track_painter, tr, scale, p, t, c, assets, look, fps, how);
-    let strip = speed_strip(tr, scale, c);
+    let controls = (look.elastic && !assets.elastic_closed.contains(&c.id))
+        .then(|| elastic_strip(tr, scale, c))
+        .flatten();
+    let strip = speed_strip(tr, scale, c).or(controls);
     if let Some(strip) = strip {
         let bottom = if c.audio.is_some() {
             rect.bottom()
@@ -654,6 +660,17 @@ fn clip(
             video.bottom()
         };
         speed_marks(&painter, tr, scale, c, strip, bottom);
+    }
+    if let Some(strip) = controls {
+        let close = elastic_close(strip);
+        painter.rect_filled(close, CornerRadius::same(2), theme::colors().clip);
+        painter.text(
+            close.center(),
+            Align2::CENTER_CENTER,
+            "×",
+            FontId::proportional(12.0),
+            Color32::WHITE,
+        );
     }
     let keyed = c
         .audio

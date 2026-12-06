@@ -502,3 +502,199 @@ pub fn ease_keyframes(p: &mut Project, ids: &[String], pick: &Pick, ease: Ease) 
     }
     Ok(())
 }
+
+#[derive(Debug, Clone, Copy)]
+enum Grip {
+    Head,
+    Tail,
+    Key(usize),
+}
+
+fn clipped(mut map: Vec<Section>, skip: i64, end: i64) -> Vec<Section> {
+    let first = index(&map, skip);
+    map.drain(..first);
+    map[0].ease = None;
+    let n = 1 + map[1..].iter().take_while(|s| s.at < end).count();
+    map.truncate(n);
+    map
+}
+
+fn grip(p: &Project, id: &str, t: i64) -> Result<(Clip, Grip)> {
+    let c = clip_of(p, id)?;
+    let (map, skip) = sections(&c);
+    let map = clipped(map, skip, skip + c.duration);
+    if let Some(i) = map[1..].iter().position(|s| c.start + s.at - skip == t) {
+        return Ok((c, Grip::Key(i + 1)));
+    }
+    match t {
+        _ if t == c.start => Ok((c, Grip::Head)),
+        _ if t == c.end() => Ok((c, Grip::Tail)),
+        _ => Err(Error::invalid(format!(
+            "{id} has no speed keyframe or edge at {}",
+            p.timecode(t)
+        ))),
+    }
+}
+
+fn room(p: &Project, c: &Clip, grip: Grip) -> Result<(i64, i64)> {
+    let (map, skip) = sections(c);
+    let end = skip + c.duration;
+    let map = clipped(map, skip, end);
+    let (ti, ci) = super::locate(p, &c.id)?;
+    let clips = &p.tracks[ti].clips;
+    Ok(match grip {
+        Grip::Key(i) => {
+            let lo = if i >= 2 { map[i - 1].at } else { skip };
+            let hi = map.get(i + 1).map_or(end, |n| n.at);
+            (lo + 1 - map[i].at, hi - 1 - map[i].at)
+        }
+        Grip::Head => {
+            let before = ci.checked_sub(1).map_or(0, |b| clips[b].end());
+            let first = map.get(1).map_or(end, |n| n.at);
+            (before - c.start, first - 1 - skip)
+        }
+        Grip::Tail => {
+            let after = clips.get(ci + 1).map_or(i64::MAX / 4, |n| n.start);
+            let last = if map.len() > 1 {
+                map[map.len() - 1].at
+            } else {
+                skip
+            };
+            (last + 1 - end, after - c.end())
+        }
+    })
+}
+
+fn line(
+    c: &Clip,
+    map: &mut [Section],
+    i: usize,
+    (a, x): (i64, f64),
+    (b, y): (i64, f64),
+) -> Result<()> {
+    let v = (y - x) / (b - a) as f64;
+    if v != 0.0 && !(v.is_finite() && Speed::RANGE.contains(&v.abs())) {
+        return Err(Error::invalid(format!(
+            "{} would play at {}% there: a section plays from 0.01% to 100000%",
+            c.id,
+            Speed::percent(v)
+        )));
+    }
+    map[i].speed = v;
+    map[i].from = x + (map[i].at - a) as f64 * v;
+    Ok(())
+}
+
+fn moved(p: &Project, c: &Clip, grip: Grip, d: i64, slide: bool) -> Result<Clip> {
+    let (map, skip) = sections(c);
+    let end = skip + c.duration;
+    let mut map = clipped(map, skip, end);
+    let first = pos(&map[0], skip);
+    let (mut start, mut duration, mut skip_to) = (c.start, c.duration, skip);
+    match grip {
+        Grip::Key(i) => {
+            let k = map[i].at + d;
+            let s = if slide {
+                pos(&map[index(&map, k)], k)
+            } else {
+                map[i].from
+            };
+            let left = if i >= 2 {
+                (map[i - 1].at, map[i - 1].from)
+            } else {
+                (skip, first)
+            };
+            let right = match map.get(i + 1) {
+                Some(r) => (r.at, r.from),
+                None => (end, pos(&map[i], end)),
+            };
+            line(c, &mut map, i - 1, left, (k, s))?;
+            map[i].at = k;
+            line(c, &mut map, i, (k, s), right)?;
+            if map[i].ease.is_some() {
+                map[i].ease = None;
+                eased(p, &mut map, i, true, [skip, end]);
+            }
+        }
+        Grip::Head => {
+            skip_to = skip + d;
+            let right = match map.get(1) {
+                Some(r) => (r.at, r.from),
+                None => (end, pos(&map[0], end)),
+            };
+            map[0].at = skip_to;
+            line(c, &mut map, 0, (skip_to, first), right)?;
+            start += d;
+            duration -= d;
+        }
+        Grip::Tail => {
+            let l = map.len() - 1;
+            let left = if l >= 1 {
+                (map[l].at, map[l].from)
+            } else {
+                (skip, first)
+            };
+            let last = pos(&map[l], end);
+            line(c, &mut map, l, left, (end + d, last))?;
+            if l >= 1 && map[l].ease.is_some() {
+                map[l].ease = None;
+                eased(p, &mut map, l, true, [skip, end + d]);
+            }
+            duration += d;
+        }
+    }
+    let mut n = with(c, map, skip_to);
+    (n.start, n.duration) = (start, duration);
+    Ok(n)
+}
+
+pub fn move_keyframe(p: &mut Project, ids: &[String], t: i64, to: i64, slide: bool) -> Result<()> {
+    let mut why = None;
+    let mut targets = Vec::new();
+    for id in &linked::with_ties(p, ids) {
+        match grip(p, id, t) {
+            Ok(x) => targets.push(x),
+            Err(e) => {
+                why.get_or_insert(e);
+            }
+        }
+    }
+    if targets.is_empty() {
+        return Err(why.unwrap_or_else(|| Error::invalid("no clips")));
+    }
+    if slide && targets.iter().any(|(_, g)| !matches!(g, Grip::Key(_))) {
+        return Err(Error::usage(
+            "`slide` moves a speed keyframe, not the edge of a clip",
+        ));
+    }
+    let (mut lo, mut hi) = (i64::MIN, i64::MAX);
+    for (c, g) in &targets {
+        let (a, b) = room(p, c, *g)?;
+        (lo, hi) = (lo.max(a), hi.min(b));
+    }
+    if lo > hi {
+        return Err(Error::invalid(format!(
+            "the speed keyframe at {} has no room to move",
+            p.timecode(t)
+        )));
+    }
+    let d = (to - t).clamp(lo, hi);
+    if d == 0 {
+        return Ok(());
+    }
+    let mut made = Vec::new();
+    for (c, g) in targets {
+        let n = moved(p, &c, g, d, slide)?;
+        made.push((c, n));
+    }
+    for (c, n) in made {
+        let want = n.duration;
+        if repaced(p, &c, n, want, "with this move")? < want {
+            return Err(Error::invalid(format!(
+                "{} has no media to play with this move",
+                c.id
+            )));
+        }
+    }
+    Ok(())
+}

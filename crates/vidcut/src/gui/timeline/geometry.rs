@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use eframe::egui::{Pos2, Rect, pos2, vec2};
 use vidcut_core::model::{Clip, Keyframe, Project, Track, TrackKind, Transition};
@@ -687,6 +687,70 @@ pub fn speed_strip(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
     };
     (band.height() >= 2.0 * SPEED_STRIP)
         .then(|| Rect::from_x_y_ranges(band.x_range(), band.top()..=band.top() + SPEED_STRIP))
+}
+
+pub fn elastic(c: &Clip) -> bool {
+    c.takes_speed() && c.audio.as_ref().is_some_and(|a| !a.elastic_wave.is_off())
+}
+
+pub fn elastic_strip(tr: &TrackRect, scale: &Scale, c: &Clip) -> Option<Rect> {
+    if !elastic(c) {
+        return None;
+    }
+    let band = sound_band(tr, scale, c)?;
+    (band.height() >= 2.0 * SPEED_STRIP)
+        .then(|| Rect::from_x_y_ranges(band.x_range(), band.top()..=band.top() + SPEED_STRIP))
+}
+
+pub fn elastic_close(strip: Rect) -> Rect {
+    Rect::from_min_size(strip.min, vec2(SPEED_STRIP, SPEED_STRIP))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OnElastic {
+    Close,
+    Key(i64),
+    Edge(i64),
+    Clip(i64),
+}
+
+const ELASTIC_KEY: f32 = 5.0;
+const ELASTIC_EDGE: f32 = 4.0;
+
+pub fn elastic_target(
+    t: &Track,
+    scale: &Scale,
+    tr: &TrackRect,
+    pos: Pos2,
+    closed: &BTreeSet<String>,
+) -> Option<(String, OnElastic)> {
+    let f = scale.under(pos.x);
+    let near = &t.clips[clips_in(t, f - 1, f + 2)];
+    let open = || {
+        near.iter()
+            .filter(|c| elastic(c) && !closed.contains(&c.id))
+    };
+    let band = |c: &Clip, grow: f32| {
+        sound_band(tr, scale, c).is_some_and(|b| b.expand2(vec2(grow, 0.0)).contains(pos))
+    };
+    let c = (open().find(|c| band(c, 0.0))).or_else(|| open().find(|c| band(c, ELASTIC_EDGE)))?;
+    let strip = elastic_strip(tr, scale, c)?;
+    if elastic_close(strip).contains(pos) {
+        return Some((c.id.clone(), OnElastic::Close));
+    }
+    let key = speed_keyframes(c)
+        .into_iter()
+        .filter(|_| strip.y_range().contains(pos.y))
+        .find(|&k| (scale.xf(k) - pos.x).abs() <= ELASTIC_KEY);
+    let edge = [c.start, c.end()]
+        .into_iter()
+        .find(|&e| (scale.xf(e) - pos.x).abs() <= ELASTIC_EDGE);
+    let on = match (key, edge) {
+        (Some(k), _) => OnElastic::Key(k),
+        (None, Some(e)) => OnElastic::Edge(e),
+        (None, None) => OnElastic::Clip(f),
+    };
+    Some((c.id.clone(), on))
 }
 
 pub fn speed_keyframes(c: &Clip) -> Vec<i64> {

@@ -3,7 +3,6 @@
 - Display Individual Audio Channels in the clip menu of the timeline.
 - Convert to Linked Group for a stereo track.
 - Audio track layers, Range mode and sample editing.
-- Elastic Wave.
 - Effect inserts: the Effects Order menu of a strip. Its orders: FX DY EQ (the default), FX EQ DY, DY EQ FX, DY FX EQ, EQ DY FX, EQ FX DY.
 - Effect inserts: Paste to Selected in the right-click menu of the name of a Mixer strip.
 - Effect inserts: the other effects of the "+" menu, the inserts of a bus and the Path Settings window.

@@ -1,3 +1,5 @@
+use vidcut_core::model::ElasticWave;
+
 pub(crate) struct Block {
     pub samples: Vec<f32>,
     pub at: f64,
@@ -21,11 +23,25 @@ pub(crate) struct Stretch {
 
 impl Stretch {
     pub(crate) fn new(speed: f64, rate: u32, channels: usize) -> Self {
-        Self::mapped(vec![(0.0, 0.0, speed)], rate, channels)
+        Self::mapped(
+            vec![(0.0, 0.0, speed)],
+            ElasticWave::Off,
+            rate,
+            channels as u16,
+        )
     }
 
-    pub(crate) fn mapped(map: Vec<(f64, f64, f64)>, rate: u32, channels: usize) -> Self {
-        let hop = (rate as usize / 96).max(8);
+    pub(crate) fn mapped(
+        map: Vec<(f64, f64, f64)>,
+        wave: ElasticWave,
+        rate: u32,
+        channels: u16,
+    ) -> Self {
+        let per_second = match wave {
+            ElasticWave::GeneralPurpose => 48,
+            ElasticWave::Off | ElasticWave::Voice => 96,
+        };
+        let hop = (rate as usize / per_second).max(8);
         let window = 2 * hop;
         let hann = (0..window)
             .map(|j| {
@@ -35,7 +51,7 @@ impl Stretch {
             .collect();
         Self {
             map,
-            channels: channels.max(1),
+            channels: usize::from(channels).max(1),
             window,
             hop,
             search: hop / 2,

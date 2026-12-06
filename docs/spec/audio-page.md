@@ -532,3 +532,35 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: an export to OTIO tells that other editors do not hear the automation.
   - vidcut: a track of a compound clip has no automation. The automation edits refuse while a compound clip is open.
   - vidcut: the import of a compound clip from an OTIO file leaves out the automation of its tracks.
+
+### 9.5 Elastic Wave (pp. 4001–4003)
+
+- **Controls:**
+  - Elastic Wave retimes the sound of a clip with speed keyframes. The pitch stays the same (p. 4001).
+  - The Elastic Wave menu of a clip has Off, Voice and General Purpose. Off is the default (p. 4003).
+  - Voice is for speech and singing. General Purpose is for music and effects (p. 4003).
+  - Elastic Wave in the right-click menu of a clip shows the controls on the clip (p. 4001).
+  - Cmd+click on the clip adds a speed keyframe (p. 4001).
+  - The close button at the top left of the controls hides them (p. 4003).
+- **Edits:**
+  - A drag of a speed keyframe makes the sound faster on one side and slower on the other side. The change stops at the speed keyframes next to it (p. 4002).
+  - A drag of the start or the end of the clip retimes the part up to the next speed keyframe (p. 4002).
+  - Cmd+drag moves a speed keyframe to another part of the waveform (p. 4003).
+  - Remove Speed Keyframe in the right-click menu of a speed keyframe removes it (p. 4003).
+  - Reset Speed Curve in the right-click menu of a clip removes all its speed keyframes and the retiming (p. 4003).
+  - The Edit page shows the retiming as a variable speed in the Retime controls (p. 4003).
+- **In vidcut:**
+  - vidcut: the speed keyframes are those of the Edit page ([D48](editing.md#decisions)). An Elastic Wave edit changes the same sections of the clip.
+  - vidcut: `clip.set` with `elastic_wave` sets the option of a sound clip. A picture clip gives it to its linked sound clips.
+  - vidcut: Off and Voice keep the pitch with the same stretch. General Purpose uses a longer window.
+  - vidcut: on the Audio page, a clip with Voice or General Purpose shows the controls. They are a strip at the top of the clip, with the speed keyframes and a close button.
+  - vidcut: the close button hides the controls for this session. `gui.elastic_wave` shows them, and with `closed` hides them. A choice in the Elastic Wave menu shows them again.
+  - vidcut: Ctrl+click on the clip adds a speed keyframe on the frame under the pointer. On a Mac, it is Cmd+click.
+  - vidcut: a drag of a speed keyframe sends `speed.move`. The speed keyframe keeps its source frame, and the clip keeps its length.
+  - vidcut: Ctrl+drag sends `speed.move` with `slide`. The speed keyframe gets the source frame that plays on its new frame.
+  - vidcut: a drag of the start or the end of the clip sends `speed.move` with that edge. The edge keeps its source frame, and the length of the clip changes.
+  - vidcut: a speed keyframe stops one frame before the speed keyframe or the edge next to it. An edge stops one frame before the next speed keyframe, and at the next clip.
+  - vidcut: first, `speed.move` removes the speed keyframes outside the clip.
+  - vidcut: the linked picture clips get the same edit.
+  - vidcut: Reset Speed Curve gives the clip 100%, as Reset in the Inspector does.
+  - vidcut: an OTIO file keeps the option in the `vidcut` metadata of the clip. The speed keyframes go as on the Edit page.

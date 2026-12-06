@@ -5350,6 +5350,18 @@ fn edited(
             ops::speed::ease(p, &ids, at, *ease)?;
             Value::Null
         }
+        Request::SpeedMove {
+            clips,
+            at,
+            to,
+            slide,
+        } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            let at = resolve(p, at, playhead)?;
+            let to = resolve(p, to, playhead)?;
+            ops::speed::move_keyframe(p, &ids, at, to, *slide)?;
+            Value::Null
+        }
         Request::ClipSet {
             clips,
             enabled,
@@ -5372,6 +5384,7 @@ fn edited(
             voice_isolation_on,
             retime,
             render_cache,
+            elastic_wave,
             channel,
             download,
         } => {
@@ -5407,6 +5420,7 @@ fn edited(
                 voice_isolation_on: *voice_isolation_on,
                 retime: *retime,
                 render_cache: *render_cache,
+                elastic_wave: *elastic_wave,
                 channel: *channel,
             };
             ops::set_clips(p, &ids, &props)?;
@@ -9475,6 +9489,7 @@ fn place_imported(
                 .filter(|v| ops::ISOLATION.contains(&v.amount)),
             fade_in: c.fade_in.filter(|f| crate::fades::problem(f).is_none()),
             fade_out: c.fade_out.filter(|f| crate::fades::problem(f).is_none()),
+            elastic_wave: c.elastic_wave,
         });
         if audio.is_some() && !GAIN.contains(&c.gain_db) {
             warnings.push(format!(

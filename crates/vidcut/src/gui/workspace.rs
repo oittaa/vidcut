@@ -515,6 +515,7 @@ impl Workspace {
                 live::GuiChange::Automation(tracks, pencil) => {
                     self.set_automation(tracks, pencil)?
                 }
+                live::GuiChange::ElasticWave(clips, shown) => self.show_elastic(&clips, shown)?,
                 live::GuiChange::Page(
                     Page::Edit | Page::Effects | Page::Color | Page::Export | Page::Audio,
                 ) if self.project().is_none() => {
@@ -840,6 +841,7 @@ impl Workspace {
             edit_job: self.export.editing.clone(),
             automation_rows: self.automation_rows_state(),
             automation_pencil: self.automation.pencil,
+            elastic_closed: self.timeline.elastic_closed.iter().cloned().collect(),
         }
     }
 

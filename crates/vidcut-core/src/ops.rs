@@ -3036,6 +3036,7 @@ pub struct ClipProps {
     pub voice_isolation_on: Option<bool>,
     pub retime: Option<crate::model::ClipRetime>,
     pub render_cache: Option<crate::model::ClipCache>,
+    pub elastic_wave: Option<crate::model::ElasticWave>,
     pub channel: Option<u32>,
 }
 
@@ -3168,7 +3169,8 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
         || props.fade_in.is_some()
         || props.fade_out.is_some()
         || props.voice_isolation.is_some()
-        || props.voice_isolation_on.is_some();
+        || props.voice_isolation_on.is_some()
+        || props.elastic_wave.is_some();
     let heard = match sound {
         true => linked::sounds(p, ids),
         false => Vec::new(),
@@ -3217,6 +3219,9 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
                 .ok_or_else(|| Error::invalid(format!("{id} has no audio")))?;
             if let Some(m) = props.muted {
                 a.muted = m;
+            }
+            if let Some(w) = props.elastic_wave {
+                a.elastic_wave = w;
             }
             match (pan, at) {
                 (Some(pan), Some(frame)) if a.is_pan_keyed() => {
