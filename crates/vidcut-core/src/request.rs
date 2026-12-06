@@ -7733,6 +7733,28 @@ pub enum Request {
     /// `gui.state` does.
     #[serde(rename = "gui.audio_zoom")]
     GuiAudioZoom { seconds: f64 },
+    /// The layout of the `edit` page, as the Workspace menu sets it.
+    /// `dual_screen` shows the page on two screens: the viewers, the
+    /// Inspector and the timeline on the first, and the Media Pool, the
+    /// Effects Library, the Index and the Mixer on the second.
+    /// `full_screen_timeline` needs `dual_screen`. It gives the first screen
+    /// to the timeline and the Inspector, and moves the viewers to the
+    /// second screen. A monitor more than twice as wide as it is high shows
+    /// the two screens side by side. On other monitors the second screen is
+    /// a window. Each value left out stays. Answers what `gui.state` does.
+    #[serde(rename = "gui.workspace")]
+    GuiWorkspace {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dual_screen: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        full_screen_timeline: Option<bool>,
+        /// The name of the monitor for the first screen, as Workspace >
+        /// Primary Display lists it. The window goes to that monitor. When
+        /// the second screen is on it, the two windows swap places. Not with
+        /// `full_screen_timeline`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        primary_display: Option<String>,
+    },
     /// The Trim Editor (spec §8.6): the viewer shows the outgoing clip's
     /// last frame beside the incoming clip's first, over their filmstrips,
     /// while the player is stopped. On the Cut page it shows while an edit
@@ -12860,6 +12882,7 @@ impl Request {
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)
                 | Self::GuiAudioZoom { .. }
+                | Self::GuiWorkspace { .. }
                 | Self::GuiTrimEditor { .. }
                 | Self::GuiDynamicTrim { .. }
                 | Self::GuiEditTool { .. }

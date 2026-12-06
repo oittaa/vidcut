@@ -80,6 +80,13 @@ pub enum TrimEditor {
     Close,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screens {
+    pub dual: Option<bool>,
+    pub timeline: Option<bool>,
+    pub display: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum GuiChange {
     SelectEdit {
@@ -93,6 +100,7 @@ pub enum GuiChange {
     Target(String),
     Timeline(TimelineOptions),
     AudioZoom(f64),
+    Workspace(Screens),
     Show(GuiPanel),
     Equalizer(String),
     Dynamics(String),
@@ -258,6 +266,9 @@ pub struct GuiState {
     pub target: String,
     pub timeline: TimelineState,
     pub audio_zoom: f64,
+    pub dual_screen: bool,
+    pub full_screen_timeline: bool,
+    pub primary_display: Option<String>,
     pub windows: Vec<GuiPanel>,
     pub hidden_overlay: Option<GuiPanel>,
     pub jobs: Vec<String>,
@@ -4318,6 +4329,18 @@ impl Live {
             Request::GuiTimeline(o) => self.gui_change(vec![GuiChange::Timeline(o)], |s| json!(s)),
             Request::GuiAudioZoom { seconds } => {
                 self.gui_change(vec![GuiChange::AudioZoom(seconds)], |s| json!(s))
+            }
+            Request::GuiWorkspace {
+                dual_screen,
+                full_screen_timeline,
+                primary_display,
+            } => {
+                let screens = Screens {
+                    dual: dual_screen,
+                    timeline: full_screen_timeline,
+                    display: primary_display,
+                };
+                self.gui_change(vec![GuiChange::Workspace(screens)], |s| json!(s))
             }
             Request::GuiTrimEditor {
                 at,

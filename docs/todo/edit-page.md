@@ -73,7 +73,12 @@
 - The subtitles and the timeline grade of a nested timeline on its clip.
 - A nested timeline of another frame size fills the frame of a UHD timeline with no bars.
 - Measure how far a nested clip trims out after its timeline gets longer and then shorter, and after its timeline got shorter before the edit.
-- Full Screen Timeline and the Dual Screen layout (pp. 831–833).
+- The Timelines browser, the Metadata Editor and the Sound Library on the second screen of Dual Screen (pp. 831–832).
+- Primary Display on Linux: the names and the places of the monitors.
+- Measure the names in Primary Display on another PC, with other monitors (p. 58).
+- Dual Screen on the Media, Effects, Color and Audio pages (p. 57).
+- Measure Dual Screen on one 16:9 monitor (pp. 57, 831).
+- Measure whether the Dual Screen layout stays after a restart.
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
 - Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).
 - Move to the Edit page the keys with † that the Cut page of Resolve does not take.
