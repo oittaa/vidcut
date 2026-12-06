@@ -1,0 +1,264 @@
+use eframe::egui::{self, Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, TRASH, X};
+use serde_json::json;
+use vidcut_core::model::{Clip, Project, TakeSource, Takes};
+use vidcut_core::request::Page;
+
+use super::Layout;
+use crate::gui::theme;
+use crate::gui::workspace::Workspace;
+
+const ROW: f32 = 22.0;
+const BAR: f32 = 24.0;
+const BUTTON: f32 = 20.0;
+const LEAST: f32 = 160.0;
+
+#[derive(Debug, Clone)]
+pub struct TakePanel {
+    pub clip: String,
+    pub picked: Option<usize>,
+    pub rect: Rect,
+    pub slipping: Option<(usize, f32)>,
+    pub seen: bool,
+}
+
+fn label(p: &Project, s: &TakeSource) -> String {
+    match &s.compound {
+        Some(k) => p.compound(k).map_or_else(|| k.clone(), |k| k.name.clone()),
+        None => p
+            .media(&s.media)
+            .map_or_else(|| s.media.clone(), |m| m.name.clone()),
+    }
+}
+
+fn stacked(current: usize, n: usize) -> Vec<usize> {
+    std::iter::once(current)
+        .chain((1..=n).filter(|&i| i != current))
+        .collect()
+}
+
+fn sources(c: &Clip, takes: &Takes) -> Vec<TakeSource> {
+    (takes.list.iter().enumerate())
+        .map(|(i, t)| match (i + 1 == takes.current, &t.source) {
+            (false, Some(s)) => s.clone(),
+            _ => TakeSource::of(c, takes.frames(c)),
+        })
+        .collect()
+}
+
+impl Workspace {
+    pub(crate) fn open_takes(&mut self, c: &Clip) {
+        if c.takes.is_none() {
+            self.send("take.create", json!({ "clip": c.id }));
+        }
+        self.timeline.takes = Some(TakePanel {
+            clip: c.id.clone(),
+            picked: None,
+            rect: Rect::NOTHING,
+            slipping: None,
+            seen: c.takes.is_some(),
+        });
+    }
+
+    pub(crate) fn close_takes(&mut self, p: &Project) {
+        let Some(panel) = self.timeline.takes.take() else {
+            return;
+        };
+        let current = (p.clip(&panel.clip))
+            .and_then(|c| c.takes.as_ref())
+            .map(|t| t.current);
+        if let (Some(n), Some(picked)) = (current, panel.picked)
+            && n != picked
+        {
+            self.send("take.select", json!({ "clip": panel.clip, "take": picked }));
+        }
+    }
+
+    pub(crate) fn take_clip_menu(&mut self, ui: &mut egui::Ui) {
+        let edit = self.effects_page.page == Page::Edit;
+        let one = match self.snap.selection.clips.as_slice() {
+            [id] => self.project().and_then(|p| p.clip(id).cloned()),
+            _ => None,
+        };
+        let one = one.filter(|_| edit);
+        let able = (one.as_ref()).is_some_and(|c| {
+            (self.project()).is_some_and(|p| vidcut_core::ops::takes::able(p, c).is_ok())
+        });
+        if ui
+            .add_enabled(able, egui::Button::new("Take Selector"))
+            .clicked()
+            && let Some(c) = &one
+        {
+            self.open_takes(c);
+            ui.close();
+        }
+        let selector = (one.as_ref())
+            .and_then(|c| c.takes.as_ref())
+            .is_some_and(|t| t.list.len() > 1);
+        if ui
+            .add_enabled(selector, egui::Button::new("Finalize Take"))
+            .clicked()
+            && let Some(c) = &one
+        {
+            self.send("take.finalize", json!({ "clip": c.id }));
+            ui.close();
+        }
+    }
+
+    pub(crate) fn take_drop(&mut self, pos: egui::Pos2) -> Option<String> {
+        let panel = self.timeline.takes.as_mut()?;
+        if !panel.rect.contains(pos) {
+            return None;
+        }
+        panel.picked = None;
+        Some(panel.clip.clone())
+    }
+
+    pub(super) fn take_panel(&mut self, ui: &egui::Ui, p: &Project, layout: &Layout) {
+        let Some(mut panel) = self.timeline.takes.take() else {
+            return;
+        };
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let clip = p.clip(&panel.clip);
+        let Some(c) = clip.filter(|c| c.takes.is_some()) else {
+            if clip.is_some() && !panel.seen && !escape {
+                self.timeline.takes = Some(panel);
+            }
+            return;
+        };
+        panel.seen = true;
+        let Some(row) = (p.find_clip(&c.id)).and_then(|(ti, _)| layout.lower.get(&p.tracks[ti].id))
+        else {
+            self.timeline.takes = Some(panel);
+            if escape {
+                self.close_takes(p);
+            }
+            return;
+        };
+        let takes = c.takes.as_ref().expect("a take selector");
+        let all = sources(c, takes);
+        let n = all.len();
+        panel.picked = panel.picked.filter(|&i| (1..=n).contains(&i));
+        let picked = panel.picked.unwrap_or(takes.current);
+        let scale = &layout.lower_scale;
+        let widest = all.iter().map(|s| s.duration).max().unwrap_or(c.duration);
+        let left = scale.xf(c.start);
+        let right = scale.xf(c.start + widest).max(left + LEAST);
+        let height = BAR + ROW * n as f32;
+        let above = row.rect.rect.top() - height;
+        let top = match above < layout.lower.area.top() {
+            true => row.rect.rect.bottom(),
+            false => above,
+        };
+        let rect = Rect::from_min_size(pos2(left, top), vec2(right - left, height));
+        panel.rect = rect;
+        let mut close = escape;
+        let mut sent = Vec::new();
+        let id = egui::Id::unique("take-selector");
+        egui::Area::new(id)
+            .order(egui::Order::Foreground)
+            .fixed_pos(rect.min)
+            .show(ui.ctx(), |ui| {
+                let colors = theme::colors();
+                ui.set_min_size(rect.size());
+                let painter = ui.painter().clone();
+                painter.rect_filled(rect, 3.0, colors.panel_dark);
+                painter.rect_stroke(rect, 3.0, Stroke::new(1.0, colors.line), StrokeKind::Inside);
+                let button =
+                    |x: f32| Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(BUTTON, BUTTON));
+                let shut = ui.put(button(rect.left() + 2.0), egui::Button::new(X).frame(false));
+                if shut.on_hover_text("Close").clicked() {
+                    close = true;
+                }
+                let trash = button(rect.right() - BUTTON - 2.0);
+                let ripple = trash.translate(vec2(-BUTTON - 4.0, 0.0));
+                let rippled = ui.put(
+                    ripple,
+                    egui::Button::selectable(takes.ripple, ARROWS_LEFT_RIGHT),
+                );
+                if rippled.on_hover_text("Ripple Take").clicked() {
+                    sent.push(("take.ripple", json!({ "clip": c.id, "on": !takes.ripple })));
+                }
+                let removable = takes.list.len() > 1;
+                let deleted = ui
+                    .add_enabled_ui(removable, |ui| {
+                        ui.put(trash, egui::Button::new(TRASH).frame(false))
+                    })
+                    .inner;
+                if deleted.on_hover_text("Delete Take").clicked() {
+                    sent.push(("take.remove", json!({ "clip": c.id, "take": picked })));
+                    panel.picked = None;
+                }
+                for (k, i) in stacked(takes.current, n).into_iter().enumerate() {
+                    let y = rect.bottom() - ROW * (k as f32 + 1.0);
+                    let s = &all[i - 1];
+                    let shift = match panel.slipping {
+                        Some((j, dx)) if j == i => dx,
+                        _ => 0.0,
+                    };
+                    let end = scale.xf(c.start + s.duration).max(left + 4.0);
+                    let bar = Rect::from_min_max(
+                        pos2(left + shift, y + 1.0),
+                        pos2(end + shift, y + ROW - 1.0),
+                    );
+                    let lane =
+                        Rect::from_min_max(pos2(rect.left(), y), pos2(rect.right(), y + ROW));
+                    let resp = ui.interact(lane, id.with(i), Sense::click_and_drag());
+                    let fill = match c.video {
+                        true => colors.clip,
+                        false => colors.audio,
+                    };
+                    painter.rect_filled(bar, 2.0, fill);
+                    if i == picked {
+                        painter.rect_stroke(
+                            bar,
+                            2.0,
+                            Stroke::new(2.0, colors.accent),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    let star = match i == takes.current {
+                        true => "\u{2605} ",
+                        false => "",
+                    };
+                    painter.with_clip_rect(bar).text(
+                        bar.left_center() + vec2(4.0, 0.0),
+                        Align2::LEFT_CENTER,
+                        format!("{star}{}", label(p, s)),
+                        FontId::proportional(12.0),
+                        colors.text,
+                    );
+                    if resp.clicked() {
+                        panel.picked = Some(i);
+                    }
+                    if resp.drag_started() {
+                        panel.slipping = Some((i, 0.0));
+                    }
+                    if resp.dragged()
+                        && let Some((j, dx)) = panel.slipping.as_mut()
+                        && *j == i
+                    {
+                        *dx += resp.drag_delta().x;
+                    }
+                    if resp.drag_stopped()
+                        && let Some((j, dx)) = panel.slipping.take()
+                    {
+                        let frames = (scale.frame(left + dx) - scale.frame(left)).round() as i64;
+                        if frames != 0 {
+                            sent.push((
+                                "take.slip",
+                                json!({ "clip": c.id, "take": j, "by": -frames }),
+                            ));
+                        }
+                    }
+                }
+            });
+        for (method, params) in sent {
+            self.send(method, params);
+        }
+        self.timeline.takes = Some(panel);
+        if close {
+            self.close_takes(p);
+        }
+    }
+}

@@ -1685,6 +1685,8 @@ impl Workspace {
                 self.audio_level_menu(ui);
                 ui.separator();
                 self.multicam_clip_menu(ui);
+                ui.separator();
+                self.take_clip_menu(ui);
                 if self.effects_page.page == Page::Edit {
                     ui.separator();
                     let open = self.snap.project.is_some();

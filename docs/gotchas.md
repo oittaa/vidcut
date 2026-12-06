@@ -722,6 +722,10 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
 
 These facts come from measurements in Resolve Studio 21.2, by hand and through its scripting API.
 
+- **A take switch clears the clip color.**
+  - At a switch of a take selector, the transform, the effects and the volume of the clip stay.
+  - The clip color of the clip and of its linked sound clip goes. A switch back does not bring it back.
+  - vidcut does not copy this fault. The clip and its linked sound keep their clip color (`ops::takes`).
 - **The field "HDR mastering is for" drops a decimal point.**
   - 123.4, then Tab, shows 1234.
   - vidcut does not copy this fault. A typed 123.4 gives 123 cd/m².
@@ -1090,7 +1094,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **Match Frame to Source Clip from the timeline marks one frame too many.**
   - The In is the first frame of the clip inside the compound clip. The Out is one frame after its last frame.
   - From the Source Viewer, the same command marks the range of the inner clip.
-  - vidcut does not copy this fault. Both mark the range of the inner clip ([spec §4.4](spec/viewer.md#44-inout-pp-691693-700)).
+  - vidcut does not copy this fault. Both mark the range of the inner clip ([spec §4.4](spec/viewer.md#44-inout-pp-691693-700-882-973974)).
 
 ## Resolve's scopes
 

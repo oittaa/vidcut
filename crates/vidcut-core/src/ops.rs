@@ -39,6 +39,7 @@ pub mod shared;
 mod source_overwrite;
 pub mod speed;
 pub mod subtitles;
+pub mod takes;
 pub mod timelines;
 pub mod titles;
 mod tracks;
@@ -327,6 +328,7 @@ pub(crate) fn block_clip(
         color_group: None,
         angle: None,
         versions: None,
+        takes: None,
     }
 }
 
@@ -431,6 +433,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         color_group: None,
         angle: None,
         versions: None,
+        takes: None,
     };
     grade_versions::for_new_clip(p, &mut c);
     Ok(c)
@@ -3958,6 +3961,10 @@ fn shift_source(c: &mut Clip, (per, file_by): (crate::time::Rational, i64)) {
     if c.speed.is_some() {
         return;
     }
+    keys_by(c, by);
+}
+
+fn keys_by(c: &mut Clip, by: i64) {
     let shared = c.shares_grade();
     if let Some(picture) = c.picture.as_mut() {
         picture.keeping_grade(shared, |pic| pic.retarget(|f| f + by));

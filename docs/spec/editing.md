@@ -126,7 +126,7 @@
     - A clip of another track over the trimmed frames is cut ([todo](../todo/edit-page.md)).
   - vidcut: the viewer of a clip at another speed steps by frames of the file. A new In or Out of such a clip is refused ([todo](../todo/edit-page.md)).
   - vidcut: Shift-V and Enter do not open the clip yet ([todo](../todo/edit-page.md)).
-  - vidcut: Alt and a double-click open a match frame ([§4.4](viewer.md#44-inout-pp-691693-700)).
+  - vidcut: Alt and a double-click open a match frame ([§4.4](viewer.md#44-inout-pp-691693-700-882-973974)).
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
   - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer shows its waveforms ([layout](layout.md)).
   - vidcut opens no compound clip and no generator.
