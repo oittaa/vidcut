@@ -236,6 +236,11 @@ pub fn delete(p: &mut Project, timelines: &[String]) -> Result<Vec<String>> {
         .iter()
         .map(|t| find(p, t))
         .collect::<Result<_>>()?;
+    if let Some((held, by)) = super::nested::held(p, &ids) {
+        return Err(Error::invalid(format!(
+            "{held} is nested in {by}: delete it there first"
+        )));
+    }
     if !ids.is_empty() {
         super::compound::close_all(p)?;
     }

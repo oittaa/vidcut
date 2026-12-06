@@ -462,6 +462,25 @@ Multicam clips:
 - The OTIO export writes the `Sequence Type` "Multicam Clip" and the angle of each clip (`compound_item`).
   - The import reads such a `Stack` with an angle as a multicam clip (`angle_of`). `multicam_name` takes the angle's name off the name of the clip.
 
+Nested timelines:
+
+- `Clip::compound` holds the id of a timeline (`t<N>`) for a nested timeline.
+- `Project.nested` holds one `Compound` for each timeline. The file leaves them out.
+  - `ops::nested::synced` makes them on load, after each request and after each undo step (`undo_step`).
+  - Each has the id, the name, the tracks, the markers, the frame rate and the start timecode of its timeline.
+  - `frames` is the end of the timeline, or the last frame that a nested clip shows when that is later. A nested clip then stays valid when its timeline gets shorter.
+  - With a `Compound`, the code of compound clips does the edits, the trims, the linked sound and `edit.decompose`. It also gives the OTIO `Stack`.
+- OTIO import first makes a compound clip of each `Stack`. `ops::nested::adopted` then moves each one with the `Sequence Type` `Timeline Clip` into a new timeline.
+- `Project::compound` finds a compound clip or a nested timeline. `Project::pool_compounds` and `Project::pooled_compound` give only compound clips.
+- `Project::compound_sheet` gives the live tracks of the open timeline for its `Compound`.
+- `render::plan_lanes` first calls `ops::nested::lowered`. It puts the nested timelines among the compound clips of a copy of the project.
+- `SourceParams` takes `timeline`. `ops::nested::placeable` refuses the open timeline and a timeline that holds it.
+- `ops::compound::open_ids` puts the open timeline among the open compound clips. The cycle checks then refuse a timeline in itself.
+- `ops::nested::held` refuses `timeline.delete` of a timeline that another timeline or a compound clip holds.
+- `ops::compound::open_clip` opens the timeline of a nested clip with `ops::timelines::open`.
+- `put_back` gives the clips of a nested timeline new ids, as `timeline.duplicate` does.
+- In the GUI, `Gesture::Compound` with `nested` sends `timeline`. `pooled_timelines` starts the drag of a timeline from the Media tab.
+
 Media fields:
 
 - `camera` is the name of the camera, as text (spec §3). The file does not give it, and `media.set` sets it.

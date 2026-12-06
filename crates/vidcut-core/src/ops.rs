@@ -26,6 +26,7 @@ pub mod inserts;
 pub mod keyframes;
 pub mod linked;
 pub mod motion;
+pub mod nested;
 pub mod normalize;
 pub mod picture;
 pub mod position_lock;

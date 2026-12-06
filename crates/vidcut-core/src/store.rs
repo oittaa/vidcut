@@ -240,6 +240,7 @@ impl<'a> MetaRow<'a> {
             media: _,
             tracks: _,
             compounds: _,
+            nested: _,
             compound_path,
             marks: _,
             tape_marks,
@@ -1320,6 +1321,7 @@ fn load_project_from_conn(
         media: media.into(),
         tracks: SharedVec::new(),
         compounds: compounds.into(),
+        nested: SharedVec::new(),
         compound_path: meta.compound_path.into_owned(),
         marks: Marks::default(),
         tape_marks: meta.tape_marks.into_owned(),
@@ -1339,6 +1341,7 @@ fn load_project_from_conn(
         memories: meta.memories.into_owned(),
     };
     project.check_out();
+    crate::ops::nested::synced(&mut project);
     resolve_paths(&mut project, dir);
     let problems = crate::validate::violations(&project);
     if !problems.is_empty() {

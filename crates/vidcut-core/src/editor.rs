@@ -958,6 +958,7 @@ impl Editor {
         if dropped > 0 {
             warnings.push(otio::transitions::dropped(dropped));
         }
+        ops::nested::synced(&mut working);
         drop_unused_removed(&mut working);
         let problems = match touches_timelines(&request) {
             true => validate::everywhere(&working),
@@ -1220,6 +1221,7 @@ impl Editor {
         if dropped > 0 {
             warnings.push(otio::transitions::dropped(dropped));
         }
+        ops::nested::synced(&mut working);
         drop_unused_removed(&mut working);
         let problems = validate::everywhere(&working);
         if !problems.is_empty() {
@@ -1783,6 +1785,7 @@ fn undo_step(p: &mut Project, change: &Change, forward: bool) -> std::result::Re
         };
     }
     p.put_sheets(timelines, compounds);
+    ops::nested::synced(p);
     stepped
 }
 
@@ -3201,11 +3204,12 @@ fn resolve_sources(p: &Project, params: &SourceParams, env: &dyn Env) -> Result<
         if !params.media.is_empty()
             || params.range.is_some()
             || params.compound.is_some()
+            || params.timeline.is_some()
             || params.adjustment
         {
             return Err(Error::usage(
-                "a tape-span edit takes the marked range; leave out media, compound, adjustment \
-                 and range",
+                "a tape-span edit takes the marked range; leave out media, compound, timeline, \
+                 adjustment and range",
             ));
         }
         tape_sources(p, params)?
@@ -3213,11 +3217,12 @@ fn resolve_sources(p: &Project, params: &SourceParams, env: &dyn Env) -> Result<
         if params.media.is_empty()
             && params.generator.is_none()
             && params.compound.is_none()
+            && params.timeline.is_none()
             && !params.adjustment
         {
             return Err(Error::usage(
-                "media, generator, compound or adjustment is required (or tape: true for the \
-                 Source Tape span)",
+                "media, generator, compound, timeline or adjustment is required (or tape: true \
+                 for the Source Tape span)",
             ));
         }
         vec![source(p, params)?]
@@ -3251,7 +3256,7 @@ fn source_parts(p: &Project, s: &Source) -> (bool, usize) {
     if s.generator.is_some() || s.adjustment {
         return (true, 0);
     }
-    if let Some(k) = s.compound.as_deref().and_then(|id| p.pooled_compound(id)) {
+    if let Some(k) = s.compound.as_deref().and_then(|id| p.compound(id)) {
         return (
             k.has_picture() || !k.has_sound(),
             usize::from(k.has_sound()),
@@ -3650,16 +3655,41 @@ fn marked_compound(p: &Project, media: &str, compound: Option<&str>) -> Result<O
 }
 
 fn compound_source(p: &Project, params: &SourceParams, query: &str) -> Result<Source> {
-    if !params.media.is_empty() || params.generator.is_some() || params.adjustment {
-        return Err(Error::usage(
-            "give one of media, generator, compound or adjustment",
-        ));
-    }
     let id = ops::compound::pooled_id(p, query)?;
     ops::compound::placeable(p, &id)?;
     let k = p.pooled_compound(&id).expect("placeable finds it");
+    block_source(p, params, k, ops::compound::marked(p, k))
+}
+
+fn nested_source(p: &Project, params: &SourceParams, query: &str) -> Result<Source> {
+    let id = ops::nested::id_of(p, query)?;
+    ops::nested::placeable(p, &id)?;
+    let k = p.compound(&id).expect("placeable finds it");
+    let whole = (0, ops::compound::end_of(p.compound_tracks(k)));
+    block_source(p, params, k, whole)
+}
+
+fn block_source(
+    p: &Project,
+    params: &SourceParams,
+    k: &Compound,
+    marked: (i64, i64),
+) -> Result<Source> {
+    let given = [
+        !params.media.is_empty(),
+        params.generator.is_some(),
+        params.compound.is_some(),
+        params.timeline.is_some(),
+        params.adjustment,
+    ];
+    if given.into_iter().filter(|&g| g).count() > 1 {
+        return Err(Error::usage(
+            "give one of media, generator, compound, timeline or adjustment",
+        ));
+    }
+    let id = k.id.clone();
     let (a, b) = match &params.range {
-        None => match ops::compound::marked(p, k) {
+        None => match marked {
             (a, b) if a >= b => {
                 return Err(Error::invalid(format!(
                     "the In of {} is past its end",
@@ -3719,6 +3749,9 @@ fn inner_tracks(
 }
 
 fn source(p: &Project, params: &SourceParams) -> Result<Source> {
+    if let Some(query) = &params.timeline {
+        return nested_source(p, params, query);
+    }
     if let Some(query) = &params.compound {
         return compound_source(p, params, query);
     }
@@ -10092,6 +10125,7 @@ fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -> Result<Va
     }
     ops::compound::check_clips_no_cycle(p, &clips)?;
     fill_contents(p, &clips, env, at, &mut imported_compounds, &mut warnings);
+    ops::nested::adopted(p, timeline_bin);
     if empty {
         let (i, o) = (t.marks.mark_in, t.marks.mark_out);
         if !matches!((i, o), (Some(i), Some(o)) if i >= o) {
@@ -10341,6 +10375,7 @@ pub fn open_otio(
         p.timelines.push(timeline);
     }
     p.check_out();
+    ops::nested::synced(&mut p);
     p.subtitles = meta.subtitles.into();
     p.set_start_tc(t.start_tc);
     let mut warnings = t.warnings.clone();
@@ -10386,6 +10421,8 @@ pub fn open_otio(
         &mut warnings,
     );
     p.marks = t.marks.clone();
+    ops::nested::adopted(&mut p, "");
+    ops::nested::synced(&mut p);
     let problems = validate::violations(&p);
     if !problems.is_empty() {
         return Err(Error::invalid(format!(
@@ -10443,6 +10480,7 @@ pub fn project_from_otio(
     if dropped > 0 {
         warnings.push(otio::transitions::dropped(dropped));
     }
+    ops::nested::synced(&mut p);
     let problems = validate::violations(&p);
     if !problems.is_empty() {
         return Err(Error::internal(format!(
@@ -14865,7 +14903,7 @@ pub fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &str) -> V
         v["title"] = json!(t);
     }
     if let Some(k) = p.clip_compound(c) {
-        v["compound"] = json!(otio::compound_kind(k));
+        v["compound"] = json!(otio::compound_kind(p, k));
     }
     if let Some(n) = c.angle {
         v["angle"] = json!(n);

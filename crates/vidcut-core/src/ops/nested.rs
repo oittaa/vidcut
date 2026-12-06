@@ -1,0 +1,213 @@
+use std::collections::HashMap;
+
+use serde_json::json;
+
+use super::compound::end_of;
+use crate::error::{Error, Result};
+use crate::model::{Compound, Marks, Project, Timeline, TimelineSettings, Track};
+use crate::time::{Rational, rescale};
+
+pub fn is_nested(p: &Project, id: &str) -> bool {
+    p.timelines.iter().any(|t| t.id == id)
+}
+
+pub fn id_of(p: &Project, query: &str) -> Result<String> {
+    super::timelines::find(p, query)
+}
+
+fn format(p: &Project, t: &Timeline) -> TimelineSettings {
+    t.own.unwrap_or_else(|| TimelineSettings::of(&p.settings))
+}
+
+fn sheets(p: &Project) -> Vec<(Rational, &[Track])> {
+    let mut out = vec![(p.fps(), &p.tracks[..])];
+    let open_t = p.checked_out_timeline();
+    for t in p.timelines.iter().filter(|t| Some(t.id.as_str()) != open_t) {
+        out.push((format(p, t).fps, &t.tracks[..]));
+    }
+    let open_k = p.checked_out_compound();
+    for k in p.compounds.iter().filter(|k| Some(k.id.as_str()) != open_k) {
+        out.push((k.fps, &k.tracks[..]));
+    }
+    out
+}
+
+fn at_least(hi: i64, from: Rational, to: Rational) -> i64 {
+    let mut f = rescale(hi, from, to);
+    while rescale(f, to, from) < hi {
+        f += 1;
+    }
+    f
+}
+
+fn reached(p: &Project) -> HashMap<String, Vec<(Rational, i64)>> {
+    let mut out: HashMap<String, Vec<(Rational, i64)>> = HashMap::new();
+    for (fps, tracks) in sheets(p) {
+        for c in tracks.iter().flat_map(|t| &t.clips) {
+            if let Some(id) = c.compound.as_deref().filter(|id| is_nested(p, id)) {
+                out.entry(id.to_string())
+                    .or_default()
+                    .push((fps, c.shown().1));
+            }
+        }
+    }
+    out
+}
+
+fn mirror(p: &Project, t: &Timeline, reach: Option<&Vec<(Rational, i64)>>) -> Compound {
+    let (tracks, markers) = match p.checked_out_timeline() == Some(t.id.as_str()) {
+        true => (p.tracks.clone(), p.markers.clone()),
+        false => (t.tracks.clone(), t.markers.clone()),
+    };
+    let f = format(p, t);
+    let frames = (reach.into_iter().flatten())
+        .map(|&(host, hi)| at_least(hi, host, f.fps))
+        .fold(end_of(&tracks), i64::max);
+    Compound {
+        id: t.id.clone(),
+        name: t.name.clone(),
+        bin: String::new(),
+        removed: false,
+        sequence_id: crate::otio::stack_id(&json!({ "timeline": t.id, "name": t.name })),
+        fps: f.fps,
+        drop_frame: f.counts_drop_frame(),
+        start_tc: t.start_tc,
+        frames,
+        tracks,
+        marks: Marks::default(),
+        markers,
+        kept_otio: None,
+        multicam: false,
+    }
+}
+
+pub fn synced(p: &mut Project) {
+    let reach = reached(p);
+    let made: Vec<Compound> = (p.timelines.iter())
+        .map(|t| mirror(p, t, reach.get(&t.id)))
+        .collect();
+    p.nested = made.into();
+}
+
+pub fn held(p: &Project, ids: &[String]) -> Option<(String, String)> {
+    let gone = |id: &str| ids.iter().any(|x| x == id);
+    let name = |id: &str| p.compound(id).map_or(id.to_string(), |k| k.name.clone());
+    let mut sheets: Vec<(String, &[Track])> = Vec::new();
+    for t in p.timelines.iter().filter(|t| !gone(&t.id)) {
+        let tracks = match p.checked_out_timeline() == Some(t.id.as_str()) {
+            true => &p.tracks[..],
+            false => &t.tracks[..],
+        };
+        sheets.push((t.name.clone(), tracks));
+    }
+    for k in p.compounds.iter() {
+        sheets.push((k.name.clone(), p.compound_tracks(k)));
+    }
+    sheets.into_iter().find_map(|(by, tracks)| {
+        (tracks.iter().flat_map(|t| &t.clips))
+            .filter_map(|c| c.compound.as_deref())
+            .find(|id| gone(id))
+            .map(|id| (name(id), by))
+    })
+}
+
+pub fn placeable(p: &Project, id: &str) -> Result<i64> {
+    let k = p
+        .nested
+        .iter()
+        .find(|k| k.id == id)
+        .ok_or_else(|| Error::not_found(format!("no timeline {id}")))?;
+    if p.open_id() == Some(id) {
+        return Err(Error::invalid(format!("{} cannot go into itself", k.name)));
+    }
+    let open = super::compound::open_ids(p);
+    let seq = super::compound::open_sequence_ids(p);
+    if super::compound::holds_compound(p, id, &open, &seq) {
+        return Err(Error::invalid(format!(
+            "{} holds this timeline: it cannot go into it",
+            k.name
+        )));
+    }
+    let frames = end_of(p.compound_tracks(k));
+    if frames < 1 {
+        return Err(Error::invalid(format!("{} is empty", k.name)));
+    }
+    let frames = rescale(frames, k.fps, p.fps()).min(p.compound_frames(k));
+    if frames < 1 {
+        return Err(Error::invalid(format!(
+            "{} is shorter than one timeline frame",
+            k.name
+        )));
+    }
+    Ok(frames)
+}
+
+fn free_name(p: &Project, name: &str) -> String {
+    let used = |n: &str| p.timelines.iter().any(|t| t.name == n);
+    if !used(name) {
+        return name.to_string();
+    }
+    (2..)
+        .map(|k| format!("{name} {k}"))
+        .find(|n| !used(n))
+        .expect("a free name")
+}
+
+pub fn adopted(p: &mut Project, bin: &str) {
+    let found: Vec<Compound> = (p.compounds.iter())
+        .filter(|k| !k.tracks.is_empty())
+        .filter(|k| (k.kept_otio.as_deref()).is_some_and(crate::otio::is_timeline_stack))
+        .cloned()
+        .collect();
+    if found.is_empty() {
+        return;
+    }
+    p.check_in();
+    let mut ids: HashMap<String, String> = HashMap::new();
+    for k in found {
+        let mut t = p.new_timeline(free_name(p, &k.name), bin.to_string());
+        let usual = TimelineSettings::of(&p.settings);
+        let own = TimelineSettings {
+            fps: k.fps,
+            drop_frame: k.drop_frame,
+            ..usual
+        };
+        t.own = (own != usual).then_some(own);
+        (t.start_tc, t.tracks, t.marks, t.markers) = (k.start_tc, k.tracks, k.marks, k.markers);
+        ids.insert(k.id, t.id.clone());
+        p.recent.push(t.id.clone());
+        p.timelines.push(t);
+    }
+    p.compounds.retain(|k| !ids.contains_key(&k.id));
+    let renamed = |tracks: &mut [Track]| {
+        for c in tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
+            if let Some(id) = c.compound.as_ref().and_then(|id| ids.get(id)) {
+                c.compound = Some(id.clone());
+            }
+        }
+    };
+    for t in p.timelines.iter_mut() {
+        renamed(&mut t.tracks);
+    }
+    for k in p.compounds.iter_mut() {
+        renamed(&mut k.tracks);
+    }
+    p.check_out();
+    synced(p);
+}
+
+pub fn lowered(p: &Project) -> Option<Project> {
+    let uses = |tracks: &[Track]| {
+        (tracks.iter().flat_map(|t| &t.clips))
+            .any(|c| c.compound.as_deref().is_some_and(|id| is_nested(p, id)))
+    };
+    if !uses(&p.tracks) && !p.compounds.iter().any(|k| uses(&k.tracks)) {
+        return None;
+    }
+    let mut out = p.clone();
+    let mut all = out.compounds.to_vec();
+    all.extend(out.nested.iter().cloned());
+    out.compounds = all.into();
+    out.nested = Default::default();
+    Some(out)
+}

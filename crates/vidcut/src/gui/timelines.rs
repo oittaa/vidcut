@@ -134,9 +134,17 @@ impl Workspace {
                     egui_phosphor::regular::FILM_STRIP,
                     length(p, &id)
                 );
-                let r = ui.selectable_label(on, text).interact(Sense::click());
+                let r = ui
+                    .selectable_label(on, text)
+                    .interact(Sense::click_and_drag());
                 if r.double_clicked() && !on {
                     self.send("timeline.open", json!({ "timeline": id }));
+                }
+                if r.drag_started()
+                    && let Some(press) = r.ctx.input(|i| i.pointer.press_origin())
+                    && let Ok(len) = vidcut_core::ops::nested::placeable(p, &id)
+                {
+                    self.start_compound_drag((&id, true), &name, len, press);
                 }
                 r.context_menu(|ui| self.timeline_menu(ui, &id));
             }

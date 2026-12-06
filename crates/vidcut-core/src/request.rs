@@ -1111,7 +1111,8 @@ pub enum Request {
     #[serde(rename = "timeline.set")]
     TimelineSet(TimelineSet),
     /// Open a compound clip into the timeline: pass `clip` (on the timeline)
-    /// or `compound` (from the Media tab).
+    /// or `compound` (from the Media tab). A nested timeline (`clip`) opens
+    /// its timeline, with no path.
     #[serde(rename = "compound.open")]
     CompoundOpen {
         #[serde(default)]
@@ -9901,8 +9902,8 @@ impl GeneratorSettings {
 /// an adjustment clip, and where.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SourceParams {
-    /// Media id (`m1`). Omitted when `tape`, `generator`, `compound` or
-    /// `adjustment` is set.
+    /// Media id (`m1`). Omitted when `tape`, `generator`, `compound`,
+    /// `timeline` or `adjustment` is set.
     #[serde(default)]
     pub media: String,
     /// A compound clip of the Media tab (by id or name) as the source. It goes
@@ -9910,6 +9911,11 @@ pub struct SourceParams {
     /// with `compound`) pick the part, as for a media item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compound: Option<String>,
+    /// A timeline (by id or name) as the source: it goes in as a nested
+    /// timeline, as a compound clip does. Default: all of it. The open
+    /// timeline and a timeline that holds it are refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<String>,
     /// Edit the Source Tape In–Out span instead of one media item. Both marks
     /// must be set.
     #[serde(default)]
