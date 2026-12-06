@@ -45,6 +45,8 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("media.set", &["media"]),
     ("media.marks.set", &["media"]),
     ("media.marks.clear", &["media"]),
+    ("media.flags.add", &["color", "media"]),
+    ("media.flags.clear", &["media"]),
     ("media.transcripts.list", &["media"]),
     ("media.transcripts.main", &["media", "transcript"]),
     ("media.transcripts.remove", &["media", "transcripts"]),
@@ -87,7 +89,11 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("automation.remove", &["track", "param"]),
     ("automation.trim", &["track", "param"]),
     ("automation.draw", &["track", "param"]),
+    ("automation.copy", &["track", "param"]),
+    ("automation.cut", &["track", "param"]),
+    ("automation.paste", &["track"]),
     ("automation.clear", &["track", "mode"]),
+    ("automation.record", &[]),
     ("vca.assign", &["strip", "vca"]),
     ("vca.set", &["vca"]),
     ("clip.set", &["clips"]),
@@ -238,6 +244,8 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("edit.insert", &["media"]),
     ("edit.overwrite", &["media"]),
     ("edit.ripple_overwrite", &["media"]),
+    ("edit.fit_to_fill", &["media"]),
+    ("edit.replace_clip", &["media"]),
     ("edit.place_on_top", &["media"]),
     ("edit.source_overwrite", &["media"]),
     ("edit.delete", &["clips"]),
@@ -248,7 +256,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("edit.trim", &["clip"]),
     ("edit.roll", &["clip"]),
     ("edit.slip", &["clip"]),
-    ("edit.slide", &["clip"]),
+    ("edit.slide", &["clips"]),
     ("edit.audio_roll", &["clip"]),
     ("edit.resync", &["clip"]),
     ("clip.link", &["clips"]),
@@ -290,6 +298,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("history.revert", &["step"]),
     ("viewer.set", &["mode"]),
     ("viewer.load", &["media"]),
+    ("viewer.match_frame", &["clip"]),
     ("frame.scope", &["scope"]),
     ("player.seek", &["at"]),
     ("player.step", &["frames"]),
@@ -431,6 +440,7 @@ const GROUPS: &[(&str, &str)] = &[
         "The In and Out marks of the Multi Source viewer",
     ),
     ("media", "The media of the project"),
+    ("media.flags", "Colored flags on media and on their clips"),
     ("media.marks", "A media item's source In and Out marks"),
     ("media.transcripts", "A media item's kept transcripts"),
     (
@@ -684,6 +694,14 @@ const EXAMPLES: &[(&str, &str)] = &[
          vidcut automation draw A1 pan --points '[{\"frame\":0,\"value\":-100},{\"frame\":48,\"value\":100}]'\n  \
          vidcut automation clear A1 hold --at 5s\n  \
          vidcut automation button false --at 5s",
+    ),
+    (
+        "automation.record",
+        "vidcut project set --automation-touch latch --automation-on-stop return\n  \
+         vidcut track set A1 --automation-armed true\n  \
+         vidcut automation record --stop 96f --moves '[{\"track\":\"A1\",\"param\":\"fader\",\
+         \"points\":[{\"frame\":24,\"value\":-6},{\"frame\":48,\"value\":-12}],\"release\":48}]'\n  \
+         vidcut preferences set editing.automation_glide_ms=500",
     ),
     (
         "vca.set",

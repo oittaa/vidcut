@@ -17,7 +17,7 @@
     - vidcut: the Cut page and the Edit page each keep their own clip selection. The other pages show the selection of the page before them.
   - vidcut: on each page, Ctrl+click adds the clip to the selection, and takes a selected clip out.
   - vidcut: Shift+click selects a range on the track of the clicked clip. A Shift+click on another track does not change the selection ([todo](../todo/gaps.md)).
-  - vidcut: a plain click on a clip selects only that clip ([todo](../todo/edit-page.md)).
+  - A plain click on one clip of a selection of several keeps all of the selection, on both pages.
   - Alt+Shift+V selects all clips under the playhead.
   - Shift+V selects one clip under the playhead (Edit page, pp. 889, 900, 942).
     - It takes the lowest track that has a clip there.
@@ -40,6 +40,8 @@
       - Ctrl+Up goes from a V1 clip to the V2 clip over it, and Ctrl+Down goes back.
       - Ctrl+Up from a V1 clip with no V2 clip over it, and one earlier on V2, keeps the selection. The Edit page does the same (below).
       - vidcut: on the Cut page, Ctrl+Left and Ctrl+Right stay on the track. With no clip in that direction, the selection does not change.
+      - A click on the sound of a clip selects all of the clip. A sound clip is not selected alone.
+      - With two clips selected, Ctrl+Up starts from the upper clip, and Ctrl+Down from the lower clip. The other clip is not used.
     - Ctrl+Up and Ctrl+Down go past a track with no clips.
     - On the Edit page, for Ctrl+Up and Ctrl+Down:
       - A clip that holds the start of the selected clip is taken. Without one, they take the first overlapping clip after that start.
@@ -53,6 +55,10 @@
       - With a video clip and an audio clip selected, both keys start from the video clip.
         - When the video clip has no clip in that direction, they start from the audio clip. With none from either, the selection stays.
         - The order of the clicks, the starts of the clips and the track numbers have no effect.
+      - With two video clips and an audio clip selected, Ctrl+Up starts from the upper video clip, and Ctrl+Down from the lower one.
+        - Without a clip in that direction, they start from the audio clip. The other video clip is not used.
+      - With Linked Selection on and two linked pairs selected, Ctrl+Up starts from the upper video clip. Ctrl+Down starts from the audio clip on the highest audio track.
+      - The timeline scrolls to show the new clip.
     - Clips of the same start go in the order V1, A1, V2, A2, V3. Ctrl+Left goes in the reverse order.
       - The track number comes first. For one number, the video track comes before the audio track.
       - The order in which the tracks were made has no effect.
@@ -64,6 +70,8 @@
     - vidcut does the same. After the key, only the new clip is selected.
       - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks above decides.
       - With a video clip and an audio clip selected, Ctrl+Up and Ctrl+Down start from the video clip, and then from the audio clip.
+      - With Linked Selection on, Ctrl+Down starts from the audio clip, and then from the video clip. The Cut page starts from the video clip only.
+      - The timeline does not scroll to the new clip ([todo](../todo/edit-page.md)).
       - With Linked Selection on, the linked clips of the selection count as selected.
 - **A double-click on a clip** (p. 947):
   - On the Edit page, a double-click opens the clip in the Source Viewer. The Source Viewer then has the focus (p. 947).
@@ -78,7 +86,7 @@
     - The source playhead goes to the source frame in line with the timeline playhead.
       - That frame is the source start of the clip plus the distance from the clip start to the timeline playhead.
       - It can be outside the In and Out.
-    - When that frame is before the start of the media, the source playhead goes to the In, not to the media start.
+    - When that frame is before the start or after the end of the media, the source playhead goes to the In.
     - The timeline playhead stays. The clip and its linked clip are selected. The timeline does not change.
     - A sound clip opens with its waveform.
   - On the Cut page: a double-click on a clip only selects the clip. The viewer stays on the timeline.
@@ -86,7 +94,8 @@
     - A longer clip overwrites the clip next to it, at the head or at the tail. It also fills a gap.
     - A shorter clip leaves a gap, also on Track 1. Nothing ripples.
     - With Linked Selection on, the linked sound trims with the picture.
-  - With the Trim tool, a new In or Out of a clip on V1 ripples all tracks.
+  - With the Trim tool, a new In or Out ripples all tracks, also for a clip that is not on V1.
+    - A locked track does not change, and the ripple is not refused. A linked clip on an unlocked track still changes and goes out of sync.
   - Each new mark is one undo step. The undo also gives back the marks in the Source Viewer.
   - The timeline playhead does not move.
   - A clear of the marks (Alt+X, or Mark > Clear In and Out) changes neither the clip nor the marks.
@@ -95,25 +104,31 @@
     - With one of them locked, the other trims alone. The picture and the sound go out of sync.
   - The source playhead stops at the first and the last frame of the media.
     - An Out on the last frame of the media trims the clip.
-    - An In that would start the clip 50 frames before the start of the timeline changes nothing.
+    - A new In that would start the clip before the timeline start is cut back to the source frame at frame 0. The clip then starts at 0.
+    - Its linked sound does the same. A clip that already starts at 0 does not change.
   - With a clip at 50 % speed:
     - The source frame in line with the timeline playhead counts the speed.
     - One press of Left or Right in the Source Viewer is one timeline frame. That is half a source frame.
     - The new length counts timeline frames from the In to the Out.
+  - A still clip opens with a length of 5 seconds. The bar of the Source Viewer covers many hours.
+    - The timecode shows 00:00:00:00 at each position. Left and Right do not move the playhead ([gotchas](../gotchas.md#resolves-edits)).
+    - An In after the Out makes the still one frame long: its last frame.
+    - An Out after the Out mark makes the still end there. It writes over the next clip of its track.
   - vidcut: the In and Out of the open clip are its ends. A new In or Out trims the clip in the timeline, as above.
     - Shift with a drag of the In or the Out slips the clip.
     - Linked Selection decides whether the linked clips trim with it, as for a trim in the timeline.
-    - A linked clip on a locked track stays as it is. The other clips trim alone. A ripple with a locked linked clip is refused.
-    - An In that would start the clip or a linked clip before the start of the timeline changes nothing.
-    - A still clip that is longer than the viewer of the still takes no trim from the viewer.
+    - With a linked clip that starts before the clip, the In stops where that linked clip starts at 0.
+    - A still clip that is longer than the viewer of the still takes no trim from the viewer ([todo](../todo/edit-page.md)).
     - The marks follow the clip after each change, also after an undo.
     - The marks of the file do not change.
     - A clear of the marks in the GUI changes nothing. `viewer.marks.clear` answers with an error.
-  - vidcut: a new In or Out in the Source Viewer does not follow the Trim tool yet. `viewer.marks.set` with `ripple` ripples as `edit.trim` with `ripple` does ([todo](../todo/edit-page.md)).
+  - vidcut: with the Trim tool, a new In or Out sends `viewer.marks.set` with `ripple`. It ripples as a drag of the Trim tool does (§8.6).
+    - A clip of another track over the trimmed frames is cut ([todo](../todo/edit-page.md)).
   - vidcut: the viewer of a clip at another speed steps by frames of the file. A new In or Out of such a clip is refused ([todo](../todo/edit-page.md)).
-  - vidcut: Shift-V and Enter do not open the clip yet. Option and a double-click do not open a match frame yet ([todo](../todo/edit-page.md)).
+  - vidcut: Shift-V and Enter do not open the clip yet ([todo](../todo/edit-page.md)).
+  - vidcut: Alt and a double-click open a match frame ([§4.4](viewer.md#44-inout-pp-691693-700-882-973974)).
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
-  - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer is still to do ([todo](../todo/edit-page.md)).
+  - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer shows its waveforms ([layout](layout.md)).
   - vidcut opens no compound clip and no generator.
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
@@ -121,7 +136,8 @@
   - Command-click (Ctrl+click on Windows and Linux) on an edit adds it to the selection. On a selected edit, it takes it out (p. 720).
   - On the Cut page, Shift+click on a second edit replaces the selection.
     - The edit selection stays after a trim and its undo. A click in the empty area of the timeline clears it.
-  - vidcut: on each page, Ctrl+click adds an edit or takes it out. Shift+click and a plain click select only the clicked edit.
+  - A plain click on one edit of a selection of several keeps all of the selection, on both pages.
+  - vidcut: on each page, Ctrl+click adds an edit or takes it out. Shift+click selects only the clicked edit.
   - V selects the edit nearest the playhead. U cycles through both, incoming and outgoing.
   - In both timelines, each selected side of an edit has a bracket on the cut: ] on the outgoing side, [ on the incoming side.
   - A glow is behind each bracket. The glow pulses about once a second.
@@ -173,7 +189,13 @@
   - On the Cut page, a clip from V1 is pasted as an insert on V1 and A1. The later clips move by the length of the paste.
     - A clip on V2 after the playhead moves with V1. A clip on V2 over the playhead keeps its place, and it is not cut.
   - On the Cut page, a clip from V2 is pasted on V2 as an overwrite. V1 does not move.
-  - Auto Select on or off does not change the paste on either page.
+  - On the Edit page, Auto Select can be off on a track. Then the paste goes to the lowest track of each kind with Auto Select on (p. 954).
+    - With Auto Select off on all tracks, the paste makes a new video track above the others and a new audio track below the others. The new tracks have Auto Select on.
+    - One undo takes out the paste and the new tracks.
+    - Option and a click on the Auto Select of V2 turn Auto Select off on the other video tracks only. Then the picture goes to V2, and the sound to A1.
+  - On the Cut page, Auto Select does not change the paste.
+  - vidcut: each kind of track follows its own Auto Select controls. With Auto Select on for all video tracks, the picture stays on its tracks.
+  - vidcut: clips from more than one track of a kind keep their distance in track numbers. A track that does not exist yet is made.
   - After each paste, the playhead is at the latest end of the pasted clips, also when that clip is on V2. The pasted clips are selected, and the clips selected before are not.
   - With a clip selected, Paste does what it does with nothing selected.
   - On the Edit page, a paste past the end of the timeline leaves a gap before the pasted clips.
@@ -197,6 +219,20 @@
   - A new audio track is stereo.
   - The clipboard stays when another timeline opens.
   - On the other pages, the paste overwrites.
+- Edit > Ripple Cut (Ctrl+Shift+X) cuts the selected clips and closes their gap (p. 953).
+  - The clips on the tracks with Auto Select on move back to fill the gap.
+  - A track ripples when Auto Select or Sync Lock is on. It stays only when both are off.
+  - vidcut: a clip of a rippled track inside the cut range goes. It is not on the clipboard.
+  - vidcut: `edit.cut` with `across` does it. The playhead moves as after Delete on the Edit page (§8.4).
+- Edit > Paste Insert (Ctrl+Shift+V) pastes the copied clips as an insert at the playhead (p. 953).
+  - The clips after the playhead move right to make room.
+  - The clips go to their tracks by the Auto Select rule of Paste. With Auto Select off on V1, the picture goes to V2 and the sound to A1.
+  - A track with Sync Lock on and Auto Select off opens too. Its clip at the playhead is cut, and the part after it moves right. A gap stays.
+  - The pasted clips are selected. The playhead goes to the end of the paste. One undo takes back the paste.
+  - vidcut: each unlocked track with Auto Select or Sync Lock on opens at the playhead. A track that takes a pasted clip opens too.
+  - vidcut: the room is the length from the start of the first copied clip to the end of the last.
+  - vidcut: `edit.paste` with `insert` and `across` does it.
+- vidcut: the Edit menu has Cut, Copy, Paste, Ripple Cut and Paste Insert. Ripple Cut and Paste Insert act only on the Edit page.
 
 ### 8.4 Delete (pp. 721, 724–725)
 - Delete removes the selected clips.
@@ -213,7 +249,9 @@
     - The amount is the same when that clip is on a locked track and stays.
   - vidcut: Track 1 closes the last part of the gap that is empty on all tracks. Clips of other tracks from the end of that part move back with Track 1.
   - On the Cut page, a clip on another track over Track 1 goes, and nothing moves (D22).
-  - On the Edit page, Delete and Shift+Backspace ripple. They take the frames of the clip out of all tracks.
+  - On the Edit page, Delete and Shift+Backspace ripple. They take the frames of the clip out of the other tracks too.
+    - A track with Sync Lock and Auto Select both off keeps its clips and does not ripple. One of the two controls on is sufficient for the ripple.
+    - vidcut: the tracks of the deleted clips ripple, whatever their controls are.
     - A clip of another track inside these frames goes. A clip over their start or their end is cut short. A clip over all of them is cut in two.
   - On the Edit page, Backspace removes the clip and leaves a gap.
   - Alt+Delete does nothing on both pages. vidcut: it lifts (D9).
@@ -230,8 +268,8 @@
     - Delete moves the playhead the same way, but not before the start of the first removed clip in the timeline.
     - A clip of another track over the gap makes the closed range shorter. The playhead moves by the length of the closed range.
     - Where no frames go out, the playhead stays. An example is a clip over Track 1.
-  - vidcut: `edit.delete` with `across`, `edit.delete_range` and `edit.close_gap` move the playhead by the rule of the Edit page.
-    - `edit.delete` without `across` and `edit.cut` move it by the rule of the Cut page, also on the other pages.
+  - vidcut: `edit.delete` and `edit.cut` with `across`, `edit.delete_range`, `edit.close_gap` and `edit.delete_gaps` move the playhead by the rule of the Edit page.
+    - `edit.delete` and `edit.cut` without `across` move it by the rule of the Cut page, also on the other pages.
 - **With a locked track, two tracks, a gap or an edit:**
   - A ripple Delete does not move or cut a locked track.
     - The other tracks do what they do with no lock.
@@ -245,19 +283,27 @@
     - A clip of another track over the gap loses those frames.
     - Backspace and Shift+Backspace on a selected gap close it, as Delete does (p. 912). A playhead after the gap moves left by the length of the gap.
     - A track with Sync Lock on loses the frames of the gap and ripples. A track with Sync Lock off keeps its clips and does not ripple (p. 912).
-    - vidcut: each unlocked track acts as a track with Sync Lock on. vidcut has no Sync Lock yet ([todo](../todo/edit-page.md)).
+    - vidcut: each unlocked track acts as a track with Sync Lock on, whatever its Sync Lock is ([todo](../todo/edit-page.md)).
+  - Edit > Delete Gaps closes the gaps that span all tracks. It ripples each track with Sync Lock on (p. 912). Auto Select does not change it.
+    - vidcut: the Edit menu of the Edit page has Delete Gaps. It sends `edit.delete_gaps`. A locked track does not move.
   - On the Cut page, a click selects only a gap on Track 1. Delete closes all of the gap, also under a clip of another track.
     - The clips of other tracks over the gap keep their place and their frames. The clips after the gap move back with Track 1.
     - This is not the rule for a deleted clip, which closes only the part that is empty on all tracks.
     - A click on a gap of another track selects nothing, and Delete changes nothing.
-  - On both pages, Delete with both sides of an edit selected joins the two clips.
+  - On both pages, Delete, Backspace and Shift+Backspace with both sides of an edit selected join the two clips. The linked sound joins too.
     - This occurs when the second clip starts at the source frame after the last frame of the first, in the same file.
     - Otherwise an error dialog says that the frames are not adjacent source frames. Nothing changes.
   - With one side of an edit selected, Delete does nothing and shows no message.
+    - On the Edit page, Backspace and Shift+Backspace then clear the selected edit.
+  - On the Edit page, Delete with both sides of two edits selected joins both, in one undo step.
+    - An edit that cannot join stays. When another edit joins, no message shows.
+  - On the Edit page, a Delete of a gap does not change a locked track. The other tracks ripple.
+    - The linked sound of a clip on the locked track ripples too, and goes out of sync.
   - One undo gives back each delete of clips or of a gap.
-- vidcut: Delete with both sides of an edit selected sends `edit.join` with the two clips of the edit. The error tells why they do not join.
+- vidcut: Delete with both sides of edits selected sends `edit.join` for each edit that joins, as one step. When none joins, the error tells why.
+  - On the Edit page, Delete, Backspace and Shift+Backspace clear a selection of edits that has no edit with both sides.
   - With a gap selected, Delete on the Edit page sends `edit.delete_range` with the gap. The other pages send `edit.close_gap`.
-  - Backspace on the Edit page lifts the selected clips. It does nothing on an edit. Alt+Delete lifts on each page, and it does nothing on an edit or a gap.
+  - Backspace on the Edit page lifts the selected clips. On an edit, it does what Delete does. Alt+Delete lifts on each page, and it does nothing on an edit or a gap.
   - On the other pages with Ripple On off, Delete does nothing on a gap. On the Edit page, Delete closes the gap whatever Ripple On is.
 - vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page, whatever Ripple On is.
   - The Edit page sends `across` for Delete and Shift+Backspace. Its Backspace and the Delete of its clip menu send `lift`.
@@ -286,6 +332,24 @@
   - On the Edit page, the tool decides the trim: Selection (A), Trim (T), Dynamic Trim (W) or Blade (B) (pp. 827–828, 950, 1061–1063, 1085).
   - Selection resizes a clip. The Trim tool ripples in the place of a resize, and slips or slides in the place of a move (p. 1061).
   - With the Trim tool, a drag of the middle top region of a clip slips it (p. 1063). A drag of the bottom-middle name bar slides it (p. 1064).
+  - Several selected clips slide together. Contiguous clips slide as one (p. 1083).
+    - Each block of touching clips slides on its own, by the same amount. This is also true for selected clips on two tracks.
+    - The clips of the other tracks do not change.
+    - vidcut: the block with the least room stops the slide. A slide leaves at least one frame of each clip beside a block.
+  - The Trim tool ripples the start and the end of a gap. The gap grows or shrinks, and the clips after the gap move (p. 1062).
+    - The tracks with Sync Lock on move with it, as with each ripple (p. 910).
+    - A gap at the timeline start ripples too.
+    - In Trim mode, a click on the gap side of an edit selects the edge of the gap, also on the linked sound. `,` and `.` then ripple the gap.
+    - vidcut: a drag near either edge of a gap ripples it. A gap can shrink to no frames.
+  - With the Trim tool, a marquee selects the edit points that join clips, not the clips (p. 1061).
+    - An edit between two clips is selected on both sides, as a roll.
+    - An edit between a clip and a gap is selected too. A nudge moves only the edge of the clip. The gap changes, and nothing after it moves.
+    - The tail of the last clip is selected too.
+    - It also selects the edits of the linked clips, also on a track outside the box.
+    - vidcut: the head of a clip at frame 0 is selected too. Ctrl adds to the selected edits. With Linked Selection off, the linked edits are not selected.
+  - Edits and clips are not selected together. A click on a clip clears the selected edits, and a click on an edit clears the selected clips. Ctrl and Shift do not change this.
+  - A hold of A or T during a drag switches the tool for that drag. Release goes back to the old tool (p. 1063).
+  - A hold with no drag is a tap.
   - A drag of an edit point between two clips rolls it, also with Selection (p. 1065).
   - In Blade mode, a click on a clip splits it (p. 950).
     - The cut is at the frame under the pointer. With Snap on, the cut snaps to the playhead.
@@ -298,7 +362,8 @@
   - With Sync Lock on, a ripple trim cuts a clip on another track at the edit point, and trims it by the same amount (pp. 1075–1076).
   - An insert trim can cut the clips on other tracks (p. 1074).
   - vidcut: the toolbar of the Edit page has Selection, Trim, Dynamic Trim and Blade in the place of Ripple On and Split. `gui.edit_tool` sets the tool.
-  - vidcut: each unlocked track acts as a track with Sync Lock on. The Trim tool takes the trimmed frames out of each track, or opens the same room.
+  - The ripple of the Trim tool does not follow Auto Select.
+  - vidcut: the Trim tool ripples the tracks of the trimmed clips and each unlocked track with Sync Lock on. It takes the trimmed frames out, or opens the same room.
     - On a track with a clip linked to the trimmed clip, this occurs at the edge of the linked clip. The other tracks use the edge of the trimmed clip.
   - vidcut: with the Trim tool, the upper half of a clip slips it, and the lower half slides it.
 - **The pointer position selects the operation:**
@@ -398,7 +463,21 @@
   - Esc or Close deselects the edit.
 - **Trim Start/End to Playhead** (Edit Actions, p. 729): moves the head or the tail of a clip to the playhead.
   - On the Edit page, Trim Start/End ripples with the Trim tool, and not with Selection (p. 1062).
-  - vidcut: on the Edit page, the Trim tool ripples as Ripple On does on the Cut page. Blade does not ripple.
+  - On the Edit page, Shift+[ is Trim Start and Shift+] is Trim End (pp. 945, 1070).
+  - They act on the clips under the playhead on the tracks with Auto Select on (pp. 1070, 1087–1088).
+  - No selection is necessary (p. 945). Clips that do not intersect the playhead do not change (p. 1087).
+  - Ripple Start to Playhead (Ctrl+Shift+[) and Ripple End to Playhead (Ctrl+Shift+]) are Trim Start and Trim End with Trim mode (Command on a Mac, pp. 1070, 1088).
+  - In Trim mode, the lowest video track with Auto Select sets the ripple. The clips on the other tracks are cut to the playhead first, and then move with that ripple.
+  - After a Trim Start in Trim mode, the playhead moves left by the ripple, to the new start of that clip. It stays on the same frame of the picture.
+  - After a Trim End, and in Selection mode, the playhead stays. Undo puts the playhead back.
+  - vidcut: the ripple moves the tracks with Sync Lock on, as a drag of the Trim tool does. Blade does not ripple.
+- **Extend Edit** (E, on the Edit page, pp. 1088–1090): moves the selected edit points to the playhead.
+  - The playhead does not have to be over a clip (p. 1088).
+  - Selection resizes, and the Trim tool ripples (pp. 1062, 1089).
+  - With both sides of an edit selected, E rolls the edit to the playhead (p. 945).
+  - With the Trim tool, the lowest video track with Auto Select sets the ripple. The selected edits on the other tracks resize to the playhead (p. 1089).
+  - With a clip selected, E slips the frame at the playhead to the start of the clip, with Selection or the Trim tool (p. 1090).
+  - With the playhead outside the selected clip, E does nothing.
 - **Change Clip Speed** (R†): a speed, reversed or not, or a freeze frame, for each selected clip (D48).
   - The Speed Change controls of the Inspector set the same (pp. 736–737).
   - On the Edit page, the window has a Ripple Timeline box. It is off at the first open.
@@ -471,6 +550,24 @@
 - In the Source Clip viewer, M, Alt+M and Shift+Up/Down act on the markers of the clip in the viewer (p. 1013).
   - A second M on the same frame opens the marker dialog.
   - `markers.add`, `markers.list` and `markers.remove` with `media` do this. `player.seek` moves the playhead.
+- Flags mark whole clips (p. 1012):
+  - A flag marks each clip of the same Media Pool item.
+  - A clip can have more than one flag. The flag colors go from Blue to Cream, as the marker colors do (p. 900).
+  - Mark > Add Flag > Current Selected (G) flags the selected clips.
+  - With the Source Viewer in focus, G flags the clip in the Source Viewer.
+  - Mark > Add Flag has a command for each color. Each of these commands can have a key (p. 126).
+  - The Flag button of the toolbar flags the selected clips too. Its dropdown chooses other colors and clears all the flags of the selected clips (p. 828).
+  - A color from the dropdown is the color of the next click on the button. Clear All at the top of the dropdown removes the flags of the selected clips (p. 1012).
+  - On the Edit page, the flags show in the name bar of each clip.
+  - View > Show Flags hides or shows each color. View > Show Flags > All shows all the colors.
+  - Timeline > Select Clips By Flag Color selects the clips with a flag of that color (p. 900).
+  - The Edit Index has a Show Flags filter.
+  - vidcut: `media.flags.add` and `media.flags.clear` add and remove flags, on media or on the media of timeline clips.
+  - vidcut: `gui.timeline` sets `flag_color`, the current color, and `hidden_flags`, the colors that View > Show Flags hides.
+  - vidcut: G adds a flag of the current flag color. The current flag color is Blue at first.
+  - vidcut: the Flag button is after Position Lock on the toolbar of the Edit page. It shows the current color.
+  - vidcut: the dropdown has Clear All, then the colors. The current color is marked.
+  - vidcut: the Edit Index has no Show Flags filter yet ([todo](../todo/edit-page.md)).
 
 ### 8.10 Undo (pp. 651–652)
 - Ctrl+Z undoes, and Ctrl+Shift+Z redoes. The number of steps has no limit.
@@ -584,7 +681,7 @@
     - Split then cuts every clip under the playhead on every track, as with nothing selected.
     - One undo gives back the timeline as it was.
 - **D4. Trim Start/End to Playhead.**
-  - It applies to the selected clips.
+  - On the Cut page, it applies to the selected clips.
   - With no clip selected, it applies to the Track 1 clip under the playhead.
 - **D9. Lift on Track 1.**
   - Alt+Delete lifts, and leaves the gap.
@@ -616,7 +713,7 @@
     - On the Cut page, one side of an edit ripples: the later clips move.
     - On the Edit page in Selection mode, one side does not ripple. It cuts into the next clip, or it leaves a gap. The manual says the same (p. 945).
     - The nudge keys work differently with the Selection tool and the Trim tool (p. 1062).
-    - vidcut: on the Edit page, `,` and `.` trim with no ripple with Selection and Blade. With the Trim tool, they ripple each unlocked track.
+    - vidcut: on the Edit page, `,` and `.` trim with no ripple with Selection and Blade. With the Trim tool, they ripple as a drag of the Trim tool does.
   - With a clip selected and no edit, on both pages:
     - `,` moves the clip 1 frame earlier, and `.` 1 frame later. Shift+`.` moves it 5 frames.
     - Trim > Nudge > Multiframe Left moves it 5 frames earlier.
@@ -680,7 +777,7 @@
       - The clip stays selected, and the timeline does not change.
   - An edit selected by a click stays on its track for `,`/`.`, U, the Trim Editor and Dynamic Trim.
 - **D48. Clips at another speed** (§1, §8.6; D40; [gotchas](../gotchas.md#resolves-edits)).
-  - A clip's speed comes from Change Clip Speed, the Speed section of the Inspector, speed keyframes, or an OTIO file.
+  - A clip's speed comes from Change Clip Speed, the Inspector, the Speed tool of the viewer, speed keyframes, or an OTIO file.
   - The speed applies wherever its pictures and sound go.
   - Change Clip Speed takes 0.01% to 100000%, forward or backward.
   - It also takes 0, which freezes the frame under the playhead.
@@ -777,6 +874,18 @@
       - With the tray open, the tab closed, and no row or keyframe selected, it does the same.
     - Then Mark > Delete Keyframe (Alt+]) removes the speed keyframe at the playhead, or else the nearest one before it.
     - Then Mark > Delete All Keyframes asks first. Then it removes all the speed keyframes of the selected clips.
+  - **Speed tool** (p. 769):
+    - The Speed tool of the Cut page viewer has Add Speed Point, Speed and Duration (p. 769).
+    - Add Speed Point adds a speed keyframe at the playhead (p. 769).
+    - Speed is a multiplier. A negative value plays the clip backward (p. 769).
+    - Duration shows the new duration of the clip (p. 769).
+    - vidcut: the Speed button of the Tools row comes after Dynamic Zoom. A click shows the tool, and a second click hides it.
+    - vidcut: the tool acts on the clip of the Tools row: the selected clip at the playhead, else the top clip there.
+    - vidcut: the row has Add Speed Point, the speed keyframe buttons, Speed, Duration and Reset.
+    - vidcut: Speed shows the speed of the section under the playhead, as 1.00x for 100%. 0 freezes the frame at the playhead.
+    - vidcut: on a clip with speed keyframes, Speed takes only forward speeds. It is off on a section that plays backward or is frozen.
+    - vidcut: Duration follows the rules of the Duration field of the Inspector ([todo](../todo/edit-page.md)). Reset gives the whole clip 100%.
+    - vidcut: `gui.show speed_tool` shows the tool, and `gui.close speed_tool` hides it. The edits send the requests of the Inspector.
   - **Requests:** `keyframes.add` and `keyframes.remove` with the `param` `speed` add and remove speed keyframes.
     - `speed.set`, `speed.freeze`, `speed.reverse` and `speed.ease` change the sections. All six act at a time, the playhead by default.
     - `keyframes.add` skips a clip that cannot take a speed keyframe at `at`. It fails only when no clip can.

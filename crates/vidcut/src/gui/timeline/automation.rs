@@ -4,8 +4,9 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::json;
 use vidcut_core::automation::{Param, Point};
 use vidcut_core::model::{Project, Track};
-use vidcut_core::ops::automation::{trimmed, value_at, with_drawn};
+use vidcut_core::ops::automation::{shift_range, trimmed, value_at, with_drawn};
 use vidcut_core::request::{AutomationRow, Page};
+use vidcut_core::shortcuts::Action;
 
 use super::Layout;
 use super::geometry::{Hit, Rows, Scale};
@@ -25,12 +26,42 @@ pub struct AutomationView {
     range: Option<Span>,
     drag: Option<Moving>,
     clear: Option<(String, bool)>,
+    focus: Option<(String, Param)>,
 }
 
 impl AutomationView {
     fn unpick(&mut self) {
         self.picked.clear();
         self.range = None;
+    }
+
+    fn picked_on(&self, track: &str, param: Param) -> Vec<i64> {
+        let mut frames: Vec<i64> = (self.picked.iter())
+            .filter(|(t, p, _)| t == track && *p == param)
+            .map(|x| x.2)
+            .collect();
+        frames.sort_unstable();
+        frames.dedup();
+        frames
+    }
+
+    fn picked_row(&self) -> Option<(String, Param)> {
+        if let Some(s) = &self.range {
+            return Some((s.track.clone(), s.param));
+        }
+        self.picked.first().map(|(t, p, _)| (t.clone(), *p))
+    }
+
+    fn shifted(&mut self, track: &str, param: Param, by: i64) {
+        for (t, p, f) in &mut self.picked {
+            if t == track && *p == param {
+                *f += by;
+            }
+        }
+        if let Some(s) = (self.range.as_mut()).filter(|s| s.track == track && s.param == param) {
+            s.from = (s.from + by).max(0);
+            s.to = (s.to + by).max(0);
+        }
     }
 
     fn in_range(&self, track: &str, param: Param, frame: f64) -> bool {
@@ -61,6 +92,8 @@ enum How {
     Trim(f64),
     Select(i64),
     Draw,
+    Group(i64, f64),
+    Whole(f64),
 }
 
 #[derive(Debug, Clone)]
@@ -163,6 +196,31 @@ fn drawn_point(band: Rect, scale: &Scale, param: Param, pos: Pos2) -> Point {
     Point {
         frame: scale.under(pos.x).max(0),
         value: value(param, level_at(band, pos.y)),
+    }
+}
+
+fn trim_by(ui: &egui::Ui, band: Rect, param: Param, old: f64, (origin, now): (Pos2, Pos2)) -> f64 {
+    let up = f64::from((origin.y - now.y) / band.height().max(1.0));
+    match ui.input(|i| i.modifiers.shift) {
+        true => f64::from((origin.y - now.y).round()) * 0.1,
+        false if up == 0.0 => 0.0,
+        false => value(param, level(param, old) + up) - old,
+    }
+}
+
+fn within(param: Param, points: &[Point], by: f64) -> f64 {
+    let range = param.range();
+    let low = points.iter().map(|k| k.value).fold(f64::INFINITY, f64::min);
+    let high = points
+        .iter()
+        .map(|k| k.value)
+        .fold(f64::NEG_INFINITY, f64::max);
+    match points.is_empty() {
+        true => by,
+        false => by.clamp(
+            *range.start() - low,
+            (*range.end() - high).max(*range.start() - low),
+        ),
     }
 }
 
@@ -338,10 +396,14 @@ impl Workspace {
                 painter.rect_filled(span, 0.0, theme::colors().accent.gamma_multiply(0.25));
             }
             let band = band(r);
-            let points = points_of(t, param, self.automation.drag.as_ref());
-            let color = match points.is_empty() {
-                true => Color32::from_gray(190),
-                false => theme::AUTOMATION,
+            let recorded = self.recording_points(p, t, param);
+            let red = recorded.is_some();
+            let points =
+                recorded.unwrap_or_else(|| points_of(t, param, self.automation.drag.as_ref()));
+            let color = match (red, points.is_empty()) {
+                (true, _) => theme::RECORDING,
+                (false, true) => Color32::from_gray(190),
+                (false, false) => theme::AUTOMATION,
             };
             let shown = r.intersect(painter.clip_rect());
             let line_of = |points: &[Point]| {
@@ -369,13 +431,20 @@ impl Workspace {
                 ));
             }
             painter.add(egui::Shape::line(line_of(&points), Stroke::new(1.5, color)));
+            let shift = match self.automation.drag.as_ref() {
+                Some(m) if m.track == t.id && m.param == param => match m.how {
+                    How::Group(shift, _) => shift,
+                    _ => 0,
+                },
+                _ => 0,
+            };
+            let chosen = self.automation.picked_on(&t.id, param);
             for k in &points {
                 let at = point_pos(band, scale, param, k);
                 if !r.x_range().contains(at.x) {
                     continue;
                 }
-                let picked = (self.automation.picked.iter())
-                    .any(|(id, pa, f)| *id == t.id && *pa == param && *f == k.frame);
+                let picked = chosen.binary_search(&(k.frame - shift)).is_ok();
                 let fill = if picked {
                     theme::colors().accent
                 } else {
@@ -431,13 +500,14 @@ impl Workspace {
         let segment =
             (points.windows(2)).any(|w| (w[0].frame as f64) < frame && frame < w[1].frame as f64);
         let free = self.automation.picked.is_empty() && self.automation.range.is_none();
+        let whole = self.whole_picked(t, param);
         let icon = if self.automation.pencil || (mods.alt && mods.shift) {
             egui::CursorIcon::Crosshair
         } else if near_point(band, scale, param, points, pos).is_some() {
             egui::CursorIcon::Grab
         } else if on_line
             && !param.switched()
-            && (self.automation.in_range(&t.id, param, frame) || (segment && free))
+            && (self.automation.in_range(&t.id, param, frame) || (segment && free) || whole)
         {
             egui::CursorIcon::ResizeVertical
         } else if !on_line && self.selects_range(p, rows, scale, pos) {
@@ -464,6 +534,8 @@ impl Workspace {
                 How::Trim(_) => self.trim_range(ui, resp, p, rows, scale, m),
                 How::Select(anchor) => self.select_range(ui, resp, p, scale, m, anchor),
                 How::Draw => self.draw_line(ui, resp, p, rows, scale, m),
+                How::Group(..) => self.move_group(ui, resp, p, rows, scale, m),
+                How::Whole(_) => self.trim_line(ui, resp, p, rows, scale, m),
             }
             return true;
         }
@@ -480,12 +552,14 @@ impl Workspace {
         let Some((row, param, t)) = shown else {
             if resp.clicked() {
                 self.automation.unpick();
+                self.automation.focus = None;
             }
             return false;
         };
         if !resp.clicked() && !resp.drag_started() {
             return false;
         }
+        self.automation.focus = Some((t.id.clone(), param));
         let band = band(row.rect.rect);
         let points = t.automation.points(param);
         let hit = near_point(band, scale, param, points, pos);
@@ -541,6 +615,10 @@ impl Workspace {
                 self.automation.drag = Some(Moving::new(t, param, How::Trim(0.0)));
                 return true;
             }
+            if on_line && resp.drag_started() && !param.switched() && self.whole_picked(t, param) {
+                self.automation.drag = Some(Moving::new(t, param, How::Whole(0.0)));
+                return true;
+            }
             let segment = (points.windows(2))
                 .position(|w| (w[0].frame as f64) < frame && frame < w[1].frame as f64);
             if let Some(i) = segment.filter(|_| {
@@ -574,6 +652,13 @@ impl Workspace {
             return false;
         };
         let pick = (t.id.clone(), param, k.frame);
+        let group = self.automation.picked_on(&t.id, param);
+        if resp.drag_started() && group.len() > 1 && group.contains(&k.frame) {
+            let mut m = Moving::new(t, param, How::Group(0, 0.0));
+            (m.from, m.to) = (vec![k], vec![k]);
+            self.automation.drag = Some(m);
+            return true;
+        }
         self.automation.range = None;
         if resp.clicked() {
             match mods.command || mods.shift {
@@ -651,12 +736,7 @@ impl Workspace {
         ) {
             let frame = scale.frame(origin.x);
             let old = shown_at(t, m.param, t.automation.points(m.param), frame);
-            let up = f64::from((origin.y - now.y) / band.height().max(1.0));
-            let by = match ui.input(|i| i.modifiers.shift) {
-                true => f64::from((origin.y - now.y).round()) * 0.1,
-                false if up == 0.0 => 0.0,
-                false => value(m.param, level(m.param, old) + up) - old,
-            };
+            let by = trim_by(ui, band, m.param, old, (origin, now));
             m.how = How::Trim(by);
             m.shown = trimmed(t, m.param, (s.from, s.to), by).ok();
             let new = (m.shown.as_deref()).map_or(old, |k| shown_at(t, m.param, k, frame));
@@ -681,6 +761,286 @@ impl Workspace {
                 "automation.trim",
                 json!({ "track": m.track, "param": m.param, "range": s.text(), "by": by }),
             );
+        }
+    }
+
+    fn whole_picked(&self, t: &Track, param: Param) -> bool {
+        let points = t.automation.points(param);
+        let picked = self.automation.picked_on(&t.id, param);
+        !points.is_empty() && (points.iter()).all(|k| picked.binary_search(&k.frame).is_ok())
+    }
+
+    fn trim_line(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        p: &Project,
+        rows: &Rows,
+        scale: &Scale,
+        mut m: Moving,
+    ) {
+        let (Some(t), Some(row)) = (p.track(&m.track), rows.get(&m.track)) else {
+            self.automation.drag = None;
+            return;
+        };
+        let band = band(row.rect.rect);
+        let points = t.automation.points(m.param);
+        if let (Some(origin), Some(now)) = (
+            ui.input(|i| i.pointer.press_origin()),
+            ui.input(|i| i.pointer.latest_pos()),
+        ) {
+            let frame = scale.frame(origin.x);
+            let old = shown_at(t, m.param, points, frame);
+            let by = within(
+                m.param,
+                points,
+                trim_by(ui, band, m.param, old, (origin, now)),
+            );
+            m.how = How::Whole(by);
+            let moved: Vec<Point> = (points.iter())
+                .map(|k| Point {
+                    frame: k.frame,
+                    value: k.value + by,
+                })
+                .collect();
+            let new = shown_at(t, m.param, &moved, frame);
+            m.shown = Some(moved);
+            let text = format!(
+                "{}  {}",
+                value_text(m.param, new),
+                change_text(m.param, new - old)
+            );
+            tip(ui, "automation-whole", text);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
+        if !released(ui, resp) {
+            self.automation.drag = Some(m);
+            return;
+        }
+        self.automation.drag = None;
+        if let How::Whole(by) = m.how
+            && by != 0.0
+        {
+            let at: Vec<String> = points.iter().map(|k| format!("{}f", k.frame)).collect();
+            self.send(
+                "automation.set",
+                json!({ "track": m.track, "param": m.param, "at": at, "by": by }),
+            );
+        }
+    }
+
+    fn move_group(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        p: &Project,
+        rows: &Rows,
+        scale: &Scale,
+        mut m: Moving,
+    ) {
+        let (Some(t), Some(row)) = (p.track(&m.track), rows.get(&m.track)) else {
+            self.automation.drag = None;
+            return;
+        };
+        let band = band(row.rect.rect);
+        let points = t.automation.points(m.param);
+        let frames = self.automation.picked_on(&m.track, m.param);
+        let grabbed = m.from[0];
+        if let (Some(origin), Some(now)) = (
+            ui.input(|i| i.pointer.press_origin()),
+            ui.input(|i| i.pointer.latest_pos()),
+        ) {
+            let (low, high) = shift_range(points, &frames);
+            let moved = ((now.x - origin.x) / scale.ppf.max(1e-9) as f32).round() as i64;
+            let shift = moved.clamp(low, high.max(low));
+            let chosen: Vec<Point> = (points.iter())
+                .filter(|k| frames.binary_search(&k.frame).is_ok())
+                .copied()
+                .collect();
+            let by = match m.param.switched() {
+                true => 0.0,
+                false => {
+                    let fine = ui.input(|i| i.modifiers.shift);
+                    let want = match fine {
+                        true => grabbed.value + f64::from((origin.y - now.y).round()) * 0.1,
+                        false => value(m.param, level_at(band, now.y)),
+                    };
+                    within(m.param, &chosen, want - grabbed.value)
+                }
+            };
+            m.how = How::Group(shift, by);
+            m.shown = Some(
+                (points.iter())
+                    .map(|k| match frames.binary_search(&k.frame).is_ok() {
+                        true => Point {
+                            frame: k.frame + shift,
+                            value: k.value + by,
+                        },
+                        false => *k,
+                    })
+                    .collect(),
+            );
+            let text = format!(
+                "{}  {}",
+                value_text(m.param, grabbed.value + by),
+                p.timecode(grabbed.frame + shift)
+            );
+            tip(ui, "automation-group", text);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        if !released(ui, resp) {
+            self.automation.drag = Some(m);
+            return;
+        }
+        self.automation.drag = None;
+        if let How::Group(shift, by) = m.how
+            && (shift != 0 || by != 0.0)
+        {
+            let at: Vec<String> = frames.iter().map(|f| format!("{f}f")).collect();
+            let mut params = json!({ "track": m.track, "param": m.param, "at": at });
+            if shift != 0 {
+                params["shift"] = json!(shift);
+            }
+            if by != 0.0 {
+                params["by"] = json!(by);
+            }
+            self.send("automation.set", params);
+            self.automation.shifted(&m.track, m.param, shift);
+        }
+    }
+
+    pub(crate) fn select_automation(&mut self, all: bool) -> bool {
+        let Some((track, param)) = self.automation.focus.clone() else {
+            return false;
+        };
+        if self.automation_row(&track) != Some(param) {
+            return false;
+        }
+        self.automation.range = None;
+        self.automation.picked = match all {
+            true => (self.project().and_then(|p| p.track(&track)))
+                .map(|t| {
+                    (t.automation.points(param).iter())
+                        .map(|k| (track.clone(), param, k.frame))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            false => Vec::new(),
+        };
+        true
+    }
+
+    pub(crate) fn nudge_automation(&mut self, by: i64) -> bool {
+        if self.effects_page.page != Page::Audio {
+            return false;
+        }
+        let Some((track, param)) = self.automation.picked_row() else {
+            return false;
+        };
+        if self.automation_row(&track) != Some(param) {
+            return false;
+        }
+        let frames = self.automation.picked_on(&track, param);
+        let Some(t) = self.project().and_then(|p| p.track(&track)) else {
+            return false;
+        };
+        if frames.is_empty() {
+            return false;
+        }
+        let (low, high) = shift_range(t.automation.points(param), &frames);
+        let by = by.clamp(low, high.max(low));
+        if by != 0 {
+            let at: Vec<String> = frames.iter().map(|f| format!("{f}f")).collect();
+            self.send(
+                "automation.set",
+                json!({ "track": track, "param": param, "at": at, "shift": by }),
+            );
+            self.automation.shifted(&track, param, by);
+        }
+        true
+    }
+
+    pub(crate) fn copy_automation(&mut self, cut: bool) -> bool {
+        if self.effects_page.page != Page::Audio {
+            return false;
+        }
+        let Some((track, param)) = self.automation.picked_row() else {
+            return false;
+        };
+        if self.automation_row(&track) != Some(param) {
+            return false;
+        }
+        let method = if cut {
+            "automation.cut"
+        } else {
+            "automation.copy"
+        };
+        let mut params = json!({ "track": track, "param": param });
+        match self.automation.range.as_ref() {
+            Some(s) => params["range"] = json!(s.text()),
+            None => {
+                let at: Vec<String> = (self.automation.picked_on(&track, param).iter())
+                    .map(|f| format!("{f}f"))
+                    .collect();
+                params["at"] = json!(at);
+            }
+        }
+        self.send(method, params);
+        if cut {
+            self.automation.unpick();
+        }
+        true
+    }
+
+    pub(crate) fn paste_automation(&mut self) -> bool {
+        if self.effects_page.page != Page::Audio {
+            return false;
+        }
+        let Some((copied, _)) = self.snap.automation_clipboard.clone() else {
+            return false;
+        };
+        let focus = (self.automation.focus.clone())
+            .filter(|(t, _)| self.automation_row(t).is_some())
+            .map(|(t, _)| t);
+        let track = focus.unwrap_or(copied);
+        if self.project().and_then(|p| p.track(&track)).is_none() {
+            return false;
+        }
+        let at = format!("{}f", self.landed_playhead());
+        self.send("automation.paste", json!({ "track": track, "at": at }));
+        self.automation.unpick();
+        true
+    }
+
+    pub(crate) fn automation_edit_menu(&mut self, ui: &mut egui::Ui) {
+        let bindings = self.snap.bindings.clone();
+        let on = (self.project()).is_some_and(|p| p.automation_on() && p.compound_path.is_empty());
+        let audio = on && self.effects_page.page == Page::Audio;
+        let picked = audio
+            && (self.automation.picked_row())
+                .is_some_and(|(t, param)| self.automation_row(&t) == Some(param));
+        let pasted = audio && self.snap.automation_clipboard.is_some();
+        for (label, action, can) in [
+            ("Copy", Action::Copy, picked),
+            ("Cut", Action::Cut, picked),
+            ("Paste", Action::Paste, pasted),
+            ("Erase", Action::Delete, picked),
+        ] {
+            if (ui.add_enabled(can, egui::Button::new(bindings.named(label, action)))).clicked() {
+                match action {
+                    Action::Copy => self.copy_automation(false),
+                    Action::Cut => self.copy_automation(true),
+                    Action::Paste => self.paste_automation(),
+                    _ => self.delete_automation_points(),
+                };
+                ui.close();
+            }
+        }
+        ui.separator();
+        let mut follows = (self.project()).is_some_and(|p| p.settings.automation_follows_edit);
+        if ui.checkbox(&mut follows, "Follows Edit").clicked() {
+            self.send("project.set", json!({ "automation_follows_edit": follows }));
+            ui.close();
         }
     }
 
@@ -877,8 +1237,8 @@ impl Workspace {
             p.track(track).is_some_and(|t| {
                 p.followed(t)
                     .points(*param)
-                    .iter()
-                    .any(|k| k.frame == *frame)
+                    .binary_search_by_key(frame, |k| k.frame)
+                    .is_ok()
             })
         };
         for (track, param, frame) in picked.into_iter().filter(found) {

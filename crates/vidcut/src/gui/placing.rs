@@ -131,6 +131,7 @@ struct Wheeled {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Overlay {
     Tool(PictureTool),
+    Speed,
     Color,
     Reframe,
     Effects,
@@ -145,6 +146,7 @@ impl Overlay {
             Self::Tool(
                 PictureTool::Composite | PictureTool::Composition | PictureTool::Stabilization,
             ) => None,
+            Self::Speed => Some(GuiPanel::SpeedTool),
             Self::Color => Some(GuiPanel::ColorTool),
             Self::Reframe => Some(GuiPanel::SmartReframe),
             Self::Effects => Some(GuiPanel::EffectsOverlay),
@@ -156,6 +158,7 @@ impl Overlay {
 pub struct Grab {
     pub(crate) tool: Option<PictureTool>,
     pub(crate) row: bool,
+    pub(crate) speed: bool,
     pub(crate) color: bool,
     pub(crate) reframe: bool,
     pub(crate) effects: bool,
@@ -184,6 +187,7 @@ impl Grab {
     pub(super) fn shown(&self) -> Option<Overlay> {
         match self.tool {
             Some(t) => Some(Overlay::Tool(t)),
+            None if self.speed => Some(Overlay::Speed),
             None if self.color => Some(Overlay::Color),
             None if self.reframe => Some(Overlay::Reframe),
             None if self.effects => Some(Overlay::Effects),
@@ -198,9 +202,10 @@ impl Grab {
     pub(super) fn show(&mut self, o: Overlay) {
         let tool = match o {
             Overlay::Tool(t) => Some(t),
-            Overlay::Color | Overlay::Reframe | Overlay::Effects => None,
+            Overlay::Speed | Overlay::Color | Overlay::Reframe | Overlay::Effects => None,
         };
         (self.tool, self.color) = (tool, o == Overlay::Color);
+        self.speed = o == Overlay::Speed;
         (self.reframe, self.effects) = (o == Overlay::Reframe, o == Overlay::Effects);
         self.put_away = None;
     }
@@ -210,6 +215,7 @@ impl Grab {
             return;
         };
         (self.tool, self.color, self.reframe, self.effects) = (None, false, false, false);
+        self.speed = false;
         self.put_away = Some(o);
     }
 
@@ -1033,6 +1039,11 @@ impl Workspace {
         self.select_shown();
     }
 
+    pub(super) fn show_speed_tool(&mut self) {
+        self.timeline.picture_grab.show(Overlay::Speed);
+        self.select_shown();
+    }
+
     pub(super) fn show_color_tool(&mut self) {
         self.timeline.picture_grab.show(Overlay::Color);
         self.select_shown();
@@ -1041,6 +1052,7 @@ impl Workspace {
     fn show_overlay(&mut self, o: Overlay) {
         match o {
             Overlay::Tool(t) => self.show_picture_tool(t),
+            Overlay::Speed => self.show_speed_tool(),
             Overlay::Color => self.show_color_tool(),
             Overlay::Reframe => self.show_reframe_tool(),
             Overlay::Effects => self.show_effects_overlay(),
@@ -1129,6 +1141,14 @@ impl Workspace {
                 self.picture_tool(t);
             }
         }
+        let g = &self.timeline.picture_grab;
+        let lit = g.speed && g.tool.is_none();
+        if overlay_button(ui, "Speed", (lit, hidden == Some(Overlay::Speed)), found).clicked() {
+            match lit {
+                true => self.timeline.picture_grab.speed = false,
+                false => self.show_speed_tool(),
+            }
+        }
         let graded = self.graded(clip.as_ref());
         let kept = clip.as_ref().and_then(|(id, p)| {
             let frame = self.grade_frame(&GradeOf::Clip(id.clone(), 1)) as f64;
@@ -1139,7 +1159,10 @@ impl Workspace {
         self.effects_overlay_button(ui, graded.is_some());
         self.reframe_tool_button(ui, clip.as_ref().map(|(id, _)| id.as_str()));
         let Some(tool) = self.timeline.picture_grab.tool else {
-            if self.timeline.picture_grab.color {
+            if self.timeline.picture_grab.speed {
+                ui.separator();
+                self.speed_tools(ui, clip.as_ref().map(|(id, _)| id.as_str()));
+            } else if self.timeline.picture_grab.color {
                 ui.separator();
                 self.color_tools(ui, graded.as_deref(), kept);
             }

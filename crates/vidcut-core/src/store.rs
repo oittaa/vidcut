@@ -240,6 +240,7 @@ impl<'a> MetaRow<'a> {
             media: _,
             tracks: _,
             compounds: _,
+            nested: _,
             compound_path,
             marks: _,
             tape_marks,
@@ -291,6 +292,7 @@ struct TimelineRow<'a> {
     monitor: Cow<'a, Option<String>>,
     vcas: Cow<'a, [crate::model::Vca]>,
     automation: bool,
+    nested_end: Option<i64>,
     marks: Cow<'a, Marks>,
     markers: Cow<'a, [Marker]>,
 }
@@ -310,6 +312,7 @@ impl<'a> TimelineRow<'a> {
             monitor,
             vcas,
             automation,
+            nested_end,
             tracks: _,
             marks: _,
             markers: _,
@@ -329,6 +332,7 @@ impl<'a> TimelineRow<'a> {
             monitor: Cow::Borrowed(monitor),
             vcas: Cow::Borrowed(vcas.as_slice()),
             automation: *automation,
+            nested_end: *nested_end,
             marks: Cow::Borrowed(marks),
             markers: Cow::Borrowed(markers.as_slice()),
         }
@@ -414,7 +418,12 @@ struct TrackRow<'a> {
     sends: Cow<'a, [crate::model::BusSend]>,
     vca: Cow<'a, Option<String>>,
     automation: Cow<'a, crate::automation::Automation>,
+    automation_armed: bool,
     name: Cow<'a, Option<String>>,
+    sync_lock: bool,
+    auto_select: bool,
+    color: Cow<'a, Option<String>>,
+    position_lock: bool,
     transitions: Cow<'a, [Transition]>,
     render_cache: bool,
 }
@@ -445,7 +454,12 @@ impl<'a> TrackRow<'a> {
             sends,
             vca,
             automation,
+            automation_armed,
             name,
+            sync_lock,
+            auto_select,
+            color,
+            position_lock,
             transitions,
             render_cache,
         } = t;
@@ -472,7 +486,12 @@ impl<'a> TrackRow<'a> {
             sends: Cow::Borrowed(sends.as_slice()),
             vca: Cow::Borrowed(vca),
             automation: Cow::Borrowed(automation),
+            automation_armed: *automation_armed,
             name: Cow::Borrowed(name),
+            sync_lock: *sync_lock,
+            auto_select: *auto_select,
+            color: Cow::Borrowed(color),
+            position_lock: *position_lock,
             transitions: Cow::Borrowed(transitions.as_slice()),
             render_cache: *render_cache,
         }
@@ -1168,7 +1187,12 @@ fn load_project_from_conn(
                 sends: tr.sends.into_owned(),
                 vca: tr.vca.into_owned(),
                 automation: tr.automation.into_owned(),
+                automation_armed: tr.automation_armed,
                 name: tr.name.into_owned(),
+                sync_lock: tr.sync_lock,
+                auto_select: tr.auto_select,
+                color: tr.color.into_owned(),
+                position_lock: tr.position_lock,
                 transitions: tr.transitions.into_owned(),
                 render_cache: tr.render_cache,
             });
@@ -1249,6 +1273,7 @@ fn load_project_from_conn(
                 monitor: tr.monitor.into_owned(),
                 vcas: tr.vcas.into_owned(),
                 automation: tr.automation,
+                nested_end: tr.nested_end,
                 tracks: tracks.into(),
                 marks: tr.marks.into_owned(),
                 markers: tr.markers.into_owned(),
@@ -1300,6 +1325,7 @@ fn load_project_from_conn(
         media: media.into(),
         tracks: SharedVec::new(),
         compounds: compounds.into(),
+        nested: SharedVec::new(),
         compound_path: meta.compound_path.into_owned(),
         marks: Marks::default(),
         tape_marks: meta.tape_marks.into_owned(),
@@ -1319,6 +1345,7 @@ fn load_project_from_conn(
         memories: meta.memories.into_owned(),
     };
     project.check_out();
+    crate::ops::nested::synced(&mut project);
     resolve_paths(&mut project, dir);
     let problems = crate::validate::violations(&project);
     if !problems.is_empty() {

@@ -319,13 +319,13 @@ The bar and the Jobs button:
 
 **Separate windows.**
 
-- The Transcription, Jobs, History, Keyboard Customization and Sync Clips windows are system windows of their own (`dialog::separate_window`). Thus they can go to another screen.
+- The Transcription, Jobs, History, Keyboard Customization, Sync Clips and Keyframe Editor windows are system windows of their own (`dialog::separate_window`). They can go to another screen.
 - They are immediate viewports of egui. Thus eframe draws them each time that it draws the main window.
   - Why: they use the state of the `Workspace`, which a deferred viewport cannot borrow.
 - A window opens without the keyboard focus. With no kept place, it opens at the center of the main window.
 - On Windows, `Tool::watch` finds the window by its title among the windows of the UI thread ([gotchas](../gotchas.md#wgpu-and-egui)).
 - The main window then owns it. Thus it stays above the main window and has no taskbar button.
-- `window-transcription.json`, `window-jobs.json`, `window-history.json`, `window-keys.json` and `window-sync-clips.json` keep the windows as `window.json` keeps the main window.
+- `window-transcription.json`, `window-jobs.json`, `window-history.json`, `window-keys.json`, `window-sync-clips.json` and `window-keyframes.json` keep the windows as `window.json` keeps the main window.
   - Windows keeps the placement.
   - macOS and Linux keep the size, the maximized state, and the position that egui reports. Wayland reports no position.
 - The keys that a separate window does not use go to the main window in the next frame (`dialog::take_forwarded_keys`). Thus the shortcuts work there too.
@@ -351,9 +351,9 @@ The bar and the Jobs button:
   - `viewer_meter` puts its mute button past the right edge of the meter. The button takes no space in the panel.
 - The Export page and the Audio page hold the viewer on the timeline (`hold_timeline_viewer`). A switch to another page sets the earlier mode again (`free_viewer`).
 
-**The Edit page** ([spec §2.1](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823)).
+**The Edit page** ([spec §2.1](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823-1258-1260)).
 
-- `edit_page_ui` draws the panels of the page. `EditPage` holds the switches of its Inspector and Source Viewer.
+- `edit_page_ui` draws the panels of the page. `EditPage` holds the switches of its Inspector, Source Viewer and Keyframes tab.
   - `EditPage::left` holds the one browser at the left: the Media Pool, the Effects Library or the Index (`EditLeft`). `EditPage::flip` gives the buttons of the top bar.
   - While the page shows, `gui.show` and `gui.close` set these switches (`EditPage::show`, `EditPage::close`). `EditPage::open` gives `gui.state`.
   - `Workspace::open_inspector` opens the Inspector of the page that shows.
@@ -372,6 +372,15 @@ The bar and the Jobs button:
   - With `idle`, `viewer_body` sends no request and changes no state of the viewer with the focus. The picture is `Workspace::other_picture`.
   - A cover over the idle viewer is its last widget. Thus it takes each click and drag, and the controls under it do not act.
   - A press on the cover sends `viewer.set`. Why: the requests of the controls act on the viewer with the focus.
+- `Workspace::implied_mark` gives the point that three marked points imply (`ops::implied::implied`). It reads the source clip of the Source Viewer, also while the timeline has the focus.
+  - It gives no point outside the media or before frame 0. Go to In and Go to Out use `ops::implied::reached`, also with Show Preview Marks off. It moves such a point to the nearest frame.
+  - `Workspace::preview_mark` gives it only with `preview_marks` on. `paint::ruler` and the scroll area of the Source Viewer draw it with `paint::preview_mark`.
+  - A drag of a preview mark (`Gesture::PreviewMark`, `Drag::PreviewMark`) sends one mark request for the opposite point. `ops::implied::retimed` gives that point.
+  - In the jog bar, the preview mark comes before an In or Out handle at the same distance. Without a set mark, a handle is at frame 0 or at the end of the media, where a preview mark often is.
+  - `marks.get` with `media` gives the same point from `ops::implied::implied`.
+- `audio_track_view` draws the Audio Track mode of the Source Viewer. `EditPage::audio_track` holds the mode, and `EditPage::audio_zoom` holds the zoom.
+  - The mode is not a `ViewerMode`. The player keeps the source mode, and only the drawing changes. Why: the mode shows the sound of the same open clip.
+  - The waveforms come from `Snapshot::waveforms`, as on the timeline.
 - `viewer_body` keeps the picture area of the Timeline Viewer in `Workspace::overlay_area`. `edit_viewers` clears it on each frame.
 - During a drag of a media item or a compound clip over that area, `edit_overlay` draws the edit items at its right side.
   - `overlay_item` gives the item under the pointer. On the rest of the picture, it gives Overwrite.
@@ -506,6 +515,20 @@ The bar and the Jobs button:
   - `Workspace::multiview_view` draws them with the cells of the two-up.
   - A Selection tool drag of a clip end, and a drag of an audio edit, give one frame of the whole timeline. `Workspace::draw_whole` draws it.
 
+**Timeline view of the Edit page** ([spec](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823-1258-1260)).
+
+- `crates/vidcut/src/gui/timeline/view.rs` holds the Timeline View Options of the Edit page. `Options` keeps them in `timeline.json`.
+- `TimelineView::heights` holds a `TrackHeights` for each timeline and compound clip, by its id: the height of each kind and of single tracks.
+- `Workspace::row_height` gives the height of a track. It is the height of that track, else the height of its kind (`Workspace::kind_row`).
+  - With Display Audio Waveforms off, an audio track has `LEAST_ROW`.
+- `Rows::layout` takes the heights as `Heights`. On the Edit page, `fit` is off: the tracks keep their heights, and the rows scroll.
+- `TimelineView::heights` is not kept between runs. `Workspace::track_dividers` drops the heights of removed timelines, compound clips and tracks.
+- `Workspace::track_dividers` adds a strip on the top edge of each track header, after the headers. A drag of the strip sets the height of that track.
+- `Workspace::height_wheel` takes Shift and the wheel before `Workspace::wheel` scrolls.
+- `Workspace::view_drag` runs before `Workspace::start_drag`. A middle drag pans. A drag of the head of the fixed playhead sets `Options::fixed_at`, which `Workspace::fixed_x` reads.
+- `Workspace::pointer_playhead` moves the playhead to the pointer while the Skim key is held.
+- `paint::Wave` carries the Audio View Options. `paint::Strip` gets the tiles for `ClipView::Filmstrip` and `ClipView::Thumbnail`.
+
 **Edit page tools** ([spec §8.6](../spec/editing.md#86-trimming-pp-693-716-718-726732)).
 
 - `TimelineView::tool` holds the tool of the Edit page (`EditTool`). The toolbar, the A, T and B keys and `gui.edit_tool` set it. It is not kept between runs.
@@ -514,9 +537,17 @@ The bar and the Jobs button:
 - `Workspace::trim_ripple` gives the ripple of the trims (`edits::Ripple`) by the tool.
   - `Ripple::Off` with Selection and Blade, and `Ripple::Across` with Trim. On the other pages, `Ripple::Setting` lets Ripple On decide.
   - `Gesture::Trim`, `Ctx` and `Preview` carry it. On the other pages, Alt sets `Ripple::Off`.
-  - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` takes the trimmed frames out of each unlocked track, or opens the same room there.
+  - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` acts on the tracks of the trimmed clips and each unlocked track with Sync Lock on. It takes the trimmed frames out of them, or opens the same room there.
   - On a track with a trimmed clip or a clip linked to it, this occurs at the edge of that clip. A J-cut or an L-cut stays. The other tracks use the edge of the clip given.
 - A drag of the lower half of a clip with the Trim tool is `Gesture::Slide`. It sends `edit.slide` in the limits of `ops::slide_room`.
+  - When the clip is selected, all the selected clips slide. `ops::slide` moves each block of touching clips on a track as one.
+- A drag near the edge of a gap with the Trim tool is `Gesture::GapTrim`. It sends `edit.ripple_gap`, and `ops::ripple_gap` takes frames out or opens room on the tracks that a ripple trim moves.
+- A marquee with the Trim tool selects edits (`Gesture::Marquee` with `edits`). `Preview::edits` holds the edits under the box until the release.
+  - It takes each edge of a clip in the box as an edit with both sides. With Linked Selection on, `linked_edits` adds the edits of the linked clips.
+  - Next to a gap, `edits::Cut::of` gives `Cut::GapTail` or `Cut::GapHead`. On the Edit page it sends `edit.roll`, and the gap takes the change. With `Ripple::Setting` it trims as before.
+- `TimelineView::tool_hold` holds the tool before A or T. When the key comes up after a drag, that tool comes back.
+- E sends the trims of the selected edits to the playhead. With the Trim tool and edits at different frames, it sends one `apply`. The ripple of the lead track goes first, then `edit.trim` with `to` for the other edits.
+- Trim Start and Trim End send `edit.trim_to_playhead` with `across`. `ops::trim_to_across` trims the clips under the playhead on the tracks with Auto Select on.
 - A click with Blade sends `edit.split` with the clip and the frame under the pointer. With Snap on, the cut snaps to the playhead within `SNAP_PX`, as the other timeline snaps do. The hover line shows the frame and its timecode.
 
 **Trims of the selected edits.**
@@ -538,7 +569,7 @@ The bar and the Jobs button:
 
 **Sound bands** ([spec §5](../spec/timeline.md#5-dual-timeline-pp-66-643646-689692-716718)).
 
-- With Linked Selection on, `Rows::layout` gives a row to each video track.
+- `Workspace::paired_rows` is true on the Cut page, and on the Effects, Color and Export pages with Linked Selection on. Then `Rows::layout` gives a row to each video track.
   - It gives a row to an audio track only when the track is above the label track of the main track (`own_rows`).
   - That track also holds a clip with no linked picture, and no clip linked to a picture.
 - `geometry::over` gives the audio track of the label of a video row: the lowest track in `geometry::heard_on`. `track_label` writes it under the name of the track.
@@ -664,6 +695,13 @@ The bar and the Jobs button:
   - `Snapshot::viewer_marks` also gives the marks of the open compound clip. `viewer.marks.set` sends them to the project as `media.marks.set` with `compound`.
   - Why: the marks of a compound clip are the In and Out of its own timeline, so they are in the project.
   - `Gesture::Compound` drops by the same rules as a file (`source_preview`).
+- On the Edit page, `page_drop` makes the drop of a media item or a compound clip. It sends `edit.overwrite` at the frame under the pointer, on the track under it.
+  - `Drag::keys` holds the keys of the drag. With Alt, the source has `video_only`, and with Shift, `audio_only` (`kinds`).
+  - With Ctrl+Shift, it sends `edit.insert` with `across`.
+  - A clip with picture and sound on an audio track goes to the video track of the same number (`picture_and_sound`). The core puts its sound on the audio track of that number.
+  - On a new top video track with no audio track of its number, `source_tracks` sends the sound to a new audio track after the last.
+  - `Gesture::Media` holds the other selected media in `rest`, in the order of `shown_media`. `grab` is the place of the dragged clip among them. The overlay of the Timeline Viewer uses that clip. `page_drop` sends one `apply` with one edit for each, one after another.
+- F11, the Replace Clip button and the Replace item of the overlay call `Workspace::replace_clip`. It sends `edit.replace_clip` with the frame of the Source Viewer (`Snapshot::source_at`).
 - On the Edit page, a double-click on a timeline clip sends `viewer.load` with `clip`. `Live::load_timeline_clip` opens its file.
   - `TimelineSource` holds the clip, its file, the name, the marks and the source playhead, in `Live.source_timeline`.
   - `SourceContent::TimelineClip` shows it. `Live::refresh_source` drops it when another source shows.
@@ -671,11 +709,24 @@ The bar and the Jobs button:
   - `player.state` gives its clip, name and marks under `source`, with the content `timeline_clip`.
   - The marks are the ends of the clip: its source range (`Clip::shown`, `Project::clip_span`). `Live::project_changed` sets them again after each change, also after an undo. `Media.marks` does not change.
   - `Live::trim_timeline_clip` makes a new In or Out into `edit.trim`, or into `edit.slip` with `slip`. Two trims go as one `apply`.
+  - With `ripple`, the trim has `across`. The other free clips go in its `with`, and the tracks ripple once.
   - A linked clip on a locked track gets no request. The other clips get one each, with `alone`.
+  - Without `ripple`, a new In stops where the earliest free clip starts at frame 0.
   - A new mark goes to the first timeline frame that shows it or a later frame of the file (`Project::clip_frame_at`). With a mixed frame rate, the clip then shows no frame before the In and no frame after the Out.
   - The answer gives the marks after the trim, also when nothing changes.
-  - `Workspace::set_viewer_marks` adds `alone` when Linked Selection is off.
+  - `Workspace::set_viewer_marks` adds `alone` when Linked Selection is off. With the Trim tool of the Edit page, it adds `ripple`.
   - `Snapshot::viewer_marks` also gives these marks, while the file of the clip is open. `Workspace::marked_range` gives them to an edit and to a drag from the viewer.
+- `viewer.match_frame` is Match Frame ([spec §4.4](../spec/viewer.md#44-inout-pp-691693-700-882-973974)). `Live::match_frame` matches from the timeline, and `Live::match_to_timeline` from the Source Viewer.
+  - `ops::match_frame::target` picks the clip: a selected clip at the playhead on any track first, then the first clip in the order of `ranked`.
+  - `ranked` gives the tracks with Auto Select on: the video tracks from the top, then the audio tracks from A1.
+  - `ops::match_frame::source_of` gives the file or the compound clip, the frame and the marks. With `inner`, it goes down to the clip inside a compound clip.
+  - `Live::show_match` sends the marks as `media.marks.set`. Then `Live::load_source` or `Live::load_compound` opens the source at the frame.
+  - `Live::match_inside` does Match Frame to Source Clip from the Source Viewer, with `ops::match_frame::inside`.
+  - With a compound clip in the Source Viewer, `ops::match_frame::in_compound` looks inside it first.
+  - `ops::match_frame::on_timeline` and `compound_on_timeline` look for the source frame on the timeline. Each clip of the file gives its first frame that shows it.
+  - F, the Match Frame button of each viewer (`Transport::MatchFrame`) and Alt with a double-click on a clip send it. Clip > Match Frame to Source Clip sends it with `inner`.
+- `gui::clipboard` gives Cut, Copy, Paste, Ripple Cut and Paste Insert to the keys and to the Edit menu (`Workspace::clip_selection`, `Workspace::paste_clips`).
+- `Workspace::flag_tool` draws the Flag button of the toolbar and its dropdown. The dropdown sets `flag_color` and sends `media.flags.clear`.
 
 **Pictures.**
 
@@ -966,6 +1017,12 @@ The bar and the Jobs button:
   - `Act::Drag` stops a drag at the start of `SpeedDialog::PERCENT`.
   - The Ease row shows `ops::speed::section_eases` and sends `speed.ease` for each clip (`Workspace::ease_sections`).
   - `speed_keys` draws the diamond and the arrows of the header. They act as the keyframe buttons of the picture and volume fields.
+- `Workspace::speed_tools` draws the Speed tool of the viewer's Tools row (`Overlay::Speed`). It acts on the clip of the Tools row (`Workspace::paced_of`).
+  - Its keyframe buttons and Reset go through `Workspace::inspect`, as in `speed_section`.
+  - Speed and Duration keep a dragged value in the temp data of their own `egui::Ui`. Duration sends its value through `Workspace::put`.
+  - Why: the Inspector's fields share one held value. With the Inspector open, two Duration fields would release the drag of each other.
+  - Speed is a multiplier, and a negative value plays backward. `Workspace::send_factor` sends the direction and the speed in one request.
+  - Why: a separate direction and speed would be two undo steps.
 - `Workspace::stabilization_section` shows the Stabilization section for the selected clips that take a stabilization (`ops::picture::steadies`).
   - Each change sends `picture.set` with `stabilization` for all of them. Reset sends `picture.clear`.
   - A dragged number keeps its value in `Drag` until the release. Thus one drag is one undo step.
@@ -1041,6 +1098,7 @@ The bar and the Jobs button:
 - The In and Out fields of the bar (`strength_field`) send `keyframes.set` with one handle.
 - With the keys, Ctrl+V sends `keyframes.paste` with the selected clips while the clipboard holds keyframes (`Snapshot::key_clipboard`). It never pastes clips there.
 - Without the keys, Ctrl+V pastes no keyframes.
+- `automation.copy` and `automation.cut` put their copy on the clipboard (`Snapshot::automation_clipboard`), in the place of clips, cues and keyframes. `automation.paste` without `automation` takes it.
 - With the keys, Select All and Select Nothing change the selected marks, not the clips (`Workspace::select_editor_keys`).
 - `clip.paste_attributes` without `from` and `copied` takes the first clip of the clipboard. The live core fills it in (`edit_at`).
   - Each copy of clips gives `Snapshot::copied_clip`: its name, the boxes to check and a count of the copies.
@@ -1053,6 +1111,10 @@ The bar and the Jobs button:
   - `curve_buttons`, `tool_buttons`, `height_zoom` and `curve_menu` draw the curve controls of the tab and of the tray. `Workspace::curve_acts` sends their requests.
   - The tray and the tab share one `Editor`. A selection in one shows in the other.
   - `Editor::tray` tells which of the two draws. A box, a new Shape Box (`Editor::shaping`) and the ease menu stay in the one where they started.
+- On the Edit page, `EditPage::keyframes` shows the Keyframes tab in a panel at the left of the viewers, to the right of the browser.
+  - `EditPage::key_window` moves the tab into the Keyframe Editor window (`Workspace::keyframe_window`).
+  - `Workspace::tab_shown` tells whether the tab shows. `Workspace::tab_docked` tells whether it is in its panel.
+  - A press in the window gives the keys to the tab. The `Tool` of the window is in the `Editor`.
 
 **Silence stripes** ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 
@@ -1256,7 +1318,8 @@ From an event to an action (`crates/vidcut/src/gui/shortcuts.rs`):
 
 - `owner` gives the action of one event. `Fired` holds the actions of the events of one frame, and `Workspace::keys` reads it.
 - For Ctrl+Left, Ctrl+Right, Ctrl+Up and Ctrl+Down, `ops::beside::clip_beside` finds the clip. `Workspace::keys` sends it in a `selection.set`.
-  - On the Cut page, `Workspace::keys` calls `clip_beside` with `across` off. Thus Ctrl+Left and Ctrl+Right stay on the track.
+  - On the Cut page, `Workspace::keys` calls `clip_beside` with `across` off. Ctrl+Left and Ctrl+Right then stay on the track, and Ctrl+Up and Ctrl+Down start from one clip only.
+  - With `linked` on the Edit page, Ctrl+Down starts from the audio clips first.
 - The modifiers must be equal to the modifiers of the `Combo`.
 - A modifier that a sign needs on the layout does not count. Why: Shift+0 makes the equals sign on a Nordic layout, and the binding is that sign.
 - The two brackets, the comma, the period, the backslash, the semicolon and the quote also match by the place of the key. Why: on a Nordic layout these places make other signs, and the keys stay at the same place.
@@ -1271,7 +1334,8 @@ Order:
 - Then `Workspace::color_keys` takes the keys of `Panel::Color` on the Color page. Thus a key can act on the nodes there and do another action on the other pages.
 - Delete, Delete Selected, Lift, Select all and Select nothing act on the Media Pool when `Workspace::pool_takes_keys` is true. A press in the Media tab sets `Workspace::pool_focus`, and the page must show the Media tab.
 - On the Edit page, `Workspace::delete_key` sends `edit.delete` with `across`. Delete Selected (`Action::DeleteSelected`) sends `lift` there. On the other pages, it acts as Delete.
-  - With an edit selected, `Workspace::delete_edit` sends `edit.join`. With a gap selected (`TimelineView::gap`), `Workspace::delete_gap` removes it.
+  - With edits selected, `Workspace::delete_edit` tries `ops::join` for each edit with both sides on a copy of the project. It sends the joins that work, as one step.
+  - With a gap selected (`TimelineView::gap`), `Workspace::delete_gap` removes it.
   - A click on an empty part of a track selects the gap there (`gap_at`). On pages other than the Edit page, only a gap of Track 1 selects.
 - `Workspace::viewer_keys` takes the viewer frame keys with `take`, after the windows that ask for an answer. Why: Esc closes the question first.
 - `Shuttle` and the skim use `held`, because they need a key that stays down.

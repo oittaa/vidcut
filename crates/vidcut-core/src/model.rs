@@ -24,6 +24,7 @@ pub struct Project {
     pub media: SharedVec<Media>,
     pub tracks: SharedVec<Track>,
     pub compounds: SharedVec<Compound>,
+    pub nested: SharedVec<Compound>,
     pub compound_path: Vec<OpenCompound>,
     pub marks: Marks,
     pub tape_marks: TapeMarks,
@@ -200,6 +201,7 @@ impl From<ProjectFile> for Project {
             media: f.media.into(),
             tracks: SharedVec::new(),
             compounds: f.compounds.into(),
+            nested: SharedVec::new(),
             compound_path: f.compound_path,
             marks: Marks::default(),
             tape_marks: f.tape_marks,
@@ -219,6 +221,7 @@ impl From<ProjectFile> for Project {
             memories: f.memories,
         };
         p.check_out();
+        crate::ops::nested::synced(&mut p);
         p
     }
 }
@@ -265,6 +268,11 @@ pub struct Timeline {
     /// automation points of its audio tracks. Left out when it is off.
     #[serde(default)]
     pub automation: bool,
+    /// The end of the timeline before it got shorter while a nested clip
+    /// held it, in its frames. Its nested clips can trim out to there. Left
+    /// out when no nested clip holds it, or when it did not get shorter.
+    #[serde(default)]
+    pub nested_end: Option<i64>,
     /// Video tracks `V1…` first, then audio tracks `A1…`.
     pub tracks: SharedVec<Track>,
     /// Timeline In/Out marks.
@@ -630,6 +638,8 @@ struct TimelineOut<'a> {
     vcas: &'a [Vca],
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     automation: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nested_end: Option<i64>,
     tracks: &'a [Track],
     #[serde(skip_serializing_if = "Marks::is_empty")]
     marks: &'a Marks,
@@ -654,6 +664,7 @@ impl<'a> TimelineOut<'a> {
             monitor: t.monitor.as_deref(),
             vcas: &t.vcas,
             automation: t.automation,
+            nested_end: t.nested_end,
             tracks: s.tracks,
             marks: s.marks,
             markers: s.markers,
@@ -734,11 +745,36 @@ pub struct Settings {
     pub channels: u16,
     /// Track 1 ripples on insert, delete, move and trim (Ripple On).
     pub ripple_on: bool,
+    /// Position Lock of all tracks: no edit moves a clip left, right or to
+    /// another track, and nothing ripples. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub position_lock: bool,
     /// The automation of an audio track goes with the clips under it when
     /// they move, and goes away when they are deleted (Automation Follows
     /// Edit). Left out when it is on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub automation_follows_edit: bool,
+    /// Write or Trim: how a pass of automation recording writes. Left out
+    /// at `write`.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::automation::RecordMode::is_write"
+    )]
+    pub automation_mode: crate::automation::RecordMode,
+    /// The Touch mode of automation recording. Left out at `off`.
+    #[serde(default, skip_serializing_if = "crate::automation::Touch::is_off")]
+    pub automation_touch: crate::automation::Touch,
+    /// What a pass of automation recording writes after its stop (On
+    /// Stop). Left out at `hold`.
+    #[serde(default, skip_serializing_if = "crate::automation::OnStop::is_hold")]
+    pub automation_on_stop: crate::automation::OnStop,
+    /// The Enables: the controls that automation recording writes, in the
+    /// order fader, pan, mute. Left out when it is all three.
+    #[serde(
+        default = "crate::automation::Param::all",
+        skip_serializing_if = "crate::automation::Param::are_all"
+    )]
+    pub automation_enables: Vec<crate::automation::Param>,
     /// Record timecode counts drop-frame (decision D47): at 29.97, 59.94 and
     /// 119.88, and nothing at other rates.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -872,7 +908,12 @@ impl Default for Settings {
             sample_rate: 48_000,
             channels: 2,
             ripple_on: true,
+            position_lock: false,
             automation_follows_edit: true,
+            automation_mode: crate::automation::RecordMode::Write,
+            automation_touch: crate::automation::Touch::Off,
+            automation_on_stop: crate::automation::OnStop::Hold,
+            automation_enables: crate::automation::Param::all(),
             drop_frame: false,
             auto_format: true,
             use_proxies: false,
@@ -1240,6 +1281,11 @@ pub struct Media {
     /// their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Its flags (`media.flags.add`): marker colors, each one time at most,
+    /// in the order of the marker colors. Each of its clips shows them.
+    /// Left out when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<String>,
     /// The name of the camera that recorded it: text, such as a letter or a
     /// number. Left out until `media.set` gives one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2898,9 +2944,29 @@ pub struct Track {
         skip_serializing_if = "crate::automation::Automation::is_empty"
     )]
     pub automation: crate::automation::Automation,
+    /// The automation arm button of an audio track. With Touch off, a
+    /// control of an armed track writes in a pass of automation recording,
+    /// as in Latch. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automation_armed: bool,
     /// A name shown in the track header and the mixer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Sync Lock: the track moves with the ripple of an edit on another
+    /// track. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub sync_lock: bool,
+    /// Auto Select: the edits of the timeline take the track in. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub auto_select: bool,
+    /// The color of the track header. Left out for the default color: blue
+    /// for a video track, green for an audio track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Position Lock of this track: no edit moves its clips left, right or
+    /// to another track, and nothing ripples it. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub position_lock: bool,
     /// Transitions on its edit points, carried from another editor: picture
     /// transitions on a video track, sound transitions on an audio track.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3483,9 +3549,10 @@ pub struct Clip {
     /// flipped and cropped. Left out, it fills the frame as it always has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Shared<Picture>>,
-    /// The id of a compound clip definition in [`Project::compounds`].
-    /// It is a block with no media and no audio of its own. On an audio
-    /// track it stands for the sound of what it holds (`video` false).
+    /// The id of a compound clip definition in [`Project::compounds`], or of
+    /// a timeline (`t<N>`) for a nested timeline. It is a block with no
+    /// media and no audio of its own. On an audio track it stands for the
+    /// sound of what it holds (`video` false).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compound: Option<String>,
     /// Its speed, when not 100% forward: one speed, or sections between
@@ -14158,6 +14225,7 @@ impl Project {
             media: SharedVec::new(),
             tracks: Self::fresh_tracks(),
             compounds: SharedVec::new(),
+            nested: SharedVec::new(),
             compound_path: Vec::new(),
             marks: Marks::default(),
             tape_marks: TapeMarks::default(),
@@ -14222,7 +14290,9 @@ impl Project {
     }
 
     pub fn compound(&self, id: &str) -> Option<&Compound> {
-        self.compounds.iter().find(|k| k.id == id)
+        (self.compounds.iter())
+            .chain(self.nested.iter())
+            .find(|k| k.id == id)
     }
 
     pub fn compound_mut(&mut self, id: &str) -> Option<&mut Compound> {
@@ -14234,6 +14304,10 @@ impl Project {
     }
 
     pub fn pooled_compound(&self, id: &str) -> Option<&Compound> {
+        self.pool_compounds().find(|k| k.id == id)
+    }
+
+    pub fn source_compound(&self, id: &str) -> Option<&Compound> {
         self.compound(id).filter(|k| !k.removed)
     }
 
@@ -14271,9 +14345,18 @@ impl Project {
     }
 
     pub fn compound_sheet<'a>(&'a self, k: &'a Compound) -> Sheet<'a> {
-        match self.checked_out_compound() == Some(k.id.as_str()) {
-            true => self.sheet(),
-            false => k.sheet(),
+        let id = Some(k.id.as_str());
+        match (
+            self.checked_out_compound() == id,
+            self.checked_out_timeline() == id,
+        ) {
+            (true, _) => self.sheet(),
+            (false, true) => Sheet {
+                marks: &k.marks,
+                subtitles: &[],
+                ..self.sheet()
+            },
+            (false, false) => k.sheet(),
         }
     }
 
@@ -14505,6 +14588,7 @@ impl Project {
             monitor: None,
             vcas: Vec::new(),
             automation: false,
+            nested_end: None,
             tracks: Self::fresh_tracks(),
             marks: Marks::default(),
             markers: Vec::new(),
@@ -15241,7 +15325,12 @@ impl Track {
             sends: Vec::new(),
             vca: None,
             automation: crate::automation::Automation::default(),
+            automation_armed: false,
             name: None,
+            sync_lock: true,
+            auto_select: true,
+            color: None,
+            position_lock: false,
             transitions: Vec::new(),
             render_cache: true,
         }

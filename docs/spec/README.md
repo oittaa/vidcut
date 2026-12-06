@@ -33,7 +33,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - [Transform and Crop](transform.md): §8.15
 - [Effects](effects.md): §8.16
 - [Generators](generators.md): §8.17
-- [Compound clips](compound-clips.md): §8.18
+- [Compound clips and nested timelines](compound-clips.md): §8.18, §8.38
 - [Compositions](compositions.md): §8.19, part 1
 - [Compositions: the tools](compositions-tools.md): §8.19, part 2
 - [Compositions: the Effects page](compositions-page.md): §8.19, part 3
@@ -72,6 +72,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - video effects: the four groups of the Effects tab, with keyframes of their values (§8.16)
 - generators: the twelve kinds of the Generators section (§8.17)
 - compound clips (§8.18)
+- nested timelines (§8.38)
 - adjustment clips (§8.24)
 - compositions of nodes on the Effects page: Blur, the six effects, and Ellipse, Rectangle and Polygon masks (§8.19)
 - the input LUT of a media item and of the project, and the output LUT, from a `.cube` or `.vlt` file ([§13](order-of-operations.md#the-lut-tables))
@@ -97,7 +98,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - The Cut page is for fast edits (Ch. 33–39, pp. 635–790). It has one viewer, an upper and a lower timeline, and the smart edit buttons.
   - The Edit page has the precise tools (Ch. 40–53, pp. 792–1141). It has a source viewer, a timeline viewer and one timeline with full track headers.
   - The chapters on effects, transitions, titles, speed, subtitles and keyframes are for both pages (Ch. 54–60, pp. 1143–1269).
-- vidcut has both pages ([§2.1](layout.md#21-the-edit-page-pp-794795-810815-822823)). The [todo](../todo/edit-page.md) lists the parts of the Edit page that are still to do.
+- vidcut has both pages ([§2.1](layout.md#21-the-edit-page-pp-794795-810815-822823-1258-1260)). The [todo](../todo/edit-page.md) lists the parts of the Edit page that are still to do.
 - A rule with its pages in pp. 635–790 is for the Cut page. A rule from other pages names its page where the two pages differ.
 - The table sorts the editing features of vidcut by page. "Not named" means that the chapters of that page do not name the feature.
 - The vidcut column tells where vidcut has the feature now.
@@ -113,7 +114,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Safe areas, Fast Review, full screen | yes (pp. 640, 682–688) | yes (pp. 817–819) | §4.5 | both pages |
 | Timelines | an upper and a lower timeline (pp. 643–644) | one timeline (pp. 822–828) | §5 | both pages |
 | Fixed playhead | yes, on at first (pp. 689, 716) | an option of the view (pp. 824, 846–848) | D1 | Cut page |
-| Track headers | one header for each video and sound pair: Enlarge, Lock, Solo, Mute, Disable (pp. 647, 678–679, 717) | color, Source Track Selector, Lock, Sync Lock, Solo, Enable or Mute, type, name (pp. 823–824, 849) | §5 | Cut page |
+| Track headers | one header for each video and sound pair: Enlarge, Lock, Solo, Mute, Disable (pp. 647, 678–679, 717) | color, Source Track Selector, Lock, Sync Lock, Solo, Enable or Mute, type, name, number of clips (pp. 823–824, 849) | §5 | both pages |
 | Solo in a track header | the Solo of the sound track of the pair | yes (p. 824) | §5 | both pages |
 | Track 1 as the main story | yes (pp. 647, 649, 716, 721, 727) | no; the Trim tool and Sync Lock ripple (pp. 1061, 1074–1076) | §6, D21–D25 | Cut page |
 | Track types | no; the header menu has only Add Video Track, or Add Audio Track on a sound-only pair, and Delete Track | yes (pp. 808, 848, 850, 954, 1099–1100) | §6 | Edit page and Audio page |
@@ -126,9 +127,10 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Place On Top | a button (pp. 696, 699–700) | the edit overlay, F12 (pp. 819–820, 890) | §7.2 | Cut page; the edit overlay of the Edit page |
 | Close Up | yes (pp. 698–699) | not named | §7.2 | Cut page |
 | Source Overwrite | yes (pp. 700–701) | Insert Selected Clips Using Timecode (pp. 895, 991) | §7.2 | Cut page |
-| Replace, Fit to Fill | no | yes (pp. 820, 983–988) | — | no |
-| Drag and drop from the pool | its own rules (pp. 694–695) | other rules (pp. 890–896) | §7.3 | Cut page |
-| Video Only, Audio Only | yes (p. 694) | Alt-drag, Shift-drag and the overlays of the Source Viewer (pp. 893–894) | §2 | Cut page |
+| Replace | no | yes (pp. 820, 983–986) | §7.2 | Edit page |
+| Fit to Fill | no | the edit overlay, Shift+F11 (pp. 820, 986–988) | §7.2 | Edit page |
+| Drag and drop from the pool | its own rules (pp. 694–695) | other rules (pp. 890–896) | §7.3 | Cut page and Edit page |
+| Video Only, Audio Only | yes (p. 694) | Alt-drag, Shift-drag and the overlays of the Source Viewer (pp. 893–894) | §2, §7.3 | Cut page; Alt-drag and Shift-drag on the Edit page |
 | Sync Bin, Sync Clips window | yes (pp. 706–711) | not named | §7.4, §7.5 | Cut page |
 | Source controls, Automatically Create Tracks on Edit | not named | the Source Track Selector (pp. 896–897, 968–970) | §7.6 | Cut page; [moves](../todo/edit-page.md) |
 | Select clips, Alt+Shift+V | yes (p. 719) | yes (pp. 899–900) | §8.1 | Cut page |
@@ -137,6 +139,8 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Several selected edits | Ctrl+click selects them (p. 720); a trim rolls them all | yes (pp. 1078–1082) | §8.1 | both pages, with the trim of several |
 | Move clips | the rules of Track 1 (pp. 720–723) | the Selection tool overwrites (pp. 943–945) | §8.2 | Cut page |
 | Copy, cut, paste | yes (p. 723) | yes, with other rules for the track (pp. 953–954) | §8.3 | Cut page |
+| Ripple Cut, Paste Insert | not named | yes (p. 953) | §8.3 | Edit page |
+| Match Frame | not named | yes (pp. 947, 1031–1032, 1058) | §4.4 | Edit page |
 | Delete | ripples on Track 1, up to the clips over the gap (p. 725) | on a Mac, Delete lifts and Forward Delete ripples (p. 909); on Windows, Backspace lifts, and Delete and Shift+Backspace ripple | §8.4, D9 | both pages |
 | Split | the Split button, Ctrl+\ (pp. 646, 723) | the Blade tool, Ctrl+\ (p. 950) | §8.5, §8.6, D2 | both pages |
 | Join Match Edit Clips | yes (p. 646); Delete on a through edit | Delete on a through edit (p. 951) | D49 | both pages |
@@ -153,16 +157,17 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Trim with `,` and `.` | not named; the keys act | yes (pp. 945, 1069–1070) | D20 | both pages |
 | J/L cuts | in the band of a main track (p. 728) | Alt-click selects one part of a linked edit (p. 914) | §8.7 | Cut page |
 | Snapping | yes (pp. 716–717) | yes (p. 852) | §8.8 | Cut page |
-| Markers | yes (p. 718) | yes, and flags (pp. 1012–1025) | §8.9 | Cut page, with no flags |
+| Markers | yes (p. 718) | yes, and flags (pp. 1012–1025) | §8.9 | Cut page, and the flags of the Edit page |
 | Undo and History | yes (pp. 651–652) | yes (pp. 834–835) | §8.10 | Cut page |
 | Transitions | the Cut, Dissolve and Smooth Cut buttons (p. 758) | the Effects Library (pp. 802–804, 1157–1174) | §8.11 | Cut page |
 | Subtitles | yes (p. 702) | yes (pp. 1227–1248) | §8.12 | Cut page |
 | Text-based editing | yes (p. 714) | yes (pp. 994–1009) | §8.13 | Cut page |
 | Titles, generators, effects | yes (pp. 762–766) | yes (pp. 1143–1156, 1175–1197) | §8.14, §8.16, §8.17 | Cut page |
 | Compound clips | New Compound Clip only; Open in Timeline and Decompose in Place are gray | yes (pp. 1051–1055) | §8.18 | New Compound Clip: both pages; Open in Timeline and Decompose in Place: Edit page and Audio page |
+| Nested timelines | not in the manual | yes (pp. 1055–1058) | §8.38 | Edit page |
 | The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | both pages |
 | The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | both pages |
-| The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2 | Cut page |
+| The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2, §2.1 | both pages; the window on the Edit page |
 | The keyframe tray | yes (p. 1259) | yes (pp. 827, 1259) | §2 | both pages |
 | Mark > Add Audio Keyframe | off | yes | §2 | both pages; [moves](../todo/edit-page.md) |
 | The volume line on clips, its keyframes | no | yes (pp. 1109, 1112–1113) | §9, D77, D81 | Edit page and Audio page |

@@ -88,7 +88,7 @@
 - vidcut:
   - `clip.paste_attributes` and `clip.remove_attributes` do it, with the names of `ClipAttribute`.
   - The GUI sends the first copied clip. A script gives `from` or `copied`.
-  - The window has the same groups. vidcut has no clip Flags, clip Markers, Retain Image Position, Motion Estimation or Music Remixer.
+  - The window has the same groups, with no Flags box ([todo](../todo/gaps.md)). vidcut has no clip Markers, Retain Image Position, Motion Estimation or Music Remixer.
   - Plugins is Effects, and Fusion Effects is Effects Page. Retime Effects is Speed, with Ripple Timeline.
   - Effects of the audio are the compressor, Noise Reduction and the Reverb.
   - Each keyframe goes to the same distance, not one frame early.
@@ -497,6 +497,7 @@
     - In the group modes of the Node Editor, these keys act on the group versions ([§8.33](#833-color-groups-pp-33763382-3400)).
   - Default Version on a clip with a remote version in use goes to remote Version 1.
   - Previous Version on the first version goes to the last version. Next Version on the last version goes to the first version.
+    - The order is the order of the versions of the kind in use in the menu.
   - Render Disabled and Enable Flat Pass each show a tick when they are on. The version in use can have them.
     - A remote version has both. A flag of a remote version is the same for each clip of its source.
     - While Enable Flat Pass is on, Render Disabled shows no tick. It keeps its value, and a click on it changes it.
@@ -505,7 +506,6 @@
     - A thumbnail shows no mark for a flag. The viewers show the grade of a version with Enable Flat Pass.
   - p. 3360 describes a Versions submenu in the Thumbnail timeline of the Deliver page. The Deliver page has none.
     - The text under its thumbnails shows the version in use.
-    - The order is the order of the versions of the kind in use in the menu.
   - Delete Unused Versions on a clip with a local version in use keeps that version, with its name.
     - It deletes the other local versions of the clip. The remote versions stay, and the other clips do not change.
     - No dialog opens.

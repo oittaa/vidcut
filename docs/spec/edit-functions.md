@@ -23,7 +23,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 
 ### 7.2 Edit functions
 - **Smart Insert** (p. 697):
-  - On the Edit page, F9 is Insert at the playhead (pp. 889, 982). vidcut gives F9 to Smart Insert (D13).
+  - On the Edit page, F9 is Insert at the playhead, not Smart Insert (pp. 889, 982).
   - With no timeline marks, it inserts at the edit point of the Smart Indicator on the target track, never at any other frame.
     - At an equal distance from two edits, it takes the later edit.
     - At an equal distance from an edit and the end of the timeline, it takes the edit.
@@ -36,7 +36,44 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - vidcut: with a lone In, it inserts at the In. With a lone Out, the clip ends on the Out.
     - vidcut: a part of the Multi Source viewer with empty frames before it (`lead`) starts that many frames after the In. Its end can then pass the Out.
   - On Track 1, everything after it moves right by the incoming duration.
+- **Insert** (F9 on the Edit page; p. 982):
+  - It cuts the clips at the playhead. The later clips move right by the length of the new clip.
+  - A timeline In takes the place of the playhead (p. 976).
+  - A clip of another track that overlaps to the left of the insert point is cut. Its second part moves right, and a gap stays.
+    - The manual says that such a clip stays in place (p. 982).
+  - The Insert item of the Timeline Viewer overlay does the same.
+  - Sync Lock is on for all tracks at first (p. 1075). A track with Sync Lock and Auto Select both off stays as it is.
+  - A destination track opens also with both controls off. The new clip does not write over its clips.
+  - vidcut: `edit.insert` with `across` opens each unlocked track with Sync Lock or Auto Select on. A track that takes a part of the new clip opens too.
+- **Fit to Fill** (Shift+F11; p. 987):
+  - The source In–Out fills the timeline In–Out. The speed of the clip changes to fit (pp. 986, 988).
+  - With no timeline In and Out, the clip or the gap under the playhead on the target track gives the range (p. 986).
+  - It writes over the range. It does not ripple (p. 986).
+  - With only a timeline In or only an Out, the mark does not count. The clip under the playhead gives the range.
+  - The marks clear, and the playhead goes to the end of the new clip.
+  - vidcut: the sound of the clip gets the same speed.
+  - vidcut: past the last clip of the target track, no gap is under the playhead. The edit is refused.
+- **Replace** (F11 on the Edit page; pp. 828, 983–985):
+  - The frame at the Source Viewer playhead goes on the frame at the timeline playhead (p. 983).
+  - The clip under the playhead on the destination track gives the length (p. 983). A timeline In and Out give it instead (p. 985).
+  - On an empty track with no timeline marks, all of the source goes in (p. 985).
+  - It does not ripple (p. 983).
+  - The destination controls of the Source Track Selector give the tracks of the picture and the sound (p. 983).
+  - F11, the Replace Clip button of the toolbar and the Replace item of the Timeline Viewer overlay make it (p. 984).
+  - The source In and Out do not count. The new clip can start before the source In or go past the source Out.
+  - With too few source frames, the new clip stops at the first or the last frame of the source. The rest of the old clip stays, with its own frames.
+    - The picture and the sound change in the same way.
+  - With the playhead in a gap between clips and no timeline marks, the new clip fills only that gap. The clips on each side stay.
+    - With too few source frames, part of the gap stays.
+  - The playhead does not move.
+  - vidcut: a gap before the first clip starts at frame 0. Past the last clip, the new clip has the rest of the source.
+  - vidcut: on an empty track, the edit is refused when the clip would start before frame 0.
+  - vidcut: the marks clear.
+  - vidcut: the frames of `media.leave_out` do not go in, as with the other edits.
+  - vidcut: a pool clip dropped on the Replace item gives its In as the source frame. When the Source Viewer shows that clip, its playhead gives the frame.
 - **Append** (Shift+F12; p. 697): it ignores the playhead, and puts the clip after the last clip.
+  - On the Edit page, Append at End puts the picture after the last clip of the timeline, on any track (p. 991).
+    - vidcut: the Edit page sends `edit.append` with `across`.
   - Sound alone goes to the audio track after the tracks with the sound of V1. When V1 has no sound, A1 is the track of V1.
     - Append makes this track if necessary. The new track has the channels of the clip: a mono clip makes a mono track.
     - The clip starts at the end of the timeline. A second Append of sound alone goes on the same track, after the first clip.
@@ -185,6 +222,19 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - **Into the gray area above the top track:** this makes a new video+audio track.
 - **Below the bottom track:** an audio clip makes an audio-only track.
 - **Onto another track:** an overwrite there, never a ripple. Only Track 1 pushes clips (D23).
+- **On the Edit page** (pp. 891–894):
+  - A drop is an overwrite at the drop point. The clip writes over the clips under it (p. 891).
+  - A drop in the empty area above the top video track, or below the bottom audio track, makes a new track (p. 891).
+  - Several clips from the Media Pool go in one after another, in the sort order of the Media Pool. Each clip has its own In and Out (p. 892).
+  - Alt with the drag puts in only the picture. Shift puts in only the sound (p. 893).
+  - Ctrl+Shift with the drag inserts at the drop point. The clips after it move right (p. 893).
+  - vidcut: the insert opens the tracks as Insert (F9) does (§7.2).
+  - A clip with picture and sound dropped on an audio track: the sound goes on that track. The picture goes on the video track with the same number. A missing video track is made.
+  - A drop in the empty area above the top video track puts the picture on a new video track.
+    - With no audio track of the same number, the sound goes on one new audio track after the last.
+    - vidcut: with an audio track of the same number, the sound goes on that track ([todo](../todo/edit-page.md)).
+  - vidcut: with Alt, a drop on an audio track does nothing.
+  - vidcut: Alt and Shift win over the Video/Audio switch under the Source Viewer.
 
 ### 7.4 Sync Bin (pp. 708–710)
 - The Sync Bin tab takes the Media Pool's place. `gui.show sync_bin` opens it. The viewer goes to the timeline.
@@ -393,6 +443,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Its length is the shorter of the timeline range and the source range.
     - With too little media for the range, the edit takes the frames up to the end of the clip. No message shows.
     - The edits of the Timeline Viewer overlay follow the same rule.
+  - With In and Out and a source with an Out and no In, the source Out goes on the timeline Out (p. 976). The timeline marks give the length.
+    - vidcut: the Edit page sends `backtime` with such a source. With too little media for the range, the clip starts after the In.
   - With a lone Out and a source with sound, the last frame of the clip is on the Out.
   - With a lone Out and a picture-only source, the clip starts one file length before the frame after the Out.
     - This is a fault ([gotchas](../gotchas.md#resolves-edits)). vidcut ends the clip on the Out also without sound.
@@ -408,7 +460,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Ripple On and Ripple Off give the same result, except where a line names the setting.
   - F10 puts the clip at the playhead and leaves a gap. Clips of other tracks do not change.
   - On the Edit page with no timeline In or Out, Insert puts the clip at the playhead, also past the end. The gap before it stays (pp. 976, 981–982).
-    - vidcut: on the Edit page, each Insert sends `edit.insert` with `gap`: F9, the toolbar, the overlay and the Transcription window.
+    - vidcut: on the Edit page, each Insert sends `edit.insert` with `across`: F9, the overlay and the Transcription window.
   - Ctrl+V:
     - On the Edit page, the paste goes to the playhead and leaves a gap ([§8.3](editing.md#83-copy-cut-paste-p-723)).
     - On the Cut page, the first V1 clip of the paste starts at the end of Track 1. The other clips keep their distance to it.
@@ -453,10 +505,11 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: on the Edit page, a drop from the Media Pool onto a clip overwrites at once. A move of a clip keeps the rule above.
   - vidcut: the Timeline Viewer of the Edit page shows the overlay during a drag of a pool item or a source clip.
     - An item makes the edit of its button, at the playhead. A script sends the same request.
-    - Replace and Fit to Fill are gray ([todo](../todo/edit-page.md)).
-    - Insert moves only Track 1 (§6). vidcut does not have the preference for the last edit.
+    - Replace makes the Replace edit (§7.2). vidcut does not have the preference for the last edit.
+    - With several pool clips in the drag, an item makes its edit with the dragged clip ([todo](../todo/edit-page.md)).
 - **D15. Playhead after an edit function.**
-  - After Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top, Close Up or Paste, the playhead moves to the frame after the new clips.
+  - After an edit function, the playhead moves to the frame after the new clips.
+    - The edit functions are Smart Insert, Insert, Append, Overwrite, Ripple Overwrite, Fit to Fill, Place On Top, Close Up and Paste.
   - The Viewer keeps its mode, so Q reviews the result (p. 696).
   - A drop on the timeline does not move the playhead. A drop on the Timeline Viewer moves it (D11).
   - On the Edit page, an overwrite edit moves the playhead to the end of the new clip (p. 898).
@@ -467,6 +520,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Further away from the tracks, or with Esc, the drop or move is cancelled.
 - **D23. Edit functions on other tracks.**
   - On other tracks, Smart Insert and insert overwrite.
+  - vidcut: on the Edit page, Insert on any track opens the tracks by the rules of §7.2.
   - On other tracks, Ripple Overwrite replaces, and does not move other clips.
   - Paste puts each clip back on its own track (p. 723). It makes the missing tracks.
   - Split follows D2.

@@ -6,6 +6,7 @@ use eframe::egui::{
 };
 use serde_json::json;
 use vidcut_core::model::{Marks, Media, Project, TrackKind};
+use vidcut_core::ops::implied::retimed;
 use vidcut_core::request::{
     Page, TimecodeDisplay, ViewerFrame, ViewerFrameKey, ViewerMode, viewer_frame_after,
 };
@@ -268,6 +269,7 @@ impl Workspace {
         let covering = self.snap.viewer_frame != ViewerFrame::Page;
         let shown: &[Header] = match (export, self.two_viewers(), mode) {
             (true, _, _) | (false, true, ViewerMode::Timeline) => &[],
+            (false, true, _) if self.audio_track_on(mode) => &SOURCE_AUDIO,
             (false, true, _) => &SOURCE_MODES,
             (false, false, _) => &modes,
         };
@@ -289,6 +291,8 @@ impl Workspace {
             leaving: &[
                 Header::Scopes,
                 Header::Multicam,
+                Header::AudioZoom,
+                Header::AudioTrack,
                 modes[3],
                 modes[1],
                 modes[0],
@@ -296,7 +300,7 @@ impl Workspace {
                 Header::FullScreen,
             ],
             group: |h| match h {
-                Header::Mode(_) | Header::Multicam => 0,
+                Header::Mode(_) | Header::Multicam | Header::AudioTrack | Header::AudioZoom => 0,
                 Header::Title => 1,
                 Header::Scopes | Header::FullScreen | Header::Duration => 2,
             },
@@ -310,12 +314,22 @@ impl Workspace {
                         ViewerMode::MultiSource => "Multi Source",
                         ViewerMode::Timeline => "Timeline",
                     };
-                    let r = ui.selectable_label(mode == m, label);
+                    let audio = ws.audio_track_on(mode);
+                    let r = ui.selectable_label(mode == m && !audio, label);
                     if r.clicked() {
+                        ws.edit_page.audio_track = false;
                         ws.send("viewer.set", json!({ "mode": m }));
                     }
                     r
                 }
+                Header::AudioTrack => {
+                    let r = ui.selectable_label(ws.audio_track_on(mode), "Audio Track");
+                    if r.clicked() {
+                        ws.edit_page.audio_track = true;
+                    }
+                    r
+                }
+                Header::AudioZoom => ws.audio_zoom_menu(ui),
                 Header::Multicam => {
                     let on = ws.snap.multicam && mode == ViewerMode::Timeline;
                     let r = ui.selectable_label(on, "Multicam");
@@ -429,6 +443,10 @@ impl Workspace {
             (picture.width() * ppp).round() as i32,
             (picture.height() * ppp).round() as i32,
         ];
+        if idle && self.audio_track_on(mode) {
+            self.audio_track_body(ui, area, id, true);
+            return;
+        }
         if idle {
             self.other_want = Some(want);
             ui.allocate_rect(area, Sense::hover());
@@ -480,6 +498,10 @@ impl Workspace {
             }
             return;
         }
+        if self.audio_track_on(mode) {
+            self.audio_track_body(ui, area, id, false);
+            return;
+        }
         if mode == ViewerMode::MultiSource && !self.snap.multi_alone {
             self.multi_view(ui, area);
             return;
@@ -501,7 +523,7 @@ impl Workspace {
         {
             let media = media.to_string();
             let range = self.marked_range(&media);
-            self.start_media_drag(&media, range, press);
+            self.start_media_drag((&media, range), Vec::new(), 0, press);
             if mode == ViewerMode::SourceClip
                 && let Some(d) = &mut self.timeline.drag
             {
@@ -526,7 +548,7 @@ impl Workspace {
             use vidcut_core::ops::compound::{host_span, marked};
             let (a, b) = host_span(&p, k, marked(&p, k));
             let (id, name) = (k.id.clone(), k.name.clone());
-            self.start_compound_drag(&id, &name, b - a, press);
+            self.start_compound_drag((&id, false), &name, b - a, press);
         }
         let video = self.picture;
         let (played, offline) =
@@ -597,6 +619,13 @@ impl Workspace {
         } else {
             self.clip_edge_hint(ui);
         }
+        self.transport(ui, id, None);
+    }
+
+    fn audio_track_body(&mut self, ui: &mut egui::Ui, area: Rect, id: PlayerId, idle: bool) {
+        self.audio_track_view(ui, area, idle);
+        ui.add_space(4.0);
+        self.source_scroll_row(ui);
         self.transport(ui, id, None);
     }
 
@@ -1245,6 +1274,7 @@ impl Workspace {
         };
         let shown = self.snap.source_at().map(|(m, _)| m.to_string());
         let mut handles = None;
+        let mut preview = None;
         let mut opened = None;
         let slips = self.snap.open_timeline_clip().is_some() && ui.input(|i| i.modifiers.shift);
         if let Some((mut a, mut b)) = span {
@@ -1324,6 +1354,19 @@ impl Workspace {
                 self.clip_waveform(&painter, rect, m, frames, marked.then_some((a, b)));
             }
             self.mark_handles(&painter, rect, x(at(a)), x(at(b)));
+            preview = (self.preview_mark(&p))
+                .filter(|(pm, i)| pm == media && !i.on_timeline())
+                .map(|(_, i)| (i, x(at(i.frame()))));
+            let drawn_at = match &self.drag {
+                Some(Drag::PreviewMark {
+                    media: dm, frame, ..
+                }) if dm == media => Some(*frame),
+                _ => preview.map(|(i, _)| i.frame()),
+            };
+            if let Some(f) = drawn_at {
+                let top = rect.bottom() - 12.0;
+                super::timeline::paint::preview_mark(&painter, x(at(f)), top, rect.bottom() - 1.0);
+            }
             for k in &m.markers {
                 let color = marker_color(&k.color);
                 let end = x(at(k.at + k.duration));
@@ -1378,8 +1421,19 @@ impl Workspace {
         if resp.drag_started()
             && let Some(pos) = resp.interact_pointer_pos()
         {
-            self.drag = match &handles {
-                Some(h) if h.near(pos.x) => {
+            let handle_gap = handles.as_ref().map_or(f32::INFINITY, |h| {
+                (pos.x - h.xa()).abs().min((pos.x - h.xb()).abs())
+            });
+            let near_preview = (preview)
+                .filter(|&(_, px)| (pos.x - px).abs() <= handle_gap.min(5.0))
+                .map(|(i, _)| i);
+            self.drag = match (&handles, near_preview) {
+                (Some(MarkHandles::Clip { media, .. }), Some(implied)) => Some(Drag::PreviewMark {
+                    media: media.clone(),
+                    implied,
+                    frame: implied.frame(),
+                }),
+                (Some(h), _) if h.near(pos.x) => {
                     let is_in = h.grabs_in(pos.x);
                     match h {
                         MarkHandles::Clip {
@@ -1429,6 +1483,18 @@ impl Workspace {
                 Some(Drag::TapeMark { frame, is_in, .. }) if resp.dragged() => {
                     *frame = tape_mark(f, self.snap.source.frames, *is_in);
                 }
+                Some(Drag::PreviewMark { frame, implied, .. }) => {
+                    if let Some(MarkHandles::Clip { base, len, per, .. }) = &handles {
+                        let clip = |k: i64| (k * per.num()).div_euclid(per.den());
+                        let k = (f - base).max(0);
+                        *frame = match (implied.is_in(), k) {
+                            (true, k) => clip(k),
+                            (false, 0) => 0,
+                            (false, k) => clip(k - 1) + 1,
+                        }
+                        .clamp(0, *len);
+                    }
+                }
                 _ => {}
             }
         }
@@ -1446,6 +1512,20 @@ impl Workspace {
                 }) => {
                     let key = if is_in { "in" } else { "out" };
                     self.send("media.marks.set", json!({ "media": media, key: frame }));
+                }
+                Some(Drag::PreviewMark {
+                    media,
+                    implied,
+                    frame,
+                }) => {
+                    let set = self.project_shared().and_then(|p| {
+                        let m = p.media(&media)?;
+                        retimed(&p, m, &m.marks, implied.at(frame))
+                    });
+                    if let Some(set) = set.filter(|_| frame != implied.frame()) {
+                        let key = if set.is_in() { "in" } else { "out" };
+                        self.send("marks.set", json!({ key: set.frame() }));
+                    }
                 }
                 Some(Drag::TapeMark { is_in, frame }) => {
                     let key = if is_in { "in" } else { "out" };
@@ -1644,6 +1724,9 @@ impl Workspace {
         let player = self.snap.player(id).clone();
         let shuttling = player.speed != 0.0 && player.speed != 1.0;
         let tools = id == PlayerId::Timeline && trim.is_none();
+        let matching = trim.is_none()
+            && self.effects_page.page == Page::Edit
+            && (id == PlayerId::Timeline || self.snap.last_source == ViewerMode::SourceClip);
         let left: Vec<Transport> = [
             tools.then_some(T::Tools),
             trim.map(|_| T::TrimOut),
@@ -1656,6 +1739,7 @@ impl Workspace {
             Some(T::Loop),
             Some(T::FastReview),
             trim.map(|_| T::TrimIn),
+            matching.then_some(T::MatchFrame),
             Some(T::MarkIn),
             Some(T::MarkOut),
             Some(T::Clear),
@@ -1673,6 +1757,7 @@ impl Workspace {
                 T::Clear,
                 T::MarkOut,
                 T::MarkIn,
+                T::MatchFrame,
                 T::Tools,
                 T::FastReview,
                 T::Jog,
@@ -1698,7 +1783,7 @@ impl Workspace {
                 | T::Loop
                 | T::FastReview => 1,
                 T::TrimIn => 2,
-                T::MarkIn | T::MarkOut | T::Clear | T::Speed => 3,
+                T::MatchFrame | T::MarkIn | T::MarkOut | T::Clear | T::Speed => 3,
                 T::SafeArea => 6,
                 T::Timecode => 4,
             },
@@ -1771,6 +1856,18 @@ impl Workspace {
                         let r = ui.selectable_label(on, "Fast Review");
                         if r.clicked() {
                             ws.send("player.fast_review", json!({ "on": !on }));
+                        }
+                        r
+                    }
+                    T::MatchFrame => {
+                        let tip = ws.snap.bindings.named("Match Frame", Action::MatchFrame);
+                        let r = ui.button("Match Frame").on_hover_text(tip);
+                        if r.clicked() {
+                            let viewer = match id {
+                                PlayerId::Timeline => ViewerMode::Timeline,
+                                PlayerId::Source => ViewerMode::SourceClip,
+                            };
+                            ws.send("viewer.match_frame", json!({ "viewer": viewer }));
                         }
                         r
                     }
@@ -2141,6 +2238,8 @@ impl Workspace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Header {
     Mode(ViewerMode),
+    AudioTrack,
+    AudioZoom,
     Multicam,
     Title,
     Scopes,
@@ -2156,10 +2255,19 @@ enum TrimRow {
 
 const TOOLS_ROW: f32 = 28.0;
 
-const SOURCE_MODES: [Header; 3] = [
+const SOURCE_MODES: [Header; 4] = [
     Header::Mode(ViewerMode::SourceClip),
     Header::Mode(ViewerMode::SourceTape),
     Header::Mode(ViewerMode::MultiSource),
+    Header::AudioTrack,
+];
+
+const SOURCE_AUDIO: [Header; 5] = [
+    Header::AudioZoom,
+    Header::Mode(ViewerMode::SourceClip),
+    Header::Mode(ViewerMode::SourceTape),
+    Header::Mode(ViewerMode::MultiSource),
+    Header::AudioTrack,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2175,6 +2283,7 @@ enum Transport {
     Loop,
     FastReview,
     TrimIn,
+    MatchFrame,
     MarkIn,
     MarkOut,
     Clear,

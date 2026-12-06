@@ -1058,6 +1058,13 @@ impl Env for AvEnv {
             .create_tracks_on_edit
     }
 
+    fn automation_glide_ms(&self) -> u32 {
+        crate::preferences::load()
+            .map(|p| p.editing)
+            .unwrap_or_default()
+            .automation_glide_ms
+    }
+
     fn follows_edits(&self) -> bool {
         self.follows
     }

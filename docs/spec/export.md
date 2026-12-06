@@ -260,7 +260,6 @@
   - The first version in the list goes where the file usually goes, also when another version is in use.
   - Each next version goes into a folder `Ev0000.Alt01.FIRST_LAST`, then `Ev0000.Alt02.FIRST_LAST` and so on. The file keeps its name.
     - FIRST and LAST are the first and the last source frame count of the clip, 8 digits each.
-    - `Ev0000` is the same for each clip. Nothing is written over.
   - A version with Render Disabled does not render. It takes no Alt number, and the next version takes its place.
   - Alternative pass offset shows only while Use commercial workflow is on. It is 00:00:00:00 by default.
     - The files of Alt01 move by one offset, and the files of Alt02 by two.
@@ -269,7 +268,6 @@
   - Place clips in separate folders puts the files of each clip in a folder `FIRST_LAST`. Its Alt folders are in it.
   - Use version name for folders names each Alt folder after its version, as `Version 2`.
   - Place reels in separate folders puts all of it in a folder `DefaultReelNum` for clips with no reel name.
-  - While Use commercial workflow is on, the upper Place clips in separate folders is grey.
   - After the render, each clip uses the last version that rendered ([gotcha](../gotchas.md#resolves-renders)).
 - **Range** (pp. 4128–4129):
   - The Render menu has Entire Timeline and In/Out Range.
@@ -477,6 +475,7 @@
   - The requests have the same fields: `name`, `source_names`, `suffix`, `unique`, `no_frame_count`, `subfolder`, `separate_folders`, `source_levels` and `levels_from`.
   - Use Commercial Workflow follows Separate Folders. It is `commercial`, with `per_clip`. It works as in Resolve.
     - Its rows are Alternative Pass Offset, Place Clips in Separate Folders and Use Version Name for Folders.
+    - The Alt folders of each clip start with `Ev0000`.
     - The requests take them as `alt_offset`, `clip_folders` and `version_folders`.
     - Separate Folders is grey while it is on. `separate_folders` and `commercial` refuse each other.
     - The Alt folders go after the subfolder. The folder of a clip goes where Separate Folders puts its folder.

@@ -22,6 +22,14 @@ pub enum Param {
 impl Param {
     pub const ALL: [Param; 3] = [Param::Fader, Param::Pan, Param::Mute];
 
+    pub fn all() -> Vec<Param> {
+        Self::ALL.to_vec()
+    }
+
+    pub fn are_all(list: &[Param]) -> bool {
+        list == Self::ALL
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Param::Fader => "Fader",
@@ -69,6 +77,97 @@ impl Param {
             ))),
         }
     }
+}
+
+/// How a pass of automation recording writes a control.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordMode {
+    /// Write: the values of the control take the place of its points.
+    #[default]
+    Write,
+    /// Trim: the fader and the pan add their change to the points: dB from
+    /// 0, and the pan from the middle. The mute writes as in `write`.
+    Trim,
+}
+
+impl RecordMode {
+    pub fn is_write(&self) -> bool {
+        *self == Self::Write
+    }
+}
+
+/// When a pass of automation recording writes a control (Touch).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Touch {
+    /// Off: only the controls of an armed track write, as in `latch`.
+    #[default]
+    Off,
+    /// Latch: a control writes from its first move to the stop. After its
+    /// release, it keeps its last value.
+    Latch,
+    /// Snap: a control writes from its move to its release. Then it
+    /// glides back to its line over the Glide Time.
+    Snap,
+    /// Snap Latch: the fader as in `snap`, the pan and the mute as in
+    /// `latch`.
+    SnapLatch,
+}
+
+impl Touch {
+    pub fn is_off(&self) -> bool {
+        *self == Self::Off
+    }
+}
+
+/// What a pass of automation recording writes after its stop (On Stop).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OnStop {
+    /// Event: the last value goes on to the frame before the next point.
+    /// With no point after the stop, as `hold`.
+    Event,
+    /// Hold: the last value goes on to the end of the track, in place of
+    /// the points after the stop.
+    #[default]
+    Hold,
+    /// Return: the last value goes back to the line over the Glide Time.
+    Return,
+}
+
+impl OnStop {
+    pub fn is_hold(&self) -> bool {
+        *self == Self::Hold
+    }
+}
+
+/// Copied automation: the points of one control, with their frames from
+/// the start of the copy. `automation.copy` gives it, and
+/// `automation.paste` takes it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CopiedLine {
+    /// The control.
+    pub param: Param,
+    /// The points, with their frames from the start of the copy.
+    pub points: Vec<Point>,
+}
+
+/// A control of an audio track that a pass of automation recording moved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Move {
+    /// The audio track (`A1`).
+    pub track: String,
+    /// The control.
+    pub param: Param,
+    /// Its positions while it was held, each at a frame of the timeline,
+    /// in any order. Of two on one frame, the later one stays. In Trim,
+    /// the fader and the pan give their change: dB from 0, and the pan
+    /// from the middle.
+    pub points: Vec<Point>,
+    /// The frame where it was let go. Left out, it was held to the stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release: Option<i64>,
 }
 
 /// How a control goes from one point to the next.
@@ -145,17 +244,7 @@ impl Automation {
     }
 
     pub fn at(&self, param: Param, frame: f64) -> Option<f64> {
-        let points = self.points(param);
-        let i = points.partition_point(|p| p.frame as f64 <= frame);
-        let at = |k: usize| (points[k].frame as f64, points[k].value);
-        Some(along(
-            points.first()?.value,
-            i,
-            points.len(),
-            at,
-            frame,
-            param.ramp(),
-        ))
+        line_at(self.points(param), param.ramp(), frame)
     }
 
     pub fn problem(&self) -> Option<String> {
@@ -248,6 +337,19 @@ impl Automation {
         }
         out
     }
+}
+
+pub fn line_at(points: &[Point], ramp: Ramp, frame: f64) -> Option<f64> {
+    let i = points.partition_point(|p| p.frame as f64 <= frame);
+    let at = |k: usize| (points[k].frame as f64, points[k].value);
+    Some(along(
+        points.first()?.value,
+        i,
+        points.len(),
+        at,
+        frame,
+        ramp,
+    ))
 }
 
 fn along(

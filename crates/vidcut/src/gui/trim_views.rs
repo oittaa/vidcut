@@ -126,7 +126,9 @@ impl Workspace {
                 let c = first_clip(&q, clips)?;
                 View::Cells(picture_track(&q, &c.id)?, four(c))
             }
-            Gesture::Slide { clip } => View::Cells(picture_track(&q, clip)?, four(q.clip(clip)?)),
+            Gesture::Slide { clip, .. } => {
+                View::Cells(picture_track(&q, clip)?, four(q.clip(clip)?))
+            }
             _ => return None,
         };
         Some(Multiview { project: q, view })

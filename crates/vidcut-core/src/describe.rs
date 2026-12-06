@@ -60,6 +60,11 @@ pub fn describe_at(
         }
         "speakers.set" => d.speaker_set(),
         "media.marks.clear" => format!("Clear the source marks of {}", d.media("media")),
+        "media.flags.add" => format!("Flag {} {}", d.flagged(), d.text("color")),
+        "media.flags.clear" if d.params["color"].is_string() => {
+            format!("Clear the {} flag of {}", d.text("color"), d.flagged())
+        }
+        "media.flags.clear" => format!("Clear the flags of {}", d.flagged()),
         "tape.marks.set" => format!("Source Tape marks: {}", d.in_out()),
         "tape.marks.clear" => "Clear the Source Tape marks".into(),
         "media.move" => format!("Move {} to bin {}", d.media("media"), d.bin("bin")),
@@ -140,6 +145,8 @@ pub fn describe_at(
         "edit.insert" => format!("Insert {} at {}", d.source(), d.time("at")),
         "edit.overwrite" => format!("Overwrite {} at {}", d.source(), d.time("at")),
         "edit.ripple_overwrite" => format!("Ripple Overwrite {}", d.source()),
+        "edit.fit_to_fill" => format!("Fit to Fill {}", d.source()),
+        "edit.replace_clip" => format!("Replace {} at {}", d.source(), d.time("at")),
         "edit.place_on_top" => format!("Place On Top {} at {}", d.source(), d.time("at")),
         "edit.close_up" => format!("Close Up at {}", d.time("at")),
         "edit.source_overwrite" => format!("Source Overwrite {}", d.source()),
@@ -171,6 +178,7 @@ pub fn describe_at(
         "edit.delete" => format!("Delete {}{}", d.clips("clips"), d.place("clips", None)),
         "edit.delete_range" => format!("Delete {}", d.range("range")),
         "edit.close_gap" => format!("Close the gap at {}", d.time("at")),
+        "edit.delete_gaps" => "Delete Gaps".into(),
         "edit.move" => format!(
             "Move {} to {}{}",
             d.clips("clips"),
@@ -220,9 +228,15 @@ pub fn describe_at(
         },
         "edit.slide" => format!(
             "Slide {} {}{}",
-            d.clips("clip"),
+            d.clips("clips"),
             d.by(),
-            d.place("clip", None)
+            d.place("clips", None)
+        ),
+        "edit.ripple_gap" => format!(
+            "Ripple the {} of the gap on {} {}",
+            d.edge(),
+            d.text("track"),
+            d.by()
         ),
         "edit.audio_roll" => format!(
             "Move the audio cut at the {} of {} {}{}",
@@ -341,14 +355,19 @@ pub fn describe_at(
             None => "Toggle Automation".into(),
         },
         "automation.add" => format!("Add {} Point on {}", param_title(params), d.text("track")),
-        "automation.set" => match params.get("to").is_some_and(|t| !t.is_null()) {
-            true => format!("Move {} Point on {}", param_title(params), d.text("track")),
-            false => format!(
-                "Change {} Points on {}",
-                param_title(params),
+        "automation.set" => {
+            let given = |k: &str| params.get(k).is_some_and(|t| !t.is_null());
+            let what = match (given("to"), given("shift")) {
+                (true, _) => "Move {} Point",
+                (false, true) => "Move {} Points",
+                (false, false) => "Change {} Points",
+            };
+            format!(
+                "{} on {}",
+                what.replace("{}", param_title(params)),
                 d.text("track")
-            ),
-        },
+            )
+        }
         "automation.remove" => {
             format!(
                 "Remove {} Points on {}",
@@ -358,7 +377,10 @@ pub fn describe_at(
         }
         "automation.trim" => format!("Trim {} Range on {}", param_title(params), d.text("track")),
         "automation.draw" => format!("Draw {} Points on {}", param_title(params), d.text("track")),
+        "automation.cut" => format!("Cut {} Points on {}", param_title(params), d.text("track")),
+        "automation.paste" => format!("Paste Automation on {}", d.text("track")),
         "automation.clear" => format!("Clear Track Automation of {}", d.text("track")),
+        "automation.record" => "Record Automation".into(),
         "vca.assign" => match params["vca"].as_str() {
             Some(vca) => format!("Assign {} to {vca}", d.text("strip")),
             None => format!("No VCA for {}", d.text("strip")),
@@ -947,6 +969,7 @@ pub fn describe_at(
         },
         "viewer.scopes" => format!("Viewer scopes: {}", compact(params)),
         "viewer.load" => format!("Show {} in the viewer", d.source_name()),
+        "viewer.match_frame" => "Match Frame".into(),
         "player.play" => "Play".into(),
         "player.pause" => "Pause".into(),
         "player.toggle" => "Play or pause".into(),
@@ -1065,6 +1088,7 @@ pub fn describe_at(
         "gui.page_time" => format!("Effects page playhead: {}", compact(params)),
         "gui.target" => format!("Target track {}", d.text("track")),
         "gui.timeline" => format!("Timeline view: {}", compact(params)),
+        "gui.audio_zoom" => format!("Audio Track zoom: {} s", d.text("seconds")),
         "gui.screenshot" => "Screenshot".into(),
         "jobs.cancel" => format!("Cancel job {}", d.text("job")),
         "render.add" => format!("Add {} to the render queue", d.file("output")),
@@ -1272,6 +1296,13 @@ impl Words<'_> {
         match ids.len() {
             1..=3 => ids.iter().map(name).collect::<Vec<_>>().join(", "),
             n => format!("{} and {} more", name(&ids[0]), n - 1),
+        }
+    }
+
+    fn flagged(&self) -> String {
+        match self.list("media").is_empty() {
+            true => self.clips("clips"),
+            false => self.media("media"),
         }
     }
 

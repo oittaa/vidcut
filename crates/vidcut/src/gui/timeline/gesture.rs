@@ -1,24 +1,25 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{Pos2, Rect};
+use eframe::egui::{Modifiers, Pos2, Rect};
 use serde_json::{Value, json};
 use vidcut_core::fades::{X_LEVEL, X_POINT};
 use vidcut_core::model::{
     Clip, EffectType, GeneratorKind, Handle, Keyframe, Marks, PictureTransition, Project,
     SoundFade, Track, TrackKind,
 };
+use vidcut_core::ops::implied::{Implied, retimed};
 use vidcut_core::ops::{Edge, MAIN};
 use vidcut_core::request::GeneratorSettings;
 use vidcut_core::validate::GAIN;
 
-use super::EditSel;
 use super::edits::{Plan, Ripple, Trim, applied};
 use super::geometry::{
     Hit, Rows, SNAP_PX, Scale, Snap, clip_edge_near, clips_in, edit_near, fade_gain, fade_span,
     hit_rows, is_subtitle, level_at, sound_band, transition_over, transition_span, volume_gain,
     volume_level, volume_span, volume_y,
 };
+use super::{EditSel, Side, TrackRef};
 
 pub const HOVER: Duration = Duration::from_millis(800);
 
@@ -42,6 +43,7 @@ pub enum Gesture {
         compound: String,
         name: String,
         len: i64,
+        nested: bool,
     },
     Scrub {
         drag_content: bool,
@@ -75,6 +77,12 @@ pub enum Gesture {
     },
     Slide {
         clip: String,
+        clips: Vec<String>,
+    },
+    GapTrim {
+        track: String,
+        gap: (i64, i64),
+        edge: Edge,
     },
     Fade {
         track: String,
@@ -91,6 +99,7 @@ pub enum Gesture {
     },
     Marquee {
         additive: bool,
+        edits: bool,
     },
     Marker {
         id: String,
@@ -100,11 +109,17 @@ pub enum Gesture {
         is_in: bool,
         from: i64,
     },
+    PreviewMark {
+        media: String,
+        implied: Implied,
+    },
     Media {
         media: String,
         range: (i64, i64),
         video_only: bool,
         audio_only: bool,
+        rest: Vec<(String, (i64, i64))>,
+        grab: usize,
     },
     Bin {
         path: String,
@@ -205,9 +220,11 @@ pub struct Preview {
     pub row: Option<String>,
     pub cues: Vec<(i64, i64)>,
     pub marks: Option<Marks>,
+    pub source_marks: Option<(String, Marks)>,
     pub marker: Option<(String, i64)>,
     pub gains: Option<Gains>,
     pub trims: Vec<Trim>,
+    pub edits: Option<Vec<EditSel>>,
     pub alone: bool,
     pub ripple: Ripple,
     pub fades: Option<Fades>,
@@ -235,6 +252,7 @@ impl Preview {
             return applied(p, &self.trims, self.alone, self.ripple).ok();
         }
         if self.marks.is_none()
+            && self.source_marks.is_none()
             && self.marker.is_none()
             && self.gains.is_none()
             && self.fades.is_none()
@@ -244,6 +262,11 @@ impl Preview {
         let mut moved = p.clone();
         if let Some(m) = &self.marks {
             moved.marks = m.clone();
+        }
+        if let Some((id, marks)) = &self.source_marks
+            && let Some(m) = moved.media.iter_mut().find(|m| &m.id == id)
+        {
+            m.marks = marks.clone();
         }
         if let Some((id, to)) = &self.marker
             && let Some(k) = moved.markers.iter_mut().find(|k| &k.id == id)
@@ -335,6 +358,7 @@ pub struct Drag {
     pub gesture: Gesture,
     pub press: Pos2,
     pub fine: bool,
+    pub keys: Modifiers,
     pub from_source_clip: bool,
     hover: Option<(String, Instant)>,
     blocked_since: Option<Instant>,
@@ -346,6 +370,7 @@ impl Drag {
             gesture,
             press,
             fine: false,
+            keys: Modifiers::NONE,
             from_source_clip: false,
             hover: None,
             blocked_since: None,
@@ -440,18 +465,34 @@ impl Drag {
                 range,
                 video_only,
                 audio_only,
-            } => media_preview(
+                rest,
+                ..
+            } => {
+                let all: Vec<(&str, (i64, i64))> = std::iter::once((media.as_str(), *range))
+                    .chain(rest.iter().map(|(m, r)| (m.as_str(), *r)))
+                    .collect();
+                media_preview(
+                    ctx,
+                    (pos, self.keys),
+                    &all,
+                    (*video_only, *audio_only),
+                    &under,
+                    &hovered,
+                )
+            }
+            Gesture::Compound {
+                compound,
+                len,
+                nested,
+                ..
+            } => compound_preview(
                 ctx,
-                pos,
-                media,
-                *range,
-                (*video_only, *audio_only),
+                (pos, self.keys),
+                (compound, *nested),
+                *len,
                 &under,
                 &hovered,
             ),
-            Gesture::Compound { compound, len, .. } => {
-                compound_preview(ctx, pos, compound, *len, &under, &hovered)
-            }
             Gesture::Bin { .. }
             | Gesture::Volume { .. }
             | Gesture::Key { .. }
@@ -499,7 +540,11 @@ impl Drag {
                 edits_preview(ctx, target, (edits, *lead), *each)
             }
             Gesture::Slip { clips } => slip_preview(ctx, pos, self.press, clips),
-            Gesture::Slide { clip } => slide_preview(ctx, pos, self.press, clip),
+            Gesture::Slide { clip, clips } => slide_preview(ctx, pos, self.press, clip, clips),
+            Gesture::GapTrim { track, gap, edge } => {
+                let from = if *edge == Edge::Head { gap.0 } else { gap.1 };
+                gap_preview(ctx, from + moved(ctx, self.press, pos), track, *gap, *edge)
+            }
             Gesture::Fade {
                 track,
                 at,
@@ -536,7 +581,11 @@ impl Drag {
             Gesture::AudioRoll { clip, edge, from } => {
                 audio_roll_preview(ctx, *from + moved(ctx, self.press, pos), clip, *edge, *from)
             }
-            Gesture::Marquee { additive } => marquee_preview(ctx, self.press, pos, *additive),
+            Gesture::Marquee {
+                edits: false,
+                additive,
+            } => marquee_preview(ctx, self.press, pos, *additive),
+            Gesture::Marquee { edits: true, .. } => edits_marquee(ctx, self.press, pos),
             Gesture::CueMove {
                 cues,
                 from,
@@ -556,6 +605,33 @@ impl Drag {
                     snapped,
                     delta: Some((to - from, None)),
                     marker: Some((id.clone(), to)),
+                    ..Preview::default()
+                }
+            }
+            Gesture::PreviewMark { media, implied } => {
+                let (f, snapped) = ctx.snapped(ctx.scale.boundary(pos.x).max(0));
+                let Some(m) = ctx.project.media(media) else {
+                    return Preview::default();
+                };
+                let Some(set) = retimed(ctx.project, m, &m.marks, implied.at(f)) else {
+                    return Preview::default();
+                };
+                let mut marks = m.marks.clone();
+                let (key, old) = match set.is_in() {
+                    true => ("in", marks.mark_in.replace(set.frame())),
+                    false => ("out", marks.mark_out.replace(set.frame())),
+                };
+                Preview {
+                    request: (old != Some(set.frame()))
+                        .then(|| {
+                            request(
+                                "media.marks.set",
+                                json!({ "media": media, key: set.frame() }),
+                            )
+                        })
+                        .flatten(),
+                    snapped,
+                    source_marks: Some((media.clone(), marks)),
                     ..Preview::default()
                 }
             }
@@ -981,58 +1057,173 @@ fn look_preview(ctx: &Ctx, pos: Pos2, name: &str) -> Preview {
     }
 }
 
+fn kinds(ctx: &Ctx, keys: Modifiers, only: (bool, bool)) -> (bool, bool) {
+    match ctx.edit_page {
+        true if keys.alt => (true, false),
+        true if keys.shift && !keys.command => (false, true),
+        _ => only,
+    }
+}
+
 fn media_preview(
     ctx: &Ctx,
-    pos: Pos2,
-    media: &str,
-    range: (i64, i64),
-    (video_only, audio_only): (bool, bool),
+    (pos, keys): (Pos2, Modifiers),
+    all: &[(&str, (i64, i64))],
+    only: (bool, bool),
     under: &Option<String>,
     hovered: &dyn Fn(&str) -> Duration,
 ) -> Preview {
-    let len = match ctx.project.media(media) {
-        Some(m) => {
-            let ((a, b), _) = ctx.project.on_timeline(m, range);
-            b - a
-        }
-        None => range.1 - range.0,
-    };
+    let (video_only, audio_only) = kinds(ctx, keys, only);
+    let items: Vec<(Value, i64)> = (all.iter())
+        .map(|&(media, range)| {
+            let len = match ctx.project.media(media) {
+                Some(m) => {
+                    let ((a, b), _) = ctx.project.on_timeline(m, range);
+                    b - a
+                }
+                None => range.1 - range.0,
+            };
+            let mut source =
+                json!({ "media": media, "range": format!("{}f..{}f", range.0, range.1) });
+            if video_only {
+                source["video_only"] = json!(true);
+            }
+            if audio_only {
+                source["audio_only"] = json!(true);
+            }
+            (source, len)
+        })
+        .collect();
+    let has_video = !audio_only
+        && (all.iter())
+            .any(|(media, _)| (ctx.project.media(media)).is_some_and(|m| m.info.video.is_some()));
+    source_preview(ctx, (pos, keys), items, has_video, under, hovered)
+}
+
+fn compound_preview(
+    ctx: &Ctx,
+    (pos, keys): (Pos2, Modifiers),
+    (compound, nested): (&str, bool),
+    len: i64,
+    under: &Option<String>,
+    hovered: &dyn Fn(&str) -> Duration,
+) -> Preview {
+    let (video_only, audio_only) = kinds(ctx, keys, (false, false));
     let has_video = !audio_only
         && ctx
             .project
-            .media(media)
-            .is_some_and(|m| m.info.video.is_some());
-    let mut source = json!({ "media": media, "range": format!("{}f..{}f", range.0, range.1) });
+            .compound(compound)
+            .is_some_and(|k| k.has_picture() || !k.has_sound());
+    let mut source = compound_source(compound, nested);
     if video_only {
         source["video_only"] = json!(true);
     }
     if audio_only {
         source["audio_only"] = json!(true);
     }
-    source_preview(ctx, pos, source, (len, has_video), under, hovered)
+    source_preview(
+        ctx,
+        (pos, keys),
+        vec![(source, len)],
+        has_video,
+        under,
+        hovered,
+    )
 }
 
-fn compound_preview(
+fn with(mut v: Value, extra: Value) -> Value {
+    if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+        o.extend(e.clone());
+    }
+    v
+}
+
+fn picture_and_sound(p: &Project, source: &Value) -> bool {
+    if source["video_only"] == true || source["audio_only"] == true {
+        return false;
+    }
+    let compound = source["compound"].as_str().or(source["timeline"].as_str());
+    match (source["media"].as_str(), compound) {
+        (Some(m), _) => p
+            .media(m)
+            .is_some_and(|m| m.info.video.is_some() && !m.info.audio.is_empty()),
+        (None, Some(k)) => p
+            .compound(k)
+            .is_some_and(|k| k.has_picture() && k.has_sound()),
+        _ => false,
+    }
+}
+
+fn page_drop(
     ctx: &Ctx,
-    pos: Pos2,
-    compound: &str,
-    len: i64,
-    under: &Option<String>,
-    hovered: &dyn Fn(&str) -> Duration,
+    (pos, keys): (Pos2, Modifiers),
+    items: Vec<(Value, i64)>,
+    dest: String,
 ) -> Preview {
-    let has_video = ctx
-        .project
-        .pooled_compound(compound)
-        .is_some_and(|k| k.has_picture() || !k.has_sound());
-    let source = json!({ "compound": compound });
-    source_preview(ctx, pos, source, (len, has_video), under, hovered)
+    if dest.starts_with('A') && items.iter().all(|(s, _)| s["video_only"] == true) {
+        return Preview::default();
+    }
+    let len: i64 = items.iter().map(|(_, l)| l).sum();
+    let raw = ctx.scale.boundary(pos.x).max(0);
+    let (at, snapped) = match ctx.snap {
+        Some(s) => s.snap_block(raw, len, &ctx.scale, SNAP_PX),
+        None => (raw, None),
+    };
+    let at = at.max(0);
+    let insert = keys.command && keys.shift;
+    let p = ctx.project;
+    let number = dest[1..].to_string();
+    let on_top = dest == format!("V{}", p.tracks_of(TrackKind::Video).len() + 1);
+    let paired = p.track(&format!("A{number}")).is_some();
+    let after = format!("A{}", p.tracks_of(TrackKind::Audio).len() + 1);
+    let mut next = at;
+    let commands = (items.into_iter())
+        .map(|(source, l)| {
+            let both = picture_and_sound(p, &source);
+            let track = match dest.starts_with('A') && both {
+                true => format!("V{number}"),
+                false => dest.clone(),
+            };
+            let mut params = with(
+                source,
+                json!({ "at": next, "use_marks": false, "track": track }),
+            );
+            if on_top && both && !paired {
+                params["source_tracks"] = json!({ "A1": after });
+            }
+            next += l;
+            match insert {
+                true => command("edit.insert", with(params, json!({ "across": true }))),
+                false => command("edit.overwrite", params),
+            }
+        })
+        .collect();
+    let target = match insert {
+        true => Target::Insert(at),
+        false => Target::Overwrite(at, at + len),
+    };
+    Preview {
+        request: one_or_all(commands),
+        target,
+        ghost: Some((at, at + len)),
+        snapped,
+        row: Some(dest),
+        ..Preview::default()
+    }
+}
+
+pub(crate) fn compound_source(compound: &str, nested: bool) -> Value {
+    match nested {
+        true => json!({ "timeline": compound }),
+        false => json!({ "compound": compound }),
+    }
 }
 
 fn source_preview(
     ctx: &Ctx,
-    pos: Pos2,
-    source: Value,
-    (len, has_video): (i64, bool),
+    (pos, keys): (Pos2, Modifiers),
+    items: Vec<(Value, i64)>,
+    has_video: bool,
     under: &Option<String>,
     hovered: &dyn Fn(&str) -> Duration,
 ) -> Preview {
@@ -1043,20 +1234,17 @@ fn source_preview(
     else {
         return Preview::default();
     };
-    let Some(t) = ctx.v1() else {
-        return Preview::default();
-    };
     if !has_video && dest.starts_with('V') {
         let audio = ctx.project.tracks_of(TrackKind::Audio);
         dest = audio
             .first()
             .map_or("A1".to_string(), |&i| ctx.project.tracks[i].id.clone());
     }
-    let with = |mut v: Value, extra: Value| {
-        if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
-            o.extend(e.clone());
-        }
-        v
+    if ctx.edit_page {
+        return page_drop(ctx, (pos, keys), items, dest);
+    }
+    let (Some(t), Some((source, len))) = (ctx.v1(), items.into_iter().next()) else {
+        return Preview::default();
     };
     let row = Some(dest.clone());
     if dest != MAIN {
@@ -1656,22 +1844,45 @@ fn slip_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clips: &[String]) -> Preview 
     }
 }
 
-fn slide_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clip: &str) -> Preview {
+fn slide_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clip: &str, clips: &[String]) -> Preview {
     let (Some(c), Some(t)) = (ctx.clip(clip), ctx.track_of(clip)) else {
         return Preview::default();
     };
-    let Some((least, most)) = vidcut_core::ops::slide_room(ctx.project, clip) else {
+    let Some((least, most)) = vidcut_core::ops::slide_room(ctx.project, clips) else {
         return Preview::default();
     };
     let moved = (f64::from(pos.x - press.x) / ctx.scale.ppf).round() as i64;
     let by = moved.clamp(least, most);
     Preview {
         request: (by != 0)
-            .then(|| request("edit.slide", json!({ "clip": clip, "by": by })))
+            .then(|| request("edit.slide", json!({ "clips": clips, "by": by })))
             .flatten(),
         ghost: Some((c.start + by, c.end() + by)),
         delta: Some((by, None)),
         row: Some(t.id.clone()),
+        ..Preview::default()
+    }
+}
+
+fn gap_preview(ctx: &Ctx, target: i64, track: &str, (a, b): (i64, i64), edge: Edge) -> Preview {
+    let (target, snapped) = ctx.snapped(target);
+    let by = match edge {
+        Edge::Head => (target - a).min(b - a),
+        Edge::Tail => (target - b).max(a - b),
+    };
+    let len = match edge {
+        Edge::Head => b - a - by,
+        Edge::Tail => b - a + by,
+    };
+    let params = json!({ "track": track, "at": a, "edge": edge, "by": by });
+    Preview {
+        request: (by != 0)
+            .then(|| request("edit.ripple_gap", params))
+            .flatten(),
+        ghost: Some((a, a + len)),
+        snapped,
+        delta: Some((by, Some(len))),
+        row: Some(track.to_string()),
         ..Preview::default()
     }
 }
@@ -1805,6 +2016,38 @@ fn marquee_preview(ctx: &Ctx, press: Pos2, pos: Pos2, additive: bool) -> Preview
     }
 }
 
+fn edits_marquee(ctx: &Ctx, press: Pos2, pos: Pos2) -> Preview {
+    let rect = Rect::from_two_pos(press, pos);
+    let mut found: Vec<EditSel> = Vec::new();
+    for row in &ctx.rows.rows {
+        let (Some(t), Some(track)) = (ctx.project.track(&row.track), TrackRef::of(&row.track))
+        else {
+            continue;
+        };
+        if !rect.intersects(row.rect.rect) {
+            continue;
+        }
+        let mut cuts: Vec<i64> = t.clips.iter().flat_map(|c| [c.start, c.end()]).collect();
+        cuts.sort_unstable();
+        cuts.dedup();
+        for at in cuts {
+            let x = ctx.scale.xf(at);
+            if rect.left() <= x && x <= rect.right() {
+                found.push(EditSel {
+                    at,
+                    side: Side::Both,
+                    track,
+                });
+            }
+        }
+    }
+    Preview {
+        edits: Some(found),
+        marquee: Some(rect),
+        ..Preview::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use eframe::egui::{pos2, vec2};
@@ -1860,6 +2103,7 @@ mod tests {
             sequence: None,
             proxy: None,
             color: None,
+            flags: Vec::new(),
             camera: None,
             created: None,
             scene: None,
@@ -2240,6 +2484,8 @@ mod tests {
             range: (0, 40),
             video_only: false,
             audio_only: false,
+            rest: Vec::new(),
+            grab: 0,
         };
         let at = |x: f32, pause: Duration| w.drag(g(), pos2(x, 150.0), &[pos2(x, 150.0)], pause);
         let method = |v: Option<Value>| v.map(|v| (v["method"].clone(), v["params"].clone()));
@@ -2296,6 +2542,8 @@ mod tests {
             range: (0, 100),
             video_only: false,
             audio_only: false,
+            rest: Vec::new(),
+            grab: 0,
         };
         let r = w
             .drag(g, pos2(100.0, 150.0), &[pos2(100.0, 150.0)], Duration::ZERO)
@@ -2308,7 +2556,10 @@ mod tests {
         let w = World::with_v2(vec![clip("b1", 40, 30, 0)]);
         let r = w
             .drag(
-                Gesture::Marquee { additive: false },
+                Gesture::Marquee {
+                    additive: false,
+                    edits: false,
+                },
                 pos2(60.0, 30.0),
                 &[pos2(120.0, 180.0)],
                 Duration::ZERO,
