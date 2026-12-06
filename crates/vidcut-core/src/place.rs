@@ -936,6 +936,13 @@ impl Shading {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GamutMapping {
+    None,
+    Clip,
+    Compress { knee: f64, max: f64, luma: [f64; 3] },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Converting {
     pub input: Curve,
     pub output: Curve,
@@ -943,22 +950,29 @@ pub struct Converting {
     pub matrix: Matrix,
     pub inverse: Option<Ootf>,
     pub forward: Option<Ootf>,
-    pub clip: bool,
+    pub gamut: GamutMapping,
     pub tone: Option<Toning>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Toning {
+    pub method: TransformToneMapping,
     pub input: Light,
     pub output: Light,
     pub to_scene: bool,
     pub to_display: bool,
+    pub max_input: Option<f64>,
     pub max_output: Option<f64>,
+    pub adaptation: f64,
+    pub sat_rolloff_start: f64,
+    pub sat_rolloff_limit: f64,
+    pub in_luma: [f64; 3],
 }
 
 impl Toning {
-    fn of(t: &ColorSpaceTransform) -> Option<Self> {
-        if t.tone() != TransformToneMapping::Clip {
+    fn of(t: &ColorSpaceTransform, in_luma: [f64; 3]) -> Option<Self> {
+        let method = t.tone();
+        if method == TransformToneMapping::None {
             return None;
         }
         let side = |light: Light, boxed: bool| {
@@ -976,12 +990,25 @@ impl Toning {
             Light::Scene { .. } => false,
             Light::Display | Light::Linear => !matches!(other, Light::Scene { .. }) && !linear,
         };
+        let drt = matches!(
+            method,
+            TransformToneMapping::LuminanceMapping
+                | TransformToneMapping::DaVinci
+                | TransformToneMapping::SaturationPreserving
+        );
+        let has_max_out = method == TransformToneMapping::Clip || drt;
         Some(Self {
+            method,
             input,
             output,
             to_scene: turns(input, output),
             to_display: turns(output, input),
-            max_output: t.custom_max().then(|| t.max_nits()),
+            max_input: (drt && t.custom_max_in()).then(|| t.max_in_nits()),
+            max_output: (has_max_out && t.custom_max()).then(|| t.max_nits()),
+            adaptation: t.adapt(),
+            sat_rolloff_start: t.rolloff_start(),
+            sat_rolloff_limit: t.rolloff_limit(),
+            in_luma,
         })
     }
 }
@@ -989,21 +1016,30 @@ impl Toning {
 impl Converting {
     fn of(t: &ColorSpaceTransform) -> Self {
         let (from, to) = (t.input_space(), t.output_space());
+        let from_p = from.primaries();
+        let to_p = to.primaries();
         let matrix = if t.adapts() {
-            color_spaces::adapted(
-                from.primaries(),
-                to.primaries(),
-                [from.adapts_to(), to.adapts_to()],
-            )
+            color_spaces::adapted(from_p, to_p, [from.adapts_to(), to.adapts_to()])
         } else {
-            color_spaces::between(from.primaries(), to.primaries())
+            color_spaces::between(from_p, to_p)
         };
+        let in_luma = color_spaces::to_xyz(from_p.0, from_p.1)[1];
+        let out_luma = color_spaces::to_xyz(to_p.0, to_p.1)[1];
         let white = if t.white_203() {
             color_spaces::REFERENCE_WHITE
         } else {
             color_spaces::SDR_PEAK
         };
         let standard = t.standard_conversion();
+        let gamut = match t.gamut() {
+            TransformGamutMapping::None => GamutMapping::None,
+            TransformGamutMapping::Clip => GamutMapping::Clip,
+            TransformGamutMapping::SaturationCompression => GamutMapping::Compress {
+                knee: t.sat_knee(),
+                max: t.sat_max(),
+                luma: out_luma,
+            },
+        };
         Self {
             input: t.input_curve().curve(),
             output: t.output_curve().curve(),
@@ -1012,8 +1048,8 @@ impl Converting {
             inverse: (t.inverse() && (standard || !t.forward()))
                 .then(|| t.input_curve().ootf(white, standard)),
             forward: t.forward().then(|| t.output_curve().ootf(white, standard)),
-            clip: t.gamut() == TransformGamutMapping::Clip,
-            tone: Toning::of(t),
+            gamut,
+            tone: Toning::of(t, in_luma),
         }
     }
 
@@ -1022,7 +1058,7 @@ impl Converting {
             && self.matrix == color_spaces::IDENTITY
             && self.inverse.is_none()
             && self.forward.is_none()
-            && !self.clip
+            && self.gamut == GamutMapping::None
             && self.tone.is_none()
     }
 }
@@ -4184,5 +4220,86 @@ mod tests {
     fn the_zoom_is_the_picture_over_its_fit() {
         let on = framed([2880.0, 1080.0], 0.0, [240.0, 0.0, 1440.0, 1080.0]);
         assert_eq!(on.zoom(), [2.0, 1.0]);
+    }
+
+    #[test]
+    fn default_color_space_transform_uses_davinci_tone_mapping() {
+        let c = Converting::of(&ColorSpaceTransform::default());
+        let tone = c.tone.expect("tone");
+        assert_eq!(
+            (tone.method, tone.adaptation, c.gamut, c.still()),
+            (
+                TransformToneMapping::DaVinci,
+                9.0,
+                GamutMapping::None,
+                false
+            )
+        );
+    }
+
+    #[test]
+    fn none_tone_mapping_with_matching_sides_is_still() {
+        let t = ColorSpaceTransform {
+            tone_mapping: Some(TransformToneMapping::None),
+            ..ColorSpaceTransform::default()
+        };
+        assert!(Converting::of(&t).still());
+    }
+
+    #[test]
+    fn saturation_compression_carries_output_luminance_and_sliders() {
+        let t = ColorSpaceTransform {
+            output_color_space: Some(crate::model::TransformSpace::Rec709),
+            gamut_mapping: Some(TransformGamutMapping::SaturationCompression),
+            saturation_knee: Some(0.8),
+            saturation_max: Some(1.1),
+            ..ColorSpaceTransform::default()
+        };
+        let GamutMapping::Compress { knee, max, luma } = Converting::of(&t).gamut else {
+            panic!("compress");
+        };
+        let rounded = luma.map(|v| (v * 1e6).round() / 1e6);
+        assert_eq!(
+            (knee, max, rounded),
+            (0.8, 1.1, [0.212639, 0.715169, 0.072192])
+        );
+    }
+
+    #[test]
+    fn saturation_preserving_carries_input_luminance_and_rolloff() {
+        let t = ColorSpaceTransform {
+            input_color_space: Some(crate::model::TransformSpace::Rec2020),
+            tone_mapping: Some(TransformToneMapping::SaturationPreserving),
+            sat_rolloff_start: Some(50.0),
+            sat_rolloff_limit: Some(2000.0),
+            ..ColorSpaceTransform::default()
+        };
+        let tone = Converting::of(&t).tone.expect("tone");
+        let rounded = tone.in_luma.map(|v| (v * 1e6).round() / 1e6);
+        assert_eq!(
+            (tone.sat_rolloff_start, tone.sat_rolloff_limit, rounded),
+            (50.0, 2000.0, [0.2627, 0.677998, 0.059302])
+        );
+    }
+
+    #[test]
+    fn custom_max_input_applies_only_to_drt_methods() {
+        let max_in = |method| {
+            let t = ColorSpaceTransform {
+                tone_mapping: Some(method),
+                custom_max_input: Some(true),
+                max_input: Some(1000.0),
+                ..ColorSpaceTransform::default()
+            };
+            Converting::of(&t).tone.and_then(|x| x.max_input)
+        };
+        assert_eq!(
+            [
+                max_in(TransformToneMapping::Clip),
+                max_in(TransformToneMapping::Simple),
+                max_in(TransformToneMapping::DaVinci),
+            ],
+            [None, None, Some(1000.0)]
+        );
     }
 }

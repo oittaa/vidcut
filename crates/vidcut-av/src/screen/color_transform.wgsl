@@ -15,6 +15,9 @@ struct Converting {
     ootf: vec4<f32>,
     tone: vec4<f32>,
     sides: vec4<u32>,
+    drt: vec4<f32>,
+    in_luma: vec4<f32>,
+    out_luma: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> converting: Converting;
@@ -254,6 +257,128 @@ fn tone_levels() -> vec4<f32> {
     return vec4<f32>(low, top, select(NO_TOP, out_peak, in_peak > out_peak), limit);
 }
 
+fn simple_fwd_one(x: f32) -> f32 {
+    if x <= -0.0175 {
+        return 0.0;
+    }
+    if x <= 0.07674 {
+        return -0.000036111 + 1.431931206 * pow(x + 0.0175, 1.25);
+    }
+    if x <= 0.105 {
+        return 0.01840585 + 1.39791133 * pow(x - 0.0075852, 1.2022037);
+    }
+    if x <= 1.19 {
+        return -2.671714821 + 3.169259579 * pow(x + 0.16, 0.10);
+    }
+    if x <= 3.293 {
+        return 0.90215592 - 0.76554619 * exp(-0.765469 * x);
+    }
+    if x <= 7.921 {
+        return 0.96733065 - 0.46548163 * exp(-0.39509325 * x);
+    }
+    if x <= 21.02 {
+        return 0.98532005 - 0.21689105 * exp(-0.2187445 * x);
+    }
+    return min(0.000495157 * x + 0.972727356, 1.0);
+}
+
+fn simple_inv_one(y_in: f32) -> f32 {
+    let y = clamp(y_in, 0.0, 1.0);
+    if y <= 0.0747324 {
+        return pow(max((y + 0.000036111) / 1.431931206, 0.0), 0.8) - 0.0175;
+    }
+    if y <= 0.1034415 {
+        return pow(max((y - 0.01840585) / 1.39791133, 0.0), 1.0 / 1.2022037) + 0.0075852;
+    }
+    if y <= 0.5940972 {
+        return pow(max((y + 2.671714821) / 3.169259579, 0.0), 10.0) - 0.16;
+    }
+    if y <= 0.8406029 {
+        return -log(max((0.90215592 - y) / 0.76554619, 1e-12)) / 0.765469;
+    }
+    if y <= 0.9469714 {
+        return -log(max((0.96733065 - y) / 0.46548163, 1e-12)) / 0.39509325;
+    }
+    if y <= 0.9831357 {
+        return -log(max((0.98532005 - y) / 0.21689105, 1e-12)) / 0.2187445;
+    }
+    return (y - 0.972727356) / 0.000495157;
+}
+
+fn drt_ab(l_in: f32, l_out: f32, adapt: f32, shift: bool) -> vec2<f32> {
+    let p = min(adapt, 0.6 * min(l_in, l_out));
+    let ym = select(p, 0.3 * sqrt(p), shift);
+    let r = p / max(ym, 1e-6);
+    let a = (l_in / max(l_out, 1e-6) - r) / max(l_in - p, 1e-6);
+    let b = r - a * p;
+    return vec2<f32>(a, b);
+}
+
+fn tone_mapped_scene(lin: vec3<f32>, method: u32, levels: vec4<f32>) -> vec3<f32> {
+    if method == 1u {
+        if levels.z < NO_TOP {
+            return clamp(lin, vec3<f32>(0.0), vec3<f32>(levels.z));
+        }
+        return lin;
+    }
+    let t = converting.tone;
+    let sides = converting.sides;
+    let kinds = converting.kinds;
+    let in_raw = peak_of(sides.x, t.y, kinds.x, converting.inward);
+    let out_raw = peak_of(sides.y, t.z, kinds.y, converting.outward);
+    if method == 2u {
+        if in_raw > out_raw {
+            return vec3<f32>(simple_fwd_one(lin.r), simple_fwd_one(lin.g), simple_fwd_one(lin.b));
+        }
+        if in_raw < out_raw {
+            let inv = vec3<f32>(simple_inv_one(lin.r), simple_inv_one(lin.g), simple_inv_one(lin.b));
+            return max(inv, vec3<f32>(0.0)) * 0.01;
+        }
+        return lin;
+    }
+    let c_in = converting.drt.x;
+    let c_out = converting.more.y;
+    let l_in = select(in_raw, select(c_in, hdr_scene(c_in), sides.x == HDR_LIGHT), c_in > 0.0);
+    let l_out = select(out_raw, select(c_out, hdr_scene(c_out), sides.y == HDR_LIGHT), c_out > 0.0);
+    let ab = drt_ab(l_in, l_out, converting.drt.y, method != 3u);
+    if method == 5u {
+        let y_raw = dot(lin, converting.in_luma.xyz);
+        let yx = clamp(y_raw, 0.0, l_in);
+        let ty = yx / max(ab.x * yx + ab.y, 1e-6);
+        let span = max(converting.drt.w - converting.drt.z, 1e-6);
+        let u = clamp((yx - converting.drt.z) / span, 0.0, 1.0);
+        let w = 1.0 - sqrt(u);
+        let scale = select(0.0, ty / y_raw, y_raw > 1e-12);
+        return mix(vec3<f32>(ty), lin * scale, w);
+    }
+    let ax = min(abs(lin), vec3<f32>(l_in));
+    return sign(lin) * ax / max(ab.x * ax + ab.y, vec3<f32>(1e-6));
+}
+
+fn sat_compressed(c: vec3<f32>, knee: f32, smax: f32, luma: vec3<f32>) -> vec3<f32> {
+    let mx = max(max(c.r, c.g), c.b);
+    let mn = min(min(c.r, c.g), c.b);
+    let s = select(0.0, 1.0 - mn / mx, mx > 0.0);
+    let s0 = min(knee, smax - 0.01) - 0.125;
+    let s1 = smax - 0.125;
+    let sl = (2.0 * smax - s0 - s1) / (3.0 - s0);
+    var f = s;
+    if s > 3.0 {
+        f = smax;
+    } else if s > s1 {
+        let d = 3.0 - s;
+        f = smax - (sl / (2.0 * (3.0 - s1))) * d * d;
+    } else if s > s0 {
+        let d = s - s0;
+        f = s + ((sl - 1.0) / (2.0 * (s1 - s0))) * d * d;
+    }
+    let alpha = select(1.0, f / s, s > 0.0);
+    let rgb1 = max(vec3<f32>(mx) - alpha * (vec3<f32>(mx) - c), vec3<f32>(0.0));
+    let y_pos = dot(max(c, vec3<f32>(0.0)), luma);
+    let y_1 = dot(rgb1, luma);
+    return max(rgb1 + vec3<f32>(y_pos - y_1), vec3<f32>(0.0));
+}
+
 @fragment
 fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.position.xy);
@@ -261,6 +386,8 @@ fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
     let w = converting.inward;
     let steps = converting.kinds.w;
     let o = converting.ootf;
+    let tone_method = converting.sides.z;
+    let gamut_method = converting.sides.w;
     let toned = (steps & 32u) != 0u;
     var lin = finite(decoded(was.rgb, converting.kinds.x, w[0], w[1], w[2]));
     if (steps & 1u) != 0u {
@@ -274,16 +401,18 @@ fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
         let k = side_white(converting.sides.x);
         lin = finite(display_to_scene(lin, converting.looks[0], reach(k), 1.0 / k));
     }
-    if levels.z < NO_TOP {
-        lin = clamp(lin, vec3<f32>(0.0), vec3<f32>(levels.z));
+    if tone_method != 0u {
+        lin = finite(tone_mapped_scene(lin, tone_method, levels));
     }
     let m = converting.matrix;
     var moved = lin;
     if converting.kinds.z == 0u {
         moved = finite(vec3<f32>(dot(m[0].xyz, lin), dot(m[1].xyz, lin), dot(m[2].xyz, lin)));
     }
-    if (steps & 4u) != 0u {
+    if gamut_method == 1u {
         moved = max(moved, vec3<f32>(0.0));
+    } else if gamut_method == 2u {
+        moved = finite(sat_compressed(moved, converting.in_luma.w, converting.out_luma.w, converting.out_luma.xyz));
     }
     var shown = finite(displayed(moved));
     if toned && levels.w < NO_TOP {

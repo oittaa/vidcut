@@ -10201,7 +10201,9 @@ pub struct EffectKeys {
 /// `tracker` has `x_offset` and `y_offset`, and a `point` pattern also
 /// `search_width` and `search_height`.
 /// `freeze` of a Film Grain is a curve from 0 to 1. Freeze is on where the
-/// curve is 0.5 or more. A Color Space Transform has `max_output`.
+/// curve is 0.5 or more. A Color Space Transform has `max_input`,
+/// `max_output`, `adaptation`, `sat_rolloff_start`, `sat_rolloff_limit`,
+/// `saturation_knee` and `saturation_max`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -10280,7 +10282,13 @@ pub enum EffectValue {
     MediumDetails,
     LargeDetails,
     SharpenChroma,
+    MaxInput,
     MaxOutput,
+    Adaptation,
+    SatRolloffStart,
+    SatRolloffLimit,
+    SaturationKnee,
+    SaturationMax,
     YSize,
     Level,
     SoftEdge,
@@ -10664,20 +10672,48 @@ pub struct ColorSpaceTransform {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_gamma: Option<TransformGamma>,
     /// How the light of the input fits into the range of the output.
-    /// Usual: `none`.
+    /// Usual: `davinci`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone_mapping: Option<TransformToneMapping>,
-    /// With `tone_mapping` `clip`, `max_output` is the top of the output
-    /// when it is below the peak of `output_gamma`. Usual: false.
+    /// With `luminance_mapping`, `davinci` or `saturation_preserving`,
+    /// `max_input` sets the input peak luminance. Usual: false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_max_input: Option<bool>,
+    /// The input peak luminance in nits, from 48 to 10000, with
+    /// `custom_max_input`. Usual: 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_input: Option<f64>,
+    /// With `clip`, `luminance_mapping`, `davinci` or `saturation_preserving`,
+    /// `max_output` sets the output peak luminance. Usual: false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_max_output: Option<bool>,
     /// The top of the output in nits, from 48 to 10000, with
     /// `custom_max_output`. Usual: 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output: Option<f64>,
+    /// The mid-tone anchor in nits, from 0.01 to 500, with
+    /// `luminance_mapping`, `davinci` or `saturation_preserving`. Usual: 9.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptation: Option<f64>,
+    /// The luminance in nits where `saturation_preserving` begins to lower
+    /// saturation, from 1 to 500. Usual: 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sat_rolloff_start: Option<f64>,
+    /// The luminance in nits where `saturation_preserving` reaches neutral
+    /// gray, from 500 to 20000. Usual: 10000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sat_rolloff_limit: Option<f64>,
     /// What happens to colors outside the output gamut. Usual: `none`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gamut_mapping: Option<TransformGamutMapping>,
+    /// The saturation level where `saturation_compression` begins to compress,
+    /// from 0.5 to 1.2. Usual: 0.9.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saturation_knee: Option<f64>,
+    /// The top compressed saturation of `saturation_compression`, from 0.5 to
+    /// 1.2. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saturation_max: Option<f64>,
     /// Applies the OOTF of `output_gamma` before the encode: scene light to
     /// display light. Usual: false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -10709,19 +10745,43 @@ pub struct ColorSpaceTransform {
 #[serde(rename_all = "snake_case")]
 pub enum TransformToneMapping {
     /// The light stays as it is.
-    #[default]
     None,
     /// The light stops at the low end and the top of the output gamma.
     Clip,
+    /// A fixed highlight rolloff curve from scene light to display light, or
+    /// its reverse from display to HDR.
+    Simple,
+    /// A smooth luminance curve anchored at `adaptation` on both input and
+    /// output.
+    LuminanceMapping,
+    /// A smooth highlight curve anchored at `adaptation` with a shifted
+    /// mid-tone output.
+    #[default]
+    #[serde(rename = "davinci")]
+    DaVinci,
+    /// Scales each pixel by the luminance curve and lowers saturation above
+    /// `sat_rolloff_start` toward `sat_rolloff_limit`.
+    SaturationPreserving,
 }
 
 impl TransformToneMapping {
-    pub const ALL: [TransformToneMapping; 2] = [Self::None, Self::Clip];
+    pub const ALL: [TransformToneMapping; 6] = [
+        Self::None,
+        Self::Clip,
+        Self::Simple,
+        Self::LuminanceMapping,
+        Self::DaVinci,
+        Self::SaturationPreserving,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::None => "None",
             Self::Clip => "Clip",
+            Self::Simple => "Simple",
+            Self::LuminanceMapping => "Luminance Mapping",
+            Self::DaVinci => "DaVinci",
+            Self::SaturationPreserving => "Saturation Preserving",
         }
     }
 }
@@ -10734,16 +10794,21 @@ pub enum TransformGamutMapping {
     /// They stay as they are.
     #[default]
     None,
+    /// Compresses out-of-gamut saturation above `saturation_knee` toward
+    /// `saturation_max` while keeping luminance.
+    SaturationCompression,
     /// Each value below 0 in the output linear light becomes 0.
     Clip,
 }
 
 impl TransformGamutMapping {
-    pub const ALL: [TransformGamutMapping; 2] = [Self::None, Self::Clip];
+    pub const ALL: [TransformGamutMapping; 3] =
+        [Self::None, Self::SaturationCompression, Self::Clip];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::None => "None",
+            Self::SaturationCompression => "Saturation Compression",
             Self::Clip => "Clip",
         }
     }
@@ -12152,8 +12217,20 @@ impl Sharpen {
 }
 
 impl ColorSpaceTransform {
+    pub const MAX_INPUT: f64 = 100.0;
+    pub const MAX_INPUTS: (f64, f64) = (48.0, 10000.0);
     pub const MAX_OUTPUT: f64 = 100.0;
     pub const MAX_OUTPUTS: (f64, f64) = (48.0, 10000.0);
+    pub const ADAPTATION: f64 = 9.0;
+    pub const ADAPTATIONS: (f64, f64) = (0.01, 500.0);
+    pub const SAT_ROLLOFF_START: f64 = 100.0;
+    pub const SAT_ROLLOFF_STARTS: (f64, f64) = (1.0, 500.0);
+    pub const SAT_ROLLOFF_LIMIT: f64 = 10000.0;
+    pub const SAT_ROLLOFF_LIMITS: (f64, f64) = (500.0, 20000.0);
+    pub const SATURATION_KNEE: f64 = 0.9;
+    pub const SATURATION_KNEES: (f64, f64) = (0.5, 1.2);
+    pub const SATURATION_MAX: f64 = 1.0;
+    pub const SATURATION_MAXES: (f64, f64) = (0.5, 1.2);
 
     pub fn input_space(&self) -> TransformSpace {
         self.input_color_space.unwrap_or_default()
@@ -12191,12 +12268,40 @@ impl ColorSpaceTransform {
         self.tone_mapping.unwrap_or_default()
     }
 
+    pub fn custom_max_in(&self) -> bool {
+        self.custom_max_input.unwrap_or(false)
+    }
+
+    pub fn max_in_nits(&self) -> f64 {
+        self.max_input.unwrap_or(Self::MAX_INPUT)
+    }
+
     pub fn custom_max(&self) -> bool {
         self.custom_max_output.unwrap_or(false)
     }
 
     pub fn max_nits(&self) -> f64 {
         self.max_output.unwrap_or(Self::MAX_OUTPUT)
+    }
+
+    pub fn adapt(&self) -> f64 {
+        self.adaptation.unwrap_or(Self::ADAPTATION)
+    }
+
+    pub fn rolloff_start(&self) -> f64 {
+        self.sat_rolloff_start.unwrap_or(Self::SAT_ROLLOFF_START)
+    }
+
+    pub fn rolloff_limit(&self) -> f64 {
+        self.sat_rolloff_limit.unwrap_or(Self::SAT_ROLLOFF_LIMIT)
+    }
+
+    pub fn sat_knee(&self) -> f64 {
+        self.saturation_knee.unwrap_or(Self::SATURATION_KNEE)
+    }
+
+    pub fn sat_max(&self) -> f64 {
+        self.saturation_max.unwrap_or(Self::SATURATION_MAX)
     }
 
     pub fn white_203(&self) -> bool {

@@ -215,9 +215,16 @@ fn transform_values(c: &mut KindChange, t: &mut ColorSpaceTransform) {
     given(&mut c.output_color_space, &mut t.output_color_space);
     given(&mut c.output_gamma, &mut t.output_gamma);
     given(&mut c.tone_mapping, &mut t.tone_mapping);
+    given(&mut c.custom_max_input, &mut t.custom_max_input);
+    given(&mut c.max_input, &mut t.max_input);
     given(&mut c.custom_max_output, &mut t.custom_max_output);
     given(&mut c.max_output, &mut t.max_output);
+    given(&mut c.adaptation, &mut t.adaptation);
+    given(&mut c.sat_rolloff_start, &mut t.sat_rolloff_start);
+    given(&mut c.sat_rolloff_limit, &mut t.sat_rolloff_limit);
     given(&mut c.gamut_mapping, &mut t.gamut_mapping);
+    given(&mut c.saturation_knee, &mut t.saturation_knee);
+    given(&mut c.saturation_max, &mut t.saturation_max);
     given(&mut c.forward_ootf, &mut t.forward_ootf);
     given(&mut c.inverse_ootf, &mut t.inverse_ootf);
     given(&mut c.white_point_adaptation, &mut t.white_point_adaptation);

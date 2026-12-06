@@ -585,8 +585,8 @@
       - It comes out 1.1308 times larger.
     - vidcut: with both OOTF boxes on, Apply Inverse OOTF does nothing.
 - **How the color space transform works in vidcut:**
-  - It decodes the Input Gamma to linear light, and the inverse OOTF can follow. A 3 × 3 matrix changes the primaries.
-  - Gamut Mapping Clip and the forward OOTF can follow. Then it encodes the Output Gamma.
+  - It decodes the Input Gamma to linear light, and the inverse OOTF and Tone Mapping can follow. A 3 × 3 matrix changes the primaries.
+  - Gamut Mapping and the forward OOTF can follow. Then it encodes the Output Gamma.
   - A curve gives full range code values: 0 to 1 is 0 to 1023 of 10 bits.
   - Each gamma of vidcut is the curve above.
     - Resolve gives NaN for an HLG code of 13.33 or more ([gotchas](../gotchas.md#resolves-renders)).
@@ -604,13 +604,17 @@
   - The whites of the color spaces are those above. The other color spaces have a D65 white.
   - DCDM has the white E in its matrix, and Use White Point Adaptation takes the DCI white.
   - vidcut converts Adobe RGB.
-  - With the same input and output, the picture does not change.
-  - Tone Mapping Clip does the steps above (`place::Toning`). The shader finds the peaks and the low ends from the curves.
+  - With the same input and output and both methods at None, the picture does not change.
+  - Tone Mapping runs in input-gamut scene light (`place::Toning`). The shader finds the peaks and the low ends from the curves.
     - The peak of ACEScct is the top of its curve, 65504.
     - The top of an HDR output is 2 nits below its peak.
     - With Max. Output on, Max. Output is the limit of an HDR output. The top of the code stays the top of the curve.
     - In ARRI LogC3 to ARRI LogC3, vidcut gives the top at a code whose decode overflows.
-  - Only the curves above, Gamut Mapping Clip and Tone Mapping Clip stop the colors. Nothing else stops them at 0 or 1.
+    - Simple applies a seven-segment highlight rolloff when the input peak exceeds the output peak. It applies the inverse curve scaled by 0.01 when the output peak is higher.
+    - Luminance Mapping and DaVinci apply an odd-symmetric hyperbolic curve anchored at Adaptation between the input and output peaks. DaVinci shifts the anchor output to 0.3 times the square root of the anchor in 100-nit units.
+    - Saturation Preserving applies the DaVinci curve to input-gamut luminance, then blends toward neutral gray from Sat. Rolloff Start to Sat. Rolloff Limit.
+  - Saturation Compression runs in output-gamut linear light after the matrix. It compresses channel saturation above Saturation Knee toward Saturation Max. with a two-piece quadratic spline, then restores luminance.
+  - Only the curves above, Gamut Mapping and Tone Mapping stop the colors. Nothing else stops them at 0 or 1.
   - The alpha, with Use Alpha on: the effect works on the color without its alpha. Then the output is multiplied by the alpha.
     - The alpha does not change. Where the alpha is 0, the output is 0.
     - Use Alpha off gives the same values, bit-equal, also the alpha.
@@ -619,7 +623,7 @@
     - Rec.2100 ST2084: Rec.2020 and Rec.2100 ST2084.
     - Rec.2100 HLG: Rec.2020 and Rec.2100 HLG.
     - As the output, Use timeline is the timeline color space too.
-    - Use timeline as the input and as the output gives the input, bit-equal.
+    - With both methods at None, Use timeline as the input and as the output gives the input, bit-equal.
   - An OTIO export of Resolve does not hold the effect. A clip with the effect has only a Dynamic Zoom effect, off.
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
@@ -629,18 +633,25 @@
     - SDR: Rec.709 and Gamma 2.4.
     - HDR PQ: Rec.2100 and Rec.2100 ST2084. HDR HLG: Rec.2100 and Rec.2100 HLG. The output takes the same rule.
     - vidcut has no Rec.2020 Gamma 2.4 timeline.
-  - Tone Mapping Method has None and Clip, and its default is None. Gamut Mapping Method has None and Clip ([todo](../todo/color-space-transform.md)).
-    - Clip has Use Custom Max. Output and Max. Output. Max. Output is grey until Use Custom Max. Output is on.
+  - Tone Mapping Method has all six methods above, and its default is DaVinci.
+    - Clip has Use Custom Max. Output and Max. Output.
+    - Luminance Mapping, DaVinci and Saturation Preserving have the two Use Custom Max. boxes, Max. Input, Max. Output and Adaptation.
+    - Saturation Preserving also has Sat. Rolloff Start and Sat. Rolloff Limit.
+    - Max. Input and Max. Output are grey until their Use Custom box is on.
+  - Gamut Mapping Method has None, Saturation Compression and Clip, and its default is None.
+    - Saturation Compression has Saturation Knee and Saturation Max.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation. They are always active, and the menus do not change them.
   - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are grey when the output gamma is not HDR.
     - Their values work also then. An output at Use timeline is HDR in an HDR timeline.
   - Use HDR Standard Conversion off works as above.
     - The HLG OOTF uses the HLG curve of the menus twice. Its camera curve is that curve with a gamma of 1.
   - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
-  - Max. Output takes keyframes. The menus and the boxes take none.
+  - The seven sliders take keyframes. The menus and the boxes take none.
   - `effects.set` takes these values:
-    - `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `tone_mapping`, `custom_max_output` and `max_output`.
-    - `gamut_mapping`, `forward_ootf`, `inverse_ootf`, `white_point_adaptation`, `diffuse_white_203` and `hdr_standard_conversion`.
+    - `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma` and `tone_mapping`.
+    - `custom_max_input`, `max_input`, `custom_max_output`, `max_output`, `adaptation`, `sat_rolloff_start` and `sat_rolloff_limit`.
+    - `gamut_mapping`, `saturation_knee`, `saturation_max`, `forward_ootf` and `inverse_ootf`.
+    - `white_point_adaptation`, `diffuse_white_203` and `hdr_standard_conversion`.
   - An OTIO file holds the effect in the vidcut metadata of the clip, as the other effects.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).

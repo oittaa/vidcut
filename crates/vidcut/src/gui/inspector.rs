@@ -146,7 +146,7 @@ enum Knob {
     Grain(GrainKnob),
     Vignette(VignetteKnob),
     Sharpen(SharpenKnob),
-    MaxOutput,
+    Transform(TransformKnob),
     Blend,
 }
 
@@ -230,6 +230,17 @@ enum SharpenKnob {
     Medium,
     Large,
     Chroma,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum TransformKnob {
+    MaxInput,
+    MaxOutput,
+    Adaptation,
+    SatRolloffStart,
+    SatRolloffLimit,
+    SaturationKnee,
+    SaturationMax,
 }
 
 struct Dial {
@@ -702,6 +713,91 @@ impl SharpenKnob {
     }
 }
 
+impl TransformKnob {
+    fn dial(self) -> Dial {
+        match self {
+            Self::MaxInput => Dial {
+                label: "Max. Input",
+                usual: ColorSpaceTransform::MAX_INPUT,
+                range: pair(ColorSpaceTransform::MAX_INPUTS),
+                speed: 1.0,
+            },
+            Self::MaxOutput => Dial {
+                label: "Max. Output",
+                usual: ColorSpaceTransform::MAX_OUTPUT,
+                range: pair(ColorSpaceTransform::MAX_OUTPUTS),
+                speed: 1.0,
+            },
+            Self::Adaptation => Dial {
+                label: "Adaptation",
+                usual: ColorSpaceTransform::ADAPTATION,
+                range: pair(ColorSpaceTransform::ADAPTATIONS),
+                speed: 0.1,
+            },
+            Self::SatRolloffStart => Dial {
+                label: "Sat. Rolloff Start",
+                usual: ColorSpaceTransform::SAT_ROLLOFF_START,
+                range: pair(ColorSpaceTransform::SAT_ROLLOFF_STARTS),
+                speed: 1.0,
+            },
+            Self::SatRolloffLimit => Dial {
+                label: "Sat. Rolloff Limit",
+                usual: ColorSpaceTransform::SAT_ROLLOFF_LIMIT,
+                range: pair(ColorSpaceTransform::SAT_ROLLOFF_LIMITS),
+                speed: 10.0,
+            },
+            Self::SaturationKnee => Dial {
+                label: "Saturation Knee",
+                usual: ColorSpaceTransform::SATURATION_KNEE,
+                range: pair(ColorSpaceTransform::SATURATION_KNEES),
+                speed: 0.005,
+            },
+            Self::SaturationMax => Dial {
+                label: "Saturation Max.",
+                usual: ColorSpaceTransform::SATURATION_MAX,
+                range: pair(ColorSpaceTransform::SATURATION_MAXES),
+                speed: 0.005,
+            },
+        }
+    }
+
+    fn read(self, t: &ColorSpaceTransform) -> f64 {
+        match self {
+            Self::MaxInput => t.max_in_nits(),
+            Self::MaxOutput => t.max_nits(),
+            Self::Adaptation => t.adapt(),
+            Self::SatRolloffStart => t.rolloff_start(),
+            Self::SatRolloffLimit => t.rolloff_limit(),
+            Self::SaturationKnee => t.sat_knee(),
+            Self::SaturationMax => t.sat_max(),
+        }
+    }
+
+    fn put(self, t: &mut ColorSpaceTransform, to: f64) {
+        match self {
+            Self::MaxInput => t.max_input = Some(to),
+            Self::MaxOutput => t.max_output = Some(to),
+            Self::Adaptation => t.adaptation = Some(to),
+            Self::SatRolloffStart => t.sat_rolloff_start = Some(to),
+            Self::SatRolloffLimit => t.sat_rolloff_limit = Some(to),
+            Self::SaturationKnee => t.saturation_knee = Some(to),
+            Self::SaturationMax => t.saturation_max = Some(to),
+        }
+    }
+
+    fn param(self, t: &ColorSpaceTransform) -> (&'static str, Value) {
+        match self {
+            Self::MaxInput => ("max_input", json!(t.max_in_nits())),
+            Self::MaxOutput => ("max_output", json!(t.max_nits())),
+            Self::Adaptation => ("adaptation", json!(t.adapt())),
+            Self::SatRolloffStart => ("sat_rolloff_start", json!(t.rolloff_start())),
+            Self::SatRolloffLimit => ("sat_rolloff_limit", json!(t.rolloff_limit())),
+            Self::SaturationKnee => ("saturation_knee", json!(t.sat_knee())),
+            Self::SaturationMax => ("saturation_max", json!(t.sat_max())),
+        }
+    }
+}
+
 impl Knob {
     fn dial(self) -> Dial {
         match self {
@@ -711,12 +807,7 @@ impl Knob {
             Knob::Grain(k) => k.dial(),
             Knob::Vignette(k) => k.dial(),
             Knob::Sharpen(k) => k.dial(),
-            Knob::MaxOutput => Dial {
-                label: "Max. Output",
-                usual: ColorSpaceTransform::MAX_OUTPUT,
-                range: pair(ColorSpaceTransform::MAX_OUTPUTS),
-                speed: 1.0,
-            },
+            Knob::Transform(k) => k.dial(),
             Knob::Blend => Dial {
                 label: "Blend",
                 usual: 1.0,
@@ -734,7 +825,7 @@ impl Knob {
             (Knob::Grain(k), EffectKind::FilmGrain(g)) => k.read(g),
             (Knob::Vignette(k), EffectKind::Vignette(s)) => k.read(s),
             (Knob::Sharpen(k), EffectKind::Sharpen(s)) => k.read(s),
-            (Knob::MaxOutput, EffectKind::ColorSpaceTransform(t)) => t.max_nits(),
+            (Knob::Transform(k), EffectKind::ColorSpaceTransform(t)) => k.read(t),
             (Knob::Blend, _) => e.mixed(),
             _ => self.dial().usual,
         }
@@ -751,7 +842,7 @@ impl Knob {
             (Knob::Grain(k), EffectKind::FilmGrain(g)) => k.put(g, v),
             (Knob::Vignette(k), EffectKind::Vignette(s)) => k.put(s, v),
             (Knob::Sharpen(k), EffectKind::Sharpen(s)) => k.put(s, v),
-            (Knob::MaxOutput, EffectKind::ColorSpaceTransform(t)) => t.max_output = Some(v),
+            (Knob::Transform(k), EffectKind::ColorSpaceTransform(t)) => k.put(t, v),
             (Knob::Blend, _) => out.blend = Some(v),
             _ => {}
         }
@@ -799,9 +890,7 @@ impl Knob {
             (Knob::Grain(k), EffectKind::FilmGrain(g)) => k.param(g),
             (Knob::Vignette(k), EffectKind::Vignette(s)) => k.param(s),
             (Knob::Sharpen(k), EffectKind::Sharpen(s)) => k.param(s),
-            (Knob::MaxOutput, EffectKind::ColorSpaceTransform(t)) => {
-                ("max_output", json!(t.max_nits()))
-            }
+            (Knob::Transform(k), EffectKind::ColorSpaceTransform(t)) => k.param(t),
             _ => ("blend", json!(e.mixed())),
         }
     }
@@ -6011,10 +6100,39 @@ fn transform_main(
     );
     let shown = (n, "tone_mapping", "Tone Mapping Method");
     transform_menu(ui, shown, (t.tone(), tones), acts);
-    if t.tone() == TransformToneMapping::Clip {
-        let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
-        check(ui, shown, "custom_max_output", acts);
-        knob_if(ui, i, (n, Knob::MaxOutput, t.custom_max()), e, acts);
+    match t.tone() {
+        TransformToneMapping::None | TransformToneMapping::Simple => {}
+        TransformToneMapping::Clip => {
+            let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
+            check(ui, shown, "custom_max_output", acts);
+            let k = Knob::Transform(TransformKnob::MaxOutput);
+            knob_if(ui, i, (n, k, t.custom_max()), e, acts);
+        }
+        TransformToneMapping::LuminanceMapping
+        | TransformToneMapping::DaVinci
+        | TransformToneMapping::SaturationPreserving => {
+            let shown = (n, "Use Custom Max. Input", t.custom_max_in(), false);
+            check(ui, shown, "custom_max_input", acts);
+            let k = Knob::Transform(TransformKnob::MaxInput);
+            knob_if(ui, i, (n, k, t.custom_max_in()), e, acts);
+            let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
+            check(ui, shown, "custom_max_output", acts);
+            let k = Knob::Transform(TransformKnob::MaxOutput);
+            knob_if(ui, i, (n, k, t.custom_max()), e, acts);
+            knob(
+                ui,
+                i,
+                (n, Knob::Transform(TransformKnob::Adaptation)),
+                e,
+                acts,
+            );
+            if t.tone() == TransformToneMapping::SaturationPreserving {
+                let k = Knob::Transform(TransformKnob::SatRolloffStart);
+                knob(ui, i, (n, k), e, acts);
+                let k = Knob::Transform(TransformKnob::SatRolloffLimit);
+                knob(ui, i, (n, k), e, acts);
+            }
+        }
     }
     let maps = (
         &TransformGamutMapping::ALL[..],
@@ -6022,6 +6140,12 @@ fn transform_main(
     );
     let shown = (n, "gamut_mapping", "Gamut Mapping Method");
     transform_menu(ui, shown, (t.gamut(), maps), acts);
+    if t.gamut() == TransformGamutMapping::SaturationCompression {
+        let k = Knob::Transform(TransformKnob::SaturationKnee);
+        knob(ui, i, (n, k), e, acts);
+        let k = Knob::Transform(TransformKnob::SaturationMax);
+        knob(ui, i, (n, k), e, acts);
+    }
 }
 
 fn transform_folds(

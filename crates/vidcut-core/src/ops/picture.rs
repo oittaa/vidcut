@@ -579,14 +579,60 @@ fn kind_checked(kind: &EffectKind) -> Result<EffectKind> {
 
 fn transform_checked(t: &ColorSpaceTransform) -> Result<ColorSpaceTransform> {
     within(
+        t.max_input,
+        ColorSpaceTransform::MAX_INPUTS,
+        "a Color Space Transform's max input is from 48 to 10000 nits",
+    )?;
+    within(
         t.max_output,
         ColorSpaceTransform::MAX_OUTPUTS,
         "a Color Space Transform's max output is from 48 to 10000 nits",
     )?;
+    within(
+        t.adaptation,
+        ColorSpaceTransform::ADAPTATIONS,
+        "a Color Space Transform's adaptation is from 0.01 to 500",
+    )?;
+    within(
+        t.sat_rolloff_start,
+        ColorSpaceTransform::SAT_ROLLOFF_STARTS,
+        "a Color Space Transform's sat. rolloff start is from 1 to 500 nits",
+    )?;
+    within(
+        t.sat_rolloff_limit,
+        ColorSpaceTransform::SAT_ROLLOFF_LIMITS,
+        "a Color Space Transform's sat. rolloff limit is from 500 to 20000 nits",
+    )?;
+    within(
+        t.saturation_knee,
+        ColorSpaceTransform::SATURATION_KNEES,
+        "a Color Space Transform's saturation knee is from 0.5 to 1.2",
+    )?;
+    within(
+        t.saturation_max,
+        ColorSpaceTransform::SATURATION_MAXES,
+        "a Color Space Transform's saturation max is from 0.5 to 1.2",
+    )?;
     Ok(ColorSpaceTransform {
+        max_input: t.max_input.filter(|m| *m != ColorSpaceTransform::MAX_INPUT),
         max_output: t
             .max_output
             .filter(|m| *m != ColorSpaceTransform::MAX_OUTPUT),
+        adaptation: t
+            .adaptation
+            .filter(|m| *m != ColorSpaceTransform::ADAPTATION),
+        sat_rolloff_start: t
+            .sat_rolloff_start
+            .filter(|m| *m != ColorSpaceTransform::SAT_ROLLOFF_START),
+        sat_rolloff_limit: t
+            .sat_rolloff_limit
+            .filter(|m| *m != ColorSpaceTransform::SAT_ROLLOFF_LIMIT),
+        saturation_knee: t
+            .saturation_knee
+            .filter(|m| *m != ColorSpaceTransform::SATURATION_KNEE),
+        saturation_max: t
+            .saturation_max
+            .filter(|m| *m != ColorSpaceTransform::SATURATION_MAX),
         ..t.clone()
     })
 }
@@ -2330,9 +2376,16 @@ pub fn effect_shown(e: &Effect) -> Value {
             "output_color_space": t.output_space(),
             "output_gamma": t.output_curve(),
             "tone_mapping": t.tone(),
+            "custom_max_input": t.custom_max_in(),
+            "max_input": t.max_in_nits(),
             "custom_max_output": t.custom_max(),
             "max_output": t.max_nits(),
+            "adaptation": t.adapt(),
+            "sat_rolloff_start": t.rolloff_start(),
+            "sat_rolloff_limit": t.rolloff_limit(),
             "gamut_mapping": t.gamut(),
+            "saturation_knee": t.sat_knee(),
+            "saturation_max": t.sat_max(),
             "forward_ootf": t.forward(),
             "inverse_ootf": t.inverse(),
             "white_point_adaptation": t.adapts(),
@@ -2429,5 +2482,56 @@ mod tests {
         };
         let checked = super::text_checked(&t).map(|t| t.layout_size);
         assert_eq!(checked.ok(), Some(Some(-1.0)));
+    }
+
+    #[test]
+    fn default_transform_sliders_are_stripped() {
+        let t = crate::model::ColorSpaceTransform {
+            max_input: Some(100.0),
+            max_output: Some(100.0),
+            adaptation: Some(9.0),
+            sat_rolloff_start: Some(100.0),
+            sat_rolloff_limit: Some(10000.0),
+            saturation_knee: Some(0.9),
+            saturation_max: Some(1.0),
+            ..Default::default()
+        };
+        let out = super::transform_checked(&t).expect("checked");
+        assert_eq!(
+            (
+                out.max_input,
+                out.max_output,
+                out.adaptation,
+                out.sat_rolloff_start,
+                out.sat_rolloff_limit,
+                out.saturation_knee,
+                out.saturation_max,
+            ),
+            (None, None, None, None, None, None, None)
+        );
+    }
+
+    #[test]
+    fn out_of_range_adaptation_is_refused() {
+        let t = crate::model::ColorSpaceTransform {
+            adaptation: Some(0.0),
+            ..Default::default()
+        };
+        assert!(super::transform_checked(&t).is_err());
+    }
+
+    #[test]
+    fn out_of_range_saturation_knee_is_refused() {
+        let t = crate::model::ColorSpaceTransform {
+            saturation_knee: Some(1.3),
+            ..Default::default()
+        };
+        assert!(super::transform_checked(&t).is_err());
+    }
+
+    #[test]
+    fn davinci_tone_mapping_serializes_as_davinci() {
+        let s = serde_json::to_string(&crate::model::TransformToneMapping::DaVinci).expect("json");
+        assert_eq!(s, "\"davinci\"");
     }
 }
