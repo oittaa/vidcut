@@ -252,9 +252,37 @@ fn slot(kind: &mut EffectKind, value: EffectValue) -> Slot<'_> {
 
 fn transform_slot(t: &mut ColorSpaceTransform, value: EffectValue) -> Slot<'_> {
     match value {
+        EffectValue::MaxInput => Some((
+            t.max_input.get_or_insert(ColorSpaceTransform::MAX_INPUT),
+            ColorSpaceTransform::MAX_INPUTS,
+        )),
         EffectValue::MaxOutput => Some((
             t.max_output.get_or_insert(ColorSpaceTransform::MAX_OUTPUT),
             ColorSpaceTransform::MAX_OUTPUTS,
+        )),
+        EffectValue::Adaptation => Some((
+            t.adaptation.get_or_insert(ColorSpaceTransform::ADAPTATION),
+            ColorSpaceTransform::ADAPTATIONS,
+        )),
+        EffectValue::SatRolloffStart => Some((
+            t.sat_rolloff_start
+                .get_or_insert(ColorSpaceTransform::SAT_ROLLOFF_START),
+            ColorSpaceTransform::SAT_ROLLOFF_STARTS,
+        )),
+        EffectValue::SatRolloffLimit => Some((
+            t.sat_rolloff_limit
+                .get_or_insert(ColorSpaceTransform::SAT_ROLLOFF_LIMIT),
+            ColorSpaceTransform::SAT_ROLLOFF_LIMITS,
+        )),
+        EffectValue::SaturationKnee => Some((
+            t.saturation_knee
+                .get_or_insert(ColorSpaceTransform::SATURATION_KNEE),
+            ColorSpaceTransform::SATURATION_KNEES,
+        )),
+        EffectValue::SaturationMax => Some((
+            t.saturation_max
+                .get_or_insert(ColorSpaceTransform::SATURATION_MAX),
+            ColorSpaceTransform::SATURATION_MAXES,
         )),
         _ => None,
     }
@@ -274,7 +302,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 234] = [
+    pub const ALL: [EffectValue; 240] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -348,7 +376,13 @@ impl EffectValue {
         EffectValue::MediumDetails,
         EffectValue::LargeDetails,
         EffectValue::SharpenChroma,
+        EffectValue::MaxInput,
         EffectValue::MaxOutput,
+        EffectValue::Adaptation,
+        EffectValue::SatRolloffStart,
+        EffectValue::SatRolloffLimit,
+        EffectValue::SaturationKnee,
+        EffectValue::SaturationMax,
         EffectValue::YSize,
         EffectValue::Level,
         EffectValue::SoftEdge,
@@ -1698,6 +1732,23 @@ mod tests {
     #[test]
     fn a_vignette_has_nine_values_and_the_blend() {
         assert_eq!(EffectType::Vignette.made().values().len(), 10);
+    }
+
+    #[test]
+    fn a_color_space_transform_has_seven_sliders_and_the_blend() {
+        assert_eq!(
+            EffectType::ColorSpaceTransform.made().values(),
+            vec![
+                EffectValue::Blend,
+                EffectValue::MaxInput,
+                EffectValue::MaxOutput,
+                EffectValue::Adaptation,
+                EffectValue::SatRolloffStart,
+                EffectValue::SatRolloffLimit,
+                EffectValue::SaturationKnee,
+                EffectValue::SaturationMax,
+            ]
+        );
     }
 
     #[test]

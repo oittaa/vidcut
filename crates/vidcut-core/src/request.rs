@@ -12199,6 +12199,14 @@ pub struct KindChange {
     /// output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone_mapping: Option<TransformToneMapping>,
+    /// Whether `max_input` sets the input peak luminance of a Color Space
+    /// Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_max_input: Option<bool>,
+    /// The input peak luminance of a Color Space Transform in nits, from 48 to
+    /// 10000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_input: Option<f64>,
     /// Whether `max_output` sets the top of a Color Space Transform's
     /// output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -12207,9 +12215,29 @@ pub struct KindChange {
     /// 10000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output: Option<f64>,
+    /// The mid-tone anchor of a Color Space Transform in nits, from 0.01 to
+    /// 500.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptation: Option<f64>,
+    /// The luminance in nits where `saturation_preserving` begins to lower
+    /// saturation, from 1 to 500.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sat_rolloff_start: Option<f64>,
+    /// The luminance in nits where `saturation_preserving` reaches neutral
+    /// gray, from 500 to 20000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sat_rolloff_limit: Option<f64>,
     /// What a Color Space Transform does to colors outside the output gamut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gamut_mapping: Option<TransformGamutMapping>,
+    /// The saturation level where `saturation_compression` begins to compress,
+    /// from 0.5 to 1.2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saturation_knee: Option<f64>,
+    /// The top compressed saturation of `saturation_compression`, from 0.5 to
+    /// 1.2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saturation_max: Option<f64>,
     /// Whether a Color Space Transform applies the OOTF of its output gamma.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forward_ootf: Option<bool>,
