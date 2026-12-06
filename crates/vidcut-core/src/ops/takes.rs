@@ -1,6 +1,8 @@
-use super::{Edge, Source, check_source, lead_sound, locate, trim_across, trim_one};
+use super::{
+    Edge, Source, check_source, keys_by, lead_sound, locate, take_out, trim_across, trim_one,
+};
 use crate::error::{Error, Result};
-use crate::model::{Clip, Project, Take, TakeSource, Takes};
+use crate::model::{Clip, ClipAudio, Project, Take, TakeSource, Takes};
 
 fn selector(p: &Project, id: &str) -> Result<(usize, usize, Takes)> {
     let (ti, ci) = locate(p, id)?;
@@ -75,11 +77,42 @@ pub fn create(p: &mut Project, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn tried(c: &Clip, s: &TakeSource) -> Clip {
+fn sound_of(p: &Project, x: &Clip, kept: Option<ClipAudio>) -> Option<ClipAudio> {
+    match (&x.compound, kept) {
+        (Some(_), _) => None,
+        (None, Some(a)) => Some(a),
+        (None, None) => p.media(&x.media).map(|m| lead_sound(m, 0)),
+    }
+}
+
+fn streamed(p: &Project, x: &Clip) -> Result<()> {
+    let (Some(a), Some(m)) = (&x.audio, p.media(&x.media)) else {
+        return Ok(());
+    };
+    if a.stream as usize >= m.info.audio.len() {
+        return Err(Error::invalid(format!(
+            "{} has no audio stream {} for {}",
+            m.name, a.stream, x.id
+        )));
+    }
+    let held = u32::from(m.info.stream_channels(a.stream));
+    match a.channels.iter().find(|&&ch| ch >= held) {
+        Some(ch) => Err(Error::invalid(format!(
+            "{} has no channel {ch} in audio stream {} for {}",
+            m.name, a.stream, x.id
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn tried(p: &Project, c: &Clip, s: &TakeSource) -> Clip {
     let mut t = c.clone();
     s.clone().put(&mut t);
     t.duration = s.duration;
     t.speed = None;
+    if !t.video {
+        t.audio = sound_of(p, &t, c.audio.clone());
+    }
     t
 }
 
@@ -91,16 +124,12 @@ fn heard(p: &Project, sound: &Clip, picture: &Clip) -> Clip {
     x.phase = picture.phase;
     x.source_in = picture.source_in;
     x.duration = picture.duration;
-    x.audio = match (&x.compound, sound.audio.clone()) {
-        (Some(_), _) => None,
-        (None, Some(a)) => Some(a),
-        (None, None) => p.media(&x.media).map(|m| lead_sound(m, 0)),
-    };
+    x.audio = sound_of(p, &x, sound.audio.clone());
     x
 }
 
 fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
-    let t = tried(c, s);
+    let t = tried(p, c, s);
     let (picture, sound) = match (&s.compound, s.adjustment) {
         (_, true) => (true, false),
         (Some(cid), false) => {
@@ -137,6 +166,7 @@ fn fits(p: &Project, c: &Clip, s: &TakeSource) -> Result<bool> {
         )));
     }
     check_source(p, &t)?;
+    streamed(p, &t)?;
     Ok(sound)
 }
 
@@ -148,10 +178,12 @@ fn fits_all(p: &Project, c: &Clip, s: &TakeSource) -> Result<()> {
             "the take has no sound for the linked sound clip",
         ));
     }
-    let t = tried(c, s);
+    let t = tried(p, c, s);
     for id in heard_by {
         if let Some(x) = p.clip(&id) {
-            check_source(p, &heard(p, x, &t))?;
+            let x = heard(p, x, &t);
+            check_source(p, &x)?;
+            streamed(p, &x)?;
         }
     }
     Ok(())
@@ -271,10 +303,19 @@ pub fn select(p: &mut Project, id: &str, n: usize) -> Result<()> {
         false => new.duration.min(takes.length),
     };
     let ripple = takes.ripple;
+    let by = new.source_in - c.source_in;
     new.put(&mut c);
+    if !c.video {
+        c.audio = sound_of(p, &c, c.audio.clone());
+    }
+    keys_by(&mut c, by);
     c.takes = Some(takes);
     p.tracks[ti].clips[ci] = c;
     follow(p, id, &offsets)?;
+    for (s, _) in &offsets {
+        let (ti, ci) = locate(p, s)?;
+        keys_by(&mut p.tracks[ti].clips[ci], by);
+    }
     resize(p, id, len, ripple)
 }
 
@@ -305,6 +346,9 @@ pub fn slip(p: &mut Project, id: &str, n: usize, by: i64) -> Result<()> {
         let was = c.source_in;
         c.walk(by);
         takes.out += c.source_in - was;
+        let mut whole = c.clone();
+        whole.duration = takes.frames(&c);
+        check_source(p, &whole)?;
         c.takes = Some(takes);
         check_source(p, &c)?;
         p.tracks[ti].clips[ci] = c;
@@ -315,7 +359,7 @@ pub fn slip(p: &mut Project, id: &str, n: usize, by: i64) -> Result<()> {
         .source
         .clone()
         .expect("a take not in use has its frames");
-    let mut t = tried(&c, &s);
+    let mut t = tried(p, &c, &s);
     t.walk(by);
     check_source(p, &t)?;
     takes.list[n - 1].source = Some(TakeSource::of(&t, s.duration));
@@ -330,12 +374,40 @@ pub fn set_ripple(p: &mut Project, id: &str, on: bool) -> Result<()> {
         return store(p, id, takes);
     }
     takes.ripple = on;
-    let len = match on {
-        true => takes.frames(&c),
-        false => takes.frames(&c).min(takes.length),
+    let (len, gap) = match on {
+        true => (takes.frames(&c), takes.length - c.duration),
+        false => (takes.frames(&c).min(takes.length), 0),
     };
     store(p, id, takes)?;
-    resize(p, id, len, true)
+    resize(p, id, len, true)?;
+    let room = closed(p, id, gap);
+    let (ti, ci) = locate(p, id)?;
+    if let Some(t) = p.tracks[ti].clips[ci].takes.as_mut() {
+        t.length -= room;
+    }
+    Ok(())
+}
+
+fn closed(p: &mut Project, id: &str, gap: i64) -> i64 {
+    if gap < 1 {
+        return 0;
+    }
+    let end = p.clip(id).map_or(0, Clip::end);
+    let homes: Vec<String> = (std::iter::once(id.to_string()).chain(sounds(p, id)))
+        .filter_map(|x| p.find_clip(&x).map(|(ti, _)| p.tracks[ti].id.clone()))
+        .collect();
+    let room = (p.tracks.iter())
+        .filter(|t| homes.contains(&t.id))
+        .flat_map(|t| &t.clips)
+        .filter(|x| x.end() > end)
+        .map(|x| (x.start - end).max(0))
+        .fold(gap, i64::min);
+    if room > 0 {
+        take_out(p, end, end + room, true, |t| {
+            homes.contains(&t.id) || t.sync_lock
+        });
+    }
+    room
 }
 
 pub fn finalize(p: &mut Project, id: &str) -> Result<()> {

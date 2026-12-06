@@ -284,6 +284,9 @@ The Edit page has them (p. 1050).
   - `take.add` uses the marks of the source, else all of it. `range` picks another part.
   - A take is media or a compound clip of the Media Pool.
   - At a switch, the clip and its linked sound keep their clip color.
+  - At a switch, the keyframes of the clip and of its linked sound keep their place in the take selector.
+  - Ripple Take on after a shorter take closes the gap after the clip. The clips after it move on the tracks of the clip and on the tracks with Sync Lock.
+  - A take is refused when its media has no audio stream or channel that a sound clip of the take selector uses.
   - The Clip menu and the context menu of a clip have Take Selector and Finalize Take on the Edit page.
   - An OTIO file holds the take in use as a plain clip, as Resolve writes it. The `vidcut` metadata of that clip holds the takes, the take in use and Ripple Take.
 

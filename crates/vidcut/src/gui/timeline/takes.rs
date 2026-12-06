@@ -19,6 +19,7 @@ pub struct TakePanel {
     pub picked: Option<usize>,
     pub rect: Rect,
     pub slipping: Option<(usize, f32)>,
+    pub seen: bool,
 }
 
 fn label(p: &Project, s: &TakeSource) -> String {
@@ -55,6 +56,7 @@ impl Workspace {
             picked: None,
             rect: Rect::NOTHING,
             slipping: None,
+            seen: c.takes.is_some(),
         });
     }
 
@@ -116,15 +118,21 @@ impl Workspace {
         let Some(mut panel) = self.timeline.takes.take() else {
             return;
         };
-        let Some(c) = p.clip(&panel.clip).filter(|c| c.takes.is_some()) else {
-            if p.clip(&panel.clip).is_some() {
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let clip = p.clip(&panel.clip);
+        let Some(c) = clip.filter(|c| c.takes.is_some()) else {
+            if clip.is_some() && !panel.seen && !escape {
                 self.timeline.takes = Some(panel);
             }
             return;
         };
+        panel.seen = true;
         let Some(row) = (p.find_clip(&c.id)).and_then(|(ti, _)| layout.lower.get(&p.tracks[ti].id))
         else {
             self.timeline.takes = Some(panel);
+            if escape {
+                self.close_takes(p);
+            }
             return;
         };
         let takes = c.takes.as_ref().expect("a take selector");
@@ -144,7 +152,7 @@ impl Workspace {
         };
         let rect = Rect::from_min_size(pos2(left, top), vec2(right - left, height));
         panel.rect = rect;
-        let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut close = escape;
         let mut sent = Vec::new();
         let id = egui::Id::unique("take-selector");
         egui::Area::new(id)

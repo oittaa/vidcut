@@ -472,15 +472,23 @@ Take selectors:
 - `Clip::takes` holds the takes of a take selector (`Takes`). The clip itself is the take in use, and its `Take` has no `TakeSource`.
   - Playback, the render and the edits see a plain clip. They need no case for take selectors.
   - `ops::takes::select` puts the frames of the clip into its `Take`, and the frames of the new take into the clip (`TakeSource::put`).
-  - `trim_one` then gives the clip the length of the new take, with `Takes::ripple` as the ripple.
+  - The clip then gets the length of the new take. With `Takes::ripple` off, a longer take gets `Takes::length`.
+  - With `Takes::ripple` on, `trim_across` moves the clips after it. With it off, `trim_one` moves nothing.
+  - `ops::takes::select` moves the keyframes of the clip and of its linked sound clips by the change of `Clip::source_in`. They then keep their place in the take selector.
 - `Takes::length` is the length of the take selector, and `Takes::out` is the end of the take in use.
   - `Takes::shown` is the length of the clip after the last take request. When the clip has another length, `ops::takes` reads a trim at the next take request.
   - With `Takes::ripple` on, a trim does not change `Takes::length`. When Ripple Take goes off, the clip gets that length again.
+  - When Ripple Take goes on, `ops::takes::set_ripple` closes the gap between the clip and `Takes::length`. It moves the clips after it on the tracks of the clip and on the tracks with Sync Lock.
+  - `Takes::length` then gets shorter by the closed gap. A longer take with Ripple Take off then writes over no clip.
 - The linked sound clips follow the picture: its media, its source position and its length (`ops::takes`).
   - A compound clip with no sound can be the take of a picture with linked sound. The sound clips then hold that compound clip.
+  - A sound clip with a compound clip as its take has no `ClipAudio`. With media, it keeps its `ClipAudio`, else it gets the first sound track of the media.
+  - A take is refused when its media has no audio stream or channel that a sound clip uses.
 - `Project::is_used` and `Project::is_compound_used` also see the takes (`Clip::take_sources`, `Clip::compound_refs`). A removed item that a take uses stays.
 - `ops::takes::problem` checks the takes of each clip in `validate::violations`.
 - The GUI draws an open take selector over its clip (`TakePanel`). While it is open, the timeline takes no clicks.
+  - `TakePanel::seen` is on after the clip has takes. When the clip then has no takes, for example after an undo, the panel closes.
+  - Escape closes the panel also before the clip has takes.
 - OTIO export puts the `Takes` of a clip in its `vidcut` metadata. Only the import of a vidcut project keeps them (`ops::takes::kept`).
 
 Nested timelines:
