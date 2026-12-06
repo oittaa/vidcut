@@ -24,12 +24,15 @@
 - Timeline > Playback post-roll (p. 826).
 - A drag of the source destination controls, and their keys (pp. 896–897).
 - The keys of Auto Select and Lock: Option-F1 to F9, Option-Shift-1 to 9 and Option-Shift-F1 to F9 (pp. 905–907).
-- Auto Select in the gap delete, Mark Clip, Match Frame, Paste, the gap keys and the selection of edits (p. 906).
+- Auto Select in the gap delete, Mark Clip, the gap keys and the selection of edits (p. 906).
 - The track color in the Mixer and the audio meters (p. 823).
 - Decide on the edit buttons of the Cut page under the Media Pool of the Edit page.
 - The preference "Timeline overlay retains the last performed action" (p. 820).
 - Measure a drop from the Media Pool with Ctrl or Shift held.
-- Split marks and preview marks (pp. 973–974, 977).
+- Split marks: the Mark Split keys and menu, the clear keys, and the edit rules (pp. 882, 977).
+- Measure Show Preview Marks in a new project.
+- Measure an edit with an implied timeline In before frame 0.
+- Measure the preview mark of an implied source In before the start of the media.
 - The gap delete of the Edit page ripples only the tracks with Sync Lock on (p. 912).
 - Insert of the Edit page: with both controls off on the destination tracks, V2 and A2 stay, also with their own controls on.
 - Measure more drops above the top video track with an audio track of the number of the new video track.
@@ -57,11 +60,9 @@
 - Measure an Alt-drag on the volume overlay: whether it changes the level of the new keyframe, or only its time (p. 1113).
 - Measure which clip takes the volume keyframes that are copied on the timeline and pasted (p. 1113).
 - The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
-- Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1031–1033).
-- Clear All in the Flag dropdown of the toolbar, to take the flags off the selected clips (p. 1012).
+- The preference "Prioritize pasting to the in and out range": Cut, Copy and Paste with the timeline In and Out (pp. 953–954).
 - Measure the first current color of the Flag button.
 - Measure whether an OTIO file keeps the flags of a clip.
-- Option and a double-click on a clip open a match frame of the clip (p. 947).
 - Take selectors (pp. 1050–1051).
 - Nested timelines in the Source Viewer: a double-click, a drag into it, In and Out, and Swap Timeline and Source Viewer (p. 1056).
 - In and Out of a timeline in the Filmstrip (p. 1056).

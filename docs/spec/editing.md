@@ -127,7 +127,8 @@
     - A clear of the marks in the GUI changes nothing. `viewer.marks.clear` answers with an error.
   - vidcut: with the Trim tool, a new In or Out sends `viewer.marks.set` with `ripple`. It ripples as a drag of the Trim tool does (§8.6).
   - vidcut: the viewer of a clip at another speed steps by frames of the file. A new In or Out of such a clip is refused ([todo](../todo/edit-page.md)).
-  - vidcut: Shift-V and Enter do not open the clip yet. Option and a double-click do not open a match frame yet ([todo](../todo/edit-page.md)).
+  - vidcut: Shift-V and Enter do not open the clip yet ([todo](../todo/edit-page.md)).
+  - vidcut: Alt and a double-click open a match frame ([§4.4](viewer.md#44-inout-pp-691693-700-882-973974)).
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
   - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer shows its waveforms ([layout](layout.md)).
   - vidcut opens no compound clip and no generator.
@@ -190,7 +191,13 @@
   - On the Cut page, a clip from V1 is pasted as an insert on V1 and A1. The later clips move by the length of the paste.
     - A clip on V2 after the playhead moves with V1. A clip on V2 over the playhead keeps its place, and it is not cut.
   - On the Cut page, a clip from V2 is pasted on V2 as an overwrite. V1 does not move.
-  - Auto Select on or off does not change the paste on either page.
+  - On the Edit page, Auto Select can be off on a track. Then the paste goes to the lowest track of each kind with Auto Select on (p. 954).
+    - With Auto Select off on all tracks, the paste makes a new video track above the others and a new audio track below the others. The new tracks have Auto Select on.
+    - One undo takes out the paste and the new tracks.
+    - Option and a click on the Auto Select of V2 turn Auto Select off on the other video tracks only. Then the picture goes to V2, and the sound to A1.
+  - On the Cut page, Auto Select does not change the paste.
+  - vidcut: each kind of track follows its own Auto Select controls. With Auto Select on for all video tracks, the picture stays on its tracks.
+  - vidcut: clips from more than one track of a kind keep their distance in track numbers. A track that does not exist yet is made.
   - After each paste, the playhead is at the latest end of the pasted clips, also when that clip is on V2. The pasted clips are selected, and the clips selected before are not.
   - With a clip selected, Paste does what it does with nothing selected.
   - On the Edit page, a paste past the end of the timeline leaves a gap before the pasted clips.
@@ -214,6 +221,20 @@
   - A new audio track is stereo.
   - The clipboard stays when another timeline opens.
   - On the other pages, the paste overwrites.
+- Edit > Ripple Cut (Ctrl+Shift+X) cuts the selected clips and closes their gap (p. 953).
+  - The clips on the tracks with Auto Select on move back to fill the gap.
+  - A track ripples when Auto Select or Sync Lock is on. It stays only when both are off.
+  - vidcut: a clip of a rippled track inside the cut range goes. It is not on the clipboard.
+  - vidcut: `edit.cut` with `across` does it. The playhead moves as after Delete on the Edit page (§8.4).
+- Edit > Paste Insert (Ctrl+Shift+V) pastes the copied clips as an insert at the playhead (p. 953).
+  - The clips after the playhead move right to make room.
+  - The clips go to their tracks by the Auto Select rule of Paste. With Auto Select off on V1, the picture goes to V2 and the sound to A1.
+  - A track with Sync Lock on and Auto Select off opens too. Its clip at the playhead is cut, and the part after it moves right. A gap stays.
+  - The pasted clips are selected. The playhead goes to the end of the paste. One undo takes back the paste.
+  - vidcut: each unlocked track with Auto Select or Sync Lock on opens at the playhead. A track that takes a pasted clip opens too.
+  - vidcut: the room is the length from the start of the first copied clip to the end of the last.
+  - vidcut: `edit.paste` with `insert` and `across` does it.
+- vidcut: the Edit menu has Cut, Copy, Paste, Ripple Cut and Paste Insert. Ripple Cut and Paste Insert act only on the Edit page.
 
 ### 8.4 Delete (pp. 721, 724–725)
 - Delete removes the selected clips.
@@ -249,8 +270,8 @@
     - Delete moves the playhead the same way, but not before the start of the first removed clip in the timeline.
     - A clip of another track over the gap makes the closed range shorter. The playhead moves by the length of the closed range.
     - Where no frames go out, the playhead stays. An example is a clip over Track 1.
-  - vidcut: `edit.delete` with `across`, `edit.delete_range`, `edit.close_gap` and `edit.delete_gaps` move the playhead by the rule of the Edit page.
-    - `edit.delete` without `across` and `edit.cut` move it by the rule of the Cut page, also on the other pages.
+  - vidcut: `edit.delete` and `edit.cut` with `across`, `edit.delete_range`, `edit.close_gap` and `edit.delete_gaps` move the playhead by the rule of the Edit page.
+    - `edit.delete` and `edit.cut` without `across` move it by the rule of the Cut page, also on the other pages.
 - **With a locked track, two tracks, a gap or an edit:**
   - A ripple Delete does not move or cut a locked track.
     - The other tracks do what they do with no lock.
@@ -560,7 +581,9 @@
   - vidcut: `media.flags.add` and `media.flags.clear` add and remove flags, on media or on the media of timeline clips.
   - vidcut: `gui.timeline` sets `flag_color`, the current color, and `hidden_flags`, the colors that View > Show Flags hides.
   - vidcut: G adds a flag of the current flag color. The current flag color is Blue at first.
-  - vidcut: the toolbar has no Flag button yet, and the Edit Index has no Show Flags filter ([todo](../todo/edit-page.md)).
+  - vidcut: the Flag button is after Position Lock on the toolbar of the Edit page. It shows the current color.
+  - vidcut: the dropdown has Clear All, then the colors. The current color is marked.
+  - vidcut: the Edit Index has no Show Flags filter yet ([todo](../todo/edit-page.md)).
 
 ### 8.10 Undo (pp. 651–652)
 - Ctrl+Z undoes, and Ctrl+Shift+Z redoes. The number of steps has no limit.

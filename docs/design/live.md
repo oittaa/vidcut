@@ -372,6 +372,12 @@ The bar and the Jobs button:
   - With `idle`, `viewer_body` sends no request and changes no state of the viewer with the focus. The picture is `Workspace::other_picture`.
   - A cover over the idle viewer is its last widget. Thus it takes each click and drag, and the controls under it do not act.
   - A press on the cover sends `viewer.set`. Why: the requests of the controls act on the viewer with the focus.
+- `Workspace::implied_mark` gives the point that three marked points imply (`ops::implied::implied`). It reads the source clip of the Source Viewer, also while the timeline has the focus.
+  - It gives no point outside the media or before frame 0. Go to In and Go to Out use `ops::implied::reached`, also with Show Preview Marks off. It moves such a point to the nearest frame.
+  - `Workspace::preview_mark` gives it only with `preview_marks` on. `paint::ruler` and the scroll area of the Source Viewer draw it with `paint::preview_mark`.
+  - A drag of a preview mark (`Gesture::PreviewMark`, `Drag::PreviewMark`) sends one mark request for the opposite point. `ops::implied::retimed` gives that point.
+  - In the jog bar, the preview mark comes before an In or Out handle at the same distance. Without a set mark, a handle is at frame 0 or at the end of the media, where a preview mark often is.
+  - `marks.get` with `media` gives the same point from `ops::implied::implied`.
 - `audio_track_view` draws the Audio Track mode of the Source Viewer. `EditPage::audio_track` holds the mode, and `EditPage::audio_zoom` holds the zoom.
   - The mode is not a `ViewerMode`. The player keeps the source mode, and only the drawing changes. Why: the mode shows the sound of the same open clip.
   - The waveforms come from `Snapshot::waveforms`, as on the timeline.
@@ -713,6 +719,17 @@ The bar and the Jobs button:
   - The answer gives the marks after the trim, also when nothing changes.
   - `Workspace::set_viewer_marks` adds `alone` when Linked Selection is off. With the Trim tool of the Edit page, it adds `ripple`.
   - `Snapshot::viewer_marks` also gives these marks, while the file of the clip is open. `Workspace::marked_range` gives them to an edit and to a drag from the viewer.
+- `viewer.match_frame` is Match Frame ([spec §4.4](../spec/viewer.md#44-inout-pp-691693-700-882-973974)). `Live::match_frame` matches from the timeline, and `Live::match_to_timeline` from the Source Viewer.
+  - `ops::match_frame::target` picks the clip: a selected clip at the playhead on any track first, then the first clip in the order of `ranked`.
+  - `ranked` gives the tracks with Auto Select on: the video tracks from the top, then the audio tracks from A1.
+  - `ops::match_frame::source_of` gives the file or the compound clip, the frame and the marks. With `inner`, it goes down to the clip inside a compound clip.
+  - `Live::show_match` sends the marks as `media.marks.set`. Then `Live::load_source` or `Live::load_compound` opens the source at the frame.
+  - `Live::match_inside` does Match Frame to Source Clip from the Source Viewer, with `ops::match_frame::inside`.
+  - With a compound clip in the Source Viewer, `ops::match_frame::in_compound` looks inside it first.
+  - `ops::match_frame::on_timeline` and `compound_on_timeline` look for the source frame on the timeline. Each clip of the file gives its first frame that shows it.
+  - F, the Match Frame button of each viewer (`Transport::MatchFrame`) and Alt with a double-click on a clip send it. Clip > Match Frame to Source Clip sends it with `inner`.
+- `gui::clipboard` gives Cut, Copy, Paste, Ripple Cut and Paste Insert to the keys and to the Edit menu (`Workspace::clip_selection`, `Workspace::paste_clips`).
+- `Workspace::flag_tool` draws the Flag button of the toolbar and its dropdown. The dropdown sets `flag_color` and sends `media.flags.clear`.
 
 **Pictures.**
 

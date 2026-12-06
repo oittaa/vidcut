@@ -3799,6 +3799,17 @@ fn moved(playhead: Option<i64>, to: impl FnOnce(i64) -> i64) -> Value {
     }
 }
 
+fn deleted_playhead(playhead: Option<i64>, taken: &[(i64, i64)], held: bool) -> Value {
+    match held {
+        true => moved(playhead, |t| {
+            (taken.iter())
+                .find(|&&(a, b)| a <= t && t < b)
+                .map_or(t, |&(a, _)| a)
+        }),
+        false => past_cuts(playhead, taken),
+    }
+}
+
 fn past_cuts(playhead: Option<i64>, taken: &[(i64, i64)]) -> Value {
     moved(playhead, |t| ops::past_cuts(t, taken))
 }
@@ -4980,12 +4991,7 @@ fn edited(
             let taken =
                 ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift, *across))?;
             match across {
-                true if held => moved(playhead, |t| {
-                    (taken.iter())
-                        .find(|&&(a, b)| a <= t && t < b)
-                        .map_or(t, |&(a, _)| a)
-                }),
-                true => past_cuts(playhead, &taken),
+                true => deleted_playhead(playhead, &taken, held),
                 false => moved(playhead, |t| ops::back_by(t, &taken, first)),
             }
         }
@@ -5727,14 +5733,20 @@ fn edited(
             range,
             cues,
             lift,
+            across,
         } => match (clips, range, cues) {
             (Some(clips), None, None) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let copied = ops::copy_clips(p, &ids)?;
                 let compounds = ops::compound::copied_compounds(p, &copied);
-                let taken = ops::delete(p, &ids, *lift, false)?;
+                let held = *across && ops::position_held(p);
+                let taken = ops::delete(p, &ids, *lift, *across)?;
                 let mut out = copied_json(p, copied, compounds);
-                if let Some(to) = moved(playhead, |t| ops::back_by(t, &taken, 0)).get("playhead") {
+                let to = match across {
+                    true => deleted_playhead(playhead, &taken, held),
+                    false => moved(playhead, |t| ops::back_by(t, &taken, 0)),
+                };
+                if let Some(to) = to.get("playhead") {
                     out["playhead"] = to.clone();
                 }
                 out
@@ -5761,6 +5773,7 @@ fn edited(
             at,
             insert,
             all_tracks,
+            across,
             duration,
             clear_marks,
             fps,
@@ -5795,13 +5808,17 @@ fn edited(
             if let Some(r) = rates {
                 ops::conform::clips(p, &mut clips, r);
             }
-            let clips = match duration {
+            let mut clips = match duration {
                 Some(d) => ops::cut_to(&clips, length(p, d)?),
                 None => clips,
             };
+            if !*insert || *across {
+                ops::auto_select_tracks(p, &mut clips);
+            }
             let from_main = clips.iter().any(|c| c.track == ops::MAIN);
             let before = ops::automation::Before::of(p);
             let ids = match (*insert, from_main, *all_tracks) {
+                (true, _, _) if *across => ops::paste_across(p, &clips, at)?,
                 (true, true, _) => ops::paste_insert(p, &clips, at)?,
                 (true, false, true) => ops::paste_open_all(p, &clips, at)?,
                 _ => ops::paste(p, &clips, at)?,
@@ -13878,9 +13895,35 @@ pub fn query(
                     .collect::<Vec<_>>()
             )
         }
-        Request::MarksGet {} => {
+        Request::MarksGet { media } => {
             let mark = |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": tc(f) }));
-            json!({ "in": mark(p.marks.mark_in), "out": mark(p.marks.mark_out) })
+            let mut out = json!({ "in": mark(p.marks.mark_in), "out": mark(p.marks.mark_out) });
+            if let Some(media) = media {
+                let m = p
+                    .pooled(media)
+                    .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
+                let clip =
+                    |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": p.clip_timecode(m, f) }));
+                out["source"] =
+                    json!({ "in": clip(m.marks.mark_in), "out": clip(m.marks.mark_out) });
+                out["preview"] = match ops::implied::implied(p, m, &m.marks) {
+                    Some(i) => {
+                        let (name, at) = match i {
+                            ops::implied::Implied::TimelineIn(f) => ("timeline_in", tc(f)),
+                            ops::implied::Implied::TimelineOut(f) => ("timeline_out", tc(f)),
+                            ops::implied::Implied::SourceIn(f) => {
+                                ("source_in", p.clip_timecode(m, f))
+                            }
+                            ops::implied::Implied::SourceOut(f) => {
+                                ("source_out", p.clip_timecode(m, f))
+                            }
+                        };
+                        json!({ "mark": name, "frame": i.frame(), "tc": at })
+                    }
+                    None => Value::Null,
+                };
+            }
+            out
         }
         Request::HistoryGet { .. } => json!({
             "undo": history.undo.iter().rev().collect::<Vec<_>>(),

@@ -20,11 +20,13 @@ pub mod grade_masks;
 pub mod grade_mattes;
 pub mod grade_versions;
 pub mod grade_windows;
+pub mod implied;
 pub mod index;
 pub mod input_sizing;
 pub mod inserts;
 pub mod keyframes;
 pub mod linked;
+pub mod match_frame;
 pub mod motion;
 pub mod nested;
 pub mod normalize;
@@ -4396,6 +4398,47 @@ fn paste_room(p: &Project, clips: &[TrackClip], at: i64) -> Result<i64> {
 pub fn paste_open_all(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
     let len = paste_room(p, clips, at)?;
     open_all(p, at, len, |_| true);
+    paste(p, clips, at)
+}
+
+pub fn auto_select_tracks(p: &Project, clips: &mut [TrackClip]) {
+    for kind in [TrackKind::Video, TrackKind::Audio] {
+        let all = p.tracks_of(kind);
+        if all.iter().all(|&ti| p.tracks[ti].auto_select) {
+            continue;
+        }
+        let mark = tracks::prefix(kind);
+        let number = |id: &str| id.strip_prefix(mark).and_then(|n| n.parse::<usize>().ok());
+        let Some(low) = clips.iter().filter_map(|c| number(&c.track)).min() else {
+            continue;
+        };
+        let base = (all.iter().map(|&ti| &p.tracks[ti]))
+            .filter(|t| t.auto_select)
+            .map(Track::number)
+            .min()
+            .unwrap_or(all.len() + 1);
+        for c in clips.iter_mut() {
+            if let Some(n) = number(&c.track) {
+                c.track = format!("{mark}{}", base + n - low);
+            }
+        }
+    }
+}
+
+pub fn paste_across(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
+    compound::check_no_cycle(p, clips)?;
+    let first = clips.iter().map(|c| c.clip.start).min();
+    let end = clips.iter().map(|c| c.clip.end()).max();
+    let (Some(first), Some(end)) = (first, end) else {
+        return Err(Error::usage("nothing to paste"));
+    };
+    if at < 0 {
+        return Err(Error::invalid("paste position before 0"));
+    }
+    let takes: Vec<&str> = clips.iter().map(|c| c.track.as_str()).collect();
+    open_all(p, at, end - first, |t| {
+        takes.contains(&t.id.as_str()) || t.sync_lock || t.auto_select
+    });
     paste(p, clips, at)
 }
 

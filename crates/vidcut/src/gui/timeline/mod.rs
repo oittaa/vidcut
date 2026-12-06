@@ -21,6 +21,7 @@ use vidcut_core::model::{
     ADAPTIVE_MOST, Clip, ClipCache, ClipRetime, Ease, PictureTool, PictureTransition, Project,
     Speed, Track, TrackFormat, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
 };
+use vidcut_core::ops::implied::Implied;
 use vidcut_core::ops::{self, Edge, MAIN};
 use vidcut_core::render_cache::Part;
 use vidcut_core::request::{ClipView, EditTool, Page, ViewerMode};
@@ -355,6 +356,7 @@ pub struct Options {
     pub extend_beyond: bool,
     pub exclusive_solo: bool,
     pub multiview: bool,
+    pub preview_marks: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
 }
@@ -387,6 +389,7 @@ impl Default for Options {
             extend_beyond: false,
             exclusive_solo: false,
             multiview: true,
+            preview_marks: true,
             flag_color: ops::MARKER_COLORS[0].to_string(),
             hidden_flags: Vec::new(),
         }
@@ -1337,6 +1340,10 @@ impl Workspace {
             ..assets
         };
         let look = self.look();
+        let preview_mark = (self.preview_mark(drawn))
+            .map(|(_, i)| i)
+            .filter(|i| i.on_timeline())
+            .map(|i| i.frame());
         let smart = (end > 0).then(|| {
             let at = ops::nearest_edit(drawn, playhead);
             self.timeline.smart.smart(ui.ctx(), drawn, at, playhead)
@@ -1373,6 +1380,7 @@ impl Workspace {
                 &upper_scale,
                 drawn,
                 smart.as_ref(),
+                preview_mark,
                 true,
             );
             paint::cache_line(&painter, upper_ruler, &upper_scale, cache_line);
@@ -1475,6 +1483,7 @@ impl Workspace {
                 &lower_scale,
                 drawn,
                 smart.as_ref(),
+                preview_mark,
                 false,
             );
             paint::cache_line(&ruler_painter, lower_ruler, &lower_scale, cache_line);
@@ -1619,7 +1628,7 @@ impl Workspace {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
                     None
                 }
-                Gesture::Mark { .. } | Gesture::Marker { .. } => {
+                Gesture::Mark { .. } | Gesture::Marker { .. } | Gesture::PreviewMark { .. } => {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     None
                 }
@@ -1657,6 +1666,7 @@ impl Workspace {
             && !on_stripe
             && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
         {
+            let preview = self.preview_mark(&p);
             for (rows, scale, area, ruler) in [
                 (&layout.upper, &upper_scale, upper_rect, upper_ruler),
                 (&layout.lower, &lower_scale, content, lower_ruler),
@@ -1664,7 +1674,7 @@ impl Workspace {
                 if !area.contains(pos) {
                     continue;
                 }
-                if mark_grab(&p, ruler, scale, pos).is_some() {
+                if mark_grab(&p, ruler, scale, pos, preview.as_ref()).is_some() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     continue;
                 }
@@ -1984,6 +1994,7 @@ impl Workspace {
                     T::Snap,
                     T::Linked,
                     T::PositionLock,
+                    T::Flag,
                 ],
                 _ => &[T::Title],
             },
@@ -1994,6 +2005,7 @@ impl Workspace {
                 T::Summary,
                 T::ZoomOut,
                 T::ZoomIn,
+                T::Flag,
                 T::PositionLock,
                 T::Linked,
                 T::Snap,
@@ -2016,6 +2028,7 @@ impl Workspace {
                 T::Summary => 2,
                 T::Insert | T::Overwrite | T::Replace => 3,
                 T::Snap | T::Linked | T::PositionLock => 4,
+                T::Flag => 5,
             },
         };
         ui.horizontal(|ui| {
@@ -2029,6 +2042,7 @@ impl Workspace {
                 T::Insert | T::Overwrite | T::Replace | T::Snap | T::Linked | T::PositionLock => {
                     ws.edit_tools(ui, p, t)
                 }
+                T::Flag => ws.flag_tool(ui),
                 T::Render => ws.render_range_menu(ui),
                 T::Clips => {
                     let r = ui.selectable_label(!ws.export.hide_clips, "Clips");
@@ -3581,10 +3595,12 @@ impl Workspace {
         let (track, what) = hit_rows(p, rows, &scale, press);
         let gesture = if ruler.expand2(vec2(0.0, 2.0)).contains(press) || track.is_none() && !upper
         {
-            mark_grab(p, ruler, &scale, press).unwrap_or(Gesture::Scrub {
-                drag_content: fixed,
-                from: playhead as f64,
-            })
+            mark_grab(p, ruler, &scale, press, self.preview_mark(p).as_ref()).unwrap_or(
+                Gesture::Scrub {
+                    drag_content: fixed,
+                    from: playhead as f64,
+                },
+            )
         } else if let Some(g) = self.cue_gesture(p, rows, &scale, press, upper, mods.command) {
             g
         } else if let Some((track, at, end, x, sound)) = rows.at(press.y).and_then(|r| {
@@ -4264,6 +4280,13 @@ impl Workspace {
                 && let Some(track) = TrackRef::of_clip(p, outgoing)
             {
                 self.open_trim_editor(c.end(), track);
+            } else if let Hit::Clip(id) | Hit::Slip(id) = &what
+                && self.effects_page.page == Page::Edit
+                && ui.input(|i| i.modifiers.alt)
+                && p.clip(id)
+                    .is_some_and(|c| c.compound.is_some() || !c.is_generator())
+            {
+                self.send("viewer.match_frame", json!({ "clip": id }));
             } else if let Hit::Clip(id) | Hit::Slip(id) = &what
                 && self.effects_page.page == Page::Edit
                 && p.clip(id).is_some_and(|c| {
@@ -6418,6 +6441,7 @@ impl Workspace {
         o.minimize_subtitles = set.minimize_subtitles.unwrap_or(o.minimize_subtitles);
         o.exclusive_solo = set.exclusive_solo.unwrap_or(o.exclusive_solo);
         o.multiview = set.multiview.unwrap_or(o.multiview);
+        o.preview_marks = set.preview_marks.unwrap_or(o.preview_marks);
         if let Some(c) = &set.flag_color {
             o.flag_color.clone_from(c);
         }
@@ -6465,6 +6489,7 @@ impl Workspace {
             minimize_subtitles: o.minimize_subtitles,
             exclusive_solo: o.exclusive_solo,
             multiview: o.multiview,
+            preview_marks: o.preview_marks,
             flag_color: o.flag_color.clone(),
             hidden_flags: o.hidden_flags.clone(),
         }
@@ -6510,7 +6535,13 @@ impl From<Side> for vidcut_core::request::TrimSide {
     }
 }
 
-fn mark_grab(p: &Project, ruler: Rect, scale: &Scale, pos: Pos2) -> Option<Gesture> {
+fn mark_grab(
+    p: &Project,
+    ruler: Rect,
+    scale: &Scale,
+    pos: Pos2,
+    preview: Option<&(String, Implied)>,
+) -> Option<Gesture> {
     let band = Rect::from_x_y_ranges(
         ruler.x_range(),
         ruler.bottom() - MARK_BAND..=ruler.bottom() + 2.0,
@@ -6528,7 +6559,13 @@ fn mark_grab(p: &Project, ruler: Rect, scale: &Scale, pos: Pos2) -> Option<Gestu
     let (is_in, from) = match (p.marks.mark_in, p.marks.mark_out) {
         (Some(i), _) if near(i) => (true, i),
         (_, Some(o)) if near(o) => (false, o),
-        _ => return None,
+        _ => {
+            let (media, implied) = preview.filter(|(_, i)| i.on_timeline() && near(i.frame()))?;
+            return Some(Gesture::PreviewMark {
+                media: media.clone(),
+                implied: *implied,
+            });
+        }
     };
     Some(Gesture::Mark { is_in, from })
 }
@@ -6549,6 +6586,7 @@ enum Toolbar {
     Snap,
     Linked,
     PositionLock,
+    Flag,
     Render,
     Clips,
     Filter,
