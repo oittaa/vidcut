@@ -1,5 +1,6 @@
 pub mod automation;
 pub mod cues;
+pub mod curves;
 pub mod edits;
 pub mod fades;
 pub mod geometry;
@@ -460,6 +461,7 @@ pub struct TimelineView {
     pub landing: Option<(i64, Instant, i64)>,
     pub heard: bool,
     pub layout: Option<Layout>,
+    pub curves: Option<crate::live::CurveEditor>,
     pub tracks: usize,
     pub rev: u64,
     pub sent_trim: Option<SentTrim>,
@@ -543,6 +545,7 @@ impl Default for TimelineView {
             landing: None,
             heard: false,
             layout: None,
+            curves: None,
             tracks: 0,
             rev: 0,
             sent_trim: None,
@@ -983,6 +986,7 @@ impl Workspace {
             waveforms: o.waveforms,
             wave: self.wave_look(),
             below: self.effects_page.page == Page::Edit,
+            curves: self.effects_page.page == Page::Edit,
             target: false,
             fades: self.fades_shown(),
             lanes: self.effects_page.page == Page::Audio,
@@ -1094,11 +1098,16 @@ impl Workspace {
         let p = self.shown_project()?;
         let upper = upper_height(&p, self.one_timeline());
         let edit_rows = self.effects_page.page == Page::Edit;
+        let curve_track = self.curve_track(&p);
+        let room = |t: &Track| match curve_track.as_deref() == Some(t.id.as_str()) {
+            true => curves::BAND,
+            false => 0.0,
+        };
         let rows: f32 = p
             .tracks
             .iter()
             .map(|t| match t.kind {
-                _ if edit_rows => self.row_height(t),
+                _ if edit_rows => self.row_height(t) + room(t),
                 TrackKind::Audio => LOWER_ROWS[2],
                 _ if t.id == MAIN => LOWER_ROWS[0],
                 _ => LOWER_ROWS[1],
@@ -1230,12 +1239,16 @@ impl Workspace {
             _ if t.id == MAIN => LOWER_ROWS[0],
             _ => LOWER_ROWS[1],
         };
-        let edit_height = |t: &Track| self.row_height(t);
+        let curve_track = self.curve_track(shape).filter(|_| !audio_page);
+        let edit_height = |t: &Track| match curve_track.as_deref() == Some(t.id.as_str()) {
+            true => self.row_height(t) + curves::BAND,
+            false => self.row_height(t),
+        };
         let rows_area = Rect::from_min_max(
             pos2(content.left(), lower_ruler.bottom() + 2.0),
             content.max,
         );
-        let lower = match audio_page {
+        let mut lower = match audio_page {
             true => Rows::audio_page(
                 shape,
                 rows_area,
@@ -1259,6 +1272,9 @@ impl Workspace {
                 self.paired_rows(),
             ),
         };
+        if let Some(t) = curve_track.as_deref() {
+            lower.cut(t, curves::BAND);
+        }
         self.timeline.rows_lift = self.timeline.rows_lift.min(lower.overflow(NEW_TRACK_STRIP));
         let rows_clip =
             Rect::from_min_max(pos2(lower_rect.left(), lower.area.top()), lower_rect.max);
@@ -1863,6 +1879,15 @@ impl Workspace {
             let painter = ui.painter_at(if d.upper { upper_rect } else { rows_clip });
             paint::preview(&painter, rows, scale, &p, &d.preview);
             self.drag_tooltip(ui, &d.preview);
+        }
+        if let Some(band) = layout.lower.curve {
+            let scale = layout.lower_scale;
+            let span = (scale.frame(band.left()), scale.frame(band.right()));
+            let head = Rect::from_min_max(
+                pos2(lower_rect.left() + 2.0, band.top()),
+                pos2(lower_rect.left() + HEADER - 4.0, band.bottom()),
+            );
+            self.audio_curves(ui, (band, head), rows_clip.y_range(), span);
         }
         if let Some(rect) = tray {
             let scale = layout.lower_scale;
@@ -4091,6 +4116,14 @@ impl Workspace {
         } else {
             (layout.lower_ruler, &layout.lower, layout.lower_scale)
         };
+        if !upper
+            && resp.clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+            && let Some(id) = self.curve_button_at(p, rows, &scale, pos)
+        {
+            self.toggle_curves(&id);
+            return;
+        }
         let keys = self.timeline.keys.clone();
         let volume = self.volume_shown();
         let on_volume = |pos: Pos2| {

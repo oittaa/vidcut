@@ -99,6 +99,7 @@ pub enum GuiChange {
     Pan(String),
     Leveler(String),
     Insert(String, usize),
+    Curves(CurveEditor),
     Close(GuiPanel),
     ViewerOverlay(Option<bool>),
     Automation(
@@ -266,6 +267,13 @@ pub struct GuiState {
     pub edit_job: Option<String>,
     pub automation_rows: std::collections::BTreeMap<String, vidcut_core::automation::Param>,
     pub automation_pencil: bool,
+    pub curve_editor: Option<CurveEditor>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CurveEditor {
+    pub clip: String,
+    pub curve: vidcut_core::request::SoundCurve,
 }
 
 pub type GuiDone = Box<dyn FnOnce(std::result::Result<GuiState, String>) + Send>;
@@ -4121,11 +4129,27 @@ impl Live {
                 panel: GuiPanel::Insert,
                 track,
                 insert,
+                ..
             } => match (track, insert) {
                 (Some(t), Some(n)) => self.gui_change(vec![GuiChange::Insert(t, n)], |s| json!(s)),
                 _ => Step::Now(Err(Error::usage(
                     "give the track and the number of the insert",
                 ))),
+            },
+            Request::GuiShow {
+                panel: GuiPanel::CurveEditor,
+                clip,
+                curve,
+                ..
+            } => match clip {
+                Some(clip) => self.gui_change(
+                    vec![GuiChange::Curves(CurveEditor {
+                        clip,
+                        curve: curve.unwrap_or_default(),
+                    })],
+                    |s| json!(s),
+                ),
+                None => Step::Now(Err(Error::usage("give the clip of the curve editor"))),
             },
             Request::GuiShow { panel, .. } => {
                 self.gui_change(vec![GuiChange::Show(panel)], |s| json!(s))

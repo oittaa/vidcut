@@ -92,6 +92,7 @@ pub struct Rows {
     pub area: Rect,
     pub bands: Bands,
     pub audio_page: bool,
+    pub curve: Option<Rect>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -349,6 +350,7 @@ impl Rows {
             area,
             bands: Bands::default(),
             audio_page: false,
+            curve: None,
         }
     }
 
@@ -421,6 +423,16 @@ impl Rows {
         self.rows.iter().find(|r| r.track == track)
     }
 
+    pub fn cut(&mut self, track: &str, h: f32) {
+        let Some(row) = self.rows.iter_mut().find(|r| r.track == track) else {
+            return;
+        };
+        let r = row.rect.rect;
+        let split = (r.bottom() - h).max(r.top() + 4.0);
+        row.rect = TrackRect::new(Rect::from_min_max(r.min, pos2(r.right(), split)), 1.0);
+        self.curve = Some(Rect::from_min_max(pos2(r.left(), split + 1.0), r.max));
+    }
+
     pub fn at(&self, y: f32) -> Option<&Row> {
         if y < self.area.top() || y > self.area.bottom() {
             return None;
@@ -431,8 +443,13 @@ impl Rows {
     }
 
     pub fn used(&self) -> f32 {
+        let below = |b: &Row| {
+            self.curve.map_or(b.rect.rect.bottom(), |c| {
+                c.bottom().max(b.rect.rect.bottom())
+            })
+        };
         match (self.rows.first(), self.rows.last()) {
-            (Some(a), Some(b)) => b.rect.rect.bottom() + 1.0 - a.rect.rect.top(),
+            (Some(a), Some(b)) => below(b) + 1.0 - a.rect.rect.top(),
             _ => 0.0,
         }
     }

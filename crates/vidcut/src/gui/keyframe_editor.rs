@@ -7,7 +7,7 @@ use eframe::egui::{
 use egui_phosphor::regular::{
     ARROW_COUNTER_CLOCKWISE, ARROW_SQUARE_OUT, ARROWS_OUT_LINE_HORIZONTAL, BOUNDING_BOX,
     CARET_DOWN, CARET_LEFT, CARET_RIGHT, CHART_LINE, CURSOR, DOTS_THREE, HAND,
-    MAGNIFYING_GLASS_PLUS, PLUS, ROWS, SIDEBAR_SIMPLE, WAVE_SINE,
+    MAGNIFYING_GLASS_PLUS, PLUS, ROWS, SIDEBAR_SIMPLE, WAVE_SINE, X,
 };
 use serde_json::{Value, json};
 use vidcut_core::effect_keys::Keyed;
@@ -21,7 +21,7 @@ use vidcut_core::model::{
 };
 use vidcut_core::ops::keyframes::takes_shape;
 use vidcut_core::ops::picture::has_picture;
-use vidcut_core::request::{EffectParam, KeyParam, LoopType, Page, StepType};
+use vidcut_core::request::{EffectParam, KeyParam, LoopType, Page, SoundCurve, StepType};
 use vidcut_core::validate::{GAIN, PAN};
 
 use super::inspector::{Shape as Frame, key_diamond, shape};
@@ -30,7 +30,7 @@ use super::theme;
 use super::timeline::geometry::SNAP_PX;
 use super::title_browser::LeftTab;
 use super::workspace::{Workspace, dim};
-use crate::live::PlayerId;
+use crate::live::{CurveEditor, PlayerId};
 
 const LABEL: f32 = 182.0;
 const DOT: f32 = 8.0;
@@ -618,6 +618,13 @@ fn effect_value_name(value: EffectValue) -> String {
         })
         .collect::<Vec<String>>()
         .join(" ")
+}
+
+fn sound_param(curve: SoundCurve) -> KeyParam {
+    match curve {
+        SoundCurve::Volume => KeyParam::Volume,
+        SoundCurve::Pan => KeyParam::Pan,
+    }
 }
 
 fn lane_name(param: KeyParam) -> String {
@@ -1809,6 +1816,11 @@ impl Workspace {
 
     fn editor_clip(&mut self, p: &Project, tray: bool) -> Option<Clip> {
         let clip = self.first_clip(p)?;
+        self.hold_clip(&clip, tray);
+        Some(clip)
+    }
+
+    fn hold_clip(&mut self, clip: &Clip, tray: bool) {
         self.key_editor.tray = tray;
         self.key_editor.seen.clear();
         if self.key_editor.clip.as_deref() != Some(clip.id.as_str()) {
@@ -1830,7 +1842,183 @@ impl Workspace {
             self.key_editor.fresh = None;
             self.key_editor.grab = None;
         }
-        Some(clip)
+    }
+
+    pub(super) fn audio_curves(
+        &mut self,
+        ui: &mut egui::Ui,
+        (band, head): (Rect, Rect),
+        shown: egui::Rangef,
+        span: (f64, f64),
+    ) {
+        let Some(open) = self.timeline.curves.clone() else {
+            return;
+        };
+        let Some(p) = self.project_shared() else {
+            return;
+        };
+        let Some(clip) = p.clip(&open.clip).filter(|c| c.audio.is_some()).cloned() else {
+            self.timeline.curves = None;
+            return;
+        };
+        self.curve_head(
+            ui,
+            Rect::from_x_y_ranges(head.x_range(), shown),
+            head,
+            &open,
+        );
+        std::mem::swap(&mut self.key_editor, &mut self.curve_keys);
+        let visible = Rect::from_x_y_ranges(band.x_range(), shown);
+        self.curve_band(
+            ui,
+            &p,
+            (band, visible),
+            span,
+            &clip,
+            sound_param(open.curve),
+        );
+        std::mem::swap(&mut self.key_editor, &mut self.curve_keys);
+    }
+
+    fn curve_head(&mut self, ui: &mut egui::Ui, visible: Rect, head: Rect, open: &CurveEditor) {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(head.shrink(2.0))
+                .layout(Layout::left_to_right(Align::Min)),
+        );
+        child.set_clip_rect(head.intersect(visible));
+        let ui = &mut child;
+        ui.painter()
+            .rect_filled(head, 2.0, theme::colors().panel_dark);
+        let mut curve = open.curve;
+        egui::ComboBox::from_id_salt("sound-curve")
+            .selected_text(lane_name(sound_param(curve)))
+            .show_ui(ui, |ui| {
+                for c in [SoundCurve::Volume, SoundCurve::Pan] {
+                    ui.selectable_value(&mut curve, c, lane_name(sound_param(c)));
+                }
+            });
+        let close = ui.button(X).on_hover_text("Close").clicked();
+        self.timeline.curves = (!close).then(|| CurveEditor {
+            clip: open.clip.clone(),
+            curve,
+        });
+    }
+
+    fn curve_band(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        (band, visible): (Rect, Rect),
+        (lo, hi): (f64, f64),
+        clip: &Clip,
+        param: KeyParam,
+    ) {
+        self.hold_clip(clip, true);
+        self.key_editor.tray_graph = true;
+        self.key_editor.tray_area = Some(band.intersect(visible));
+        if self.key_editor.graph_active != Some(param) {
+            self.activate(param);
+            self.key_editor.selected.retain(|m| m.param == param);
+        }
+        let lanes: Vec<Lane> = (lanes_of(clip, false).into_iter())
+            .filter(|l| l.param == param)
+            .collect();
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(band)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        child.set_clip_rect(band.intersect(visible));
+        let ui = &mut child;
+        ui.painter()
+            .rect_filled(band, 0.0, theme::colors().panel_dark);
+        let plot = Plot {
+            lo,
+            hi,
+            label: 0.0,
+            width: band.width(),
+            play: self.snap.timeline.position,
+            snap: None,
+            tray: true,
+        };
+        self.select_fresh(clip, &lanes);
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.key_editor.drag = None;
+            self.key_editor.boxing = None;
+            self.key_editor.shaping = None;
+        }
+        self.expire_pending(clip, p.rev);
+        let shift = self.shown_shift(ui, clip, &lanes);
+        let plot = Plot {
+            snap: shift.as_ref().and_then(|s| s.snap),
+            ..plot
+        };
+        let frame = shape(p, clip);
+        self.curve_graph(ui, clip, &lanes, plot, &frame, shift.as_ref());
+        self.graph_keys(ui, clip, lanes.first(), plot, shift.as_ref());
+        self.box_select(ui, band, clip);
+        let live = live_marks(&lanes, shift.as_ref());
+        self.key_editor.selected.retain(|m| live.contains(m));
+        self.finish_drag(ui, clip, &lanes, p.rev);
+    }
+
+    fn on_curves<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        std::mem::swap(&mut self.key_editor, &mut self.curve_keys);
+        let out = f(self);
+        std::mem::swap(&mut self.key_editor, &mut self.curve_keys);
+        out
+    }
+
+    fn curves_focused(&self) -> bool {
+        self.timeline.curves.is_some() && self.curve_keys.focused
+    }
+
+    pub(super) fn delete_curve_keys(&mut self) -> bool {
+        if !self.curves_focused() || self.curve_keys.selected.is_empty() {
+            return false;
+        }
+        let Some(id) = self.curve_keys.clip.clone() else {
+            return false;
+        };
+        let marks = std::mem::take(&mut self.curve_keys.selected);
+        self.remove_marks(&id, &marks);
+        true
+    }
+
+    pub(super) fn copy_curve_keys(&mut self, cut: bool) -> bool {
+        self.curves_focused() && self.on_curves(|w| w.copy_editor_keys(cut))
+    }
+
+    pub(super) fn paste_curve_keys(&mut self) -> bool {
+        if !self.curves_focused() {
+            return false;
+        }
+        if let Some(id) = self.curve_keys.clip.clone()
+            && self.snap.key_clipboard > 0
+        {
+            self.send("keyframes.paste", json!({ "clips": [id] }));
+        }
+        true
+    }
+
+    pub(super) fn select_curve_keys(&mut self, all: bool) -> bool {
+        if !self.curves_focused() {
+            return false;
+        }
+        let shown = |p: &Project, open: &CurveEditor| {
+            let param = sound_param(open.curve);
+            let clip = p.clip(&open.clip)?;
+            let lanes: Vec<Lane> = (lanes_of(clip, false).into_iter())
+                .filter(|l| l.param == param)
+                .collect();
+            Some(live_marks(&lanes, None))
+        };
+        self.curve_keys.selected = match (all, self.project_shared(), &self.timeline.curves) {
+            (true, Some(p), Some(open)) => shown(&p, open).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        true
     }
 
     fn tray_clips(&self, p: &Project) -> Vec<Clip> {
@@ -2239,6 +2427,11 @@ impl Workspace {
         let panel = self.key_editor.panel_area.filter(|_| self.tab_docked());
         self.key_editor.focused =
             at.is_some_and(|at| tray.into_iter().chain(panel).any(|r| r.contains(at)));
+        let band = self
+            .curve_keys
+            .tray_area
+            .filter(|_| self.timeline.curves.is_some());
+        self.curve_keys.focused = at.is_some_and(|at| band.is_some_and(|r| r.contains(at)));
     }
 
     pub(super) fn select_editor_keys(&mut self, all: bool) -> bool {

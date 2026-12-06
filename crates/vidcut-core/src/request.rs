@@ -7207,7 +7207,8 @@ pub enum Request {
     /// Media tab), `clip_info` (the media selected in the pool),
     /// `media` (`gui.close` hides the pool, and the viewer takes its room),
     /// `transitions`, `titles`, `inspector` or `keyframes` (tabs in the Media
-    /// tab's place), or the
+    /// tab's place), `curve_editor` (the Curve Editor of the sound clip
+    /// `clip` on the Edit page, with its `curve`), or the
     /// viewer's `transform`, `crop` or `dynamic_zoom` handles on the selected
     /// clip (the topmost clip at the playhead when none is selected), the
     /// viewer's `color_tool` (the switch, Auto Color and Reset of the Auto
@@ -7237,6 +7238,12 @@ pub enum Request {
         /// The number of the insert of the `insert` window, from 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         insert: Option<usize>,
+        /// The sound clip of the `curve_editor`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<String>,
+        /// The curve of the `curve_editor`. Default: `volume`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve: Option<SoundCurve>,
     },
     /// Close a window `gui.show` opens. Answers what `gui.state` does.
     #[serde(rename = "gui.close")]
@@ -7451,8 +7458,9 @@ pub enum Request {
     /// grade of the color page, its node stack `layer` and its nodes
     /// selected (`grade_nodes`), the edit points selected, the target track, the timeline's zoom and
     /// Timeline Options, the windows open, the viewer tool that
-    /// `gui.viewer_overlay` hid (`hidden_overlay`), and the selected `jobs`
-    /// of the render queue with `job_details`.
+    /// `gui.viewer_overlay` hid (`hidden_overlay`), the open Curve Editor
+    /// of a sound clip (`curve_editor`), and the selected `jobs` of the
+    /// render queue with `job_details`.
     #[serde(rename = "gui.state")]
     GuiState {},
     /// What an edit takes from the source. The two icons at the left of the edit buttons.
@@ -9519,6 +9527,17 @@ impl GroupGrade {
     }
 }
 
+/// The curve that the Curve Editor of a sound clip shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundCurve {
+    /// The volume keyframes, in dB.
+    #[default]
+    Volume,
+    /// The pan keyframes, from -100 to 100.
+    Pan,
+}
+
 /// A window `gui.show` opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -9587,6 +9606,10 @@ pub enum GuiPanel {
     /// The Keyframes tab in a window of its own, on the Edit page. Closing
     /// it puts the tab back in its panel.
     KeyframeWindow,
+    /// The Curve Editor of a sound clip on the Edit page, under the clip in
+    /// its track: the volume or the pan keyframes of the clip as a curve.
+    /// One clip at a time has it.
+    CurveEditor,
     /// The viewer's Transform handles on the selected clip: move, zoom,
     /// stretch and turn its picture.
     Transform,
@@ -13034,6 +13057,8 @@ mod tests {
                 panel: GuiPanel::Keyframes,
                 track: None,
                 insert: None,
+                clip: None,
+                curve: None,
             }
         );
     }

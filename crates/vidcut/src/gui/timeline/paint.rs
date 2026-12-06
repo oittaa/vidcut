@@ -32,6 +32,7 @@ pub struct Look {
     pub waveforms: bool,
     pub wave: Wave,
     pub below: bool,
+    pub curves: bool,
     pub target: bool,
     pub fades: bool,
     pub lanes: bool,
@@ -788,6 +789,19 @@ fn clip(
                 color,
             );
         }
+    }
+    if look.curves
+        && super::curves::takes(t, c)
+        && let Some(b) = super::curves::button(rect, x0, x1)
+    {
+        painter.rect_filled(b, CornerRadius::same(3), Color32::from_black_alpha(110));
+        painter.text(
+            b.center(),
+            Align2::CENTER_CENTER,
+            egui_phosphor::regular::CHART_LINE,
+            FontId::proportional(11.0),
+            Color32::WHITE,
+        );
     }
     if selected {
         painter.rect_stroke(

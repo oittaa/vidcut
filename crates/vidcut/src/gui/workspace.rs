@@ -171,6 +171,7 @@ pub struct Workspace {
     pub(super) cache_manager: super::cache_manager::CacheManager,
     pub(super) metadata_strip: bool,
     pub(super) key_editor: super::keyframe_editor::Editor,
+    pub(super) curve_keys: super::keyframe_editor::Editor,
     pub(super) sync_bin: super::sync_bin::SyncBin,
     pub(super) sync_clips: super::sync_clips::SyncClips,
     pub(super) gallery: super::gallery::Gallery,
@@ -332,6 +333,7 @@ impl Workspace {
             cache_manager: Default::default(),
             metadata_strip: super::pool::strip_kept(),
             key_editor: Default::default(),
+            curve_keys: Default::default(),
             sync_bin: Default::default(),
             sync_clips: Default::default(),
             gallery: Default::default(),
@@ -431,6 +433,7 @@ impl Workspace {
             | GuiPanel::Pan
             | GuiPanel::DialogueLeveler
             | GuiPanel::Insert
+            | GuiPanel::CurveEditor
             | GuiPanel::Meters
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
@@ -510,6 +513,7 @@ impl Workspace {
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
                 live::GuiChange::Insert(track, n) => self.open_insert(&track, n)?,
+                live::GuiChange::Curves(open) => self.open_curves(open)?,
                 live::GuiChange::Close(panel) => self.close_panel(panel),
                 live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
                 live::GuiChange::Automation(tracks, pencil) => {
@@ -652,6 +656,7 @@ impl Workspace {
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
             GuiPanel::Insert => self.close_insert(),
             GuiPanel::KeyframeWindow => self.edit_page.key_window = false,
+            GuiPanel::CurveEditor => self.timeline.curves = None,
             GuiPanel::Meters
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
@@ -756,6 +761,7 @@ impl Workspace {
             (GuiPanel::Pan, self.track_pan_open()),
             (GuiPanel::DialogueLeveler, self.track_leveler_open()),
             (GuiPanel::Insert, self.insert_open()),
+            (GuiPanel::CurveEditor, self.timeline.curves.is_some()),
             (GuiPanel::Meters, audio.is_some_and(|a| a.meters)),
             (GuiPanel::SourceViewer, edit.is_some_and(|e| e.source)),
             (
@@ -840,6 +846,7 @@ impl Workspace {
             edit_job: self.export.editing.clone(),
             automation_rows: self.automation_rows_state(),
             automation_pencil: self.automation.pencil,
+            curve_editor: self.timeline.curves.clone(),
         }
     }
 
@@ -2097,7 +2104,11 @@ impl Workspace {
             (Action::Copy, false, "edit.copy"),
             (Action::Cut, true, "edit.cut"),
         ] {
-            if !fired.pressed(action) || self.copy_editor_keys(cut) || self.copy_line_keys(cut) {
+            if !fired.pressed(action)
+                || self.copy_curve_keys(cut)
+                || self.copy_editor_keys(cut)
+                || self.copy_line_keys(cut)
+            {
                 continue;
             }
             if !self.snap.selection.clips.is_empty() {
@@ -2122,7 +2133,7 @@ impl Workspace {
                 self.send(method, json!({ "cues": cues }));
             }
         }
-        if fired.pressed(Action::Paste) && !self.paste_editor_keys() {
+        if fired.pressed(Action::Paste) && !self.paste_curve_keys() && !self.paste_editor_keys() {
             let insert = self.effects_page.page == Page::Cut && self.snap.clipboard > 0;
             self.send("edit.paste", json!({ "insert": insert }));
         }
@@ -2368,6 +2379,7 @@ impl Workspace {
                 let selected = self.snap.selection.media.clone();
                 self.removing = (!selected.is_empty()).then_some(selected);
             } else if !self.delete_automation_points()
+                && !self.delete_curve_keys()
                 && !self.delete_editor_keys()
                 && !self.delete_keys()
             {
@@ -2452,7 +2464,9 @@ impl Workspace {
         }
         let all = fired.pressed(Action::SelectAll);
         let nothing = fired.pressed(Action::SelectNothing);
-        let (all, nothing) = match (all || nothing) && self.select_editor_keys(all) {
+        let taken =
+            (all || nothing) && (self.select_curve_keys(all) || self.select_editor_keys(all));
+        let (all, nothing) = match taken {
             true => (false, false),
             false => (all, nothing),
         };

@@ -615,6 +615,18 @@ The bar and the Jobs button:
 - `LEVELS` holds the four Increase and Decrease Audio Level commands. Their keys and the Clip > Audio menu send `clip.set` with `gain_by`.
 - `Preview::gains` draws the dragged gains. On release, `Workspace::trim_sent` shows them until the project has them.
 
+**The audio Curve Editor** ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
+
+- `TimelineView::curves` holds the open editor: the clip and the curve (`CurveEditor`). `gui.show` and a click on the button set it.
+- `paint::clip` draws the button of each clip that `curves::takes`, at the place that `curves::button` gives. `Workspace::curve_button_at` finds a click on it.
+- `Workspace::curve_track` gives the track of the open editor. Its row gets `curves::BAND` more height, and `Rows::cut` gives that part to `Rows::curve`.
+- `Workspace::audio_curves` draws the editor in `Rows::curve`. `Workspace::curve_head` draws its menu and its close button in the header column.
+- `Workspace::curve_band` draws the curve with the code of the keyframe tray: `curve_graph`, `graph_keys`, `box_select` and `finish_drag`.
+  - The editor has its own `Editor`, `Workspace::curve_keys`. `audio_curves` and `Workspace::on_curves` swap it with `Workspace::key_editor` while they run.
+  - The selection and the drags of the editor do not touch those of the Keyframes tab and the tray.
+- `Workspace::key_focus` sets the focus of `curve_keys` from a press in the editor.
+  - Delete, Cut, Copy, Paste and Select All try `delete_curve_keys`, `copy_curve_keys`, `paste_curve_keys` and `select_curve_keys` first.
+
 **Clip fades** ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 
 - On the Edit page and the Audio page, `paint::fade_ramps` shades each fade and draws its curve (`SoundFade::along`).

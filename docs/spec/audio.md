@@ -808,6 +808,19 @@
     - The requests are `keyframes.copy`, `keyframes.cut` and `keyframes.paste`.
   - A volume change on a clip with keyframes is in D82. Normalize Audio Levels with keyframes is in D83.
   - Ducking, Ripple Delete Silence and the meters follow the keyframes (D84). The keys are in D85.
+- **The Audio Curve Editor** (pp. 1109, 1112):
+  - A button at the bottom right of an audio clip on the Edit page opens the Audio Curve Editor of the clip (pp. 1109, 1112).
+  - It edits only the volume and the pan of the clip (p. 1109). It can keyframe the volume (p. 1112).
+  - vidcut: the button is on each clip with sound on an audio track. A clip that is narrower than three buttons has none.
+  - vidcut: the Curve Editor opens under the clip, in its track. The track gets taller by the height of the editor ([todo](../todo/edit-page.md)).
+    - One clip at a time has it. A click on the button of another clip moves it there. A second click on the same button closes it.
+    - A menu at the left picks the Volume curve or the Pan curve. Volume shows first. The close button closes the editor.
+  - vidcut: the editor is the Curve Editor of the keyframe tray, with one curve. The volume overlay and the editor show the same keyframes.
+    - It has the points, the handles, the line drag and the Alt-click of that editor. The keyframe track under the curve selects and moves keyframes.
+    - Its selection is its own. After a press in the editor, Delete, Cut, Copy, Paste and Select All act on its keyframes.
+    - Paste puts the copied keyframes on the clip of the editor, at the playhead.
+  - vidcut: each change is one undo step. The requests are the `keyframes.*` requests with `volume` or `pan`.
+  - vidcut: `gui.show` with `curve_editor`, `clip` and `curve` opens the editor. `gui.close` closes it, and `gui.state` gives it as `curve_editor`.
 - **Ripple Delete Silence** (p. 773):
   - Clip > Audio Operations > Ripple Delete Silence works on the selected clips.
   - vidcut: a selected picture clip gives the sound of its linked sound clips. Remove cuts each clip of the link group.
