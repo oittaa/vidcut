@@ -1078,6 +1078,7 @@ The bar and the Jobs button:
 - The In and Out fields of the bar (`strength_field`) send `keyframes.set` with one handle.
 - With the keys, Ctrl+V sends `keyframes.paste` with the selected clips while the clipboard holds keyframes (`Snapshot::key_clipboard`). It never pastes clips there.
 - Without the keys, Ctrl+V pastes no keyframes.
+- `automation.copy` and `automation.cut` put their copy on the clipboard (`Snapshot::automation_clipboard`), in the place of clips, cues and keyframes. `automation.paste` without `automation` takes it.
 - With the keys, Select All and Select Nothing change the selected marks, not the clips (`Workspace::select_editor_keys`).
 - `clip.paste_attributes` without `from` and `copied` takes the first clip of the clipboard. The live core fills it in (`edit_at`).
   - Each copy of clips gives `Snapshot::copied_clip`: its name, the boxes to check and a count of the copies.

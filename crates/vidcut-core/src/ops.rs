@@ -27,6 +27,7 @@ pub mod inserts;
 pub mod keyframes;
 pub mod linked;
 pub mod motion;
+pub mod nested;
 pub mod normalize;
 pub mod picture;
 pub mod position_lock;
@@ -443,7 +444,7 @@ fn lead_sound(m: &Media, k: usize) -> ClipAudio {
 
 fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
     let k = p
-        .pooled_compound(cid)
+        .source_compound(cid)
         .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;
     let video = !src.audio_only && (k.has_picture() || !k.has_sound());
     if !video && (src.video_only || !k.has_sound()) {

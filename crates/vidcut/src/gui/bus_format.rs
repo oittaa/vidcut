@@ -87,6 +87,7 @@ impl Workspace {
             self.open_bus_format();
             ui.close();
         }
+        ui.menu_button("Automation", |ui| self.automation_edit_menu(ui));
     }
 
     pub(super) fn open_bus_format(&mut self) {

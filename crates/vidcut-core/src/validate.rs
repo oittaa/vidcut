@@ -100,7 +100,7 @@ fn compounds(p: &Project, pool: &HashMap<&str, &Media>, v: &mut Vec<String>) {
         }
     }
     let mut state: HashMap<&str, u8> = HashMap::new();
-    for k in &p.compounds {
+    for k in p.compounds.iter().chain(p.nested.iter()) {
         compound_cycle(p, &k.id, &mut state, v);
     }
 }
