@@ -5,8 +5,8 @@ use eframe::egui::{Modifiers, Pos2, Rect};
 use serde_json::{Value, json};
 use vidcut_core::fades::{X_LEVEL, X_POINT};
 use vidcut_core::model::{
-    Clip, EffectType, GeneratorKind, Handle, Keyframe, MarkPart, Marks, PictureTransition, Project,
-    SoundFade, Track, TrackKind,
+    Clip, EffectType, GeneratorKind, Handle, Keyframe, MarkPart, Marks, Media, PictureTransition,
+    Project, SoundFade, Track, TrackKind,
 };
 use vidcut_core::ops::implied::{Implied, retimed};
 use vidcut_core::ops::{Edge, MAIN};
@@ -1078,14 +1078,7 @@ fn media_preview(
     let (video_only, audio_only) = kinds(ctx, keys, only);
     let items: Vec<(Value, i64)> = (all.iter())
         .map(|&(media, range)| {
-            let split = ctx.project.media(media).filter(|m| {
-                let v = m.marks.video();
-                let whole = (
-                    v.mark_in.unwrap_or(0),
-                    v.mark_out.unwrap_or(ctx.project.clip_frames(m)),
-                );
-                m.marks.audio.is_some() && range == whole
-            });
+            let split = split_whole(ctx.project, media, range);
             let span = split.map_or(range, |m| {
                 vidcut_core::ops::parts::marked(ctx.project, m, video_only, audio_only).0
             });
@@ -1236,6 +1229,17 @@ fn page_drop(
         row: Some(dest),
         ..Preview::default()
     }
+}
+
+pub(crate) fn split_whole<'a>(p: &'a Project, media: &str, range: (i64, i64)) -> Option<&'a Media> {
+    p.media(media).filter(|m| {
+        let v = m.marks.video();
+        let whole = (
+            v.mark_in.unwrap_or(0),
+            v.mark_out.unwrap_or(p.clip_frames(m)),
+        );
+        m.marks.audio.is_some() && range == whole
+    })
 }
 
 pub(crate) fn compound_source(compound: &str, nested: bool) -> Value {

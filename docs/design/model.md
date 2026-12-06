@@ -640,7 +640,7 @@ Ranges and resolution:
   - Each edit then works on the span with no change, and one function makes the parts.
 - `ops::parts::for_fill` gives Fit to Fill the video range, and the audio range inside it.
 - `ops::parts::lead` gives the offset of a part from the start of the span. A drop on the Edit page starts the span that many frames before the pointer.
-- With split marks, the GUI sends no `range` for the media (`edit_sources`, `media_preview`).
+- With split marks, the GUI sends no `range` for the media (`edit_sources`, `split_whole`).
 - `ops::implied::implied` uses the span of source split marks, as `ops::parts::marked` does. Timeline split marks give no preview mark.
 
 ## Close Up
