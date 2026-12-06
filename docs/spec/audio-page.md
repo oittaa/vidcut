@@ -632,16 +632,16 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: an OTIO import of a track with no `layers` key gives one layer.
   - vidcut: an OTIO export of a track with layers gives the note `audio_layers_kept`.
 
-### 9.6 Elastic Wave (pp. 4001–4003)
+### 9.6 Elastic Wave (pp. 4001–4004)
 
 - **Controls:**
   - Elastic Wave retimes the sound of a clip with speed keyframes. The pitch stays the same (p. 4001).
   - The right-click menu of a sound clip has an Elastic Wave submenu. It has Off, Voice, General Purpose and Varispeed, with a tick on the current mode.
-  - Off is the default (p. 4003). p. 4003 does not name Varispeed. p. 4001 names the menu item "Elastic Wave retiming".
+  - Off is the default (p. 4003). p. 4003 does not name Varispeed. p. 4001 names the menu item "Elastic Wave retiming", which shows the controls.
   - Voice is for speech and singing. General Purpose is for music and effects (p. 4003).
-  - A pick of Voice, General Purpose or Varispeed shows the controls on the clip (p. 4001). It also ticks Elastic View. A pick of Off hides them.
+  - A pick of Voice, General Purpose or Varispeed shows the controls on the clip. It also ticks Elastic View. A pick of Off hides them.
   - With a mode on, the submenu adds a separator, Elastic View, Clear Timing Points and Remove Speed Keyframe.
-  - Elastic View shows or hides the controls. It has a tick while they show.
+  - Elastic View shows or hides the controls (p. 4004). It has a tick while they show.
   - One clip at a time shows the controls. When a clip gets Elastic View, the clip before it loses it.
   - The close button at the top left of the controls hides them (p. 4003). It only removes the tick of Elastic View.
   - Elastic View and the close button make no history step.
@@ -666,7 +666,7 @@ The Audio page follows the Fairlight page of the manual.
   - Cmd+drag moves a speed keyframe to another part of the waveform (p. 4003).
   - Remove Speed Keyframe removes the speed keyframe under the right-click (p. 4003).
     - The clip keeps its length. The section goes in a straight line between the speed keyframes next to it.
-  - Reset Speed Curve removes all the speed keyframes and the retiming (p. 4003). The menu calls it Clear Timing Points. A dialog asks first.
+  - Reset Speed Curve removes all the speed keyframes and the retiming (p. 4003). The menu calls it Clear Timing Points (p. 4004). A dialog asks first.
     - It removes the speed keyframes from the clip and from its linked clip. The mode goes to Off.
     - The clip plays its source at 100% from its start, for the length of the source that it played.
     - It cuts the head of the next clip. Nothing moves, and no layer is made.

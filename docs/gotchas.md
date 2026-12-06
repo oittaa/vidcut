@@ -949,7 +949,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - In one check, a change from Voice to Varispeed on a clip with speed keyframes rendered at the old pitch.
   - In one check, a drag of a speed keyframe made the render follow the curve again.
   - An undo gave each result in one check: the render followed the curve again, or it stayed at 100%.
-  - vidcut: a pick of a mode after Off plays the speed keyframes at once. The clip gets the length of its speed keyframes again ([§9.6](spec/audio-page.md#96-elastic-wave-pp-40014003)).
+  - vidcut: a pick of a mode after Off plays the speed keyframes at once. The clip gets the length of its speed keyframes again ([§9.6](spec/audio-page.md#96-elastic-wave-pp-40014004)).
 - **A drag of the start with Elastic View cuts the next clip.**
   - The start of the sound clip moves, and its end stays. The head of the next clip is cut at the old end plus the drag.
   - This leaves a gap between the two clips.
