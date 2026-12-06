@@ -310,7 +310,7 @@
     - Ripple On, Snap, Fixed Playhead, Trim to Audio, Trim with Safe Edit.
     - Display Clip Names, Durations and Status.
     - Minimize Subtitle Track, Boring Detector.
-    - vidcut also has Filmstrips and Waveforms.
+    - vidcut also has Filmstrip, Thumbnail and None, and Waveforms. The Edit page has them in Timeline View Options.
     - The toolbar of the Edit page has no Ripple On (pp. 827–828). vidcut: Timeline Options has no Ripple On on the Edit page.
   - **Timeline Actions**, in this order:
     - Create Subtitles from Audio, Detect Scene Cuts, Audio Assistant, Voice Convert.
@@ -460,6 +460,50 @@
   - The timeline shows the timeline that is open (p. 822). Each track has a header at its left (p. 823).
   - vidcut: the timeline is the lower timeline of the Cut page, with its track headers. The keyframe tray is under the tracks.
   - vidcut: the Timeline Options, Timeline Actions and Edit Actions menus and the tools of the Cut page are at the top left of the timeline.
+- **Timeline View Options** (pp. 824–827, 846–848):
+  - The Timeline View Options menu is at the left end of the toolbar of the Edit page (pp. 827, 846).
+  - vidcut: on the Edit page, Timeline Options does not repeat its items.
+  - Display Stacked Timelines shows the open timelines one over the other (p. 847). vidcut: still to do ([todo](../todo/edit-page.md)).
+  - Display Subtitle Tracks shows or hides the subtitle tracks. A hidden subtitle track still shows its subtitles (p. 847).
+  - Display Audio Waveforms shows or hides the waveforms. With the waveforms off, the audio tracks are minimized (p. 847).
+  - Display Clip Names and Display Clip Durations show the name and the duration of each clip at its bottom left (p. 847).
+  - vidcut: the duration follows the name. A clip with no picture shows its name at its top left.
+  - The Thumbnail View Options are Filmstrip, Thumbnail and None (p. 847).
+    - Filmstrip shows the frames of the clip along its length. The zoom sets how many (p. 847).
+    - Thumbnail shows the color of the clip, with the In frame at its start and the Out frame at its end (p. 847).
+    - A clip with no room for both shows only the In frame (p. 847).
+    - None shows only the color of the clip (p. 847).
+  - Viewer Background sets the color of the clear parts in the viewer: Checkerboard, Black, Grey or Alert Red (p. 847). vidcut: still to do ([todo](../todo/edit-page.md)).
+  - Fixed Playhead keeps the playhead still while the tracks move under it. Free Playhead moves the playhead along the timeline (pp. 824, 847).
+  - A drag of the top of the fixed playhead in the ruler moves it to a new place (p. 847).
+    - vidcut: the place goes from 0.1 to 0.9 of the width. It is kept between runs.
+  - The Audio View Options are Display Non-Rectified Waveforms, Display Full Waveforms, Display Waveform Borders and Display Scaled Waveforms (p. 847).
+    - Non-Rectified draws each waveform centered and mirrored. Off, the waveform rises from the bottom of the track (p. 847).
+    - Full Waveforms takes away the bar between the waveform and the name of an audio clip (p. 847).
+    - Waveform Borders draws a dark edge around each waveform (p. 847).
+    - Scaled Waveforms scales the waveform with the size of the track (p. 847). vidcut: still to do ([todo](../todo/edit-page.md)).
+    - vidcut: at first, Non-Rectified and Full Waveforms are on, and Waveform Borders is off.
+  - The video track height slider sets the height of all video tracks. The audio track height slider sets all audio tracks (p. 847).
+  - A drag of the top edge of a track header sets the height of that track (pp. 824, 848).
+  - The track heights do not depend on the view options. A track below the least height for filmstrips or thumbnails collapses into Simple view (p. 848).
+  - Each timeline keeps its own track heights (measured, 3 timelines).
+  - View > Zoom Audio Waveform makes the waveforms larger or smaller, or resets them (p. 848).
+  - vidcut: a track height goes from 22 to 300 points. At first, a video track is 80 points high and an audio track 60.
+  - vidcut: a slider sets each track of its kind, also the tracks with a height of their own.
+  - vidcut: each timeline and each open compound clip has its own heights. The heights are not kept between runs ([todo](../todo/edit-page.md)).
+  - vidcut: a track of 40 points or less shows as None.
+  - vidcut: the tracks keep their heights. The rows scroll when they do not fit.
+  - vidcut: each step of Zoom Audio Waveform is 1.25 times. The zoom goes from 0.25 to 8.
+  - vidcut: `gui.timeline` sets each option and the height of each track. `gui.state` gives them.
+- **Scrolling the timeline** (p. 853):
+  - The wheel scrolls the tracks up and down. A middle drag scrolls in any direction.
+  - Shift and the wheel change the heights of all video tracks or all audio tracks, by the part under the pointer.
+  - Alt and the wheel zoom. Ctrl and the wheel move along the timeline.
+  - Playback > Next > Timeline Page and Playback > Previous > Timeline Page scroll one page at the zoom.
+  - vidcut: the playhead moves one page too. With the fixed playhead, a middle drag across moves the playhead.
+  - With the playhead out of view, a small mark in the bottom scroll bar shows it. vidcut: the timeline has no such scroll bar ([todo](../todo/edit-page.md)).
+  - C moves the playhead to the pointer on the timeline.
+  - vidcut: with C held, the playhead follows the pointer, as Skim does in the viewer.
 
 ## Decisions
 

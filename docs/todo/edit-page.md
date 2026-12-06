@@ -14,7 +14,14 @@
 - The Offline mode of the Source Viewer: the offline reference clip of a timeline, synced playback and the Offset field (pp. 474–476, 815).
 - Measure the Audio Track mode: the choices and the first state of the zoom menu, where the playhead stands, and what a drag does (p. 815).
 - The Multicam grid in the Source Viewer, while the Timeline Viewer shows the timeline (p. 1041).
-- Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
+- Display Stacked Timelines: the open timelines as tabs, one over the other (pp. 826, 847).
+- Viewer Background in Timeline View Options: Checkerboard, Black, Grey and Alert Red (p. 847).
+- Measure Display Scaled Waveforms (p. 847).
+- Measure whether a project keeps the track heights of each timeline after it opens again.
+- Measure the first state of the four Audio View Options (p. 847).
+- A horizontal scroll bar under the timeline, with a mark for the playhead out of view (pp. 824, 853).
+- Show Playhead Shadow, with its two lengths in the preferences (p. 825).
+- Timeline > Playback post-roll (p. 826).
 - A drag of the source destination controls, and their keys (pp. 896–897).
 - The keys of Auto Select and Lock: Option-F1 to F9, Option-Shift-1 to 9 and Option-Shift-F1 to F9 (pp. 905–907).
 - Auto Select in the gap delete, Mark Clip, Match Frame, Paste, the gap keys and the selection of edits (p. 906).
@@ -58,7 +65,7 @@
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
 - Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).
 - Move to the Edit page the keys with † that the Cut page of Resolve does not take.
-- The Speed tool in the Tools row of the viewer: Add Speed Point, Speed and Duration (p. 769). R on the Cut page opens it (3 cases).
+- Measure whether the Duration field of the Speed tool takes a typed value (p. 769).
 - Measure what Home does on the Cut page. It is not Timeline Start: the viewer plays from an earlier frame to the frame where Home was pressed (4 cases).
 - Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page.
 - Measure one side with a Ctrl+clicked edit on each page.

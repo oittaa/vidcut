@@ -9318,10 +9318,49 @@ pub struct TimelineOptions {
     /// Display Clip Status.
     #[serde(default)]
     pub status: Option<bool>,
+    /// How a video clip shows its pictures.
     #[serde(default)]
-    pub filmstrips: Option<bool>,
+    pub clip_view: Option<ClipView>,
+    /// Display Audio Waveforms. Off, the audio tracks of the Edit page are
+    /// at their least height.
     #[serde(default)]
     pub waveforms: Option<bool>,
+    /// Display Subtitle Tracks: the Edit page shows the subtitle tracks.
+    #[serde(default)]
+    pub subtitle_tracks: Option<bool>,
+    /// The height of each video track of the open timeline on the Edit
+    /// page, 22 to 300 points. It also sets the tracks with a height of
+    /// their own. Each timeline keeps its own heights.
+    #[serde(default)]
+    pub video_height: Option<f32>,
+    /// The height of each audio track of the open timeline on the Edit
+    /// page, 22 to 300 points. It also sets the tracks with a height of
+    /// their own.
+    #[serde(default)]
+    pub audio_height: Option<f32>,
+    /// Heights of single tracks of the open timeline on the Edit page, 22
+    /// to 300 points, by track id.
+    #[serde(default)]
+    pub track_heights: BTreeMap<String, f32>,
+    /// Where the fixed playhead of the Edit page stands: 0.1 (left) to 0.9
+    /// (right) of the width of the tracks.
+    #[serde(default)]
+    pub fixed_at: Option<f32>,
+    /// Display Non-Rectified Waveforms: each waveform is centered and
+    /// mirrored. Off, it rises from the bottom of the clip.
+    #[serde(default)]
+    pub non_rectified: Option<bool>,
+    /// Display Full Waveforms: the waveform of a clip on an audio track
+    /// fills the clip. Off, the name of the clip has a band of its own.
+    #[serde(default)]
+    pub full_waveforms: Option<bool>,
+    /// Display Waveform Borders: a dark edge around each waveform.
+    #[serde(default)]
+    pub waveform_borders: Option<bool>,
+    /// The zoom of the waveforms, 0.25 to 8. 1 shows full scale at the
+    /// edge of the clip.
+    #[serde(default)]
+    pub waveform_zoom: Option<f32>,
     /// The Boring Detector (decision D31).
     #[serde(default)]
     pub boring: Option<bool>,
@@ -9351,6 +9390,20 @@ pub struct TimelineOptions {
     /// Flags). An empty list shows all.
     #[serde(default)]
     pub hidden_flags: Option<Vec<String>>,
+}
+
+/// How a video clip of the timeline shows its pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipView {
+    /// A row of its frames along its length.
+    #[default]
+    Filmstrip,
+    /// Its color, with its first frame at its start and its last frame at
+    /// its end. A short clip shows only its first frame.
+    Thumbnail,
+    /// Only its color.
+    None,
 }
 
 /// What Dynamic Trim does with selected clips.
@@ -9560,6 +9613,9 @@ pub enum GuiPanel {
     /// The viewer's Dynamic Zoom boxes on the selected clip: the start box
     /// and the end box.
     DynamicZoom,
+    /// The viewer's Speed tool on the selected clip: Add Speed Point, the
+    /// speed keyframe buttons, Speed as a multiplier, Duration and Reset.
+    SpeedTool,
     /// The viewer's Color tool on the selected clip: the switch, Auto Color
     /// and Reset of the Auto Color tool of node 1.
     ColorTool,
