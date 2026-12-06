@@ -165,6 +165,7 @@ actions! {
     Overwrite "overwrite",
     RippleOverwrite "ripple_overwrite",
     FitToFill "fit_to_fill",
+    ReplaceClip "replace_clip",
     CloseUp "close_up",
     PlaceOnTop "place_on_top",
     Append "append",
@@ -1336,6 +1337,17 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Some(
             "On the Edit page, changes the speed of the source so it fills the timeline In and \
              Out, or the clip or gap under the playhead. Nothing else moves.",
+        ),
+    ),
+    own(
+        Edit,
+        Action::ReplaceClip,
+        &["F11"],
+        "Replace Clip",
+        Some(
+            "On the Edit page, puts the frame at the source playhead on the frame at the \
+             timeline playhead. The clip fills the timeline In and Out, or the clip under \
+             the playhead. Nothing else moves.",
         ),
     ),
     own(

@@ -620,6 +620,14 @@ Ranges and resolution:
 - The GUI sends no `range` for media (`edit_from`). The core then reads `Media.marks`, and it can tell source marks from no marks.
 - The GUI sends `range` for a generator with marks. Why: its marks are in the live session, not in the project.
 
+## Replace
+
+`ops::replace_clip` holds `edit.replace_clip`. The behavior is in [spec §7.2](../spec/edit-functions.md#72-edit-functions).
+
+- The editor gives it all of the media as the source, and the timeline frame of `source_at` (`aligned`).
+- `home` gives the target track. The timeline marks, the clip at `at` on that track, or all of the media give the span.
+- The source range is the span, moved to put `aligned` on `at`. `ops::overwrite_block` then writes it.
+
 ## Close Up
 
 `ops::close_up` holds `edit.close_up`. The behavior is in [spec §7.2](../spec/edit-functions.md#72-edit-functions).

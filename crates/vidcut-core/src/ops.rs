@@ -929,6 +929,48 @@ pub fn overwrite_block(p: &mut Project, srcs: &[Source], at: i64) -> Result<Vec<
     put_over(p, ti, clips, start, &srcs[0])
 }
 
+pub fn replace_clip(p: &mut Project, src: &Source, at: i64, aligned: i64) -> Result<Vec<String>> {
+    let (lo, hi) = src.range;
+    let mut probe = make_clips(p, std::slice::from_ref(src))?;
+    let ti = home(p, &mut probe, src)?;
+    let t = &p.tracks[ti];
+    let (a, b) = match (p.marks.mark_in, p.marks.mark_out) {
+        (Some(i), Some(o)) => (Some(i), Some(o)),
+        _ => match t.clip_at(at) {
+            Some(ci) => (Some(t.clips[ci].start), Some(t.clips[ci].end())),
+            None => gap_around(t, at),
+        },
+    };
+    let first = a.map_or(lo, |a| (aligned - (at - a)).max(lo));
+    let last = b.map_or(hi, |b| (aligned + (b - at)).min(hi));
+    if last <= first {
+        return Err(Error::invalid("the media has no frames for the range"));
+    }
+    let left_out = (p.media(&src.media))
+        .map(|m| p.left_out_frames(m, src.phase))
+        .unwrap_or_default();
+    let kept: Vec<Source> = crate::model::uncovered(first, last, &left_out)
+        .into_iter()
+        .map(|range| Source {
+            range,
+            ..src.clone()
+        })
+        .collect();
+    if kept.is_empty() {
+        return Err(Error::invalid(
+            "every frame of the range is left out (media.leave_out)",
+        ));
+    }
+    p.marks = Default::default();
+    overwrite_block(p, &kept, at - (aligned - first))
+}
+
+fn gap_around(t: &Track, at: i64) -> (Option<i64>, Option<i64>) {
+    let before = t.clips.iter().map(Clip::end).filter(|&e| e <= at).max();
+    let after = t.clips.iter().map(|c| c.start).filter(|&s| s > at).min();
+    (before.or(after.map(|_| 0)), after)
+}
+
 pub fn ripple_overwrite(p: &mut Project, src: &Source, at: i64) -> Result<String> {
     ripple_overwrite_block(p, std::slice::from_ref(src), at, 0).map(only)
 }

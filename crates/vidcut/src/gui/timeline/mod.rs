@@ -2513,12 +2513,13 @@ impl Workspace {
                 r
             }
             Toolbar::Replace => {
-                let text = RichText::new(icon::REPLACE_CLIP).size(15.0);
-                let r = ui.add_enabled(false, egui::Button::selectable(false, text));
-                r.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::Role::Button, false, false, "Replace Clip")
-                });
-                r.on_disabled_hover_text("Replace Clip")
+                let tip = named(self, "Replace Clip", Action::ReplaceClip);
+                let r =
+                    icon_toggle(ui, icon::REPLACE_CLIP, "Replace Clip", false).on_hover_text(tip);
+                if r.clicked() {
+                    self.replace_clip();
+                }
+                r
             }
             Toolbar::Snap => {
                 let tip = named(self, "Snap", Action::Snapping);
@@ -3949,6 +3950,7 @@ impl Workspace {
             .cloned()
             .collect();
         d.drag.fine = ui.input(|i| i.modifiers.shift);
+        d.drag.keys = ui.input(|i| i.modifiers);
         let (preview, request) = {
             let ctx = self.ctx_for(p, d.upper, layout, Some(&snap), &picked);
             let preview = d.drag.update(pos, now, &ctx);
@@ -4336,9 +4338,12 @@ impl Workspace {
                         if !self.snap.selection.clips.is_empty() {
                             self.send("selection.set", json!({ "clips": [] }));
                         }
+                        let held = self.timeline.selected_edits();
+                        let kept =
+                            !mods.shift && held.iter().any(|x| x.same(&e) && x.side == e.side);
                         if mods.command {
                             self.timeline.toggle_edit(e);
-                        } else {
+                        } else if !kept {
                             self.timeline.set_edit(Some(e));
                         }
                     }
@@ -4623,23 +4628,42 @@ impl Workspace {
         };
     }
 
-    pub(crate) fn delete_edit(&self, lift: bool) -> bool {
-        let Some(e) = self.timeline.lead_edit() else {
+    pub(crate) fn delete_edit(&mut self, lift: bool, clears: bool) -> bool {
+        let edits = self.timeline.selected_edits();
+        if edits.is_empty() {
             return false;
+        }
+        let both: Vec<EditSel> = edits.into_iter().filter(|e| e.side == Side::Both).collect();
+        if both.is_empty() && clears && !lift {
+            self.timeline.edit = None;
+            self.timeline.edits.clear();
+        }
+        let Some(p) = self.project_shared().filter(|_| !lift) else {
+            return true;
         };
-        if e.side == Side::Both
-            && !lift
-            && let Some(p) = self.project()
-            && let Some(t) = p.track(&e.track.id())
-        {
-            let clips: Vec<&str> = t
+        let join = |q: &Project, e: &EditSel| {
+            let t = q.track(&e.track.id())?;
+            let clips = t
                 .clips
                 .iter()
-                .filter(|c| c.end() == e.at || c.start == e.at)
-                .map(|c| c.id.as_str())
-                .collect();
-            self.send("edit.join", json!({ "at": e.at, "clips": clips }));
+                .filter(|c| c.end() == e.at || c.start == e.at);
+            let clips: Vec<String> = clips.map(|c| c.id.clone()).collect();
+            Some(json!({ "at": e.at, "clips": clips }))
+        };
+        let mut q = (*p).clone();
+        let mut joins = Vec::new();
+        for e in &both {
+            let Some(params) = join(&q, e) else { continue };
+            let clips: Vec<String> =
+                serde_json::from_value(params["clips"].clone()).unwrap_or_default();
+            if vidcut_core::ops::join(&mut q, Some(e.at), &clips).is_ok() {
+                joins.push(params);
+            }
         }
+        if joins.is_empty() {
+            joins.extend(both.last().and_then(|e| join(&p, e)));
+        }
+        self.send_each("edit.join", joins);
         true
     }
 
@@ -4689,7 +4713,7 @@ impl Workspace {
                     .map(|s| s.to_string())
                     .collect();
             }
-        } else {
+        } else if !sel.iter().any(|c| c == id) {
             sel = vec![id.to_string()];
         }
         self.timeline.set_edit(None);
@@ -5124,7 +5148,13 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn start_media_drag(&mut self, media: &str, range: (i64, i64), press: Pos2) {
+    pub(crate) fn start_media_drag(
+        &mut self,
+        (media, range): (&str, (i64, i64)),
+        rest: Vec<(String, (i64, i64))>,
+        grab: usize,
+        press: Pos2,
+    ) {
         if range.1 <= range.0 {
             return;
         }
@@ -5136,6 +5166,8 @@ impl Workspace {
                     range,
                     video_only: self.video_only,
                     audio_only: self.audio_only,
+                    rest,
+                    grab,
                 },
                 press,
             ),

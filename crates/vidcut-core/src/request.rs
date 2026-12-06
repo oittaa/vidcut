@@ -1218,6 +1218,23 @@ pub enum Request {
         #[serde(default)]
         at: Option<TimeSpec>,
     },
+    /// Replace (F11): the frame `source_at` of the media goes on the frame
+    /// `at` of the timeline. The new clip fills the timeline In–Out, else the
+    /// clip or the gap between clips at `at` on the target track, else it
+    /// has all of the media. It stops at the first and the last frame of the
+    /// media, and the rest of the range keeps its clips. The source marks do
+    /// not count. Nothing moves, and the playhead stays. The marks clear
+    /// after the edit.
+    #[serde(rename = "edit.replace_clip")]
+    EditReplaceClip {
+        #[serde(flatten)]
+        source: SourceParams,
+        /// The frame of the timeline. Default: the playhead.
+        #[serde(default)]
+        at: Option<TimeSpec>,
+        /// The frame of the media, from its start, that goes on `at`.
+        source_at: TimeSpec,
+    },
     /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at
     /// `at`. In and Out cut the clip to their length. Past the end of V1, it
     /// leaves a gap. The marks clear after the edit.
@@ -6887,9 +6904,10 @@ pub enum Request {
     /// `media.marks.set` sets them. A timeline clip's marks are its ends: a
     /// new In or Out trims the clip, as `edit.trim` does. Without `ripple`,
     /// the clip keeps its place, so a gap opens or the next clip is
-    /// overwritten. A linked clip on a locked track stays as it is. An In
-    /// that would start the clip or a linked clip before 0 changes nothing.
-    /// The answer gives the marks after the trim.
+    /// overwritten. A linked clip on a locked track stays as it is, also
+    /// with `ripple`. An In that would start the clip or a linked clip
+    /// before 0 stops where the earliest of them starts at 0. The answer
+    /// gives the marks after the trim.
     #[serde(rename = "viewer.marks.set")]
     ViewerMarksSet {
         #[serde(rename = "in", default)]
@@ -6902,7 +6920,7 @@ pub enum Request {
         #[serde(default)]
         duration: Option<DurationSpec>,
         /// With a timeline clip: the trim ripples the clips after it, as the
-        /// Trim tool does. Not with `slip`.
+        /// Trim tool does: `edit.trim` with `across`. Not with `slip`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ripple: bool,
         /// With a timeline clip: both marks move by the change of the one

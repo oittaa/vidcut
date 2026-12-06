@@ -695,6 +695,13 @@ The bar and the Jobs button:
   - `Snapshot::viewer_marks` also gives the marks of the open compound clip. `viewer.marks.set` sends them to the project as `media.marks.set` with `compound`.
   - Why: the marks of a compound clip are the In and Out of its own timeline, so they are in the project.
   - `Gesture::Compound` drops by the same rules as a file (`source_preview`).
+- On the Edit page, `page_drop` makes the drop of a media item or a compound clip. It sends `edit.overwrite` at the frame under the pointer, on the track under it.
+  - `Drag::keys` holds the keys of the drag. With Alt, the source has `video_only`, and with Shift, `audio_only` (`kinds`).
+  - With Ctrl+Shift, it sends `edit.insert` with `across`.
+  - A clip with picture and sound on an audio track goes to the video track of the same number (`picture_and_sound`). The core puts its sound on the audio track of that number.
+  - On a new top video track with no audio track of its number, `source_tracks` sends the sound to a new audio track after the last.
+  - `Gesture::Media` holds the other selected media in `rest`, in the order of `shown_media`. `grab` is the place of the dragged clip among them. The overlay of the Timeline Viewer uses that clip. `page_drop` sends one `apply` with one edit for each, one after another.
+- F11, the Replace Clip button and the Replace item of the overlay call `Workspace::replace_clip`. It sends `edit.replace_clip` with the frame of the Source Viewer (`Snapshot::source_at`).
 - On the Edit page, a double-click on a timeline clip sends `viewer.load` with `clip`. `Live::load_timeline_clip` opens its file.
   - `TimelineSource` holds the clip, its file, the name, the marks and the source playhead, in `Live.source_timeline`.
   - `SourceContent::TimelineClip` shows it. `Live::refresh_source` drops it when another source shows.
@@ -702,10 +709,12 @@ The bar and the Jobs button:
   - `player.state` gives its clip, name and marks under `source`, with the content `timeline_clip`.
   - The marks are the ends of the clip: its source range (`Clip::shown`, `Project::clip_span`). `Live::project_changed` sets them again after each change, also after an undo. `Media.marks` does not change.
   - `Live::trim_timeline_clip` makes a new In or Out into `edit.trim`, or into `edit.slip` with `slip`. Two trims go as one `apply`.
+  - With `ripple`, the trim has `across`. The other free clips go in its `with`, and the tracks ripple once.
   - A linked clip on a locked track gets no request. The other clips get one each, with `alone`.
+  - Without `ripple`, a new In stops where the earliest free clip starts at frame 0.
   - A new mark goes to the first timeline frame that shows it or a later frame of the file (`Project::clip_frame_at`). With a mixed frame rate, the clip then shows no frame before the In and no frame after the Out.
   - The answer gives the marks after the trim, also when nothing changes.
-  - `Workspace::set_viewer_marks` adds `alone` when Linked Selection is off.
+  - `Workspace::set_viewer_marks` adds `alone` when Linked Selection is off. With the Trim tool of the Edit page, it adds `ripple`.
   - `Snapshot::viewer_marks` also gives these marks, while the file of the clip is open. `Workspace::marked_range` gives them to an edit and to a drag from the viewer.
 - `viewer.match_frame` is Match Frame ([spec §4.4](../spec/viewer.md#44-inout-pp-691693-700)). `Live::match_frame` matches from the timeline, and `Live::match_to_timeline` from the Source Viewer.
   - `ops::match_frame::target` picks the clip: a selected clip at the playhead on any track first, then the first clip in the order of `ranked`.
@@ -1309,7 +1318,8 @@ From an event to an action (`crates/vidcut/src/gui/shortcuts.rs`):
 
 - `owner` gives the action of one event. `Fired` holds the actions of the events of one frame, and `Workspace::keys` reads it.
 - For Ctrl+Left, Ctrl+Right, Ctrl+Up and Ctrl+Down, `ops::beside::clip_beside` finds the clip. `Workspace::keys` sends it in a `selection.set`.
-  - On the Cut page, `Workspace::keys` calls `clip_beside` with `across` off. Thus Ctrl+Left and Ctrl+Right stay on the track.
+  - On the Cut page, `Workspace::keys` calls `clip_beside` with `across` off. Ctrl+Left and Ctrl+Right then stay on the track, and Ctrl+Up and Ctrl+Down start from one clip only.
+  - With `linked` on the Edit page, Ctrl+Down starts from the audio clips first.
 - The modifiers must be equal to the modifiers of the `Combo`.
 - A modifier that a sign needs on the layout does not count. Why: Shift+0 makes the equals sign on a Nordic layout, and the binding is that sign.
 - The two brackets, the comma, the period, the backslash, the semicolon and the quote also match by the place of the key. Why: on a Nordic layout these places make other signs, and the keys stay at the same place.
@@ -1324,7 +1334,8 @@ Order:
 - Then `Workspace::color_keys` takes the keys of `Panel::Color` on the Color page. Thus a key can act on the nodes there and do another action on the other pages.
 - Delete, Delete Selected, Lift, Select all and Select nothing act on the Media Pool when `Workspace::pool_takes_keys` is true. A press in the Media tab sets `Workspace::pool_focus`, and the page must show the Media tab.
 - On the Edit page, `Workspace::delete_key` sends `edit.delete` with `across`. Delete Selected (`Action::DeleteSelected`) sends `lift` there. On the other pages, it acts as Delete.
-  - With an edit selected, `Workspace::delete_edit` sends `edit.join`. With a gap selected (`TimelineView::gap`), `Workspace::delete_gap` removes it.
+  - With edits selected, `Workspace::delete_edit` tries `ops::join` for each edit with both sides on a copy of the project. It sends the joins that work, as one step.
+  - With a gap selected (`TimelineView::gap`), `Workspace::delete_gap` removes it.
   - A click on an empty part of a track selects the gap there (`gap_at`). On pages other than the Edit page, only a gap of Track 1 selects.
 - `Workspace::viewer_keys` takes the viewer frame keys with `take`, after the windows that ask for an answer. Why: Esc closes the question first.
 - `Shuttle` and the skim use `held`, because they need a key that stays down.

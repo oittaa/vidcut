@@ -1036,6 +1036,10 @@ impl Workspace {
         if self.snap.open_timeline_clip().is_some() && !self.linked_selection() {
             params["alone"] = json!(true);
         }
+        let across = matches!(self.trim_ripple(), super::timeline::edits::Ripple::Across);
+        if self.snap.open_timeline_clip().is_some() && across && params["slip"] != json!(true) {
+            params["ripple"] = json!(true);
+        }
         self.send("viewer.marks.set", params);
     }
 
@@ -1248,6 +1252,15 @@ impl Workspace {
         }
     }
 
+    pub(super) fn replace_clip(&mut self) {
+        let Some((media, frame)) = self.snap.source_at().map(|(m, f)| (m.to_string(), f)) else {
+            self.say("Open a clip in the Source Viewer first");
+            return;
+        };
+        let source = json!({ "media": media, "source_at": format!("{frame}f") });
+        self.edit_from("edit.replace_clip", vec![source]);
+    }
+
     pub(super) fn edit_from(&mut self, method: &str, sources: Vec<Value>) {
         let playhead = self.snap.timeline.position;
         let multi = self.multi_on();
@@ -1264,9 +1277,10 @@ impl Workspace {
                     }
                 }
                 "edit.append" if edit => s["across"] = json!(true),
-                "edit.overwrite" | "edit.ripple_overwrite" | "edit.fit_to_fill" => {
-                    s["at"] = json!(playhead)
-                }
+                "edit.overwrite"
+                | "edit.ripple_overwrite"
+                | "edit.fit_to_fill"
+                | "edit.replace_clip" => s["at"] = json!(playhead),
                 "edit.place_on_top" => {
                     s["at"] = json!(playhead);
                     s["to_edit"] = json!(cut);
@@ -2328,6 +2342,9 @@ impl Workspace {
         if edit_page && fired.pressed(Action::FitToFill) {
             self.edit_function("edit.fit_to_fill");
         }
+        if edit_page && fired.pressed(Action::ReplaceClip) {
+            self.replace_clip();
+        }
         for (action, method) in [
             (
                 Action::SmartInsert,
@@ -2571,7 +2588,7 @@ impl Workspace {
                     true => vidcut_core::ops::linked::with_ties(p, picked),
                     false => picked.clone(),
                 };
-                clip_beside(p, &chosen, at, toward, across)
+                clip_beside(p, &chosen, at, toward, across, linked)
             });
             if let Some(clip) = clip {
                 self.send("selection.set", json!({ "clips": [clip], "cues": [] }));
@@ -2808,13 +2825,13 @@ impl Workspace {
         }
     }
 
-    pub(super) fn delete_key(&self, lift: bool, gap: bool) {
+    pub(super) fn delete_key(&mut self, lift: bool, gap: bool) {
         if self.delete_transition() {
             return;
         }
         let edit = self.effects_page.page == Page::Edit;
         let leaves = lift || (gap && edit);
-        if self.delete_edit(leaves) || self.delete_gap(lift) {
+        if self.delete_edit(lift, edit) || self.delete_gap(lift) {
             return;
         }
         let lift = leaves;

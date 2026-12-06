@@ -29,7 +29,7 @@ use vidcut_core::render::{self, RenderPlan, TapeEntry};
 use vidcut_core::request::{
     Client, ClientKind, Detect, DynamicTrimMode, ExportParams, GeneratorSettings, GradeLevel,
     GradePalette, GuiPanel, OneOrMany, Page, PoolMode, PrimariesView, ScreenshotTarget,
-    TimecodeDisplay, TimelineOptions, TrimSide, ViewerFrame, ViewerMode,
+    TimecodeDisplay, TimelineOptions, TrimEdge, TrimSide, ViewerFrame, ViewerMode,
 };
 use vidcut_core::time::{DurationSpec, Keyword, Rational, TimeContext, TimeSpec, format_timecode};
 use vidcut_core::{Envelope, Error, Project, Request, Response, Result};
@@ -5007,6 +5007,7 @@ impl Live {
                     | Request::EditOverwrite { .. }
                     | Request::EditRippleOverwrite { .. }
                     | Request::EditFitToFill { .. }
+                    | Request::EditReplaceClip { .. }
                     | Request::EditPlaceOnTop { .. }
                     | Request::EditSourceOverwrite { .. }
             )
@@ -6088,7 +6089,7 @@ impl Live {
                 .find(|&k| p.clip_frame_at(m, k as f64) >= f)
                 .unwrap_or(k)
         };
-        let head = head.map(|i| first_at(i) - lo).filter(|&n| n != 0);
+        let head = head.map(|i| first_at(i) - lo);
         let tail = tail.map(|o| first_at(o) - hi).filter(|&n| n != 0);
         let parts: Vec<String> = std::iter::once(t.clip.clone())
             .chain(if alone { Vec::new() } else { p.tied(&t.clip) })
@@ -6098,19 +6099,16 @@ impl Live {
             .filter(|id| p.find_clip(id).is_some_and(|(ti, _)| !p.tracks[ti].locked))
             .cloned()
             .collect();
-        if ripple && free.len() != parts.len() {
-            return Err(Error::invalid(format!(
-                "a clip linked to {} is on a locked track: a ripple needs it unlocked",
-                t.clip
-            )));
+        let floor = free
+            .iter()
+            .filter_map(|id| p.clip(id))
+            .map(|x| -x.start)
+            .max();
+        let head = match (ripple || slip, floor) {
+            (false, Some(f)) => head.map(|n| n.max(f)),
+            _ => head,
         }
-        let early = |n: i64| {
-            free.iter()
-                .any(|id| p.clip(id).is_some_and(|x| x.start + n < 0))
-        };
-        if !ripple && !slip && head.is_some_and(early) {
-            return Ok(answer(json!(held)));
-        }
+        .filter(|&n| n != 0);
         let (targets, alone) = if free.len() == parts.len() {
             (vec![t.clip.clone()], alone)
         } else {
@@ -6120,27 +6118,39 @@ impl Live {
             (vidcut_core::ops::Edge::Head, head),
             (vidcut_core::ops::Edge::Tail, tail),
         ];
+        let trim = |clip: &String, edge, n, with| Request::EditTrim {
+            clip: clip.clone(),
+            edge,
+            by: Some(TimeSpec::Frames(n)),
+            to: None,
+            ripple: Some(ripple),
+            alone,
+            across: ripple,
+            with,
+        };
         let mut commands: Vec<Request> = Vec::new();
-        for clip in targets {
-            if slip {
-                commands.extend(head.map(|n| Request::EditSlip {
+        match (slip, ripple, targets.split_first()) {
+            (true, ..) => commands.extend(targets.iter().filter_map(|clip| {
+                head.map(|n| Request::EditSlip {
                     clip: clip.clone(),
                     by: TimeSpec::Frames(n),
                     alone,
-                }));
-            } else {
-                commands.extend(edges.iter().filter_map(|&(edge, n)| {
-                    n.map(|n| Request::EditTrim {
-                        clip: clip.clone(),
+                })
+            })),
+            (false, true, Some((clip, rest))) => {
+                for &(edge, n) in &edges {
+                    let with = rest.iter().map(|c| TrimEdge {
+                        clip: c.clone(),
                         edge,
-                        by: Some(TimeSpec::Frames(n)),
-                        to: None,
-                        ripple: Some(ripple),
-                        alone,
-                        across: false,
-                        with: Vec::new(),
-                    })
-                }));
+                    });
+                    commands.extend(n.map(|n| trim(clip, edge, n, with.collect())));
+                }
+            }
+            _ => {
+                for clip in &targets {
+                    let one = edges.iter().filter_map(|&(edge, n)| n.map(|n| (edge, n)));
+                    commands.extend(one.map(|(edge, n)| trim(clip, edge, n, Vec::new())));
+                }
             }
         }
         let request = match commands.len() {
@@ -6418,7 +6428,7 @@ impl Live {
                 };
                 context.resolve_from(t, lined)?
             }
-            None if lined < 0 => mark_in,
+            None if lined < 0 || lined >= p.clip_frames(m) => mark_in,
             None => lined,
         };
         let timeline = p.timeline().map_or("", |t| t.name.as_str());
