@@ -338,7 +338,7 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
     - The tiles are 16×16 or 8×8, as the device gives.
     - A 1×1 convolution needs a multiple of 4 channels.
     - Other convolutions and the parts of `Ops::deconv` need a multiple of two tiles of input channels. They read the input as an implicit matrix, one tap at a time.
-    - Layers with 64 or 32 output channels use narrower tiles. Why: wide tiles leave most of their columns empty.
+    - Layers with fewer output channels use narrower tiles. Why: wide tiles leave most of their columns empty.
     - They read and write 16-bit or 32-bit floats, and keep 32-bit float sums.
   - The Magic Mask uses the 1×1 convolutions of `ops::conv_half`. EMA-VFI uses `ops::conv_f16`. Other models keep 32-bit floats (`ops::conv`).
   - When `VIDCUT_GPU_COOP` is `0`, the cooperative matrices are off. Then the 16-bit layers run in `CONV4` and `CONV`, with 16-bit loads.
@@ -359,6 +359,7 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
   - Each thread reads a quarter of the channels as 4-value vectors.
   - The four threads add their parts with subgroup shuffles when the device has `SUBGROUP`. Else they add them in workgroup memory.
 - `Kernels` compiles the shaders once for each `compute::Gpu`. The device must have the workgroup memory of `ops::SHARED`.
+  - Cooperative-matrix convolutions require `conv_coop_shared` bytes of workgroup memory, and turn off below it.
 - `compute::Gpu` caches bind groups in an `Lru` of `GROUPS_KEPT` entries. `Gpu::flush` clears it, while `Gpu::flush_keep` keeps it until `Gpu::clear_groups`.
 - A layer never reads and writes one buffer in one pass. Why: wgpu refuses a buffer that is bound as read-only and as writable in one dispatch.
 - `Ops::conv_shuffled` gives a transposed convolution with a stride of 2 as a 1×1 convolution and a pixel shuffle. The Magic Mask uses it.

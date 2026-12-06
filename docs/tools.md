@@ -343,7 +343,7 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
   - `scripts/saliency-check.py` reads them.
 - `VIDCUT_GPU_CONV` turns off the fast convolution kernels of the GPU layers (`compute::ops`). A different result then shows a fault in a kernel that is off.
   - `direct`: no Winograd convolutions (`WINO_GEMM`).
-  - `plain`: no Winograd convolutions and no `CONV4`. Each convolution uses `CONV`.
+  - `plain`: no Winograd convolutions, no `CONV4`, no 4-wide element kernels and no `attend_fast_source`. Each convolution uses `CONV` or scalar kernels.
 - `VIDCUT_GPU_MATH=ref` turns off 16-bit float, subgroup and cooperative-matrix compute kernels.
 - `VIDCUT_GPU_COOP=0` turns off cooperative-matrix compute kernels.
 - `vidcut models list` prints the catalog of models and speech services. `--json` gives all of it.

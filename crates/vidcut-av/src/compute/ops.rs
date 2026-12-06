@@ -1090,7 +1090,7 @@ fn conv_source(in_half: bool, out_half: bool, wts_half: bool) -> String {
             )
             .replace(
                 "dst[ob + ((b * oh + y) * ow + x) * ostr + oat + c] = v;",
-                "dst[ob + ((b * oh + y) * ow + x) * ostr + oat + c] = f16(v);",
+                "dst[ob + ((b * oh + y) * ow + x) * ostr + oat + c] = f16(clamp(v, -65504.0, 65504.0));",
             );
     }
     if in_half || out_half || wts_half {
@@ -1134,7 +1134,7 @@ fn conv4_source(in_half: bool, out_half: bool, wts_half: bool) -> String {
             )
             .replace(
                 "dst[(ob + pix * ostr + oat + co) / 4u] = v;",
-                "dst[(ob + pix * ostr + oat + co) / 4u] = vec4<f16>(v);",
+                "dst[(ob + pix * ostr + oat + co) / 4u] = vec4<f16>(clamp(v, vec4<f32>(-65504.0), vec4<f32>(65504.0)));",
             );
     }
     if in_half || out_half || wts_half {
@@ -1144,6 +1144,11 @@ fn conv4_source(in_half: bool, out_half: bool, wts_half: bool) -> String {
     }
 }
 
+fn conv_coop_shared(tile: u32) -> u32 {
+    (8 * tile * (2 * tile + 8) + 2 * tile * (8 * tile + 8)) * 2 + 8 * tile * tile * 4
+}
+
+#[allow(clippy::too_many_arguments)]
 fn conv_coop_source(
     tile: u32,
     n_mode: u32,
@@ -1164,7 +1169,7 @@ fn conv_coop_source(
     let sb_stride = bn + 8;
     let sa_elems = bm * sa_stride;
     let sb_elems = bk * sb_stride;
-    let sc_elems = 4 * tile * tile;
+    let sc_elems = 8 * tile * tile;
     let gk = bk / 4;
     let gn = bn / 4;
     let a_loads = (bm * gk) / 256;
@@ -1250,7 +1255,7 @@ fn conv_coop_source(
             ));
         } else {
             store_a.push_str(&format!(
-                "        let ha{j} = vec4<f16>(pa{j});\n\
+                "        let ha{j} = vec4<f16>(clamp(pa{j}, vec4<f32>(-65504.0), vec4<f32>(65504.0)));\n\
                  sa[ar{j} * SA_STRIDE + ac{j}] = ha{j}.x;\n\
                  sa[ar{j} * SA_STRIDE + ac{j} + 1u] = ha{j}.y;\n\
                  sa[ar{j} * SA_STRIDE + ac{j} + 2u] = ha{j}.z;\n\
@@ -1322,45 +1327,41 @@ fn conv_coop_source(
     } else {
         "res[(rb + pix * rstr + rat + co) / 4u]"
     };
-    let dst_val = if out_half { "vec4<f16>(v)" } else { "v" };
+    let dst_val = if out_half {
+        "vec4<f16>(clamp(v, vec4<f32>(-65504.0), vec4<f32>(65504.0)))"
+    } else {
+        "v"
+    };
     let mut epilogue = String::new();
-    for half_sg in [0u32, 4u32] {
-        let cond = if half_sg == 0 { "sg < 4u" } else { "sg >= 4u" };
-        let slot = if half_sg == 0 { "sg" } else { "(sg - 4u)" };
-        for ti in 0..tiles_m_sg {
-            for tj in 0..tiles_n_sg {
-                epilogue.push_str(&format!(
-                    r#"    if ({cond}) {{
-        coopStoreT(c{ti}{tj}, &sc[{slot} * {tile_sq}u], {tile}u);
-    }}
+    for ti in 0..tiles_m_sg {
+        for tj in 0..tiles_n_sg {
+            epilogue.push_str(&format!(
+                r#"    coopStoreT(c{ti}{tj}, &sc[sg * {tile_sq}u], {tile}u);
     workgroupBarrier();
-    if ({cond}) {{
-        for (var q = lane; q < {q_lim}u; q += 32u) {{
-            let off = q * 4u;
-            let rr = off / {tile}u;
-            let cc = off % {tile}u;
-            let m = m0 + (sg_m * {tiles_m_sg}u + {ti}u) * {tile}u + rr;
-            let co = n0 + (sg_n * {tiles_n_sg}u + {tj}u) * {tile}u + cc;
-            if (m < m_all && co < cout) {{
-                {pix_expr}
-                let sbase = {slot} * {tile_sq}u + off;
-                var v = vec4<f32>(sc[sbase], sc[sbase + 1u], sc[sbase + 2u], sc[sbase + 3u]) + bias[co / 4u];
-                if (rmode == 1u) {{
-                    v += {res_read};
-                }}
-                v = act4(v, code, la, alpha[co / 4u]);
-                if (rmode == 2u) {{
-                    v += {res_read};
-                }}
-                dst[(ob + pix * ostr + oat + co) / 4u] = {dst_val};
+    for (var q = lane; q < {q_lim}u; q += 32u) {{
+        let off = q * 4u;
+        let rr = off / {tile}u;
+        let cc = off % {tile}u;
+        let m = m0 + (sg_m * {tiles_m_sg}u + {ti}u) * {tile}u + rr;
+        let co = n0 + (sg_n * {tiles_n_sg}u + {tj}u) * {tile}u + cc;
+        if (m < m_all && co < cout) {{
+            {pix_expr}
+            let sbase = sg * {tile_sq}u + off;
+            var v = vec4<f32>(sc[sbase], sc[sbase + 1u], sc[sbase + 2u], sc[sbase + 3u]) + bias[co / 4u];
+            if (rmode == 1u) {{
+                v += {res_read};
             }}
+            v = act4(v, code, la, alpha[co / 4u]);
+            if (rmode == 2u) {{
+                v += {res_read};
+            }}
+            dst[(ob + pix * ostr + oat + co) / 4u] = {dst_val};
         }}
     }}
     workgroupBarrier();
 "#,
-                    q_lim = tile_sq / 4,
-                ));
-            }
+                q_lim = tile_sq / 4,
+            ));
         }
     }
     let spatial_decls = if spatial {
@@ -1830,7 +1831,7 @@ fn dwconv_source(half: bool) -> String {
         )
         .replace(
             "dst[ob + ((b * h + y) * w + x) * ostr + oat + ch] = act(v, code, 0.0, 0.0);",
-            "dst[ob + ((b * h + y) * w + x) * ostr + oat + ch] = f16(act(v, code, 0.0, 0.0));",
+            "dst[ob + ((b * h + y) * w + x) * ostr + oat + ch] = f16(clamp(act(v, code, 0.0, 0.0), -65504.0, 65504.0));",
         );
     format!("enable f16;\n{HEADER}{s}")
 }
@@ -1847,7 +1848,11 @@ fn dwconv4_source(half: bool) -> String {
             expr
         }
     };
-    let write = if half { "vec4<f16>(out)" } else { "out" };
+    let write = if half {
+        "vec4<f16>(clamp(out, vec4<f32>(-65504.0), vec4<f32>(65504.0)))"
+    } else {
+        "out"
+    };
     format!(
         r#"{prefix}{HEADER}
 @group(0) @binding(1) var<storage, read> wts: array<f32>;
@@ -2076,7 +2081,7 @@ fn warp_source(in_half: bool, out_half: bool) -> String {
     if out_half {
         s = s.replace("dst: array<f32>;", "dst: array<f16>;").replace(
             "dst[ob + ((b * h + y) * w + x) * ostr + oat + ch] = v;",
-            "dst[ob + ((b * h + y) * w + x) * ostr + oat + ch] = f16(v);",
+            "dst[ob + ((b * h + y) * w + x) * ostr + oat + ch] = f16(clamp(v, -65504.0, 65504.0));",
         );
     }
     if in_half || out_half {
@@ -2105,10 +2110,12 @@ fn warp4_source(in_half: bool, out_half: bool, dst_aligned: bool) -> String {
         "src[(ib + ((b * ih + ry) * w + rx) * istr + iat) / 4u + cg]"
     };
     let write = match (dst_aligned, out_half) {
-        (true, true) => "dst[(ob + ((b * h + y) * w + x) * ostr + oat) / 4u + cg] = vec4<f16>(v);",
+        (true, true) => {
+            "dst[(ob + ((b * h + y) * w + x) * ostr + oat) / 4u + cg] = vec4<f16>(clamp(v, vec4<f32>(-65504.0), vec4<f32>(65504.0)));"
+        }
         (true, false) => "dst[(ob + ((b * h + y) * w + x) * ostr + oat) / 4u + cg] = v;",
         (false, true) => {
-            "let o = ob + ((b * h + y) * w + x) * ostr + oat + cg * 4u;\n    dst[o] = f16(v.x); dst[o + 1u] = f16(v.y); dst[o + 2u] = f16(v.z); dst[o + 3u] = f16(v.w);"
+            "let cv = clamp(v, vec4<f32>(-65504.0), vec4<f32>(65504.0));\n    let o = ob + ((b * h + y) * w + x) * ostr + oat + cg * 4u;\n    dst[o] = f16(cv.x); dst[o + 1u] = f16(cv.y); dst[o + 2u] = f16(cv.z); dst[o + 3u] = f16(cv.w);"
         }
         (false, false) => {
             "let o = ob + ((b * h + y) * w + x) * ostr + oat + cg * 4u;\n    dst[o] = v.x; dst[o + 1u] = v.y; dst[o + 2u] = v.z; dst[o + 3u] = v.w;"
@@ -2230,7 +2237,7 @@ fn copy_source(in_half: bool, out_half: bool) -> String {
     if out_half {
         s = s.replace("dst: array<f32>;", "dst: array<f16>;").replace(
             "dst[ob + px * ostr + oat + ch] = act(v, code, 0.0, 0.0);",
-            "dst[ob + px * ostr + oat + ch] = f16(act(v, code, 0.0, 0.0));",
+            "dst[ob + px * ostr + oat + ch] = f16(clamp(act(v, code, 0.0, 0.0), -65504.0, 65504.0));",
         );
     }
     if in_half || out_half {
@@ -2253,7 +2260,11 @@ fn copy4_source(in_half: bool, out_half: bool) -> String {
     } else {
         "src[(ib + px * istr + iat) / 4u + cg]"
     };
-    let write = if out_half { "vec4<f16>(out)" } else { "out" };
+    let write = if out_half {
+        "vec4<f16>(clamp(out, vec4<f32>(-65504.0), vec4<f32>(65504.0)))"
+    } else {
+        "out"
+    };
     format!(
         r#"{prefix}{HEADER}
 @group(0) @binding(1) var<storage, read> src: array<vec4<{in_ty}>>;
@@ -2447,7 +2458,7 @@ fn norm_source(subgroup: bool, half: bool) -> String {
         )
         .replace(
             "dst[ob + px * ostr + oat + ch] = d * inv * gamma[ch] + beta[ch];",
-            "dst[ob + px * ostr + oat + ch] = f16(d * inv * gamma[ch] + beta[ch]);",
+            "dst[ob + px * ostr + oat + ch] = f16(clamp(d * inv * gamma[ch] + beta[ch], -65504.0, 65504.0));",
         );
     format!("enable f16;\n{HEADER}{s}")
 }
@@ -2461,7 +2472,7 @@ fn norm4_source(subgroup: bool, half: bool) -> String {
         "src[ibase4 + ch4]"
     };
     let write = if half {
-        "vec4<f16>(d * inv * gamma[ch4] + beta[ch4])"
+        "vec4<f16>(clamp(d * inv * gamma[ch4] + beta[ch4], vec4<f32>(-65504.0), vec4<f32>(65504.0)))"
     } else {
         "d * inv * gamma[ch4] + beta[ch4]"
     };
@@ -2625,7 +2636,7 @@ fn fill_source(half: bool) -> String {
         .replace("dst: array<f32>;", "dst: array<f16>;")
         .replace(
             "dst[ob + (i / c) * ostr + oat + i % c] = v;",
-            "dst[ob + (i / c) * ostr + oat + i % c] = f16(v);",
+            "dst[ob + (i / c) * ostr + oat + i % c] = f16(clamp(v, -65504.0, 65504.0));",
         );
     format!("enable f16;\n{HEADER}{s}")
 }
@@ -2796,7 +2807,7 @@ fn combine_source(half: bool) -> String {
         .replace("dst: array<f32>;", "dst: array<f16>;")
         .replace(
             "dst[ob + px * ostr + oat + ch] = a[ab + px * astr + aat + ch] * wa + b[bb + px * bstr + bat + ch] * wb;",
-            "dst[ob + px * ostr + oat + ch] = f16(f32(a[ab + px * astr + aat + ch]) * wa + f32(b[bb + px * bstr + bat + ch]) * wb);",
+            "dst[ob + px * ostr + oat + ch] = f16(clamp(f32(a[ab + px * astr + aat + ch]) * wa + f32(b[bb + px * bstr + bat + ch]) * wb, -65504.0, 65504.0));",
         );
     format!("enable f16;\n{HEADER}{s}")
 }
@@ -2963,7 +2974,7 @@ fn cor_source(half: bool) -> String {
     }
     let s = COR.replace("dst: array<f32>;", "dst: array<f16>;").replace(
         "dst[db + g * dstr + dat + j] = wts[j * 2u] * cx + wts[j * 2u + 1u] * cy + bias[j];",
-        "dst[db + g * dstr + dat + j] = f16(wts[j * 2u] * cx + wts[j * 2u + 1u] * cy + bias[j]);",
+        "dst[db + g * dstr + dat + j] = f16(clamp(wts[j * 2u] * cx + wts[j * 2u + 1u] * cy + bias[j], -65504.0, 65504.0));",
     );
     format!("enable f16;\n{HEADER}{s}")
 }
@@ -3090,8 +3101,14 @@ fn attend_source(half: bool) -> String {
             "cout[k] = fma(p, sc[j * CMH + k], cout[k]);",
             "cout[k] = fma(p, f32(sc[j * CMH + k]), cout[k]);",
         )
-        .replace("xo[qr + d] = out[d];", "xo[qr + d] = f16(out[d]);")
-        .replace("cr[co + k] = cout[k];", "cr[co + k] = f16(cout[k]);");
+        .replace(
+            "xo[qr + d] = out[d];",
+            "xo[qr + d] = f16(clamp(out[d], -65504.0, 65504.0));",
+        )
+        .replace(
+            "cr[co + k] = cout[k];",
+            "cr[co + k] = f16(clamp(cout[k], -65504.0, 65504.0));",
+        );
     format!("enable f16;\n{HEADER}{s}")
 }
 
@@ -3114,14 +3131,14 @@ fn attend_fast_source(half: bool, subgroup: bool) -> String {
     };
     let w4 = |expr: &str| {
         if half {
-            format!("vec4<f16>({expr})")
+            format!("vec4<f16>(clamp({expr}, vec4<f32>(-65504.0), vec4<f32>(65504.0)))")
         } else {
             expr.to_string()
         }
     };
     let w2 = |expr: &str| {
         if half {
-            format!("vec2<f16>({expr})")
+            format!("vec2<f16>(clamp({expr}, vec2<f32>(-65504.0), vec2<f32>(65504.0)))")
         } else {
             expr.to_string()
         }
@@ -3130,6 +3147,16 @@ fn attend_fast_source(half: bool, subgroup: bool) -> String {
         ""
     } else {
         "var<workgroup> sdot: array<f32, 256>;\n"
+    };
+    let main_args = if subgroup {
+        "@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32, @builtin(subgroup_id) sg: u32, @builtin(num_subgroups) nsg: u32, @builtin(subgroup_invocation_id) lane: u32"
+    } else {
+        "@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32"
+    };
+    let thread_coords = if subgroup {
+        "    let idx_sg = sg * (256u / nsg) + lane;\n    let t = idx_sg / 4u;\n    let sub = lane & 3u;"
+    } else {
+        "    let t = li / 4u;\n    let sub = li % 4u;"
     };
     let reduce_dot = if subgroup {
         "        var acc = part_dot + subgroupShuffleXor(part_dot, 1u);\n\
@@ -3156,7 +3183,7 @@ var<workgroup> sc: array<vec2<{ty}>, 196>;
 var<workgroup> sids: array<u32, 49>;
 {sdot_decl}
 @compute @workgroup_size(256)
-fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+fn main({main_args}) {{
     let c = u(0u); let cm = u(1u); let heads = u(2u); let nwin = u(3u);
     let wp = u(4u); let use_pad = u(5u); let use_shift = u(6u); let scale = f(7u);
     let g = gid(wg, nw);
@@ -3188,8 +3215,7 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
         sids[li] = ids[(base_y + li / 7u) * wp + base_x + li % 7u];
     }}
     workgroupBarrier();
-    let t = li / 4u;
-    let sub = li % 4u;
+{thread_coords}
     let t_safe = min(t, 48u);
     let qr4 = (win * 49u + t_safe) * c4 + h * 8u + sub * 2u;
     let q0 = {q0};
@@ -3263,7 +3289,7 @@ impl Kernels {
             conv_coop_tile: half
                 .then(|| gpu.coop_tile())
                 .flatten()
-                .filter(|&t| gpu.shared_bytes() >= if t == 16 { 23_040 } else { 6_400 }),
+                .filter(|&t| gpu.shared_bytes() >= conv_coop_shared(t)),
             wino_in: make("ops-wino-in", WINO_IN),
             wino_gemm: make("ops-wino-gemm", WINO_GEMM),
             wino_out: make("ops-wino-out", WINO_OUT),

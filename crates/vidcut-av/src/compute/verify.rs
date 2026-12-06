@@ -1627,8 +1627,8 @@ pub fn run_all() -> Result<()> {
         },
         Conv2dCase {
             n: 1,
-            h: 16,
-            w: 20,
+            h: 24,
+            w: 24,
             shape: Shape {
                 cin: 64,
                 cout: 32,

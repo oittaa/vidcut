@@ -597,8 +597,9 @@ fn band_for(c: &mut Carve, rows: u32, w: u32, ch: u32) -> Band {
 
 fn band_rows((w, h): (u32, u32), ch: u32, half: bool) -> u32 {
     let elem = if half { 2 } else { 4 };
+    let budget = if half { BAND_BYTES } else { BAND_BYTES * 2 };
     let per_row = u64::from(w) * (u64::from(D0_PAD + ch + 60) * elem + 8 * 4);
-    let rows = BAND_BYTES / per_row;
+    let rows = budget / per_row;
     if rows >= u64::from(h) {
         return h;
     }
@@ -1132,8 +1133,12 @@ mod tests {
     use super::{band_rows, bands, pad_weights};
 
     #[test]
-    fn half_precision_fits_1080p_in_one_band_and_4k_in_even_bands() {
+    fn half_precision_fits_1080p_in_one_band() {
         assert_eq!(band_rows((1920, 1088), 64, true), 1088);
+    }
+
+    #[test]
+    fn half_precision_splits_4k_into_even_bands() {
         let uhd_rows = band_rows((3840, 2176), 64, true);
         assert_eq!(uhd_rows, 368);
         let uhd_bands = bands(2176, uhd_rows);
@@ -1141,6 +1146,11 @@ mod tests {
         assert_eq!(uhd_bands[0], ((0, 464), (0, 368)));
         assert_eq!(uhd_bands[1], ((272, 560), (368, 736)));
         assert_eq!(uhd_bands[5], ((1744, 432), (1840, 2176)));
+    }
+
+    #[test]
+    fn full_precision_fits_1080p_in_one_band() {
+        assert_eq!(band_rows((1920, 1088), 64, false), 1088);
     }
 
     #[test]
