@@ -52,7 +52,7 @@ libc = "0.2"
 # live control, thread priorities, memory size, the GPU drivers' versions,
 # the shell showing a file, the names and places of the monitors. MIT or
 # Apache-2.0.
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Devices_Display",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
