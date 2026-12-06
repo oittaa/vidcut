@@ -6336,6 +6336,7 @@ fn edited(
             at,
             value,
             by,
+            travel,
             to,
             shift,
         } => {
@@ -6344,7 +6345,7 @@ fn edited(
                 .collect::<Result<Vec<_>>>()?;
             let change = ops::automation::Change {
                 value: *value,
-                by: *by,
+                lift: ops::automation::Lift::of(*by, *travel)?,
                 to: to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?,
                 shift: *shift,
             };
@@ -6356,14 +6357,21 @@ fn edited(
             param,
             at,
             range,
+            ripple,
         } => {
             if let Some(range) = range {
                 if at.is_some() {
                     return Err(Error::usage("give `at` or `range`, not both"));
                 }
                 let span = ctx(p, playhead).range(range)?;
-                ops::automation::erase(p, track, *param, span)?;
+                match ripple {
+                    true => ops::automation::close(p, track, *param, span)?,
+                    false => ops::automation::erase(p, track, *param, span)?,
+                }
                 return Ok(Value::Null);
+            }
+            if *ripple {
+                return Err(Error::usage("`ripple` needs a `range`"));
             }
             let at = (at.as_ref())
                 .map(|a| {
@@ -6380,10 +6388,23 @@ fn edited(
             param,
             range,
             by,
+            travel,
         } => {
             let span = marked_span(p, playhead, range.as_ref())?;
-            ops::automation::trim(p, track, *param, span, *by)?;
+            let lift = ops::automation::Lift::of(*by, *travel)?
+                .ok_or_else(|| Error::usage("automation.trim needs `by` or `travel`"))?;
+            ops::automation::trim(p, track, *param, span, lift)?;
             Value::Null
+        }
+        Request::AutomationNudge {
+            track,
+            param,
+            range,
+            by,
+        } => {
+            let span = ctx(p, playhead).range(range)?;
+            let (from, to) = ops::automation::nudge(p, track, *param, span, *by)?;
+            json!({ "from": from, "to": to })
         }
         Request::AutomationDraw {
             track,
@@ -6406,13 +6427,15 @@ fn edited(
         Request::AutomationPaste {
             track,
             at,
+            param,
             automation,
         } => {
             let copied = automation.as_ref().ok_or_else(|| {
                 Error::usage("automation.paste needs `automation` (the GUI pastes its clipboard)")
             })?;
             let at = speed_at(p, at.as_ref(), playhead, "automation.paste")?;
-            let (from, to) = ops::automation::paste(p, track, at, copied)?;
+            let param = param.unwrap_or(copied.param);
+            let (from, to) = ops::automation::paste(p, track, at, copied, param)?;
             json!({ "from": from, "to": to })
         }
         Request::AutomationRecord { stop, moves } => {

@@ -2616,9 +2616,9 @@ pub enum Request {
         value: Option<f64>,
     },
     /// Change the points of automation of an audio track at the times
-    /// `at`: their value, or `by` an amount, or move them `shift` frames,
-    /// or move one point `to` a time between the points before and after
-    /// it.
+    /// `at`: their value, or `by` an amount, or `travel` on the scale of
+    /// the control, or move them `shift` frames, or move one point `to` a
+    /// time between the points before and after it.
     #[serde(rename = "automation.set")]
     AutomationSet {
         /// The audio track (`A1`).
@@ -2634,6 +2634,11 @@ pub enum Request {
         /// the pan at -100 and 100.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<f64>,
+        /// Moves each point the same distance on the scale of the control,
+        /// as a drag of several points does: a share of the height of the
+        /// scale, positive up. 1 is from the bottom to the top.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        travel: Option<f64>,
         /// The new time of the point.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<TimeSpec>,
@@ -2655,14 +2660,34 @@ pub enum Request {
         /// The times of the points.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<OneOrMany<TimeSpec>>,
-        /// A range, as Delete of a range selection removes it. Points at
-        /// its start and its end keep the values of the line there.
+        /// A range: its points go, its edges too, as Backspace of a range
+        /// selection removes them. The line joins the points that stay.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<RangeSpec>,
+        /// With `range`, the points after it also move back by its length,
+        /// as Delete of a range selection does. The clips stay.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ripple: bool,
+    },
+    /// Nudge a range of the automation of an audio track and the points
+    /// in it, as , and . do. A point that the range gets to moves with it
+    /// from the next frame. A point never lands on another point: it
+    /// pushes it. The nudge stops at frame 0. Returns the moved range
+    /// (`from`, `to`).
+    #[serde(rename = "automation.nudge")]
+    AutomationNudge {
+        /// The audio track (`A1`).
+        track: String,
+        /// The control.
+        param: crate::automation::Param,
+        /// The range.
+        range: RangeSpec,
+        /// The frames to move, later when positive.
+        by: i64,
     },
     /// Trim the line of the fader or the pan of an audio track over a
     /// range, as a drag of the line in a range selection does. The points
-    /// in the range take `by`. Points at its start and its end keep the
+    /// in the range take `by` or `travel`. Points at its start and its end keep the
     /// values of the line there, and points one frame inside them take
     /// the change.
     #[serde(rename = "automation.trim")]
@@ -2676,7 +2701,13 @@ pub enum Request {
         range: Option<RangeSpec>,
         /// Added to the values in the range: dB for the fader. The fader
         /// stops at -100 and 10 dB, and the pan at -100 and 100.
-        by: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<f64>,
+        /// Moves each point in the range the same distance on the scale of
+        /// the control, as a drag of the line in a range selection does: a
+        /// share of the height of the scale, positive up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        travel: Option<f64>,
     },
     /// Draw points of automation of an audio track, as the Pencil does.
     /// The points from the first to the last drawn frame go, and the
@@ -2691,17 +2722,17 @@ pub enum Request {
         /// later one stays.
         points: Vec<crate::automation::Point>,
     },
-    /// Copy points of automation of an audio track, as Ctrl+C does: those
-    /// in `range` with the values of the line at its start and its end,
-    /// or those at the times `at`. Without both, all points of the
-    /// control. Returns the `track` and the copy (`automation`), with its
+    /// Copy points of automation of an audio track, as Ctrl+C does: the
+    /// points of each control in `range`, with the values of the line at
+    /// its start and its end, or the points of `param` at the times `at`.
+    /// Without both, all points of `param`. Returns the `track` and the copy (`automation`), with its
     /// frames from its start. The GUI keeps the copy for
     /// `automation.paste`.
     #[serde(rename = "automation.copy")]
     AutomationCopy {
         /// The audio track (`A1`).
         track: String,
-        /// The control.
+        /// The control that the row shows.
         param: crate::automation::Param,
         /// The times of the points.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2712,8 +2743,7 @@ pub enum Request {
     },
     /// Cut points of automation of an audio track, as Ctrl+X does: copy
     /// them as `automation.copy` does, then remove them as
-    /// `automation.remove` does. The values at the start and the end of a
-    /// range stay.
+    /// `automation.remove` does.
     #[serde(rename = "automation.cut")]
     AutomationCut {
         /// The audio track (`A1`).
@@ -2727,9 +2757,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<RangeSpec>,
     },
-    /// Paste copied automation on an audio track, as Ctrl+V does. The
-    /// points from the first to the last pasted frame go, and the pasted
-    /// points take their place. A point one frame before them and one
+    /// Paste copied automation on an audio track, as Ctrl+V does. It
+    /// writes only one control: the one that the row of the track shows.
+    /// The points from the first to the last pasted frame go, and the
+    /// pasted points take their place. A point one frame before them and one
     /// frame after them keeps the line there. Returns the first and the
     /// last pasted frame.
     #[serde(rename = "automation.paste")]
@@ -2739,6 +2770,10 @@ pub enum Request {
         /// The time of the start of the copy. Left out, the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
+        /// The control to write. Left out, the control that the row
+        /// showed at the copy. A copy with no points of it is refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        param: Option<crate::automation::Param>,
         /// The copy, as `automation.copy` gives it. Left out, the GUI's
         /// clipboard.
         #[serde(default, skip_serializing_if = "Option::is_none")]
