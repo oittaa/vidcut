@@ -244,6 +244,10 @@ The Edit page has them (p. 1052).
     - The marks of the timeline in the Media Pool and its own In and Out are one pair. A change of one changes the other.
     - The frames of the marks count from the first frame of the timeline.
   - After the timeline gets longer, its nested clip keeps its length. Its end can then be trimmed out to the new end, on V1 and A1 together.
+  - After the timeline gets shorter, the end of its nested clip can be trimmed out to the old end of the timeline. Past the new end, it has no picture and no sound.
+  - Remove Timeline in the Media Pool, or Shift+Backspace, asks "Delete Selected Timeline?" with Cancel and Delete. The dialog does not tell that the timeline is nested.
+    - After Delete, each nested clip of the timeline stays on V1 and A1, with its name, place and length.
+    - The nested clip is then offline. It is red, its thumbnails show "?", and the viewer shows Media Offline.
   - The nested clip shows the subtitles of its timeline. The subtitle text takes no grade.
   - The nested clip shows the timeline grade of its timeline, in the viewer and in the thumbnails.
   - A timeline with another frame rate keeps its length in seconds.
@@ -257,8 +261,7 @@ The Edit page has them (p. 1052).
   - The edits of [§7.2](edit-functions.md#72-edit-functions) take `timeline`, by id or by name. Without `range`, they take its In to Out, else all of it.
   - A drag of a timeline from the Media tab edits it.
   - A timeline cannot go into itself or into a timeline that it holds. The edit is refused.
-  - A timeline that another timeline or a compound clip holds cannot be deleted.
-  - A nested timeline shows frames past the end of its timeline only where that timeline got shorter after the edit.
+  - A deleted timeline leaves each nested clip as a clip with no media, with the name of the timeline ([interchange](interchange.md#decisions)). Undo brings the timeline back, and its nested clips with it.
   - `compound.open` with a nested timeline opens its timeline. The clip menu has Open in Timeline.
   - `edit.decompose` and Decompose Compound Clips On Edit give the clips new ids.
   - OTIO export writes a nested timeline as Resolve does. The `vidcut` metadata of the clip names its timeline.

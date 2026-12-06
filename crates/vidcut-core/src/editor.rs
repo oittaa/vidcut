@@ -958,6 +958,7 @@ impl Editor {
         if dropped > 0 {
             warnings.push(otio::transitions::dropped(dropped));
         }
+        ops::nested::ends_kept(&mut working);
         ops::nested::synced(&mut working);
         drop_unused_removed(&mut working);
         let problems = match touches_timelines(&request) {
@@ -3867,6 +3868,7 @@ fn batch(
             ops::grade_versions::stores_filled(p);
             let r =
                 mutate(p, cmd, env, playhead, dry_run).and_then(|v| need_timeline(p).map(|()| v));
+            ops::nested::ends_kept(p);
             ops::nested::synced(p);
             r
         } else {

@@ -1104,7 +1104,8 @@ pub enum Request {
     },
     /// Delete timelines. When the open one goes, the timeline made before
     /// it opens, else the one after it. After the last one, no timeline is
-    /// open, and the frame rate of the project can change again.
+    /// open, and the frame rate of the project can change again. Each
+    /// nested clip of a deleted timeline stays, offline, with its name.
     #[serde(rename = "timeline.delete")]
     TimelineDelete { timeline: OneOrMany<String> },
     /// Change a timeline's settings. Default: the open timeline.

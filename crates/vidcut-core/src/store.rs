@@ -292,6 +292,7 @@ struct TimelineRow<'a> {
     monitor: Cow<'a, Option<String>>,
     vcas: Cow<'a, [crate::model::Vca]>,
     automation: bool,
+    nested_end: Option<i64>,
     marks: Cow<'a, Marks>,
     markers: Cow<'a, [Marker]>,
 }
@@ -311,6 +312,7 @@ impl<'a> TimelineRow<'a> {
             monitor,
             vcas,
             automation,
+            nested_end,
             tracks: _,
             marks: _,
             markers: _,
@@ -330,6 +332,7 @@ impl<'a> TimelineRow<'a> {
             monitor: Cow::Borrowed(monitor),
             vcas: Cow::Borrowed(vcas.as_slice()),
             automation: *automation,
+            nested_end: *nested_end,
             marks: Cow::Borrowed(marks),
             markers: Cow::Borrowed(markers.as_slice()),
         }
@@ -1270,6 +1273,7 @@ fn load_project_from_conn(
                 monitor: tr.monitor.into_owned(),
                 vcas: tr.vcas.into_owned(),
                 automation: tr.automation,
+                nested_end: tr.nested_end,
                 tracks: tracks.into(),
                 marks: tr.marks.into_owned(),
                 markers: tr.markers.into_owned(),

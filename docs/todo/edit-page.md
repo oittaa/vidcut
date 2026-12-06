@@ -66,6 +66,7 @@
 - Decompose in Place of the subtitles of a nested timeline (p. 1058).
 - The subtitles and the timeline grade of a nested timeline on its clip.
 - A nested timeline of another frame size fills the frame of a UHD timeline with no bars.
+- Measure how far a nested clip trims out after its timeline gets longer and then shorter, and after its timeline got shorter before the edit.
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
 - Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).

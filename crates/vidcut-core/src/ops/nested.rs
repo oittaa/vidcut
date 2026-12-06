@@ -4,7 +4,8 @@ use serde_json::json;
 
 use super::compound::end_of;
 use crate::error::{Error, Result};
-use crate::model::{Compound, Project, Timeline, TimelineSettings, Track};
+use crate::model::{Clip, Compound, Generator, Project, Timeline, TimelineSettings, Track};
+use crate::shared::SharedVec;
 use crate::time::{Rational, rescale};
 
 pub fn is_nested(p: &Project, id: &str) -> bool {
@@ -17,6 +18,13 @@ pub fn id_of(p: &Project, query: &str) -> Result<String> {
 
 fn format(p: &Project, t: &Timeline) -> TimelineSettings {
     t.own.unwrap_or_else(|| TimelineSettings::of(&p.settings))
+}
+
+fn sheet_tracks<'a>(p: &'a Project, t: &'a Timeline) -> &'a [Track] {
+    match p.checked_out_timeline() == Some(t.id.as_str()) {
+        true => &p.tracks,
+        false => &t.tracks,
+    }
 }
 
 fn sheets(p: &Project) -> Vec<(Rational, &[Track])> {
@@ -62,7 +70,7 @@ fn mirror(p: &Project, t: &Timeline, reach: Option<&Vec<(Rational, i64)>>) -> Co
     let f = format(p, t);
     let frames = (reach.into_iter().flatten())
         .map(|&(host, hi)| at_least(hi, host, f.fps))
-        .fold(end_of(&tracks), i64::max);
+        .fold(end_of(&tracks).max(t.nested_end.unwrap_or(0)), i64::max);
     Compound {
         id: t.id.clone(),
         name: t.name.clone(),
@@ -89,26 +97,63 @@ pub fn synced(p: &mut Project) {
     p.nested = made.into();
 }
 
-pub fn held(p: &Project, ids: &[String]) -> Option<(String, String)> {
-    let gone = |id: &str| ids.iter().any(|x| x == id);
-    let name = |id: &str| p.compound(id).map_or(id.to_string(), |k| k.name.clone());
-    let mut sheets: Vec<(String, &[Track])> = Vec::new();
-    for t in p.timelines.iter().filter(|t| !gone(&t.id)) {
-        let tracks = match p.checked_out_timeline() == Some(t.id.as_str()) {
-            true => &p.tracks[..],
-            false => &t.tracks[..],
-        };
-        sheets.push((t.name.clone(), tracks));
+pub fn ends_kept(p: &mut Project) {
+    let reach = reached(p);
+    let was: HashMap<&str, i64> = (p.nested.iter())
+        .map(|k| (k.id.as_str(), k.frames))
+        .collect();
+    let ends: Vec<Option<i64>> = (p.timelines.iter())
+        .map(|t| {
+            let end = end_of(sheet_tracks(p, t));
+            let before = was.get(t.id.as_str()).copied().max(t.nested_end)?;
+            (reach.contains_key(&t.id) && before > end).then_some(before)
+        })
+        .collect();
+    if (p.timelines.iter().zip(&ends)).any(|(t, e)| t.nested_end != *e) {
+        for (t, e) in p.timelines.iter_mut().zip(ends) {
+            t.nested_end = e;
+        }
     }
-    for k in p.compounds.iter() {
-        sheets.push((k.name.clone(), p.compound_tracks(k)));
+}
+
+pub fn offline(p: &mut Project, ids: &[String]) {
+    let names: HashMap<String, String> = (p.timelines.iter())
+        .filter(|t| ids.contains(&t.id))
+        .map(|t| (t.id.clone(), t.name.clone()))
+        .collect();
+    let gone = |c: &Clip| c.compound.as_ref().is_some_and(|id| names.contains_key(id));
+    let held = |tracks: &[Track]| tracks.iter().flat_map(|t| &t.clips).any(gone);
+    let any = held(&p.tracks[..])
+        || p.timelines.iter().any(|t| held(&t.tracks[..]))
+        || p.compounds.iter().any(|k| held(&k.tracks[..]));
+    if !any {
+        return;
     }
-    sheets.into_iter().find_map(|(by, tracks)| {
-        (tracks.iter().flat_map(|t| &t.clips))
-            .filter_map(|c| c.compound.as_deref())
-            .find(|id| gone(id))
-            .map(|id| (name(id), by))
-    })
+    p.check_in();
+    let lost = |tracks: &mut SharedVec<Track>| {
+        if !held(&tracks[..]) {
+            return;
+        }
+        for c in tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
+            let Some(name) = c.compound.as_ref().and_then(|id| names.get(id)) else {
+                continue;
+            };
+            let mut reference = crate::otio::generators::no_media();
+            reference["name"] = json!(name);
+            c.name.get_or_insert_with(|| name.clone());
+            c.compound = None;
+            c.generator = Some(Generator::Carried {
+                reference: reference.into(),
+            });
+        }
+    };
+    for t in p.timelines.iter_mut() {
+        lost(&mut t.tracks);
+    }
+    for k in p.compounds.iter_mut() {
+        lost(&mut k.tracks);
+    }
+    p.check_out();
 }
 
 pub fn placeable(p: &Project, id: &str) -> Result<i64> {

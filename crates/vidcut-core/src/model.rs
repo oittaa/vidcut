@@ -268,6 +268,11 @@ pub struct Timeline {
     /// automation points of its audio tracks. Left out when it is off.
     #[serde(default)]
     pub automation: bool,
+    /// The end of the timeline before it got shorter while a nested clip
+    /// held it, in its frames. Its nested clips can trim out to there. Left
+    /// out when no nested clip holds it, or when it did not get shorter.
+    #[serde(default)]
+    pub nested_end: Option<i64>,
     /// Video tracks `V1…` first, then audio tracks `A1…`.
     pub tracks: SharedVec<Track>,
     /// Timeline In/Out marks.
@@ -586,6 +591,8 @@ struct TimelineOut<'a> {
     vcas: &'a [Vca],
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     automation: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nested_end: Option<i64>,
     tracks: &'a [Track],
     #[serde(skip_serializing_if = "Marks::is_empty")]
     marks: &'a Marks,
@@ -610,6 +617,7 @@ impl<'a> TimelineOut<'a> {
             monitor: t.monitor.as_deref(),
             vcas: &t.vcas,
             automation: t.automation,
+            nested_end: t.nested_end,
             tracks: s.tracks,
             marks: s.marks,
             markers: s.markers,
@@ -14525,6 +14533,7 @@ impl Project {
             monitor: None,
             vcas: Vec::new(),
             automation: false,
+            nested_end: None,
             tracks: Self::fresh_tracks(),
             marks: Marks::default(),
             markers: Vec::new(),

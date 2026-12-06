@@ -236,14 +236,10 @@ pub fn delete(p: &mut Project, timelines: &[String]) -> Result<Vec<String>> {
         .iter()
         .map(|t| find(p, t))
         .collect::<Result<_>>()?;
-    if let Some((held, by)) = super::nested::held(p, &ids) {
-        return Err(Error::invalid(format!(
-            "{held} is nested in {by}: delete it there first"
-        )));
-    }
     if !ids.is_empty() {
         super::compound::close_all(p)?;
     }
+    super::nested::offline(p, &ids);
     let open = p.open_id().map(str::to_string);
     let next = open.as_ref().filter(|o| ids.contains(o)).and_then(|o| {
         let at = p.timelines.iter().position(|t| &t.id == o)?;
