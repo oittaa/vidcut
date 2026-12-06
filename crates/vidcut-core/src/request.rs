@@ -1866,6 +1866,8 @@ pub enum Request {
         /// `ripple`, each unlocked track with Sync Lock on moves too. When
         /// the edges are at different frames, the clip of the lowest video
         /// track ripples, and the others are trimmed first with no ripple.
+        /// A track with no trimmed clip moves at an edit within 1 second of
+        /// the old edge, as with `edit.trim`.
         #[serde(default)]
         across: bool,
     },
