@@ -3565,6 +3565,9 @@ pub struct Takes {
     /// The source position after the last frame of the take in use, as
     /// `source_in` of the clip.
     pub out: i64,
+    /// The length of the clip after the last take request, in frames. A
+    /// clip of another length was trimmed since then.
+    pub shown: i64,
 }
 
 impl Takes {

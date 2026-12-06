@@ -262,6 +262,9 @@ The Edit page has them (p. 1050).
   - When Ripple Take goes off, the clip gets back the length that it had before Ripple Take went on. The clips after it move back.
     - After that, a shorter take leaves a gap, and a longer take gives that length again.
   - A trim of the closed take selector changes the take in use only. The take keeps the trim after a switch and back.
+    - With Ripple Take off, the trim also sets the length of the take selector. A longer take after it keeps the trimmed length, and the clips after it do not move.
+    - This is the same for a trim of the start or the end, with a ripple or with a gap.
+    - The new take plays from the start of its range, also after a trim of the clip start.
   - The trash on the take in use puts the oldest take that is left in use.
     - Its length is the length of the take selector for a longer take, and the length of the take for a shorter one.
     - The last take stays. The trash does nothing then, with no message.
@@ -279,7 +282,6 @@ The Edit page has them (p. 1050).
   - Each take keeps its length and its source frames. At a switch, the clip keeps its settings, its effects and its grade.
   - `take.add` makes a plain clip a take selector. The new take goes in use.
   - `take.add` uses the marks of the source, else all of it. `range` picks another part.
-  - A trim of the closed take selector changes the take in use. With Ripple Take off, it also sets the length of the take selector.
   - A take is media or a compound clip of the Media Pool.
   - At a switch, the clip and its linked sound keep their clip color.
   - The Clip menu and the context menu of a clip have Take Selector and Finalize Take on the Edit page.

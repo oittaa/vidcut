@@ -70,6 +70,7 @@ pub fn create(p: &mut Project, id: &str) -> Result<()> {
         ripple: false,
         length: c.duration,
         out: c.source_in + c.duration,
+        shown: c.duration,
     });
     Ok(())
 }
@@ -189,12 +190,9 @@ pub fn add(p: &mut Project, id: &str, src: &Source) -> Result<usize> {
 
 fn settled(c: &Clip, mut t: Takes) -> Takes {
     t.out = t.frames(c) + c.source_in;
-    let shown = match t.ripple {
-        true => t.frames(c),
-        false => t.frames(c).min(t.length),
-    };
-    if c.duration != shown {
+    if c.duration != t.shown {
         t.out = c.source_in + c.duration;
+        t.shown = c.duration;
         if !t.ripple {
             t.length = c.duration;
         }
@@ -237,6 +235,11 @@ fn resize(p: &mut Project, id: &str, len: i64, ripple: bool) -> Result<()> {
         if let Some(c) = p.clip(&x) {
             check_source(p, c)?;
         }
+    }
+    let (ti, ci) = locate(p, id)?;
+    let c = &mut p.tracks[ti].clips[ci];
+    if let Some(t) = c.takes.as_mut() {
+        t.shown = c.duration;
     }
     Ok(())
 }

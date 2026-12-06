@@ -469,7 +469,7 @@ Take selectors:
   - `ops::takes::select` puts the frames of the clip into its `Take`, and the frames of the new take into the clip (`TakeSource::put`).
   - `trim_one` then gives the clip the length of the new take, with `Takes::ripple` as the ripple.
 - `Takes::length` is the length of the take selector, and `Takes::out` is the end of the take in use.
-  - `ops::takes` reads a trim of the clip from them at the next take request.
+  - `Takes::shown` is the length of the clip after the last take request. When the clip has another length, `ops::takes` reads a trim at the next take request.
   - With `Takes::ripple` on, a trim does not change `Takes::length`. When Ripple Take goes off, the clip gets that length again.
 - The linked sound clips follow the picture: its media, its source position and its length (`ops::takes`).
   - A compound clip with no sound can be the take of a picture with linked sound. The sound clips then hold that compound clip.
