@@ -998,8 +998,8 @@ pub const PIECES: Pieces = Pieces {
     untimed_secs: 10.0,
     shortest_secs: 30.0,
     longest_secs: 300.0,
-    qwen3_base_mb: 3300.0,
-    qwen3_mb_per_second: 21.0,
+    qwen3_base_mb: 2600.0,
+    qwen3_mb_per_second: 6.0,
 };
 
 pub const TRANSCRIBE_CPP: &str = "0.5.2";

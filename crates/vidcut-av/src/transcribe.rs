@@ -1195,4 +1195,40 @@ mod tests {
             Some(super::MOSS.name)
         );
     }
+
+    #[test]
+    fn untimed_qwen3_stops_at_ten_seconds() {
+        assert_eq!(
+            super::longest_piece("qwen3_asr", false, true, Some(16_384), 5_218_560),
+            10.0
+        );
+    }
+
+    #[test]
+    fn timed_qwen3_scales_piece_length_from_half_gpu_memory() {
+        assert_eq!(
+            super::longest_piece("qwen3_asr", true, true, Some(6_400), 5_218_560),
+            100.0
+        );
+    }
+
+    #[test]
+    fn timed_qwen3_clamps_to_shortest_and_longest_piece() {
+        assert_eq!(
+            super::longest_piece("qwen3_asr", true, true, Some(4_096), 0),
+            30.0
+        );
+        assert_eq!(
+            super::longest_piece("qwen3_asr", true, true, Some(16_384), 0),
+            300.0
+        );
+    }
+
+    #[test]
+    fn longest_piece_respects_model_audio_cap() {
+        assert_eq!(
+            super::longest_piece("parakeet", true, true, Some(16_384), 5_000),
+            5.0
+        );
+    }
 }
