@@ -33,30 +33,6 @@ struct Guarded {
     total: usize,
 }
 
-fn half_to_f32(bits: u16) -> f32 {
-    let sign = u32::from(bits & 0x8000) << 16;
-    let exp = u32::from((bits >> 10) & 0x1f);
-    let man = u32::from(bits & 0x03ff);
-    let out = if exp == 0 {
-        if man == 0 {
-            sign
-        } else {
-            let mut m = man;
-            let mut e = 127 - 14;
-            while m & 0x0400 == 0 {
-                m <<= 1;
-                e -= 1;
-            }
-            sign | (e << 23) | ((m & 0x03ff) << 13)
-        }
-    } else if exp == 31 {
-        sign | 0x7f80_0000 | (man << 13)
-    } else {
-        sign | ((exp + 112) << 23) | (man << 13)
-    };
-    f32::from_bits(out)
-}
-
 fn guarded(
     gpu: &Gpu,
     (n, h, w, c): (u32, u32, u32, u32),
@@ -145,7 +121,7 @@ fn check_guarded(
         raw.as_chunks::<2>()
             .0
             .iter()
-            .map(|b| half_to_f32(u16::from_le_bytes(*b)))
+            .map(|b| exr::prelude::f16::from_bits(u16::from_le_bytes(*b)).to_f32())
             .collect()
     } else {
         let raw = gpu.read(&v.buf, 0, (g.total * 4) as u64)?;
@@ -1369,7 +1345,7 @@ fn check_ema_window_attend_half(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Re
                     .as_chunks::<2>()
                     .0
                     .iter()
-                    .map(|b| half_to_f32(u16::from_le_bytes(*b)))
+                    .map(|b| exr::prelude::f16::from_bits(u16::from_le_bytes(*b)).to_f32())
                     .collect())
             } else {
                 Ok(compute::floats(&gpu.read(
