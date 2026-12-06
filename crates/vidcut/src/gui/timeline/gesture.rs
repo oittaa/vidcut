@@ -5,8 +5,8 @@ use eframe::egui::{Modifiers, Pos2, Rect};
 use serde_json::{Value, json};
 use vidcut_core::fades::{X_LEVEL, X_POINT};
 use vidcut_core::model::{
-    Clip, EffectType, GeneratorKind, Handle, Keyframe, Marks, PictureTransition, Project,
-    SoundFade, Track, TrackKind,
+    Clip, EffectType, GeneratorKind, Handle, Keyframe, MarkPart, Marks, Media, PictureTransition,
+    Project, SoundFade, Track, TrackKind,
 };
 use vidcut_core::ops::implied::{Implied, retimed};
 use vidcut_core::ops::{Edge, MAIN};
@@ -108,6 +108,7 @@ pub enum Gesture {
     Mark {
         is_in: bool,
         from: i64,
+        part: Option<MarkPart>,
     },
     PreviewMark {
         media: String,
@@ -635,25 +636,26 @@ impl Drag {
                     ..Preview::default()
                 }
             }
-            Gesture::Mark { is_in, from } => {
+            Gesture::Mark { is_in, from, part } => {
                 let (f, snapped) = ctx.snapped(ctx.scale.boundary(pos.x).max(0));
                 let marks = &ctx.project.marks;
+                let pair = marks.of(part.unwrap_or(MarkPart::Video));
                 let f = if *is_in {
-                    marks.mark_out.map_or(f, |o| f.min(o - 1))
+                    pair.mark_out.map_or(f, |o| f.min(o - 1))
                 } else {
-                    marks.mark_in.map_or(f.max(1), |i| f.max(i + 1))
+                    pair.mark_in.map_or(f.max(1), |i| f.max(i + 1))
                 };
                 let key = if *is_in { "in" } else { "out" };
-                let mut moved = marks.clone();
-                if *is_in {
-                    moved.mark_in = Some(f);
-                } else {
-                    moved.mark_out = Some(f);
+                let moved = match is_in {
+                    true => marks.with(*part, Some(Some(f)), None),
+                    false => marks.with(*part, None, Some(Some(f))),
+                };
+                let mut params = json!({ key: f });
+                if let Some(part) = part {
+                    params["part"] = json!(part);
                 }
                 Preview {
-                    request: (f != *from)
-                        .then(|| request("marks.set", json!({ key: f })))
-                        .flatten(),
+                    request: (f != *from).then(|| request("marks.set", params)).flatten(),
                     snapped,
                     marks: Some(moved),
                     ..Preview::default()
@@ -1076,15 +1078,21 @@ fn media_preview(
     let (video_only, audio_only) = kinds(ctx, keys, only);
     let items: Vec<(Value, i64)> = (all.iter())
         .map(|&(media, range)| {
+            let split = split_whole(ctx.project, media, range);
+            let span = split.map_or(range, |m| {
+                vidcut_core::ops::parts::marked(ctx.project, m, video_only, audio_only).0
+            });
             let len = match ctx.project.media(media) {
                 Some(m) => {
-                    let ((a, b), _) = ctx.project.on_timeline(m, range);
+                    let ((a, b), _) = ctx.project.on_timeline(m, span);
                     b - a
                 }
                 None => range.1 - range.0,
             };
-            let mut source =
-                json!({ "media": media, "range": format!("{}f..{}f", range.0, range.1) });
+            let mut source = match split {
+                Some(_) => json!({ "media": media }),
+                None => json!({ "media": media, "range": format!("{}f..{}f", range.0, range.1) }),
+            };
             if video_only {
                 source["video_only"] = json!(true);
             }
@@ -1169,9 +1177,20 @@ fn page_drop(
         Some(s) => s.snap_block(raw, len, &ctx.scale, SNAP_PX),
         None => (raw, None),
     };
-    let at = at.max(0);
-    let insert = keys.command && keys.shift;
     let p = ctx.project;
+    let part = match dest.starts_with('A') {
+        true => MarkPart::Audio,
+        false => MarkPart::Video,
+    };
+    let lead = (items.first())
+        .filter(|(s, _)| s.get("range").is_none())
+        .and_then(|(s, _)| Some((s, p.media(s["media"].as_str()?)?)))
+        .map_or(0, |(s, m)| {
+            let (vo, ao) = (s["video_only"] == true, s["audio_only"] == true);
+            vidcut_core::ops::parts::lead(p, m, part, vo, ao)
+        });
+    let at = at.max(0) - lead;
+    let insert = keys.command && keys.shift;
     let number = dest[1..].to_string();
     let on_top = dest == format!("V{}", p.tracks_of(TrackKind::Video).len() + 1);
     let paired = p.track(&format!("A{number}")).is_some();
@@ -1210,6 +1229,17 @@ fn page_drop(
         row: Some(dest),
         ..Preview::default()
     }
+}
+
+pub(crate) fn split_whole<'a>(p: &'a Project, media: &str, range: (i64, i64)) -> Option<&'a Media> {
+    p.media(media).filter(|m| {
+        let v = m.marks.video();
+        let whole = (
+            v.mark_in.unwrap_or(0),
+            v.mark_out.unwrap_or(p.clip_frames(m)),
+        );
+        m.marks.audio.is_some() && range == whole
+    })
 }
 
 pub(crate) fn compound_source(compound: &str, nested: bool) -> Value {

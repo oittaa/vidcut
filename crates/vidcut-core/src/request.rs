@@ -14,14 +14,14 @@ use crate::model::{
     FindModel, FindValues, FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade,
     GradeKeyKind, GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite,
     GrainPreset, Handle, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, LowerThirdLine,
-    MandelbrotGradient, MappingLevel, MappingType, MaskChannel, MergeEdges, MergeOperator, Node,
-    NoiseColoring, NumberConnect, PaintMode, PathBend, PathCenter, PathSample, PatternChannel,
-    PictureTool, PictureTransition, PivotType, Place, PlasmaOperation, ReferenceTime,
-    RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode, Stabilizing, SubPixel,
-    Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType,
-    TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping,
-    TransformSpace, TransformToneMapping, VersionKind, VignetteMode, VignetteShape, WindowFind,
-    WindowKind, WindowMethod, WindowTrack, ZoomBox,
+    MandelbrotGradient, MappingLevel, MappingType, MarkPart, MaskChannel, MergeEdges,
+    MergeOperator, Node, NoiseColoring, NumberConnect, PaintMode, PathBend, PathCenter, PathSample,
+    PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
+    ReferenceTime, RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode,
+    Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind,
+    TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma,
+    TransformGamutMapping, TransformSpace, TransformToneMapping, VersionKind, VignetteMode,
+    VignetteShape, WindowFind, WindowKind, WindowMethod, WindowTrack, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -666,7 +666,8 @@ pub enum Request {
     /// Set a media item's source In and/or Out (I/O in a source viewer or over
     /// a pool thumbnail). Source time, `out` exclusive. Edits without a `range`
     /// use these marks. With `compound`, the marks of a compound clip of the
-    /// Media tab: the In and Out of its own timeline.
+    /// Media tab: the In and Out of its own timeline. Without `part`, the
+    /// mark is for the video and the audio.
     #[serde(rename = "media.marks.set")]
     MediaMarksSet {
         /// Media id (`m1`). Omitted when `compound` is set.
@@ -675,6 +676,10 @@ pub enum Request {
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// A split mark: the In or Out of the video or of the audio only
+        /// (Mark Split).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<MarkPart>,
         #[serde(rename = "in", default)]
         mark_in: Option<TimeSpec>,
         #[serde(default)]
@@ -722,6 +727,9 @@ pub enum Request {
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// Clear only the video In and Out, or only the audio In and Out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<MarkPart>,
     },
     /// Set Source Tape In and/or Out. `in` and `out` are tape frames of `order`
     /// (the media ids in tape order); `out` is exclusive. A span on one clip is
@@ -3309,7 +3317,8 @@ pub enum Request {
     /// The timeline's In and Out marks. With `media`, also the source
     /// marks of that media and the preview mark: the fourth point that
     /// three marked points imply, as `timeline_in`, `timeline_out`,
-    /// `source_in` or `source_out`.
+    /// `source_in` or `source_out`. With split marks, `in` and `out` are
+    /// the video marks, and `audio` has the audio marks.
     #[serde(rename = "marks.get")]
     MarksGet {
         /// Media id (`m1`).
@@ -3317,8 +3326,13 @@ pub enum Request {
         media: Option<String>,
     },
     /// Set timeline marks; `out` is exclusive (the first frame after the range).
+    /// Without `part`, the mark is for the video and the audio.
     #[serde(rename = "marks.set")]
     MarksSet {
+        /// A split mark: the In or Out of the video or of the audio only
+        /// (Mark Split).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<MarkPart>,
         #[serde(rename = "in", default)]
         mark_in: Option<TimeSpec>,
         #[serde(default)]
@@ -3331,7 +3345,11 @@ pub enum Request {
     },
     /// Clear timeline In and Out (Alt+X).
     #[serde(rename = "marks.clear")]
-    MarksClear {},
+    MarksClear {
+        /// Clear only the video In and Out, or only the audio In and Out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<MarkPart>,
+    },
     /// The Edit Index: a row for each clip and each transition of the
     /// timeline, in the order of their numbers. A clip of the Thumbnail
     /// timeline has its number there. The other rows count on from the last

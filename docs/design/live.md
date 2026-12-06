@@ -392,6 +392,9 @@ The bar and the Jobs button:
   - A drag of a preview mark (`Gesture::PreviewMark`, `Drag::PreviewMark`) sends one mark request for the opposite point. `ops::implied::retimed` gives that point.
   - In the jog bar, the preview mark comes before an In or Out handle at the same distance. Without a set mark, a handle is at frame 0 or at the end of the media, where a preview mark often is.
   - `marks.get` with `media` gives the same point from `ops::implied::implied`.
+- `Workspace::mark_split` and `Workspace::mark_split_menu` send split marks: the marks requests with `part`. They act only on the Edit page.
+  - `paint::ruler` draws a line for each part on the Timeline Ruler. `split_line` draws them in the jog bar.
+  - `Gesture::Mark` and `Drag::SourceMark` hold the `MarkPart` of a split mark. The half of the ruler or of the jog bar under the pointer gives the part.
 - `audio_track_view` draws the Audio Track mode of the Source Viewer. `EditPage::audio_track` holds the mode, and `EditPage::audio_zoom` holds the zoom.
   - The mode is not a `ViewerMode`. The player keeps the source mode, and only the drawing changes. Why: the mode shows the sound of the same open clip.
   - The waveforms come from `Snapshot::waveforms`, as on the timeline.

@@ -8,7 +8,7 @@ use super::edit_index::IndexTab;
 use super::library::Bin;
 use super::screens::{Browsers, Screen};
 use super::theme::{self, Deco};
-use super::timeline::gesture::Gesture;
+use super::timeline::gesture::{Gesture, split_whole};
 use super::title_browser::LeftTab;
 use super::workspace::{BOTTOM_SHARE, Workspace};
 
@@ -627,10 +627,16 @@ impl Workspace {
             if method == "edit.ripple_overwrite" {
                 source["keep_marks"] = json!(true);
             }
-            if let Some((media, _)) = dragged(g)
-                && self.backtimed(media)
-            {
-                source["backtime"] = json!(true);
+            if let Some((media, range)) = dragged(g) {
+                if self.backtimed(media) {
+                    source["backtime"] = json!(true);
+                }
+                if let Some(p) = self.project()
+                    && split_whole(p, media, range).is_some()
+                    && let Some(s) = source.as_object_mut()
+                {
+                    s.remove("range");
+                }
             }
             self.edit_from(method, vec![source]);
         }

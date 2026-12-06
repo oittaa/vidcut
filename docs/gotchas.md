@@ -757,6 +757,12 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - For a new Out, a track with no edit within 1 second of the old Out does not change. Its later clips go out of sync, for a shorter and for a longer trim.
   - A drag of the same trim cuts the clip on that track at the trim point, and the sync stays.
   - vidcut does not copy this fault. The Source Viewer ripples as a drag does ([spec §8.1](spec/editing.md#81-selection-pp-719720)).
+- **Timeline split Ins put the later part out of sync.**
+  - The timeline has a Video In and an Audio In at different frames. The source has one In and one Out.
+  - An edit starts each part at its own split In, both with the source In. Both parts end on the same frame.
+  - The later part is then out of sync with the other part, and shorter. The clips show no sync offset.
+  - The manual says that split marks make edits where the video is offset from the audio (p. 882). Source split marks keep the sync.
+  - vidcut does not copy this fault. The later part starts at the source In plus the offset ([spec §7.2](spec/edit-functions.md#72-edit-functions)).
 - **The Source Viewer of a timeline still does not step.**
   - A double-click on a still clip on the Edit page opens it with a length of 5 seconds. The bar covers many hours.
   - The timecode shows 00:00:00:00 at each position, and Left and Right do not move the playhead.
