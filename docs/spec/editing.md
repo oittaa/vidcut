@@ -174,6 +174,7 @@
   - On the Cut page, a clip from V1 is pasted as an insert on V1 and A1. The later clips move by the length of the paste.
     - A clip on V2 after the playhead moves with V1. A clip on V2 over the playhead keeps its place, and it is not cut.
   - On the Cut page, a clip from V2 is pasted on V2 as an overwrite. V1 does not move.
+  - The manual says that with Auto Select off on a track, the paste goes to the lowest track with Auto Select on (p. 954).
   - Auto Select on or off does not change the paste on either page.
   - After each paste, the playhead is at the latest end of the pasted clips, also when that clip is on V2. The pasted clips are selected, and the clips selected before are not.
   - With a clip selected, Paste does what it does with nothing selected.
@@ -204,7 +205,7 @@
 - Edit > Paste Insert (Ctrl+Shift+V) pastes the copied clips as an insert at the playhead (p. 953).
   - The clips after the playhead move right to make room. Only the tracks with Auto Select on move.
   - The pasted clips are selected.
-  - vidcut: each unlocked track with Sync Lock or Auto Select on opens at the playhead, as Insert on the Edit page does ([§7.2](edit-functions.md#72-edit-functions)).
+  - vidcut: each unlocked track with Auto Select on opens at the playhead. Sync Lock does not change it.
   - vidcut: a track that takes a pasted clip opens too. Each clip goes to its own track, as with Paste.
   - vidcut: the room is the length from the start of the first copied clip to the end of the last.
   - vidcut: `edit.paste` with `insert` and `across` does it.

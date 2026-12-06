@@ -2027,8 +2027,8 @@ pub enum Request {
         #[serde(default)]
         all_tracks: bool,
         /// With `insert`: open each unlocked track that takes a pasted clip,
-        /// or has Sync Lock or Auto Select on, at `at`, by the length of the
-        /// clips (Paste Insert on the Edit page).
+        /// or has Auto Select on, at `at`, by the length of the clips (Paste
+        /// Insert on the Edit page).
         #[serde(default)]
         across: bool,
         /// Paste only this much of the clips, from their start (Paste over

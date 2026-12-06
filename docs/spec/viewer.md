@@ -140,6 +140,7 @@
   - With clips on more than one track, the clip on the highest video track is the target (p. 1032).
     - A lower clip at the playhead becomes the target when it is selected.
     - Match Frame skips the tracks with Auto Select off (p. 906).
+    - Auto Select off on the tracks above, or Option and a click on the Auto Select of its track, also targets a lower clip (p. 1032).
   - Option and a double-click on a timeline clip open a match frame of that clip (pp. 947, 1031).
   - From the Source Viewer, the timeline playhead goes to the next frame that shows the source frame (p. 1032).
     - When no clip of the timeline shows that frame, Match Frame does not work.
@@ -148,6 +149,7 @@
   - With a compound clip in the Source Viewer, a match to the timeline first looks for a copy of that compound clip. Then it looks for its source clip.
   - vidcut: `viewer.match_frame` does Match Frame. With `clip`, it matches that clip, as Alt and a double-click do.
   - vidcut: the new In and Out are an undo step of the file, as `media.marks.set` is.
+  - vidcut: a selected clip at the playhead is the target, also on a track with Auto Select off.
   - vidcut: with no video clip at the playhead, the clip on the lowest audio track is the target.
   - vidcut: a title, a generator and an adjustment clip are never the target.
   - vidcut: inside a compound clip, the highest video track at that frame gives the source clip.

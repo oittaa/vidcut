@@ -50,7 +50,7 @@
 - Match Frame with nested timelines (p. 1058).
 - Measure the target of Match Frame with only audio clips at the playhead, and with a title on the highest track.
 - Measure Match Frame from the Source Viewer with no match after the timeline playhead, and which viewer then has the focus.
-- Measure whether Paste Insert opens a track with Sync Lock on and Auto Select off.
+- Measure Paste with Auto Select off on the track of the copied clip and on a higher track (p. 954).
 - Measure the first current color of the Flag button.
 - Measure whether an OTIO file keeps the flags of a clip.
 - Take selectors and nested timelines (pp. 1050–1058).

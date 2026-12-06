@@ -4189,7 +4189,7 @@ pub fn paste_across(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec
     }
     let takes: Vec<&str> = clips.iter().map(|c| c.track.as_str()).collect();
     open_all(p, at, end - first, |t| {
-        takes.contains(&t.id.as_str()) || t.sync_lock || t.auto_select
+        takes.contains(&t.id.as_str()) || t.auto_select
     });
     paste(p, clips, at)
 }

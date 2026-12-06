@@ -17,8 +17,8 @@ fn matchable(p: &Project, c: &Clip) -> bool {
     }
 }
 
-fn ranked<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Vec<&'a Track> {
-    let mut out: Vec<&Track> = (tracks.into_iter()).filter(|t| t.auto_select).collect();
+fn ordered<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Vec<&'a Track> {
+    let mut out: Vec<&Track> = tracks.into_iter().collect();
     out.sort_by_key(|t| match t.kind {
         TrackKind::Video => (0, usize::MAX - t.number()),
         _ => (1, t.number()),
@@ -26,20 +26,28 @@ fn ranked<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Vec<&'a Track> {
     out
 }
 
-fn pick<'a>(
+fn ranked<'a>(tracks: impl IntoIterator<Item = &'a Track>) -> Vec<&'a Track> {
+    ordered(tracks.into_iter().filter(|t| t.auto_select))
+}
+
+fn under<'a>(
     p: &Project,
-    tracks: impl IntoIterator<Item = &'a Track>,
+    tracks: Vec<&'a Track>,
     at: i64,
     take: impl Fn(&Clip) -> bool,
 ) -> Option<&'a Clip> {
-    ranked(tracks).into_iter().find_map(|t| {
+    tracks.into_iter().find_map(|t| {
         (t.clips.iter()).find(|c| c.start <= at && at < c.end() && matchable(p, c) && take(c))
     })
 }
 
+fn pick<'a>(p: &Project, tracks: impl IntoIterator<Item = &'a Track>, at: i64) -> Option<&'a Clip> {
+    under(p, ranked(tracks), at, |_| true)
+}
+
 pub fn target(p: &Project, selected: &[String], at: i64) -> Option<String> {
-    pick(p, &p.tracks, at, |c| selected.contains(&c.id))
-        .or_else(|| pick(p, &p.tracks, at, |_| true))
+    under(p, ordered(&p.tracks), at, |c| selected.contains(&c.id))
+        .or_else(|| pick(p, &p.tracks, at))
         .map(|c| c.id.clone())
 }
 
@@ -79,7 +87,7 @@ fn source_in(p: &Project, c: &Clip, fps: Rational, at: i64, depth: usize) -> Res
     }
     let inner = rescale(c.source_at(at), fps, k.fps);
     let tracks = (p.compound_tracks(k).iter()).filter(|t| super::compound::plays_track(k, c, t));
-    let under = pick(p, tracks, inner, |_| true)
+    let under = pick(p, tracks, inner)
         .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name)))?;
     source_in(p, under, k.fps, inner, depth + 1)
 }
@@ -138,7 +146,7 @@ pub fn compound_on_timeline(p: &Project, k: &Compound, at: i64, after: i64) -> R
         return Ok(t);
     }
     let inner = rescale(at, p.fps(), k.fps);
-    let under = pick(p, p.compound_tracks(k), inner, |_| true)
+    let under = pick(p, p.compound_tracks(k), inner)
         .ok_or_else(|| Error::not_found(format!("{} has no clip at that frame", k.name)))?;
     let s = source_in(p, under, k.fps, inner, 0)?;
     on_timeline(p, &s, after).ok_or_else(unmatched)

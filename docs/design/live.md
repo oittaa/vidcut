@@ -680,7 +680,7 @@ The bar and the Jobs button:
   - `Workspace::set_viewer_marks` adds `alone` when Linked Selection is off.
   - `Snapshot::viewer_marks` also gives these marks, while the file of the clip is open. `Workspace::marked_range` gives them to an edit and to a drag from the viewer.
 - `viewer.match_frame` is Match Frame ([spec §4.4](../spec/viewer.md#44-inout-pp-691693-700)). `Live::match_frame` matches from the timeline, and `Live::match_to_timeline` from the Source Viewer.
-  - `ops::match_frame::target` picks the clip: a selected clip at the playhead first, then the first clip in the order of `ranked`.
+  - `ops::match_frame::target` picks the clip: a selected clip at the playhead on any track first, then the first clip in the order of `ranked`.
   - `ranked` gives the tracks with Auto Select on: the video tracks from the top, then the audio tracks from A1.
   - `ops::match_frame::source_of` gives the file, the frame and the marks. At a compound clip, it goes down to the clip inside at that frame.
   - The marks go to the file as `media.marks.set`. `Live::load_source` then opens the file at the frame.
