@@ -88,6 +88,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("automation.set", &["track", "param"]),
     ("automation.remove", &["track", "param"]),
     ("automation.trim", &["track", "param"]),
+    ("automation.nudge", &["track", "param"]),
     ("automation.draw", &["track", "param"]),
     ("automation.copy", &["track", "param"]),
     ("automation.cut", &["track", "param"]),

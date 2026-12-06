@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::{Value, json};
 
-use crate::automation::{Automation, CopiedLine, Param, Point};
+use crate::automation::{Automation, CopiedControl, CopiedLine, Param, Point};
 use crate::error::{Error, Result};
+use crate::fader::{FADER_TRAVEL, fader_db, fader_px};
 use crate::model::{Clip, Project, Track, TrackClip, TrackKind};
 use crate::shared::SharedVec;
 
@@ -117,9 +118,42 @@ pub fn add(
 
 pub struct Change {
     pub value: Option<f64>,
-    pub by: Option<f64>,
+    pub lift: Option<Lift>,
     pub to: Option<i64>,
     pub shift: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Lift {
+    By(f64),
+    Travel(f64),
+}
+
+impl Lift {
+    pub fn of(by: Option<f64>, travel: Option<f64>) -> Result<Option<Self>> {
+        match (by, travel) {
+            (Some(_), Some(_)) => Err(Error::usage("give `by` or `travel`, not both")),
+            (Some(b), None) => Ok(Some(Lift::By(b))),
+            (None, Some(t)) if t.is_finite() => Ok(Some(Lift::Travel(t))),
+            (None, Some(_)) => Err(Error::invalid("`travel` is a finite number")),
+            (None, None) => Ok(None),
+        }
+    }
+
+    pub fn moved(self, param: Param, v: f64) -> f64 {
+        match self {
+            Lift::By(by) => v + by,
+            Lift::Travel(share) => traveled(param, v, share),
+        }
+    }
+}
+
+pub fn traveled(param: Param, v: f64, share: f64) -> f64 {
+    let range = param.range();
+    match param {
+        Param::Fader => fader_db(fader_px(v) - share * FADER_TRAVEL),
+        _ => v + share * (range.end() - range.start()),
+    }
 }
 
 pub fn set(p: &mut Project, track: &str, param: Param, at: &[i64], change: &Change) -> Result<()> {
@@ -132,14 +166,19 @@ pub fn set(p: &mut Project, track: &str, param: Param, at: &[i64], change: &Chan
             "`to` moves one point: give one `at` and no `shift`",
         ));
     }
+    if change.lift.is_some() && param.switched() {
+        return Err(Error::invalid(
+            "`by` and `travel` change the fader or the pan: the mute only switches",
+        ));
+    }
     let points = t.automation.points_mut(param);
     for &frame in &at {
         let i = found(points, param, track, frame)?;
         if let Some(v) = change.value {
             points[i].value = param.checked(v)?;
         }
-        if let Some(by) = change.by {
-            points[i].value = param.checked(points[i].value + by)?;
+        if let Some(lift) = change.lift {
+            points[i].value = param.checked(lift.moved(param, points[i].value))?;
         }
         if let Some(to) = change.to {
             let after = i.checked_sub(1).map_or(i64::MIN, |k| points[k].frame);
@@ -219,6 +258,29 @@ pub enum Pick {
 
 pub fn copy(p: &Project, track: &str, param: Param, pick: &Pick) -> Result<CopiedLine> {
     let t = shown(p, track)?;
+    if let Pick::Range((a, b)) = *pick {
+        if b <= a {
+            return Err(Error::invalid("the range is empty"));
+        }
+        let lines: Vec<CopiedControl> = (Param::ALL.into_iter())
+            .filter(|&q| !t.automation.points(q).is_empty())
+            .map(|q| {
+                let mut kept: Vec<Point> = (t.automation.points(q).iter().copied())
+                    .filter(|k| a < k.frame && k.frame < b)
+                    .collect();
+                keep_point(&mut kept, line(t, q, a));
+                keep_point(&mut kept, line(t, q, b));
+                CopiedControl {
+                    param: q,
+                    points: from_start(kept, a),
+                }
+            })
+            .collect();
+        if lines.is_empty() {
+            return Err(Error::invalid(format!("{track} has no points to copy")));
+        }
+        return Ok(CopiedLine { param, lines });
+    }
     let points = t.automation.points(param);
     if points.is_empty() {
         return Err(Error::invalid(format!(
@@ -227,18 +289,7 @@ pub fn copy(p: &Project, track: &str, param: Param, pick: &Pick) -> Result<Copie
         )));
     }
     let (start, kept) = match pick {
-        Pick::All => (points[0].frame, points.to_vec()),
-        Pick::Range((a, b)) => {
-            if b <= a {
-                return Err(Error::invalid("the range is empty"));
-            }
-            let mut kept: Vec<Point> = (points.iter().copied())
-                .filter(|k| *a < k.frame && k.frame < *b)
-                .collect();
-            keep_point(&mut kept, line(t, param, *a));
-            keep_point(&mut kept, line(t, param, *b));
-            (*a, kept)
-        }
+        Pick::All | Pick::Range(_) => (points[0].frame, points.to_vec()),
         Pick::At(frames) => {
             let mut kept = Vec::with_capacity(frames.len());
             for &f in frames {
@@ -253,13 +304,20 @@ pub fn copy(p: &Project, track: &str, param: Param, pick: &Pick) -> Result<Copie
     };
     Ok(CopiedLine {
         param,
-        points: (kept.into_iter())
-            .map(|k| Point {
-                frame: k.frame - start,
-                value: k.value,
-            })
-            .collect(),
+        lines: vec![CopiedControl {
+            param,
+            points: from_start(kept, start),
+        }],
     })
+}
+
+fn from_start(points: Vec<Point>, start: i64) -> Vec<Point> {
+    (points.into_iter())
+        .map(|k| Point {
+            frame: k.frame - start,
+            value: k.value,
+        })
+        .collect()
 }
 
 pub fn cut(p: &mut Project, track: &str, param: Param, pick: &Pick) -> Result<CopiedLine> {
@@ -272,9 +330,20 @@ pub fn cut(p: &mut Project, track: &str, param: Param, pick: &Pick) -> Result<Co
     Ok(copied)
 }
 
-pub fn paste(p: &mut Project, track: &str, at: i64, copied: &CopiedLine) -> Result<(i64, i64)> {
-    let param = copied.param;
-    let mut pasted = (copied.points.iter().rev())
+pub fn paste(
+    p: &mut Project,
+    track: &str,
+    at: i64,
+    copied: &CopiedLine,
+    param: Param,
+) -> Result<(i64, i64)> {
+    let Some(points) = copied.points(param) else {
+        return Err(Error::invalid(format!(
+            "the copy has no {} points",
+            param.title().to_lowercase()
+        )));
+    };
+    let mut pasted = (points.iter().rev())
         .map(|k| {
             Ok(Point {
                 frame: (at.checked_add(k.frame))
@@ -322,13 +391,19 @@ pub fn remove(p: &mut Project, track: &str, param: Param, at: Option<&[i64]>) ->
     Ok(())
 }
 
-pub fn trim(p: &mut Project, track: &str, param: Param, span: (i64, i64), by: f64) -> Result<()> {
+pub fn trim(
+    p: &mut Project,
+    track: &str,
+    param: Param,
+    span: (i64, i64),
+    lift: Lift,
+) -> Result<()> {
     let t = shown_mut(p, track)?;
-    *t.automation.points_mut(param) = trimmed(t, param, span, by)?;
+    *t.automation.points_mut(param) = trimmed(t, param, span, lift)?;
     Ok(())
 }
 
-pub fn trimmed(t: &Track, param: Param, (a, b): (i64, i64), by: f64) -> Result<Vec<Point>> {
+pub fn trimmed(t: &Track, param: Param, (a, b): (i64, i64), lift: Lift) -> Result<Vec<Point>> {
     if param.switched() {
         return Err(Error::invalid(
             "a trim changes the fader or the pan: the mute only switches",
@@ -344,22 +419,84 @@ pub fn trimmed(t: &Track, param: Param, (a, b): (i64, i64), by: f64) -> Result<V
         keep_point(&mut points, line(t, param, f));
     }
     for k in points.iter_mut().filter(|k| a < k.frame && k.frame < b) {
-        k.value = param.checked(k.value + by)?;
+        k.value = param.checked(lift.moved(param, k.value))?;
     }
     Ok(points)
 }
 
+pub fn close(p: &mut Project, track: &str, param: Param, (a, b): (i64, i64)) -> Result<()> {
+    let t = shown_mut(p, track)?;
+    if b <= a {
+        return Err(Error::invalid("the range is empty"));
+    }
+    let points = t.automation.points_mut(param);
+    points.retain(|k| k.frame < a || k.frame > b);
+    for k in points.iter_mut().filter(|k| k.frame > b) {
+        k.frame -= b - a;
+    }
+    Ok(())
+}
+
+pub fn nudged(points: &[Point], (a, b): (i64, i64), by: i64) -> (Vec<Point>, (i64, i64)) {
+    let mut points = points.to_vec();
+    let (mut a, mut b) = (a, b);
+    let step = by.signum();
+    for _ in 0..by.unsigned_abs() {
+        let mut moving: Vec<bool> = (points.iter())
+            .map(|k| a <= k.frame && k.frame <= b)
+            .collect();
+        loop {
+            let landing: HashSet<i64> = (points.iter().zip(&moving))
+                .filter(|(_, m)| **m)
+                .map(|(k, _)| k.frame + step)
+                .collect();
+            let mut joined = false;
+            for (k, m) in points.iter().zip(moving.iter_mut()) {
+                if !*m && landing.contains(&k.frame) {
+                    *m = true;
+                    joined = true;
+                }
+            }
+            if !joined {
+                break;
+            }
+        }
+        let low = (points.iter().zip(&moving))
+            .filter(|(_, m)| **m)
+            .map(|(k, _)| k.frame)
+            .min();
+        if a + step < 0 || low.is_some_and(|f| f + step < 0) {
+            break;
+        }
+        for (k, m) in points.iter_mut().zip(&moving) {
+            if *m {
+                k.frame += step;
+            }
+        }
+        (a, b) = (a + step, b + step);
+    }
+    (points, (a, b))
+}
+
+pub fn nudge(
+    p: &mut Project,
+    track: &str,
+    param: Param,
+    span: (i64, i64),
+    by: i64,
+) -> Result<(i64, i64)> {
+    let t = shown_mut(p, track)?;
+    if span.1 <= span.0 {
+        return Err(Error::invalid("the range is empty"));
+    }
+    let (points, moved) = nudged(t.automation.points(param), span, by);
+    *t.automation.points_mut(param) = points;
+    Ok(moved)
+}
+
 pub fn erase(p: &mut Project, track: &str, param: Param, (a, b): (i64, i64)) -> Result<()> {
     let t = shown_mut(p, track)?;
-    if t.automation.points(param).is_empty() {
-        return Ok(());
-    }
-    let edges = [line(t, param, a), line(t, param, b)];
-    let points = t.automation.points_mut(param);
-    points.retain(|k| k.frame <= a || k.frame >= b);
-    for k in edges {
-        keep_point(points, k);
-    }
+    (t.automation.points_mut(param)).retain(|k| k.frame < a || k.frame > b);
     Ok(())
 }
 

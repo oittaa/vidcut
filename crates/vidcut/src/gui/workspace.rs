@@ -2371,7 +2371,7 @@ impl Workspace {
             if self.pool_takes_keys() {
                 let selected = self.snap.selection.media.clone();
                 self.removing = (!selected.is_empty()).then_some(selected);
-            } else if !self.delete_automation_points()
+            } else if !self.delete_automation_points(!gap && !lift)
                 && !self.delete_editor_keys()
                 && !self.delete_keys()
             {

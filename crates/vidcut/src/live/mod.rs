@@ -1932,7 +1932,7 @@ impl Live {
             copied_clip: self.copied_clip.clone(),
             key_clipboard: self.key_clipboard.len(),
             automation_clipboard: (self.automation_clipboard.as_ref())
-                .map(|(t, c)| (t.clone(), c.param)),
+                .map(|(t, c)| (t.clone(), c.param, c.params())),
             node_clipboard: self.node_clipboard.is_some(),
             grade_clipboard: self.grade_clipboard.is_some(),
             window_clipboard: (self.window_clipboard.as_ref()).map(|w| w.shape.kind()),
@@ -6985,7 +6985,7 @@ impl Live {
             "clipboard": self.clipboard.len(),
             "keyframe_clipboard": self.key_clipboard.len(),
             "automation_clipboard": (self.automation_clipboard.as_ref())
-                .map(|(t, c)| json!({ "track": t, "param": c.param })),
+                .map(|(t, c)| json!({ "track": t, "param": c.param, "params": c.params() })),
             "node_clipboard": self.node_clipboard.is_some(),
             "grade_clipboard": self.grade_clipboard.is_some(),
             "window_clipboard": (self.window_clipboard.as_ref()).map(|w| w.shape.kind()),

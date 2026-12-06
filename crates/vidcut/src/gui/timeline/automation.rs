@@ -4,7 +4,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::json;
 use vidcut_core::automation::{Param, Point};
 use vidcut_core::model::{Project, Track};
-use vidcut_core::ops::automation::{shift_range, trimmed, value_at, with_drawn};
+use vidcut_core::ops::automation::{Lift, nudged, shift_range, trimmed, value_at, with_drawn};
 use vidcut_core::request::{AutomationRow, Page};
 use vidcut_core::shortcuts::Action;
 
@@ -199,28 +199,21 @@ fn drawn_point(band: Rect, scale: &Scale, param: Param, pos: Pos2) -> Point {
     }
 }
 
-fn trim_by(ui: &egui::Ui, band: Rect, param: Param, old: f64, (origin, now): (Pos2, Pos2)) -> f64 {
+fn travel_by(ui: &egui::Ui, band: Rect, (origin, now): (Pos2, Pos2)) -> f64 {
     let up = f64::from((origin.y - now.y) / band.height().max(1.0));
     match ui.input(|i| i.modifiers.shift) {
-        true => f64::from((origin.y - now.y).round()) * 0.1,
-        false if up == 0.0 => 0.0,
-        false => value(param, level(param, old) + up) - old,
+        true => up * 0.1,
+        false => up,
     }
 }
 
-fn within(param: Param, points: &[Point], by: f64) -> f64 {
-    let range = param.range();
-    let low = points.iter().map(|k| k.value).fold(f64::INFINITY, f64::min);
-    let high = points
-        .iter()
-        .map(|k| k.value)
-        .fold(f64::NEG_INFINITY, f64::max);
+fn within(param: Param, points: &[Point], travel: f64) -> f64 {
+    let levels = points.iter().map(|k| level(param, k.value));
+    let low = levels.clone().fold(f64::INFINITY, f64::min);
+    let high = levels.fold(f64::NEG_INFINITY, f64::max);
     match points.is_empty() {
-        true => by,
-        false => by.clamp(
-            *range.start() - low,
-            (*range.end() - high).max(*range.start() - low),
-        ),
+        true => travel,
+        false => travel.clamp(-low, (1.0 - high).max(-low)),
     }
 }
 
@@ -736,9 +729,17 @@ impl Workspace {
         ) {
             let frame = scale.frame(origin.x);
             let old = shown_at(t, m.param, t.automation.points(m.param), frame);
-            let by = trim_by(ui, band, m.param, old, (origin, now));
+            let inside: Vec<Point> = (t.automation.points(m.param).iter())
+                .filter(|k| s.from < k.frame && k.frame < s.to)
+                .copied()
+                .chain([s.from, s.to].map(|f| Point {
+                    frame: f,
+                    value: shown_at(t, m.param, t.automation.points(m.param), f as f64),
+                }))
+                .collect();
+            let by = within(m.param, &inside, travel_by(ui, band, (origin, now)));
             m.how = How::Trim(by);
-            m.shown = trimmed(t, m.param, (s.from, s.to), by).ok();
+            m.shown = trimmed(t, m.param, (s.from, s.to), Lift::Travel(by)).ok();
             let new = (m.shown.as_deref()).map_or(old, |k| shown_at(t, m.param, k, frame));
             let text = format!(
                 "{}  {}",
@@ -759,7 +760,7 @@ impl Workspace {
         {
             self.send(
                 "automation.trim",
-                json!({ "track": m.track, "param": m.param, "range": s.text(), "by": by }),
+                json!({ "track": m.track, "param": m.param, "range": s.text(), "travel": by }),
             );
         }
     }
@@ -791,16 +792,12 @@ impl Workspace {
         ) {
             let frame = scale.frame(origin.x);
             let old = shown_at(t, m.param, points, frame);
-            let by = within(
-                m.param,
-                points,
-                trim_by(ui, band, m.param, old, (origin, now)),
-            );
+            let by = within(m.param, points, travel_by(ui, band, (origin, now)));
             m.how = How::Whole(by);
             let moved: Vec<Point> = (points.iter())
                 .map(|k| Point {
                     frame: k.frame,
-                    value: k.value + by,
+                    value: Lift::Travel(by).moved(m.param, k.value),
                 })
                 .collect();
             let new = shown_at(t, m.param, &moved, frame);
@@ -824,7 +821,7 @@ impl Workspace {
             let at: Vec<String> = points.iter().map(|k| format!("{}f", k.frame)).collect();
             self.send(
                 "automation.set",
-                json!({ "track": m.track, "param": m.param, "at": at, "by": by }),
+                json!({ "track": m.track, "param": m.param, "at": at, "travel": by }),
             );
         }
     }
@@ -860,12 +857,11 @@ impl Workspace {
             let by = match m.param.switched() {
                 true => 0.0,
                 false => {
-                    let fine = ui.input(|i| i.modifiers.shift);
-                    let want = match fine {
-                        true => grabbed.value + f64::from((origin.y - now.y).round()) * 0.1,
-                        false => value(m.param, level_at(band, now.y)),
+                    let travel = match ui.input(|i| i.modifiers.shift) {
+                        true => travel_by(ui, band, (origin, now)),
+                        false => level_at(band, now.y) - level(m.param, grabbed.value),
                     };
-                    within(m.param, &chosen, want - grabbed.value)
+                    within(m.param, &chosen, travel)
                 }
             };
             m.how = How::Group(shift, by);
@@ -874,7 +870,7 @@ impl Workspace {
                     .map(|k| match frames.binary_search(&k.frame).is_ok() {
                         true => Point {
                             frame: k.frame + shift,
-                            value: k.value + by,
+                            value: Lift::Travel(by).moved(m.param, k.value),
                         },
                         false => *k,
                     })
@@ -882,7 +878,7 @@ impl Workspace {
             );
             let text = format!(
                 "{}  {}",
-                value_text(m.param, grabbed.value + by),
+                value_text(m.param, Lift::Travel(by).moved(m.param, grabbed.value)),
                 p.timecode(grabbed.frame + shift)
             );
             tip(ui, "automation-group", text);
@@ -902,7 +898,7 @@ impl Workspace {
                 params["shift"] = json!(shift);
             }
             if by != 0.0 {
-                params["by"] = json!(by);
+                params["travel"] = json!(by);
             }
             self.send("automation.set", params);
             self.automation.shifted(&m.track, m.param, shift);
@@ -944,6 +940,21 @@ impl Workspace {
         let Some(t) = self.project().and_then(|p| p.track(&track)) else {
             return false;
         };
+        if let Some(s) = self.automation.range.clone() {
+            let (points, (from, to)) = nudged(t.automation.points(param), (s.from, s.to), by);
+            if (from, to) != (s.from, s.to) {
+                self.send(
+                    "automation.nudge",
+                    json!({ "track": track, "param": param, "range": s.text(), "by": by }),
+                );
+            }
+            self.automation.range = Some(Span { from, to, ..s });
+            self.automation.picked = (points.iter())
+                .filter(|k| (from..=to).contains(&k.frame))
+                .map(|k| (track.clone(), param, k.frame))
+                .collect();
+            return true;
+        }
         if frames.is_empty() {
             return false;
         }
@@ -996,7 +1007,7 @@ impl Workspace {
         if self.effects_page.page != Page::Audio {
             return false;
         }
-        let Some((copied, _)) = self.snap.automation_clipboard.clone() else {
+        let Some((copied, own, held)) = self.snap.automation_clipboard.clone() else {
             return false;
         };
         let audio = |t: &String| {
@@ -1008,8 +1019,15 @@ impl Workspace {
         if self.project().and_then(|p| p.track(&track)).is_none() {
             return false;
         }
+        let param = self.automation_row(&track).unwrap_or(own);
+        if !held.contains(&param) {
+            return true;
+        }
         let at = format!("{}f", self.landed_playhead());
-        self.send("automation.paste", json!({ "track": track, "at": at }));
+        self.send(
+            "automation.paste",
+            json!({ "track": track, "at": at, "param": param }),
+        );
         self.automation.unpick();
         true
     }
@@ -1033,7 +1051,7 @@ impl Workspace {
                     Action::Copy => self.copy_automation(false),
                     Action::Cut => self.copy_automation(true),
                     Action::Paste => self.paste_automation(),
-                    _ => self.delete_automation_points(),
+                    _ => self.delete_automation_points(false),
                 };
                 ui.close();
             }
@@ -1215,16 +1233,17 @@ impl Workspace {
         self.automation.drag = Some(m);
     }
 
-    pub(crate) fn delete_automation_points(&mut self) -> bool {
+    pub(crate) fn delete_automation_points(&mut self, ripple: bool) -> bool {
         if self.effects_page.page != Page::Audio {
             return false;
         }
         if let Some(s) = self.automation.range.take() {
             self.automation.picked.clear();
-            self.send(
-                "automation.remove",
-                json!({ "track": s.track, "param": s.param, "range": s.text() }),
-            );
+            let mut params = json!({ "track": s.track, "param": s.param, "range": s.text() });
+            if ripple {
+                params["ripple"] = json!(true);
+            }
+            self.send("automation.remove", params);
             return true;
         }
         if self.automation.picked.is_empty() {

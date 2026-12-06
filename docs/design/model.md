@@ -235,16 +235,22 @@ Timelines (spec §3):
   - `ops::automation::trim` adds an amount to the points in a range (`trimmed`).
     - Points at the start and at the end of the range keep the values of the line there. Points one frame inside them take the change.
     - A point on an edge keeps its value. A range needs a frame between its edges. The mute refuses.
-  - `ops::automation::erase` removes the points inside a range. Points at its start and at its end keep the values of the line there.
-    - A control with no points gets none.
+  - `ops::automation::erase` removes the points of a range, also the points on its edges.
+  - `ops::automation::close` removes them and moves the later points back by the length of the range.
+  - `ops::automation::Lift` is the change of `by` or `travel`. `ops::automation::traveled` moves a value a share of the height of its scale: the fader on its fader law.
+  - `ops::automation::nudged` moves a range and its points one frame at a time. A point that the range gets to, or that a moving point lands on, moves too.
   - `ops::automation::draw` puts the drawn points in the place of the points from the first to the last drawn frame (`with_drawn`). Of two points on one frame, the later one stays.
-  - `ops::automation::copy` gives a `CopiedLine`: the points of one control, with frames from the start of the copy. A copy of a range adds the values of the line at its edges.
-  - `ops::automation::cut` copies, then removes as Delete does. `ops::automation::paste` writes a `CopiedLine` over its frames, with a point one frame before it and one frame after it.
+  - `ops::automation::copy` gives a `CopiedLine`: a `CopiedControl` for each control, with frames from the start of the copy.
+    - A copy of a range holds each control with points, with the values of the line at its edges. A copy of points holds their control only.
+  - `ops::automation::cut` copies, then removes as `erase` does. `ops::automation::paste` writes one control of a `CopiedLine` over its frames, with a point one frame before it and one frame after it.
   - `ops::automation::shifted` moves points by a number of frames. `shift_range` gives the shifts that keep them between the points that do not move.
   - The GUI keeps the Pencil, the range, the selected points, the row that was clicked last and the drag in `AutomationView`.
     - A drag of a selected point moves all selected points of the row (`Workspace::move_group`). With all points selected, a drag on the line moves the whole line (`Workspace::trim_line`).
     - On the Audio page, `Workspace::select_automation`, `nudge_automation`, `copy_automation` and `paste_automation` take Select All, the nudge keys, Copy, Cut and Paste.
     - `paste_automation` pastes on the target track (`Workspace::target`) when it is an audio track, else on the track of the copy.
+    - It writes the control that the row of that track shows. `Snapshot::automation_clipboard` tells the controls of the copy, and a paste of a missing one sends nothing.
+    - With a range, `nudge_automation` sends `automation.nudge`. It moves the range and selects its points as `nudged` gives them.
+    - Delete sends `automation.remove` with `ripple` for a range. Backspace and Erase send it without.
     - A drag in the upper half of a row selects a range (`Workspace::automation_pointer`). A drag from a clip edge, a fade or the clip volume line does not.
     - A drag on the line in the range trims it. The preview and the request use `trimmed`.
     - The Pencil puts a point on the frame under the pointer at each move of the pointer. On one frame, the last point stays. The preview uses `with_drawn`.
