@@ -1,7 +1,9 @@
-use eframe::egui::{self, Align2, FontId, Rect, Sense};
+use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, Sense};
+use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
 use serde_json::{Value, json};
-use vidcut_core::model::{AngleStep, AngleTracks, Clip, Project, TrackKind};
-use vidcut_core::multicam::{angle_count, angle_names};
+use vidcut_core::model::{AngleStep, AngleTracks, Clip, MulticamGrid, Project, TrackKind};
+use vidcut_core::multicam::{angle_count, angle_names, multicam_at};
+use vidcut_core::request::ViewerMode;
 use vidcut_core::shortcuts::Action;
 
 use super::dialog;
@@ -42,18 +44,6 @@ const SWITCHES: [Action; 9] = [
     Action::SwitchToAngle8,
     Action::SwitchToAngle9,
 ];
-
-pub(super) fn multicam_at(p: &Project, at: i64) -> Option<&Clip> {
-    let under = |kind: TrackKind| {
-        p.tracks
-            .iter()
-            .rev()
-            .filter(move |t| t.kind == kind)
-            .filter_map(move |t| t.clip_at(at).map(|i| &t.clips[i]))
-            .find(|c| angle_count(p, c).is_some())
-    };
-    under(TrackKind::Video).or_else(|| under(TrackKind::Audio))
-}
 
 fn angle_cells(p: &Project, c: &Clip, at: i64) -> Vec<GridCell> {
     let Some(k) = p.clip_compound(c) else {
@@ -142,15 +132,59 @@ impl Workspace {
         self.send("viewer.set", json!({ "tracks": tracks }));
     }
 
+    pub(super) fn multicam_in_source(&self) -> bool {
+        self.snap.multicam && self.snap.viewer == ViewerMode::Timeline && self.two_viewers()
+    }
+
     pub(super) fn multicam_view(&mut self, ui: &mut egui::Ui, area: Rect) {
+        self.angle_grid(ui, area);
+        ui.add_space(4.0);
+        self.angle_controls(ui);
+        self.transport(ui, PlayerId::Timeline, None);
+    }
+
+    pub(super) fn multicam_source(&mut self, ui: &mut egui::Ui) {
+        self.other_want = None;
+        ui.horizontal(|ui| {
+            for (mode, label) in [
+                (ViewerMode::SourceClip, "Source Clip"),
+                (ViewerMode::SourceTape, "Source Tape"),
+                (ViewerMode::MultiSource, "Multi Source"),
+            ] {
+                if ui.selectable_label(false, label).clicked() {
+                    self.send("viewer.set", json!({ "mode": mode, "multicam": false }));
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.selectable_label(true, "Multicam").clicked() {
+                    self.send("viewer.set", json!({ "multicam": false }));
+                }
+            });
+        });
+        let avail = ui.available_rect_before_wrap();
+        let area = Rect::from_min_max(avail.min, avail.max - egui::vec2(0.0, 34.0));
+        self.angle_grid(ui, area);
+        ui.add_space(4.0);
+        self.angle_controls(ui);
+    }
+
+    fn angle_grid(&mut self, ui: &mut egui::Ui, area: Rect) {
         let Some(p) = self.shown_project() else {
             return;
         };
+        if self.sync_clips.open {
+            ui.allocate_rect(area, Sense::hover());
+            return;
+        }
         let player = self.snap.player(PlayerId::Timeline).clone();
         let speed = if player.playing { player.speed } else { 0.0 };
-        let cells = multicam_at(&p, player.position)
+        let grid = self.snap.multicam_grid;
+        let all = multicam_at(&p, player.position)
             .map(|c| angle_cells(&p, c, player.position))
             .unwrap_or_default();
+        let page = self.page_shown(all.len() as u32);
+        let skip = (page - 1) as usize * grid.cells();
+        let cells: Vec<GridCell> = all.into_iter().skip(skip).take(grid.cells()).collect();
         if cells.is_empty() {
             ui.allocate_rect(area, Sense::hover());
             ui.painter_at(area).text(
@@ -160,25 +194,80 @@ impl Workspace {
                 FontId::proportional(14.0),
                 theme::colors().text_dim,
             );
-        } else if let Some(i) = self.camera_grid(ui, area, &p, &cells, speed) {
-            let angle = i as u32 + 1;
+            return;
+        }
+        let shape = Some((grid.columns(), grid.rows()));
+        if let Some(i) = self.camera_grid(ui, area, &p, &cells, speed, shape)
+            && let Some(n) = cells[i].number
+        {
+            let angle = n as u32;
             match ui.input(|x| x.modifiers.alt) {
                 true => self.switch_angle(json!(angle), false),
                 false => self.cut_to_angle(angle),
             }
         }
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            dialog::switch(ui, |ui| {
-                for (tracks, label) in ANGLE_TRACKS {
-                    let on = self.snap.angle_tracks == tracks;
-                    if ui.selectable_label(on, label).clicked() {
-                        self.set_angle_tracks(tracks);
+    }
+
+    fn page_shown(&self, angles: u32) -> u32 {
+        (self.snap.multicam_page).clamp(1, self.snap.multicam_grid.pages(angles))
+    }
+
+    fn angle_controls(&mut self, ui: &mut egui::Ui) {
+        let angles = self.angles_here();
+        let pages = self.snap.multicam_grid.pages(angles);
+        let page = self.page_shown(angles);
+        ui.columns(3, |cols| {
+            cols[1].vertical_centered(|ui| {
+                dialog::switch(ui, |ui| {
+                    for (tracks, label) in ANGLE_TRACKS {
+                        let on = self.snap.angle_tracks == tracks;
+                        if ui.selectable_label(on, label).clicked() {
+                            self.set_angle_tracks(tracks);
+                        }
                     }
+                });
+            });
+            cols[2].with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let grid = self.snap.multicam_grid;
+                egui::ComboBox::from_id_salt("multicam-grid")
+                    .selected_text(grid.title())
+                    .width(56.0)
+                    .show_ui(ui, |ui| {
+                        for g in MulticamGrid::ALL {
+                            if ui.selectable_label(g == grid, g.title()).clicked() {
+                                self.send("viewer.set", json!({ "multicam_grid": g }));
+                            }
+                        }
+                    });
+                if pages < 2 {
+                    return;
+                }
+                if ui
+                    .add_enabled(page < pages, egui::Button::new(CARET_RIGHT))
+                    .clicked()
+                {
+                    self.send("viewer.set", json!({ "multicam_page": AngleStep::Next }));
+                }
+                for n in (1..=pages).rev() {
+                    let dot = match n == page {
+                        true => "\u{25cf}",
+                        false => "\u{25cb}",
+                    };
+                    if ui.add(egui::Button::new(dot).frame(false)).clicked() {
+                        self.send("viewer.set", json!({ "multicam_page": n }));
+                    }
+                }
+                if ui
+                    .add_enabled(page > 1, egui::Button::new(CARET_LEFT))
+                    .clicked()
+                {
+                    self.send(
+                        "viewer.set",
+                        json!({ "multicam_page": AngleStep::Previous }),
+                    );
                 }
             });
         });
-        self.transport(ui, PlayerId::Timeline, None);
     }
 
     pub(super) fn multicam_clip_menu(&mut self, ui: &mut egui::Ui) {
@@ -221,6 +310,31 @@ impl Workspace {
                     .shortcut_text(bindings.first(action).unwrap_or_default());
                 if ui.add_enabled(here, item).clicked() {
                     self.switch_angle(json!(step), false);
+                    ui.close();
+                }
+            }
+            ui.separator();
+            let angles = self.angles_here();
+            let pages = self.snap.multicam_grid.pages(angles);
+            let page = self.page_shown(angles);
+            for (label, action, step, on) in [
+                (
+                    "Previous Page",
+                    Action::PreviousAnglePage,
+                    AngleStep::Previous,
+                    page > 1,
+                ),
+                (
+                    "Next Page",
+                    Action::NextAnglePage,
+                    AngleStep::Next,
+                    page < pages,
+                ),
+            ] {
+                let item = egui::Button::new(label)
+                    .shortcut_text(bindings.first(action).unwrap_or_default());
+                if ui.add_enabled(on, item).clicked() {
+                    self.send("viewer.set", json!({ "multicam_page": step }));
                     ui.close();
                 }
             }
@@ -292,6 +406,14 @@ impl Workspace {
         ]) {
             if fired.pressed(action) {
                 self.set_angle_tracks(tracks);
+            }
+        }
+        for (action, step) in [
+            (Action::PreviousAnglePage, AngleStep::Previous),
+            (Action::NextAnglePage, AngleStep::Next),
+        ] {
+            if fired.pressed(action) {
+                self.send("viewer.set", json!({ "multicam_page": step }));
             }
         }
     }

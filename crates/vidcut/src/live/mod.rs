@@ -23,7 +23,9 @@ use vidcut_core::editor::{
     Env, compound_context, media_context, moved_to, resolve_clip, resolve_cue, source_context,
 };
 use vidcut_core::lru::Lru;
-use vidcut_core::model::{ApplyKeys, Format, Generator, GeneratorKind, Marks, RenderStatus, Title};
+use vidcut_core::model::{
+    AngleChoice, AngleStep, ApplyKeys, Format, Generator, GeneratorKind, Marks, RenderStatus, Title,
+};
 use vidcut_core::ops::{ClipSpans, match_frame};
 use vidcut_core::render::{self, RenderPlan, TapeEntry};
 use vidcut_core::request::{
@@ -688,6 +690,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         multi_alone: false,
         multicam: false,
         angle_tracks: Default::default(),
+        multicam_grid: Default::default(),
+        multicam_page: 1,
         tape: Arc::new(Vec::new()),
         selection: Selection::default(),
         pool: PoolView::default(),
@@ -796,6 +800,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         multi_alone: false,
         multicam: false,
         angle_tracks: Default::default(),
+        multicam_grid: Default::default(),
+        multicam_page: 1,
         multi_bin: None,
         multi_position: 0,
         multi_media: None,
@@ -1148,6 +1154,8 @@ struct Live {
     multi_alone: bool,
     multicam: bool,
     angle_tracks: vidcut_core::model::AngleTracks,
+    multicam_grid: vidcut_core::model::MulticamGrid,
+    multicam_page: u32,
     multi_bin: Option<String>,
     multi_position: i64,
     multi_media: Option<String>,
@@ -1926,6 +1934,8 @@ impl Live {
             multi_alone: self.multi_alone,
             multicam: self.multicam,
             angle_tracks: self.angle_tracks,
+            multicam_grid: self.multicam_grid,
+            multicam_page: self.shown_page(),
             tape: self.tape.clone(),
             selection: self.selection.clone(),
             pool: self.pool.clone(),
@@ -3631,6 +3641,8 @@ impl Live {
                 alone,
                 multicam,
                 tracks,
+                multicam_grid,
+                multicam_page,
             } => {
                 if let Some(t) = tracks {
                     self.angle_tracks = t;
@@ -3639,13 +3651,27 @@ impl Live {
                     self.multicam = on;
                     mode = mode.or(on.then_some(ViewerMode::Timeline));
                 }
+                if let Some(g) = multicam_grid {
+                    let first = (self.shown_page() - 1) as usize * self.multicam_grid.cells();
+                    self.multicam_grid = g;
+                    self.multicam_page = (first / g.cells()) as u32 + 1;
+                }
+                if let Some(c) = multicam_page {
+                    let (shown, pages) = (self.shown_page(), self.grid_pages());
+                    self.multicam_page = match c {
+                        AngleChoice::Number(n) => n.clamp(1, pages),
+                        AngleChoice::Step(AngleStep::Next) => (shown + 1).min(pages),
+                        AngleChoice::Step(AngleStep::Previous) => (shown - 1).max(1),
+                    };
+                }
+                let grid = multicam_grid.is_some() || multicam_page.is_some();
                 let rest = mode.is_some()
                     || display.is_some()
                     || reset_timer1
                     || paste.is_some()
                     || angle.is_some()
                     || alone.is_some();
-                match rest || (multicam.is_none() && tracks.is_none()) {
+                match rest || (multicam.is_none() && tracks.is_none() && !grid) {
                     true => self.viewer_set(mode, display, reset_timer1, paste, angle, alone),
                     false => {
                         self.dirty = true;
@@ -3694,7 +3720,7 @@ impl Live {
                 generator,
                 settings,
                 at,
-            } => match self.viewer_load(
+            } => match self.end_multicam().viewer_load(
                 &media,
                 clip.as_deref(),
                 compound.as_deref(),
@@ -6935,6 +6961,28 @@ impl Live {
         answer(v)
     }
 
+    fn grid_pages(&self) -> u32 {
+        let angles = self.project.as_ref().map_or(0, |o| {
+            let p = o.project();
+            vidcut_core::multicam::multicam_at(p, self.player.position(TIMELINE))
+                .and_then(|c| vidcut_core::multicam::angle_count(p, c))
+                .unwrap_or(0)
+        });
+        self.multicam_grid.pages(angles)
+    }
+
+    fn shown_page(&self) -> u32 {
+        self.multicam_page.clamp(1, self.grid_pages())
+    }
+
+    fn end_multicam(&mut self) -> &mut Self {
+        if self.multicam {
+            self.multicam = false;
+            self.dirty = true;
+        }
+        self
+    }
+
     fn state_response(&self) -> Response {
         let rev = self.project.as_ref().map_or(0, |p| p.project().rev);
         let mut r = answer(self.state_json());
@@ -7049,6 +7097,10 @@ impl Live {
             "viewer": self.viewer,
             "viewer_frame": self.viewer_frame,
             "last_source": self.last_source,
+            "multicam": self.multicam,
+            "angle_tracks": self.angle_tracks,
+            "multicam_grid": self.multicam_grid,
+            "multicam_page": self.shown_page(),
             "source_media": self.source_media,
             "source": source,
             "timeline": player(TIMELINE, (fps, drop, p.map_or(0, |p| p.start_tc()))),

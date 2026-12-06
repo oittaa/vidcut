@@ -55,13 +55,18 @@ fn cell_piece(
     })
 }
 
-pub(super) fn grid_pictures(area: Rect, p: &Project, count: usize) -> Vec<Rect> {
+pub(super) fn grid_pictures(
+    area: Rect,
+    p: &Project,
+    count: usize,
+    shape: Option<(usize, usize)>,
+) -> Vec<Rect> {
     let aspect = p.width() as f32 / p.height().max(1) as f32;
-    let cols = (1..=count).find(|c| c * c >= count).unwrap_or(1);
-    let size = vec2(
-        area.width() / cols as f32,
-        area.height() / count.div_ceil(cols).max(1) as f32,
-    );
+    let (cols, rows) = shape.unwrap_or_else(|| {
+        let cols = (1..=count).find(|c| c * c >= count).unwrap_or(1);
+        (cols, count.div_ceil(cols).max(1))
+    });
+    let size = vec2(area.width() / cols as f32, area.height() / rows as f32);
     (0..count)
         .map(|i| {
             let cell = Rect::from_min_size(
@@ -386,6 +391,7 @@ impl Workspace {
         let multicam = !idle
             && mode == ViewerMode::Timeline
             && self.snap.multicam
+            && !self.two_viewers()
             && !dynamic
             && !trimming
             && !sync_grid;
@@ -472,6 +478,7 @@ impl Workspace {
             && (mode != ViewerMode::MultiSource || self.snap.multi_alone)
             && !sync_grid
             && !multicam
+            && !self.multicam_in_source()
             && !self.sync_clips.open
             && let Some(cells) = &mut self.cells
         {
@@ -735,7 +742,7 @@ impl Workspace {
                 outlined: false,
             })
             .collect();
-        if let Some(i) = self.camera_grid(ui, area, &p, &cells, speed) {
+        if let Some(i) = self.camera_grid(ui, area, &p, &cells, speed, None) {
             self.send(
                 "viewer.set",
                 json!({ "angle": cells[i].media, "alone": true }),
@@ -783,11 +790,12 @@ impl Workspace {
         p: &Project,
         cells: &[GridCell],
         speed: f64,
+        shape: Option<(usize, usize)>,
     ) -> Option<usize> {
         ui.allocate_rect(area, Sense::hover());
         ui.painter_at(area)
             .rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
-        let pictures = grid_pictures(area, p, cells.len());
+        let pictures = grid_pictures(area, p, cells.len(), shape);
         self.camera_cells(ui, &pictures, p, cells, speed)
     }
 

@@ -451,7 +451,10 @@ impl Workspace {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(active).id_salt("active"));
         self.viewer_panel(&mut child);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(other).id_salt("idle"));
-        self.idle_viewer(&mut child, idle, other);
+        match self.multicam_in_source() {
+            true => self.multicam_source(&mut child),
+            false => self.idle_viewer(&mut child, idle, other),
+        }
         ui.allocate_rect(all, Sense::hover());
     }
 

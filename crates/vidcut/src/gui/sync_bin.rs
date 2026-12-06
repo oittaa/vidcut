@@ -199,7 +199,7 @@ impl Workspace {
                         outlined: self.sync_bin.outlined.as_deref() == Some(row.media.as_str()),
                     })
                     .collect();
-                let picked = self.camera_grid(ui, area, &p, &cells, speed);
+                let picked = self.camera_grid(ui, area, &p, &cells, speed, None);
                 let picked = picked.map(|i| cells[i].media.clone());
                 if let Some(row) = picked.and_then(|m| rows.iter().find(|r| r.media == m)) {
                     self.pick_camera(row);

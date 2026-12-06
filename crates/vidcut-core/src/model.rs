@@ -1725,6 +1725,63 @@ pub enum AngleStep {
     Previous,
 }
 
+/// How many angles the multicam grid shows at once: `1x1`, `1x2` (two side
+/// by side), `2x2`, `3x3` or `4x4`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum MulticamGrid {
+    #[serde(rename = "1x1")]
+    One,
+    #[serde(rename = "1x2")]
+    Two,
+    #[default]
+    #[serde(rename = "2x2")]
+    Four,
+    #[serde(rename = "3x3")]
+    Nine,
+    #[serde(rename = "4x4")]
+    Sixteen,
+}
+
+impl MulticamGrid {
+    pub const ALL: [Self; 5] = [Self::One, Self::Two, Self::Four, Self::Nine, Self::Sixteen];
+
+    pub fn columns(self) -> usize {
+        match self {
+            Self::One => 1,
+            Self::Two | Self::Four => 2,
+            Self::Nine => 3,
+            Self::Sixteen => 4,
+        }
+    }
+
+    pub fn rows(self) -> usize {
+        match self {
+            Self::One | Self::Two => 1,
+            Self::Four => 2,
+            Self::Nine => 3,
+            Self::Sixteen => 4,
+        }
+    }
+
+    pub fn cells(self) -> usize {
+        self.columns() * self.rows()
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::One => "1x1",
+            Self::Two => "1x2",
+            Self::Four => "2x2",
+            Self::Nine => "3x3",
+            Self::Sixteen => "4x4",
+        }
+    }
+
+    pub fn pages(self, angles: u32) -> u32 {
+        (angles as usize).div_ceil(self.cells()).max(1) as u32
+    }
+}
+
 /// How a media item's pictures' colors are read.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
