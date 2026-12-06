@@ -5129,6 +5129,7 @@ impl Workspace {
         &mut self,
         (media, range): (&str, (i64, i64)),
         rest: Vec<(String, (i64, i64))>,
+        grab: usize,
         press: Pos2,
     ) {
         if range.1 <= range.0 {
@@ -5143,6 +5144,7 @@ impl Workspace {
                     video_only: self.video_only,
                     audio_only: self.audio_only,
                     rest,
+                    grab,
                 },
                 press,
             ),

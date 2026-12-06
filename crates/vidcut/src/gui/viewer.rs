@@ -522,7 +522,7 @@ impl Workspace {
         {
             let media = media.to_string();
             let range = self.marked_range(&media);
-            self.start_media_drag((&media, range), Vec::new(), press);
+            self.start_media_drag((&media, range), Vec::new(), 0, press);
             if mode == ViewerMode::SourceClip
                 && let Some(d) = &mut self.timeline.drag
             {

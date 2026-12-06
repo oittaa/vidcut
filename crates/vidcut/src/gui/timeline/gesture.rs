@@ -114,6 +114,7 @@ pub enum Gesture {
         video_only: bool,
         audio_only: bool,
         rest: Vec<(String, (i64, i64))>,
+        grab: usize,
     },
     Bin {
         path: String,
@@ -453,6 +454,7 @@ impl Drag {
                 video_only,
                 audio_only,
                 rest,
+                ..
             } => {
                 let all: Vec<(&str, (i64, i64))> = std::iter::once((media.as_str(), *range))
                     .chain(rest.iter().map(|(m, r)| (m.as_str(), *r)))
@@ -2444,6 +2446,7 @@ mod tests {
             video_only: false,
             audio_only: false,
             rest: Vec::new(),
+            grab: 0,
         };
         let at = |x: f32, pause: Duration| w.drag(g(), pos2(x, 150.0), &[pos2(x, 150.0)], pause);
         let method = |v: Option<Value>| v.map(|v| (v["method"].clone(), v["params"].clone()));
@@ -2501,6 +2504,7 @@ mod tests {
             video_only: false,
             audio_only: false,
             rest: Vec::new(),
+            grab: 0,
         };
         let r = w
             .drag(g, pos2(100.0, 150.0), &[pos2(100.0, 150.0)], Duration::ZERO)

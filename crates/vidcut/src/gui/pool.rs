@@ -2160,8 +2160,9 @@ impl Workspace {
             if all.is_empty() {
                 return;
             }
+            let grab = all.iter().position(|(id, _)| *id == m.id).unwrap_or(0);
             let (first, range) = all.remove(0);
-            self.start_media_drag((&first, range), all, press);
+            self.start_media_drag((&first, range), all, grab, press);
             return;
         }
         if resp.double_clicked() {

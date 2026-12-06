@@ -34,6 +34,7 @@
 - Insert of the Edit page: with both controls off on the destination tracks, V2 and A2 stay, also with their own controls on.
 - Measure more drops above the top video track with an audio track of the number of the new video track.
 - Measure Replace with the playhead before the first clip and after the last clip of a track.
+- Measure a drag of several pool clips onto the overlay of the Timeline Viewer.
 - Measure a Ctrl+Shift drop: which tracks open. Measure Alt or Shift with the Video/Audio switch on the other kind.
 - A Ctrl-drag of a timeline clip onto a clip stacked under or over it replaces that clip and copies its grade (pp. 985–986).
 - The Video Only and Audio Only overlays at the bottom of the Source Viewer picture, to drag from (p. 893).

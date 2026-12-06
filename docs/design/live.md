@@ -694,7 +694,7 @@ The bar and the Jobs button:
   - With Ctrl+Shift, it sends `edit.insert` with `across`.
   - A clip with picture and sound on an audio track goes to the video track of the same number (`picture_and_sound`). The core puts its sound on the audio track of that number.
   - On a new top video track with no audio track of its number, `source_tracks` sends the sound to a new audio track after the last.
-  - `Gesture::Media` holds the other selected media in `rest`, in the order of `shown_media`. `page_drop` sends one `apply` with one edit for each, one after another.
+  - `Gesture::Media` holds the other selected media in `rest`, in the order of `shown_media`. `grab` is the place of the dragged clip among them. The overlay of the Timeline Viewer uses that clip. `page_drop` sends one `apply` with one edit for each, one after another.
 - F11, the Replace Clip button and the Replace item of the overlay call `Workspace::replace_clip`. It sends `edit.replace_clip` with the frame of the Source Viewer (`Snapshot::source_at`).
 - On the Edit page, a double-click on a timeline clip sends `viewer.load` with `clip`. `Live::load_timeline_clip` opens its file.
   - `TimelineSource` holds the clip, its file, the name, the marks and the source playhead, in `Live.source_timeline`.

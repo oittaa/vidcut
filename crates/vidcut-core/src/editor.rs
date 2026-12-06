@@ -4678,7 +4678,8 @@ fn edited(
                 None => playhead,
             };
             let at = need(at, "at")?;
-            let mut s = source(p, src)?;
+            let fixed = !env.create_tracks_on_edit();
+            let mut s = source_rows(p, src, fixed, source(p, src)?)?;
             let media = p.pooled(&src.media).expect("source finds it");
             let whole = (0, p.clip_frames(media));
             let frame = media_context(p, media, None).resolve(source_at)?;
