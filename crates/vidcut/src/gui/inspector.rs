@@ -6588,15 +6588,16 @@ impl Workspace {
     }
 
     fn paced(&self) -> Vec<Paced> {
+        self.paced_of(&self.snap.selection.clips)
+    }
+
+    fn paced_of(&self, ids: &[String]) -> Vec<Paced> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
         let retimed = self.inspector.retimed.as_ref();
         let position = self.snap.timeline.position;
-        self.snap
-            .selection
-            .clips
-            .iter()
+        ids.iter()
             .filter_map(|id| {
                 let c = p.clip(id).filter(|c| c.takes_speed())?;
                 let at = position.clamp(c.start, c.end() - 1);
@@ -6725,6 +6726,145 @@ impl Workspace {
             "speed.set",
             json!({ "clips": clips, "at": at, "speed": speed }),
         );
+    }
+
+    pub(super) fn speed_tools(&mut self, ui: &mut egui::Ui, clip: Option<&str>) {
+        let Some(p) = self.project_shared() else {
+            return;
+        };
+        let ids: Vec<String> = clip.map(str::to_string).into_iter().collect();
+        let paced = self.paced_of(&ids);
+        let at = self.snap.timeline.position;
+        let first = paced.first();
+        let found = first.is_some();
+        let (speed, length) = first.map_or((1.0, 0), |c| c.shown);
+        let ramped = first.is_some_and(|c| c.ramped);
+        let c = first.and_then(|c| p.clip(&c.id));
+        let mut acts = Vec::new();
+        let why = c.map_or(Some(""), |c| {
+            super::keyframe_editor::add_speed_key_why(&[c], at)
+        });
+        let add = ui.add_enabled(why.is_none(), egui::Button::new("Add Speed Point"));
+        let add = match why.filter(|w| !w.is_empty()) {
+            Some(w) => add.on_disabled_hover_text(w),
+            None => add,
+        };
+        if add.clicked()
+            && let Some(c) = c
+        {
+            let params = json!({ "clips": [c.id], "param": "speed", "at": at });
+            self.send("keyframes.add", params);
+        }
+        if let Some(c) = c {
+            let keys = c.speed.as_ref().map(Speed::keyframes).unwrap_or_default();
+            let inside = c.start < at && at < c.end();
+            acts.extend(speed_keys(ui, (speed_mark(c, &keys, at), inside)));
+        }
+        ui.label("Speed");
+        let most = *SpeedDialog::PERCENT.end() / 100.0;
+        let least = match ramped {
+            true => *SpeedDialog::PERCENT.start() / 100.0,
+            false => -most,
+        };
+        let key = ui.scope_id().with("speed-tool-factor");
+        let mut factor = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(speed);
+        let moving = found && !(ramped && speed <= 0.0);
+        let r = ui.add_enabled(
+            moving,
+            egui::DragValue::new(&mut factor)
+                .update_while_editing(false)
+                .range(least..=most)
+                .speed(0.01)
+                .min_decimals(2)
+                .max_decimals(4)
+                .suffix("x"),
+        );
+        let r = match ramped && speed <= 0.0 {
+            true => r.on_disabled_hover_text("Only a forward section takes a speed"),
+            false => r,
+        };
+        let dragged = r.dragged();
+        ui.data_mut(|d| {
+            if dragged {
+                d.insert_temp(key, factor);
+            } else {
+                d.remove::<f64>(key);
+            }
+        });
+        if (r.drag_stopped() || (r.changed() && !r.dragged())) && factor != speed {
+            self.send_factor(&paced, factor);
+        }
+        ui.label("Duration");
+        let span = length as f64 * speed.abs();
+        let (fast, slow) = (most, *SpeedDialog::PERCENT.start() / 100.0);
+        let lengths = (span / fast).ceil().max(1.0)..=(span / slow).floor().max(1.0);
+        let ripple = self.ripple();
+        let off = !found || speed == 0.0 || !ripple || ramped;
+        let why = if ramped {
+            Some("Off on a clip with speed keyframes")
+        } else {
+            (found && speed != 0.0 && !ripple).then_some("Needs Ripple Timeline")
+        };
+        let key = ui.scope_id().with("speed-tool-length");
+        let mut to = ui.data(|d| d.get_temp::<f64>(key)).unwrap_or(length as f64);
+        let (now, dropped) = (p.length_timecode(length), self.dropped());
+        let r = ui.add_enabled(
+            !off,
+            egui::DragValue::new(&mut to)
+                .update_while_editing(false)
+                .clamp_existing_to_range(false)
+                .range(lengths)
+                .speed(Key::Length.speed())
+                .custom_formatter(|n, _| p.length_timecode(n.round() as i64))
+                .custom_parser(|t| frames(&p, t, &now, dropped))
+                .min_size(vec2(FIELD_WIDTH, ui.spacing().interact_size.y)),
+        );
+        let r = match why {
+            Some(why) => r.on_disabled_hover_text(why),
+            None => r,
+        };
+        let dragged = r.dragged();
+        ui.data_mut(|d| {
+            if dragged {
+                d.insert_temp(key, to);
+            } else {
+                d.remove::<f64>(key);
+            }
+        });
+        let done = r.drag_stopped() || (r.changed() && !r.dragged());
+        let length_to = (done && to.round() as i64 != length).then_some(to);
+        let set = speed != 1.0 || ramped;
+        if ui
+            .add_enabled(found && set, egui::Button::new("Reset"))
+            .clicked()
+        {
+            acts.push(Act::FullSpeed);
+        }
+        if let Some(to) = length_to {
+            self.put(Key::Length, to, (&[], &[], &paced));
+        }
+        for act in acts {
+            self.inspect(act, (&[], &[], &paced));
+        }
+    }
+
+    fn send_factor(&mut self, paced: &[Paced], factor: f64) {
+        if Speed::freezes(factor.abs()) {
+            if !paced.iter().any(|c| c.ramped) {
+                self.send_freeze(paced, 0.0);
+            }
+            return;
+        }
+        let to = match factor < 0.0 {
+            true => Direction::Reverse,
+            false => Direction::Forward,
+        };
+        self.send_speeds((paced, false), None, |d, c| {
+            if !c.ramped {
+                to.turn(d);
+            }
+            d.set_percent(factor.abs() * 100.0);
+        });
     }
 
     fn send_percent(
