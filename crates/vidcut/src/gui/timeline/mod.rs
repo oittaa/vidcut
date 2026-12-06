@@ -5129,6 +5129,7 @@ impl Workspace {
         &mut self,
         (media, range): (&str, (i64, i64)),
         rest: Vec<(String, (i64, i64))>,
+        grab: usize,
         press: Pos2,
     ) {
         if range.1 <= range.0 {
@@ -5143,6 +5144,7 @@ impl Workspace {
                     video_only: self.video_only,
                     audio_only: self.audio_only,
                     rest,
+                    grab,
                 },
                 press,
             ),
@@ -5153,7 +5155,7 @@ impl Workspace {
 
     pub(crate) fn start_compound_drag(
         &mut self,
-        compound: &str,
+        (compound, nested): (&str, bool),
         name: &str,
         len: i64,
         press: Pos2,
@@ -5165,6 +5167,7 @@ impl Workspace {
                     compound: compound.to_string(),
                     name: name.to_string(),
                     len,
+                    nested,
                 },
                 press,
             ),
@@ -5472,6 +5475,7 @@ impl Workspace {
             }
             let all = self.timeline.selected_edits();
             self.trim_edits(&all, nudge);
+        } else if nudge != 0 && self.nudge_automation(nudge) {
         } else if nudge != 0 && matches!(self.effects_page.page, Page::Cut | Page::Edit) {
             self.nudge_clips(nudge);
         }

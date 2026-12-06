@@ -26,6 +26,7 @@ pub mod inserts;
 pub mod keyframes;
 pub mod linked;
 pub mod motion;
+pub mod nested;
 pub mod normalize;
 pub mod picture;
 pub mod position_lock;
@@ -442,7 +443,7 @@ fn lead_sound(m: &Media, k: usize) -> ClipAudio {
 
 fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
     let k = p
-        .pooled_compound(cid)
+        .source_compound(cid)
         .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;
     let video = !src.audio_only && (k.has_picture() || !k.has_sound());
     if !video && (src.video_only || !k.has_sound()) {
@@ -943,15 +944,23 @@ pub fn replace_clip(p: &mut Project, src: &Source, at: i64, aligned: i64) -> Res
     if last <= first {
         return Err(Error::invalid("the media has no frames for the range"));
     }
-    p.marks = Default::default();
-    overwrite_block(
-        p,
-        &[Source {
-            range: (first, last),
+    let left_out = (p.media(&src.media))
+        .map(|m| p.left_out_frames(m, src.phase))
+        .unwrap_or_default();
+    let kept: Vec<Source> = crate::model::uncovered(first, last, &left_out)
+        .into_iter()
+        .map(|range| Source {
+            range,
             ..src.clone()
-        }],
-        at - (aligned - first),
-    )
+        })
+        .collect();
+    if kept.is_empty() {
+        return Err(Error::invalid(
+            "every frame of the range is left out (media.leave_out)",
+        ));
+    }
+    p.marks = Default::default();
+    overwrite_block(p, &kept, at - (aligned - first))
 }
 
 fn gap_around(t: &Track, at: i64) -> (Option<i64>, Option<i64>) {

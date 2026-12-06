@@ -53,12 +53,12 @@
       - With two clips selected, Ctrl+Up starts from the upper clip on the screen, and Ctrl+Down from the lower clip.
         - On the audio tracks, the lower clip is on the track with the higher number.
       - With a video clip and an audio clip selected, both keys start from the video clip.
+        - When the video clip has no clip in that direction, they start from the audio clip. With none from either, the selection stays.
+        - The order of the clicks, the starts of the clips and the track numbers have no effect.
       - With two video clips and an audio clip selected, Ctrl+Up starts from the upper video clip, and Ctrl+Down from the lower one.
         - Without a clip in that direction, they start from the audio clip. The other video clip is not used.
       - With Linked Selection on and two linked pairs selected, Ctrl+Up starts from the upper video clip. Ctrl+Down starts from the audio clip on the highest audio track.
       - The timeline scrolls to show the new clip.
-        - When the video clip has no clip in that direction, they start from the audio clip. With none from either, the selection stays.
-        - The order of the clicks, the starts of the clips and the track numbers have no effect.
     - Clips of the same start go in the order V1, A1, V2, A2, V3. Ctrl+Left goes in the reverse order.
       - The track number comes first. For one number, the video track comes before the audio track.
       - The order in which the tracks were made has no effect.

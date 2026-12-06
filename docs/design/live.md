@@ -697,7 +697,7 @@ The bar and the Jobs button:
   - With Ctrl+Shift, it sends `edit.insert` with `across`.
   - A clip with picture and sound on an audio track goes to the video track of the same number (`picture_and_sound`). The core puts its sound on the audio track of that number.
   - On a new top video track with no audio track of its number, `source_tracks` sends the sound to a new audio track after the last.
-  - `Gesture::Media` holds the other selected media in `rest`, in the order of `shown_media`. `page_drop` sends one `apply` with one edit for each, one after another.
+  - `Gesture::Media` holds the other selected media in `rest`, in the order of `shown_media`. `grab` is the place of the dragged clip among them. The overlay of the Timeline Viewer uses that clip. `page_drop` sends one `apply` with one edit for each, one after another.
 - F11, the Replace Clip button and the Replace item of the overlay call `Workspace::replace_clip`. It sends `edit.replace_clip` with the frame of the Source Viewer (`Snapshot::source_at`).
 - On the Edit page, a double-click on a timeline clip sends `viewer.load` with `clip`. `Live::load_timeline_clip` opens its file.
   - `TimelineSource` holds the clip, its file, the name, the marks and the source playhead, in `Live.source_timeline`.
@@ -1084,6 +1084,7 @@ The bar and the Jobs button:
 - The In and Out fields of the bar (`strength_field`) send `keyframes.set` with one handle.
 - With the keys, Ctrl+V sends `keyframes.paste` with the selected clips while the clipboard holds keyframes (`Snapshot::key_clipboard`). It never pastes clips there.
 - Without the keys, Ctrl+V pastes no keyframes.
+- `automation.copy` and `automation.cut` put their copy on the clipboard (`Snapshot::automation_clipboard`), in the place of clips, cues and keyframes. `automation.paste` without `automation` takes it.
 - With the keys, Select All and Select Nothing change the selected marks, not the clips (`Workspace::select_editor_keys`).
 - `clip.paste_attributes` without `from` and `copied` takes the first clip of the clipboard. The live core fills it in (`edit_at`).
   - Each copy of clips gives `Snapshot::copied_clip`: its name, the boxes to check and a count of the copies.

@@ -34,6 +34,7 @@
 - Insert of the Edit page: with both controls off on the destination tracks, V2 and A2 stay, also with their own controls on.
 - Measure more drops above the top video track with an audio track of the number of the new video track.
 - Measure Replace with the playhead before the first clip and after the last clip of a track.
+- Measure a drag of several pool clips onto the overlay of the Timeline Viewer.
 - Measure a Ctrl+Shift drop: which tracks open. Measure Alt or Shift with the Video/Audio switch on the other kind.
 - A Ctrl-drag of a timeline clip onto a clip stacked under or over it replaces that clip and copies its grade (pp. 985–986).
 - The Video Only and Audio Only overlays at the bottom of the Source Viewer picture, to drag from (p. 893).
@@ -61,7 +62,16 @@
 - Measure the first current color of the Flag button.
 - Measure whether an OTIO file keeps the flags of a clip.
 - Option and a double-click on a clip open a match frame of the clip (p. 947).
-- Take selectors and nested timelines (pp. 1050–1058).
+- Take selectors (pp. 1050–1051).
+- Nested timelines in the Source Viewer: a double-click, a drag into it, In and Out, and Swap Timeline and Source Viewer (p. 1056).
+- In and Out of a timeline in the Filmstrip (p. 1056).
+- Create Timeline Using Selected Clips (p. 1056).
+- Mark Clip and Match Frame on nested timelines (pp. 1057–1058).
+- The sound of a nested timeline as Main 1 of its own mix (p. 1058).
+- Decompose in Place of the subtitles of a nested timeline (p. 1058).
+- The subtitles and the timeline grade of a nested timeline on its clip.
+- A nested timeline of another frame size fills the frame of a UHD timeline with no bars.
+- Measure how far a nested clip trims out after its timeline gets longer and then shorter, and after its timeline got shorter before the edit.
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
 - Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).

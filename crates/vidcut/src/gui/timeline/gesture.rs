@@ -42,6 +42,7 @@ pub enum Gesture {
         compound: String,
         name: String,
         len: i64,
+        nested: bool,
     },
     Scrub {
         drag_content: bool,
@@ -113,6 +114,7 @@ pub enum Gesture {
         video_only: bool,
         audio_only: bool,
         rest: Vec<(String, (i64, i64))>,
+        grab: usize,
     },
     Bin {
         path: String,
@@ -452,6 +454,7 @@ impl Drag {
                 video_only,
                 audio_only,
                 rest,
+                ..
             } => {
                 let all: Vec<(&str, (i64, i64))> = std::iter::once((media.as_str(), *range))
                     .chain(rest.iter().map(|(m, r)| (m.as_str(), *r)))
@@ -465,9 +468,19 @@ impl Drag {
                     &hovered,
                 )
             }
-            Gesture::Compound { compound, len, .. } => {
-                compound_preview(ctx, (pos, self.keys), compound, *len, &under, &hovered)
-            }
+            Gesture::Compound {
+                compound,
+                len,
+                nested,
+                ..
+            } => compound_preview(
+                ctx,
+                (pos, self.keys),
+                (compound, *nested),
+                *len,
+                &under,
+                &hovered,
+            ),
             Gesture::Bin { .. }
             | Gesture::Volume { .. }
             | Gesture::Key { .. }
@@ -1051,7 +1064,7 @@ fn media_preview(
 fn compound_preview(
     ctx: &Ctx,
     (pos, keys): (Pos2, Modifiers),
-    compound: &str,
+    (compound, nested): (&str, bool),
     len: i64,
     under: &Option<String>,
     hovered: &dyn Fn(&str) -> Duration,
@@ -1060,9 +1073,9 @@ fn compound_preview(
     let has_video = !audio_only
         && ctx
             .project
-            .pooled_compound(compound)
+            .compound(compound)
             .is_some_and(|k| k.has_picture() || !k.has_sound());
-    let mut source = json!({ "compound": compound });
+    let mut source = compound_source(compound, nested);
     if video_only {
         source["video_only"] = json!(true);
     }
@@ -1090,12 +1103,13 @@ fn picture_and_sound(p: &Project, source: &Value) -> bool {
     if source["video_only"] == true || source["audio_only"] == true {
         return false;
     }
-    match (source["media"].as_str(), source["compound"].as_str()) {
+    let compound = source["compound"].as_str().or(source["timeline"].as_str());
+    match (source["media"].as_str(), compound) {
         (Some(m), _) => p
             .media(m)
             .is_some_and(|m| m.info.video.is_some() && !m.info.audio.is_empty()),
         (None, Some(k)) => p
-            .pooled_compound(k)
+            .compound(k)
             .is_some_and(|k| k.has_picture() && k.has_sound()),
         _ => false,
     }
@@ -1156,6 +1170,13 @@ fn page_drop(
         snapped,
         row: Some(dest),
         ..Preview::default()
+    }
+}
+
+pub(crate) fn compound_source(compound: &str, nested: bool) -> Value {
+    match nested {
+        true => json!({ "timeline": compound }),
+        false => json!({ "compound": compound }),
     }
 }
 
@@ -2425,6 +2446,7 @@ mod tests {
             video_only: false,
             audio_only: false,
             rest: Vec::new(),
+            grab: 0,
         };
         let at = |x: f32, pause: Duration| w.drag(g(), pos2(x, 150.0), &[pos2(x, 150.0)], pause);
         let method = |v: Option<Value>| v.map(|v| (v["method"].clone(), v["params"].clone()));
@@ -2482,6 +2504,7 @@ mod tests {
             video_only: false,
             audio_only: false,
             rest: Vec::new(),
+            grab: 0,
         };
         let r = w
             .drag(g, pos2(100.0, 150.0), &[pos2(100.0, 150.0)], Duration::ZERO)

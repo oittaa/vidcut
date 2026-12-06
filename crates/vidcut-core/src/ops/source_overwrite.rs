@@ -256,7 +256,7 @@ pub fn source_overwrite(
     }
     let k = match &src.compound {
         Some(id) => Some(
-            p.pooled_compound(id)
+            p.source_compound(id)
                 .ok_or_else(|| Error::not_found(format!("no compound clip {id}")))?,
         ),
         None => None,
