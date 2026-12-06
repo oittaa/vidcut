@@ -246,8 +246,15 @@ pub fn print(method: &str, r: &Response, json: bool) {
             }
         }
         "marks.get" => {
-            let tc = |k: &str| r.result[k]["tc"].as_str().unwrap_or("-").to_string();
-            println!("in {}  out {}", tc("in"), tc("out"));
+            let tc = |v: &Value| v["tc"].as_str().unwrap_or("-").to_string();
+            let res = &r.result;
+            println!("in {}  out {}", tc(&res["in"]), tc(&res["out"]));
+            if let Some(s) = res.get("source") {
+                println!("source in {}  out {}", tc(&s["in"]), tc(&s["out"]));
+            }
+            if let Some(m) = res["preview"]["mark"].as_str() {
+                println!("preview {m} {}", tc(&res["preview"]));
+            }
         }
         "timeline.new" | "timeline.duplicate" => {
             let id = r.result["id"].as_str().unwrap_or_default();

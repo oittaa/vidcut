@@ -121,12 +121,27 @@
   - The Upscale group shows when the clip under the playhead has Upscale on. It names the upscaler and the factor.
   - `player stats` shows or hides the panel.
 
-### 4.4 In/Out (pp. 691–693, 700)
+### 4.4 In/Out (pp. 691–693, 700, 882, 973–974)
 - **Source In/Out:** I/O in a source mode or over a pool thumbnail, or the handles of the scroll area.
 - **Timeline In/Out:**
   - I/O in Timeline mode, or while you drag the ruler of either timeline.
   - The range shows on both rulers, and you can drag it there.
 - **Clearing:** Alt+X clears In and Out.
+- **Go to In and Out** (Shift+I, Shift+O): on the Edit page, they also go to the In or Out that three marked points imply. Preview marks need not be on (p. 882).
+- **Preview marks** (Edit page, pp. 973–974):
+  - Three marked points of the Source Viewer and the timeline show the fourth point as a preview mark (p. 973).
+  - Source In and Out and a timeline In: the preview mark is on the Timeline Ruler, at the timeline Out of the edit (p. 973).
+  - Timeline In and Out and a source Out: the preview mark is in the jog bar of the Source Viewer. It is at the source In of the edit (p. 974).
+  - View > Show Preview Marks turns them on and off (p. 973).
+  - A preview mark is a light blue I-beam (p. 974).
+  - Shift+I and Shift+O go to a preview mark (p. 974).
+  - A drag of a preview mark changes the opposite point (p. 974).
+    - Example: a source In, and a timeline In and Out. A drag of the source preview Out to the left moves the timeline Out with it.
+  - vidcut: Show Preview Marks is on by default ([todo](../todo/edit-page.md)).
+  - vidcut: a drag of a preview mark keeps one frame at least and stops at the ends of the media. It is one undo step.
+  - vidcut: with too little media for the timeline range, the preview mark in the jog bar is at the end of the media. The edit also ends there.
+  - vidcut: a timeline clip in the Source Viewer gives no preview mark.
+  - vidcut: `marks.get` with `media` gives the preview mark. `gui.timeline` with `preview_marks` turns the preview marks off and on.
 - **Duration field:**
   - It shows the marked duration.
   - A change to it moves the Out mark (p. 693; D60).

@@ -6,6 +6,7 @@ use eframe::egui::{
 };
 use serde_json::json;
 use vidcut_core::model::{Marks, Media, Project, TrackKind};
+use vidcut_core::ops::implied::retimed;
 use vidcut_core::request::{
     Page, TimecodeDisplay, ViewerFrame, ViewerFrameKey, ViewerMode, viewer_frame_after,
 };
@@ -1273,6 +1274,7 @@ impl Workspace {
         };
         let shown = self.snap.source_at().map(|(m, _)| m.to_string());
         let mut handles = None;
+        let mut preview = None;
         let mut opened = None;
         let slips = self.snap.open_timeline_clip().is_some() && ui.input(|i| i.modifiers.shift);
         if let Some((mut a, mut b)) = span {
@@ -1352,6 +1354,19 @@ impl Workspace {
                 self.clip_waveform(&painter, rect, m, frames, marked.then_some((a, b)));
             }
             self.mark_handles(&painter, rect, x(at(a)), x(at(b)));
+            preview = (self.preview_mark(&p))
+                .filter(|(pm, i)| pm == media && !i.on_timeline())
+                .map(|(_, i)| (i, x(at(i.frame()))));
+            let drawn_at = match &self.drag {
+                Some(Drag::PreviewMark {
+                    media: dm, frame, ..
+                }) if dm == media => Some(*frame),
+                _ => preview.map(|(i, _)| i.frame()),
+            };
+            if let Some(f) = drawn_at {
+                let top = rect.bottom() - 12.0;
+                super::timeline::paint::preview_mark(&painter, x(at(f)), top, rect.bottom() - 1.0);
+            }
             for k in &m.markers {
                 let color = marker_color(&k.color);
                 let end = x(at(k.at + k.duration));
@@ -1406,8 +1421,11 @@ impl Workspace {
         if resp.drag_started()
             && let Some(pos) = resp.interact_pointer_pos()
         {
-            self.drag = match &handles {
-                Some(h) if h.near(pos.x) => {
+            let near_preview = (preview)
+                .filter(|&(_, px)| (pos.x - px).abs() <= 5.0)
+                .map(|(i, _)| i);
+            self.drag = match (&handles, near_preview) {
+                (Some(h), _) if h.near(pos.x) => {
                     let is_in = h.grabs_in(pos.x);
                     match h {
                         MarkHandles::Clip {
@@ -1430,6 +1448,11 @@ impl Workspace {
                         }),
                     }
                 }
+                (Some(MarkHandles::Clip { media, .. }), Some(implied)) => Some(Drag::PreviewMark {
+                    media: media.clone(),
+                    implied,
+                    frame: implied.frame(),
+                }),
                 _ => Some(Drag::Scrub(PlayerId::Source)),
             };
         }
@@ -1457,6 +1480,18 @@ impl Workspace {
                 Some(Drag::TapeMark { frame, is_in, .. }) if resp.dragged() => {
                     *frame = tape_mark(f, self.snap.source.frames, *is_in);
                 }
+                Some(Drag::PreviewMark { frame, implied, .. }) => {
+                    if let Some(MarkHandles::Clip { base, len, per, .. }) = &handles {
+                        let clip = |k: i64| (k * per.num()).div_euclid(per.den());
+                        let k = (f - base).max(0);
+                        *frame = match (implied.is_in(), k) {
+                            (true, k) => clip(k),
+                            (false, 0) => 0,
+                            (false, k) => clip(k - 1) + 1,
+                        }
+                        .clamp(0, *len);
+                    }
+                }
                 _ => {}
             }
         }
@@ -1474,6 +1509,20 @@ impl Workspace {
                 }) => {
                     let key = if is_in { "in" } else { "out" };
                     self.send("media.marks.set", json!({ "media": media, key: frame }));
+                }
+                Some(Drag::PreviewMark {
+                    media,
+                    implied,
+                    frame,
+                }) => {
+                    let set = self.project_shared().and_then(|p| {
+                        let m = p.media(&media)?;
+                        retimed(&p, m, &m.marks, implied.at(frame))
+                    });
+                    if let Some(set) = set.filter(|_| frame != implied.frame()) {
+                        let key = if set.is_in() { "in" } else { "out" };
+                        self.send("marks.set", json!({ key: set.frame() }));
+                    }
                 }
                 Some(Drag::TapeMark { is_in, frame }) => {
                     let key = if is_in { "in" } else { "out" };
