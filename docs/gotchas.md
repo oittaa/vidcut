@@ -722,6 +722,10 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
 
 These facts come from measurements in Resolve Studio 21.2, by hand and through its scripting API.
 
+- **A take switch clears the clip color.**
+  - At a switch of a take selector, the transform, the effects and the volume of the clip stay.
+  - The clip color of the clip and of its linked sound clip goes. A switch back does not bring it back.
+  - vidcut does not copy this fault. The clip and its linked sound keep their clip color (`ops::takes`).
 - **The field "HDR mastering is for" drops a decimal point.**
   - 123.4, then Tab, shows 1234.
   - vidcut does not copy this fault. A typed 123.4 gives 123 cd/m².
@@ -748,6 +752,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
     - A clip on a locked track stays outside, whole. The other clips in the range go in.
     - A cue on a locked subtitle track stays whole.
     - With only clips on locked tracks in the range, the request is refused, with a message.
+- **The Source Viewer of a timeline still does not step.**
+  - A double-click on a still clip on the Edit page opens it with a length of 5 seconds. The bar covers many hours.
+  - The timecode shows 00:00:00:00 at each position, and Left and Right do not move the playhead.
+  - vidcut does not copy this fault. The Source Viewer of a still steps as it does for a video file ([spec §8.1](spec/editing.md#81-selection-pp-719720)).
 - **Redo does not give back the legacy Auto Color.**
   - Use Legacy Auto Color is on. Two clicks on the A button of the Primaries palette, then one Ctrl+Z, take back both results.
   - Ctrl+Shift+Z then gives nothing back. The Edit menu shows Redo.
@@ -1101,6 +1109,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - The box kept its dragged size. A drag of its left edge then gave keyframes at 0, 46, 60, 120, 134 and 180.
   - The undone keyframes came back, scaled. The keyframes at 60 and 120 stayed.
   - vidcut does not copy this fault. The next drag scales only the keyframes inside the box ([spec §2](spec/layout.md#2-layout-pp-636637)).
+- **Match Frame to Source Clip from the timeline marks one frame too many.**
+  - The In is the first frame of the clip inside the compound clip. The Out is one frame after its last frame.
+  - From the Source Viewer, the same command marks the range of the inner clip.
+  - vidcut does not copy this fault. Both mark the range of the inner clip ([spec §4.4](spec/viewer.md#44-inout-pp-691693-700-882-973974)).
 
 ## Resolve's scopes
 

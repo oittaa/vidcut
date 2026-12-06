@@ -24,12 +24,12 @@ use vidcut_core::editor::{
 };
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{ApplyKeys, Format, Generator, GeneratorKind, Marks, RenderStatus, Title};
-use vidcut_core::ops::ClipSpans;
+use vidcut_core::ops::{ClipSpans, match_frame};
 use vidcut_core::render::{self, RenderPlan, TapeEntry};
 use vidcut_core::request::{
     Client, ClientKind, Detect, DynamicTrimMode, ExportParams, GeneratorSettings, GradeLevel,
     GradePalette, GuiPanel, OneOrMany, Page, PoolMode, PrimariesView, ScreenshotTarget,
-    TimecodeDisplay, TimelineOptions, TrimSide, ViewerFrame, ViewerMode,
+    TimecodeDisplay, TimelineOptions, TrimEdge, TrimSide, ViewerFrame, ViewerMode,
 };
 use vidcut_core::time::{DurationSpec, Keyword, Rational, TimeContext, TimeSpec, format_timecode};
 use vidcut_core::{Envelope, Error, Project, Request, Response, Result};
@@ -214,6 +214,7 @@ pub struct TimelineState {
     pub minimize_subtitles: bool,
     pub exclusive_solo: bool,
     pub multiview: bool,
+    pub preview_marks: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
 }
@@ -3706,6 +3707,19 @@ impl Live {
                 Ok(motion) => self.shown(motion),
                 Err(e) => Step::Now(Err(e)),
             },
+            Request::ViewerMatchFrame {
+                clip,
+                viewer,
+                inner,
+            } => {
+                if let Err(e) = self.use_viewer(viewer) {
+                    return Step::Now(Err(e));
+                }
+                match self.match_frame(clip.as_deref(), inner) {
+                    Ok(motion) => self.shown(motion),
+                    Err(e) => Step::Now(Err(e)),
+                }
+            }
             Request::ViewerFrame { mode } => {
                 self.viewer_frame = mode;
                 Step::Now(Ok(self.state_response()))
@@ -4998,6 +5012,7 @@ impl Live {
                     | Request::EditOverwrite { .. }
                     | Request::EditRippleOverwrite { .. }
                     | Request::EditFitToFill { .. }
+                    | Request::EditReplaceClip { .. }
                     | Request::EditPlaceOnTop { .. }
                     | Request::EditSourceOverwrite { .. }
             )
@@ -6079,7 +6094,7 @@ impl Live {
                 .find(|&k| p.clip_frame_at(m, k as f64) >= f)
                 .unwrap_or(k)
         };
-        let head = head.map(|i| first_at(i) - lo).filter(|&n| n != 0);
+        let head = head.map(|i| first_at(i) - lo);
         let tail = tail.map(|o| first_at(o) - hi).filter(|&n| n != 0);
         let parts: Vec<String> = std::iter::once(t.clip.clone())
             .chain(if alone { Vec::new() } else { p.tied(&t.clip) })
@@ -6089,19 +6104,16 @@ impl Live {
             .filter(|id| p.find_clip(id).is_some_and(|(ti, _)| !p.tracks[ti].locked))
             .cloned()
             .collect();
-        if ripple && free.len() != parts.len() {
-            return Err(Error::invalid(format!(
-                "a clip linked to {} is on a locked track: a ripple needs it unlocked",
-                t.clip
-            )));
+        let floor = free
+            .iter()
+            .filter_map(|id| p.clip(id))
+            .map(|x| -x.start)
+            .max();
+        let head = match (ripple || slip, floor) {
+            (false, Some(f)) => head.map(|n| n.max(f)),
+            _ => head,
         }
-        let early = |n: i64| {
-            free.iter()
-                .any(|id| p.clip(id).is_some_and(|x| x.start + n < 0))
-        };
-        if !ripple && !slip && head.is_some_and(early) {
-            return Ok(answer(json!(held)));
-        }
+        .filter(|&n| n != 0);
         let (targets, alone) = if free.len() == parts.len() {
             (vec![t.clip.clone()], alone)
         } else {
@@ -6111,27 +6123,39 @@ impl Live {
             (vidcut_core::ops::Edge::Head, head),
             (vidcut_core::ops::Edge::Tail, tail),
         ];
+        let trim = |clip: &String, edge, n, with| Request::EditTrim {
+            clip: clip.clone(),
+            edge,
+            by: Some(TimeSpec::Frames(n)),
+            to: None,
+            ripple: Some(ripple),
+            alone,
+            across: ripple,
+            with,
+        };
         let mut commands: Vec<Request> = Vec::new();
-        for clip in targets {
-            if slip {
-                commands.extend(head.map(|n| Request::EditSlip {
+        match (slip, ripple, targets.split_first()) {
+            (true, ..) => commands.extend(targets.iter().filter_map(|clip| {
+                head.map(|n| Request::EditSlip {
                     clip: clip.clone(),
                     by: TimeSpec::Frames(n),
                     alone,
-                }));
-            } else {
-                commands.extend(edges.iter().filter_map(|&(edge, n)| {
-                    n.map(|n| Request::EditTrim {
-                        clip: clip.clone(),
+                })
+            })),
+            (false, true, Some((clip, rest))) => {
+                for &(edge, n) in &edges {
+                    let with = rest.iter().map(|c| TrimEdge {
+                        clip: c.clone(),
                         edge,
-                        by: Some(TimeSpec::Frames(n)),
-                        to: None,
-                        ripple: Some(ripple),
-                        alone,
-                        across: false,
-                        with: Vec::new(),
-                    })
-                }));
+                    });
+                    commands.extend(n.map(|n| trim(clip, edge, n, with.collect())));
+                }
+            }
+            _ => {
+                for clip in &targets {
+                    let one = edges.iter().filter_map(|&(edge, n)| n.map(|n| (edge, n)));
+                    commands.extend(one.map(|(edge, n)| trim(clip, edge, n, Vec::new())));
+                }
             }
         }
         let request = match commands.len() {
@@ -6409,7 +6433,7 @@ impl Live {
                 };
                 context.resolve_from(t, lined)?
             }
-            None if lined < 0 => mark_in,
+            None if lined < 0 || lined >= p.clip_frames(m) => mark_in,
             None => lined,
         };
         let timeline = p.timeline().map_or("", |t| t.name.as_str());
@@ -6469,6 +6493,88 @@ impl Live {
             (None, true) => Err(Error::usage("viewer.load needs media or generator")),
             (None, false) => self.load_source(media, at),
         }
+    }
+
+    fn match_frame(&mut self, clip: Option<&str>, inner: bool) -> Result<Option<u64>> {
+        if clip.is_none() && self.viewer != ViewerMode::Timeline {
+            return match inner {
+                true => self.match_inside(),
+                false => self.match_to_timeline(),
+            };
+        }
+        let open = self.project.as_ref().ok_or_else(no_project)?;
+        let p = open.project();
+        let playhead = self.player.position(TIMELINE);
+        let id = match clip {
+            Some(c) => resolve_clip(p, &c.to_string(), Some(playhead))?,
+            None => match_frame::target(p, &self.selection.clips, playhead)
+                .ok_or_else(|| Error::not_found("no clip at the playhead to match"))?,
+        };
+        let source = match_frame::source_of(p, &id, playhead, inner)?;
+        let compound = (self.source_compound.as_deref())
+            .filter(|_| self.last_source == ViewerMode::SourceClip && self.source_media.is_none())
+            .and_then(|k| p.pooled_compound(k));
+        if let Some(at) = compound.and_then(|k| match_frame::in_compound(p, k, &source)) {
+            let shown = self.set_viewer(ViewerMode::SourceClip);
+            return Ok(self.seek(SOURCE, at, true).or(shown));
+        }
+        self.show_match(source)
+    }
+
+    fn match_inside(&mut self) -> Result<Option<u64>> {
+        let open = self.project.as_ref().ok_or_else(no_project)?;
+        let p = open.project();
+        let k = (self.open_compound().and_then(|k| p.pooled_compound(k)))
+            .ok_or_else(|| Error::usage("Match Frame to Source Clip needs a compound clip"))?;
+        let source = match_frame::inside(p, k, self.player.position(SOURCE))?;
+        self.show_match(source)
+    }
+
+    fn show_match(&mut self, source: match_frame::Source) -> Result<Option<u64>> {
+        let open = self.project.as_ref().ok_or_else(no_project)?;
+        let p = open.project();
+        let held = match &source.compound {
+            Some(k) => p.pooled_compound(k).map(|k| p.compound_sheet(k).marks),
+            None => p.media(&source.media).map(|m| &m.marks),
+        };
+        if held != Some(&source.marks) {
+            let set = Request::MediaMarksSet {
+                media: source.media.clone(),
+                compound: source.compound.clone(),
+                mark_in: source.marks.mark_in.map(TimeSpec::Frames),
+                out: source.marks.mark_out.map(TimeSpec::Frames),
+                duration: None,
+            };
+            self.edit(Envelope::new(set), Origin::Session)?;
+        }
+        let at = TimeSpec::Frames(source.frame);
+        match &source.compound {
+            Some(k) => self.load_compound(k, Some(&at)),
+            None => self.load_source(&source.media, Some(&at)),
+        }
+    }
+
+    fn match_to_timeline(&mut self) -> Result<Option<u64>> {
+        let open = self.project.as_ref().ok_or_else(no_project)?;
+        let p = open.project();
+        let after = self.player.position(TIMELINE);
+        let at = self.player.position(SOURCE);
+        let found = match self.open_compound().and_then(|k| p.pooled_compound(k)) {
+            Some(k) => match_frame::compound_on_timeline(p, k, at, after)?,
+            None => {
+                let media = (self.source_media.clone())
+                    .filter(|_| self.viewer == ViewerMode::SourceClip)
+                    .ok_or_else(|| Error::usage("Match Frame needs a clip in the Source Viewer"))?;
+                let source = match_frame::Source {
+                    media,
+                    compound: None,
+                    frame: at,
+                    marks: Marks::default(),
+                };
+                match_frame::on_timeline(p, &source, after).ok_or_else(match_frame::unmatched)?
+            }
+        };
+        Ok(self.seek(TIMELINE, found, true))
     }
 
     fn load_compound(&mut self, query: &str, at: Option<&TimeSpec>) -> Result<Option<u64>> {

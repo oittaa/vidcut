@@ -65,6 +65,7 @@ pub fn clip_beside(
     at: i64,
     toward: Toward,
     across: bool,
+    linked: bool,
 ) -> Option<String> {
     let (rows, numbered) = (rows(p), numbered(p));
     let all: Vec<(i64, usize, &Clip)> = numbered
@@ -100,11 +101,17 @@ pub fn clip_beside(
                 false => of_kind.max_by_key(|&&&(s, n, _)| (row_of(n), s)),
             }
         };
-        return [TrackKind::Video, TrackKind::Audio]
-            .into_iter()
-            .filter_map(first_of)
-            .find_map(|&&(_, n, from)| over(p, &rows, numbered[n], from, up))
-            .map(|c| c.id.clone());
+        let kinds = match across && linked && !up {
+            true => [TrackKind::Audio, TrackKind::Video],
+            false => [TrackKind::Video, TrackKind::Audio],
+        };
+        let mut froms = kinds.into_iter().filter_map(first_of);
+        let step = |&&(_, n, from): &&(i64, usize, &Clip)| over(p, &rows, numbered[n], from, up);
+        let found = match across {
+            true => froms.find_map(step),
+            false => froms.next().and_then(step),
+        };
+        return found.map(|c| c.id.clone());
     }
     let &&(start, n, from) = match toward {
         Toward::Previous => picked.iter().min_by_key(|&&&(s, n, _)| (s, n)),
@@ -164,7 +171,7 @@ mod tests {
             make("V2", TrackKind::Video, &v, &[(30, 70), (196, 240)]),
             make("A1", TrackKind::Audio, &a, &v1),
         ]);
-        let next = |id: &str| clip_beside(&p, &[id.to_string()], 0, Toward::Next, true);
+        let next = |id: &str| clip_beside(&p, &[id.to_string()], 0, Toward::Next, true, false);
         assert_eq!(next("V1@140").as_deref(), Some("V1@190"));
         assert_eq!(next("V1@190").as_deref(), Some("A1@190"));
         assert_eq!(next("A1@190").as_deref(), Some("V2@196"));

@@ -892,6 +892,9 @@ fn export_with(
                 if let Some(v) = &c.versions {
                     meta["versions"] = json!(v);
                 }
+                if let Some(t) = &c.takes {
+                    meta["takes"] = json!(t);
+                }
                 if let Some(r) = m.map(|m| &m.remote_versions).filter(|r| !r.is_empty()) {
                     meta["remote_versions"] = json!(r);
                 }
@@ -999,6 +1002,9 @@ fn export_with(
                 });
                 if !au.channels.is_empty() {
                     meta["channels"] = json!(au.channels);
+                }
+                if let Some(t) = &c.takes {
+                    meta["takes"] = json!(t);
                 }
                 write_sound_meta(&mut meta, au, c.content_at(s));
                 if let Some(eq) = &au.equalizer {
@@ -1517,6 +1523,9 @@ fn compound_item(
     if let Some(x) = &c.versions {
         v["metadata"][VIDCUT]["versions"] = json!(x);
     }
+    if let Some(x) = &c.takes {
+        v["metadata"][VIDCUT]["takes"] = json!(x);
+    }
     let remote = p.media(&c.media).map(|m| &m.remote_versions);
     if let Some(r) = remote.filter(|r| !r.is_empty()) {
         v["metadata"][VIDCUT]["remote_versions"] = json!(r);
@@ -1723,6 +1732,7 @@ pub struct ImportedClip {
     pub linked_at: Option<i64>,
     pub color_group: Option<String>,
     pub versions: Option<crate::model::GradeVersions>,
+    pub takes: Option<crate::model::Takes>,
     pub remote_versions: Vec<crate::model::GradeVersion>,
     pub effects: Vec<Value>,
     pub audio_effects: Vec<Value>,
@@ -1829,6 +1839,7 @@ impl ImportedClip {
             linked_at: item["metadata"][VIDCUT]["linked_at"].as_i64(),
             color_group: our_str(item, "color_group"),
             versions: our_versions(item),
+            takes: serde_json::from_value(item["metadata"][VIDCUT]["takes"].clone()).ok(),
             remote_versions: our_remote_versions(item),
             effects: Vec::new(),
             audio_effects: Vec::new(),
