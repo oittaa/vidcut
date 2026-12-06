@@ -179,6 +179,7 @@
     - One undo takes out the paste and the new tracks.
     - Option and a click on the Auto Select of V2 turn Auto Select off on the other video tracks only. Then the picture goes to V2, and the sound to A1.
   - On the Cut page, Auto Select does not change the paste.
+  - vidcut: each kind of track follows its own Auto Select controls. With Auto Select on for all video tracks, the picture stays on its tracks.
   - vidcut: clips from more than one track of a kind keep their distance in track numbers. A track that does not exist yet is made.
   - After each paste, the playhead is at the latest end of the pasted clips, also when that clip is on V2. The pasted clips are selected, and the clips selected before are not.
   - With a clip selected, Paste does what it does with nothing selected.
@@ -206,7 +207,7 @@
 - Edit > Ripple Cut (Ctrl+Shift+X) cuts the selected clips and closes their gap (p. 953).
   - The clips on the tracks with Auto Select on move back to fill the gap.
   - A track ripples when Auto Select or Sync Lock is on. It stays only when both are off.
-  - A clip of a rippled track inside the cut range goes. It is not on the clipboard.
+  - vidcut: a clip of a rippled track inside the cut range goes. It is not on the clipboard.
   - vidcut: `edit.cut` with `across` does it. The playhead moves as after Delete on the Edit page (§8.4).
 - Edit > Paste Insert (Ctrl+Shift+V) pastes the copied clips as an insert at the playhead (p. 953).
   - The clips after the playhead move right to make room.

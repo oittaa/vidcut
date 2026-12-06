@@ -4323,16 +4323,16 @@ pub fn paste_open_all(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<V
 }
 
 pub fn auto_select_tracks(p: &Project, clips: &mut [TrackClip]) {
-    if p.tracks.iter().all(|t| t.auto_select) {
-        return;
-    }
     for kind in [TrackKind::Video, TrackKind::Audio] {
+        let all = p.tracks_of(kind);
+        if all.iter().all(|&ti| p.tracks[ti].auto_select) {
+            continue;
+        }
         let mark = tracks::prefix(kind);
         let number = |id: &str| id.strip_prefix(mark).and_then(|n| n.parse::<usize>().ok());
         let Some(low) = clips.iter().filter_map(|c| number(&c.track)).min() else {
             continue;
         };
-        let all = p.tracks_of(kind);
         let base = (all.iter().map(|&ti| &p.tracks[ti]))
             .filter(|t| t.auto_select)
             .map(Track::number)

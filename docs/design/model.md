@@ -741,7 +741,7 @@ Relinking:
   - With `across`, `ops::delete` takes each span of the clips out of the unlocked tracks (`take_out`). A track takes part when it has one of the clips, Sync Lock or Auto Select.
   - Under `ops::position_held`, `ops::delete` with `across` lifts.
   - `edit.cut` with `across` is Ripple Cut. It deletes with `across` after the copy.
-  - `ops::auto_select_tracks` moves the copied clips to the tracks with Auto Select on, before a paste of the Edit page.
+  - `ops::auto_select_tracks` moves the copied clips of each kind to the tracks with Auto Select on, before a paste of the Edit page.
   - `ops::paste_across` is Paste Insert of the Edit page. It opens each track with Auto Select or Sync Lock on, and each track that takes a pasted clip (`open_all`). Then it pastes.
   - `ops::delete_gaps` finds the gaps that are empty on all tracks. It takes each one out of the unlocked tracks with Sync Lock on (`take_out`).
   - `ops::delete`, `ops::close_gap` and `ops::delete_gaps` return the spans that they take out. `edit.delete`, `edit.cut`, `edit.close_gap` and `edit.delete_gaps` return the new `playhead`.
