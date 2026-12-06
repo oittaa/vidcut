@@ -29,7 +29,10 @@
 - Decide on the edit buttons of the Cut page under the Media Pool of the Edit page.
 - The preference "Timeline overlay retains the last performed action" (p. 820).
 - Measure a drop from the Media Pool with Ctrl or Shift held.
-- Split marks: the Mark Split keys and menu, the clear keys, and the edit rules (pp. 882, 977).
+- Measure an Overwrite with split marks over clips: the frames of the range outside each part.
+- Measure timeline split Outs: the end of each part, and the lines on the Timeline Ruler.
+- Measure a drop with split marks where the other part would start before frame 0.
+- Measure preview marks with split marks.
 - Measure Show Preview Marks in a new project, the stops of a preview mark drag, and a preview mark with too little media.
 - Measure the preview mark of a timeline Out with too few frames before it.
 - The gap delete of the Edit page ripples only the tracks with Sync Lock on (p. 912).

@@ -57,6 +57,9 @@ fn source_in(p: &Project, media: &Media, to: i64, len: i64) -> i64 {
 
 pub fn implied(p: &Project, media: &Media, source: &Marks) -> Option<Implied> {
     let t = &p.marks;
+    if t.audio.is_some() || source.audio.is_some() {
+        return None;
+    }
     match (source.mark_in, source.mark_out, t.mark_in, t.mark_out) {
         (Some(a), Some(b), Some(i), None) => {
             Some(Implied::TimelineOut(i + length(p, media, (a, b))))

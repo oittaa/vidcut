@@ -991,6 +991,7 @@ fn timeline_marks(
     Marks {
         mark_in: Some(mark_in),
         mark_out: Some(hi.clamp(mark_in + 1, end)),
+        audio: None,
     }
 }
 
@@ -3673,6 +3674,7 @@ impl Live {
                 let clear = Request::MediaMarksClear {
                     media: String::new(),
                     compound,
+                    part: None,
                 };
                 Step::Now(self.edit(Envelope::new(clear), Origin::Session))
             }
@@ -5939,6 +5941,7 @@ impl Live {
         let want = Marks {
             mark_in: tape.mark_in.map(|i| p.clip_span(m, (i, i)).0),
             mark_out: tape.mark_out.map(|o| p.clip_span(m, (o - 1, o)).1),
+            audio: None,
         };
         let have = m.marks.clone();
         if want == have {
@@ -5950,6 +5953,7 @@ impl Live {
             let clear = Request::MediaMarksClear {
                 media: media.clone(),
                 compound: None,
+                part: None,
             };
             self.edit(Envelope::new(clear), Origin::Session)?;
         }
@@ -5957,6 +5961,7 @@ impl Live {
             let set = Request::MediaMarksSet {
                 media,
                 compound: None,
+                part: None,
                 mark_in: want.mark_in.map(TimeSpec::Frames),
                 out: want.mark_out.map(TimeSpec::Frames),
                 duration: None,
@@ -5981,6 +5986,7 @@ impl Live {
             let set = Request::MediaMarksSet {
                 media: String::new(),
                 compound: Some(k),
+                part: None,
                 mark_in: mark_in.cloned(),
                 out: out.cloned(),
                 duration: duration.cloned(),
@@ -6039,6 +6045,7 @@ impl Live {
         let whole = Marks {
             mark_in: Some(first),
             mark_out: Some(end),
+            audio: None,
         };
         if timeline_marks(p, c, m) != whole {
             return Err(Error::invalid(format!(
@@ -6570,6 +6577,7 @@ impl Live {
                         .map(|(e, m)| vidcut_core::model::Marks {
                             mark_in: m.marks.mark_in.map(|i| e.start + p.tape_frame(m, i)),
                             mark_out: m.marks.mark_out.map(|o| e.start + p.tape_frame(m, o)),
+                            audio: None,
                         })
                         .unwrap_or_default()
                 } else {

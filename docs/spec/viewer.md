@@ -127,6 +127,17 @@
   - I/O in Timeline mode, or while you drag the ruler of either timeline.
   - The range shows on both rulers, and you can drag it there.
 - **Clearing:** Alt+X clears In and Out.
+- **Split marks** (Edit page, p. 882): the video and the audio get their own In and Out, for a split edit.
+  - The right-click menu of the jog bar has Mark Split. Its items are Mark Video In (Alt+Shift+I), Mark Video Out (Alt+Shift+O), Mark Audio In (Ctrl+Alt+I) and Mark Audio Out (Ctrl+Alt+O).
+  - Alt+Shift+X clears the Video In and Out. Ctrl+Alt+X clears the Audio In and Out.
+  - In the jog bar, the video range is a blue line. The audio range is a green line under it. Each line has its own In and Out (p. 882).
+  - With the timeline focused, the same keys set the timeline split marks. The right-click menu of the Timeline Ruler has Mark Split with the same four items.
+  - On the Timeline Ruler, the video range is a blue line in the top half. The audio range is a green line in the bottom half. Each line starts at its own In.
+  - A Video In after a plain In leaves the audio In at the plain In. A Video In with no plain In sets no audio In: the audio starts at the start of the media.
+  - I sets the video In and the audio In. O sets the video Out and the audio Out. O does not change the Ins.
+  - vidcut: a drag of a split mark moves that mark only. A drag in the jog bar or on the ruler takes the line under the pointer.
+  - vidcut: split marks show no preview mark ([todo](../todo/edit-page.md)).
+  - vidcut: `marks.set`, `media.marks.set`, `marks.clear` and `media.marks.clear` take `part` (`video` or `audio`) for a split mark. `marks.get` gives the audio marks as `audio`.
 - **Go to In and Out** (Shift+I, Shift+O): on the Edit page, they also go to the In or Out that three marked points imply. Preview marks need not be on (p. 882).
 - **Preview marks** (Edit page, pp. 973–974):
   - Three marked points of the Source Viewer and the timeline show the fourth point as a preview mark (p. 973).

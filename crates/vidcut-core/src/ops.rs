@@ -28,6 +28,7 @@ pub mod keyframes;
 pub mod linked;
 pub mod motion;
 pub mod normalize;
+pub mod parts;
 pub mod picture;
 pub mod position_lock;
 pub mod recording;
@@ -60,8 +61,8 @@ pub use transition::{
 
 use crate::error::{Error, Result};
 use crate::model::{
-    AlphaMode, Clip, ClipAudio, ColorSpace, Generator, Marker, Media, MediaUpscaler, Project,
-    Sharpness, Speed, Subclip, Title, Track, TrackClip, TrackFormat, TrackKind, Upscaler,
+    AlphaMode, Clip, ClipAudio, ColorSpace, Generator, MarkPart, Marker, Media, MediaUpscaler,
+    Project, Sharpness, Speed, Subclip, Title, Track, TrackClip, TrackFormat, TrackKind, Upscaler,
 };
 use crate::otio::effects::{self, cut};
 use crate::request::KeyTiming;
@@ -86,6 +87,7 @@ pub struct Source {
     pub lead_sound: usize,
     pub fixed_tracks: bool,
     pub backtime: bool,
+    pub parts: Option<parts::Parts>,
 }
 
 #[derive(
@@ -3399,23 +3401,16 @@ pub fn extend_to_media_end(p: &mut Project, ids: &[String], ripple: Option<bool>
 
 pub fn set_marks(
     p: &mut Project,
+    part: Option<MarkPart>,
     mark_in: Option<Option<i64>>,
     mark_out: Option<Option<i64>>,
 ) -> Result<()> {
-    let mut marks = p.marks.clone();
-    if let Some(i) = mark_in {
-        marks.mark_in = i;
-    }
-    if let Some(o) = mark_out {
-        marks.mark_out = o;
-    }
-    if let (Some(i), Some(o)) = (marks.mark_in, marks.mark_out)
-        && i >= o
-    {
-        return Err(Error::invalid(format!("In ({i}) must be before Out ({o})")));
-    }
-    if marks.mark_in.is_some_and(|i| i < 0) || marks.mark_out.is_some_and(|o| o < 1) {
-        return Err(Error::invalid("marks must be on the timeline"));
+    let marks = p.marks.with(part, mark_in, mark_out);
+    for pair in [marks.video(), marks.audio()] {
+        ordered(pair)?;
+        if pair.mark_in.is_some_and(|i| i < 0) || pair.mark_out.is_some_and(|o| o < 1) {
+            return Err(Error::invalid("marks must be on the timeline"));
+        }
     }
     p.marks = marks;
     if p.compound_path.is_empty()
@@ -4124,13 +4119,14 @@ pub fn use_full_extents(p: &mut Project, media: &str) -> Result<()> {
 pub fn set_media_marks(
     p: &mut Project,
     media: &str,
+    part: Option<MarkPart>,
     mark_in: Option<Option<i64>>,
     mark_out: Option<Option<i64>>,
 ) -> Result<()> {
     let m = p
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
-    let marks = merged_marks(&m.marks, mark_in, mark_out, p.clip_limit(m), media)?;
+    let marks = merged_marks(&m.marks, part, mark_in, mark_out, p.clip_limit(m), media)?;
     let m = p.media.iter_mut().find(|m| m.id == media).expect("found");
     m.marks = marks;
     Ok(())
@@ -4138,31 +4134,33 @@ pub fn set_media_marks(
 
 pub(crate) fn merged_marks(
     held: &crate::model::Marks,
+    part: Option<MarkPart>,
     mark_in: Option<Option<i64>>,
     mark_out: Option<Option<i64>>,
     frames: i64,
     what: &str,
 ) -> Result<crate::model::Marks> {
-    let mut marks = held.clone();
-    if let Some(i) = mark_in {
-        marks.mark_in = i;
-    }
-    if let Some(o) = mark_out {
-        marks.mark_out = o;
-    }
-    if let (Some(i), Some(o)) = (marks.mark_in, marks.mark_out)
-        && i >= o
-    {
-        return Err(Error::invalid(format!("In ({i}) must be before Out ({o})")));
-    }
-    if marks.mark_in.is_some_and(|i| i < 0 || i >= frames)
-        || marks.mark_out.is_some_and(|o| o < 1 || o > frames)
-    {
-        return Err(Error::invalid(format!(
-            "source marks must be inside {what} (0..{frames} frames)"
-        )));
+    let marks = held.with(part, mark_in, mark_out);
+    for pair in [marks.video(), marks.audio()] {
+        ordered(pair)?;
+        if pair.mark_in.is_some_and(|i| i < 0 || i >= frames)
+            || pair.mark_out.is_some_and(|o| o < 1 || o > frames)
+        {
+            return Err(Error::invalid(format!(
+                "source marks must be inside {what} (0..{frames} frames)"
+            )));
+        }
     }
     Ok(marks)
+}
+
+fn ordered(pair: crate::model::MarkPair) -> Result<()> {
+    match (pair.mark_in, pair.mark_out) {
+        (Some(i), Some(o)) if i >= o => {
+            Err(Error::invalid(format!("In ({i}) must be before Out ({o})")))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn mirrored_piece(
@@ -4213,6 +4211,7 @@ fn write_mirror(
     set_media_marks(
         p,
         &piece.media,
+        None,
         marks.mark_in.map(|_| Some(a)),
         marks.mark_out.map(|_| Some(b)),
     )
@@ -4283,7 +4282,7 @@ pub fn clear_tape_marks(p: &mut Project, media: Option<&str>) -> Result<()> {
         false
     };
     if !crossed && let Some(media) = media {
-        set_media_marks(p, media, Some(None), Some(None))?;
+        set_media_marks(p, media, None, Some(None), Some(None))?;
     }
     Ok(())
 }

@@ -69,6 +69,23 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: on an empty track, the edit is refused when the clip would start before frame 0.
   - vidcut: the marks clear.
   - vidcut: a pool clip dropped on the Replace item gives its In as the source frame. When the Source Viewer shows that clip, its playhead gives the frame.
+- **Split marks** (p. 977):
+  - The leftmost split In of the source goes on the playhead. The other split In is offset to the right (p. 977).
+  - The edit has the range from the leftmost split In to the rightmost split Out. The video and the audio stay in sync.
+    - On each track, the frames of the range outside its part are a gap.
+    - Insert opens room for all of the range, not for the longer part.
+    - Ripple Overwrite puts all of the range in the place of the clip under the playhead.
+    - Place On Top puts the parts on the video track and the audio track that it makes. Append puts the leftmost split In at the end of the timeline.
+  - A lone timeline Out takes the rightmost split Out.
+  - Each part ends at its own Out. The playhead goes to the end of the longer part.
+  - Fit to Fill uses the video In and Out for the speed and the range. The audio keeps only its frames inside the video range, at the same speed, in sync.
+  - Replace does not use split marks. The picture and the sound change in the same way.
+  - Timeline split marks: the edit starts at the leftmost split In (p. 977). Each part starts at its own timeline split In.
+    - The later part starts at the source In plus the offset between the split Ins. The parts stay in sync.
+    - Resolve starts the later part at the source In. This is a fault ([gotchas](../gotchas.md#resolves-edits)).
+  - vidcut: each part ends at its own timeline split Out ([todo](../todo/edit-page.md)).
+  - vidcut: an Overwrite over clips leaves a gap in the range outside each part ([todo](../todo/edit-page.md)).
+  - vidcut: Video Only uses the video marks. Audio Only uses the audio marks.
 - **Append** (Shift+F12; p. 697): it ignores the playhead, and puts the clip after the last clip.
   - On the Edit page, Append at End puts the picture after the last clip of the timeline, on any track (p. 991).
     - vidcut: the Edit page sends `edit.append` with `across`.
@@ -232,6 +249,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - With no audio track of the same number, the sound goes on one new audio track after the last.
     - vidcut: with an audio track of the same number, the sound goes on that track ([todo](../todo/edit-page.md)).
   - vidcut: with Alt, a drop on an audio track does nothing.
+  - With split marks, the In of the part for the drop track goes on the pointer. The other part goes in sync. A drag from the Media Pool does the same.
+    - vidcut: when the other part would start before frame 0, the drop is refused ([todo](../todo/edit-page.md)).
   - vidcut: Alt and Shift win over the Video/Audio switch under the Source Viewer.
 
 ### 7.4 Sync Bin (pp. 708–710)
