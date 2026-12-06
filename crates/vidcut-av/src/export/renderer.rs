@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use vidcut_core::model::{Grade, Hdr};
+use vidcut_core::model::{Grade, TimelineSpace};
 use vidcut_core::render::VideoPiece;
 use vidcut_core::time::Rational;
 
@@ -10,13 +10,13 @@ use crate::thumbs::Image;
 
 use super::video::VideoFrames;
 
-pub type Finish<'a> = (Option<Hdr>, Option<&'a Path>, Option<&'a Grade>);
+pub type Finish<'a> = (TimelineSpace, Option<&'a Path>, Option<&'a Grade>);
 
 type Opened = (
     Rational,
     u32,
     u32,
-    Option<Hdr>,
+    TimelineSpace,
     Option<PathBuf>,
     VideoFrames,
 );
@@ -91,7 +91,7 @@ pub(crate) fn stream(
     (colors, lut, grade): Finish<'_>,
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<VideoFrames> {
-    let frames = VideoFrames::new(&[], fps, width, height, pixel, None)
+    let frames = VideoFrames::new(&[], fps, width, height, pixel, TimelineSpace::Sdr)
         .with_timeline(colors)
         .with_output_lut(lut)?
         .with_timeline_grade(grade);

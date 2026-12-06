@@ -70,7 +70,12 @@ fn main() {
             };
             let t = Instant::now();
             reader
-                .rgba(&piece, fps, (width, height), (None, None, None))
+                .rgba(
+                    &piece,
+                    fps,
+                    (width, height),
+                    (vidcut_core::model::TimelineSpace::Sdr, None, None),
+                )
                 .expect("tile");
             first.get_or_insert(t.elapsed());
             n += 1;

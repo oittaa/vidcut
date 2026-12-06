@@ -196,7 +196,14 @@ fn filmstrip(project: &Project, n: i64, gpu: bool, stop: &AtomicBool, done: &Ato
 fn job(project: &Project, stop: &AtomicBool, done: &AtomicUsize) {
     let (plan, _) = flatten_lanes(project, JOB_FROM, JOB_FROM + JOB_FRAMES).expect("a plan");
     while !stop.load(Ordering::SeqCst) {
-        let mut reader = VideoFrames::new(&plan.video, plan.fps, 1280, 720, Pixel::YUV420P, None);
+        let mut reader = VideoFrames::new(
+            &plan.video,
+            plan.fps,
+            1280,
+            720,
+            Pixel::YUV420P,
+            vidcut_core::model::TimelineSpace::Sdr,
+        );
         while !stop.load(Ordering::SeqCst) {
             match reader.next_frame() {
                 Ok(Some(_)) => {

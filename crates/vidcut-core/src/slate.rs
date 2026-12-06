@@ -1,5 +1,5 @@
 use crate::generators::{RGBA_F32, each_row, put_row, timeline_code};
-use crate::model::Hdr;
+use crate::model::TimelineSpace;
 
 pub const TEXT: &str = "Media Offline";
 
@@ -165,7 +165,7 @@ fn mixed(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
     [0, 1, 2].map(|c| a[c] + (b[c] - a[c]) * t)
 }
 
-pub fn draw((w, h): (u32, u32), colors: Option<Hdr>, data: &mut [u8], stride: usize) {
+pub fn draw((w, h): (u32, u32), colors: TimelineSpace, data: &mut [u8], stride: usize) {
     let band = Band::of((w, h));
     let sign = Sign::of(&band);
     let [black, ground, ink] = [BLACK, GROUND, INK].map(|c| timeline_code(c, colors));
@@ -190,7 +190,7 @@ pub fn text((w, h): (u32, u32)) -> (f32, [f32; 2]) {
 pub fn put_text(
     text: &Coverage,
     (w, h): (u32, u32),
-    colors: Option<Hdr>,
+    colors: TimelineSpace,
     data: &mut [u8],
     stride: usize,
 ) {

@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use vidcut_core::Project;
 use vidcut_core::luts::LutList;
 use vidcut_core::model::{
-    DynamicsProfile, Hdr, LoudnessScale, MonitorLut, ProjectRetime, ProjectUpscaler, Scaling,
-    TimelineColors, TimelineSettings,
+    DynamicsProfile, LoudnessScale, MonitorLut, ProjectRetime, ProjectUpscaler, Scaling,
+    TimelineColors, TimelineSettings, TimelineSpace,
 };
 use vidcut_core::time::{Rational, STANDARD_RATES, TimeSpec};
 
@@ -40,7 +40,7 @@ pub(super) struct Format {
     start: String,
     colors: TimelineColors,
     scaling: Scaling,
-    auto: Option<Hdr>,
+    auto: TimelineSpace,
     retime: ProjectRetime,
     upscaler: ProjectUpscaler,
     input_lut: Option<PathBuf>,
@@ -89,7 +89,7 @@ impl Default for Format {
             start: "01:00:00:00".into(),
             colors: TimelineColors::Auto,
             scaling: Scaling::Fit,
-            auto: None,
+            auto: TimelineSpace::Sdr,
             retime: ProjectRetime::Auto,
             upscaler: ProjectUpscaler::Auto,
             input_lut: None,
@@ -107,19 +107,16 @@ impl Default for Format {
     }
 }
 
-const COLORS: [TimelineColors; 4] = [
+const COLORS: [TimelineColors; 5] = [
     TimelineColors::Auto,
     TimelineColors::Sdr,
     TimelineColors::Pq,
     TimelineColors::Hlg,
+    TimelineColors::DaVinciWideGamut,
 ];
 
-fn colors_name(hdr: Option<Hdr>) -> &'static str {
-    match hdr {
-        None => "SDR",
-        Some(Hdr::Pq) => "HDR PQ",
-        Some(Hdr::Hlg) => "HDR HLG",
-    }
+fn colors_name(space: TimelineSpace) -> &'static str {
+    space.title()
 }
 
 impl Format {
@@ -376,9 +373,10 @@ impl Format {
     fn colors_text(&self, colors: TimelineColors) -> String {
         match colors {
             TimelineColors::Auto => format!("Auto ({})", colors_name(self.auto)),
-            TimelineColors::Sdr => colors_name(None).into(),
-            TimelineColors::Pq => colors_name(Some(Hdr::Pq)).into(),
-            TimelineColors::Hlg => colors_name(Some(Hdr::Hlg)).into(),
+            TimelineColors::Sdr => colors_name(TimelineSpace::Sdr).into(),
+            TimelineColors::Pq => colors_name(TimelineSpace::Pq).into(),
+            TimelineColors::Hlg => colors_name(TimelineSpace::Hlg).into(),
+            TimelineColors::DaVinciWideGamut => colors_name(TimelineSpace::DaVinciWideGamut).into(),
         }
     }
 
@@ -403,7 +401,7 @@ impl Format {
                 let label = ui.label("Timeline Color Space");
                 egui::ComboBox::from_id_salt("timeline colors")
                     .selected_text(self.colors_text(self.colors))
-                    .width(170.0)
+                    .width(190.0)
                     .show_ui(ui, |ui| {
                         for c in COLORS {
                             if ui

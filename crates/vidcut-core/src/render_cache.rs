@@ -1369,7 +1369,7 @@ mod tests {
             range: (0, frames),
             lead: 0,
             name: "blocked".into(),
-            colors: None,
+            colors: crate::model::TimelineSpace::Sdr,
             output_lut: None,
             timeline_grade: None,
             fields: false,

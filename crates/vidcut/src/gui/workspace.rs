@@ -71,7 +71,7 @@ pub struct Picture {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScopePictures {
     pub textures: Vec<(Scope, egui::TextureId)>,
-    pub colors: Option<vidcut_core::model::Hdr>,
+    pub colors: vidcut_core::model::TimelineSpace,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1004,8 +1004,11 @@ impl Workspace {
         self.snap.project.as_ref().map(|s| s.project.clone())
     }
 
-    pub(super) fn timeline_colors(&self) -> Option<vidcut_core::model::Hdr> {
-        self.snap.project.as_ref().and_then(|s| s.colors)
+    pub(super) fn timeline_colors(&self) -> vidcut_core::model::TimelineSpace {
+        self.snap
+            .project
+            .as_ref()
+            .map_or(vidcut_core::model::TimelineSpace::Sdr, |s| s.colors)
     }
 
     pub(super) fn fps(&self) -> Rational {

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use vidcut_core::model::{Hdr, Picture, Title, TitleLine, TitlePart};
+use vidcut_core::model::{Picture, TimelineSpace, Title, TitleLine, TitlePart};
 use vidcut_core::render::{Placed, Run, ShownTitle};
 
 use super::frame::TitlePicture;
@@ -9,7 +9,7 @@ use crate::ffmpeg::{format, frame};
 
 pub(crate) type Key = (Title, (u32, u32), u32);
 
-pub(crate) type Placing = (Key, Option<Hdr>, Option<Run>, bool);
+pub(crate) type Placing = (Key, TimelineSpace, Option<Run>, bool);
 
 const PIXEL: usize = 16;
 
@@ -21,6 +21,12 @@ const WIDE: [[f32; 3]; 3] = [
     [0.6274, 0.3293, 0.0433],
     [0.0691, 0.9195, 0.0114],
     [0.0164, 0.0880, 0.8956],
+];
+
+const DWG: [[f32; 3]; 3] = [
+    [0.562_767_45, 0.323_516_58, 0.113_715_96],
+    [0.077_754_64, 0.749_577_34, 0.172_668_02],
+    [0.064_669_2, 0.191_998_69, 0.743_332_1],
 ];
 
 const PQ_M1: f32 = 0.159_301_76;
@@ -144,7 +150,7 @@ pub(crate) fn laid(
     shown: &ShownTitle,
     size: (u32, u32),
     timeline: u32,
-    colors: Option<Hdr>,
+    colors: TimelineSpace,
 ) -> (Placing, Move) {
     let to = shown.title.sampled(shown.frame());
     let key = (steady(&to, size), size, timeline);
@@ -215,24 +221,28 @@ fn places(pictures: &TitlePictures, (t, (_, h), _): &Key, run: Option<Run>) -> V
         .collect()
 }
 
-fn encoded(c: f32, hdr: Hdr) -> f32 {
+fn encoded(c: f32, space: TimelineSpace) -> f32 {
+    if space == TimelineSpace::DaVinciWideGamut {
+        return vidcut_core::color_spaces::di_encode(f64::from(c)) as f32;
+    }
     let c = c.max(0.0);
-    match hdr {
-        Hdr::Pq => {
+    match space {
+        TimelineSpace::Pq => {
             let y = (c * WHITE_NITS / 10000.0).powf(PQ_M1);
             ((PQ_C1 + PQ_C2 * y) / (1.0 + PQ_C3 * y)).powf(PQ_M2)
         }
-        Hdr::Hlg => {
+        TimelineSpace::Hlg => {
             let l = (c * WHITE_NITS / 1000.0).powf(1.0 / 1.2);
             match l <= 1.0 / 12.0 {
                 true => (3.0 * l).sqrt(),
                 false => HLG_A * (12.0 * l - HLG_B).max(1e-30).ln() + HLG_C,
             }
         }
+        TimelineSpace::Sdr | TimelineSpace::DaVinciWideGamut => c,
     }
 }
 
-fn widened(rgb: [f32; 3], hdr: Hdr) -> [f32; 3] {
+fn widened(rgb: [f32; 3], space: TimelineSpace) -> [f32; 3] {
     let lin = rgb.map(|s| {
         let s = s.clamp(0.0, 1.0);
         match s <= 0.04045 {
@@ -240,8 +250,16 @@ fn widened(rgb: [f32; 3], hdr: Hdr) -> [f32; 3] {
             false => ((s + 0.055) / 1.055).powf(2.4),
         }
     });
-    WIDE.map(|row| {
-        encoded(row[0] * lin[0] + row[1] * lin[1] + row[2] * lin[2], hdr).clamp(0.0, 1.0)
+    let matrix = match space {
+        TimelineSpace::DaVinciWideGamut => DWG,
+        _ => WIDE,
+    };
+    matrix.map(|row| {
+        let out = encoded(row[0] * lin[0] + row[1] * lin[1] + row[2] * lin[2], space);
+        match space {
+            TimelineSpace::DaVinciWideGamut => out,
+            _ => out.clamp(0.0, 1.0),
+        }
     })
 }
 
@@ -288,10 +306,10 @@ pub(crate) fn frame((key, colors, run, within): &Placing) -> (frame::Video, [i32
                 *cell = over(*cell, color(p, from + (x - left) as usize));
             }
         }
-        if let Some(hdr) = *colors {
+        if !colors.is_sdr() {
             for cell in row.iter_mut().filter(|c| c[3] > 0.0) {
                 let [r, g, b, a] = *cell;
-                let [r, g, b] = widened([r / a, g / a, b / a], hdr);
+                let [r, g, b] = widened([r / a, g / a, b / a], *colors);
                 *cell = [r * a, g * a, b * a, a];
             }
         }

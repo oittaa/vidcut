@@ -64,7 +64,7 @@ pub struct ProjectSnap {
     pub path: PathBuf,
     pub project: Arc<Project>,
     pub history: Arc<Steps>,
-    pub colors: Option<vidcut_core::model::Hdr>,
+    pub colors: vidcut_core::model::TimelineSpace,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

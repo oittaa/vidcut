@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use vidcut_core::model::{Hdr, Retime};
+use vidcut_core::model::Retime;
 use vidcut_core::render::{Image, Placed, RenderPlan, Run, VideoPiece};
 use vidcut_core::time::Rational;
 
@@ -17,7 +17,12 @@ type Pos = (i64, Option<Keyed>);
 
 type Keyed = Arc<[(Option<i64>, Option<Run>, u64)]>;
 
-type Layer = (Arc<str>, Pos, u32, Option<(u64, Retime, Option<Hdr>)>);
+type Layer = (
+    Arc<str>,
+    Pos,
+    u32,
+    Option<(u64, Retime, vidcut_core::model::TimelineSpace)>,
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Fill {
@@ -501,7 +506,7 @@ mod tests {
             range: (0, 10),
             lead: 0,
             name: "keys".into(),
-            colors: None,
+            colors: vidcut_core::model::TimelineSpace::Sdr,
             output_lut: None,
             timeline_grade: None,
             fields: false,

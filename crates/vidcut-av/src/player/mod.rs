@@ -1480,7 +1480,7 @@ mod tests {
     use super::{Config, Kept, Made, ManualOutput, Origin, Player, Presenter, Sampling};
     use crate::ffmpeg::{format::Pixel, frame};
     use vidcut_core::editor::Copied;
-    use vidcut_core::model::{Hdr, Retime};
+    use vidcut_core::model::Retime;
     use vidcut_core::render::{RenderPlan, VideoPiece};
     use vidcut_core::time::Rational;
 
@@ -1502,7 +1502,7 @@ mod tests {
             range: (0, 1),
             lead: 0,
             name: "copies".into(),
-            colors: None,
+            colors: vidcut_core::model::TimelineSpace::Sdr,
             output_lut: None,
             timeline_grade: None,
             fields: false,
@@ -1575,7 +1575,7 @@ mod tests {
             range: (0, 1),
             lead: 0,
             name: "smooth".into(),
-            colors: None,
+            colors: vidcut_core::model::TimelineSpace::Sdr,
             output_lut: None,
             timeline_grade: None,
             fields: false,
@@ -1612,7 +1612,7 @@ mod tests {
         let plan = RenderPlan {
             width: 4,
             height: 4,
-            colors: Some(Hdr::Pq),
+            colors: vidcut_core::model::TimelineSpace::Pq,
             ..one_frame()
         };
         let planned = Plan::new(plan.clone());

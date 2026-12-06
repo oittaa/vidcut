@@ -465,7 +465,7 @@ How the GPU makes one scope (`scope.wgsl`, `Plots::paint`):
 
 The scales (`marks`):
 
-- `luma_of` takes the weights of the luma from `shader_colors`. They are BT.709 in SDR, and BT.2020 in HDR PQ and HDR HLG.
+- `luma_of` takes the weights of the luma from `timeline_shader`. They are BT.709 in SDR and DaVinci Wide Gamut, and BT.2020 in HDR PQ and HDR HLG.
 - The Waveform and the Parade have the same room above and below the full range (`LOW`, `HIGH`). Thus a value out of range still shows.
 - The marks come from `ScopeScale` (`levels`): 10-bit codes, 12-bit codes, percent, millivolts or nits. Each scale spans the full range.
 - The nits go through `pq_code` on every timeline (`HDR_NITS`).

@@ -80,7 +80,7 @@ fn main() {
         range: (0, frames),
         lead: 0,
         name: "passes".into(),
-        colors: None,
+        colors: vidcut_core::model::TimelineSpace::Sdr,
     };
     let mut settings: ExportSettings = builtin_presets()
         .into_iter()
@@ -126,7 +126,14 @@ fn main() {
     let bytes = std::fs::metadata(&out).unwrap().len();
     let got = bytes as f64 * 8.0 / (frames as f64 / fps.as_f64()) / 1e6;
     let target: f64 = mbps.parse().unwrap_or(got);
-    let mut source = VideoFrames::new(&[piece], fps, v.width, v.height, Pixel::YUV420P, None);
+    let mut source = VideoFrames::new(
+        &[piece],
+        fps,
+        v.width,
+        v.height,
+        Pixel::YUV420P,
+        vidcut_core::model::TimelineSpace::Sdr,
+    );
     let mut reader = VideoReader::open(&out).unwrap();
     let (mut sum, mut worst, mut n) = (0.0, f64::MAX, 0);
     while let Some(f) = reader.next_frame().unwrap() {

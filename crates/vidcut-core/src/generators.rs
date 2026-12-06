@@ -2,10 +2,12 @@ use std::ops::RangeInclusive;
 
 use serde_json::{Value, json};
 
-use crate::color_spaces::{BT2020_LUMA, HLG_GAMMA};
+use crate::color_spaces::{
+    BT709, BT2020_LUMA, D65, DAVINCI_WIDE_GAMUT, HLG_GAMMA, between, di_encode, mul,
+};
 use crate::error::{Error, Result};
 use crate::keyframes::{checked_handle, value_at};
-use crate::model::{Chart, EbuLevel, Generator, Gradient, Hdr, Keyframe};
+use crate::model::{Chart, EbuLevel, Generator, Gradient, Keyframe, TimelineSpace};
 
 const BT709_TO_BT2020: [[f64; 3]; 3] = [
     [0.62740389, 0.32928304, 0.04331307],
@@ -169,21 +171,26 @@ fn fractions(color: [u8; 3]) -> [f64; 3] {
     color.map(|v| f64::from(v) / 255.0)
 }
 
-fn in_timeline(c: [f64; 3], colors: Option<Hdr>) -> [f64; 3] {
+fn in_timeline(c: [f64; 3], colors: TimelineSpace) -> [f64; 3] {
     match colors {
-        None => c,
-        Some(Hdr::Pq) => {
+        TimelineSpace::Sdr => c,
+        TimelineSpace::Pq => {
             let white = pq_encode(PQ_WHITE);
             to_bt2020(c.map(pq_decode)).map(|v| white * pq_encode(v))
         }
-        Some(Hdr::Hlg) => {
+        TimelineSpace::Hlg => {
             let white = hlg_encode(HLG_WHITE.powf(1.0 / HLG_GAMMA));
             hlg_scene(to_bt2020(hlg_display(c.map(hlg_decode)))).map(|v| white * hlg_encode(v))
+        }
+        TimelineSpace::DaVinciWideGamut => {
+            let lin = c.map(|v| v.max(0.0).powf(2.4));
+            let m = between((BT709, D65), (DAVINCI_WIDE_GAMUT, D65));
+            mul(m, lin).map(di_encode)
         }
     }
 }
 
-pub fn timeline_code(color: [u8; 3], colors: Option<Hdr>) -> [f64; 3] {
+pub fn timeline_code(color: [u8; 3], colors: TimelineSpace) -> [f64; 3] {
     in_timeline(fractions(color), colors)
 }
 
@@ -580,7 +587,7 @@ fn draw_bands(all: &[Band], data: &mut [u8], stride: usize, width: usize) {
 pub fn draw(
     pattern: Pattern,
     (w, h): (u32, u32),
-    colors: Option<Hdr>,
+    colors: TimelineSpace,
     data: &mut [u8],
     stride: usize,
 ) {
@@ -637,4 +644,41 @@ pub fn shown(g: &Generator) -> Value {
     let mut v = json!(g);
     v["name"] = json!(name(g));
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn solid_color_in_davinci_wide_gamut_matches_sdr_still() {
+        let near = |a: [f64; 3], b: [f64; 3]| {
+            for i in 0..3 {
+                assert!(
+                    (a[i] - b[i]).abs() < 1e-5,
+                    "channel {i}: {} != {}",
+                    a[i],
+                    b[i]
+                );
+            }
+        };
+        let dwg = TimelineSpace::DaVinciWideGamut;
+        near(timeline_code([0, 0, 0], dwg), [0.0, 0.0, 0.0]);
+        near(
+            timeline_code([255, 255, 255], dwg),
+            [0.513_837, 0.513_837, 0.513_837],
+        );
+        near(
+            timeline_code([255, 0, 0], dwg),
+            [0.453_659, 0.252_707, 0.235_088],
+        );
+        near(
+            timeline_code([0, 255, 0], dwg),
+            [0.396_144, 0.483_621, 0.342_602],
+        );
+        near(
+            timeline_code([0, 0, 255], dwg),
+            [0.289_920, 0.331_825, 0.482_745],
+        );
+    }
 }

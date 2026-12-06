@@ -663,7 +663,7 @@ fn work(n: usize, queue: &Queue, done: &Sender<(TileKey, u64, Image)>, ctx: &egu
                         piece,
                         job.fps,
                         (job.width, job.key.height),
-                        (None, None, None),
+                        (vidcut_core::model::TimelineSpace::Sdr, None, None),
                     )
                     .ok()
             });

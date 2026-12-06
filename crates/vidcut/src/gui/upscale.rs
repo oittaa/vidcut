@@ -102,7 +102,7 @@ fn does(u: Upscaler) -> &'static str {
 pub(super) fn unfit<'a>(
     s: Upscale,
     media: impl IntoIterator<Item = &'a vidcut_core::model::Media>,
-    timeline: Option<vidcut_core::model::Hdr>,
+    timeline: vidcut_core::model::TimelineSpace,
 ) -> Option<String> {
     if !s.ai() {
         return None;

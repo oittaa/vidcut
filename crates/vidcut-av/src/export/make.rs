@@ -144,28 +144,33 @@ impl Maker {
         path: &Path,
         reading: Reading,
     ) -> Result<frame::Video> {
+        let wide = crate::color::is_wide_gamut(frame);
         if stage.reading.replace(reading).is_some_and(|r| r != reading) {
             stage.relayout = Relayout::new();
         }
         if crate::screen::held::of(frame).is_some() {
-            if self.holds {
+            let mut made = if self.holds {
                 fitting.took(Route::Kept, path);
-                return crate::export::video::frame_ref(frame);
-            }
-            if let Some(shared) = crate::screen::held::shared(frame) {
+                crate::export::video::frame_ref(frame)?
+            } else if let Some(shared) = crate::screen::held::shared(frame) {
                 fitting.took(Route::Kept, path);
-                return Ok(shared);
+                shared
+            } else {
+                let down = crate::screen::held::in_memory(frame)?;
+                fitting.took(Route::Whole, path);
+                crate::buffers::owned(&stage.relayout.run(&down, reading)?)?
+            };
+            if wide {
+                crate::color::mark_wide_gamut(&mut made, true);
             }
-            let down = crate::screen::held::in_memory(frame)?;
-            fitting.took(Route::Whole, path);
-            return crate::buffers::owned(&stage.relayout.run(&down, reading)?);
+            return Ok(made);
         }
         let mut facts = Facts {
             keep_failed: stage.unkept,
             ..Facts::of(frame, self.keeps(frame))
         };
         let mut route;
-        let picture = loop {
+        let mut picture = loop {
             route = plan(&facts);
             let came_down = match route {
                 Route::Kept
@@ -191,6 +196,9 @@ impl Maker {
             let frame = came_down.as_ref().unwrap_or(frame);
             break crate::buffers::owned(&stage.relayout.run(frame, reading)?)?;
         };
+        if wide {
+            crate::color::mark_wide_gamut(&mut picture, true);
+        }
         fitting.took(route, path);
         Ok(picture)
     }

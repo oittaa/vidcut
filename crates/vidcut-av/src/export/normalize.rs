@@ -172,6 +172,9 @@ impl Relayout {
             .sink()
             .frame(&mut out)
             .ctx(|| "converting a picture's layout".into())?;
+        if crate::color::is_wide_gamut(src) {
+            crate::color::mark_wide_gamut(&mut out, true);
+        }
         Ok(out)
     }
 
@@ -447,5 +450,20 @@ mod tests {
             "landscape into vertical"
         );
         assert_eq!(fit(720, 576, (16, 15), 1920, 1080), (1440, 1080), "PAL 4:3");
+    }
+
+    #[test]
+    fn relayout_preserves_wide_gamut_marker() {
+        let mut f = frame::Video::new(Pixel::YUV444P, 16, 16);
+        f.set_color_space(color::Space::BT709);
+        f.set_color_range(color::Range::MPEG);
+        f.set_pts(Some(0));
+        for (plane, v) in [(0, 128), (1, 128), (2, 128)] {
+            f.data_mut(plane).fill(v);
+        }
+        crate::color::mark_wide_gamut(&mut f, true);
+        let out = Relayout::new().run(&f, Reading::Stream).unwrap();
+        assert_eq!(out.format(), Pixel::YUV444P12LE);
+        assert!(crate::color::is_wide_gamut(&out));
     }
 }

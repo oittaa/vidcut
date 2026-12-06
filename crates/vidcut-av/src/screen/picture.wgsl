@@ -245,6 +245,9 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
 }
 
 fn encode(c_in: vec3<f32>, transfer: u32) -> vec3<f32> {
+    if transfer == 3u {
+        return di_encode(c_in);
+    }
     let c = max(c_in, vec3<f32>(0.0));
     if transfer == 1u {
         let y = pow(c * (203.0 / 10000.0), vec3<f32>(0.1593017578125));
@@ -304,6 +307,9 @@ fn in_codes(c: vec3<f32>) -> vec3<f32> {
 
 fn rgb(s: vec3<f32>) -> vec3<f32> {
     var c = coded(s);
+    if p.per.z == 3u && p.flags.x == 3u {
+        return c;
+    }
     if p.per.z != 0u {
         if p.flags.x != 0u {
             c = to_linear(c);
@@ -311,6 +317,9 @@ fn rgb(s: vec3<f32>) -> vec3<f32> {
             c = pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.4));
         }
         c = vec3<f32>(dot(p.gamut0.xyz, c), dot(p.gamut1.xyz, c), dot(p.gamut2.xyz, c));
+        if p.per.z == 3u {
+            return encode(c, 3u);
+        }
         return clamp(encode(c, p.per.z), vec3<f32>(0.0), vec3<f32>(1.0));
     }
     if p.flags.x != 0u {
@@ -962,6 +971,14 @@ fn fs_title(in: Out) -> @location(0) vec4<f32> {
 fn widened(rgb: vec3<f32>, transfer: u32) -> vec3<f32> {
     let s = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     let lin = select(pow((s + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), s / 12.92, s <= vec3<f32>(0.04045));
+    if transfer == 3u {
+        let wide = vec3<f32>(
+            dot(vec3<f32>(0.56276746, 0.32351659, 0.11371596), lin),
+            dot(vec3<f32>(0.07775464, 0.74957735, 0.17266802), lin),
+            dot(vec3<f32>(0.06466920, 0.19199869, 0.74333211), lin),
+        );
+        return encode(wide, 3u);
+    }
     let wide = vec3<f32>(
         dot(vec3<f32>(0.6274, 0.3293, 0.0433), lin),
         dot(vec3<f32>(0.0691, 0.9195, 0.0114), lin),
@@ -1183,6 +1200,9 @@ fn encoded_rgb(code: vec3<f32>) -> vec3<f32> {
     c = vec3<f32>(dot(encoding.gamut0.xyz, c), dot(encoding.gamut1.xyz, c), dot(encoding.gamut2.xyz, c));
     if wanted == 0u {
         return clamp(tone_mapped(c, encoding.tone), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if wanted == 3u {
+        return encode(c, 3u);
     }
     return clamp(encode(c, wanted), vec3<f32>(0.0), vec3<f32>(1.0));
 }

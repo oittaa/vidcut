@@ -1128,6 +1128,7 @@ impl Words<'_> {
             Some("sdr") => "SDR".to_string(),
             Some("pq") => "HDR PQ".to_string(),
             Some("hlg") => "HDR HLG".to_string(),
+            Some("davinci_wide_gamut") => "DaVinci Wide Gamut".to_string(),
             _ => raw(v),
         };
         s.put("timeline_colors", "Timeline Color Space", &colors, |x| {
