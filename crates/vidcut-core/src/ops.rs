@@ -2302,13 +2302,17 @@ pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result
     ripple_across(p, edges, by, true)
 }
 
-fn edit_within(t: &Track, (start, end): (i64, i64), edge: Edge) -> Option<i64> {
-    let cuts = t.clips.iter().flat_map(|c| [c.start, c.end()]);
-    let inside = cuts.filter(|&x| start <= x && x <= end);
-    match edge {
-        Edge::Tail => inside.max(),
-        Edge::Head => inside.min(),
-    }
+fn edit_near(p: &Project, t: &Track, at: i64) -> Option<i64> {
+    let fps = p.fps();
+    let edits = || {
+        let start = t.clips.first().map(|_| 0);
+        let cuts = t.clips.iter().flat_map(|c| [c.start, c.end()]);
+        start
+            .into_iter()
+            .chain(cuts)
+            .filter(|&x| (x - at).abs() * fps.den() <= fps.num())
+    };
+    (edits().filter(|&x| x <= at).max()).or_else(|| edits().filter(|&x| x > at).min())
 }
 
 fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, at_edit: bool) -> Result<()> {
@@ -2333,10 +2337,14 @@ fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, at_edit: bo
         Edge::Tail => c.end(),
         Edge::Head => c.start + (-by).max(0),
     };
-    let Some((first, span, edge)) = edges
+    let old = |c: &Clip, edge: Edge| match edge {
+        Edge::Tail => c.end(),
+        Edge::Head => c.start,
+    };
+    let Some((first, was, edge)) = edges
         .first()
         .and_then(|(id, _)| taken.iter().find(|(_, c, _)| c.id == *id))
-        .map(|(_, c, e)| (from(c, *e), (c.start, c.end()), *e))
+        .map(|(_, c, e)| (from(c, *e), old(c, *e), *e))
     else {
         return Ok(());
     };
@@ -2346,7 +2354,7 @@ fn ripple_across(p: &mut Project, edges: &[(String, Edge)], by: i64, at_edit: bo
             continue;
         }
         let edit = (at_edit && home.is_none())
-            .then(|| edit_within(&p.tracks[ti], span, edge))
+            .then(|| edit_near(p, &p.tracks[ti], was))
             .flatten()
             .map(|x| match edge {
                 Edge::Tail => x,
