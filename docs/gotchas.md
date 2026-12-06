@@ -1083,6 +1083,12 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - The box kept its dragged size. A drag of its left edge then gave keyframes at 0, 46, 60, 120, 134 and 180.
   - The undone keyframes came back, scaled. The keyframes at 60 and 120 stayed.
   - vidcut does not copy this fault. The next drag scales only the keyframes inside the box ([spec §2](spec/layout.md#2-layout-pp-636637)).
+- **No audio clip shows the button of the Audio Curve Editor.**
+  - The manual puts the button at the bottom right of each audio clip (pp. 1109, 1112).
+  - No clip shows it: long clips, clips of 8 and 3 frames, and sound-only clips on A1 and A2.
+  - It does not show at the default, the middle or the largest track height, with the clip selected or not.
+  - The Fairlight page has no button. The clip menu and Timeline View Options have no Curve Editor item.
+  - vidcut follows the manual. Each audio clip on the Edit page has the button ([spec §9](spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 
 ## Resolve's scopes
 

@@ -812,8 +812,9 @@
   - A button at the bottom right of each audio clip on the Edit page opens the Audio Curve Editor of the clip (pp. 1109, 1112).
   - It edits only the volume and the pan of the clip (p. 1109). It can keyframe the volume (p. 1112).
   - The pointer methods of the volume keyframes work on each audio curve: Alt-click, click, Ctrl+click, Shift+click and the drag of a part (p. 1112).
+  - Resolve shows no such button, on the Edit page or the Fairlight page. Its clip menu has no Curve Editor item: [Resolve's edits](../gotchas.md#resolves-edits).
   - vidcut: the button is on each clip with sound on an audio track. A clip that is narrower than three buttons has none.
-  - vidcut: the Curve Editor opens under the clip, in its track. The track gets taller by the height of the editor ([todo](../todo/edit-page.md)).
+  - vidcut: the Curve Editor opens under the clip, in its track. The track gets taller by the height of the editor.
     - One clip at a time has it. A click on the button of another clip moves it there. A second click on the same button closes it.
     - A menu at the left picks the Volume curve or the Pan curve. Volume shows first. The close button closes the editor.
   - vidcut: the editor is the Curve Editor of the keyframe tray, with one curve. The volume overlay and the editor show the same keyframes.
