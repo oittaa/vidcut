@@ -168,41 +168,17 @@ pub(crate) fn halves(v: &[f32]) -> Vec<u8> {
     out
 }
 
-pub(crate) fn half_to_f32(bits: u16) -> f32 {
-    let sign = u32::from(bits & 0x8000) << 16;
-    let exp = u32::from((bits >> 10) & 0x1f);
-    let man = u32::from(bits & 0x03ff);
-    let out = if exp == 0 {
-        if man == 0 {
-            sign
-        } else {
-            let mut m = man;
-            let mut e = 127 - 14;
-            while m & 0x0400 == 0 {
-                m <<= 1;
-                e -= 1;
-            }
-            sign | (e << 23) | ((m & 0x03ff) << 13)
-        }
-    } else if exp == 31 {
-        sign | 0x7f80_0000 | (man << 13)
-    } else {
-        sign | ((exp + 112) << 23) | (man << 13)
-    };
-    f32::from_bits(out)
-}
-
 pub(crate) fn from_halves(raw: &[u8]) -> Vec<f32> {
     raw.as_chunks::<2>()
         .0
         .iter()
-        .map(|b| half_to_f32(u16::from_le_bytes(*b)))
+        .map(|b| exr::prelude::f16::from_bits(u16::from_le_bytes(*b)).to_f32())
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{from_halves, half, half_to_f32, halves};
+    use super::{from_halves, halves};
 
     #[test]
     fn half_roundtrip_fixed_values() {
@@ -214,11 +190,11 @@ mod tests {
             65504.0,
             6.103_515_6e-5,
             5.960_464_5e-8,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
         ];
         let raw = halves(&vals);
         let got = from_halves(&raw);
         assert_eq!(got, vals);
-        assert_eq!(half_to_f32(half(f32::INFINITY)), f32::INFINITY);
-        assert_eq!(half_to_f32(half(f32::NEG_INFINITY)), f32::NEG_INFINITY);
     }
 }

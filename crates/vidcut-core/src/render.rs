@@ -61,8 +61,8 @@ pub struct RenderPlan {
     /// (decision D50). Left out in SDR.
     #[serde(default, skip_serializing_if = "TimelineSpace::is_sdr")]
     pub colors: TimelineSpace,
-    /// The `.cube` or `.vlt` file that the whole frame goes through after its
-    /// subtitles, before the output's colors.
+    /// The `.cube`, `.vlt`, `.clf` or `.xml` file that the whole frame goes
+    /// through after its subtitles, before the output's colors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_lut: Option<PathBuf>,
     /// The timeline grade: a tree of correctors and mixers on the whole
@@ -484,9 +484,9 @@ pub enum VideoPiece {
         /// and alpha.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<CacheFrames>,
-        /// The `.cube` or `.vlt` file that its pictures go through just after
-        /// their conversion into the timeline color space: its media's input
-        /// LUT, or the project's.
+        /// The `.cube`, `.vlt`, `.clf` or `.xml` file that its pictures go
+        /// through just after their conversion into the timeline color space:
+        /// its media's input LUT, or the project's.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_lut: Option<PathBuf>,
     },

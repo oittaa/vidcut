@@ -573,33 +573,62 @@ struct Band {
     flows: [View; 4],
 }
 
+struct BandSpecs {
+    half: [(u32, u32); 6],
+    full: [(u32, u32); 5],
+}
+
+fn band_specs(ch: u32) -> BandSpecs {
+    BandSpecs {
+        half: [
+            (0, D0_PAD),
+            (0, ch),
+            (1, 2 * ch),
+            (2, 4 * ch),
+            (3, 8 * ch),
+            (4, 16 * ch),
+        ],
+        full: [(0, 6), (1, 4), (2, 4), (3, 4), (4, 4)],
+    }
+}
+
 fn band_for(c: &mut Carve, rows: u32, w: u32, ch: u32) -> Band {
-    let mut half = |s: u32, k: u32| c.half_view(1, rows >> s, w >> s, k);
-    let x = half(0, D0_PAD);
-    let y = half(0, ch);
+    let specs = band_specs(ch);
+    let mut half = |(s, k)| c.half_view(1, rows >> s, w >> s, k);
+    let x = half(specs.half[0]);
+    let y = half(specs.half[1]);
     let z = [
-        half(1, 2 * ch),
-        half(2, 4 * ch),
-        half(3, 8 * ch),
-        half(4, 16 * ch),
+        half(specs.half[2]),
+        half(specs.half[3]),
+        half(specs.half[4]),
+        half(specs.half[5]),
     ];
-    let mut full = |s: u32, k: u32| c.view(1, rows >> s, w >> s, k);
-    let warped = full(0, 6);
-    let flows = [full(1, 4), full(2, 4), full(3, 4), full(4, 4)];
+    let mut full = |(s, k)| c.view(1, rows >> s, w >> s, k);
     Band {
         x,
         y,
         z,
-        warped,
-        flows,
+        warped: full(specs.full[0]),
+        flows: [
+            full(specs.full[1]),
+            full(specs.full[2]),
+            full(specs.full[3]),
+            full(specs.full[4]),
+        ],
     }
 }
 
 fn band_rows((w, h): (u32, u32), ch: u32, half: bool) -> u32 {
+    let specs = band_specs(ch);
     let elem = if half { 2 } else { 4 };
     let budget = if half { BAND_BYTES } else { BAND_BYTES * 2 };
-    let per_row = u64::from(w) * (u64::from(D0_PAD + ch + 60) * elem + 8 * 4);
-    let rows = budget / per_row;
+    let strip_bytes = |list: &[(u32, u32)], size: u64| -> u64 {
+        list.iter()
+            .map(|&(s, k)| u64::from(w >> s) * u64::from(16u32 >> s) * u64::from(k) * size)
+            .sum()
+    };
+    let per_16_rows = strip_bytes(&specs.half, elem) + strip_bytes(&specs.full, 4);
+    let rows = (budget * 16) / per_16_rows;
     if rows >= u64::from(h) {
         return h;
     }

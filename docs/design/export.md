@@ -1005,9 +1005,10 @@ The effects of a picture ([spec §8.16](../spec/effects.md#816-effects-pp-765-35
   - The fit of the picture sets its size (`OnFrame.fit`). Thus a Zoom and a Pan do not change the shape.
 - `place::Sharpening` holds the gain of each band of a Sharpen, for the brightness and for the colors.
   - A Sharpen with all gains at 0 and Use Alpha on is no work at all (`Sharpening::still`).
-- `place::Converting` holds the two curves, the matrix, the two OOTFs, the gamut clip and the tone clip of a Color Space Transform.
+- `place::Converting` holds the two curves, the matrix, the two OOTFs, the `GamutMapping` and the `Toning` of a Color Space Transform.
   - `Converting::white` is the nits of 1.0 for the ST2084 and HLG curves: `REFERENCE_WHITE`, or `SDR_PEAK` with the 203-nit box off.
-  - `place::Toning` holds Tone Mapping Clip: the `Light` of each side, the two steps between scene and display light, and Max. Output.
+  - `place::Toning` holds the tone mapping method, the `Light` of each side and the two steps between scene and display light. It also holds the custom peaks, the sliders and the input luminance weights.
+  - `place::GamutMapping` holds None, Clip or `GamutMapping::Compress` with the knee, maximum and output luminance weights.
   - `TransformGamma::light` gives the kind of light of each gamma. `Toning::of` decides the steps from the two kinds.
     - A scene side holds the top of its curve, if the curve has one (`Curve::top`). An HDR side holds its peak and the limit of its display light.
   - `color_spaces::Curve` gives each curve as a kind and twelve numbers (`Curve::shader`). One kind serves all the curves of one form.
@@ -1019,7 +1020,7 @@ The effects of a picture ([spec §8.16](../spec/effects.md#816-effects-pp-765-35
     - `Curve::HlgCamera` is the HLG kind with a gamma of 1: the HLG camera curve alone.
     - Thus the OOTF uses the curves of the menus, and no second copy of them.
   - With that box off and both OOTF boxes on, `Converting::of` gives no inverse OOTF.
-  - The same input and output, no OOTF and no clip is no work at all (`Converting::still`).
+  - The same input and output, no OOTF, no gamut mapping and no tone mapping is no work at all (`Converting::still`).
   - Use timeline is an item of `TransformSpace` and `TransformGamma`. `TransformSpace::on` and `TransformGamma::on` give the item for a timeline.
     - `Screen::draw` sets each Use timeline to the timeline color space before it places the layers (`Picture::on_timeline`).
     - Why there: each picture goes through `Screen::draw`, and only it knows the timeline color space of the frame.
@@ -1084,10 +1085,12 @@ The draw:
     - Thus the timeline and the effect share one copy of each HDR curve.
   - `scene_to_display` and `display_to_scene` do the OOTF with `encoded` and `decoded`.
     - Each takes a `Look`: the kinds and the numbers of two curves. The tone steps, the inverse OOTF and the forward OOTF each have one.
-  - Tone Mapping Clip uses the same two functions for its steps between scene and display light. `reach` gives the scale of an HDR side.
+  - Tone Mapping uses the same two functions for its steps between scene and display light. `reach` gives the scale of an HDR side.
     - `tone_levels` finds the peaks, the top, the low end and the limit from the two curves: `decoded` at the codes 0 and 1.
     - Why in the shader: the curves are only in WGSL. A second copy in Rust could drift from the first.
-    - `displayed` does the steps after the matrix. Then the display light stops at the limit, when there is one.
+    - `tone_mapped_scene` runs each method in input-gamut scene light: Clip, Simple (`simple_fwd_one` and `simple_inv_one`), Luminance Mapping, DaVinci (`drt_ab`) and Saturation Preserving.
+    - `sat_compressed` runs Saturation Compression in output-gamut linear light after the matrix, with a two-piece quadratic spline and luminance restoration.
+    - `displayed` does the steps after the matrix and gamut mapping. Then the display light stops at the limit, when there is one.
     - The codes of the low end and of a gray at the top, through the same steps, bound the code (`fs_color_transform`).
     - Why on the code: for each curve without HLG, a stop on the code is a stop on the light. HLG takes its luminance before the stop.
   - With the same color space in and out, it skips the matrix. Why: a code value far above 1 can decode past the range of a 32-bit float, and 0 × infinity is NaN.

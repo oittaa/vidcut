@@ -1556,12 +1556,12 @@ pub(super) fn attend_fast_source(half: bool, subgroup: bool) -> String {
         "var<workgroup> sdot: array<f32, 256>;\n"
     };
     let main_args = if subgroup {
-        "@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32, @builtin(subgroup_id) sg: u32, @builtin(num_subgroups) nsg: u32, @builtin(subgroup_invocation_id) lane: u32"
+        "@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32, @builtin(subgroup_id) sg: u32, @builtin(subgroup_size) sgs: u32, @builtin(subgroup_invocation_id) lane: u32"
     } else {
         "@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32"
     };
     let thread_coords = if subgroup {
-        "    let idx_sg = sg * (256u / nsg) + lane;\n    let t = idx_sg / 4u;\n    let sub = lane & 3u;"
+        "    let idx_sg = sg * sgs + lane;\n    let t = idx_sg / 4u;\n    let sub = lane & 3u;"
     } else {
         "    let t = li / 4u;\n    let sub = li % 4u;"
     };

@@ -1177,8 +1177,17 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - Thus the weights have 8 bits. On a ramp, a result can be off by 1/512 of the difference between two grid points.
   - Red and blue follow this rule in each pixel of 3 renders of a ramp. In the same renders, green is one weight step off in 812 of 1920 pixels.
     - These are the same pixels in the 3 renders. The cause is not measured.
-  - A `.cube` table is not measured for this rounding.
+  - A `.cube` table is not measured for this rounding. A CLF 3D table in Resolve Studio 21.2.1 shows the same 1/256 weight rounding.
   - vidcut does not copy this loss of precision. `through_cube` interpolates with weights in 32-bit floats ([spec](spec/order-of-operations.md#the-lut-tables)).
+- **Resolve truncates negative CLF `LUT1D` indices toward zero.**
+  - In Resolve Studio 21.2.1, a CLF `LUT1D` of size `n` truncates `x * (n - 1)` to an integer before the `< 0` check.
+  - Inputs between `-1 / (n - 1)` and `0` get index `0` with a negative weight, extrapolating below row 0 instead of clamping.
+  - Inputs at or below `-1 / (n - 1)` jump back to row 0.
+  - vidcut does not copy this fault. `through_rows` clamps inputs to `0..1` before the lookup ([spec](spec/order-of-operations.md#the-lut-tables)).
+- **Resolve ignores one-sided CLF `Range` nodes and `.xml` CLFs in subfolders.**
+  - In Resolve Studio 21.2.1, a CLF `Range` with only min or only max bounds acts as a no-op.
+  - `SetLUT` also refuses `.xml` CLF files in a LUT subfolder, though Resolve's own shipped CLFs in the root LUT folder use `.xml`.
+  - vidcut supports CLF v3 one-sided `Range` clamps and reads `.clf` and `.xml` files in any folder (`clf::parse`).
 - **The Dynamic Attributes window of Resolve offers 11, but a keyframe does not keep it.**
   - The window draws Start 11 as a steep start. After OK, the keyframe has Start 1 and End 1. Start 11 also resets End.
   - A grade file with 11 renders as 1.
@@ -1531,14 +1540,15 @@ These facts come from imports in Resolve Studio 21.1.1, by hand and through its 
   - WebVTT `align` gives the alignment of the lines.
   - Italic, bold, underline and colors come in from all four formats, on the words that have them.
   - vidcut reads `.srtx` in any letter case, and keeps the speaker line as the cue's speaker.
-- **Resolve takes a broken `.cube` file with no message.**
-  - In Resolve Studio 21.1.2, the script call `SetLUT` returns True on each of these files:
+- **Resolve takes a broken `.cube` or CLF file with no message.**
+  - In Resolve Studio 21.1.2, the script call `SetLUT` returns True on each of these `.cube` files:
     - A lower-case size line gives no LUT.
     - A file with no size line gives no LUT.
     - Too few rows give a wrong picture.
     - `LUT_3D_SIZE 1` gives a black picture.
+  - In Resolve Studio 21.2.1, `SetLUT` also accepts CLF files with mismatched adjacent bit depths or `<IndexMap>` and treats them as no-op.
   - The window of Resolve Studio 21.2 shows no message for these files.
-  - vidcut does not copy this fault. `media.set` and `project.set` refuse the file and give the reason (`cube::read`).
+  - vidcut does not copy this fault. `media.set` and `project.set` refuse the file and give the reason (`cube::read`, `clf::parse`).
 
 ## transcribe.cpp and its models
 

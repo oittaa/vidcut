@@ -76,7 +76,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - nested timelines (§8.38)
 - adjustment clips (§8.24)
 - compositions of nodes on the Effects page: Blur, the six effects, and Ellipse, Rectangle and Polygon masks (§8.19)
-- the input LUT of a media item and of the project, and the output LUT, from a `.cube` or `.vlt` file ([§13](order-of-operations.md#the-lut-tables))
+- the input LUT of a media item and of the project, and the output LUT, from a `.cube`, `.vlt` or CLF file ([§13](order-of-operations.md#the-lut-tables))
 - the Video Monitor LUT, the Color Viewer LUT and the Scopes LUT ([§13](order-of-operations.md#the-lut-tables))
 - Quick Export (§10) and the Export page (§10.1)
 - the Audio page: the rows of the audio tracks, their headers, the meters and the Mixer (§9.1)
@@ -85,7 +85,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - other effects, other transitions, other titles, other generators
 - keyframes other than Transform, Crop, Composite, speed, the clip volume, effect values and the Position, Zoom, Rotation and Opacity of a title
 - the Fusion tools that §8.19 does not have
-- LUT files other than `.cube` and `.vlt` ([todo](../todo/luts.md))
+- LUT files other than `.cube`, `.vlt` and CLF ([todo](../todo/luts.md))
 - Lens Correction ([todo](../todo/lens-correction.md))
 - angle switches ([todo](../todo/sync-bin.md)), Live Overwrite
 - Replay, voiceover

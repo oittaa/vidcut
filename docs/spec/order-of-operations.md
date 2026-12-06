@@ -111,10 +111,28 @@ Resolve with a `.vlt` file:
 - Grid point `n`, from 0 to 16, is at the input `n / 16`. The codes 0, 256, …, 3840 and 4095 do not set the places.
 - Resolve rounds the weight between two grid points to the nearest 1/256 ([gotchas](../gotchas.md#resolves-renders)).
 
+Resolve with a CLF file (Studio 21.2.1, unmanaged timeline):
+
+- `.clf` files load from any LUT subfolder. Shipped CLF files in the root LUT folder use `.xml`.
+- Each node carries `inBitDepth` and `outBitDepth`: `8i` (255), `10i` (1023), `12i` (4095), `16i` (65535), `16f` (1) and `32f` (1).
+  - Adjacent operations must share the same bit depth.
+- `Matrix` takes 3×3 or 3×4 arrays, in both v2 (`dim="3 3 3"`, `dim="3 4 3"`) and v3 (`dim="3 3"`, `dim="3 4"`) forms.
+  - The fourth column adds an offset scaled by `outBitDepth`.
+- `Range` scales and offsets from `minInValue`..`maxInValue` to `minOutValue`..`maxOutValue`.
+  - `style="Clamp"` and an omitted `style` clamp to the output bounds. `style="noClamp"` does not clamp.
+- `ASC_CDL` supports `Fwd`, `Rev`, `FwdNoClamp` and `RevNoClamp`, with `<SOPNode>`, `<SatNode>` or both.
+  - Saturation uses BT.709 luma weights (0.2126, 0.7152, 0.0722).
+  - In `FwdNoClamp`, negative luma clamps to 0 before saturation.
+  - `Rev` and `RevNoClamp` invert saturation first, then power, offset and slope, with no clamp between saturation and SOP.
+- `LUT1D` reads 1-channel and 3-channel tables, including `halfDomain="true"` and `rawHalfs="true"`, with linear interpolation. `interpolation="cubic"` interpolates linearly.
+- `LUT3D` indexes with blue changing fastest. `trilinear` and `tricubic` use trilinear interpolation. `tetrahedral` uses tetrahedral interpolation.
+- `Log` and `Exponent` evaluate the CLF v3 analytical curves.
+- `bypass` and `inverseOf` attributes have no effect.
+
 In vidcut:
 
-- vidcut reads `.cube` and `.vlt` files in all places that take a LUT. The extension, in upper or lower case, selects the reader.
-  - A path with another extension is read as a `.cube` file.
+- vidcut reads `.cube`, `.vlt`, `.clf` and `.xml` files in all places that take a LUT. The extension, in upper or lower case, selects the reader.
+  - `.clf` and `.xml` read as CLF files. A path with another extension reads as a `.cube` file.
 - A value `v` of a `.vlt` file is `v / 4095`.
 - Grid point `n` of a `.vlt` file is at the input `n / 16`, as in Resolve.
 - The weight between two grid points is a 32-bit float.
@@ -122,7 +140,10 @@ In vidcut:
   - a size other than 17;
   - a 1D table or an input range;
   - a value that is not a whole number from 0 to 4095.
-- vidcut does not read CLF files, DCTL files, or the `.ilut`, `.olut` and `.dat` files ([todo](../todo/luts.md)).
+- vidcut reads CLF v2 and v3 files with `Matrix`, `Range`, `ASC_CDL`, `LUT1D`, `LUT3D`, `Log` and `Exponent` in sequence.
+  - It matches Resolve's rules above, and also accepts CLF v3 one-sided `Range` clamps ([gotchas](../gotchas.md#resolves-renders)).
+  - It refuses broken CLF files, mismatched adjacent bit depths, unknown operations and `IndexMap` ([gotchas](../gotchas.md#resolves-imports)).
+- vidcut does not read DCTL files, or the `.ilut`, `.olut` and `.dat` files ([todo](../todo/luts.md)).
 - vidcut ignores `LUT_IN_VIDEO_RANGE` and `LUT_OUT_VIDEO_RANGE` in a `.cube` file ([todo](../todo/luts.md)).
 
 **Where a LUT goes:**
@@ -221,7 +242,7 @@ In vidcut:
 
 - The LUT folder of vidcut is `LUT` in the folder of its preferences. `luts.folders` in the preferences adds more folders.
   - The LUT Locations row of the General page of the Preferences window adds and removes them.
-- vidcut lists the `.cube` and `.vlt` files of these folders and of their subfolders. The list is in the order of their paths in their folders, by character code.
+- vidcut lists the `.cube`, `.vlt`, `.clf` and `.xml` files of these folders and of their subfolders. The list is in the order of their paths in their folders, by character code.
   - It reads the folders at start, on `Update Lists`, and when the LUT Locations change. `luts.list` gives the list to a script.
   - A `luts.list` from a script does the same as `Update Lists`. The menus of an open GUI show its list.
 - The `LUT` submenu of the pool and the Input LUT row of the Inspector set the Input LUT of media items.
@@ -230,7 +251,7 @@ In vidcut:
   - The default of the Color Viewer LUT is `Use video monitoring selection`. The default of the Scopes LUT is `No LUT selected`.
   - `Update Lists` also reads the LUT files of the viewers, the scopes and the thumbnails again.
 - A LUT that is set but not in the list shows by its file name, with its check mark.
-- `media.set` and `project.set` take the path of any `.cube` or `.vlt` file. A script can give a file outside the LUT folders.
+- `media.set` and `project.set` take the path of any `.cube`, `.vlt`, `.clf` or `.xml` file. A script can give a file outside the LUT folders.
 
 ### The scaling filter
 

@@ -94,10 +94,12 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn the_lists_take_cube_and_vlt_files() {
+    fn the_lists_take_cube_vlt_clf_and_xml_files() {
         assert!(is_lut(Path::new("a/Look.cube")));
         assert!(is_lut(Path::new("a/Look.VLT")));
+        assert!(is_lut(Path::new("a/Look.clf")));
+        assert!(is_lut(Path::new("a/Look.XML")));
         assert!(!is_lut(Path::new("a/Look.dctl")));
-        assert!(!is_lut(Path::new("a/Look.xml")));
+        assert!(!is_lut(Path::new("a/Look.ilut")));
     }
 }

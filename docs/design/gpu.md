@@ -303,7 +303,7 @@ The scaler of macOS (`macos`):
 - EMA-VFI plans its work buffers in a pool (`ops::arena`), and refines in bands of rows (`ema::Pair`).
 - On a device with `SHADER_F16`, EMA-VFI keeps its features, its attention buffers and its UNet layers as 16-bit floats (`tensor_half`, `Carve::half_view`).
   - Its weights are 16-bit floats too (`ops::conv_f16`, `ops::deconv_f16`). A layer keeps no second copy in 32-bit floats.
-  - The pictures, the warped pictures, the flow, the mask and the made frame stay 32-bit floats. Thus values outside 0..1 keep their full range.
+  - The pictures, the warped pictures, the `Flow`, the mask and the made frame stay 32-bit floats. Thus values outside 0..1 keep their full range.
   - Why: 16-bit features need half the GPU memory, and the cooperative matrices take 16-bit inputs.
   - When `VIDCUT_GPU_MATH` is `ref`, or without `SHADER_F16`, all its buffers and weights are 32-bit floats.
 - EMA-VFI pads layers with too few channels with zero weights (`pad_weights`). Thus nearly all of its multiplies run on the cooperative matrices.
@@ -337,13 +337,15 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 
 ## GPU layers
 
-`compute::ops` holds the layers of the neural networks that run in the shaders of vidcut. They are the frame interpolation, the slow face model, the model of people and vehicles ([analysis](analysis.md#subjects)), Auto Color (`auto_color::balance`, [export](export.md)) and the Magic Mask ([analysis](analysis.md#subject-masks)).
+`compute::ops` holds the layers of the neural networks that run in the shaders of vidcut. Its modules split `Profile` detection, `conv` kernels and `elem` ops.
+
+They run the frame interpolation, the slow face model, the model of people and vehicles ([analysis](analysis.md#subjects)), Auto Color (`auto_color::balance`, [export](export.md)) and the Magic Mask ([analysis](analysis.md#subject-masks)).
 
 - A `View` is a part of a buffer of 32-bit floats, or of 16-bit floats when its `half` is set. The channels of a pixel are next to each other.
 - `Ops::conv` is a convolution as a matrix multiply. The bias, a residual and the activation are in the same pass.
   - A `Res` adds the residual before the activation or after it. A ResNet block adds it before. A YOLOX bottleneck adds it after.
-  - With `Kernels::with_half` on a device with `EXPERIMENTAL_COOPERATIVE_MATRIX`, convolutions with 16-bit weights run on cooperative matrices (`conv_coop_source`).
-    - The tiles are 16×16 or 8×8, as the device gives.
+  - With `Kernels::with_half` on a `Profile` with `EXPERIMENTAL_COOPERATIVE_MATRIX`, convolutions with 16-bit weights run on cooperative matrices (`conv_coop_source`).
+    - The tiles are `CoopTile` 16×16 or 8×8, as the device gives.
     - A 1×1 convolution needs a multiple of 4 channels.
     - Other convolutions and the parts of `Ops::deconv` need a multiple of two tiles of input channels. They read the input as an implicit matrix, one tap at a time.
     - Layers with fewer output channels use narrower tiles. Why: wide tiles leave most of their columns empty.
@@ -366,7 +368,7 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 - `Ops::attend` of EMA-VFI gives each query four threads and an online softmax (`attend_fast_source`).
   - Each thread reads a quarter of the channels as 4-value vectors.
   - The four threads add their parts with subgroup shuffles when the device has `SUBGROUP`. Else they add them in workgroup memory.
-- `Kernels` compiles the shaders once for each `compute::Gpu`. The device must have the workgroup memory of `ops::SHARED`.
+- `Kernels` compiles core shaders at start and specialized variants in fixed slots on first use. Each device must have the workgroup memory of `ops::SHARED`.
   - Cooperative-matrix convolutions require `conv_coop_shared` bytes of workgroup memory, and turn off below it.
 - `compute::Gpu` caches bind groups in an `Lru` of `GROUPS_KEPT` entries. `Gpu::flush` clears it, while `Gpu::flush_keep` keeps it until `Gpu::clear_groups`.
 - A layer never reads and writes one buffer in one pass. Why: wgpu refuses a buffer that is bound as read-only and as writable in one dispatch.

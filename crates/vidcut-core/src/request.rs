@@ -627,10 +627,11 @@ pub enum Request {
         /// follow it.
         #[serde(default)]
         color_space: Option<crate::model::ColorSpace>,
-        /// Input LUT: a `.cube` or `.vlt` file that their pictures go through
-        /// just after their conversion into the timeline color space. Each of
-        /// their clips on the timeline gets it. A file that can't be read is
-        /// refused, with the reason. An empty path clears it.
+        /// Input LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that their
+        /// pictures go through just after their conversion into the timeline
+        /// color space. Each of their clips on the timeline gets it. A file
+        /// that can't be read is refused, with the reason. An empty path
+        /// clears it.
         #[serde(default)]
         input_lut: Option<PathBuf>,
         /// How the alpha channel of its pictures is read: `none`,
@@ -6807,16 +6808,17 @@ pub enum Request {
         #[serde(default)]
         kind: Option<LookKind>,
     },
-    /// The LUTs that the menus list, read again now: the `.cube` and `.vlt`
-    /// files in vidcut's LUT folder (`folder`, `LUT` in the folder of the
-    /// preferences) and in the folders of `luts.folders` in the preferences
-    /// (`folders`), with their subfolders. Each of `luts` has its `name` (the
-    /// file name with no extension), `menu` (the subfolders it is in, the outer
-    /// one first) and `path`. They come in the order of the menus: by their
-    /// path in their folder, letter by letter. `media.set` and `project.set`
-    /// take a path from here, or any other `.cube` or `.vlt` file. In an open
-    /// GUI it is Update Lists: the menus get this list, and the viewers, the
-    /// scopes and the thumbnails read their LUT files again.
+    /// The LUTs that the menus list, read again now: the `.cube`, `.vlt`,
+    /// `.clf` and `.xml` files in vidcut's LUT folder (`folder`, `LUT` in the
+    /// folder of the preferences) and in the folders of `luts.folders` in the
+    /// preferences (`folders`), with their subfolders. Each of `luts` has its
+    /// `name` (the file name with no extension), `menu` (the subfolders it is
+    /// in, the outer one first) and `path`. They come in the order of the
+    /// menus: by their path in their folder, letter by letter. `media.set` and
+    /// `project.set` take a path from here, or any other `.cube`, `.vlt`,
+    /// `.clf` or `.xml` file. In an open GUI it is Update Lists: the menus get
+    /// this list, and the viewers, the scopes and the thumbnails read their
+    /// LUT files again.
     #[serde(rename = "luts.list")]
     LutsList {},
     /// Save one of your looks (`~/.config/vidcut/looks/subtitles/NAME.toml`
@@ -10818,42 +10820,42 @@ pub struct ProjectSet {
     /// the parts that are slow to make in the background, for the viewer.
     #[serde(default)]
     pub render_cache: Option<crate::model::RenderCache>,
-    /// Input LUT: a `.cube` or `.vlt` file that the pictures of each clip go
-    /// through just after their conversion into the timeline color space, in
-    /// the viewer and in each export. A media item's own input LUT replaces it
-    /// on that media's clips. Gaps, generators, titles and adjustment clips do
-    /// not get it. A file that can't be read is refused, with the reason. An
-    /// empty path clears it.
+    /// Input LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the pictures
+    /// of each clip go through just after their conversion into the timeline
+    /// color space, in the viewer and in each export. A media item's own input
+    /// LUT replaces it on that media's clips. Gaps, generators, titles and
+    /// adjustment clips do not get it. A file that can't be read is refused,
+    /// with the reason. An empty path clears it.
     #[serde(default)]
     pub input_lut: Option<PathBuf>,
-    /// Output LUT: a `.cube` or `.vlt` file that the whole timeline goes
-    /// through after its subtitles, before each output's colors, in the viewer
-    /// and in each export. A file that can't be read is refused, with the
-    /// reason. An empty path clears it.
+    /// Output LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the whole
+    /// timeline goes through after its subtitles, before each output's colors,
+    /// in the viewer and in each export. A file that can't be read is refused,
+    /// with the reason. An empty path clears it.
     #[serde(default)]
     pub output_lut: Option<PathBuf>,
-    /// Video Monitor LUT: a `.cube` or `.vlt` file that the monitored picture
-    /// goes through after every other step. It is only for monitoring: no
-    /// export, render cache or proxy gets it. The viewer of the Color page
-    /// shows it while the Color Viewer LUT follows it. A file that can't be
-    /// read is refused, with the reason. An empty path clears it.
+    /// Video Monitor LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the
+    /// monitored picture goes through after every other step. It is only for
+    /// monitoring: no export, render cache or proxy gets it. The viewer of the
+    /// Color page shows it while the Color Viewer LUT follows it. A file that
+    /// can't be read is refused, with the reason. An empty path clears it.
     #[serde(default)]
     pub video_monitor_lut: Option<PathBuf>,
-    /// Color Viewer LUT: a `.cube` or `.vlt` file that the viewer of the Color
-    /// page goes through after every other step, in place of the Video Monitor
-    /// LUT. The other viewers and the exports do not get it. An empty path
-    /// gives that viewer no LUT. A file that can't be read is refused, with the
-    /// reason.
+    /// Color Viewer LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the
+    /// viewer of the Color page goes through after every other step, in place
+    /// of the Video Monitor LUT. The other viewers and the exports do not get
+    /// it. An empty path gives that viewer no LUT. A file that can't be read is
+    /// refused, with the reason.
     #[serde(default)]
     pub color_viewer_lut: Option<PathBuf>,
     /// The Color Viewer LUT follows the Video Monitor LUT again, as in a new
     /// project. Not with `color_viewer_lut`.
     #[serde(default)]
     pub color_viewer_follows: bool,
-    /// Scopes LUT: a `.cube` or `.vlt` file that the scopes read the picture
-    /// through. Nothing else gets it. An empty path makes the scopes read the
-    /// picture as it is, as in a new project. A file that can't be read is
-    /// refused, with the reason.
+    /// Scopes LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the scopes
+    /// read the picture through. Nothing else gets it. An empty path makes the
+    /// scopes read the picture as it is, as in a new project. A file that
+    /// can't be read is refused, with the reason.
     #[serde(default)]
     pub scopes_lut: Option<PathBuf>,
     /// The scopes read the picture through the Video Monitor LUT. Not with
@@ -12199,6 +12201,14 @@ pub struct KindChange {
     /// output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone_mapping: Option<TransformToneMapping>,
+    /// Whether `max_input` sets the input peak luminance of a Color Space
+    /// Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_max_input: Option<bool>,
+    /// The input peak luminance of a Color Space Transform in nits, from 48 to
+    /// 10000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_input: Option<f64>,
     /// Whether `max_output` sets the top of a Color Space Transform's
     /// output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -12207,9 +12217,29 @@ pub struct KindChange {
     /// 10000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output: Option<f64>,
+    /// The mid-tone anchor of a Color Space Transform in nits, from 0.01 to
+    /// 500.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adaptation: Option<f64>,
+    /// The luminance in nits where `saturation_preserving` begins to lower
+    /// saturation, from 1 to 500.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sat_rolloff_start: Option<f64>,
+    /// The luminance in nits where `saturation_preserving` reaches neutral
+    /// gray, from 500 to 20000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sat_rolloff_limit: Option<f64>,
     /// What a Color Space Transform does to colors outside the output gamut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gamut_mapping: Option<TransformGamutMapping>,
+    /// The saturation level where `saturation_compression` begins to compress,
+    /// from 0.5 to 1.2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saturation_knee: Option<f64>,
+    /// The top compressed saturation of `saturation_compression`, from 0.5 to
+    /// 1.2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saturation_max: Option<f64>,
     /// Whether a Color Space Transform applies the OOTF of its output gamma.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forward_ootf: Option<bool>,

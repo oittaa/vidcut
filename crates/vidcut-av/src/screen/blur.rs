@@ -9,17 +9,17 @@ use vidcut_core::model::{
     ApplyMode, BackgroundFill, CircleShape, FilterMethod, GradientRepeat, GradientStop,
     GradientType, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, MandelbrotGradient,
     MaskChannel, MaskFinesse, MaskStroke, MergeEdges, MergeOperator, MorphMode, MorphShape,
-    NoiseColoring, PaintMode, PlasmaOperation, WindowMethod,
+    NoiseColoring, PaintMode, PlasmaOperation, TransformToneMapping, WindowMethod,
 };
 use vidcut_core::model::{
     BlendMode, GlowOutput, KeyOutput, QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE,
     QUALIFIER_LUMA, QUALIFIER_SAT_SCALE, QualifierMode,
 };
 use vidcut_core::place::{
-    Blurring, Boxing, Converting, Escaping, Figure, GlowSpread, Glowing, GrainTile, Graining,
-    Inking, Level, Lookup, Making, Masks, Merging, Noising, Op, Outline, Painting, Picturing,
-    Placing, Program, Rippling, Shading, Shaping, Sharpening, Skying, Softening, Tiling, Work,
-    Working,
+    Blurring, Boxing, Converting, Escaping, Figure, GamutMapping, GlowSpread, Glowing, GrainTile,
+    Graining, Inking, Level, Lookup, Making, Masks, Merging, Noising, Op, Outline, Painting,
+    Picturing, Placing, Program, Rippling, Shading, Shaping, Sharpening, Skying, Softening, Tiling,
+    Work, Working,
 };
 use vidcut_core::window_key::{
     CURVE_SAMPLE, FAR_OUTSIDE, Keying, Outline as WindowOutline, Shaped, texel_map,
@@ -1399,9 +1399,22 @@ fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
     let tone = converting.tone;
     let mut out = Vec::new();
     let same = u32::from(converting.matrix == color_spaces::IDENTITY);
+    let tone_code = match tone.map(|t| t.method) {
+        None | Some(TransformToneMapping::None) => 0u32,
+        Some(TransformToneMapping::Clip) => 1,
+        Some(TransformToneMapping::Simple) => 2,
+        Some(TransformToneMapping::LuminanceMapping) => 3,
+        Some(TransformToneMapping::DaVinci) => 4,
+        Some(TransformToneMapping::SaturationPreserving) => 5,
+    };
+    let (gamut_code, sat_knee, sat_max, out_luma) = match converting.gamut {
+        GamutMapping::None => (0u32, 0.9, 1.0, [0.2126, 0.7152, 0.0722]),
+        GamutMapping::Clip => (1u32, 0.9, 1.0, [0.2126, 0.7152, 0.0722]),
+        GamutMapping::Compress { knee, max, luma } => (2u32, knee, max, luma),
+    };
     let steps = u32::from(converting.inverse.is_some())
         | u32::from(converting.forward.is_some()) << 1
-        | u32::from(converting.clip) << 2
+        | u32::from(gamut_code == 1) << 2
         | u32::from(tone.is_some_and(|t| t.to_scene)) << 3
         | u32::from(tone.is_some_and(|t| t.to_display)) << 4
         | u32::from(tone.is_some()) << 5;
@@ -1409,13 +1422,13 @@ fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
         out.extend_from_slice(&v.to_le_bytes());
     }
     let units = |nits: f64| nits / color_spaces::SDR_PEAK;
-    let custom = tone.and_then(|t| t.max_output).map_or(0.0, units);
+    let custom_out = tone.and_then(|t| t.max_output).map_or(0.0, units);
     let (input, output) = tone.map_or((Light::Linear, Light::Linear), |t| (t.input, t.output));
     let limit = match output {
         Light::Hdr { limit, .. } => units(limit),
         _ => 0.0,
     };
-    out.extend(float_bytes(&[effect.blend, custom, limit, 0.0]));
+    out.extend(float_bytes(&[effect.blend, custom_out, limit, 0.0]));
     out.extend(float_bytes(&inward));
     out.extend(float_bytes(&outward));
     for row in converting.matrix {
@@ -1453,9 +1466,22 @@ fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
         level(output),
         top,
     ]));
-    for v in [input.code(), output.code(), 0, 0] {
+    for v in [input.code(), output.code(), tone_code, gamut_code] {
         out.extend_from_slice(&v.to_le_bytes());
     }
+    let custom_in = tone.and_then(|t| t.max_input).map_or(0.0, units);
+    let adapt = tone.map_or(units(9.0), |t| units(t.adaptation));
+    let start = tone.map_or(units(100.0), |t| units(t.sat_rolloff_start));
+    let rolloff_limit = tone.map_or(units(10000.0), |t| units(t.sat_rolloff_limit));
+    out.extend(float_bytes(&[custom_in, adapt, start, rolloff_limit]));
+    let in_luma = tone.map_or([0.2126, 0.7152, 0.0722], |t| t.in_luma);
+    out.extend(float_bytes(&[in_luma[0], in_luma[1], in_luma[2], sat_knee]));
+    out.extend(float_bytes(&[
+        out_luma[0],
+        out_luma[1],
+        out_luma[2],
+        sat_max,
+    ]));
     out
 }
 
@@ -3828,6 +3854,114 @@ mod tests {
                 10.0, 0.0, 0.5, 1.0, 0.0, 20.0, -0.5, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0,
                 4.0, 5.0, 6.0, 7.0, 8.0
             ]
+        );
+    }
+
+    #[test]
+    fn color_transform_uniforms_pack_tone_gamut_and_drt_sliders() {
+        use vidcut_core::color_spaces::{Curve, IDENTITY, Light};
+        use vidcut_core::model::TransformToneMapping;
+        use vidcut_core::place::{Converting, GamutMapping, Toning, Work, Working};
+
+        let converting = Converting {
+            input: Curve::Linear,
+            output: Curve::Linear,
+            white: 203.0,
+            matrix: IDENTITY,
+            inverse: None,
+            forward: None,
+            gamut: GamutMapping::Compress {
+                knee: 0.8,
+                max: 1.1,
+                luma: [0.2126, 0.7152, 0.0722],
+            },
+            tone: Some(Toning {
+                method: TransformToneMapping::SaturationPreserving,
+                input: Light::Linear,
+                output: Light::Linear,
+                to_scene: false,
+                to_display: false,
+                max_input: Some(1000.0),
+                max_output: Some(100.0),
+                adaptation: 25.0,
+                sat_rolloff_start: 50.0,
+                sat_rolloff_limit: 2000.0,
+                in_luma: [0.2627, 0.678, 0.0593],
+            }),
+        };
+        let working = Working {
+            work: Work::Convert(Box::new(converting)),
+            blend: 1.0,
+            use_alpha: true,
+            masks: Masks::default(),
+        };
+        let bytes = super::convert_bytes(&converting, &working);
+        let u = |k: usize| u32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
+        let f = |k: usize| f32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
+        assert_eq!(
+            (
+                bytes.len(),
+                u(138),
+                u(139),
+                [f(140), f(141), f(142), f(143)],
+                f(147),
+                f(151),
+            ),
+            (608, 5, 2, [10.0, 0.25, 0.5, 20.0], 0.8, 1.1)
+        );
+    }
+
+    #[test]
+    fn simple_sdr_to_scene_and_hdr_pack_distinct_output_light_codes() {
+        use vidcut_core::color_spaces::{Curve, IDENTITY, Light};
+        use vidcut_core::model::{TransformGamma, TransformToneMapping};
+        use vidcut_core::place::{Converting, GamutMapping, Toning, Work, Working};
+
+        let pack = |output: Light, to_ootf: bool| {
+            let converting = Converting {
+                input: TransformGamma::Gamma24.curve(),
+                output: Curve::Linear,
+                white: 203.0,
+                matrix: IDENTITY,
+                inverse: None,
+                forward: None,
+                gamut: GamutMapping::None,
+                tone: Some(Toning {
+                    method: TransformToneMapping::Simple,
+                    input: Light::Display,
+                    output,
+                    to_scene: to_ootf,
+                    to_display: to_ootf,
+                    max_input: None,
+                    max_output: None,
+                    adaptation: 9.0,
+                    sat_rolloff_start: 100.0,
+                    sat_rolloff_limit: 10000.0,
+                    in_luma: [0.2126, 0.7152, 0.0722],
+                }),
+            };
+            let working = Working {
+                work: Work::Convert(Box::new(converting)),
+                blend: 1.0,
+                use_alpha: true,
+                masks: Masks::default(),
+            };
+            let bytes = super::convert_bytes(&converting, &working);
+            let u = |k: usize| u32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
+            (u(3), u(136), u(137), u(138))
+        };
+        assert_eq!(
+            (
+                pack(Light::Scene { top: None }, false),
+                pack(
+                    Light::Hdr {
+                        nits: 1000.0,
+                        limit: 1000.0
+                    },
+                    true
+                ),
+            ),
+            ((32, 0, 2, 2), (56, 0, 3, 2))
         );
     }
 }
