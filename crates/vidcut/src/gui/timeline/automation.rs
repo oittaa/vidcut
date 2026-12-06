@@ -999,10 +999,12 @@ impl Workspace {
         let Some((copied, _)) = self.snap.automation_clipboard.clone() else {
             return false;
         };
-        let focus = (self.automation.focus.clone())
-            .filter(|(t, _)| self.automation_row(t).is_some())
-            .map(|(t, _)| t);
-        let track = focus.unwrap_or(copied);
+        let audio = |t: &String| {
+            (self.project())
+                .and_then(|p| p.track(t))
+                .is_some_and(|t| t.kind == vidcut_core::model::TrackKind::Audio)
+        };
+        let track = self.target.clone().filter(audio).unwrap_or(copied);
         if self.project().and_then(|p| p.track(&track)).is_none() {
             return false;
         }

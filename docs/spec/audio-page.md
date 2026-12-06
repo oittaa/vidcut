@@ -422,12 +422,16 @@ The Audio page follows the Fairlight page of the manual.
   - A cut or a delete keeps the value at each end of the selection.
   - Fairlight > Automation has Copy, Paste and Erase (p. 3989).
   - vidcut: Audio > Automation has Copy, Cut, Paste, Erase and Follows Edit. On the Audio page, Ctrl+C, Ctrl+X and Ctrl+V do the same.
-  - vidcut: a copy takes the range, or the selected points of one row. A copy of a range has the values of the line at its start and its end.
-  - vidcut: a paste goes at the playhead, on the track of the row that was clicked last. With no such row, it goes on the track of the copy.
+  - A copy of a range holds the values of the line at its start and its end.
+  - Ctrl+V pastes at the playhead, on the selected track. A click on a track header selects only that track.
+  - A paste changes only the automation. The clips stay.
+  - vidcut: a copy takes the range, or the selected points of one row.
+  - vidcut: the selected track is the target track. With no audio track selected, a paste goes on the track of the copy.
   - vidcut: a paste writes over the points from its first to its last frame. A point one frame before it and one frame after it keeps the line there.
   - vidcut: a copy of fader points pastes as fader points, also on a row that shows the pan.
   - vidcut: `automation.copy`, `automation.cut` and `automation.paste` do these edits. Each cut and each paste is one undo step.
-  - vidcut: , and . nudge the selected points by one frame. Shift+, and Shift+. nudge them by five frames.
+  - Trim > Nudge: , and . nudge by one frame. Shift+, and Shift+. nudge by five frames.
+  - vidcut: a nudge moves the selected points.
   - vidcut: a nudge stops at the points that are not selected. The GUI sends `automation.set` with `shift`.
 - **The Pencil** (pp. 3976, 3979, 3990):
   - While the Automation button is on, the toolbar shows the Pencil (p. 3990).

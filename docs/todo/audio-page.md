@@ -58,8 +58,8 @@
 - Focus mode and Range mode on the Audio page. A range selection sets the In and Out marks.
 - Measure the range trim and the Pencil: where the bounding keyframes go, and which keyframes a drawn line makes and removes.
 - Automation: Preview, Active Range and the Mix List. All Read, Punch In, Punch Out, Fill Range, Glide Range and Join Mix of the Automation menu.
-- Measure the paste of automation: the track that it goes to, the points that it writes over, and its edges.
-- Measure the nudge of automation keyframes: its keys, its step, and what stops it.
+- Measure the paste of automation: the points that it writes over, and its edges.
+- Measure what stops a nudge of automation keyframes.
 - Measure a drag of selected keyframes and of the whole line: the same dB for each keyframe, or the same fader move.
 - Measure whether Resolve keeps the Automation Follows Edit setting for each project or for each user.
 - Automation: the sends, the Dynamics, the EQ, the effects, the buses and the VCAs, with their Enables.

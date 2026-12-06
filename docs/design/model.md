@@ -244,6 +244,7 @@ Timelines (spec §3):
   - The GUI keeps the Pencil, the range, the selected points, the row that was clicked last and the drag in `AutomationView`.
     - A drag of a selected point moves all selected points of the row (`Workspace::move_group`). With all points selected, a drag on the line moves the whole line (`Workspace::trim_line`).
     - On the Audio page, `Workspace::select_automation`, `nudge_automation`, `copy_automation` and `paste_automation` take Select All, the nudge keys, Copy, Cut and Paste.
+    - `paste_automation` pastes on the target track (`Workspace::target`) when it is an audio track, else on the track of the copy.
     - A drag in the upper half of a row selects a range (`Workspace::automation_pointer`). A drag from a clip edge, a fade or the clip volume line does not.
     - A drag on the line in the range trims it. The preview and the request use `trimmed`.
     - The Pencil puts a point on the frame under the pointer at each move of the pointer. On one frame, the last point stays. The preview uses `with_drawn`.
