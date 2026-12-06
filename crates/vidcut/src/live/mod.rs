@@ -214,6 +214,7 @@ pub struct TimelineState {
     pub exclusive_solo: bool,
     pub multiview: bool,
     pub preview_marks: bool,
+    pub stacked_timelines: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
 }

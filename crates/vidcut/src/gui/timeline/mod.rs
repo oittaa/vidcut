@@ -6,6 +6,7 @@ pub mod geometry;
 pub mod gesture;
 pub mod paint;
 pub mod smart;
+pub mod stacks;
 pub mod takes;
 pub mod tools;
 mod view;
@@ -358,6 +359,7 @@ pub struct Options {
     pub exclusive_solo: bool,
     pub multiview: bool,
     pub preview_marks: bool,
+    pub stacked: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
 }
@@ -391,6 +393,7 @@ impl Default for Options {
             exclusive_solo: false,
             multiview: true,
             preview_marks: true,
+            stacked: false,
             flag_color: ops::MARKER_COLORS[0].to_string(),
             hidden_flags: Vec::new(),
         }
@@ -484,6 +487,7 @@ pub struct TimelineView {
     pub(crate) subtitles_sent: Option<crate::gui::subtitles::SubtitlesKey>,
     pub project: Option<std::path::PathBuf>,
     pub takes: Option<takes::TakePanel>,
+    pub stacks: stacks::StackView,
 }
 
 impl Default for TimelineView {
@@ -567,6 +571,7 @@ impl Default for TimelineView {
             subtitles_sent: None,
             project: None,
             takes: None,
+            stacks: Default::default(),
         }
     }
 }
@@ -1127,6 +1132,13 @@ impl Workspace {
         self.take_edit_only(ui);
         self.history_update(ui.ctx());
         self.timeline_toolbar(ui, &p);
+        match self.stacked() {
+            true => self.timeline_stacks(ui, p),
+            false => self.timeline_tracks(ui, p),
+        }
+    }
+
+    pub(crate) fn timeline_tracks(&mut self, ui: &mut egui::Ui, p: Arc<Project>) {
         let trimmed = self.trim_drawn(&p);
         let before = match trimmed {
             None => self.history_shown(),
@@ -4919,7 +4931,7 @@ impl Workspace {
                     ui,
                     "Open in Timeline",
                     "compound.open",
-                    json!({ "clip": c.id }),
+                    json!({ "clip": c.id, "tab": self.timeline.options.stacked }),
                 );
             }
             let decompose = egui::Button::new("Decompose in Place");
@@ -6480,6 +6492,7 @@ impl Workspace {
         o.exclusive_solo = set.exclusive_solo.unwrap_or(o.exclusive_solo);
         o.multiview = set.multiview.unwrap_or(o.multiview);
         o.preview_marks = set.preview_marks.unwrap_or(o.preview_marks);
+        o.stacked = set.stacked_timelines.unwrap_or(o.stacked);
         if let Some(c) = &set.flag_color {
             o.flag_color.clone_from(c);
         }
@@ -6528,6 +6541,7 @@ impl Workspace {
             exclusive_solo: o.exclusive_solo,
             multiview: o.multiview,
             preview_marks: o.preview_marks,
+            stacked_timelines: o.stacked,
             flag_color: o.flag_color.clone(),
             hidden_flags: o.hidden_flags.clone(),
         }

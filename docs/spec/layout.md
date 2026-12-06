@@ -463,7 +463,7 @@
 - **Timeline View Options** (pp. 824–827, 846–848):
   - The Timeline View Options menu is at the left end of the toolbar of the Edit page (pp. 827, 846).
   - vidcut: on the Edit page, Timeline Options does not repeat its items.
-  - Display Stacked Timelines shows the open timelines one over the other (p. 847). vidcut: still to do ([todo](../todo/edit-page.md)).
+  - Display Stacked Timelines shows the open timelines one over the other (p. 847). See Timeline tabs, below.
   - Display Subtitle Tracks shows or hides the subtitle tracks. A hidden subtitle track still shows its subtitles (p. 847).
   - Display Audio Waveforms shows or hides the waveforms. With the waveforms off, the audio tracks are minimized (p. 847).
   - Display Clip Names and Display Clip Durations show the name and the duration of each clip at its bottom left (p. 847).
@@ -495,6 +495,39 @@
   - vidcut: the tracks keep their heights. The rows scroll when they do not fit.
   - vidcut: each step of Zoom Audio Waveform is 1.25 times. The zoom goes from 0.25 to 8.
   - vidcut: `gui.timeline` sets each option and the height of each track. `gui.state` gives them.
+- **Timeline tabs** (pp. 826, 855–857):
+  - With Display Stacked Timelines on, a tab bar shows above the timeline. At first it has a tab for the open timeline (p. 855).
+  - Each tab has the name of its timeline, a Close button and a Timeline menu (p. 855).
+  - A timeline that opens from the Media Pool then opens in a new tab (p. 855).
+  - The Add Tab button at the right of the tabs adds a tab with "Select Timeline" (p. 855).
+  - The menu of a tab lists all timelines of the project, A to Z. A pick shows that timeline in the tab (p. 856).
+  - A timeline is open in one tab or stack only (p. 856).
+  - A click on a tab switches to its timeline (pp. 826, 856).
+  - The Close button or a middle-click closes the timeline and removes its tab (p. 856).
+  - A drag of a tab to the left or to the right moves it (p. 856).
+  - The right-click menu of a tab has Close Timeline, Close All Other Timelines, Rename Timeline, Find Timeline in Media Pool and Duplicate Timeline (p. 856).
+    - Rename Timeline gives the tab a text field. The new name is the name in the Media Pool too (p. 856).
+    - Find Timeline in Media Pool opens the bin of the timeline and highlights the timeline in orange (p. 856).
+    - Duplicate Timeline makes a copy in the same bin, and opens it in a new tab (p. 856).
+  - The Add Timeline button at the right of the tab bar adds a stacked timeline (pp. 856–857).
+  - Each stack has its own tab bar. An orange line shows the selected timeline (p. 857).
+  - The Close Timeline button next to Add Timeline removes that stack (p. 857).
+  - vidcut: the tabs are a part of the project, with the open timeline. Each tab change is one undo step, as an open is.
+  - vidcut: with Display Stacked Timelines off, the tab bars and the other stacks hide. The tabs stay for the next time.
+  - vidcut: a new tab or a new stack opens the menu of its tab. The open timeline stays until a pick.
+  - vidcut: the tab of the only open timeline does not close. When the tab of the open timeline closes, the next tab opens.
+    - The next tab is the tab to its right, else the tab to its left, else the shown tab of another stack.
+  - vidcut: in the menu of a tab, a timeline that is in another tab is gray.
+  - vidcut: a new stack goes under the others. The stacks have equal heights. There are 4 stacks at most.
+  - vidcut: a stack that is not selected shows its ruler, tracks and clips, at the zoom and scroll of the selected stack.
+    - A click on it selects it and opens its timeline. The edits, the keys and playback act on the selected stack only.
+  - vidcut: with the tabs on, each open of a timeline goes to a new tab after the shown tab. A timeline in a tab goes to that tab.
+    - This holds for the Media Pool, the Timeline Selection menu, New Timeline, Duplicate Timeline and Open in Timeline.
+    - With the tabs off, the timeline takes the place of the shown tab.
+  - vidcut: Delete Timeline closes the tab of the timeline.
+  - vidcut: `timeline.open`, `timeline.new`, `timeline.duplicate` and `compound.open` take `tab`. `timeline.list` gives `stacks` and `stack`.
+  - vidcut: `timeline.tab_add`, `timeline.tab_set`, `timeline.tab_close`, `timeline.tab_move`, `timeline.stack_add` and `timeline.stack_close` do the tab actions.
+  - vidcut: a drag of clips from one stack into another is still to do ([todo](../todo/edit-page.md)).
 - **Scrolling the timeline** (p. 853):
   - The wheel scrolls the tracks up and down. A middle drag scrolls in any direction.
   - Shift and the wheel change the heights of all video tracks or all audio tracks, by the part under the pointer.

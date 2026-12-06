@@ -110,6 +110,13 @@ pub fn describe_at(
             name => format!("New timeline {name}"),
         },
         "timeline.open" => format!("Set {} as Current Timeline", d.timeline("timeline")),
+        "timeline.tab_add" => "Add a timeline tab".to_string(),
+        "timeline.tab_set" => format!("Show {} in a tab", d.timeline("timeline")),
+        "timeline.tab_close" if d.flag("others") => "Close All Other Timelines".to_string(),
+        "timeline.tab_close" => "Close a timeline tab".to_string(),
+        "timeline.tab_move" => "Move a timeline tab".to_string(),
+        "timeline.stack_add" => "Add a stacked timeline".to_string(),
+        "timeline.stack_close" => "Close a stacked timeline".to_string(),
         "timeline.rename" => format!(
             "Rename timeline {} to {}",
             d.timeline("timeline"),

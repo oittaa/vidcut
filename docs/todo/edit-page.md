@@ -14,7 +14,8 @@
 - The Offline mode of the Source Viewer: the offline reference clip of a timeline, synced playback and the Offset field (pp. 474–476, 815).
 - Measure the Audio Track mode: the choices and the first state of the zoom menu, where the playhead stands, and what a drag does (p. 815).
 - The Multicam grid in the Source Viewer, while the Timeline Viewer shows the timeline (p. 1041).
-- Display Stacked Timelines: the open timelines as tabs, one over the other (pp. 826, 847).
+- A drag of clips from one stacked timeline into another (p. 856).
+- A timeline in the Source Viewer as a tab: Open in Timeline with Source Viewer, Q, Option-Q and Load Timeline to Source Viewer (pp. 857–858).
 - Viewer Background in Timeline View Options: Checkerboard, Black, Grey and Alert Red (p. 847).
 - Measure Display Scaled Waveforms (p. 847).
 - Measure whether a project keeps the track heights of each timeline after it opens again.

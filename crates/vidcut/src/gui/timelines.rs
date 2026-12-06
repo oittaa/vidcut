@@ -32,6 +32,7 @@ pub(super) struct TimelinesUi {
     settings: Option<EditTimeline>,
     rename: Option<(String, String)>,
     delete: Option<String>,
+    found: Option<String>,
 }
 
 fn has_clips(p: &Project, id: &str) -> bool {
@@ -90,12 +91,13 @@ impl Workspace {
         let Some(name) = self.project().and_then(|p| name_of(p, id)) else {
             return;
         };
+        let tab = self.timeline.options.stacked;
         if ui.button("Open").clicked() {
-            self.send("timeline.open", json!({ "timeline": id }));
+            self.send("timeline.open", json!({ "timeline": id, "tab": tab }));
             ui.close();
         }
         if ui.button("Duplicate Timeline").clicked() {
-            self.send("timeline.duplicate", json!({ "timeline": id }));
+            self.send("timeline.duplicate", json!({ "timeline": id, "tab": tab }));
             ui.close();
         }
         if ui.button("Rename…").clicked() {
@@ -111,6 +113,11 @@ impl Workspace {
             self.timelines_ui.delete = Some(id.to_string());
             ui.close();
         }
+    }
+
+    pub(super) fn timelines_found(&mut self, id: &str) {
+        self.timelines_ui.found = Some(id.to_string());
+        self.edit_page.left = Some(super::edit_page::EditLeft::Media);
     }
 
     pub(super) fn pooled_timelines(&mut self, ui: &mut egui::Ui, p: &Project, bin: &str) -> bool {
@@ -129,16 +136,25 @@ impl Workspace {
         ui.horizontal_wrapped(|ui| {
             for (id, name) in shown {
                 let on = open.as_deref() == Some(id.as_str()) && p.compound_path.is_empty();
+                let found = self.timelines_ui.found.as_deref() == Some(id.as_str());
                 let text = format!(
                     "{}  {name}  {}",
                     egui_phosphor::regular::FILM_STRIP,
                     length(p, &id)
                 );
+                let text = match found {
+                    true => RichText::new(text).color(theme::colors().accent),
+                    false => RichText::new(text),
+                };
                 let r = ui
                     .selectable_label(on, text)
                     .interact(Sense::click_and_drag());
+                if r.clicked() || r.secondary_clicked() {
+                    self.timelines_ui.found = None;
+                }
                 if r.double_clicked() && !on {
-                    self.send("timeline.open", json!({ "timeline": id }));
+                    let tab = self.timeline.options.stacked;
+                    self.send("timeline.open", json!({ "timeline": id, "tab": tab }));
                 }
                 if r.drag_started()
                     && let Some(press) = r.ctx.input(|i| i.pointer.press_origin())
@@ -176,7 +192,8 @@ impl Workspace {
                 let on = open.as_deref() == Some(id.as_str());
                 if ui.selectable_label(on, name).clicked() {
                     if !on {
-                        self.send("timeline.open", json!({ "timeline": id }));
+                        let tab = self.timeline.options.stacked;
+                        self.send("timeline.open", json!({ "timeline": id, "tab": tab }));
                     }
                     ui.close();
                 }
@@ -231,6 +248,7 @@ impl Workspace {
                 "start_tc": n.format.start(),
                 "video_tracks": n.video,
                 "audio_tracks": n.audio,
+                "tab": self.timeline.options.stacked,
             });
             if let Some(own) = n.format.own().filter(|_| !n.use_project) {
                 params["own"] = own;

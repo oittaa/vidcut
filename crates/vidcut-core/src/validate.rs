@@ -911,8 +911,47 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
     }
 }
 
+fn tabs(p: &Project) -> Vec<String> {
+    let all: Vec<&str> = p.timelines.iter().map(|t| t.id.as_str()).collect();
+    let mut v = Vec::new();
+    if p.stacks.len() > crate::ops::tabs::STACKS_MOST {
+        v.push(format!("{} stacks of timeline tabs", p.stacks.len()));
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for (k, s) in p.stacks.iter().enumerate() {
+        if s.tabs.is_empty() {
+            v.push(format!("stack {k} has no tabs"));
+        }
+        if s.shown
+            .is_some_and(|i| s.tabs.get(i).is_none_or(Option::is_none))
+        {
+            v.push(format!("stack {k} shows a tab with no timeline"));
+        }
+        if s.shown.is_none() && s.tabs.iter().any(Option::is_some) {
+            v.push(format!("stack {k} shows no tab"));
+        }
+        for id in s.tabs.iter().flatten() {
+            if !all.contains(&id.as_str()) {
+                v.push(format!("a tab holds timeline {id}, which is not there"));
+            }
+            if seen.contains(&id.as_str()) {
+                v.push(format!("timeline {id} is in two tabs"));
+            }
+            seen.push(id);
+        }
+    }
+    if let Some(open) = p.open_id()
+        && !p.stacks.is_empty()
+        && crate::ops::tabs::selected(p).is_none()
+    {
+        v.push(format!("no stack shows the open timeline {open}"));
+    }
+    v
+}
+
 pub fn everywhere(p: &Project) -> Vec<String> {
     let mut v = violations(p);
+    v.extend(tabs(p));
     let mut base = p.clone();
     if !base.compound_path.is_empty() {
         match crate::ops::compound::close_all(&mut base) {

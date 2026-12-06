@@ -67,7 +67,15 @@ pub fn list(p: &Project) -> Value {
             v
         })
         .collect();
-    let mut out = json!({ "timelines": rows, "open": p.open_id(), "recent": p.recent });
+    let mut out = json!({
+        "timelines": rows,
+        "open": p.open_id(),
+        "recent": p.recent,
+        "stacks": super::tabs::stacks(p),
+    });
+    if let Some(s) = super::tabs::selected(p) {
+        out["stack"] = json!(s);
+    }
     if !p.compound_path.is_empty() {
         out["compound_path"] = json!(super::compound::breadcrumbs(p));
     }

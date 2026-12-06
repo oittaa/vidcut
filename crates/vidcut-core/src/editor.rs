@@ -961,6 +961,7 @@ impl Editor {
         ops::nested::ends_kept(&mut working);
         ops::nested::synced(&mut working);
         drop_unused_removed(&mut working);
+        ops::tabs::follow(&mut working, self.project.open_id(), opens_tab(&request));
         let problems = match touches_timelines(&request) {
             true => validate::everywhere(&working),
             false => validate::violations(&working),
@@ -3467,11 +3468,27 @@ fn remove_media(p: &mut Project, media: &str) {
     forget_tape_marks(p, media);
 }
 
+fn opens_tab(request: &Request) -> bool {
+    match request {
+        Request::TimelineNew(n) => n.tab,
+        Request::TimelineOpen { tab, .. }
+        | Request::TimelineDuplicate { tab, .. }
+        | Request::CompoundOpen { tab, .. } => *tab,
+        _ => false,
+    }
+}
+
 fn touches_timelines(request: &Request) -> bool {
     matches!(
         request,
         Request::TimelineNew(_)
             | Request::TimelineOpen { .. }
+            | Request::TimelineTabAdd { .. }
+            | Request::TimelineTabSet { .. }
+            | Request::TimelineTabClose { .. }
+            | Request::TimelineTabMove { .. }
+            | Request::TimelineStackAdd {}
+            | Request::TimelineStackClose { .. }
             | Request::TimelineRename { .. }
             | Request::TimelineDuplicate { .. }
             | Request::TimelineDelete { .. }
@@ -4043,14 +4060,33 @@ fn edited(
             Value::Null
         }
         Request::TimelineNew(new) => json!({ "id": ops::timelines::new(p, new)? }),
-        Request::TimelineOpen { timeline } => {
+        Request::TimelineOpen { timeline, .. } => {
             json!({ "id": ops::timelines::open(p, timeline)? })
+        }
+        Request::TimelineTabAdd { stack } => json!({ "tab": ops::tabs::add_tab(p, *stack)? }),
+        Request::TimelineTabSet {
+            stack,
+            tab,
+            timeline,
+        } => json!({ "id": ops::tabs::set_tab(p, *stack, *tab, timeline)? }),
+        Request::TimelineTabClose { stack, tab, others } => {
+            ops::tabs::close_tab(p, *stack, *tab, *others)?;
+            json!({ "open": p.open_id() })
+        }
+        Request::TimelineTabMove { stack, tab, to } => {
+            ops::tabs::move_tab(p, *stack, *tab, *to)?;
+            Value::Null
+        }
+        Request::TimelineStackAdd {} => json!({ "stack": ops::tabs::add_stack(p)? }),
+        Request::TimelineStackClose { stack } => {
+            ops::tabs::close_stack(p, *stack)?;
+            json!({ "open": p.open_id() })
         }
         Request::TimelineRename { timeline, name } => {
             ops::timelines::rename(p, timeline, name)?;
             Value::Null
         }
-        Request::TimelineDuplicate { timeline } => {
+        Request::TimelineDuplicate { timeline, .. } => {
             json!({ "id": ops::timelines::duplicate(p, timeline.as_deref())? })
         }
         Request::TimelineDelete { timeline } => {
@@ -4061,7 +4097,7 @@ fn edited(
             ops::timelines::set(p, set)?;
             Value::Null
         }
-        Request::CompoundOpen { clip, compound } => match (clip, compound) {
+        Request::CompoundOpen { clip, compound, .. } => match (clip, compound) {
             (Some(clip), None) => {
                 let id = resolve_clip(p, clip, playhead)?;
                 if let Some(cid) = p.clip(&id).and_then(|c| c.compound.clone())

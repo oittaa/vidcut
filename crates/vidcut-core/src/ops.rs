@@ -39,6 +39,7 @@ pub mod shared;
 mod source_overwrite;
 pub mod speed;
 pub mod subtitles;
+pub mod tabs;
 pub mod takes;
 pub mod timelines;
 pub mod titles;

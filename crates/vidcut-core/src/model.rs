@@ -32,6 +32,7 @@ pub struct Project {
     pub subtitles: SharedVec<SubtitleTrack>,
     pub timelines: SharedVec<Timeline>,
     pub recent: Vec<String>,
+    pub stacks: Vec<TabStack>,
     pub next_id: NextIds,
     pub bins: Vec<String>,
     pub groups: Vec<SyncGroup>,
@@ -66,6 +67,11 @@ pub struct ProjectFile {
     /// the one open most recently. Left out when there are no timelines.
     #[serde(default)]
     pub recent: Vec<String>,
+    /// The stacks of timeline tabs, from the top. The open timeline is the
+    /// shown tab of its stack. Left out until a tab request or an open with
+    /// `tab` makes them.
+    #[serde(default)]
+    pub stacks: Vec<TabStack>,
     /// Compound clip definitions, in pool order. Left out when there are none.
     #[serde(default)]
     pub compounds: Vec<Compound>,
@@ -127,6 +133,8 @@ struct ProjectOut<'a> {
     timelines: Vec<TimelineOut<'a>>,
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     recent: &'a [String],
+    #[serde(skip_serializing_if = "<[TabStack]>::is_empty")]
+    stacks: &'a [TabStack],
     #[serde(skip_serializing_if = "Vec::is_empty")]
     compounds: Vec<CompoundOut<'a>>,
     #[serde(skip_serializing_if = "<[OpenCompound]>::is_empty")]
@@ -169,6 +177,7 @@ impl Serialize for Project {
                 })
                 .collect(),
             recent: &self.recent,
+            stacks: &self.stacks,
             compounds: (self.compounds.iter())
                 .map(|k| match Some(k.id.as_str()) == open_compound {
                     true => CompoundOut::of(k, self.sheet()),
@@ -209,6 +218,7 @@ impl From<ProjectFile> for Project {
             subtitles: SharedVec::new(),
             timelines: f.timelines.into(),
             recent: f.recent,
+            stacks: f.stacks,
             next_id: f.next_id,
             bins: f.bins,
             groups: f.groups,
@@ -224,6 +234,17 @@ impl From<ProjectFile> for Project {
         crate::ops::nested::synced(&mut p);
         p
     }
+}
+
+/// A stack of timeline tabs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TabStack {
+    /// The timeline of each tab, by id, from the left. `null` is a tab with
+    /// no timeline yet.
+    pub tabs: Vec<Option<String>>,
+    /// The tab that the stack shows. Left out while no tab has a timeline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<usize>,
 }
 
 /// A timeline of the project: a pool item that the Media tab shows, and
@@ -14291,6 +14312,7 @@ impl Project {
             subtitles: SharedVec::new(),
             timelines: SharedVec::new(),
             recent: Vec::new(),
+            stacks: Vec::new(),
             next_id: NextIds {
                 media: 1,
                 clip: 1,

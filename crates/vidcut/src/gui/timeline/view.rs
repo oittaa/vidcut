@@ -183,6 +183,7 @@ impl Workspace {
     pub(super) fn view_options_menu(&mut self, ui: &mut egui::Ui) {
         let o = &mut self.timeline.options;
         let before = o.clone();
+        ui.checkbox(&mut o.stacked, "Display Stacked Timelines");
         ui.checkbox(&mut o.subtitle_tracks, "Display Subtitle Tracks");
         ui.checkbox(&mut o.waveforms, "Display Audio Waveforms");
         ui.checkbox(&mut o.names, "Display Clip Names");

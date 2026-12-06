@@ -1081,16 +1081,23 @@ pub enum Request {
     /// Export page renders its In/Out range, `monitor` when playback plays
     /// a bus other than `B1`, and `automation` when its Automation button
     /// is on. `open` is the id of the open one, and `recent` lists the
-    /// ids, the last opened first.
+    /// ids, the last opened first. `stacks` gives the timeline tabs of each
+    /// stack, from the top, and `stack` the stack of the open timeline.
     #[serde(rename = "timeline.list")]
     TimelineList {},
     /// Make an empty timeline and open it. Returns its `id`.
     #[serde(rename = "timeline.new")]
     TimelineNew(TimelineNew),
     /// Open a timeline (an id like `t2`, or a name). The requests on the
-    /// timeline then act on it.
+    /// timeline then act on it. A timeline in a tab shows in that tab.
+    /// Another one takes the place of the shown tab, or with `tab` opens in
+    /// a new tab after it.
     #[serde(rename = "timeline.open")]
-    TimelineOpen { timeline: String },
+    TimelineOpen {
+        timeline: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tab: bool,
+    },
     /// Rename a timeline. A name that another timeline has is refused.
     #[serde(rename = "timeline.rename")]
     TimelineRename { timeline: String, name: String },
@@ -1101,6 +1108,9 @@ pub enum Request {
     TimelineDuplicate {
         #[serde(default)]
         timeline: Option<String>,
+        /// The copy opens in a new tab, as `timeline.open` `tab` does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tab: bool,
     },
     /// Delete timelines. When the open one goes, the timeline made before
     /// it opens, else the one after it. After the last one, no timeline is
@@ -1120,7 +1130,49 @@ pub enum Request {
         clip: Option<ClipRef>,
         #[serde(default)]
         compound: Option<String>,
+        /// A nested timeline opens in a new tab, as `timeline.open` `tab`
+        /// does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tab: bool,
     },
+    /// Add a tab with no timeline to the right of the tabs of a stack.
+    /// `stack` counts from 0 at the top. Default: the stack of the open
+    /// timeline. Returns the `tab` index, from 0 at the left.
+    #[serde(rename = "timeline.tab_add")]
+    TimelineTabAdd {
+        #[serde(default)]
+        stack: Option<usize>,
+    },
+    /// Put a timeline in a tab and open it. A timeline in another tab is
+    /// refused. Returns its `id`.
+    #[serde(rename = "timeline.tab_set")]
+    TimelineTabSet {
+        stack: usize,
+        tab: usize,
+        timeline: String,
+    },
+    /// Close a tab. When it holds the open timeline, the tab to its right
+    /// opens, else the one to its left, else the shown tab of another
+    /// stack. A stack with no tabs left closes. With `others`, every other
+    /// tab and stack closes.
+    #[serde(rename = "timeline.tab_close")]
+    TimelineTabClose {
+        stack: usize,
+        tab: usize,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        others: bool,
+    },
+    /// Move a tab to the place `to` in its stack.
+    #[serde(rename = "timeline.tab_move")]
+    TimelineTabMove { stack: usize, tab: usize, to: usize },
+    /// Add a stack of timeline tabs under the others, with one tab with no
+    /// timeline. Four stacks at most. Returns its `stack` index.
+    #[serde(rename = "timeline.stack_add")]
+    TimelineStackAdd {},
+    /// Close a stack and its tabs. When it holds the open timeline, the
+    /// shown tab of another stack opens.
+    #[serde(rename = "timeline.stack_close")]
+    TimelineStackClose { stack: usize },
     /// Write the open compound clip's edits back and close it. `to` picks the
     /// path level to return to (0 for the enclosing timeline). Default: one level.
     #[serde(rename = "compound.close")]
@@ -9571,6 +9623,11 @@ pub struct TimelineOptions {
     /// bar of the Source Viewer.
     #[serde(default)]
     pub preview_marks: Option<bool>,
+    /// Display Stacked Timelines: on the Edit page, a tab bar over the
+    /// timeline for each stack of open timelines (`timeline.tab_add`,
+    /// `timeline.stack_add`).
+    #[serde(default)]
+    pub stacked_timelines: Option<bool>,
     /// The current flag color, which Mark > Add Flag > Current Selected adds.
     #[serde(default)]
     pub flag_color: Option<String>,
@@ -10401,6 +10458,9 @@ pub struct TimelineNew {
     /// replaces the project's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own: Option<TimelineFormat>,
+    /// It opens in a new tab, as `timeline.open` `tab` does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tab: bool,
 }
 
 /// A change to a timeline's settings.

@@ -528,6 +528,14 @@ The bar and the Jobs button:
 - `Workspace::view_drag` runs before `Workspace::start_drag`. A middle drag pans. A drag of the head of the fixed playhead sets `Options::fixed_at`, which `Workspace::fixed_x` reads.
 - `Workspace::pointer_playhead` moves the playhead to the pointer while the Skim key is held.
 - `paint::Wave` carries the Audio View Options. `paint::Strip` gets the tiles for `ClipView::Filmstrip` and `ClipView::Thumbnail`.
+- `Options::stacked` is Display Stacked Timelines. `Workspace::stacked` is true when it is on and the Edit page shows.
+  - `timeline_panel` draws the toolbar, then `timeline_stacks` or `timeline_tracks`. `timeline_stacks` gives each stack an equal part of the height.
+  - Each stack has a tab bar (`Workspace::tab_bar`). The stack of the open timeline gets `timeline_tracks`, thus all the clicks, drags and keys.
+  - `Workspace::still_stack` draws another stack with `paint::ruler` and `paint::track`, at the scale of the selected stack. A click on it sends `timeline.open`.
+  - `still_stack` reads a copy of the project with that timeline open. `StackView` keeps these copies in an `Lru` by timeline id, with the project they came from.
+  - Why: the paint functions read the open sheet of a `Project`. Only one timeline is checked out.
+  - Each tab action sends a request (`timeline.tab_add`, `timeline.tab_set`, `timeline.tab_close`, `timeline.tab_move`, `timeline.stack_add`, `timeline.stack_close`).
+  - With `Options::stacked` on, the opens of the GUI send `tab`.
 
 **Edit page tools** ([spec §8.6](../spec/editing.md#86-trimming-pp-693-716-718-726732)).
 

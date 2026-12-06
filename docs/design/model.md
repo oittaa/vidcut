@@ -188,6 +188,10 @@ Timelines (spec §3):
 
 - `timelines` holds the timelines in the order they were made. Each `Timeline` has an `id` (`t<N>`, never reused), a `name`, a `bin` and a `start_tc`.
 - `recent` lists the ids, the last opened first. Its first id is the open timeline. The Timeline Selection menu shows `ops::timelines::RECENT_SHOWN` of them.
+- `stacks` holds the timeline tabs (`TabStack`). It is empty until a tab request, or an open with `tab`, makes it. `ops::tabs::stacks` then gives one tab with the open timeline.
+  - The open timeline is the shown tab of its stack (`ops::tabs::selected`). A timeline is in one tab at most.
+  - After each request, `ops::tabs::follow` puts the open timeline in a tab, and removes the tabs of deleted timelines.
+  - Why: each request that opens a timeline then keeps the tabs right. Undo gives back the tabs with the open timeline.
 - In memory, the open timeline is checked out: its `tracks`, `marks`, `markers` and `subtitles` are the fields of `Project` with these names. Its entry in `timelines` has empty lists.
   - Why: the code that edits, plays and exports a timeline reads these fields. It does not change for many timelines.
   - `Project::check_in` puts them back into the entry, and `Project::check_out` takes them out. `Project::open_timeline` does both.

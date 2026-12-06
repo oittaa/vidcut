@@ -17,7 +17,7 @@ use crate::lru::Lru;
 use crate::model::{
     Album, Clip, ClipFilter, ColorGroup, Compound, Cue, Grade, Kept, Marker, Marks, Media, Memory,
     NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange, Settings, SharedNode,
-    Speakers, Still, SubtitleStyle, SubtitleTrack, SyncGroup, TapeMarks, Timeline,
+    Speakers, Still, SubtitleStyle, SubtitleTrack, SyncGroup, TabStack, TapeMarks, Timeline,
     TimelineSettings, Tool, Track, TrackKind, Transition, VoiceIsolation,
 };
 use crate::shared::SharedVec;
@@ -217,6 +217,8 @@ impl Clone for Store {
 struct MetaRow<'a> {
     settings: Cow<'a, Settings>,
     recent: Cow<'a, [String]>,
+    #[serde(default, skip_serializing_if = "<[TabStack]>::is_empty")]
+    stacks: Cow<'a, [TabStack]>,
     compound_path: Cow<'a, [OpenCompound]>,
     tape_marks: Cow<'a, TapeMarks>,
     next_id: Cow<'a, NextIds>,
@@ -248,6 +250,7 @@ impl<'a> MetaRow<'a> {
             subtitles: _,
             timelines: _,
             recent,
+            stacks,
             next_id,
             bins,
             groups,
@@ -262,6 +265,7 @@ impl<'a> MetaRow<'a> {
         Self {
             settings: Cow::Borrowed(settings),
             recent: Cow::Borrowed(recent.as_slice()),
+            stacks: Cow::Borrowed(stacks.as_slice()),
             compound_path: Cow::Borrowed(compound_path.as_slice()),
             tape_marks: Cow::Borrowed(tape_marks),
             next_id: Cow::Borrowed(next_id),
@@ -1333,6 +1337,7 @@ fn load_project_from_conn(
         subtitles: SharedVec::new(),
         timelines: timelines.into(),
         recent: meta.recent.into_owned(),
+        stacks: meta.stacks.into_owned(),
         next_id: meta.next_id.into_owned(),
         bins: meta.bins.into_owned(),
         groups: meta.groups.into_owned(),
