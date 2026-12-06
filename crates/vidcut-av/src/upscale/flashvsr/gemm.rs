@@ -499,16 +499,392 @@ fn source(load: Load, store: Store) -> String {
     s
 }
 
+const COOP_HEADER: &str = r#"enable f16;
+enable wgpu_cooperative_matrix;
+struct Shape { m: u32, n: u32, k: u32, tn: u32, p: array<vec4<u32>, 4> }
+@group(0) @binding(0) var<uniform> shape: Shape;
+@group(0) @binding(1) var<storage, read> wts: array<vec4<f16>>;
+@group(0) @binding(2) var<storage, read> bias: array<f32>;
+
+fn par(i: u32) -> u32 {
+    return shape.p[i / 4u][i % 4u];
+}
+
+fn b_vec4(n: u32, k: u32) -> vec4<f16> {
+    if (n >= shape.n || k >= shape.k) {
+        return vec4<f16>(0.0h);
+    }
+    return wts[n * (shape.k / 4u) + k / 4u];
+}
+
+fn bias4(n: u32) -> vec4<f32> {
+    var b = vec4<f32>(0.0);
+    for (var i = 0u; i < 4u; i++) {
+        if (n + i < shape.n) {
+            b[i] = bias[n + i];
+        }
+    }
+    return b;
+}
+"#;
+
+fn coop_bindings(load: Load, store: Store) -> String {
+    let mut s = String::new();
+    let mut at = 3;
+    let mut bind = |s: &mut String, decl: &str| {
+        *s += &format!("@group(0) @binding({at}) {decl};\n");
+        at += 1;
+    };
+    match load {
+        Load::Patch => bind(&mut s, "var<storage, read> src: array<f32>"),
+        Load::Plane { two: true } => {
+            bind(&mut s, "var<storage, read> src: array<vec4<f16>>");
+            bind(&mut s, "var<storage, read> src2: array<vec4<f16>>");
+        }
+        _ => bind(&mut s, "var<storage, read> src: array<vec4<f16>>"),
+    }
+    match store {
+        Store::Half(_) => bind(&mut s, "var<storage, read_write> dst: array<u32>"),
+        Store::Full | Store::Gated | Store::Cond => {
+            bind(&mut s, "var<storage, read_write> dst: array<f32>")
+        }
+        Store::Skip => {
+            bind(&mut s, "var<storage, read_write> dst: array<u32>");
+            bind(&mut s, "var<storage, read> aux: array<u32>");
+        }
+        Store::Head => {
+            bind(&mut s, "var<storage, read_write> dst: array<f32>");
+            bind(&mut s, "var<storage, read> aux: array<f32>");
+        }
+    }
+    if store == Store::Gated {
+        bind(&mut s, "var<storage, read> aux: array<f32>");
+    }
+    s
+}
+
+fn coop_loader(load: Load) -> &'static str {
+    match load {
+        Load::Rows => {
+            r#"
+fn a_row(m: u32) -> vec4<u32> {
+    return vec4<u32>(select(0u, 1u, m < shape.m), (par(1u) + m) * (par(0u) / 2u), 0u, 0u);
+}
+
+fn a_vec4(r: vec4<u32>, k: u32, tap: u32, ci: u32) -> vec4<f16> {
+    if (r.x == 0u || k >= shape.k) {
+        return vec4<f16>(0.0h);
+    }
+    return src[r.y + k / 4u];
+}
+"#
+        }
+        Load::Patch => {
+            r#"
+fn a_row(m: u32) -> vec4<u32> {
+    if (m >= shape.m) {
+        return vec4<u32>(0u);
+    }
+    let w8 = par(0u);
+    let h8 = par(1u);
+    let nh = par(2u);
+    let nw = par(3u);
+    let b = m / 128u;
+    let l = m % 128u;
+    let s = nh * nw;
+    let f = (b / s) * 2u + l / 64u;
+    let sb = b % s;
+    let ht = (sb / nw) * 8u + (l / 8u) % 8u;
+    let wt = (sb % nw) * 8u + l % 8u;
+    return vec4<u32>(1u, f * (h8 * w8) + ht * 2u * w8 + wt * 2u, 0u, 0u);
+}
+
+fn a_vec4(r: vec4<u32>, k: u32, tap: u32, ci: u32) -> vec4<f16> {
+    if (r.x == 0u || k >= shape.k) {
+        return vec4<f16>(0.0h);
+    }
+    let w8 = par(0u);
+    let plane = par(1u) * w8;
+    let t = k / 16u;
+    let c = k % 16u;
+    let i = c * 4u * plane + r.y + (t / 2u) * w8 + t % 2u;
+    let st = 4u * plane;
+    return vec4<f16>(vec4<f32>(src[i], src[i + st], src[i + 2u * st], src[i + 3u * st]));
+}
+"#
+        }
+        Load::Causal => {
+            r#"
+fn a_row(m: u32) -> vec4<u32> {
+    if (m >= shape.m) {
+        return vec4<u32>(0u);
+    }
+    let pp = par(0u);
+    let wt = par(1u);
+    let p = m % pp;
+    return vec4<u32>(1u, m / pp, p / wt, p % wt);
+}
+
+fn a_vec4(r: vec4<u32>, k: u32, kt: u32, ky: u32, kx: u32, ci: u32) -> vec4<f16> {
+    if (r.x == 0u || k >= shape.k) {
+        return vec4<f16>(0.0h);
+    }
+    let pp = par(0u);
+    let wt = par(1u);
+    let ht = par(2u);
+    let cin = par(3u);
+    let y = u32(clamp(i32(r.z) + i32(ky) - 1, 0, i32(ht) - 1));
+    let x = u32(clamp(i32(r.w) + i32(kx) - 1, 0, i32(wt) - 1));
+    let frame = par(4u + r.y * 2u + kt);
+    return src[((frame * pp + y * wt + x) * cin + ci) / 4u];
+}
+"#
+        }
+        Load::Plane { two: false } => {
+            r#"
+fn a_vec4(r: vec4<u32>, k: u32, tap: u32, ci: u32) -> vec4<f16> {
+    if (r.x == 0u || k >= shape.k) {
+        return vec4<f16>(0.0h);
+    }
+    let at = plane_at(r, tap);
+    if (at.x == 0u) {
+        return vec4<f16>(0.0h);
+    }
+    return src[at.y * (par(4u) / 2u) + par(5u) / 2u + ci / 4u];
+}
+"#
+        }
+        Load::Plane { two: true } => {
+            r#"
+fn a_vec4(r: vec4<u32>, k: u32, tap: u32, ci: u32) -> vec4<f16> {
+    if (r.x == 0u || k >= shape.k) {
+        return vec4<f16>(0.0h);
+    }
+    let at = plane_at(r, tap);
+    if (at.x == 0u) {
+        return vec4<f16>(0.0h);
+    }
+    if (ci < par(3u)) {
+        return src[at.y * (par(4u) / 2u) + par(5u) / 2u + ci / 4u];
+    }
+    return src2[at.y * (par(6u) / 2u) + (ci - par(3u)) / 4u];
+}
+"#
+        }
+    }
+}
+
+fn coop_shared(tile: u32) -> u32 {
+    let bm = 8 * tile;
+    let bk = 2 * tile;
+    let stride = bk + 8;
+    2 * bm * stride * 2 + 8 * tile * tile * 4
+}
+
+fn coop_aligned(g: &Gemm) -> bool {
+    match g.load {
+        Load::Rows => g.params[0].is_multiple_of(2),
+        Load::Patch => true,
+        Load::Causal => g.params[3].is_multiple_of(4) && g.params[3] > 0,
+        Load::Plane { two } => {
+            g.params[3].is_multiple_of(4)
+                && g.params[4].is_multiple_of(2)
+                && g.params[5].is_multiple_of(2)
+                && (!two || g.params[6].is_multiple_of(2))
+                && g.params[9].is_multiple_of(4)
+                && g.params[9] > 0
+        }
+    }
+}
+
+fn coop_main_source(tile: u32, load: Load) -> String {
+    let bm = 8 * tile;
+    let bn = 8 * tile;
+    let bk = 2 * tile;
+    let stride = bk + 8;
+    let ab_elems = bm * stride;
+    let sc_elems = 8 * tile * tile;
+    let gk = bk / 4;
+    let loads = (bm * gk) / 256;
+    let row_step = 256 / gk;
+    let tile_sq = tile * tile;
+    let q_lim = tile_sq / 4;
+    let mat = format!("coop_mat{tile}x{tile}");
+    let (tap_init, tap_step, a_args) = match load {
+        Load::Causal => (
+            "    let c_step = shape.p[0u][3u];\n    var tap = ac / c_step;\n    var ci = ac % c_step;\n    var kt = tap / 9u;\n    var ky = (tap / 3u) % 3u;\n    var kx = tap % 3u;\n",
+            "            ci += BK;\n            while (ci >= c_step) {\n                ci -= c_step;\n                tap += 1u;\n            }\n            kt = tap / 9u;\n            ky = (tap / 3u) % 3u;\n            kx = tap % 3u;\n",
+            "kt, ky, kx, ci",
+        ),
+        Load::Plane { .. } => (
+            "    let c_step = shape.p[2u][1u];\n    var tap = ac / c_step;\n    var ci = ac % c_step;\n",
+            "            ci += BK;\n            while (ci >= c_step) {\n                ci -= c_step;\n                tap += 1u;\n            }\n",
+            "tap, ci",
+        ),
+        Load::Rows | Load::Patch => ("    let tap = 0u;\n    let ci = 0u;\n", "", "tap, ci"),
+    };
+    let mut decl_ab = String::new();
+    let mut store_ab = String::new();
+    let mut fetch_ab = String::new();
+    for j in 0..loads {
+        let r_off = j * row_step;
+        decl_ab += &format!(
+            "    let ar{j} = ar_base + {r_off}u;\n\
+             let row{j} = a_row(m0 + ar{j});\n\
+             let bn{j} = n0 + ar{j};\n\
+             var pa{j} = a_vec4(row{j}, ac, {a_args});\n\
+             var pb{j} = b_vec4(bn{j}, ac);\n"
+        );
+        store_ab += &format!(
+            "        sa[ar{j} * STRIDE + ac] = pa{j}.x;\n\
+             sa[ar{j} * STRIDE + ac + 1u] = pa{j}.y;\n\
+             sa[ar{j} * STRIDE + ac + 2u] = pa{j}.z;\n\
+             sa[ar{j} * STRIDE + ac + 3u] = pa{j}.w;\n\
+             sb[ar{j} * STRIDE + ac] = pb{j}.x;\n\
+             sb[ar{j} * STRIDE + ac + 1u] = pb{j}.y;\n\
+             sb[ar{j} * STRIDE + ac + 2u] = pb{j}.z;\n\
+             sb[ar{j} * STRIDE + ac + 3u] = pb{j}.w;\n"
+        );
+        fetch_ab += &format!(
+            "            pa{j} = a_vec4(row{j}, kn + ac, {a_args});\n\
+             pb{j} = b_vec4(bn{j}, kn + ac);\n"
+        );
+    }
+    let mut k_step = String::new();
+    for ks in [0u32, tile] {
+        k_step += &format!(
+            "        {{\n\
+             let a0 = coopLoadT<{mat}<f16, A>>(&sa[(sg_m * 2u * TILE) * STRIDE + {ks}u], STRIDE);\n\
+             let a1 = coopLoadT<{mat}<f16, A>>(&sa[((sg_m * 2u + 1u) * TILE) * STRIDE + {ks}u], STRIDE);\n\
+             let b0 = coopLoad<{mat}<f16, B>>(&sb[((sg_n * 4u + 0u) * TILE) * STRIDE + {ks}u], STRIDE);\n\
+             let b1 = coopLoad<{mat}<f16, B>>(&sb[((sg_n * 4u + 1u) * TILE) * STRIDE + {ks}u], STRIDE);\n\
+             let b2 = coopLoad<{mat}<f16, B>>(&sb[((sg_n * 4u + 2u) * TILE) * STRIDE + {ks}u], STRIDE);\n\
+             let b3 = coopLoad<{mat}<f16, B>>(&sb[((sg_n * 4u + 3u) * TILE) * STRIDE + {ks}u], STRIDE);\n\
+             c00 = coopMultiplyAdd(a0, b0, c00);\n\
+             c01 = coopMultiplyAdd(a0, b1, c01);\n\
+             c02 = coopMultiplyAdd(a0, b2, c02);\n\
+             c03 = coopMultiplyAdd(a0, b3, c03);\n\
+             c10 = coopMultiplyAdd(a1, b0, c10);\n\
+             c11 = coopMultiplyAdd(a1, b1, c11);\n\
+             c12 = coopMultiplyAdd(a1, b2, c12);\n\
+             c13 = coopMultiplyAdd(a1, b3, c13);\n\
+             }}\n"
+        );
+    }
+    let mut epilogue = String::new();
+    for ti in 0..2u32 {
+        for tj in 0..4u32 {
+            epilogue += &format!(
+                r#"    coopStoreT(c{ti}{tj}, &sc[sg * {tile_sq}u], {tile}u);
+    workgroupBarrier();
+    for (var q = lane; q < {q_lim}u; q += 32u) {{
+        let off = q * 4u;
+        let rr = off / {tile}u;
+        let cc = off % {tile}u;
+        let m = m0 + (sg_m * 2u + {ti}u) * {tile}u + rr;
+        let n = n0 + (sg_n * 4u + {tj}u) * {tile}u + cc;
+        let sbase = sg * {tile_sq}u + off;
+        let val = vec4<f32>(sc[sbase], sc[sbase + 1u], sc[sbase + 2u], sc[sbase + 3u]);
+        emit(m, n, val);
+    }}
+    workgroupBarrier();
+"#
+            );
+        }
+    }
+    format!(
+        r#"
+const TILE: u32 = {tile}u;
+const BM: u32 = {bm}u;
+const BN: u32 = {bn}u;
+const BK: u32 = {bk}u;
+const STRIDE: u32 = {stride}u;
+
+var<workgroup> sa: array<f16, {ab_elems}>;
+var<workgroup> sb: array<f16, {ab_elems}>;
+var<workgroup> sc: array<f32, {sc_elems}>;
+
+@compute @workgroup_size(256)
+fn main(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(num_workgroups) nwg: vec3<u32>,
+    @builtin(local_invocation_index) li: u32,
+    @builtin(subgroup_id) sg: u32,
+    @builtin(subgroup_invocation_id) lane: u32,
+) {{
+    let idx = shape.p[2u][2u] + wg.x + wg.y * nwg.x;
+    let tiles_m = (shape.m + BM - 1u) / BM;
+    if (idx < tiles_m * shape.tn) {{
+    let group_m = 8u;
+    let group_tiles = group_m * shape.tn;
+    let group_id = idx / group_tiles;
+    let first_m = group_id * group_m;
+    let cur_m = min(tiles_m - first_m, group_m);
+    let in_group = idx % group_tiles;
+    let m0 = (first_m + in_group % cur_m) * BM;
+    let n0 = (in_group / cur_m) * BN;
+    let sg_m = sg / 2u;
+    let sg_n = sg % 2u;
+    let ar_base = li / {gk}u;
+    let ac = (li % {gk}u) * 4u;
+    var c00 = {mat}<f32, C>();
+    var c01 = {mat}<f32, C>();
+    var c02 = {mat}<f32, C>();
+    var c03 = {mat}<f32, C>();
+    var c10 = {mat}<f32, C>();
+    var c11 = {mat}<f32, C>();
+    var c12 = {mat}<f32, C>();
+    var c13 = {mat}<f32, C>();
+{tap_init}{decl_ab}    for (var k0 = 0u; k0 < shape.k; k0 += BK) {{
+{store_ab}        workgroupBarrier();
+        if (k0 + BK < shape.k) {{
+            let kn = k0 + BK;
+{tap_step}{fetch_ab}        }}
+{k_step}        workgroupBarrier();
+    }}
+{epilogue}    }}
+}}
+"#
+    )
+}
+
+fn coop_source(tile: u32, load: Load, store: Store) -> String {
+    let mut s = String::from(COOP_HEADER);
+    s += &coop_bindings(load, store);
+    if matches!(load, Load::Plane { .. }) {
+        s += PLANE_HEAD;
+    }
+    s += coop_loader(load);
+    s += &storer(store);
+    s += &coop_main_source(tile, load);
+    s
+}
+
 pub(super) fn run(gpu: &Gpu, pass: &mut wgpu::ComputePass, g: &Gemm) {
     assert!(
         g.k.is_multiple_of(16),
         "a matrix multiply needs K in steps of 16"
     );
-    let key = format!("gemm {:?} {:?}", g.load, g.store);
-    let pipe = gpu.pipe(&key, || source(g.load, g.store));
-    let tn = g.n.div_ceil(TILE);
-    let tiles = g.m.div_ceil(TILE) * tn;
-    let per_tile = u64::from(TILE * TILE) * u64::from(g.k);
+    let coop = gpu
+        .coop_tile()
+        .filter(|&t| gpu.shared_bytes() >= coop_shared(t) && coop_aligned(g));
+    let (tile_m, tile_n, pipe) = match coop {
+        Some(t) => {
+            let key = format!("gemm-coop-{t} {:?} {:?}", g.load, g.store);
+            (
+                8 * t,
+                8 * t,
+                gpu.pipe(&key, || coop_source(t, g.load, g.store)),
+            )
+        }
+        None => {
+            let key = format!("gemm {:?} {:?}", g.load, g.store);
+            (TILE, TILE, gpu.pipe(&key, || source(g.load, g.store)))
+        }
+    };
+    let tn = g.n.div_ceil(tile_n);
+    let tiles = g.m.div_ceil(tile_m) * tn;
+    let per_tile = u64::from(tile_m * tile_n) * u64::from(g.k);
     let most = (DISPATCH / per_tile).clamp(1, u64::from(tiles.max(1))) as u32;
     for first in (0..tiles).step_by(most as usize) {
         let mut params = g.params;
@@ -525,5 +901,54 @@ pub(super) fn run(gpu: &Gpu, pass: &mut wgpu::ComputePass, g: &Gemm) {
             buffers.push(aux);
         }
         gpu.dispatch(pass, &pipe, shape, &buffers, most.min(tiles - first));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Act, Load, Store, coop_shared, coop_source, source};
+
+    fn compiles(full: &str) {
+        let module = naga::front::wgsl::parse_str(full).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
+
+    #[test]
+    fn coop_shared_matches_workgroup_bytes() {
+        assert_eq!(coop_shared(16), 28_672);
+        assert_eq!(coop_shared(8), 8_192);
+    }
+
+    #[test]
+    fn flashvsr_gemm_shaders_compile() {
+        let loads = [
+            Load::Rows,
+            Load::Patch,
+            Load::Causal,
+            Load::Plane { two: false },
+            Load::Plane { two: true },
+        ];
+        let stores = [
+            Store::Half(Act::None),
+            Store::Half(Act::Gelu),
+            Store::Half(Act::Relu),
+            Store::Full,
+            Store::Gated,
+            Store::Cond,
+            Store::Skip,
+            Store::Head,
+        ];
+        for load in loads {
+            for store in stores {
+                compiles(&source(load, store));
+                compiles(&coop_source(16, load, store));
+                compiles(&coop_source(8, load, store));
+            }
+        }
     }
 }

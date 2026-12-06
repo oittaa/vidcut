@@ -6,7 +6,7 @@ mod gpu;
 pub(crate) mod ops;
 pub(crate) mod verify;
 
-pub(crate) use gpu::{Gpu, floats};
+pub(crate) use gpu::{Gpu, coop_disabled, floats, ref_math};
 
 pub(crate) fn gpu_error(what: &str, e: impl std::fmt::Display) -> Error {
     Error::Invalid(format!("{what} on the GPU: {e}"))

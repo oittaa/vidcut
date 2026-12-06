@@ -129,11 +129,11 @@ fn binding_type(decl: &str) -> wgpu::BindingType {
     }
 }
 
-fn ref_math() -> bool {
+pub(crate) fn ref_math() -> bool {
     std::env::var("VIDCUT_GPU_MATH").as_deref() == Ok("ref")
 }
 
-fn coop_disabled() -> bool {
+pub(crate) fn coop_disabled() -> bool {
     std::env::var("VIDCUT_GPU_COOP").as_deref() == Ok("0")
 }
 
