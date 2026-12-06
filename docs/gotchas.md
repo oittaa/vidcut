@@ -1543,9 +1543,23 @@ These facts come from imports in Resolve Studio 21.1.1, by hand and through its 
 - **Qwen3-ASR gives no times** (transcribe.cpp 0.5.2).
   - One segment spans each run.
   - Spread over the speech of a long run, its text drifts from the words.
+  - Against Parakeet Ultra's word times on `nasa-speech-1979`, 90% of the cue starts are within:
+    - 4.9 s (`find: voice`) or 15.1 s (`find: sound`), with pieces of up to 3 min.
+    - 1.4 s (`find: voice`) or 2.3 s (`find: sound`), with pieces of 30 s.
+    - 0.7 s (`find: voice`) or 0.9 s (`find: sound`), with pieces of 10 s.
+  - Whisper large-v3's own phrase times are within 0.5 s (`find: voice`) or 0.6 s (`find: sound`).
   - `transcribe::longest_piece` gives a model without times pieces of 10 s at the most.
-- **Qwen3-ASR's GPU memory grows with the length of a run.**
+- **Qwen3-ASR's GPU memory grows with the length of a run** (transcribe.cpp 0.5.2).
+  - On an RTX 4080 SUPER (Vulkan), its peak GPU memory is:
+    - 2.6 GB at 30 s.
+    - 2.9 GB at 2 min.
+    - 3.4 GB at 4 min.
+    - 4.4 GB at 6 min.
+    - 4.8 GB at 10 min.
+    - 7.1 GB at 15 min.
+    - 12.6 GB at 29 min, where it stops with repeated output.
   - Whisper large-v3 and Parakeet Ultra cut long audio into windows themselves.
+  - Whisper large-v3 peaks at 2.0 GB at any length. Parakeet Ultra peaks at 0.9 GB at 30 s and 1.3 GB from 2 min to 10 min.
   - `transcribe::longest_piece` sizes the pieces of Qwen3-ASR from half the memory of the GPU (`Gpu::memory_mb`).
 - **On a short piece, Qwen3-ASR may guess another language**, and write "呃。" for an English "uh".
   - `transcribe::transcribe` runs the longest piece first, and gives its language to the other pieces.
