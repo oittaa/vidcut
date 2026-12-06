@@ -141,6 +141,7 @@ pub struct Workspace {
     pub(super) asked: bool,
     pub(super) effects_page: super::effects_page::EffectsPage,
     pub(super) mixer: super::mixer::Mixer,
+    pub(super) recording: super::recording::Recorder,
     pub(super) preferences: super::preferences::PreferencesUi,
     pub(super) help: super::help::HelpUi,
     pub(super) history: super::history::HistoryUi,
@@ -303,6 +304,7 @@ impl Workspace {
             asked: false,
             effects_page: Default::default(),
             mixer: Default::default(),
+            recording: Default::default(),
             preferences: Default::default(),
             help: Default::default(),
             history: super::history::HistoryUi::default(),
@@ -430,6 +432,7 @@ impl Workspace {
             | GuiPanel::Insert
             | GuiPanel::Meters
             | GuiPanel::SourceViewer
+            | GuiPanel::AudioTrack
             | GuiPanel::EffectsLibrary
             | GuiPanel::EditIndex
             | GuiPanel::TrackIndex
@@ -468,11 +471,14 @@ impl Workspace {
                 {
                     return Err("The meters are on the Audio page".into());
                 }
-                live::GuiChange::Show(GuiPanel::SourceViewer)
-                | live::GuiChange::Close(GuiPanel::SourceViewer)
+                live::GuiChange::Show(GuiPanel::SourceViewer | GuiPanel::AudioTrack)
+                | live::GuiChange::Close(GuiPanel::SourceViewer | GuiPanel::AudioTrack)
                     if self.effects_page.page != Page::Edit =>
                 {
                     return Err("The Source Viewer is on the Edit page".into());
+                }
+                live::GuiChange::Show(GuiPanel::AudioTrack) if !self.two_viewers() => {
+                    return Err("The Audio Track mode needs the Source Viewer".into());
                 }
                 live::GuiChange::Show(GuiPanel::KeyframeWindow)
                 | live::GuiChange::Close(GuiPanel::KeyframeWindow)
@@ -494,6 +500,7 @@ impl Workspace {
                 ) if self.effects_page.page != Page::Edit => {
                     return Err("The Effects Library and the Index are on the Edit page".into());
                 }
+                live::GuiChange::AudioZoom(seconds) => self.set_audio_zoom(seconds)?,
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
@@ -645,6 +652,7 @@ impl Workspace {
             GuiPanel::KeyframeWindow => self.edit_page.key_window = false,
             GuiPanel::Meters
             | GuiPanel::SourceViewer
+            | GuiPanel::AudioTrack
             | GuiPanel::EffectsLibrary
             | GuiPanel::EditIndex
             | GuiPanel::TrackIndex
@@ -745,6 +753,10 @@ impl Workspace {
             (GuiPanel::Meters, audio.is_some_and(|a| a.meters)),
             (GuiPanel::SourceViewer, edit.is_some_and(|e| e.source)),
             (
+                GuiPanel::AudioTrack,
+                self.two_viewers() && edit.is_some_and(|e| e.audio_track),
+            ),
+            (
                 GuiPanel::EffectsLibrary,
                 edit_open(GuiPanel::EffectsLibrary, false),
             ),
@@ -809,6 +821,7 @@ impl Workspace {
                 .clone()
                 .unwrap_or_else(|| vidcut_core::ops::MAIN.into()),
             timeline: self.timeline_state(),
+            audio_zoom: self.audio_zoom(),
             windows: open
                 .into_iter()
                 .filter_map(|(panel, open)| open.then_some(panel))
@@ -1009,6 +1022,10 @@ impl Workspace {
     pub(super) fn set_viewer_marks(&self, mut params: Value) {
         if self.snap.open_timeline_clip().is_some() && !self.linked_selection() {
             params["alone"] = json!(true);
+        }
+        let across = matches!(self.trim_ripple(), super::timeline::edits::Ripple::Across);
+        if self.snap.open_timeline_clip().is_some() && across && params["slip"] != json!(true) {
+            params["ripple"] = json!(true);
         }
         self.send("viewer.marks.set", params);
     }
@@ -1610,6 +1627,9 @@ impl Workspace {
                 match self.project_shared() {
                     Some(p) => {
                         ui.menu_button("AI Tools", |ui| self.speech_item(ui));
+                        ui.menu_button("Select Clips By Flag Color", |ui| {
+                            self.select_by_flag_menu(ui, &p);
+                        });
                         ui.separator();
                         self.timeline_actions_menu(ui, &p, false);
                     }
@@ -1662,11 +1682,14 @@ impl Workspace {
                 }
                 ui.separator();
                 self.create_subclip_button(ui);
+                ui.separator();
+                ui.menu_button("Add Flag", |ui| self.add_flag_menu(ui));
             });
             ui.menu_button("View", |ui| {
                 ui.menu_button("Viewer Overlay", |ui| self.viewer_overlay_menu(ui));
                 ui.menu_button("Safe Area", |ui| self.safe_area_menu(ui));
                 ui.menu_button("Scopes", |ui| self.scopes_menu(ui));
+                ui.menu_button("Show Flags", |ui| self.show_flags_menu(ui));
                 let mut on = self.snap.show_upscale;
                 if ui.checkbox(&mut on, "Show Upscale").clicked() {
                     self.send("preferences.set", json!({ "viewer": { "upscale": on } }));
@@ -2374,6 +2397,7 @@ impl Workspace {
                 (false, _, _) => self.send("markers.add", add),
             }
         }
+        self.flag_keys(&fired);
         if fired.pressed(Action::Ducking)
             && let Some(track) = self.project().and_then(|p| {
                 let id = self.snap.selection.clips.first()?;
@@ -2498,7 +2522,7 @@ impl Workspace {
                     true => vidcut_core::ops::linked::with_ties(p, picked),
                     false => picked.clone(),
                 };
-                clip_beside(p, &chosen, at, toward, across)
+                clip_beside(p, &chosen, at, toward, across, linked)
             });
             if let Some(clip) = clip {
                 self.send("selection.set", json!({ "clips": [clip], "cues": [] }));
@@ -2728,13 +2752,13 @@ impl Workspace {
         }
     }
 
-    pub(super) fn delete_key(&self, lift: bool, gap: bool) {
+    pub(super) fn delete_key(&mut self, lift: bool, gap: bool) {
         if self.delete_transition() {
             return;
         }
         let edit = self.effects_page.page == Page::Edit;
         let leaves = lift || (gap && edit);
-        if self.delete_edit(leaves) || self.delete_gap(lift) {
+        if self.delete_edit(lift, edit) || self.delete_gap(lift) {
             return;
         }
         let lift = leaves;
@@ -2810,6 +2834,7 @@ impl Workspace {
                 });
             }
         }
+        self.follow_pass();
         let title = match &self.snap.project {
             Some(p) => format!(
                 "{} — vidcut",

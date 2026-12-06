@@ -2015,6 +2015,7 @@ mod tests {
             sequence: None,
             proxy: None,
             color: None,
+            flags: Vec::new(),
             camera: None,
             created: None,
             scene: None,

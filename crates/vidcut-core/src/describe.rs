@@ -60,6 +60,11 @@ pub fn describe_at(
         }
         "speakers.set" => d.speaker_set(),
         "media.marks.clear" => format!("Clear the source marks of {}", d.media("media")),
+        "media.flags.add" => format!("Flag {} {}", d.flagged(), d.text("color")),
+        "media.flags.clear" if d.params["color"].is_string() => {
+            format!("Clear the {} flag of {}", d.text("color"), d.flagged())
+        }
+        "media.flags.clear" => format!("Clear the flags of {}", d.flagged()),
         "tape.marks.set" => format!("Source Tape marks: {}", d.in_out()),
         "tape.marks.clear" => "Clear the Source Tape marks".into(),
         "media.move" => format!("Move {} to bin {}", d.media("media"), d.bin("bin")),
@@ -368,6 +373,7 @@ pub fn describe_at(
         "automation.trim" => format!("Trim {} Range on {}", param_title(params), d.text("track")),
         "automation.draw" => format!("Draw {} Points on {}", param_title(params), d.text("track")),
         "automation.clear" => format!("Clear Track Automation of {}", d.text("track")),
+        "automation.record" => "Record Automation".into(),
         "vca.assign" => match params["vca"].as_str() {
             Some(vca) => format!("Assign {} to {vca}", d.text("strip")),
             None => format!("No VCA for {}", d.text("strip")),
@@ -1041,6 +1047,7 @@ pub fn describe_at(
         "gui.page_time" => format!("Effects page playhead: {}", compact(params)),
         "gui.target" => format!("Target track {}", d.text("track")),
         "gui.timeline" => format!("Timeline view: {}", compact(params)),
+        "gui.audio_zoom" => format!("Audio Track zoom: {} s", d.text("seconds")),
         "gui.screenshot" => "Screenshot".into(),
         "jobs.cancel" => format!("Cancel job {}", d.text("job")),
         "render.add" => format!("Add {} to the render queue", d.file("output")),
@@ -1248,6 +1255,13 @@ impl Words<'_> {
         match ids.len() {
             1..=3 => ids.iter().map(name).collect::<Vec<_>>().join(", "),
             n => format!("{} and {} more", name(&ids[0]), n - 1),
+        }
+    }
+
+    fn flagged(&self) -> String {
+        match self.list("media").is_empty() {
+            true => self.clips("clips"),
+            false => self.media("media"),
         }
     }
 

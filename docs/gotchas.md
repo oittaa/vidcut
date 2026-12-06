@@ -744,6 +744,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
     - A clip on a locked track stays outside, whole. The other clips in the range go in.
     - A cue on a locked subtitle track stays whole.
     - With only clips on locked tracks in the range, the request is refused, with a message.
+- **The Source Viewer of a timeline still does not step.**
+  - A double-click on a still clip on the Edit page opens it with a length of 5 seconds. The bar covers many hours.
+  - The timecode shows 00:00:00:00 at each position, and Left and Right do not move the playhead.
+  - vidcut does not copy this fault. The Source Viewer of a still steps as it does for a video file ([spec §8.1](spec/editing.md#81-selection-pp-719720)).
 - **Redo does not give back the legacy Auto Color.**
   - Use Legacy Auto Color is on. Two clicks on the A button of the Primaries palette, then one Ctrl+Z, take back both results.
   - Ctrl+Shift+Z then gives nothing back. The Edit menu shows Redo.

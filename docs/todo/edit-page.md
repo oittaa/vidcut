@@ -3,7 +3,7 @@
 - The Audio Transitions bin and the Audio FX bin of the Effects Library: the crossfades and the audio plugins (p. 803).
 - The sort menu of the bin list of the Effects Library (p. 802). Measure its categories.
 - Column layouts of the Edit Index: Create, call up and Delete Column Layout (p. 806).
-- Show Flags in the Edit Index, with the flags.
+- The Show Flags filter of the Edit Index (pp. 807, 1012).
 - The Tracks tab of the Index: the Color column, Change Track Color, the drag of # and the Monitor and ADC columns (p. 808).
 - The Markers tab of the Index: the clip markers, the Thumbnail view and Export as PDF (pp. 809–810).
 - Measure the # of the audio clips, titles, generators and transitions in the Edit Index, and the order of the rows (p. 805).
@@ -11,7 +11,8 @@
 - Measure which clip the Edit Index follows with several video clips at the playhead, and with Show Audio Track Items (p. 805).
 - Measure a click and a double-click on a row of the Edit Index.
 - Subtitles in the Timeline Viewer while the Source Viewer has the focus.
-- The Offline and Audio Track modes of the Source Viewer (p. 815).
+- The Offline mode of the Source Viewer: the offline reference clip of a timeline, synced playback and the Offset field (pp. 474–476, 815).
+- Measure the Audio Track mode: the choices and the first state of the zoom menu, where the playhead stands, and what a drag does (p. 815).
 - The Multicam grid in the Source Viewer, while the Timeline Viewer shows the timeline (p. 1041).
 - Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
 - A drag of the source destination controls, and their keys (pp. 896–897).
@@ -47,7 +48,10 @@
 - Measure an Alt-drag on the volume overlay: whether it changes the level of the new keyframe, or only its time (p. 1113).
 - Measure which clip takes the volume keyframes that are copied on the timeline and pasted (p. 1113).
 - The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
-- Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1031–1033).
+- Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1031–1033).
+- Clear All in the Flag dropdown of the toolbar, to take the flags off the selected clips (p. 1012).
+- Measure the first current color of the Flag button.
+- Measure whether an OTIO file keeps the flags of a clip.
 - Option and a double-click on a clip open a match frame of the clip (p. 947).
 - Take selectors and nested timelines (pp. 1050–1058).
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).
@@ -60,8 +64,6 @@
 - Measure one side with a Ctrl+clicked edit on each page.
 - Measure `,` and `.` with a clip selected next to a locked track, with several clips selected, and with a dissolve on the clip.
 - Measure `,` and `.` on the Cut page with a clip of another track over the moved clip. Link that clip to another Track 1 clip.
-- Measure Backspace and Shift+Backspace on an edit and on a gap, on each page.
-- Measure Delete with edits selected on two tracks, and with a gap next to a locked track.
 - Measure Delete on the Cut page with clips of other tracks over both ends of the gap, and over all of it.
 - Measure Shift+`,` as a key on each page, with a US keyboard layout.
 - Measure Delete on a through edit whose parts have another speed, other settings or a dissolve.
@@ -69,19 +71,15 @@
 - Measure a lift and a delete with Ripple On off of a clip with a part on a locked track.
 - Select several tracks on the Audio page with Ctrl+click, and remove them with Delete Tracks.
 - Measure Delete Track on a locked track and on a pair with a locked track, on each page.
-- Measure a double-click on a clip on the Edit page, with the lined-up source frame after the end of the media.
 - Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
-- The Trim tool of the Edit page sends the ripple of a new In or Out in the Source Viewer (p. 948).
 - A clip at another speed in the Source Viewer: Left and Right step one timeline frame, and a new In or Out trims the clip.
-- Measure an In from the Source Viewer that would start the clip 1 frame before the timeline start.
-- Measure the Trim tool ripple from the Source Viewer with a locked track, and on a clip that is not on V1.
-- Measure a still clip in the timeline that is longer than the Source Viewer shows the still.
+- Measure a Trim tool ripple on a track with a clip over the trimmed frames. From the Source Viewer, that clip kept its frames, and the frames came out at the next edit of its track.
+- The Source Viewer of a timeline still covers many hours. Then each still clip takes a trim from the viewer. An In after the Out makes the still one frame long.
 - Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
 - Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
-- Measure a plain click on a clip or an edit of a selection of several, on each page.
 - Measure Smart Insert, Place On Top, Ripple Overwrite and Append with a lone timeline In or Out on the Cut page.
 - Measure the timeline marks after Ripple Overwrite of the Timeline Viewer overlay. vidcut keeps them.
 - Cut page ruler: an orange chevron at the timeline In, no mark at the Out, and the range bar at the top (spec §7.1).
 - Measure Insert and Place On Top with a lone timeline Out and more picture-only files.
 - Measure Place On Top on the Cut page with another timeline zoom, and with two edits within 5 frames of the playhead.
-- Measure Ctrl+Up and Ctrl+Down with two video clips and one audio clip selected, with linked clips, and on the Cut page.
+- The Edit page timeline scrolls to show the clip that Ctrl+Up or Ctrl+Down selects.

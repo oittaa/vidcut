@@ -321,6 +321,7 @@ pub struct Snapshot {
     pub show_upscale: bool,
     pub decompose_on_edit: bool,
     pub create_tracks_on_edit: bool,
+    pub automation_glide_ms: u32,
     pub switching_clips: vidcut_core::preferences::SwitchingClips,
     pub show_thumbnails: bool,
     pub disable_thumbnail_refresh: bool,

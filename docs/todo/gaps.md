@@ -24,6 +24,7 @@
 - Codec names with the profile and the level, like "H.264 High L4.0".
 - In the render queue: Show All Projects, Review Before Upload, Reveal in Media Storage and Refresh.
 - Don't show until next copy in Paste Attributes.
+- Flags in Paste Attributes.
 - Paste Attributes of a copied speed that has keyframes.
 - The Stabilization tool of the viewer, and the Stabilizer mode and the graph of the Tracker palette.
 - The red sync warning of a clip on the Cut page. Measure first what sets it.

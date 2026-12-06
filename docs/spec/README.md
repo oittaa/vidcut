@@ -154,7 +154,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Trim with `,` and `.` | not named; the keys act | yes (pp. 945, 1069–1070) | D20 | both pages |
 | J/L cuts | in the band of a main track (p. 728) | Alt-click selects one part of a linked edit (p. 914) | §8.7 | Cut page |
 | Snapping | yes (pp. 716–717) | yes (p. 852) | §8.8 | Cut page |
-| Markers | yes (p. 718) | yes, and flags (pp. 1012–1025) | §8.9 | Cut page, with no flags |
+| Markers | yes (p. 718) | yes, and flags (pp. 1012–1025) | §8.9 | Cut page, and the flags of the Edit page |
 | Undo and History | yes (pp. 651–652) | yes (pp. 834–835) | §8.10 | Cut page |
 | Transitions | the Cut, Dissolve and Smooth Cut buttons (p. 758) | the Effects Library (pp. 802–804, 1157–1174) | §8.11 | Cut page |
 | Subtitles | yes (p. 702) | yes (pp. 1227–1248) | §8.12 | Cut page |

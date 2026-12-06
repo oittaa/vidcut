@@ -31,6 +31,7 @@ pub(super) struct PreferencesUi {
     mbps: String,
     size: String,
     after_secs: String,
+    glide: String,
     still: String,
     folders: [String; 2],
     player_memory: String,
@@ -609,6 +610,7 @@ impl Workspace {
                     ui_state.mbps = n(&p["proxies"]["above_mbps"]);
                     ui_state.size = n(&p["proxies"]["size"]);
                     ui_state.after_secs = n(&p["render_cache"]["after_secs"]);
+                    ui_state.glide = n(&p["editing"]["automation_glide_ms"]);
                     ui_state.still = still_number(p).to_string();
                     ui_state.folders = Folder::ALL.map(|f| f.saved(p).to_string());
                     ui_state.state = Some(r.result);
@@ -1059,6 +1061,23 @@ fn editing(
                         }
                     }
                 });
+            });
+            ui.end_row();
+            let named = label(ui, "Automation Glide Time");
+            ui.horizontal(|ui| {
+                let most = u64::from(vidcut_core::preferences::GLIDE_MOST_MS);
+                let field = NumberField {
+                    label: named.id,
+                    saved: p["editing"]["automation_glide_ms"].as_u64().unwrap_or(250),
+                    range: 0..=most,
+                    unit: Unit::Plain,
+                    enabled: !busy,
+                    refusal: "The time is 0 to 10000 ms",
+                };
+                if let Some(n) = field.show(ui, &mut ui_state.glide, &mut ui_state.error) {
+                    *patch = Some(json!({ "editing": { "automation_glide_ms": n } }));
+                }
+                ui.label("ms");
             });
             ui.end_row();
         });
