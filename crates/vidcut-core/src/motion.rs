@@ -41,10 +41,6 @@ fn is_on(v: &bool) -> bool {
     *v
 }
 
-fn is_zero_pair(p: &[f64; 2]) -> bool {
-    *p == [0.0, 0.0]
-}
-
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FollowedPath {
     pub first: i64,
@@ -60,7 +56,7 @@ pub struct FollowedPath {
     pub rotation: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub relative: bool,
-    #[serde(default, skip_serializing_if = "is_zero_pair")]
+    #[serde(default, skip_serializing_if = "crate::model::is_zero_pair")]
     pub offset: [f64; 2],
 }
 

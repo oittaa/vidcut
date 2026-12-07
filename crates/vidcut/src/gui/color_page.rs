@@ -3077,21 +3077,7 @@ impl Workspace {
                 });
             }
             WindowAct::Follow(i, f) => {
-                let val = match f {
-                    Some(f) => json!({
-                        "on": f.on,
-                        "clip": f.clip,
-                        "node": f.node,
-                        "pattern": f.pattern,
-                        "position": f.position,
-                        "scale": f.scale,
-                        "rotation": f.rotation,
-                        "relative": f.relative,
-                        "offset": f.offset,
-                        "reference": f.reference,
-                    }),
-                    None => Value::Null,
-                };
+                let val = f.as_ref().map_or(Value::Null, super::placing::follow_json);
                 send(self, "grade.window.set", set(i, "follow", val));
             }
         }

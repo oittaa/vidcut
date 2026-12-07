@@ -5209,22 +5209,11 @@ fn transform(
 }
 
 fn path_option_label(o: &PathOption) -> String {
-    format!("{} - {} - {}", o.clip_name, o.node, o.pattern_name)
-}
-
-fn follow_value_json(f: &PathFollow) -> Value {
-    json!({
-        "on": f.on,
-        "clip": f.clip,
-        "node": f.node,
-        "pattern": f.pattern,
-        "position": f.position,
-        "scale": f.scale,
-        "rotation": f.rotation,
-        "relative": f.relative,
-        "offset": f.offset,
-        "reference": f.reference,
-    })
+    let base = format!("{} - {} - {}", o.clip_name, o.node, o.pattern_name);
+    match o.has_path {
+        true => base,
+        false => format!("{base} (Empty)"),
+    }
 }
 
 fn mask_value_json(m: &EffectMask) -> Value {
@@ -5237,7 +5226,7 @@ fn mask_value_json(m: &EffectMask) -> Value {
         "rotation": m.rotation,
         "soft": m.soft,
         "invert": m.invert,
-        "follow": m.follow.as_ref().map_or(Value::Null, follow_value_json),
+        "follow": m.follow.as_ref().map_or(Value::Null, super::placing::follow_json),
     })
 }
 
@@ -6525,12 +6514,7 @@ fn model_needs(wanted: Wanted) -> Vec<vidcut_av::models::Need> {
 }
 
 fn effect_mask_fold(ui: &mut egui::Ui, p: &Project, (n, e): (usize, &Effect), acts: &mut Vec<Act>) {
-    let shape_label = |s: Option<EffectMaskShape>| match s {
-        None => "None",
-        Some(EffectMaskShape::Polygon) => "Polygon",
-        Some(EffectMaskShape::Ellipse) => "Ellipse",
-        Some(EffectMaskShape::Rectangle) => "Rectangle",
-    };
+    let shape_label = |s: Option<EffectMaskShape>| s.map_or("None", EffectMaskShape::label);
     let paths = available_paths(p);
     fold(ui, (n, "Mask"), |ui| {
         let current = e.mask.as_ref();
@@ -6540,12 +6524,9 @@ fn effect_mask_fold(ui: &mut egui::Ui, p: &Project, (n, e): (usize, &Effect), ac
             .width(140.0)
             .selected_text(shape_label(shape))
             .show_ui(ui, |ui| {
-                for opt in [
-                    None,
-                    Some(EffectMaskShape::Polygon),
-                    Some(EffectMaskShape::Ellipse),
-                    Some(EffectMaskShape::Rectangle),
-                ] {
+                let options =
+                    std::iter::once(None).chain(EffectMaskShape::ALL.into_iter().map(Some));
+                for opt in options {
                     if ui
                         .selectable_label(shape == opt, shape_label(opt))
                         .clicked()

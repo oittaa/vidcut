@@ -401,25 +401,25 @@ impl Shaping {
         (w, h): (f64, f64),
     ) -> Self {
         let soft = (m.soft > 0.0).then_some(Softening::Gaussian(Mask::SOFT_GAUSSIAN * m.soft * w));
+        let empty = || Self {
+            figures: Vec::new(),
+            border: 0.0,
+            solid: true,
+            level: 1.0,
+            invert: m.invert,
+            soft,
+            beyond: false,
+            paint: PaintMode::Merge,
+            join: JoinStyle::Rounded,
+        };
         let base_center = [m.center[0] * w, m.center[1] * h];
         let base_turn = m.rotation.to_radians();
         let (from, to, scale, turn_delta) = match follow {
-            Some(fp) => match fp.params(frame, (w, h), [w / 2.0, h / 2.0]) {
+            Some(fp) => match fp.params(frame, (w, h), base_center) {
                 Some((from, to, s, deg)) => (from, to, s, deg.to_radians()),
-                None => {
-                    return Self {
-                        figures: Vec::new(),
-                        border: 0.0,
-                        solid: true,
-                        level: 1.0,
-                        invert: m.invert,
-                        soft,
-                        beyond: false,
-                        paint: PaintMode::Merge,
-                        join: JoinStyle::Rounded,
-                    };
-                }
+                None => return empty(),
             },
+            None if m.follow.as_ref().is_some_and(|f| f.active()) => return empty(),
             None => (base_center, base_center, 1.0, 0.0),
         };
         let moved = |[x, y]: [f64; 2]| {

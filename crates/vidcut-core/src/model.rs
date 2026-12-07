@@ -4006,7 +4006,7 @@ impl std::fmt::Debug for MotionPath {
     }
 }
 
-fn is_zero_pair(p: &[f64; 2]) -> bool {
+pub(crate) fn is_zero_pair(p: &[f64; 2]) -> bool {
     *p == [0.0, 0.0]
 }
 

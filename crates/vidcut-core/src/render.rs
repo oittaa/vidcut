@@ -1195,31 +1195,56 @@ fn mat2_inv([a, b, c, d]: [f64; 4]) -> Option<[f64; 4]> {
     (det.is_finite() && det.abs() > 1e-12).then_some([d / det, -b / det, -c / det, a / det])
 }
 
+struct WindowRef {
+    wb: [f64; 8],
+    jr_inv: Option<[f64; 4]>,
+}
+
+fn window_ref(
+    p: &Project,
+    fp: &FollowedPath,
+    (c, c_follow): (&Clip, Option<&FollowedPath>),
+    ref_t: i64,
+    (fw, fh): (f64, f64),
+) -> WindowRef {
+    let ref_follow = match c_follow {
+        Some(cf) if ref_t >= cf.first && ref_t < cf.first + cf.poses.len() as i64 => None,
+        _ => follow_for(
+            p,
+            c,
+            c.picture.as_ref().and_then(|pic| pic.follow.as_ref()),
+            ref_t,
+        ),
+    };
+    let wb = clip_window_back(p, c, ref_follow.as_ref().or(c_follow), ref_t, (fw, fh));
+    let ref_px = [fp.reference.center[0] * fw, fp.reference.center[1] * fh];
+    let jr_inv = jacobian_2x2(&wb, ref_px, (fw, fh)).and_then(mat2_inv);
+    WindowRef { wb, jr_inv }
+}
+
 fn follow_matrix_in_window(
     p: &Project,
     fp: &FollowedPath,
-    target: Option<(&Clip, Option<&FollowedPath>)>,
-    w: &GradeWindow,
+    target: Option<(&Clip, Option<&FollowedPath>, &WindowRef)>,
+    pinned_from: [f64; 2],
     (at, ref_t): (i64, i64),
     (fw, fh): (f64, f64),
 ) -> Option<[f64; 9]> {
-    let pinned_from = crate::window_key::shaped(w, [fw, fh]).middle;
     let m = fp.forward_from(at, (fw, fh), pinned_from)?;
-    let Some((c, c_follow)) = target else {
+    let Some((c, c_follow, wref)) = target else {
         return Some(crate::window_key::on_middle(&m, [fw, fh]));
     };
     let (from_px, to_px, s, deg) = fp.params(at, (fw, fh), pinned_from)?;
-    let wb_t = clip_window_back(p, c, c_follow, at, (fw, fh));
-    let wb_ref = match at == ref_t {
-        true => wb_t,
-        false => clip_window_back(p, c, c_follow, ref_t, (fw, fh)),
+    let wb_t = match at == ref_t {
+        true => wref.wb,
+        false => clip_window_back(p, c, c_follow, at, (fw, fh)),
     };
     let to_win = |wb: &[f64; 8], px: [f64; 2]| {
         let uv = crate::place::apply(wb, px);
         [uv[0] * fw, uv[1] * fh]
     };
     let from_w = match fp.relative {
-        true => to_win(&wb_ref, from_px),
+        true => to_win(&wref.wb, from_px),
         false => pinned_from,
     };
     let to_w = to_win(&wb_t, to_px);
@@ -1232,11 +1257,7 @@ fn follow_matrix_in_window(
     }
     let (sin, cos) = deg.to_radians().sin_cos();
     let lin = [s * cos, s * sin, -s * sin, s * cos];
-    let ref_px = [fp.reference.center[0] * fw, fp.reference.center[1] * fh];
-    let [a, b, c0, d] = match (
-        jacobian_2x2(&wb_t, to_px, (fw, fh)),
-        jacobian_2x2(&wb_ref, ref_px, (fw, fh)).and_then(mat2_inv),
-    ) {
+    let [a, b, c0, d] = match (jacobian_2x2(&wb_t, to_px, (fw, fh)), wref.jr_inv) {
         (Some(jt), Some(jr_inv)) => mat2_mul(mat2_mul(jt, lin), jr_inv),
         _ => lin,
     };
@@ -1244,6 +1265,17 @@ fn follow_matrix_in_window(
     let f = to_w[1] - c0 * from_w[0] - d * from_w[1];
     let mat = [a, b, e, c0, d, f, 0.0, 0.0, 1.0];
     Some(crate::window_key::on_middle(&mat, [fw, fh]))
+}
+
+pub fn follow_for(
+    p: &Project,
+    c: &Clip,
+    follow: Option<&PathFollow>,
+    at: i64,
+) -> Option<FollowedPath> {
+    let follow = follow.filter(|f| f.active())?;
+    let mut visited = HashSet::from([c.id.clone()]);
+    resolve_follow_inner(p, follow, (at, at + 1), c.start, true, &mut visited)
 }
 
 pub fn window_follow_matrix(
@@ -1260,15 +1292,20 @@ pub fn window_follow_matrix(
     let ref_t = follow.reference.unwrap_or(default_ref);
     let fp = resolve_follow(p, follow, (at, at + 1), default_ref, true)?;
     let frame = (f64::from(p.width().max(1)), f64::from(p.height().max(1)));
+    let pinned_from = crate::window_key::shaped(w, [frame.0, frame.1]).middle;
     let c_follow = clip.and_then(|c| {
-        let f = c.picture.as_ref()?.follow.as_ref().filter(|f| f.active())?;
-        let mut visited = HashSet::from([c.id.clone()]);
-        let lo = at.min(ref_t);
-        let hi = at.max(ref_t) + 1;
-        resolve_follow_inner(p, f, (lo, hi), c.start, true, &mut visited)
+        follow_for(
+            p,
+            c,
+            c.picture.as_ref().and_then(|pic| pic.follow.as_ref()),
+            at,
+        )
     });
-    let target = clip.map(|c| (c, c_follow.as_ref()));
-    follow_matrix_in_window(p, &fp, target, w, (at, ref_t), frame)
+    let wref = clip.map(|c| window_ref(p, &fp, (c, c_follow.as_ref()), ref_t, frame));
+    let target = clip
+        .zip(wref.as_ref())
+        .map(|(c, r)| (c, c_follow.as_ref(), r));
+    follow_matrix_in_window(p, &fp, target, pinned_from, (at, ref_t), frame)
 }
 
 pub fn resolve_grade_follows(
@@ -1297,8 +1334,13 @@ pub fn resolve_grade_follows(
             let Some(fp) = resolve_follow(p, follow, (span.0, end), ref_default, true) else {
                 continue;
             };
+            let pinned_from = crate::window_key::shaped(w, [frame.0, frame.1]).middle;
+            let wref = target.map(|t| window_ref(p, &fp, t, ref_t, frame));
+            let win_target = target.zip(wref.as_ref()).map(|((c, cf), r)| (c, cf, r));
             let matrices: Vec<Option<[f64; 9]>> = (span.0..end)
-                .map(|t| follow_matrix_in_window(p, &fp, target, w, (t, ref_t), frame))
+                .map(|t| {
+                    follow_matrix_in_window(p, &fp, win_target, pinned_from, (t, ref_t), frame)
+                })
                 .collect();
             if matrices.iter().any(Option::is_some) {
                 w.track = Some(WindowTrack {
@@ -1310,8 +1352,10 @@ pub fn resolve_grade_follows(
     }
 }
 
-pub fn attach_follows(p: &Project, c: &Clip, own: &mut Placed) {
-    let span = (c.start, c.end());
+pub fn attach_follows(p: &Project, c: &Clip, own: &mut Placed, span: (i64, i64)) {
+    if span.1 <= span.0 {
+        return;
+    }
     if let Some(follow) = own.picture.follow.as_ref().filter(|f| f.active()) {
         let mut visited = HashSet::from([c.id.clone()]);
         own.follow = resolve_follow_inner(p, follow, span, c.start, true, &mut visited);
@@ -1331,7 +1375,7 @@ pub fn attach_follows(p: &Project, c: &Clip, own: &mut Placed) {
             own.effect_follows.push((i, fp));
         }
     }
-    let key_first = c.content_at(c.start);
+    let key_first = c.content_at(span.0);
     let target = Some((c, own.follow.as_ref()));
     if let Some(g) = own.picture.grade.as_mut() {
         resolve_grade_follows(p, g, span, key_first, target);
@@ -3758,7 +3802,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                         .chain(fading.iter().map(|f| (f.frames, f.falling))),
                 );
                 let mut own_placed = Placed::of(c, own, run_of(c, nest.run));
-                attach_follows(&out, c, &mut own_placed);
+                attach_follows(&out, c, &mut own_placed, (c.start, c.end()));
                 let chain: Vec<Around> = std::iter::once(Around {
                     placed: own_placed,
                     held: w.shown.held,
@@ -4662,16 +4706,16 @@ impl VideoPlan<'_> {
         crate::place::map_of(v, own.or(self.p.scaling()), frame)
     }
 
-    fn finish_placed(&self, c: &Clip, placed: &mut [Placed]) {
+    fn finish_placed(&self, c: &Clip, placed: &mut [Placed], span: (i64, i64)) {
         if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
-            attach_follows(self.p, c, own);
+            attach_follows(self.p, c, own, span);
         }
     }
 
     fn picture(&self, c: &Clip, (nest, crossed): Nesting, x: i64, y: i64) -> Result<VideoPiece> {
         if c.adjustment {
             let mut placed = placed_of(c, nest, false, crossed, x);
-            self.finish_placed(c, &mut placed);
+            self.finish_placed(c, &mut placed, (x, y));
             return Ok(VideoPiece::Adjustment {
                 frames: y - x,
                 placed,
@@ -4698,7 +4742,7 @@ impl VideoPlan<'_> {
                 source_in: if keyed { c.source_in } else { 0 },
             };
             let mut placed = placed_of(c, nest, fills, crossed, x);
-            self.finish_placed(c, &mut placed);
+            self.finish_placed(c, &mut placed, (x, y));
             return Ok(VideoPiece::Generated {
                 frames: y - x,
                 picture: Generated::Title(Box::new(shown)),
@@ -4709,7 +4753,7 @@ impl VideoPlan<'_> {
         let drawn = c.generator.as_ref();
         if let Some(picture) = drawn.and_then(|g| Generated::of(g, c.content_at(x))) {
             let mut placed = placed_of(c, nest, fills, crossed, x);
-            self.finish_placed(c, &mut placed);
+            self.finish_placed(c, &mut placed, (x, y));
             return Ok(VideoPiece::Generated {
                 frames: y - x,
                 picture,
@@ -4733,7 +4777,7 @@ impl VideoPlan<'_> {
             own.mapped = self.mapped(c, m);
             let grade = c.picture.as_ref().and_then(|p| p.grade.as_ref());
             own.mattes = mattes_of(self.p, grade);
-            attach_follows(self.p, c, own);
+            attach_follows(self.p, c, own, (x, y));
         }
         Ok(VideoPiece::Source {
             media: c.media.clone(),

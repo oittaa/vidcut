@@ -468,7 +468,11 @@ fn fields(
 }
 
 fn path_label(o: &PathOption) -> String {
-    format!("{} - {} - {}", o.clip_name, o.node, o.pattern_name)
+    let base = format!("{} - {} - {}", o.clip_name, o.node, o.pattern_name);
+    match o.has_path {
+        true => base,
+        false => format!("{base} (Empty)"),
+    }
 }
 
 fn follow_controls(
