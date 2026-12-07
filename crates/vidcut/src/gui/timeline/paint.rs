@@ -63,12 +63,39 @@ impl Default for Wave {
 
 const NAME_BAND: f32 = 15.0;
 
+#[derive(Clone, Copy)]
+pub struct Pool<'a> {
+    media: &'a [Media],
+    index: &'a HashMap<String, usize>,
+}
+
+impl<'a> Pool<'a> {
+    pub fn new(p: &'a Project, index: &'a HashMap<String, usize>) -> Self {
+        Self {
+            media: &p.media,
+            index,
+        }
+    }
+
+    pub fn get(&self, id: &str) -> Option<&'a Media> {
+        self.index.get(id).and_then(|&i| self.media.get(i))
+    }
+}
+
+pub fn pool_index(p: &Project) -> HashMap<String, usize> {
+    p.media
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.id.clone(), i))
+        .collect()
+}
+
 pub struct Assets<'a> {
     pub waveforms: &'a HashMap<String, Arc<Waveform>>,
     pub tiles: Option<&'a Tiles>,
     pub missing: &'a HashSet<String>,
     pub transcribed: &'a HashSet<String>,
-    pub pool: &'a HashMap<&'a str, &'a Media>,
+    pub pool: Pool<'a>,
     pub titles: &'a HashMap<String, egui::TextureId>,
     pub keys: &'a [(String, i64)],
     pub audio_trim: &'a [String],
@@ -196,23 +223,40 @@ pub fn cache_line(painter: &Painter, rect: Rect, scale: &Scale, line: &[Part]) {
     }
 }
 
+fn hatch_mesh(r: Rect, phase: f32) -> egui::Mesh {
+    let h = r.height();
+    let start = phase + ((r.left() - h - phase) / HATCH).floor() * HATCH;
+    let mut mesh = egui::Mesh::default();
+    if !(r.width() > 0.0
+        && h > 0.0
+        && start.is_finite()
+        && r.right().is_finite()
+        && start < r.right())
+    {
+        return mesh;
+    }
+    let count = ((r.right() - start) / HATCH).ceil() as usize + 1;
+    mesh.vertices.reserve(count * 4);
+    mesh.indices.reserve(count * 6);
+    let mut k = start;
+    while k < r.right() {
+        let base = mesh.vertices.len() as u32;
+        mesh.colored_vertex(pos2(k + h, r.top()), TO_CACHE);
+        mesh.colored_vertex(pos2(k + 2.0 + h, r.top()), TO_CACHE);
+        mesh.colored_vertex(pos2(k + 2.0, r.bottom()), TO_CACHE);
+        mesh.colored_vertex(pos2(k, r.bottom()), TO_CACHE);
+        mesh.add_triangle(base, base + 1, base + 2);
+        mesh.add_triangle(base, base + 2, base + 3);
+        k += HATCH;
+    }
+    mesh
+}
+
 fn hatch(painter: &Painter, r: Rect, phase: f32) {
     painter.rect_filled(r, CornerRadius::ZERO, TO_CACHE.gamma_multiply(HATCH_UNDER));
-    let clipped = painter.with_clip_rect(r);
-    let h = r.height();
-    let mut k = phase + ((r.left() - h - phase) / HATCH).floor() * HATCH;
-    while k < r.right() {
-        clipped.add(egui::Shape::convex_polygon(
-            vec![
-                pos2(k, r.bottom()),
-                pos2(k + 2.0, r.bottom()),
-                pos2(k + 2.0 + h, r.top()),
-                pos2(k + h, r.top()),
-            ],
-            TO_CACHE,
-            Stroke::NONE,
-        ));
-        k += HATCH;
+    let mesh = hatch_mesh(r, phase);
+    if !mesh.is_empty() {
+        painter.with_clip_rect(r).add(egui::Shape::mesh(mesh));
     }
 }
 
@@ -550,7 +594,7 @@ fn sound(
     fps: Rational,
     (line, sound_only): (bool, bool),
 ) {
-    let media = assets.pool.get(c.media.as_str()).copied();
+    let media = assets.pool.get(c.media.as_str());
     let offline =
         assets.missing.contains(&c.media) || media.is_some_and(|m| m.removed) || c.is_offline();
     let tint = c.shown_color(media).and_then(theme::clip_color);
@@ -698,7 +742,7 @@ fn clip(
         rect.y_range(),
     )));
     let enabled = c.enabled && t.video_enabled;
-    let media = assets.pool.get(c.media.as_str()).copied();
+    let media = assets.pool.get(c.media.as_str());
     let offline =
         assets.missing.contains(&c.media) || media.is_some_and(|m| m.removed) || c.is_offline();
     let tint = c.shown_color(media).and_then(theme::clip_color);
@@ -1219,7 +1263,7 @@ struct Strip<'a> {
 
 impl<'a> Strip<'a> {
     fn of(painter: &Painter, rect: Rect, c: &Clip, assets: &Assets<'a>) -> Option<Self> {
-        let media = *assets.pool.get(c.media.as_str())?;
+        let media = assets.pool.get(c.media.as_str())?;
         let aspect = tiles::media_aspect(media).unwrap_or(16.0 / 9.0);
         let height = tiles::tile_height(rect.height() * painter.ctx().pixels_per_point());
         Some(Self {
@@ -1639,8 +1683,38 @@ pub(crate) fn marks(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn a_selected_edits_glow_is_strongest_at_the_start_of_each_pulse() {
         assert_eq!((super::pulse(super::PULSE) * 100.0).round(), 72.0);
+    }
+
+    #[test]
+    fn hatch_mesh_batches_every_stripe_into_one_quad_mesh() {
+        let r = Rect::from_min_max(pos2(0.0, 10.0), pos2(12.0, 13.0));
+        let mesh = hatch_mesh(r, 0.0);
+        assert_eq!((mesh.vertices.len(), mesh.indices.len()), (16, 24));
+        assert_eq!(
+            [
+                mesh.vertices[0].pos,
+                mesh.vertices[1].pos,
+                mesh.vertices[2].pos,
+                mesh.vertices[3].pos,
+            ],
+            [
+                pos2(-2.0, 10.0),
+                pos2(0.0, 10.0),
+                pos2(-3.0, 13.0),
+                pos2(-5.0, 13.0),
+            ]
+        );
+        assert_eq!(&mesh.indices[..6], &[0, 1, 2, 0, 2, 3]);
+    }
+
+    #[test]
+    fn hatch_mesh_is_empty_for_zero_width_rect() {
+        let r = Rect::from_min_max(pos2(10.0, 0.0), pos2(10.0, 3.0));
+        assert!(hatch_mesh(r, 10.0).is_empty());
     }
 }

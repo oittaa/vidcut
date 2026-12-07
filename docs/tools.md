@@ -218,7 +218,7 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
   - It exports a stretch at a bitrate (`qN`: constant quality), with `video.*` settings (`passes=2`).
   - It prints the bitrate that it reached, the time and the luma PSNR.
 
-**The AI models and HDR:** `cargo run --release -p vidcut-av --example hdr_models` (`hdr_check`).
+**The AI models and HDR:** `cargo run --release -p vidcut-av --features dev-tools --example hdr_models` (`hdr_check`).
 
 - It runs each AI model through two pipes: PQ or HLG, and SDR. Each model uses 32-bit float RGB.
 - Upscale makes 1920×1080 from 480×270. It compares the result with the real frame, and with Classic.
@@ -257,7 +257,7 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 
 **GPU compute and Magic Mask** (`crates/vidcut-av/examples/`):
 
-- `kernel_check` runs GPU compute and attention kernels against a 64-bit float CPU reference with NaN guard bands.
+- `kernel_check` runs GPU compute and attention kernels against a 64-bit float CPU reference with NaN guard bands (`--features dev-tools`).
 - `mask_bench [tiny|large|all] [--download] [--frames N] [--subjects 1|2] [--models DIR] [--compare]` times Magic Mask tracking on a synthetic 1280×720 scene.
   - It prints the adapter and active compute features, with no clip files needed.
   - `--compare` checks mask IoU against `VIDCUT_GPU_MATH=ref` and prints the steady-state frame time, FPS and IoU.

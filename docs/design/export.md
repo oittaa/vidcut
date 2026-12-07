@@ -447,7 +447,7 @@ Each mix occurs in the timeline color space ([spec D50](../spec/dissolves.md#dec
   - Each layer, title and subtitle goes there as in the viewer.
   - Why: a color above 1 or below 0 stays between the layers ([spec D75](../spec/transform.md#decisions)).
 - `fs_lut` then runs the output LUT on `Wide` (`VideoFrames::with_output_lut`, [the LUT files](README.md#lut-files)). A black piece of the plan goes through it too. The render cache holds no output LUT.
-- Then `fs_encode` writes each plane of the encoder's pixel format from `Wide` (`Screen::encoded`).
+- Then `fs_encode` writes each plane of the encoder's pixel format from `Wide` (`Screen::encoded`, `Screen::draw_pending`).
   - It converts the timeline colors to the colors of the output. An SDR output is BT.709 and an HDR output is BT.2020.
   - A YUV output is in limited range. An RGB output is in full range, and its tags say so (`color::tag_frame`).
   - HDR to SDR tone-maps with the math of the viewer's `fs_screen`.
@@ -469,7 +469,7 @@ To the encoder:
   - Two shared buffers take turns. Before a draw uses a buffer again, it makes the copy of that buffer's last frame if the writer has not made it yet.
   - Why: the decode and the draw of a frame do not wait for the copy of the frame before it. The draw never waits for the writer thread.
 - With VideoToolbox and GPU decoding, the encoder takes frames of the decoder's device. `fs_encode_unorm` draws the planes into the IOSurface of the frame (`Sink::Surface`).
-- The other encoders take frames in memory. wgpu reads the planes back (`Sink::Memory`).
+- The other encoders take frames in memory. wgpu reads the planes back (`Sink::Memory`), or queues readback on `vidcut-readback` (`Sink::QueuedMemory`, `screen::filled`).
   - VA-API frames, and AMF frames on the decoder's Direct3D 11 device, then go up to the encoder's device (`Upload`).
 - When a hand-off to the encoder fails, the frames go through memory to the end of the export. The report tells why (`through_memory`).
 - Why: a frame stays in GPU memory from the decoder to the encoder where this is possible (AGENTS.md rule 9).
@@ -1746,7 +1746,7 @@ The composition of a picture ([spec §8.19](../spec/compositions.md#819-composit
   - With tone mapping, the light goes to the spare texture first. `cs_sky_light` adds the logarithms of the light in each block of 16 × 16 pixels.
   - `cs_sky_light_sum` adds the sums of the blocks. `fs_sky_tone` then divides by the count of pixels and applies the tone map.
   - `place::masked` then adds the masks and the Blend.
-- `Working.masks` holds the masks of a tool, a `place::Masks`. Its shapes come from `Composition::masks_of`. A mask with `pass_through` is left out. `Merging.masks` holds the masks of a Merge in the same way.
+- `Working.masks` holds the masks of a tool, a `place::Masks`. Its shapes come from `Composition::masks_on`. A mask with `pass_through` is left out. `Merging.masks` holds the masks of a Merge in the same way.
   - A picture on the effect mask of a tool gives `Masks.picture`, a `place::Picturing`: the register of that picture, its Channel, its range and its Clip.
   - `Composition::mask_picture` names that node, and `Composition::picture_order` runs it first and counts it as a read. A node that gives no picture there gives a clear register.
   - `place::Shaping` holds one mask in the pixels of the picture: a `place::Figure` for each place of the mask, its border, Solid, Level and Invert.

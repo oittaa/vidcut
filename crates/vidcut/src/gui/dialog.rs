@@ -253,3 +253,98 @@ pub(super) fn main_button_ui(ui: &mut egui::Ui, label: &str, enabled: bool) -> e
     let button = egui::Button::new(RichText::new(label).color(c.selected_text)).fill(c.selection);
     ui.add_enabled(enabled, button)
 }
+
+pub(super) struct NamePrompt<'a> {
+    pub title: &'a str,
+    pub form_id: &'a str,
+    pub ok: &'a str,
+    pub empty_why: Option<&'a str>,
+}
+
+pub(super) fn select_all(
+    ctx: &egui::Context,
+    mut state: egui::text_edit::TextEditState,
+    id: egui::Id,
+    text: &str,
+) {
+    let all = egui::text::CCursorRange::two(
+        egui::text::CCursor::new(0),
+        egui::text::CCursor::new(text.chars().count()),
+    );
+    state.cursor.set_char_range(Some(all));
+    state.store(ctx, id);
+}
+
+pub(super) fn focused_line(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    focus: &mut bool,
+    width: f32,
+) -> Option<bool> {
+    let output = egui::TextEdit::singleline(text)
+        .desired_width(width)
+        .show(ui);
+    let edit = output.response;
+    if *focus {
+        edit.request_focus();
+        select_all(ui.ctx(), output.state, edit.id, text);
+        *focus = false;
+    }
+    edit.lost_focus()
+        .then(|| ui.input(|i| i.key_pressed(egui::Key::Enter)))
+}
+
+pub(super) fn search_line(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    focus: &mut bool,
+    width: f32,
+) -> bool {
+    let output = egui::TextEdit::singleline(text)
+        .desired_width(width)
+        .show(ui);
+    let edit = output.response;
+    if !edit.has_focus() {
+        edit.request_focus();
+    }
+    if *focus {
+        select_all(ui.ctx(), output.state, edit.id, text);
+        *focus = false;
+    }
+    edit.changed()
+}
+
+pub(super) fn name_window(
+    ctx: &egui::Context,
+    prompt: NamePrompt<'_>,
+    text: &mut String,
+    focus: &mut bool,
+    extra: impl FnOnce(&mut egui::Ui, &mut String),
+) -> Option<bool> {
+    let (mut open, mut ok) = (true, false);
+    let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    window(ctx, prompt.title, &mut open, |ui| {
+        let mut enter = false;
+        form(ui, prompt.form_id, |ui| {
+            row(ui, "Name", |ui| {
+                enter = focused_line(ui, text, focus, 260.0) == Some(true);
+            });
+            extra(ui, text);
+        });
+        let named = !text.trim().is_empty();
+        footer(ui, |ui| {
+            ok = main_button(ui, prompt.ok, named) || (enter && named);
+            cancel |= ui.button("Cancel").clicked();
+            if !named && let Some(why_text) = prompt.empty_why {
+                why(ui, why_text);
+            }
+        });
+    });
+    if ok {
+        Some(true)
+    } else if cancel || !open {
+        Some(false)
+    } else {
+        None
+    }
+}

@@ -63,7 +63,7 @@ impl Open {
     }
 }
 
-fn attribute(rest: &str, key: &str) -> Option<String> {
+pub(crate) fn attribute(rest: &str, key: &str) -> Option<String> {
     let lower = rest.to_ascii_lowercase();
     let wanted = format!("{key}=");
     let mut from = 0;

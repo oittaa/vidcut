@@ -395,7 +395,7 @@ fn conversion(from: u64, to: u64) -> Option<Vec<f32>> {
     Some(m)
 }
 
-fn mono_gains(to: u64, law: PanLaw, pan: f64) -> Vec<f32> {
+fn mono_gains_into(to: u64, law: PanLaw, pan: f64, out: &mut [f32; 64]) -> usize {
     let c = ffi::AV_CH_FRONT_CENTER;
     let none = f64::NEG_INFINITY;
     let (left, right, center) = if to & c == 0 {
@@ -408,18 +408,29 @@ fn mono_gains(to: u64, law: PanLaw, pan: f64) -> Vec<f32> {
             false => (none, side, center),
         }
     };
-    let gain = |s: u64| {
-        if s == ffi::AV_CH_FRONT_LEFT {
+    let mut n = 0;
+    let mut rem = to;
+    while rem != 0 {
+        let bit = rem.isolate_lowest_one();
+        rem ^= bit;
+        out[n] = if bit == ffi::AV_CH_FRONT_LEFT {
             decibels(left)
-        } else if s == ffi::AV_CH_FRONT_RIGHT {
+        } else if bit == ffi::AV_CH_FRONT_RIGHT {
             decibels(right)
-        } else if s == c {
+        } else if bit == c {
             decibels(center)
         } else {
             0.0
-        }
-    };
-    bits(to).into_iter().map(gain).collect()
+        };
+        n += 1;
+    }
+    n
+}
+
+fn mono_gains(to: u64, law: PanLaw, pan: f64) -> Vec<f32> {
+    let mut buf = [0.0f32; 64];
+    let n = mono_gains_into(to, law, pan, &mut buf);
+    buf[..n].to_vec()
 }
 
 fn aimed(from: u64, to: u64, law: PanLaw, pan: f64) -> Option<Vec<f32>> {
@@ -957,6 +968,7 @@ struct Paced {
     next: i64,
     bound: i64,
     made: Vec<f32>,
+    scratch: Vec<f32>,
     cursor: usize,
     drop: usize,
 }
@@ -979,6 +991,7 @@ impl Paced {
             next,
             bound,
             made: Vec::new(),
+            scratch: Vec::new(),
             cursor: 0,
             drop,
         }
@@ -1000,6 +1013,7 @@ impl Paced {
             next,
             bound,
             made: Vec::new(),
+            scratch: Vec::new(),
             cursor: 0,
             drop,
         }
@@ -1021,35 +1035,40 @@ impl Paced {
             out.resize(out.len() + n * ch, 0.0);
             return Ok(());
         }
-        let mut read = Vec::new();
         while (self.made.len() - self.cursor) / ch < n + self.drop {
-            read.clear();
+            self.scratch.clear();
             let chunk = (rate / 10).max(1) as i64;
             if self.speed > 0.0 {
                 let len = chunk.min(self.bound - self.next).max(0) as usize;
-                source.read(len, &mut read)?;
+                source.read(len, &mut self.scratch)?;
                 self.next += len as i64;
-                read.resize(read.len().max(chunk as usize * ch), 0.0);
+                self.scratch
+                    .resize(self.scratch.len().max(chunk as usize * ch), 0.0);
             } else {
                 let from = (self.next - back_samples(rate)).max(self.bound).max(0);
                 let len = (self.next - from) as usize;
                 if len == 0 {
-                    read.resize(chunk as usize * ch, 0.0);
+                    self.scratch.resize(chunk as usize * ch, 0.0);
                 } else {
                     source.reposition(self.origin + from as f64 / f64::from(rate))?;
-                    source.read(len, &mut read)?;
-                    let frames: Vec<f32> = read.chunks_exact(ch).rev().flatten().copied().collect();
-                    read = frames;
+                    source.read(len, &mut self.scratch)?;
+                    let count = self.scratch.len() / ch;
+                    for i in 0..count / 2 {
+                        let (a, b) = (i * ch, (count - 1 - i) * ch);
+                        for c in 0..ch {
+                            self.scratch.swap(a + c, b + c);
+                        }
+                    }
                     self.next = from;
                 }
             }
             match self.stretch.as_mut() {
                 Some(s) => {
-                    for block in s.push(&read) {
+                    for block in s.push(&self.scratch) {
                         self.made.extend_from_slice(&block.samples);
                     }
                 }
-                None => self.made.extend_from_slice(&read),
+                None => self.made.extend_from_slice(&self.scratch),
             }
         }
         self.cursor += std::mem::take(&mut self.drop) * ch;
@@ -1772,7 +1791,7 @@ impl Sent {
 
 enum Fx {
     Denoise(Box<Denoiser>),
-    Reverb(Box<Reverberator>),
+    Reverb(Box<Reverberator>, Vec<f32>),
     Plugin(Box<HostedPlugin>),
 }
 
@@ -1790,7 +1809,7 @@ impl Inserted {
                 Some(Fx::Denoise(Box::new(Denoiser::new(*n, rate, channels))))
             }
             Insert::Reverb(r) => {
-                Reverberator::new(*r, rate, channels).map(|r| Fx::Reverb(Box::new(r)))
+                Reverberator::new(*r, rate, channels).map(|r| Fx::Reverb(Box::new(r), Vec::new()))
             }
             Insert::Plugin(p) => Some(Fx::Plugin(Box::new(HostedPlugin::open(
                 p,
@@ -1914,12 +1933,13 @@ impl Mixed {
         }
     }
 
-    fn pans(&self, from: i64, n: usize) -> Vec<f64> {
+    fn fill_pans(&self, from: i64, n: usize, out: &mut Vec<f64>) {
+        out.clear();
         match &self.pan_curve {
-            Some(c) => (0..n.div_ceil(PAN_STEP))
-                .map(|k| c.at(from + (k * PAN_STEP) as i64))
-                .collect(),
-            None => vec![self.pan],
+            Some(c) => {
+                out.extend((0..n.div_ceil(PAN_STEP)).map(|k| c.at(from + (k * PAN_STEP) as i64)))
+            }
+            None => out.push(self.pan),
         }
     }
 
@@ -1996,11 +2016,11 @@ impl Mixed {
 
     fn process(&mut self, sum: &mut [f32]) -> Result<()> {
         let key = match self.key.as_mut() {
-            Some((_, key)) => Some(key.read(sum.len() / self.channels)?),
+            Some((_, key)) => Some(key.read_slice(sum.len() / self.channels)?),
             None => None,
         };
         if let Some((_, dynamics)) = self.dynamics.as_mut() {
-            dynamics.run_keyed(sum, key.as_deref());
+            dynamics.run_keyed(sum, key);
         }
         if let Some(filter) = self.filter.as_mut() {
             filter.run(sum);
@@ -2034,15 +2054,17 @@ fn feed_into(
     let ch = strip.channels;
     match &fed.placing {
         Placing::Panned(mask) => {
+            let mut gains = [0.0f32; 64];
             let blocks = sum
                 .chunks(PAN_STEP)
                 .zip(into.chunks_mut(PAN_STEP * fed.channels));
             for (k, (block, out)) in blocks.enumerate() {
                 let at = track_at(k) + pans.get(k).copied().unwrap_or(0.0);
-                let gains = mono_gains(*mask, strip.law, at);
+                let count = mono_gains_into(*mask, strip.law, at, &mut gains);
+                let gains = &gains[..count];
                 for (s, frame) in block.iter().zip(out.chunks_exact_mut(fed.channels)) {
                     let s = s * gain;
-                    for (o, g) in frame.iter_mut().zip(&gains) {
+                    for (o, g) in frame.iter_mut().zip(gains) {
                         *o += s * g;
                     }
                 }
@@ -2088,11 +2110,30 @@ fn feed_into(
     }
 }
 
+#[derive(Default)]
+struct StripScratch {
+    sum: Vec<f32>,
+    pans: Vec<f64>,
+}
+
+#[derive(Default)]
+struct MixScratch {
+    unrouted: Vec<f32>,
+    lane_out: Vec<f32>,
+    trims: Vec<f32>,
+    tops: Vec<f32>,
+    sums: Vec<Vec<f32>>,
+    strips: Vec<StripScratch>,
+    track_pans: Vec<f64>,
+    tracks: Vec<Vec<f32>>,
+}
+
 struct Feed<'a> {
     lanes: &'a mut [Lane],
     strips: &'a mut [Mixed],
     strip_of: &'a [Option<usize>],
     trims: &'a [f32],
+    scratch: &'a mut [StripScratch],
     rate: u32,
 }
 
@@ -2108,16 +2149,18 @@ impl Feed<'_> {
         }
         for c in b + 1..self.strips.len() {
             if self.strips[c].into == Some(b) {
-                let (mut inner, pans, gain) = self.pull(c, n)?;
-                scale(&mut inner, gain);
+                let gain = self.pull(c, n)?;
+                scale(&mut self.scratch[c].sum, gain);
+                let inner = &self.scratch[c].sum;
+                let pans = &self.scratch[c].pans;
                 let strip = &self.strips[c];
                 match &strip.up {
                     Some(fed) => {
                         let own = std::slice::from_ref(&strip.pan);
-                        feed_into(&inner, strip, fed, (own, &pans), 1.0, sum);
+                        feed_into(inner, strip, fed, (own, pans), 1.0, sum);
                     }
                     None => {
-                        for (o, s) in sum.iter_mut().zip(&inner) {
+                        for (o, s) in sum.iter_mut().zip(inner) {
                             *o += *s;
                         }
                     }
@@ -2127,19 +2170,18 @@ impl Feed<'_> {
         Ok(())
     }
 
-    fn pans(&self, b: usize, n: usize) -> Vec<f64> {
+    fn fill_pans(&self, b: usize, n: usize, out: &mut Vec<f64>) {
+        out.clear();
         let strip = &self.strips[b];
         if !strip.routed {
-            return Vec::new();
+            return;
         }
-        (0..n.div_ceil(PAN_STEP))
-            .map(|k| {
-                let at = strip.at + (k * PAN_STEP) as i64;
-                (strip.lanes.iter())
-                    .find_map(|&l| self.lanes.get(l)?.pan_at(at))
-                    .unwrap_or(0.0)
-            })
-            .collect()
+        out.extend((0..n.div_ceil(PAN_STEP)).map(|k| {
+            let at = strip.at + (k * PAN_STEP) as i64;
+            (strip.lanes.iter())
+                .find_map(|&l| self.lanes.get(l)?.pan_at(at))
+                .unwrap_or(0.0)
+        }));
     }
 
     fn levelled(&mut self, b: usize, n: usize, sum: &mut Vec<f32>) -> Result<()> {
@@ -2165,11 +2207,11 @@ impl Feed<'_> {
         };
         match last.run.as_mut() {
             Some(Fx::Denoise(d)) => d.read(n, out, |hop, part| self.inserted(b, rest, hop, part)),
-            Some(Fx::Reverb(r)) => {
-                let mut part = Vec::new();
-                self.inserted(b, rest, n, &mut part)?;
-                r.run(&mut part);
-                out.extend(part);
+            Some(Fx::Reverb(r, part)) => {
+                part.clear();
+                self.inserted(b, rest, n, part)?;
+                r.run(part);
+                out.extend_from_slice(part);
                 Ok(())
             }
             Some(Fx::Plugin(p)) => p.read(n, out, |hop, part| self.inserted(b, rest, hop, part)),
@@ -2177,21 +2219,25 @@ impl Feed<'_> {
         }
     }
 
-    fn pull(&mut self, b: usize, n: usize) -> Result<(Vec<f32>, Vec<f64>, f32)> {
-        let pans = self.pans(b, n);
+    fn pull(&mut self, b: usize, n: usize) -> Result<f32> {
+        let mut pans = std::mem::take(&mut self.scratch[b].pans);
+        self.fill_pans(b, n, &mut pans);
         self.strips[b].at += n as i64;
-        let mut sum = Vec::new();
+        let mut sum = std::mem::take(&mut self.scratch[b].sum);
+        sum.clear();
         let mut inserts = std::mem::take(&mut self.strips[b].inserts);
         let read = self.inserted(b, &mut inserts, n, &mut sum);
         self.strips[b].inserts = inserts;
-        read?;
+        let processed = read.and_then(|()| self.strips[b].process(&mut sum));
+        self.scratch[b].sum = sum;
+        self.scratch[b].pans = pans;
+        processed?;
         let trim = if self.strips[b].top == b {
             self.trims[b]
         } else {
             1.0
         };
-        self.strips[b].process(&mut sum)?;
-        Ok((sum, pans, self.strips[b].gain * trim))
+        Ok(self.strips[b].gain * trim)
     }
 }
 
@@ -2228,6 +2274,7 @@ pub struct AudioMix {
     channels: u16,
     gain: f32,
     declick: i64,
+    scratch: MixScratch,
 }
 
 impl AudioMix {
@@ -2258,6 +2305,7 @@ impl AudioMix {
             channels,
             gain: 1.0,
             declick,
+            scratch: MixScratch::default(),
         }
     }
 
@@ -2277,7 +2325,7 @@ impl AudioMix {
         let mut left = plan.fps.frame_to_sample(plan.lead, self.rate);
         while left > 0 {
             let n = left.min(LEAD_READ);
-            self.read_tracks(n as usize)?;
+            self.mix(n as usize, None)?;
             left -= n;
         }
         Ok(())
@@ -2352,40 +2400,56 @@ impl AudioMix {
         }
     }
 
-    fn through_buses(&self, mut sums: Vec<Vec<f32>>, unrouted: &[f32]) -> Vec<Vec<f32>> {
+    fn through_buses(&mut self, n: usize) {
         let ch = usize::from(self.channels);
         let out = &self.buses[self.out];
         add_converted(
-            unrouted,
+            &self.scratch.unrouted,
             ch,
-            &mut sums[self.out],
+            &mut self.scratch.sums[self.out],
             out.channels,
             self.from_mix.as_deref(),
         );
         for &k in &self.order {
-            let mut sum = std::mem::take(&mut sums[k]);
+            let mut sum = std::mem::take(&mut self.scratch.sums[k]);
             let bus = &self.buses[k];
             scale(&mut sum, bus.gain);
             for (t, m) in &bus.outputs {
                 let into = self.buses[*t].channels;
-                add_converted(&sum, bus.channels, &mut sums[*t], into, m.as_deref());
+                add_converted(
+                    &sum,
+                    bus.channels,
+                    &mut self.scratch.sums[*t],
+                    into,
+                    m.as_deref(),
+                );
             }
-            sums[k] = sum;
+            self.scratch.sums[k] = sum;
         }
-        let n = unrouted.len() / ch.max(1);
-        let mut mixed = vec![0.0f32; unrouted.len()];
-        let from = &sums[self.out];
-        add_converted(from, out.channels, &mut mixed, ch, self.to_mix.as_deref());
-        let mut tracks = vec![mixed];
-        for e in &self.extras {
+        let tracks = &mut self.scratch.tracks;
+        tracks[0].clear();
+        tracks[0].resize(self.scratch.unrouted.len(), 0.0);
+        add_converted(
+            &self.scratch.sums[self.out],
+            out.channels,
+            &mut tracks[0],
+            ch,
+            self.to_mix.as_deref(),
+        );
+        for (track, e) in tracks[1..].iter_mut().zip(&self.extras) {
             let into = usize::from(e.channels);
-            let mut track = vec![0.0f32; n * into];
+            track.clear();
+            track.resize(n * into, 0.0);
             if let Some(b) = self.buses.get(e.bus) {
-                add_converted(&sums[e.bus], b.channels, &mut track, into, e.to.as_deref());
+                add_converted(
+                    &self.scratch.sums[e.bus],
+                    b.channels,
+                    track,
+                    into,
+                    e.to.as_deref(),
+                );
             }
-            tracks.push(track);
         }
-        tracks
     }
 
     fn arrange(&mut self, strips: &[Strip], buses: &[BusMix], out: usize) {
@@ -2595,121 +2659,156 @@ impl AudioMix {
         }
     }
 
-    fn mix(&mut self, n: usize, mut peaks: Option<&mut [f32]>) -> Result<Vec<Vec<f32>>> {
+    fn mix(&mut self, n: usize, mut peaks: Option<&mut [f32]>) -> Result<()> {
         let ch = usize::from(self.channels);
         let mask = channel_layout(self.channels).bits();
-        let mut out = vec![0.0f32; n * ch];
-        let mut lane_out = vec![0.0f32; if peaks.is_some() { n * ch } else { 0 }];
+        let out_len = n * ch;
+        self.scratch.unrouted.clear();
+        self.scratch.unrouted.resize(out_len, 0.0);
+        if peaks.is_some() {
+            self.scratch.lane_out.resize(out_len, 0.0);
+        }
         for (i, lane) in self.lanes.iter_mut().enumerate() {
             if self.strip_of.get(i).copied().flatten().is_some() {
                 continue;
             }
             match peaks.as_deref_mut() {
-                None => lane.mix_into(&mut out, self.rate, mask)?,
+                None => lane.mix_into(&mut self.scratch.unrouted, self.rate, mask)?,
                 Some(peaks) => {
-                    lane_out.fill(0.0);
-                    lane.mix_into(&mut lane_out, self.rate, mask)?;
-                    add_peaked(&lane_out, &mut out, &mut peaks[i * ch..(i + 1) * ch]);
+                    self.scratch.lane_out.fill(0.0);
+                    lane.mix_into(&mut self.scratch.lane_out, self.rate, mask)?;
+                    add_peaked(
+                        &self.scratch.lane_out,
+                        &mut self.scratch.unrouted,
+                        &mut peaks[i * ch..(i + 1) * ch],
+                    );
                 }
             }
         }
-        let mut trims = vec![1.0f32; self.strips.len()];
+        self.scratch.trims.clear();
+        self.scratch.trims.resize(self.strips.len(), 1.0);
         for (lane, bus) in self.lanes.iter().zip(&self.strip_of) {
             if let Some(b) = *bus {
-                trims[self.strips[b].top] = lane.trim;
+                self.scratch.trims[self.strips[b].top] = lane.trim;
             }
         }
-        let mut tops = vec![0.0f32; self.strips.len() * ch];
-        let mut sums: Vec<Vec<f32>> = (self.buses.iter())
-            .map(|b| vec![0.0f32; n * b.channels])
-            .collect();
+        self.scratch.tops.clear();
+        self.scratch.tops.resize(self.strips.len() * ch, 0.0);
+        self.scratch.sums.resize_with(self.buses.len(), Vec::new);
+        for (sum, b) in self.scratch.sums.iter_mut().zip(&self.buses) {
+            sum.clear();
+            sum.resize(n * b.channels, 0.0);
+        }
+        self.scratch
+            .strips
+            .resize_with(self.strips.len(), StripScratch::default);
         let mut feed = Feed {
             lanes: &mut self.lanes,
             strips: &mut self.strips,
             strip_of: &self.strip_of,
-            trims: &trims,
+            trims: &self.scratch.trims,
+            scratch: &mut self.scratch.strips,
             rate: self.rate,
         };
         for b in 0..feed.strips.len() {
             if feed.strips[b].into.is_some_and(|up| up < b) {
                 continue;
             }
-            let (mut sum, pans, gain) = feed.pull(b, n)?;
+            let gain = feed.pull(b, n)?;
             let strip = &feed.strips[b];
+            let sum = &mut feed.scratch[b].sum;
+            let pans = &feed.scratch[b].pans;
             let from = strip.at - n as i64;
-            let track = strip.pans(from, n);
+            strip.fill_pans(from, n, &mut self.scratch.track_pans);
+            let track = &self.scratch.track_pans;
             for sent in strip.sends.iter().filter(|s| s.pre) {
                 feed_into(
-                    &sum,
+                    sum,
                     strip,
                     &sent.fed,
-                    sent.aim(&track, &pans),
+                    sent.aim(track, pans),
                     sent.gain,
-                    &mut sums[sent.fed.to],
+                    &mut self.scratch.sums[sent.fed.to],
                 );
             }
-            if strip.muted || (strip.silent && trims[strip.top] == 1.0) {
+            if strip.muted || (strip.silent && self.scratch.trims[strip.top] == 1.0) {
                 continue;
             }
-            scale(&mut sum, gain);
-            strip.automate(&mut sum, from);
-            let peaks = &mut tops[b * ch..(b + 1) * ch];
-            if sums.is_empty() {
-                add_peaked(&sum, &mut out, peaks);
+            scale(sum, gain);
+            strip.automate(sum, from);
+            let strip_peaks = &mut self.scratch.tops[b * ch..(b + 1) * ch];
+            if self.scratch.sums.is_empty() {
+                add_peaked(sum, &mut self.scratch.unrouted, strip_peaks);
                 continue;
             }
-            peaked(&sum, strip.channels, peaks);
+            peaked(sum, strip.channels, strip_peaks);
             for fed in &strip.outputs {
-                feed_into(&sum, strip, fed, (&track, &pans), 1.0, &mut sums[fed.to]);
+                feed_into(
+                    sum,
+                    strip,
+                    fed,
+                    (track, pans),
+                    1.0,
+                    &mut self.scratch.sums[fed.to],
+                );
             }
             for sent in strip.sends.iter().filter(|s| !s.pre) {
                 feed_into(
-                    &sum,
+                    sum,
                     strip,
                     &sent.fed,
-                    sent.aim(&track, &pans),
+                    sent.aim(track, pans),
                     sent.gain,
-                    &mut sums[sent.fed.to],
+                    &mut self.scratch.sums[sent.fed.to],
                 );
             }
         }
-        let mut tracks = match sums.is_empty() {
-            true => std::iter::once(out)
-                .chain(
-                    self.extras
-                        .iter()
-                        .map(|e| vec![0.0; n * usize::from(e.channels)]),
-                )
-                .collect(),
-            false => self.through_buses(sums, &out),
-        };
+        self.scratch
+            .tracks
+            .resize_with(1 + self.extras.len(), Vec::new);
+        if self.buses.is_empty() {
+            std::mem::swap(&mut self.scratch.tracks[0], &mut self.scratch.unrouted);
+            for (track, e) in self.scratch.tracks[1..].iter_mut().zip(&self.extras) {
+                track.clear();
+                track.resize(n * usize::from(e.channels), 0.0);
+            }
+        } else {
+            self.through_buses(n);
+        }
         if let Some(peaks) = peaks {
             for bus in &self.strips {
-                let top = &tops[bus.top * ch..(bus.top + 1) * ch];
+                let top = &self.scratch.tops[bus.top * ch..(bus.top + 1) * ch];
                 for &lane in &bus.lanes {
                     peaks[lane * ch..(lane + 1) * ch].copy_from_slice(top);
                 }
             }
         }
         let gains = std::iter::once(self.gain).chain(self.extras.iter().map(|e| e.gain));
-        for (track, gain) in tracks.iter_mut().zip(gains) {
+        for (track, gain) in self.scratch.tracks.iter_mut().zip(gains) {
             scale(track, gain);
         }
-        Ok(tracks)
+        Ok(())
+    }
+
+    fn read_slice(&mut self, n: usize) -> Result<&[f32]> {
+        self.mix(n, None)?;
+        Ok(&self.scratch.tracks[0])
     }
 
     pub fn read_metered(&mut self, n: usize) -> Result<(Vec<f32>, Vec<f32>)> {
         let mut peaks = vec![0.0f32; self.lanes.len() * usize::from(self.channels)];
-        let out = self.mix(n, Some(&mut peaks))?.swap_remove(0);
-        Ok((out, peaks))
+        self.mix(n, Some(&mut peaks))?;
+        Ok((self.scratch.tracks[0].clone(), peaks))
     }
 
     pub fn read(&mut self, n: usize) -> Result<Vec<f32>> {
-        Ok(self.mix(n, None)?.swap_remove(0))
+        self.mix(n, None)?;
+        Ok(self.scratch.tracks[0].clone())
     }
 
     pub fn read_tracks(&mut self, n: usize) -> Result<Vec<Vec<f32>>> {
-        self.mix(n, None)
+        self.mix(n, None)?;
+        Ok(self.scratch.tracks.clone())
     }
 }
 
@@ -3196,5 +3295,53 @@ mod tests {
             .unwrap()
             .0;
         assert_eq!(peak_frame, 100);
+    }
+
+    #[test]
+    fn reused_scratch_buffers_match_single_read_across_varying_chunk_sizes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mono = dir.path().join("mono.wav");
+        let stereo = dir.path().join("stereo.wav");
+        wav(&mono, 1, 0.25);
+        wav(&stereo, 2, 0.5);
+        let mk_strip = |lane: usize, format: TrackFormat, pan: f64| Strip {
+            lanes: vec![lane],
+            into: None,
+            leveler: None,
+            inserts: Vec::new(),
+            dynamics: None,
+            key: None,
+            equalizer: None,
+            pan,
+            law: PanLaw::Stereo,
+            gain_db: 0.0,
+            format: Some(format),
+            outputs: vec![0],
+            sends: vec![],
+            muted: false,
+            fader: None,
+            pan_curve: None,
+            mute: None,
+        };
+        let buses = [bus(TrackFormat::Stereo, 0.0, false, vec![])];
+        let strips = [
+            mk_strip(0, TrackFormat::Mono, -50.0),
+            mk_strip(1, TrackFormat::Stereo, 0.0),
+        ];
+        let mk = || {
+            let mut m = AudioMix::new(&[vec![piece(&mono)], vec![piece(&stereo)]], RATE, 2, 0);
+            m.arrange(&strips, &buses, 0);
+            m.add_tracks(&[(0, 2)]);
+            m
+        };
+        let whole = mk().read_tracks(1024).unwrap();
+        let mut chunked = mk();
+        let mut got = vec![Vec::new(), Vec::new()];
+        for n in [137, 512, 375] {
+            let part = chunked.read_tracks(n).unwrap();
+            got[0].extend_from_slice(&part[0]);
+            got[1].extend_from_slice(&part[1]);
+        }
+        assert_eq!(got, whole);
     }
 }

@@ -731,6 +731,7 @@ pub(crate) fn encode_plan(
         let mut frames =
             crate::export::video::VideoFrames::new(&plan.video, fps, w, h, pixel, plan.colors)
                 .encode_on(handoff)
+                .deferred_memory()
                 .with_timeline(plan.colors);
         if let Some(d) = decoder {
             frames = frames.decode_on(d.clone());
@@ -976,7 +977,10 @@ impl<'a> Writer<'a> {
         picture.set_kind(ffmpeg::picture::Type::None);
         unsafe { (*picture.as_mut_ptr()).duration = dur };
         let mut picture = match &self.upload {
-            Some(up) if Place::of(&picture) == Place::Memory => up.upload(&picture)?,
+            Some(up) if Place::of(&picture) == Place::Memory => {
+                crate::screen::filled(&mut picture)?;
+                up.upload(&picture)?
+            }
             _ => picture,
         };
         picture.set_pts(Some(pts));
@@ -1035,7 +1039,7 @@ fn encode_into(
         _ => video.pixel,
     };
     let mut drawer = match Drawer::new(handoff) {
-        Ok(drawer) => drawer,
+        Ok(drawer) => drawer.deferred_memory(),
         Err(e) => return Err(Failed::Encoding(writer.abandon(e))),
     };
     let mut maker = Maker::new(

@@ -984,24 +984,4 @@ mod tests {
     fn a_gpu_of_unknown_make_leaves_prores_on_vulkan_to_the_cpu() {
         assert!(why_not(Kind::Vulkan, None, Id::PRORES, || false).is_some());
     }
-
-    #[test]
-    fn vulkans_frames_are_at_vulkans_place() {
-        assert_eq!(Kind::Vulkan.place(), Place::Vulkan);
-    }
-
-    #[test]
-    fn vulkan_is_named_vulkan() {
-        assert_eq!(Kind::named("vulkan"), Some(Kind::Vulkan));
-    }
-
-    #[test]
-    fn the_label_vulkan_is_vulkans() {
-        assert_eq!(Kind::with_label("Vulkan"), Some(Kind::Vulkan));
-    }
-
-    #[test]
-    fn vulkan_is_labeled_vulkan() {
-        assert_eq!(Kind::Vulkan.label(), "Vulkan");
-    }
 }

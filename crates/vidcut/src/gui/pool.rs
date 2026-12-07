@@ -1329,42 +1329,20 @@ impl Workspace {
         let Some(r) = &mut self.bins.rename else {
             return;
         };
-        let mut open = true;
-        let mut apply = false;
-        let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        let title = if r.new { "New Bin" } else { "Rename Bin" };
-        super::dialog::window(ctx, title, &mut open, |ui| {
-            let mut enter = false;
-            super::dialog::form(ui, "bin-form", |ui| {
-                super::dialog::row(ui, "Name", |ui| {
-                    let output = egui::TextEdit::singleline(&mut r.name)
-                        .desired_width(260.0)
-                        .show(ui);
-                    let edit = output.response;
-                    if r.focus {
-                        edit.request_focus();
-                        let mut state = output.state;
-                        let all = egui::text::CCursorRange::two(
-                            egui::text::CCursor::new(0),
-                            egui::text::CCursor::new(r.name.chars().count()),
-                        );
-                        state.cursor.set_char_range(Some(all));
-                        state.store(ui.ctx(), edit.id);
-                        r.focus = false;
-                    }
-                    enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                });
-            });
-            let named = !r.name.trim().is_empty();
-            super::dialog::footer(ui, |ui| {
-                let label = if r.new { "Create" } else { "Rename" };
-                apply = super::dialog::main_button(ui, label, named) || (enter && named);
-                cancel |= ui.button("Cancel").clicked();
-                if !named {
-                    super::dialog::why(ui, "Name it first");
-                }
-            });
-        });
+        let Some(apply) = super::dialog::name_window(
+            ctx,
+            super::dialog::NamePrompt {
+                title: if r.new { "New Bin" } else { "Rename Bin" },
+                form_id: "bin-form",
+                ok: if r.new { "Create" } else { "Rename" },
+                empty_why: Some("Name it first"),
+            },
+            &mut r.name,
+            &mut r.focus,
+            |_, _| {},
+        ) else {
+            return;
+        };
         let name = r.name.trim();
         if apply && !name.is_empty() {
             let to = join(parent(&r.path), name);
@@ -1375,9 +1353,7 @@ impl Workspace {
                 self.send("bins.rename", json!({ "path": path, "to": to }));
             }
         }
-        if apply || cancel || !open {
-            self.bins.rename = None;
-        }
+        self.bins.rename = None;
     }
 
     pub(super) fn new_bin(&mut self) {

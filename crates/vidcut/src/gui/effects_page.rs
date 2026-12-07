@@ -1597,24 +1597,7 @@ impl Workspace {
         super::dialog::window(ctx, "Select Tool", &mut open, |ui| {
             super::dialog::form(ui, "select-tool-form", |ui| {
                 super::dialog::row(ui, "Find", |ui| {
-                    let output = egui::TextEdit::singleline(&mut s.text)
-                        .desired_width(260.0)
-                        .show(ui);
-                    let edit = output.response;
-                    if !edit.has_focus() {
-                        edit.request_focus();
-                    }
-                    if s.focus {
-                        let mut state = output.state;
-                        let all = egui::text::CCursorRange::two(
-                            egui::text::CCursor::new(0),
-                            egui::text::CCursor::new(s.text.chars().count()),
-                        );
-                        state.cursor.set_char_range(Some(all));
-                        state.store(ui.ctx(), edit.id);
-                        s.focus = false;
-                    }
-                    if edit.changed() {
+                    if super::dialog::search_line(ui, &mut s.text, &mut s.focus, 260.0) {
                         s.at = 0;
                         changed = true;
                     }
@@ -1671,40 +1654,17 @@ impl Workspace {
         let Some(r) = &mut self.effects_page.renaming else {
             return;
         };
-        let mut open = true;
-        let mut apply = false;
-        let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        super::dialog::window(ctx, "Rename Node", &mut open, |ui| {
-            let mut enter = false;
-            super::dialog::form(ui, "node-name-form", |ui| {
-                super::dialog::row(ui, "Name", |ui| {
-                    let output = egui::TextEdit::singleline(&mut r.name)
-                        .desired_width(260.0)
-                        .show(ui);
-                    let edit = output.response;
-                    if r.focus {
-                        edit.request_focus();
-                        let mut state = output.state;
-                        let all = egui::text::CCursorRange::two(
-                            egui::text::CCursor::new(0),
-                            egui::text::CCursor::new(r.name.chars().count()),
-                        );
-                        state.cursor.set_char_range(Some(all));
-                        state.store(ui.ctx(), edit.id);
-                        r.focus = false;
-                    }
-                    enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                });
-            });
-            let named = !r.name.trim().is_empty();
-            super::dialog::footer(ui, |ui| {
-                apply = super::dialog::main_button(ui, "Rename", named) || (enter && named);
-                cancel |= ui.button("Cancel").clicked();
-            });
-        });
-        if !(apply || cancel || !open) {
+        let prompt = super::dialog::NamePrompt {
+            title: "Rename Node",
+            form_id: "node-name-form",
+            ok: "Rename",
+            empty_why: None,
+        };
+        let Some(apply) =
+            super::dialog::name_window(ctx, prompt, &mut r.name, &mut r.focus, |_, _| {})
+        else {
             return;
-        }
+        };
         let Some(r) = self.effects_page.renaming.take() else {
             return;
         };

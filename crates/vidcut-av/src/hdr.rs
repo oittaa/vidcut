@@ -163,69 +163,6 @@ pub fn of_stream(params: &codec::Parameters) -> Static {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct FrameHdr {
-    pub pts: i64,
-    pub metadata: Metadata,
-    pub hdr10plus: Option<Vec<u8>>,
-    pub dolby_vision: bool,
-}
-
-pub fn read_frames(path: &std::path::Path, container: bool, max: usize) -> Result<Vec<FrameHdr>> {
-    use crate::error::Context;
-    use ffi::AVPacketSideDataType as Pd;
-    let mut input = ffmpeg::format::input(path).ctx(|| format!("opening {}", path.display()))?;
-    let stream = input
-        .streams()
-        .best(ffmpeg::media::Type::Video)
-        .ok_or_else(|| Error::Invalid(format!("{}: no video", path.display())))?;
-    let index = stream.index();
-    let params = stream.parameters();
-    let mut ctx = codec::context::Context::from_parameters(params)
-        .ctx(|| "reading video parameters".into())?;
-    if !container {
-        unsafe {
-            let c = &mut *ctx.as_mut_ptr();
-            for t in [
-                Pd::AV_PKT_DATA_MASTERING_DISPLAY_METADATA,
-                Pd::AV_PKT_DATA_CONTENT_LIGHT_LEVEL,
-            ] {
-                ffi::av_packet_side_data_remove(c.coded_side_data, &mut c.nb_coded_side_data, t);
-            }
-        }
-    }
-    let mut decoder = ctx.decoder().video().ctx(|| "opening the decoder".into())?;
-    let mut out = Vec::new();
-    let mut frame = frame::Video::empty();
-    let mut take = |decoder: &mut ffmpeg::decoder::Video, out: &mut Vec<FrameHdr>| {
-        while decoder.receive_frame(&mut frame).is_ok() {
-            out.push(FrameHdr {
-                pts: frame.pts().unwrap_or(i64::MIN),
-                metadata: of_frame(&frame),
-                hdr10plus: hdr10plus_t35(&frame),
-                dolby_vision: unsafe {
-                    !ffi::av_frame_get_side_data(frame.as_ptr(), Sd::AV_FRAME_DATA_DOVI_METADATA)
-                        .is_null()
-                },
-            });
-        }
-    };
-    for (s, packet) in input.packets() {
-        if s.index() == index {
-            decoder.send_packet(&packet).ctx(|| "decoding".into())?;
-            take(&mut decoder, &mut out);
-            if out.len() >= max.saturating_add(16) {
-                break;
-            }
-        }
-    }
-    decoder.send_eof().ctx(|| "decoding".into())?;
-    take(&mut decoder, &mut out);
-    out.sort_by_key(|f| f.pts);
-    out.truncate(max);
-    Ok(out)
-}
-
 pub fn dolby_vision(params: &codec::Parameters) -> Option<DolbyVision> {
     unsafe {
         let p = &*params.as_ptr();

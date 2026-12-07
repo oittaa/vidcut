@@ -107,12 +107,14 @@ pub fn macos_formats() -> Result<Vec<String>> {
     macos::formats()
 }
 
+#[cfg(feature = "dev-tools")]
 pub(crate) fn macos_flow(
     region: (std::ops::Range<u32>, std::ops::Range<u32>),
 ) -> Result<(String, [[f32; 2]; 2])> {
     macos::flow(region)
 }
 
+#[cfg(feature = "dev-tools")]
 pub(crate) fn macos_flow_spent() -> Duration {
     macos::flow_spent()
 }

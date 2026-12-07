@@ -11,7 +11,6 @@ const SETTLE: Duration = Duration::from_millis(500);
 pub(super) struct Kept {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     size: Option<[f32; 2]>,
-    #[serde(default)]
     maximized: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     windows: Option<[i32; 4]>,

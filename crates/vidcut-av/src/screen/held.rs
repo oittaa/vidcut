@@ -1,19 +1,154 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use vidcut_core::lru::Lru;
 use vidcut_core::model::TimelineSpace;
 
 use super::shared::HeldMemory;
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, ffi, frame};
 
+const SHARED_POOL_SLOTS: usize = 8;
+
+const SHARED_POOL_BYTES: usize = 320 << 20;
+
+static HELD_IDS: AtomicU64 = AtomicU64::new(1);
+
+static SHARE_IDS: AtomicU64 = AtomicU64::new(1);
+
+struct PooledEntry<T> {
+    id: u64,
+    gpu: u64,
+    size: u64,
+    busy: Arc<AtomicBool>,
+    item: T,
+}
+
+struct PoolRing<T> {
+    entries: Lru<u64, PooledEntry<T>, SHARED_POOL_SLOTS>,
+    bytes: usize,
+}
+
+impl<T> PoolRing<T> {
+    const fn new() -> Self {
+        Self {
+            entries: Lru::new(),
+            bytes: 0,
+        }
+    }
+
+    fn take_ready(&mut self, gpu: u64, size: u64) -> Option<PooledEntry<T>> {
+        let id = self
+            .entries
+            .iter()
+            .find(|(_, s)| s.gpu == gpu && s.size == size && !s.busy.load(Ordering::Acquire))
+            .map(|(&id, _)| id)?;
+        let (_, entry) = self.entries.remove(&id)?;
+        self.bytes = self.bytes.saturating_sub(entry.size as usize);
+        Some(entry)
+    }
+
+    fn has_busy(&self, gpu: u64, size: u64) -> bool {
+        self.entries
+            .iter()
+            .any(|(_, s)| s.gpu == gpu && s.size == size && s.busy.load(Ordering::Acquire))
+    }
+
+    fn put(&mut self, entry: PooledEntry<T>, max_bytes: usize) {
+        if entry.size as usize > max_bytes {
+            return;
+        }
+        let stale: Vec<u64> = self
+            .entries
+            .iter()
+            .filter(|(_, s)| s.gpu != entry.gpu)
+            .map(|(&id, _)| id)
+            .collect();
+        for id in stale {
+            if let Some((_, old)) = self.entries.remove(&id) {
+                self.bytes = self.bytes.saturating_sub(old.size as usize);
+            }
+        }
+        if self.entries.len() >= SHARED_POOL_SLOTS
+            && let Some((_, old)) = self.entries.pop_oldest()
+        {
+            self.bytes = self.bytes.saturating_sub(old.size as usize);
+        }
+        self.bytes += entry.size as usize;
+        self.entries.insert(entry.id, entry);
+        while self.bytes > max_bytes && self.entries.len() > 1 {
+            let Some((_, old)) = self.entries.pop_oldest() else {
+                break;
+            };
+            self.bytes = self.bytes.saturating_sub(old.size as usize);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+}
+
+struct SharedPayload {
+    buffer: wgpu::Buffer,
+    memory: Arc<HeldMemory>,
+}
+
+type PooledShared = PooledEntry<SharedPayload>;
+
+static SHARED_POOL: Mutex<PoolRing<SharedPayload>> = Mutex::new(PoolRing::new());
+
+struct SharedLease {
+    slot: Option<PooledShared>,
+}
+
+impl Drop for SharedLease {
+    fn drop(&mut self) {
+        if let Some(slot) = self.slot.take()
+            && SHARES.load(Ordering::Relaxed)
+        {
+            SHARED_POOL
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .put(slot, SHARED_POOL_BYTES);
+        }
+    }
+}
+
+struct CopyReady {
+    pending: Mutex<Option<(wgpu::Device, wgpu::SubmissionIndex, Arc<AtomicBool>)>>,
+}
+
+impl CopyReady {
+    fn wait(&self) -> std::result::Result<(), String> {
+        let mut guard = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((device, submission, busy)) = guard.as_ref() else {
+            return Ok(());
+        };
+        device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submission.clone()),
+                timeout: None,
+            })
+            .map_err(|e| format!("the GPU did not finish a picture: {e}"))?;
+        busy.store(false, Ordering::Release);
+        *guard = None;
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Held {
+    id: u64,
     buffer: wgpu::Buffer,
     device: wgpu::Device,
     queue: wgpu::Queue,
     gpu: u64,
     memory: Option<Arc<HeldMemory>>,
+    share_id: Option<u64>,
+    ready: Option<Arc<CopyReady>>,
+    _lease: Option<Arc<SharedLease>>,
 }
 
 static MARK: u8 = 0;
@@ -27,11 +162,34 @@ impl Held {
         gpu: u64,
     ) -> Self {
         Self {
+            id: HELD_IDS.fetch_add(1, Ordering::Relaxed),
             buffer,
             device: device.clone(),
             queue: queue.clone(),
             gpu,
             memory: None,
+            share_id: None,
+            ready: None,
+            _lease: None,
+        }
+    }
+
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+
+    pub(crate) fn is_shared(&self) -> bool {
+        self.memory.is_some()
+    }
+
+    pub(crate) fn share_key(&self) -> Option<(u64, Weak<HeldMemory>)> {
+        Some((self.share_id?, Arc::downgrade(self.memory.as_ref()?)))
+    }
+
+    pub(crate) fn wait_ready(&self) -> std::result::Result<(), String> {
+        match &self.ready {
+            Some(ready) => ready.wait(),
+            None => Ok(()),
         }
     }
 
@@ -40,6 +198,9 @@ impl Held {
         device: &wgpu::Device,
     ) -> Option<std::result::Result<wgpu::Buffer, String>> {
         let memory = self.memory.as_ref()?;
+        if let Err(e) = self.wait_ready() {
+            return Some(Err(e));
+        }
         Some(super::shared::held_on(device, &self.device, memory))
     }
 
@@ -207,6 +368,10 @@ pub(crate) fn rgb(f: &frame::Video) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn stop_sharing(why: &str) {
+    SHARED_POOL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
     if SHARES.swap(false, Ordering::Relaxed) {
         eprintln!("vidcut: AI pictures come down from the GPU to be shown: {why}");
     }
@@ -243,25 +408,65 @@ fn for_the_viewer(held: &Held) -> bool {
     })
 }
 
+fn take_shared(gpu: u64, size: u64, device: &wgpu::Device) -> Option<PooledShared> {
+    let mut pool = SHARED_POOL.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(entry) = pool.take_ready(gpu, size) {
+        return Some(entry);
+    }
+    if !pool.has_busy(gpu, size) {
+        return None;
+    }
+    drop(pool);
+    let _ = device.poll(wgpu::PollType::Poll);
+    SHARED_POOL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take_ready(gpu, size)
+}
+
 fn share(f: &frame::Video, held: &Held) -> Result<frame::Video> {
+    if held.is_shared() {
+        return crate::export::video::frame_ref(f);
+    }
     let size = held.buffer.size();
-    let (buffer, memory) =
-        super::shared::held_buffer(&held.device, size).map_err(Error::Invalid)?;
+    let mut slot = match take_shared(held.gpu, size, &held.device) {
+        Some(slot) => slot,
+        None => {
+            let (buffer, memory) =
+                super::shared::held_buffer(&held.device, size).map_err(Error::Invalid)?;
+            PooledEntry {
+                id: SHARE_IDS.fetch_add(1, Ordering::Relaxed),
+                gpu: held.gpu,
+                size,
+                busy: Arc::new(AtomicBool::new(false)),
+                item: SharedPayload {
+                    buffer,
+                    memory: Arc::new(memory),
+                },
+            }
+        }
+    };
+    let busy = Arc::new(AtomicBool::new(true));
+    slot.busy = busy.clone();
     let mut encoder = held.device.create_command_encoder(&Default::default());
-    encoder.copy_buffer_to_buffer(&held.buffer, 0, &buffer, 0, size);
+    encoder.copy_buffer_to_buffer(&held.buffer, 0, &slot.item.buffer, 0, size);
     let done = held.queue.submit([encoder.finish()]);
-    held.device
-        .poll(wgpu::PollType::Wait {
-            submission_index: Some(done),
-            timeout: None,
-        })
-        .map_err(|e| Error::Invalid(format!("the GPU did not finish a picture: {e}")))?;
+    let finished = busy.clone();
+    held.queue
+        .on_submitted_work_done(move || finished.store(false, Ordering::Release));
+    let ready = Arc::new(CopyReady {
+        pending: Mutex::new(Some((held.device.clone(), done, busy))),
+    });
     let shared = Held {
-        buffer,
+        id: HELD_IDS.fetch_add(1, Ordering::Relaxed),
+        buffer: slot.item.buffer.clone(),
         device: held.device.clone(),
         queue: held.queue.clone(),
         gpu: held.gpu,
-        memory: Some(Arc::new(memory)),
+        memory: Some(slot.item.memory.clone()),
+        share_id: Some(slot.id),
+        ready: Some(ready),
+        _lease: Some(Arc::new(SharedLease { slot: Some(slot) })),
     };
     let mut out = crate::export::video::frame_ref(f)?;
     super::carried::carry(&mut out, shared, &MARK)?;
@@ -610,5 +815,95 @@ mod tests {
     #[test]
     fn a_float_picture_is_rgbaf32_at_16_bytes_a_pixel() {
         assert_eq!(rgb_pixel(Depth::Float), (Pixel::RGBAF32LE, 16));
+    }
+
+    #[test]
+    fn pool_ring_skips_busy_entries_and_reuses_free_ones() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut ring = super::PoolRing::new();
+        let busy = Arc::new(AtomicBool::new(true));
+        ring.put(
+            super::PooledEntry {
+                id: 1,
+                gpu: 7,
+                size: 1024,
+                busy: busy.clone(),
+                item: 10u32,
+            },
+            4096,
+        );
+        ring.put(
+            super::PooledEntry {
+                id: 2,
+                gpu: 7,
+                size: 1024,
+                busy: Arc::new(AtomicBool::new(false)),
+                item: 20u32,
+            },
+            4096,
+        );
+        let first = ring.take_ready(7, 1024).expect("free entry");
+        assert_eq!(first.item, 20);
+        assert!(ring.take_ready(7, 1024).is_none());
+        assert!(ring.has_busy(7, 1024));
+        busy.store(false, Ordering::Release);
+        let second = ring.take_ready(7, 1024).expect("now free");
+        assert_eq!(second.item, 10);
+        assert!(!ring.has_busy(7, 1024));
+    }
+
+    #[test]
+    fn pool_ring_has_busy_ignores_free_entries() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        let mut ring = super::PoolRing::new();
+        ring.put(
+            super::PooledEntry {
+                id: 1,
+                gpu: 7,
+                size: 1024,
+                busy: Arc::new(AtomicBool::new(false)),
+                item: 10u32,
+            },
+            4096,
+        );
+        assert!(!ring.has_busy(7, 1024));
+    }
+
+    #[test]
+    fn pool_ring_enforces_byte_budget() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        let entry = |id, size, item| super::PooledEntry {
+            id,
+            gpu: 1,
+            size,
+            busy: Arc::new(AtomicBool::new(false)),
+            item,
+        };
+        let mut ring = super::PoolRing::new();
+        ring.put(entry(1, 1000, "a"), 1500);
+        ring.put(entry(2, 1000, "b"), 1500);
+        assert_eq!(ring.bytes, 1000);
+        assert_eq!(ring.take_ready(1, 1000).map(|e| e.item), Some("b"));
+    }
+
+    #[test]
+    fn pool_ring_prunes_stale_gpu_entries() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        let entry = |id, gpu, item| super::PooledEntry {
+            id,
+            gpu,
+            size: 500,
+            busy: Arc::new(AtomicBool::new(false)),
+            item,
+        };
+        let mut ring = super::PoolRing::new();
+        ring.put(entry(1, 1, "old"), 1500);
+        ring.put(entry(2, 2, "new"), 1500);
+        assert!(ring.take_ready(1, 500).is_none());
+        assert_eq!(ring.take_ready(2, 500).map(|e| e.item), Some("new"));
     }
 }
