@@ -1,6 +1,6 @@
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,8 @@ pub const SCAN_FLAG: &str = "--internal-plugin-scan";
 pub const HOST_FLAG: &str = "--internal-plugin-host";
 
 const SCAN_TIMEOUT: Duration = Duration::from_secs(15);
+const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const SHUTDOWN_WAIT: Duration = Duration::from_millis(200);
 const MAX_FRAME_BYTES: usize = 64 << 20;
 
@@ -256,7 +258,86 @@ impl LocalPlugin {
     }
 }
 
-pub fn run_scan_command(format_str: &str, target: &str) -> Result<String> {
+#[cfg(unix)]
+fn detach_stdout() -> Result<std::fs::File> {
+    use std::os::fd::FromRawFd;
+    // SAFETY: duplicating stdout fd 1 to a private fd before redirecting fd 1.
+    let dup = unsafe { libc::dup(libc::STDOUT_FILENO) };
+    if dup < 0 {
+        return Err(Error::Invalid("failed to duplicate stdout".into()));
+    }
+    // SAFETY: marking the private RPC fd close-on-exec.
+    unsafe { libc::fcntl(dup, libc::F_SETFD, libc::FD_CLOEXEC) };
+    // SAFETY: opening /dev/null to sink third-party plugin stdout writes.
+    let devnull = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY) };
+    let target = if devnull >= 0 {
+        devnull
+    } else {
+        libc::STDERR_FILENO
+    };
+    // SAFETY: redirecting fd 1 away from the parent pipe.
+    unsafe { libc::dup2(target, libc::STDOUT_FILENO) };
+    if devnull >= 0 {
+        // SAFETY: closing temporary /dev/null fd after dup2.
+        unsafe { libc::close(devnull) };
+    }
+    // SAFETY: `dup` is a freshly duplicated owned file descriptor.
+    Ok(unsafe { std::fs::File::from_raw_fd(dup) })
+}
+
+#[cfg(windows)]
+fn detach_stdout() -> Result<std::fs::File> {
+    use std::os::windows::io::{FromRawHandle, IntoRawHandle, RawHandle};
+    use windows_sys::Win32::Foundation::{
+        DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_OUTPUT_HANDLE, SetStdHandle};
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    unsafe extern "C" {
+        fn _open_osfhandle(osfhandle: isize, flags: i32) -> i32;
+        fn _dup2(fd1: i32, fd2: i32) -> i32;
+        fn _close(fd: i32) -> i32;
+    }
+
+    // SAFETY: duplicating the original stdout handle as non-inheritable before redirecting stdout.
+    let dup = unsafe {
+        let orig = GetStdHandle(STD_OUTPUT_HANDLE);
+        if orig.is_null() || orig == INVALID_HANDLE_VALUE {
+            return Err(Error::Invalid("missing stdout handle".into()));
+        }
+        let proc = GetCurrentProcess();
+        let mut out: HANDLE = std::ptr::null_mut();
+        if DuplicateHandle(proc, orig, proc, &mut out, 0, 0, DUPLICATE_SAME_ACCESS) == 0 {
+            return Err(Error::Invalid("failed to duplicate stdout handle".into()));
+        }
+        out
+    };
+    if let Ok(nul) = std::fs::OpenOptions::new().write(true).open("NUL") {
+        let nul_raw = nul.into_raw_handle();
+        // SAFETY: redirecting CRT fd 1 to NUL so third-party plugin printf cannot corrupt RPC.
+        unsafe {
+            let fd = _open_osfhandle(nul_raw as isize, 0);
+            if fd >= 0 {
+                let _ = _dup2(fd, 1);
+                let _ = _close(fd);
+            } else {
+                let _ = SetStdHandle(STD_OUTPUT_HANDLE, nul_raw as HANDLE);
+            }
+        }
+        if let Ok(nul2) = std::fs::OpenOptions::new().write(true).open("NUL") {
+            // SAFETY: ensuring Win32 `STD_OUTPUT_HANDLE` also points to NUL.
+            unsafe {
+                let _ = SetStdHandle(STD_OUTPUT_HANDLE, nul2.into_raw_handle() as HANDLE);
+            }
+        }
+    }
+    // SAFETY: `dup` is a freshly duplicated owned Windows file handle.
+    Ok(unsafe { std::fs::File::from_raw_handle(dup as RawHandle) })
+}
+
+pub fn run_scan_command(format_str: &str, target: &str) -> Result<()> {
+    let mut out = detach_stdout()?;
     let format = match format_str {
         "vst3" => PluginFormat::Vst3,
         "clap" => PluginFormat::Clap,
@@ -268,13 +349,17 @@ pub fn run_scan_command(format_str: &str, target: &str) -> Result<String> {
         PluginFormat::Clap => clap::scan_module(Path::new(target))?,
         PluginFormat::Au => vec![au::scan_one(target)?],
     };
-    serde_json::to_string(&plugins).map_err(|e| Error::Invalid(e.to_string()))
+    let json = serde_json::to_string(&plugins).map_err(|e| Error::Invalid(e.to_string()))?;
+    out.write_all(json.as_bytes())
+        .and_then(|()| out.write_all(b"\n"))
+        .and_then(|()| out.flush())
+        .map_err(|e| Error::Invalid(format!("writing plugin scan output: {e}")))
 }
 
 pub fn run_host_worker() -> Result<()> {
+    let out = detach_stdout()?;
     let stdin = std::io::stdin();
-    let stdout = std::io::stdout();
-    let mut writer = BufWriter::new(stdout.lock());
+    let mut writer = BufWriter::new(out);
     let (tx, rx) = mpsc::channel::<Option<(u8, Vec<u8>)>>();
     std::thread::Builder::new()
         .name("vidcut-plugin-rx".into())
@@ -566,10 +651,39 @@ fn hide_console(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn hide_console(_cmd: &mut Command) {}
 
+type RpcReply = std::result::Result<(u8, Vec<u8>), String>;
+
+fn recv_reply(
+    rx: &mpsc::Receiver<RpcReply>,
+    expected_tag: u8,
+    timeout: Duration,
+) -> std::result::Result<Vec<u8>, (String, bool)> {
+    match rx.recv_timeout(timeout) {
+        Ok(Ok((rtag, data))) => {
+            if rtag == TAG_ERROR {
+                return Err((String::from_utf8_lossy(&data).into_owned(), false));
+            }
+            if rtag != expected_tag {
+                return Err((format!("unexpected plugin reply tag {rtag}"), true));
+            }
+            Ok(data)
+        }
+        Ok(Err(msg)) => Err((msg, true)),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err((
+            format!("plugin host timed out after {} ms", timeout.as_millis()),
+            true,
+        )),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err(("plugin host exited unexpectedly".into(), true))
+        }
+    }
+}
+
 pub(crate) struct RemotePlugin {
     child: Child,
-    stdin: Option<BufWriter<ChildStdin>>,
-    stdout: BufReader<ChildStdout>,
+    req_tx: Option<mpsc::SyncSender<(u8, Vec<u8>)>>,
+    resp_rx: mpsc::Receiver<RpcReply>,
+    io_thread: Option<std::thread::JoinHandle<()>>,
     channels: u16,
     info: OpenedInfo,
 }
@@ -602,10 +716,46 @@ impl RemotePlugin {
             .stdout
             .take()
             .ok_or_else(|| "missing plugin host stdout".to_string())?;
+        let (req_tx, req_rx) = mpsc::sync_channel::<(u8, Vec<u8>)>(1);
+        let (resp_tx, resp_rx) = mpsc::channel::<RpcReply>();
+        let io_thread = std::thread::Builder::new()
+            .name("vidcut-plugin-io".into())
+            .spawn(move || {
+                let mut writer = BufWriter::new(stdin);
+                let mut reader = BufReader::new(stdout);
+                while let Ok((tag, payload)) = req_rx.recv() {
+                    if tag == TAG_QUIT {
+                        let _ = write_frame(&mut writer, TAG_QUIT, &[]);
+                        break;
+                    }
+                    if let Err(e) = write_frame(&mut writer, tag, &payload) {
+                        let _ = resp_tx.send(Err(format!("plugin host crashed during write: {e}")));
+                        break;
+                    }
+                    match read_frame(&mut reader) {
+                        Ok(Some(frame)) => {
+                            if resp_tx.send(Ok(frame)).is_err() {
+                                break;
+                            }
+                        }
+                        Ok(None) => {
+                            let _ = resp_tx.send(Err("plugin host exited unexpectedly".into()));
+                            break;
+                        }
+                        Err(e) => {
+                            let _ =
+                                resp_tx.send(Err(format!("plugin host crashed during read: {e}")));
+                            break;
+                        }
+                    }
+                }
+            })
+            .map_err(|e| format!("failed to start plugin IO thread: {e}"))?;
         let mut remote = Self {
             child,
-            stdin: Some(BufWriter::new(stdin)),
-            stdout: BufReader::new(stdout),
+            req_tx: Some(req_tx),
+            resp_rx,
+            io_thread: Some(io_thread),
             channels,
             info: OpenedInfo {
                 params: Vec::new(),
@@ -623,7 +773,7 @@ impl RemotePlugin {
             max_block,
         };
         let payload = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
-        let reply = remote.call(TAG_OPEN, &payload)?;
+        let reply = remote.call_timeout(TAG_OPEN, &payload, OPEN_TIMEOUT)?;
         remote.info = serde_json::from_slice(&reply).map_err(|e| e.to_string())?;
         Ok(remote)
     }
@@ -632,25 +782,42 @@ impl RemotePlugin {
         &self.info
     }
 
-    fn call(&mut self, tag: u8, payload: &[u8]) -> std::result::Result<Vec<u8>, String> {
-        let stdin = self
-            .stdin
-            .as_mut()
-            .ok_or_else(|| "plugin host closed".to_string())?;
-        write_frame(stdin, tag, payload)
-            .map_err(|e| format!("plugin host crashed during write: {e}"))?;
-        let Some((rtag, data)) = read_frame(&mut self.stdout)
-            .map_err(|e| format!("plugin host crashed during read: {e}"))?
-        else {
-            return Err("plugin host exited unexpectedly".into());
+    pub(crate) fn is_dead(&self) -> bool {
+        self.req_tx.is_none()
+    }
+
+    fn kill_now(&mut self) {
+        self.req_tx = None;
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    fn call_timeout(
+        &mut self,
+        tag: u8,
+        payload: &[u8],
+        timeout: Duration,
+    ) -> std::result::Result<Vec<u8>, String> {
+        let Some(tx) = self.req_tx.as_ref() else {
+            return Err("plugin host closed".into());
         };
-        if rtag == TAG_ERROR {
-            return Err(String::from_utf8_lossy(&data).into_owned());
+        if tx.try_send((tag, payload.to_vec())).is_err() {
+            self.kill_now();
+            return Err("plugin host busy or closed".into());
         }
-        if rtag != tag {
-            return Err(format!("unexpected plugin reply tag {rtag}"));
+        match recv_reply(&self.resp_rx, tag, timeout) {
+            Ok(data) => Ok(data),
+            Err((msg, fatal)) => {
+                if fatal {
+                    self.kill_now();
+                }
+                Err(msg)
+            }
         }
-        Ok(data)
+    }
+
+    fn call(&mut self, tag: u8, payload: &[u8]) -> std::result::Result<Vec<u8>, String> {
+        self.call_timeout(tag, payload, CALL_TIMEOUT)
     }
 
     pub(crate) fn set_params(
@@ -715,12 +882,18 @@ impl RemotePlugin {
 
 impl Drop for RemotePlugin {
     fn drop(&mut self) {
-        if let Some(mut stdin) = self.stdin.take() {
-            let _ = write_frame(&mut stdin, TAG_QUIT, &[]);
-        }
+        let Some(tx) = self.req_tx.take() else {
+            let _ = self.child.try_wait();
+            return;
+        };
+        let _ = tx.try_send((TAG_QUIT, Vec::new()));
+        drop(tx);
         let started = Instant::now();
         while started.elapsed() < SHUTDOWN_WAIT {
             if matches!(self.child.try_wait(), Ok(Some(_))) {
+                if let Some(handle) = self.io_thread.take() {
+                    let _ = handle.join();
+                }
                 return;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -733,8 +906,12 @@ impl Drop for RemotePlugin {
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
+    use std::sync::mpsc;
+    use std::time::Duration;
 
-    use super::{decode_samples, encode_samples, read_frame, write_frame};
+    use super::{
+        TAG_ERROR, TAG_PROCESS, decode_samples, encode_samples, read_frame, recv_reply, write_frame,
+    };
 
     #[test]
     fn binary_frame_round_trips_tag_and_payload() {
@@ -753,5 +930,30 @@ mod tests {
         let input = [0.25f32, -0.5, 1.0, 0.0];
         let encoded = encode_samples(2, &input);
         assert_eq!(decode_samples(&encoded), Some((2, input.to_vec())));
+    }
+
+    #[test]
+    fn recv_reply_distinguishes_plugin_error_from_fatal_timeout() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok((TAG_PROCESS, b"ok".to_vec()))).unwrap();
+        assert_eq!(
+            recv_reply(&rx, TAG_PROCESS, Duration::ZERO),
+            Ok(b"ok".to_vec())
+        );
+
+        tx.send(Ok((TAG_ERROR, b"no hwnd".to_vec()))).unwrap();
+        assert_eq!(
+            recv_reply(&rx, TAG_PROCESS, Duration::ZERO),
+            Err(("no hwnd".into(), false))
+        );
+
+        let err = recv_reply(&rx, TAG_PROCESS, Duration::ZERO).unwrap_err();
+        assert!(err.1);
+        assert!(err.0.contains("timed out"));
+
+        drop(tx);
+        let closed = recv_reply(&rx, TAG_PROCESS, Duration::ZERO).unwrap_err();
+        assert!(closed.1);
+        assert!(closed.0.contains("exited unexpectedly"));
     }
 }

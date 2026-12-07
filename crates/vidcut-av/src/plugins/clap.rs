@@ -542,8 +542,7 @@ impl ClapInstance {
     }
 
     pub(crate) fn has_editor(&self) -> bool {
-        // SAFETY: querying optional `clap.gui` extension.
-        unsafe { !(((*self.plugin).get_extension)(self.plugin, c"clap.gui".as_ptr())).is_null() }
+        false
     }
 
     pub(crate) fn latency_samples(&self) -> u32 {

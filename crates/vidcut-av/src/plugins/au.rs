@@ -43,7 +43,11 @@ mod mac {
     const K_AUDIO_FORMAT_FLAG_IS_FLOAT: u32 = 1 << 0;
     const K_AUDIO_FORMAT_FLAG_IS_PACKED: u32 = 1 << 3;
     const K_AUDIO_FORMAT_FLAG_IS_NON_INTERLEAVED: u32 = 1 << 5;
+    const K_PARAM_FLAG_CF_NAME_RELEASE: u32 = 1 << 4;
+    const K_PARAM_FLAG_HAS_CF_NAME_STRING: u32 = 1 << 27;
     const K_PARAM_FLAG_IS_WRITABLE: u32 = 1 << 31;
+    const K_PARAM_UNIT_CUSTOM: u32 = 26;
+    const K_PARAM_ERR: OSStatus = -50;
     const K_CF_STRING_UTF8: u32 = 0x0800_0100;
     const K_CF_PLIST_BINARY: isize = 200;
 
@@ -356,26 +360,65 @@ mod mac {
         num_frames: u32,
         io_data: *mut AudioBufferList,
     ) -> OSStatus {
-        // SAFETY: `ref_con` points to live `InputState` and `io_data` is provided by AudioUnitRender.
-        let state = unsafe { &*(ref_con as *const InputState) };
-        // SAFETY: reading `number_buffers` from `AudioBufferList`.
+        if ref_con.is_null() || io_data.is_null() {
+            return K_PARAM_ERR;
+        }
+        let frames = num_frames as usize;
+        let Some(need_bytes) = frames.checked_mul(size_of::<f32>()) else {
+            return K_PARAM_ERR;
+        };
+        let Ok(need_u32) = u32::try_from(need_bytes) else {
+            return K_PARAM_ERR;
+        };
+        // SAFETY: `ref_con` points to live `InputState` owned by the active `AuInstance`.
+        let state = unsafe { &mut *(ref_con as *mut InputState) };
+        // SAFETY: reading `number_buffers` from non-null `AudioBufferList`.
         let nb = unsafe { (*io_data).number_buffers as usize };
         // SAFETY: accessing contiguous `AudioBuffer` entries in `io_data`.
         let bufs = unsafe { std::slice::from_raw_parts_mut((*io_data).buffers.as_mut_ptr(), nb) };
-        let take = (num_frames as usize).min(state.frames);
+        let take = frames.min(state.frames);
         for (c, buf) in bufs.iter_mut().enumerate() {
-            if let Some(src) = state.channels.get(c)
-                && !buf.data.is_null()
-            {
-                // SAFETY: `buf.data` holds `num_frames` f32 samples.
-                let dst = unsafe {
-                    std::slice::from_raw_parts_mut(buf.data as *mut f32, num_frames as usize)
+            if buf.data.is_null() {
+                let Some(src) = state.channels.get_mut(c) else {
+                    return K_PARAM_ERR;
                 };
-                dst[..take].copy_from_slice(&src[..take]);
-                if take < num_frames as usize {
-                    dst[take..].fill(0.0);
+                if frames > src.len() {
+                    return K_PARAM_ERR;
+                }
+                if take < frames {
+                    src[take..frames].fill(0.0);
+                }
+                buf.data = src.as_mut_ptr() as *mut c_void;
+                buf.data_byte_size = need_u32;
+                continue;
+            }
+            if (buf.data_byte_size as usize) < need_bytes {
+                return K_PARAM_ERR;
+            }
+            if need_bytes > 0 {
+                // SAFETY: `buf.data` is non-null with at least `need_bytes` writable bytes.
+                unsafe {
+                    if let Some(src) = state.channels.get(c) {
+                        if take > 0 {
+                            ptr::copy_nonoverlapping(
+                                src.as_ptr() as *const u8,
+                                buf.data as *mut u8,
+                                take * size_of::<f32>(),
+                            );
+                        }
+                        if take < frames {
+                            ptr::write_bytes(
+                                (buf.data as *mut u8).add(take * size_of::<f32>()),
+                                0,
+                                (frames - take) * size_of::<f32>(),
+                            );
+                        }
+                    } else {
+                        ptr::write_bytes(buf.data as *mut u8, 0, need_bytes);
+                    }
                 }
             }
+            buf.data_byte_size = need_u32;
         }
         0
     }
@@ -581,10 +624,15 @@ mod mac {
                 {
                     continue;
                 }
-                let name = if !info.cf_name_string.is_null() {
+                let has_cf = info.flags & K_PARAM_FLAG_HAS_CF_NAME_STRING != 0
+                    && !info.cf_name_string.is_null();
+                let release_cf = info.flags & K_PARAM_FLAG_CF_NAME_RELEASE != 0;
+                let name = if has_cf {
                     let s = cf_string(info.cf_name_string);
-                    // SAFETY: releasing owned CFString from parameter info.
-                    unsafe { CFRelease(info.cf_name_string) };
+                    if release_cf {
+                        // SAFETY: `CFNameRelease` flag grants ownership of `cf_name_string`.
+                        unsafe { CFRelease(info.cf_name_string) };
+                    }
                     s
                 } else {
                     let bytes: Vec<u8> = info
@@ -595,10 +643,12 @@ mod mac {
                         .collect();
                     String::from_utf8_lossy(&bytes).trim().to_string()
                 };
-                let units = if !info.unit_name.is_null() {
+                let units = if info.unit == K_PARAM_UNIT_CUSTOM && !info.unit_name.is_null() {
                     let s = cf_string(info.unit_name);
-                    // SAFETY: releasing owned CFString from parameter info.
-                    unsafe { CFRelease(info.unit_name) };
+                    if release_cf {
+                        // SAFETY: `CFNameRelease` flag grants ownership of `unit_name`.
+                        unsafe { CFRelease(info.unit_name) };
+                    }
                     s
                 } else {
                     String::new()

@@ -44,7 +44,7 @@ mod win {
         WS_CAPTION, WS_CLIPCHILDREN, WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
     };
 
-    use super::super::vst3::{PlugFrame, ViewRect, Vst3View};
+    use super::super::vst3::{PlugFrame, ViewRect, Vst3View, com_release};
 
     static CLASS_REGISTERED: std::sync::Once = std::sync::Once::new();
 
@@ -158,6 +158,11 @@ mod win {
             let view = Box::new(view);
             let frame_hwnd = hwnd as usize;
             let frame = PlugFrame::create(move |w, h| {
+                let hwnd = frame_hwnd as HWND;
+                // SAFETY: checking window validity before resizing from `IPlugFrame::resizeView`.
+                if unsafe { IsWindow(hwnd) } == 0 {
+                    return;
+                }
                 let mut r = RECT {
                     left: 0,
                     top: 0,
@@ -168,7 +173,7 @@ mod win {
                 unsafe {
                     AdjustWindowRectEx(&mut r, style, 0, 0);
                     SetWindowPos(
-                        frame_hwnd as HWND,
+                        hwnd,
                         ptr::null_mut(),
                         0,
                         0,
@@ -180,8 +185,12 @@ mod win {
             });
             view.set_frame(frame);
             if !view.attached(hwnd, c"HWND") {
-                // SAFETY: destroying window when `IPlugView::attached` fails.
-                unsafe { DestroyWindow(hwnd) };
+                view.set_frame(ptr::null_mut());
+                // SAFETY: destroying window and releasing `IPlugFrame` when `attached` fails.
+                unsafe {
+                    DestroyWindow(hwnd);
+                    com_release(frame);
+                }
                 return Err("plugin view refused to attach to HWND".into());
             }
             // SAFETY: storing boxed `Vst3View` pointer in window user data.
@@ -219,10 +228,7 @@ mod win {
                     SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
                     DestroyWindow(self.hwnd);
                 }
-                let vtbl = *(self.frame as *const *const [usize; 3]);
-                let release: unsafe extern "system" fn(*mut c_void) -> u32 =
-                    std::mem::transmute((*vtbl)[2]);
-                release(self.frame);
+                com_release(self.frame);
             }
         }
     }

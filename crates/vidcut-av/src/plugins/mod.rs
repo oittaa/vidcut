@@ -26,6 +26,37 @@ pub struct ScanConfig {
     pub disabled: Vec<String>,
 }
 
+impl ScanConfig {
+    pub fn format_enabled(&self, format: PluginFormat) -> bool {
+        match format {
+            PluginFormat::Vst3 => self.vst3,
+            PluginFormat::Au => self.au,
+            PluginFormat::Clap => self.clap,
+        }
+    }
+
+    pub fn disabled_reason(&self, spec: &AudioPlugin) -> Option<String> {
+        if !self.format_enabled(spec.format) {
+            return Some(format!(
+                "Audio plugin '{}' ({}) is disabled in Preferences.",
+                spec.display_name(),
+                spec.format.label()
+            ));
+        }
+        if self
+            .disabled
+            .iter()
+            .any(|d| d.eq_ignore_ascii_case(&spec.id))
+        {
+            return Some(format!(
+                "Audio plugin '{}' is disabled in Preferences.",
+                spec.display_name()
+            ));
+        }
+        None
+    }
+}
+
 impl Default for ScanConfig {
     fn default() -> Self {
         Self {
@@ -286,46 +317,30 @@ pub struct HostedPlugin {
 impl HostedPlugin {
     pub fn open(spec: &AudioPlugin, sample_rate: u32, channels: u16, max_block: usize) -> Self {
         let cfg = current_config();
-        if cfg
-            .disabled
-            .iter()
-            .any(|d| d.eq_ignore_ascii_case(&spec.id))
-        {
+        if let Some(reason) = cfg.disabled_reason(spec) {
             return Self::bypassed(
                 spec.display_name().to_string(),
                 spec.clone(),
                 channels,
                 max_block,
-                format!(
-                    "Audio plugin '{}' is disabled in Preferences.",
-                    spec.display_name()
-                ),
+                reason,
             );
         }
         let cat = catalog();
-        Self::open_with_catalog(spec, &cat, &cfg.disabled, sample_rate, channels, max_block)
+        Self::open_with_catalog(spec, &cat, &cfg, sample_rate, channels, max_block)
     }
 
     pub fn open_with_catalog(
         spec: &AudioPlugin,
         catalog: &PluginCatalog,
-        disabled: &[String],
+        config: &ScanConfig,
         sample_rate: u32,
         channels: u16,
         max_block: usize,
     ) -> Self {
         let name = spec.display_name().to_string();
-        if disabled.iter().any(|d| d.eq_ignore_ascii_case(&spec.id)) {
-            return Self::bypassed(
-                name,
-                spec.clone(),
-                channels,
-                max_block,
-                format!(
-                    "Audio plugin '{}' is disabled in Preferences.",
-                    spec.display_name()
-                ),
-            );
+        if let Some(reason) = config.disabled_reason(spec) {
+            return Self::bypassed(name, spec.clone(), channels, max_block, reason);
         }
         let Some(info) = catalog.find(spec.format, &spec.id) else {
             return Self::bypassed(
@@ -632,12 +647,28 @@ impl HostedPlugin {
         let Some(Backend::Remote(r)) = self.backend.as_mut() else {
             return Err("native editor requires out-of-process plugin host".into());
         };
-        r.open_editor(title)
+        match r.open_editor(title) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                if r.is_dead() {
+                    self.fail(e.clone());
+                }
+                Err(e)
+            }
+        }
     }
 
     pub fn close_editor(&mut self) {
-        if let Some(Backend::Remote(r)) = self.backend.as_mut() {
-            let _ = r.close_editor();
+        let dead = match self.backend.as_mut() {
+            Some(Backend::Remote(r)) => match r.close_editor() {
+                Ok(()) => None,
+                Err(e) if r.is_dead() => Some(e),
+                Err(_) => None,
+            },
+            _ => None,
+        };
+        if let Some(e) = dead {
+            self.fail(e);
         }
     }
 
@@ -678,8 +709,14 @@ mod tests {
             "00000000000000000000000000000000",
             "Missing FX",
         );
-        let mut host =
-            HostedPlugin::open_with_catalog(&spec, &PluginCatalog::default(), &[], 48_000, 2, 512);
+        let mut host = HostedPlugin::open_with_catalog(
+            &spec,
+            &PluginCatalog::default(),
+            &ScanConfig::default(),
+            48_000,
+            2,
+            512,
+        );
         assert!(host.is_faulted());
         let mut buf = [0.25f32, -0.5, 0.75, -0.25];
         host.process(&mut buf);
@@ -692,14 +729,12 @@ mod tests {
     fn disabled_plugin_bypasses_and_can_update_rules() {
         let mut spec = AudioPlugin::new(PluginFormat::Clap, "org.example.gain", "Gain");
         spec.params.insert(0, 0.5);
-        let mut host = HostedPlugin::open_with_catalog(
-            &spec,
-            &PluginCatalog::default(),
-            &["org.example.gain".into()],
-            48_000,
-            2,
-            512,
-        );
+        let cfg = ScanConfig {
+            disabled: vec!["org.example.gain".into()],
+            ..ScanConfig::default()
+        };
+        let mut host =
+            HostedPlugin::open_with_catalog(&spec, &PluginCatalog::default(), &cfg, 48_000, 2, 512);
         assert!(host.is_faulted());
         assert!(
             host.take_warning()
@@ -711,5 +746,35 @@ mod tests {
         assert!(host.can_update(&same));
         let other = AudioPlugin::new(PluginFormat::Clap, "org.example.other", "Other");
         assert!(!host.can_update(&other));
+    }
+
+    #[test]
+    fn disabled_format_toggle_refuses_to_open_plugin() {
+        let vst_spec =
+            AudioPlugin::new(PluginFormat::Vst3, "00000000000000000000000000000001", "EQ");
+        let au_spec = AudioPlugin::new(PluginFormat::Au, "aufx:dely:appl", "Delay");
+        let clap_spec = AudioPlugin::new(PluginFormat::Clap, "org.example.comp", "Comp");
+        let cfg = ScanConfig {
+            vst3: false,
+            au: false,
+            clap: false,
+            ..ScanConfig::default()
+        };
+        for spec in [vst_spec, au_spec, clap_spec] {
+            let mut host = HostedPlugin::open_with_catalog(
+                &spec,
+                &PluginCatalog::default(),
+                &cfg,
+                48_000,
+                2,
+                512,
+            );
+            assert!(host.is_faulted());
+            assert!(
+                host.take_warning()
+                    .unwrap()
+                    .contains("is disabled in Preferences")
+            );
+        }
     }
 }

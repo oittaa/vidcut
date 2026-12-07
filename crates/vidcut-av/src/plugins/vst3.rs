@@ -1,4 +1,4 @@
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(windows)]
 use std::ffi::CStr;
 use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
@@ -993,7 +993,7 @@ unsafe extern "system" fn changes_add_data(
 pub(crate) struct PlugFrame {
     vtbl: *const IPlugFrameVtbl,
     refs: AtomicU32,
-    on_resize: Box<dyn FnMut(i32, i32)>,
+    on_resize: Arc<dyn Fn(i32, i32)>,
 }
 
 #[cfg(windows)]
@@ -1008,11 +1008,11 @@ static FRAME_VTBL: IPlugFrameVtbl = IPlugFrameVtbl {
 
 #[cfg(windows)]
 impl PlugFrame {
-    pub(crate) fn create(on_resize: impl FnMut(i32, i32) + 'static) -> *mut c_void {
+    pub(crate) fn create(on_resize: impl Fn(i32, i32) + 'static) -> *mut c_void {
         Box::into_raw(Box::new(Self {
             vtbl: &FRAME_VTBL,
             refs: AtomicU32::new(1),
-            on_resize: Box::new(on_resize),
+            on_resize: Arc::new(on_resize),
         })) as *mut c_void
     }
 }
@@ -1067,14 +1067,17 @@ unsafe extern "system" fn frame_resize_view(
     view: *mut c_void,
     new_size: *mut ViewRect,
 ) -> TResult {
-    if new_size.is_null() {
+    if this.is_null() || new_size.is_null() {
         return K_INVALID_ARGUMENT;
     }
     // SAFETY: `this` is a live `PlugFrame` and `new_size` is valid.
-    let (frame, rect) = unsafe { (&mut *(this as *mut PlugFrame), *new_size) };
+    let (on_resize, rect) = unsafe {
+        let frame = &*(this as *const PlugFrame);
+        (Arc::clone(&frame.on_resize), *new_size)
+    };
     let w = (rect.right - rect.left).max(1);
     let h = (rect.bottom - rect.top).max(1);
-    (frame.on_resize)(w, h);
+    on_resize(w, h);
     if !view.is_null() {
         // SAFETY: `view` is an `IPlugView` pointer supplied by the plugin.
         unsafe {
@@ -1086,7 +1089,7 @@ unsafe extern "system" fn frame_resize_view(
     K_RESULT_OK
 }
 
-unsafe fn com_release(ptr: *mut c_void) {
+pub(crate) unsafe fn com_release(ptr: *mut c_void) {
     if !ptr.is_null() {
         // SAFETY: `ptr` is a valid COM `FUnknown` interface pointer.
         unsafe {
@@ -1225,9 +1228,14 @@ impl Module {
                     Err(_) => false,
                 }
             };
+            let mut module = Self {
+                lib,
+                factory: ptr::null_mut(),
+                initialized,
+            };
             // SAFETY: looking up mandatory VST3 entrypoint `GetPluginFactory`.
             let get_factory: libloading::Symbol<'_, unsafe extern "C" fn() -> *mut c_void> =
-                unsafe { lib.get(b"GetPluginFactory\0") }.map_err(|e| {
+                unsafe { module.lib.get(b"GetPluginFactory\0") }.map_err(|e| {
                     Error::Invalid(format!(
                         "missing GetPluginFactory in {}: {e}",
                         bin.display()
@@ -1238,11 +1246,8 @@ impl Module {
             if factory.is_null() {
                 return Err(Error::Invalid("GetPluginFactory returned null".into()));
             }
-            Ok(Self {
-                lib,
-                factory,
-                initialized,
-            })
+            module.factory = factory;
+            Ok(module)
         }
         #[cfg(target_os = "macos")]
         {
@@ -1272,7 +1277,7 @@ impl Module {
             const UTF8: u32 = 0x0800_0100;
             let bytes = path.as_os_str().as_bytes();
             // SAFETY: creating CFURL and CFBundle for a VST3 bundle on macOS.
-            let (bundle, factory, initialized) = unsafe {
+            let mut module = unsafe {
                 let url = CFURLCreateFromFileSystemRepresentation(
                     ptr::null(),
                     bytes.as_ptr(),
@@ -1290,15 +1295,11 @@ impl Module {
                     }
                     return Err(Error::Invalid(format!("loading {}", path.display())));
                 }
-                let sym = |name: &CStr| {
-                    let s = CFStringCreateWithCString(ptr::null(), name.as_ptr(), UTF8);
-                    let f = CFBundleGetFunctionPointerForName(bundle, s);
-                    if !s.is_null() {
-                        CFRelease(s);
-                    }
-                    f
-                };
-                let entry = sym(c"bundleEntry");
+                let s = CFStringCreateWithCString(ptr::null(), c"bundleEntry".as_ptr(), UTF8);
+                let entry = CFBundleGetFunctionPointerForName(bundle, s);
+                if !s.is_null() {
+                    CFRelease(s);
+                }
                 let initialized = if !entry.is_null() {
                     let f: unsafe extern "C" fn(*mut c_void) -> bool = std::mem::transmute(entry);
                     if !f(bundle) {
@@ -1309,24 +1310,31 @@ impl Module {
                 } else {
                     false
                 };
-                let gf = sym(c"GetPluginFactory");
+                Self {
+                    bundle,
+                    factory: ptr::null_mut(),
+                    initialized,
+                }
+            };
+            // SAFETY: looking up and calling VST3 `GetPluginFactory` on the loaded CFBundle.
+            let factory = unsafe {
+                let s = CFStringCreateWithCString(ptr::null(), c"GetPluginFactory".as_ptr(), UTF8);
+                let gf = CFBundleGetFunctionPointerForName(module.bundle, s);
+                if !s.is_null() {
+                    CFRelease(s);
+                }
                 if gf.is_null() {
-                    CFRelease(bundle);
                     return Err(Error::Invalid("missing GetPluginFactory".into()));
                 }
                 let get_factory: unsafe extern "C" fn() -> *mut c_void = std::mem::transmute(gf);
                 let factory = get_factory();
                 if factory.is_null() {
-                    CFRelease(bundle);
                     return Err(Error::Invalid("GetPluginFactory returned null".into()));
                 }
-                (bundle, factory, initialized)
+                factory
             };
-            Ok(Self {
-                bundle,
-                factory,
-                initialized,
-            })
+            module.factory = factory;
+            Ok(module)
         }
         #[cfg(not(any(windows, target_os = "macos")))]
         {
@@ -1361,11 +1369,14 @@ impl Module {
             } else {
                 false
             };
+            let mut module = Self {
+                handle,
+                factory: ptr::null_mut(),
+                initialized,
+            };
             // SAFETY: looking up mandatory VST3 entrypoint `GetPluginFactory`.
-            let gf = unsafe { libc::dlsym(handle, c"GetPluginFactory".as_ptr()) };
+            let gf = unsafe { libc::dlsym(module.handle, c"GetPluginFactory".as_ptr()) };
             if gf.is_null() {
-                // SAFETY: unloading module missing factory entrypoint.
-                unsafe { libc::dlclose(handle) };
                 return Err(Error::Invalid("missing GetPluginFactory".into()));
             }
             // SAFETY: `GetPluginFactory` returns `*mut c_void` (IPluginFactory).
@@ -1374,15 +1385,10 @@ impl Module {
             // SAFETY: invoking `GetPluginFactory`.
             let factory = unsafe { get_factory() };
             if factory.is_null() {
-                // SAFETY: unloading module whose factory returned null.
-                unsafe { libc::dlclose(handle) };
                 return Err(Error::Invalid("GetPluginFactory returned null".into()));
             }
-            Ok(Self {
-                handle,
-                factory,
-                initialized,
-            })
+            module.factory = factory;
+            Ok(module)
         }
     }
 }
@@ -1958,7 +1964,15 @@ impl Vst3Instance {
     }
 
     pub(crate) fn has_editor(&self) -> bool {
-        self.create_view().is_some()
+        #[cfg(windows)]
+        {
+            self.create_view()
+                .is_some_and(|v| v.is_platform_supported(c"HWND"))
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
     }
 
     pub(crate) fn create_view(&self) -> Option<Vst3View> {

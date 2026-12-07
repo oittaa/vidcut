@@ -29,10 +29,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         };
         return match vidcut_av::plugins::run_scan_command(format, target) {
-            Ok(json) => {
-                println!("{json}");
-                ExitCode::SUCCESS
-            }
+            Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("{e}");
                 ExitCode::from(1)
