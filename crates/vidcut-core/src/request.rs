@@ -527,6 +527,89 @@ pub enum Request {
         #[serde(default)]
         person: Option<String>,
     },
+    /// Match speakers by their voice signatures against known voices across
+    /// projects and one-to-one across clips in this project. Updates
+    /// `speakers.links`, names, colors and unlocked subtitle cues.
+    #[serde(rename = "speakers.match")]
+    SpeakersMatch {
+        /// Match only these pool items' speakers; without it, every
+        /// transcribed item with speakers.
+        #[serde(default)]
+        media: Option<OneOrMany<String>>,
+        /// Minimum cosine similarity (0 to 1) required to match two voices.
+        #[serde(default)]
+        threshold: Option<f32>,
+        /// Match against saved known voices across projects (`voices.list`).
+        /// Default: true.
+        #[serde(default = "yes")]
+        known: bool,
+        /// Match recurring speakers one-to-one across clips in this project.
+        /// Default: true.
+        #[serde(default = "yes")]
+        clips: bool,
+        /// Replace existing speaker links on the targeted media instead of
+        /// keeping them.
+        #[serde(default)]
+        replace: bool,
+        /// Download the voice signature model if it isn't on this computer yet.
+        #[serde(default)]
+        download: bool,
+    },
+    /// Reset Speaker Data: forget all speaker names, colors, links and word
+    /// assignments in this project.
+    #[serde(rename = "speakers.reset")]
+    SpeakersReset {},
+    /// List the known voices saved across projects beside `preferences.toml`.
+    #[serde(rename = "voices.list")]
+    VoicesList {},
+    /// Enroll a speaker from this project into known voices (`voices.json`),
+    /// by `person` (`speakers.list`), by `media` + `speaker`, or by `media` +
+    /// `start` and `end` seconds.
+    #[serde(rename = "voices.save")]
+    VoicesSave {
+        /// A person from `speakers.list` or by name.
+        #[serde(default)]
+        person: Option<String>,
+        /// Pool item id, when enrolling directly from one file instead of
+        /// `person`.
+        #[serde(default)]
+        media: Option<String>,
+        #[serde(default)]
+        stream: u32,
+        /// Speaker number in `media`'s transcript.
+        #[serde(default)]
+        speaker: Option<u32>,
+        /// Start time in seconds of `media`'s sound, paired with `end`.
+        #[serde(default)]
+        start: Option<f64>,
+        /// End time in seconds of `media`'s sound, paired with `start`.
+        #[serde(default)]
+        end: Option<f64>,
+        /// Existing known voice id or name to add this sample to.
+        #[serde(default)]
+        voice: Option<String>,
+        /// Name for the known voice. Defaults to `person`'s name when named.
+        #[serde(default)]
+        name: Option<String>,
+        /// Default cue color (`#rrggbb`, `#rgb`, or color name).
+        #[serde(default)]
+        color: Option<String>,
+        /// Download the voice signature model if it isn't on this computer yet.
+        #[serde(default)]
+        download: bool,
+    },
+    /// Rename a known voice or change its default cue color (`""` clears it).
+    #[serde(rename = "voices.rename")]
+    VoicesRename {
+        voice: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<String>,
+    },
+    /// Remove a known voice from `voices.json`.
+    #[serde(rename = "voices.remove")]
+    VoicesRemove { voice: String },
     /// Leave words of a pool item out of every edit of it, as Delete does in
     /// the Transcription window on a source clip: their spans (source frames,
     /// as `analyze.words` gives them with `media`) are struck through there,
@@ -10031,6 +10114,8 @@ pub enum GuiPanel {
     /// The Transcription window: the words of the source clip or the
     /// timeline, from their media's transcripts.
     Transcription,
+    /// Known Voices: saved voice signatures recognized across projects.
+    Voices,
     /// The metadata strip at the top of the Media tab: the selected
     /// media's format at a glance.
     Metadata,
@@ -13179,6 +13264,9 @@ impl Request {
                 | Self::ServicesRemoveKey { .. }
                 | Self::CacheList {}
                 | Self::CacheClear { .. }
+                | Self::VoicesList {}
+                | Self::VoicesRename { .. }
+                | Self::VoicesRemove { .. }
         )
     }
 
@@ -13229,7 +13317,10 @@ impl Request {
                     | Self::MotionList { .. }
                     | Self::SubtitlesExport { .. }
                     | Self::AnalyzeWords { .. }
-                    | Self::MediaTranscribe { .. }
+                    | Self::MediaTranscribe {
+                        speakers: false,
+                        ..
+                    }
                     | Self::MediaTranscriptsList { .. }
                     | Self::MediaTranscriptsRemove { .. }
                     | Self::MediaList {}
@@ -13291,6 +13382,10 @@ impl Request {
                     | Self::EditCopy { .. }
                     | Self::CacheList {}
                     | Self::CacheClear { .. }
+                    | Self::VoicesList {}
+                    | Self::VoicesSave { .. }
+                    | Self::VoicesRename { .. }
+                    | Self::VoicesRemove { .. }
             )
     }
 

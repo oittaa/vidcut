@@ -79,6 +79,7 @@ pub struct FakeEnv {
     pub others: Vec<PathBuf>,
     pub looks: Option<PathBuf>,
     pub transcripts: HashMap<PathBuf, Arc<crate::transcript::Speech>>,
+    pub known_voices: std::sync::Mutex<crate::voices::Library>,
 }
 
 pub fn levels(secs: f64, loud: &[(f64, f64)]) -> AudioLevels {
@@ -171,6 +172,32 @@ impl Env for FakeEnv {
             })
             .into_iter()
             .collect())
+    }
+
+    fn known_voices(&self) -> Result<crate::voices::Library> {
+        Ok(self
+            .known_voices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone())
+    }
+
+    fn save_known_voice(
+        &self,
+        voice: Option<&str>,
+        name: Option<&str>,
+        color: Option<String>,
+        sample: crate::voices::VoiceSample,
+        model: &str,
+        dry_run: bool,
+    ) -> Result<(crate::voices::KnownVoice, bool, PathBuf)> {
+        let mut guard = self.known_voices.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = guard.clone();
+        let (saved, created) = next.enroll(voice, name, color, sample, model)?;
+        if !dry_run {
+            *guard = next;
+        }
+        Ok((saved, created, PathBuf::from("voices.json")))
     }
 
     fn probe(&self, path: &Path) -> Result<ProbedMedia> {

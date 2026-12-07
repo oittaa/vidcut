@@ -178,6 +178,7 @@ pub struct Workspace {
     pub(super) track_equalizer: super::track_equalizer::TrackEqualizerUi,
     pub(super) track_pan: super::track_pan::TrackPanUi,
     pub(super) transcription: super::transcription::TranscriptionUi,
+    pub(super) voices: super::voices::VoicesUi,
     pub(super) clip_info: super::clip_info::ClipInfo,
     pub(super) cache_manager: super::cache_manager::CacheManager,
     pub(super) metadata_strip: bool,
@@ -355,6 +356,7 @@ impl Workspace {
             track_equalizer: Default::default(),
             track_pan: Default::default(),
             transcription: Default::default(),
+            voices: Default::default(),
             clip_info: Default::default(),
             cache_manager: Default::default(),
             metadata_strip: super::pool::strip_kept(),
@@ -408,6 +410,7 @@ impl Workspace {
             GuiPanel::Help => self.help.open = true,
             GuiPanel::History => self.history.show(),
             GuiPanel::Transcription => self.transcription.open = true,
+            GuiPanel::Voices => self.voices.open_list(&self.live, ctx),
             GuiPanel::Media => self.left = LeftTab::Pool,
             GuiPanel::SyncBin => {
                 self.left = LeftTab::SyncBin;
@@ -623,6 +626,7 @@ impl Workspace {
             GuiPanel::Help => self.help.open = false,
             GuiPanel::History => self.history.close(),
             GuiPanel::Transcription => self.transcription.open = false,
+            GuiPanel::Voices => self.voices.open = false,
             GuiPanel::SyncClips => self.close_sync_clips(),
             GuiPanel::Media => {
                 if self.left == LeftTab::Pool {
@@ -722,6 +726,7 @@ impl Workspace {
             (GuiPanel::Help, self.help.open),
             (GuiPanel::History, self.history.open),
             (GuiPanel::Transcription, self.transcription.open),
+            (GuiPanel::Voices, self.voices.open),
             (GuiPanel::Media, media),
             (GuiPanel::SyncBin, self.left == LeftTab::SyncBin),
             (GuiPanel::SyncClips, self.sync_clips.open),
@@ -3109,6 +3114,7 @@ impl Workspace {
         self.track_pan_window(&ctx);
         self.track_leveler_window(&ctx);
         self.transcription_window(&ctx);
+        self.voices_window(&ctx);
         self.clip_info_window(&ctx);
         self.cache_manager_window(&ctx);
         self.sync_clips_window(&ctx);

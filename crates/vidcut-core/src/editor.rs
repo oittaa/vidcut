@@ -327,6 +327,50 @@ pub trait Env {
             .collect()
     }
 
+    fn known_voices(&self) -> Result<crate::voices::Library> {
+        Ok(crate::voices::Library::default())
+    }
+
+    fn save_known_voice(
+        &self,
+        voice: Option<&str>,
+        name: Option<&str>,
+        color: Option<String>,
+        sample: crate::voices::VoiceSample,
+        model: &str,
+        dry_run: bool,
+    ) -> Result<(crate::voices::KnownVoice, bool, PathBuf)> {
+        let _ = (voice, name, color, sample, model, dry_run);
+        Err(Error::usage("known voices are kept by the vidcut program"))
+    }
+
+    fn voice_signatures(
+        &self,
+        media: &Media,
+        stream: u32,
+        plan: &RenderPlan,
+        speech: &Speech,
+        download: bool,
+    ) -> Result<std::collections::BTreeMap<u32, crate::voices::Signature>> {
+        let _ = (media, stream, plan, download);
+        Ok(speech.signatures.clone())
+    }
+
+    fn voice_span_signature(
+        &self,
+        media: &Media,
+        stream: u32,
+        plan: &RenderPlan,
+        start: f64,
+        end: f64,
+        download: bool,
+    ) -> Result<crate::voices::Signature> {
+        let _ = (media, stream, plan, start, end, download);
+        Err(Error::usage(
+            "voice signatures are measured by the vidcut program",
+        ))
+    }
+
     fn proxy_dir(&self) -> PathBuf;
 
     fn local_stamp(&self) -> String;
@@ -2381,6 +2425,7 @@ fn clip_speech(
     heard: &[String],
     asked: &transcript::Asked,
     use_kept: Reuse,
+    mut speakers_out: Option<&mut crate::model::Speakers>,
 ) -> Result<(Speech, Vec<Value>, Vec<String>)> {
     let fps = p.fps();
     let mut speech = Speech {
@@ -2396,6 +2441,7 @@ fn clip_speech(
         sound_db: asked.level(),
         speakers: None,
         speakers_by: None,
+        signatures: Default::default(),
         notes: Vec::new(),
     };
     let mut clips = Vec::new();
@@ -2479,6 +2525,26 @@ fn clip_speech(
             kept[i] = Some(s);
         }
     }
+    if asked.speakers
+        && let Some(sp) = speakers_out.as_deref_mut()
+    {
+        let targets: std::collections::BTreeSet<String> =
+            files.iter().map(|(m, _)| m.id.clone()).collect();
+        let opts = MatchOptions {
+            target: Some(&targets),
+            threshold: crate::voices::MATCH_THRESHOLD,
+            known: true,
+            clips: true,
+            replace: false,
+            download: asked.download,
+        };
+        if let Err(e) = match_project_voices(p, sp, env, &opts) {
+            speech
+                .warnings
+                .push(format!("voice matching skipped: {}", e.message));
+        }
+    }
+    let resolved_speakers = speakers_out.as_deref().unwrap_or(&p.speakers);
     let mut media = Vec::new();
     let mut devices: Vec<String> = Vec::new();
     let mut models: Vec<String> = Vec::new();
@@ -2535,7 +2601,7 @@ fn clip_speech(
             let middle = (start + end) / 2;
             if (a..b).contains(&middle) {
                 let w = &timed[i];
-                let person = p.speakers.word(&m.id, stream, said.speakers.as_deref(), w);
+                let person = resolved_speakers.word(&m.id, stream, said.speakers.as_deref(), w);
                 placed.push(Placed {
                     track,
                     clip: c.id.clone(),
@@ -8230,17 +8296,83 @@ fn edited(
             };
             let (speech, media, people) = match from {
                 HearFrom::Media | HearFrom::Transcript => {
-                    let (s, media, people) =
-                        clip_speech(p, env, (a, b), &heard, &asked, reuse(from))?;
+                    let mut sp = p.speakers.clone();
+                    let (s, media, people) = clip_speech(
+                        p,
+                        env,
+                        (a, b),
+                        &heard,
+                        &asked,
+                        reuse(from),
+                        asked.speakers.then_some(&mut sp),
+                    )?;
+                    if asked.speakers {
+                        p.speakers = sp;
+                    }
                     (Arc::new(s), json!(media), people)
                 }
                 HearFrom::Mix => {
                     upload_check(&asked, &[((b - a) as f64 / p.fps().as_f64(), 1)], "The mix")?;
                     let s = env.transcribe(&sound_plan(p, a, b, &heard)?, &asked)?;
                     let people = match &s.speakers {
-                        Some(run) => (1..=transcript::speaker_count(&s.said))
-                            .map(|n| crate::speakers::heard_person(run, n))
-                            .collect(),
+                        Some(run) => {
+                            let count = transcript::speaker_count(&s.said);
+                            let mut names: Vec<String> = (1..=count)
+                                .map(|n| crate::speakers::heard_person(run, n))
+                                .collect();
+                            if !s.signatures.is_empty()
+                                && let Ok(lib) = env.known_voices()
+                            {
+                                let known: Vec<_> = lib
+                                    .voices
+                                    .iter()
+                                    .filter_map(|kv| Some((kv, kv.centroid()?)))
+                                    .collect();
+                                let signed: Vec<(u32, &crate::voices::Signature)> =
+                                    s.signatures.iter().map(|(&n, sig)| (n, sig)).collect();
+                                if !known.is_empty() && !signed.is_empty() {
+                                    let mut scores = vec![vec![0.0f32; known.len()]; signed.len()];
+                                    for (r, (_, sig)) in signed.iter().enumerate() {
+                                        for (c, (kv, vec)) in known.iter().enumerate() {
+                                            if sig.model == kv.model {
+                                                scores[r][c] =
+                                                    crate::voices::cosine(&sig.vector, vec);
+                                            }
+                                        }
+                                    }
+                                    for (r, c, _) in crate::voices::best_assignment(
+                                        &scores,
+                                        crate::voices::MATCH_THRESHOLD,
+                                    ) {
+                                        let spk = signed[r].0 as usize;
+                                        let kv = known[c].0;
+                                        let person = p
+                                            .speakers
+                                            .names
+                                            .iter()
+                                            .find(|(_, n)| n.eq_ignore_ascii_case(&kv.name))
+                                            .map(|(k, _)| k.clone())
+                                            .unwrap_or_else(|| crate::voices::known_person(&kv.id));
+                                        p.speakers
+                                            .names
+                                            .entry(person.clone())
+                                            .or_insert_with(|| kv.name.clone());
+                                        if let Some(color) = &kv.color {
+                                            p.speakers
+                                                .colors
+                                                .entry(person.clone())
+                                                .or_insert_with(|| color.clone());
+                                        }
+                                        if let Some(slot) =
+                                            spk.checked_sub(1).and_then(|i| names.get_mut(i))
+                                        {
+                                            *slot = person;
+                                        }
+                                    }
+                                }
+                            }
+                            names
+                        }
                         None => Vec::new(),
                     };
                     (s, Value::Null, people)
@@ -8410,7 +8542,8 @@ fn edited(
             let from = hearing(*hear, &asked)?;
             let (speech, media) = match from {
                 HearFrom::Media | HearFrom::Transcript => {
-                    let (s, media, _) = clip_speech(p, env, (a, b), &heard, &asked, reuse(from))?;
+                    let (s, media, _) =
+                        clip_speech(p, env, (a, b), &heard, &asked, reuse(from), None)?;
                     (Arc::new(s), json!(media))
                 }
                 HearFrom::Mix => (
@@ -8713,6 +8846,103 @@ fn edited(
                 person: person.to_string(),
             });
             json!({ "media": media, "stream": stream, "start": start, "end": end, "person": person })
+        }
+        Request::SpeakersMatch {
+            media,
+            threshold,
+            known,
+            clips,
+            replace,
+            download,
+        } => {
+            let threshold = threshold.unwrap_or(crate::voices::MATCH_THRESHOLD);
+            if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
+                return Err(Error::usage("threshold: a number from 0 to 1"));
+            }
+            let target = match media {
+                Some(list) => {
+                    let mut set = std::collections::BTreeSet::new();
+                    for id in list.to_vec() {
+                        pool_item(p, &id)?;
+                        set.insert(id);
+                    }
+                    Some(set)
+                }
+                None => None,
+            };
+            let mut sp = p.speakers.clone();
+            let opts = MatchOptions {
+                target: target.as_ref(),
+                threshold,
+                known: *known,
+                clips: *clips,
+                replace: *replace,
+                download: *download,
+            };
+            let (report, signed) = match_project_voices(p, &mut sp, env, &opts)?;
+            p.speakers = sp;
+            let cues = relink_cues(p, &report.relinked);
+            json!({
+                "known": report.known,
+                "matched": report.matched,
+                "cues": cues,
+                "signed": signed,
+                "threshold": threshold,
+            })
+        }
+        Request::SpeakersReset {} => {
+            let names = p.speakers.names.len();
+            let links = p.speakers.links.len();
+            let assigned = p.speakers.assigned.len();
+            let colors = p.speakers.colors.len();
+            p.speakers = Default::default();
+            json!({
+                "names": names,
+                "links": links,
+                "assigned": assigned,
+                "colors": colors,
+            })
+        }
+        Request::MediaTranscribe {
+            media,
+            stream,
+            model,
+            model_file,
+            vad_file,
+            language,
+            download,
+            find,
+            sound_db,
+            again,
+            speakers,
+            speaker_model,
+            send,
+            xai,
+            google,
+        } => {
+            let mut sp = p.speakers.clone();
+            let ask = MediaTranscribeParams {
+                media,
+                stream: *stream,
+                again: *again,
+                asked: transcript::Asked {
+                    model: model.unwrap_or_default(),
+                    model_file: model_file.clone(),
+                    vad_file: vad_file.clone(),
+                    language: language.clone(),
+                    download: *download,
+                    find: *find,
+                    sound_db: *sound_db,
+                    speakers: *speakers,
+                    speaker_model: *speaker_model,
+                    send: *send,
+                    xai: xai.clone(),
+                    google: google.clone(),
+                },
+            };
+            let out = run_media_transcribe(p, Some(&mut sp), env, &ask)?;
+            p.speakers = sp;
+            out
         }
         queued if queued.in_queue() => ops::render::change(p, queued)?,
         other => {
@@ -13850,104 +14080,26 @@ pub fn query(
             xai,
             google,
         } => {
-            let asked = transcript::Asked {
-                model: model.unwrap_or_default(),
-                model_file: model_file.clone(),
-                vad_file: vad_file.clone(),
-                language: language.clone(),
-                download: *download,
-                find: *find,
-                sound_db: *sound_db,
-                speakers: *speakers,
-                speaker_model: *speaker_model,
-                send: *send,
-                xai: xai.clone(),
-                google: google.clone(),
+            let ask = MediaTranscribeParams {
+                media,
+                stream: *stream,
+                again: *again,
+                asked: transcript::Asked {
+                    model: model.unwrap_or_default(),
+                    model_file: model_file.clone(),
+                    vad_file: vad_file.clone(),
+                    language: language.clone(),
+                    download: *download,
+                    find: *find,
+                    sound_db: *sound_db,
+                    speakers: *speakers,
+                    speaker_model: *speaker_model,
+                    send: *send,
+                    xai: xai.clone(),
+                    google: google.clone(),
+                },
             };
-            if model_file.is_none() && !asked.model.times_words() {
-                return Err(Error::invalid(format!(
-                    "{} doesn't time each word, and Transcribe Audio keeps only words \
-                     with their times: use parakeet-ultra",
-                    serde_json::to_value(asked.model)
-                        .ok()
-                        .and_then(|v| v.as_str().map(String::from))
-                        .unwrap_or_default()
-                )));
-            }
-            let mut out = Vec::new();
-            let mut warnings = Vec::new();
-            let mut files = Vec::new();
-            let mut notes: Vec<String> = Vec::new();
-            for id in media.to_vec() {
-                let m = p
-                    .pooled(&id)
-                    .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
-                match m.info.audio.len() {
-                    0 => return Err(Error::invalid(format!("{id} has no sound"))),
-                    n if *stream as usize >= n => {
-                        return Err(Error::invalid(format!(
-                            "{id} has {n} sound stream(s), counted from 0"
-                        )));
-                    }
-                    _ => {}
-                }
-                files.push(m);
-            }
-            let mut heard: Vec<Option<Arc<Speech>>> = files
-                .iter()
-                .map(|m| match *again {
-                    true => Ok(None),
-                    false => transcripts::made(env, m, *stream, &asked),
-                })
-                .collect::<Result<_>>()?;
-            if asked.model.paid() && asked.speakers && heard.iter().any(Option::is_none) {
-                heard.iter_mut().for_each(|h| *h = None);
-            }
-            let missing: Vec<usize> = (0..files.len()).filter(|&i| heard[i].is_none()).collect();
-            if !missing.is_empty() {
-                let channels = missing
-                    .iter()
-                    .map(|&i| {
-                        transcript::channels_of(asked.model, asked.xai.as_ref(), files[i], *stream)
-                            .map_err(Error::invalid)
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                let sent: Vec<(f64, u16)> = missing
-                    .iter()
-                    .zip(&channels)
-                    .map(|(&i, &c)| (sound_secs(files[i], *stream), c))
-                    .collect();
-                upload_check(&asked, &sent, &file_count(missing.len()))?;
-                let plans = missing
-                    .iter()
-                    .zip(&channels)
-                    .map(|(&i, &c)| media_sound_plan(p, files[i], *stream, c))
-                    .collect::<Result<Vec<_>>>()?;
-                let asking: Vec<_> = missing
-                    .iter()
-                    .zip(&plans)
-                    .map(|(&i, plan)| (files[i], *stream, plan))
-                    .collect();
-                for (&i, s) in missing.iter().zip(env.transcribe_files(&asking, &asked)?) {
-                    heard[i] = Some(s);
-                }
-            }
-            for (m, speech) in files.iter().zip(heard) {
-                let Some(speech) = speech else { continue };
-                let id = &m.id;
-                let mut v = transcript_json(*stream, &speech);
-                v["media"] = json!(id);
-                v["device"] = json!(speech.device);
-                v["warnings"] = json!(speech.warnings);
-                warnings.extend(speech.warnings.iter().map(|w| format!("{}: {w}", m.name)));
-                for n in &speech.notes {
-                    if !notes.contains(n) {
-                        notes.push(n.clone());
-                    }
-                }
-                out.push(v);
-            }
-            json!({ "media": out, "warnings": warnings, "notes": notes })
+            run_media_transcribe(p, None, env, &ask)?
         }
         Request::AnalyzeWords {
             media,
@@ -14393,14 +14545,180 @@ pub fn query(
         | Request::EncodersList { .. }
         | Request::DecodersList {}
         | Request::ViewerGuides { .. }
-        | Request::ViewerScopes { .. } => {
+        | Request::ViewerScopes { .. }
+        | Request::VoicesList {}
+        | Request::VoicesRename { .. }
+        | Request::VoicesRemove { .. } => {
             return Err(Error::internal(format!(
                 "{} is answered by the session, not the editor",
                 request.method()
             )));
         }
+        Request::VoicesSave {
+            person,
+            media,
+            stream,
+            speaker,
+            start,
+            end,
+            voice,
+            name,
+            color,
+            download,
+        } => {
+            let color_checked = match color.as_deref().map(str::trim) {
+                None => None,
+                Some("") => Some(String::new()),
+                Some(c) => {
+                    Some(ops::subtitles::checked_color(Some(c), "voice's")?.unwrap_or_default())
+                }
+            };
+            let (sample, fallback_name, fallback_color) = match (person, media) {
+                (Some(who), None) => {
+                    let key = p.speakers.key_for(who);
+                    if key.is_empty() {
+                        return Err(Error::usage("person: name a person from speakers.list"));
+                    }
+                    let mut sigs: Vec<(f64, Vec<f32>)> = Vec::new();
+                    let mut sources: Vec<String> = Vec::new();
+                    for m in &p.media {
+                        for a in &m.info.audio {
+                            let Some(chosen) = transcripts::read(env, m, a.index)? else {
+                                continue;
+                            };
+                            let speech = &chosen.speech;
+                            let Some(run) = &speech.speakers else {
+                                continue;
+                            };
+                            let mut matching = Vec::new();
+                            for n in 1..=transcript::speaker_count(&speech.said) {
+                                let v = crate::speakers::voice(&m.id, a.index, n);
+                                let resolved = p
+                                    .speakers
+                                    .links
+                                    .get(&v)
+                                    .cloned()
+                                    .unwrap_or_else(|| crate::speakers::heard_person(run, n));
+                                if resolved == key {
+                                    matching.push(n);
+                                }
+                            }
+                            if matching.is_empty() {
+                                continue;
+                            }
+                            let extracted =
+                                signatures_of_speech(p, env, m, a.index, speech, *download)?;
+                            for n in matching {
+                                if let Some(sig) = extracted.get(&n) {
+                                    sigs.push((sig.secs, sig.vector.clone()));
+                                    if !sources.contains(&m.name) {
+                                        sources.push(m.name.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let items: Vec<(f64, &[f32])> =
+                        sigs.iter().map(|(s, v)| (*s, v.as_slice())).collect();
+                    let Some(vector) = crate::voices::centroid(&items) else {
+                        return Err(Error::invalid(format!(
+                            "no clean speech found for {} to make a voice signature",
+                            p.speakers.name(&key)
+                        )));
+                    };
+                    let secs: f64 = sigs.iter().map(|(s, _)| *s).sum();
+                    (
+                        crate::voices::VoiceSample {
+                            secs,
+                            vector,
+                            source: (!sources.is_empty()).then(|| sources.join(", ")),
+                        },
+                        p.speakers.names.get(&key).cloned(),
+                        p.speakers.colors.get(&key).cloned(),
+                    )
+                }
+                (None, Some(id)) => {
+                    let m = pool_item(p, id)?;
+                    if *stream as usize >= m.info.audio.len() {
+                        return Err(Error::invalid(format!(
+                            "{id} has {} sound stream(s), counted from 0",
+                            m.info.audio.len()
+                        )));
+                    }
+                    let sample = match (speaker, start, end) {
+                        (Some(n), None, None) => {
+                            let chosen = transcripts::read(env, m, *stream)?.ok_or_else(|| {
+                                Error::invalid(format!(
+                                    "{id} has no transcript: transcribe it first"
+                                ))
+                            })?;
+                            let extracted = signatures_of_speech(
+                                p,
+                                env,
+                                m,
+                                *stream,
+                                &chosen.speech,
+                                *download,
+                            )?;
+                            let sig = extracted.get(n).ok_or_else(|| {
+                                Error::invalid(format!(
+                                    "no clean speech found for speaker {n} in {id}"
+                                ))
+                            })?;
+                            crate::voices::VoiceSample {
+                                secs: sig.secs,
+                                vector: sig.vector.clone(),
+                                source: Some(m.name.clone()),
+                            }
+                        }
+                        (None, Some(a), Some(b)) => {
+                            let plan = media_sound_plan(p, m, *stream, 1)?;
+                            let sig =
+                                env.voice_span_signature(m, *stream, &plan, *a, *b, *download)?;
+                            crate::voices::VoiceSample {
+                                secs: sig.secs,
+                                vector: sig.vector,
+                                source: Some(m.name.clone()),
+                            }
+                        }
+                        _ => {
+                            return Err(Error::usage(
+                                "with media, give either speaker or both start and end",
+                            ));
+                        }
+                    };
+                    (sample, None, None)
+                }
+                _ => {
+                    return Err(Error::usage(
+                        "give either person (from speakers.list) or media",
+                    ));
+                }
+            };
+            let chosen_name = name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .or(fallback_name);
+            let chosen_color = color_checked.or(fallback_color);
+            let (saved, created, path) = env.save_known_voice(
+                voice.as_deref(),
+                chosen_name.as_deref(),
+                chosen_color,
+                sample,
+                crate::voices::MODEL,
+                dry_run,
+            )?;
+            json!({
+                "voice": known_voice_json(&saved),
+                "created": created,
+                "path": path,
+            })
+        }
         Request::SpeakersList {} => {
-            let mut people: Vec<(String, Vec<Value>, usize, usize)> = Vec::new();
+            let mut people: Vec<(String, Vec<Value>, usize, usize, bool, f64)> = Vec::new();
+            let mut counted_sigs: HashSet<(String, String, u32, u32)> = HashSet::new();
             for m in &p.media {
                 for a in &m.info.audio {
                     let Some(chosen) = transcripts::read(env, m, a.index)? else {
@@ -14415,32 +14733,48 @@ pub fn query(
                         let at = (w.start + w.end) / 2.0;
                         let person = p.speakers.person(&m.id, a.index, run, n, at);
                         let voice = json!({ "media": m.id, "stream": a.index, "speaker": n });
-                        match people.iter_mut().find(|(k, _, _, _)| *k == person) {
-                            Some((_, voices, words, _)) => {
+                        let sig = speech.signatures.get(&n);
+                        let sig_key = (person.clone(), m.id.clone(), a.index, n);
+                        let add_secs = if sig.is_some() && counted_sigs.insert(sig_key) {
+                            sig.map_or(0.0, |s| s.secs)
+                        } else {
+                            0.0
+                        };
+                        match people.iter_mut().find(|(k, ..)| *k == person) {
+                            Some((_, voices, words, _, signed, secs)) => {
                                 *words += 1;
                                 if !voices.contains(&voice) {
                                     voices.push(voice);
                                 }
+                                if sig.is_some() {
+                                    *signed = true;
+                                    *secs += add_secs;
+                                }
                             }
-                            None => people.push((person, vec![voice], 1, 0)),
+                            None => {
+                                people.push((person, vec![voice], 1, 0, sig.is_some(), add_secs))
+                            }
                         }
                     }
                 }
             }
             for c in p.subtitles.iter().flat_map(|t| t.cues.iter()) {
                 let Some(person) = &c.speaker else { continue };
-                match people.iter_mut().find(|(k, _, _, _)| k == person) {
-                    Some((_, _, _, cues)) => *cues += 1,
-                    None => people.push((person.clone(), Vec::new(), 0, 1)),
+                match people.iter_mut().find(|(k, ..)| k == person) {
+                    Some((_, _, _, cues, _, _)) => *cues += 1,
+                    None => people.push((person.clone(), Vec::new(), 0, 1, false, 0.0)),
                 }
             }
             json!({
                 "people": people
                     .into_iter()
-                    .map(|(person, voices, words, cues)| json!({
+                    .map(|(person, voices, words, cues, signed, secs)| json!({
                         "person": person,
                         "name": p.speakers.name(&person),
                         "color": p.speakers.colors.get(&person),
+                        "known_voice": crate::voices::known_id(&person),
+                        "signed": signed,
+                        "speech_secs": (secs * 10.0).round() / 10.0,
                         "voices": voices,
                         "words": words,
                         "cues": cues,
@@ -14989,7 +15323,7 @@ fn time_from_kept(p: &mut Project, env: &dyn Env, id: &str) -> Result<()> {
         xai: None,
         google: None,
     };
-    let Ok((speech, _, _)) = clip_speech(p, env, (a, b), &heard, &asked, Reuse::Made) else {
+    let Ok((speech, _, _)) = clip_speech(p, env, (a, b), &heard, &asked, Reuse::Made, None) else {
         return Ok(());
     };
     if !speech.said.is_empty() {
@@ -15078,7 +15412,8 @@ fn retime_subtitles(p: &mut Project, env: &dyn Env, r: &Retime<'_>) -> Result<Va
         let from = hearing(r.hear, &asked)?;
         let (heard, media) = match from {
             HearFrom::Media | HearFrom::Transcript => {
-                let (s, media, _) = clip_speech(p, env, (0, p.end()), &heard, &asked, reuse(from))?;
+                let (s, media, _) =
+                    clip_speech(p, env, (0, p.end()), &heard, &asked, reuse(from), None)?;
                 (Arc::new(s), json!(media))
             }
             HearFrom::Mix => (
@@ -15523,6 +15858,255 @@ fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
         v["compound_path"] = json!(ops::compound::breadcrumbs(p));
     }
     v
+}
+
+struct MediaTranscribeParams<'a> {
+    media: &'a crate::request::OneOrMany<String>,
+    stream: u32,
+    again: bool,
+    asked: transcript::Asked,
+}
+
+fn run_media_transcribe(
+    p: &Project,
+    speakers_out: Option<&mut crate::model::Speakers>,
+    env: &dyn Env,
+    params: &MediaTranscribeParams<'_>,
+) -> Result<Value> {
+    let asked = &params.asked;
+    if asked.model_file.is_none() && !asked.model.times_words() {
+        return Err(Error::invalid(format!(
+            "{} doesn't time each word, and Transcribe Audio keeps only words \
+             with their times: use parakeet-ultra",
+            serde_json::to_value(asked.model)
+                .ok()
+                .and_then(|v| v.as_str().map(String::from))
+                .unwrap_or_default()
+        )));
+    }
+    let mut out = Vec::new();
+    let mut warnings = Vec::new();
+    let mut files = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    for id in params.media.to_vec() {
+        let m = p
+            .pooled(&id)
+            .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
+        match m.info.audio.len() {
+            0 => return Err(Error::invalid(format!("{id} has no sound"))),
+            n if params.stream as usize >= n => {
+                return Err(Error::invalid(format!(
+                    "{id} has {n} sound stream(s), counted from 0"
+                )));
+            }
+            _ => {}
+        }
+        files.push(m);
+    }
+    let mut heard: Vec<Option<Arc<Speech>>> = files
+        .iter()
+        .map(|m| match params.again {
+            true => Ok(None),
+            false => transcripts::made(env, m, params.stream, asked),
+        })
+        .collect::<Result<_>>()?;
+    if asked.model.paid() && asked.speakers && heard.iter().any(Option::is_none) {
+        heard.iter_mut().for_each(|h| *h = None);
+    }
+    let missing: Vec<usize> = (0..files.len()).filter(|&i| heard[i].is_none()).collect();
+    if !missing.is_empty() {
+        let channels = missing
+            .iter()
+            .map(|&i| {
+                transcript::channels_of(asked.model, asked.xai.as_ref(), files[i], params.stream)
+                    .map_err(Error::invalid)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let sent: Vec<(f64, u16)> = missing
+            .iter()
+            .zip(&channels)
+            .map(|(&i, &c)| (sound_secs(files[i], params.stream), c))
+            .collect();
+        upload_check(asked, &sent, &file_count(missing.len()))?;
+        let plans = missing
+            .iter()
+            .zip(&channels)
+            .map(|(&i, &c)| media_sound_plan(p, files[i], params.stream, c))
+            .collect::<Result<Vec<_>>>()?;
+        let asking: Vec<_> = missing
+            .iter()
+            .zip(&plans)
+            .map(|(&i, plan)| (files[i], params.stream, plan))
+            .collect();
+        for (&i, s) in missing.iter().zip(env.transcribe_files(&asking, asked)?) {
+            heard[i] = Some(s);
+        }
+    }
+    for (m, speech) in files.iter().zip(&heard) {
+        let Some(speech) = speech else { continue };
+        let id = &m.id;
+        let mut v = transcript_json(params.stream, speech);
+        v["media"] = json!(id);
+        v["device"] = json!(speech.device);
+        v["warnings"] = json!(speech.warnings);
+        warnings.extend(speech.warnings.iter().map(|w| format!("{}: {w}", m.name)));
+        for n in &speech.notes {
+            if !notes.contains(n) {
+                notes.push(n.clone());
+            }
+        }
+        out.push(v);
+    }
+    let mut matched_known = None;
+    let mut matched_clips = None;
+    if asked.speakers
+        && let Some(sp) = speakers_out
+    {
+        let targets: std::collections::BTreeSet<String> =
+            files.iter().map(|m| m.id.clone()).collect();
+        let opts = MatchOptions {
+            target: Some(&targets),
+            threshold: crate::voices::MATCH_THRESHOLD,
+            known: true,
+            clips: true,
+            replace: false,
+            download: asked.download,
+        };
+        match match_project_voices(p, sp, env, &opts) {
+            Ok((report, _)) => {
+                matched_known = Some(report.known);
+                matched_clips = Some(report.matched);
+            }
+            Err(e) => warnings.push(format!("voice matching skipped: {}", e.message)),
+        }
+    }
+    let mut answer = json!({ "media": out, "warnings": warnings, "notes": notes });
+    if let Some(known) = matched_known {
+        answer["matched_known"] = json!(known);
+    }
+    if let Some(clips) = matched_clips {
+        answer["matched_clips"] = json!(clips);
+    }
+    Ok(answer)
+}
+
+struct MatchOptions<'a> {
+    target: Option<&'a std::collections::BTreeSet<String>>,
+    threshold: f32,
+    known: bool,
+    clips: bool,
+    replace: bool,
+    download: bool,
+}
+
+fn signatures_of_speech(
+    p: &Project,
+    env: &dyn Env,
+    m: &Media,
+    stream: u32,
+    speech: &Speech,
+    download: bool,
+) -> Result<std::collections::BTreeMap<u32, crate::voices::Signature>> {
+    if !speech.signatures.is_empty()
+        && speech
+            .signatures
+            .values()
+            .all(|s| s.model == crate::voices::MODEL)
+    {
+        return Ok(speech.signatures.clone());
+    }
+    let plan = media_sound_plan(p, m, stream, 1)?;
+    env.voice_signatures(m, stream, &plan, speech, download)
+}
+
+fn match_project_voices(
+    p: &Project,
+    speakers: &mut crate::model::Speakers,
+    env: &dyn Env,
+    opts: &MatchOptions<'_>,
+) -> Result<(crate::voices::MatchReport, usize)> {
+    let mut clips: Vec<crate::voices::ClipVoice> = Vec::new();
+    for m in &p.media {
+        for a in &m.info.audio {
+            let Some(chosen) = transcripts::read(env, m, a.index)? else {
+                continue;
+            };
+            let speech = &chosen.speech;
+            let Some(run) = &speech.speakers else {
+                continue;
+            };
+            let need_compute = opts.target.is_none_or(|t| t.contains(&m.id)) || opts.clips;
+            let sigs = if !speech.signatures.is_empty()
+                && speech
+                    .signatures
+                    .values()
+                    .all(|s| s.model == crate::voices::MODEL)
+            {
+                speech.signatures.clone()
+            } else if need_compute {
+                let plan = media_sound_plan(p, m, a.index, 1)?;
+                env.voice_signatures(m, a.index, &plan, speech, opts.download)?
+            } else {
+                continue;
+            };
+            for (speaker, signature) in sigs {
+                clips.push(crate::voices::ClipVoice {
+                    media: m.id.clone(),
+                    stream: a.index,
+                    speaker,
+                    run: run.clone(),
+                    signature,
+                });
+            }
+        }
+    }
+    let signed = clips.len();
+    let library = if opts.known {
+        env.known_voices()?
+    } else {
+        Default::default()
+    };
+    let report = crate::voices::match_speakers(
+        speakers,
+        &clips,
+        opts.target,
+        &library,
+        crate::voices::MatchConfig {
+            threshold: opts.threshold,
+            known: opts.known,
+            clips: opts.clips,
+            replace: opts.replace,
+        },
+    );
+    Ok((report, signed))
+}
+
+fn relink_cues(p: &mut Project, relinked: &[(String, String)]) -> usize {
+    let mut cues = 0;
+    for (old_person, new_person) in relinked {
+        for t in p.subtitles.iter_mut().filter(|t| !t.locked) {
+            for c in t
+                .cues
+                .iter_mut()
+                .filter(|c| c.speaker.as_deref() == Some(old_person.as_str()))
+            {
+                c.speaker = Some(new_person.clone());
+                cues += 1;
+            }
+        }
+    }
+    cues
+}
+
+pub fn known_voice_json(v: &crate::voices::KnownVoice) -> Value {
+    json!({
+        "id": v.id,
+        "name": v.name,
+        "color": v.color,
+        "model": v.model,
+        "samples": v.samples.len(),
+        "secs": (v.total_secs() * 10.0).round() / 10.0,
+    })
 }
 
 pub fn rate(num: i64, den: i64) -> Rational {

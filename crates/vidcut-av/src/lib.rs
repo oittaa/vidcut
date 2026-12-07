@@ -57,6 +57,7 @@ pub mod tracking;
 pub mod transcribe;
 pub(crate) mod turns;
 pub mod upscale;
+pub mod voices;
 pub mod waveform;
 pub(crate) mod weights;
 
