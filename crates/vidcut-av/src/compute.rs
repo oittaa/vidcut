@@ -129,14 +129,6 @@ pub(crate) fn words(v: &[u32]) -> Vec<u8> {
     out
 }
 
-pub(crate) fn floats_from_halves(raw: &[u8]) -> Vec<f32> {
-    raw.as_chunks::<2>()
-        .0
-        .iter()
-        .map(|b| exr::prelude::f16::from_bits(u16::from_le_bytes(*b)).to_f32())
-        .collect()
-}
-
 pub(crate) fn half(v: f32) -> u16 {
     let b = v.to_bits();
     let sign = ((b >> 16) & 0x8000) as u16;
@@ -184,15 +176,34 @@ pub(crate) fn halves(v: &[f32]) -> Vec<u8> {
     out
 }
 
+pub(crate) fn from_halves(raw: &[u8]) -> Vec<f32> {
+    raw.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| exr::prelude::f16::from_bits(u16::from_le_bytes(*b)).to_f32())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{bytes, floats_from_halves, halves};
+    use super::{bytes, from_halves, halves};
 
     #[test]
-    fn half_round_trips_normals_subnormals_and_zero() {
-        let vals = [0.0f32, -0.0, 1.0, -2.5, 65504.0, 6.1035156e-5, 5.9604645e-8];
-        let back = floats_from_halves(&halves(&vals));
-        assert_eq!(back, vals);
+    fn half_roundtrip_fixed_values() {
+        let vals = [
+            0.0f32,
+            -0.0,
+            1.0,
+            -2.5,
+            65504.0,
+            6.103_515_6e-5,
+            5.960_464_5e-8,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        let raw = halves(&vals);
+        let got = from_halves(&raw);
+        assert_eq!(got, vals);
         assert_eq!(bytes(&[1.0f32, -2.0]), [0, 0, 128, 63, 0, 0, 0, 192]);
     }
 }

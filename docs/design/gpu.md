@@ -350,8 +350,7 @@ They run the frame interpolation, the slow face model, the model of people and v
     - Other convolutions and the parts of `Ops::deconv` need a multiple of two tiles of input channels. They read the input as an implicit matrix, one tap at a time.
     - Layers with fewer output channels use narrower tiles. Why: wide tiles leave most of their columns empty.
     - They read and write 16-bit or 32-bit floats, and keep 32-bit float sums.
-  - The Magic Mask uses the 1×1 convolutions of `ops::conv_half`.
-  - EMA-VFI, YOLOX-S, RetinaFace and UNISAL use `ops::conv_f16` with 16-bit feature maps when `Gpu::f16` is true.
+  - The Magic Mask, EMA-VFI, YOLOX-S, RetinaFace and UNISAL use `ops::conv_f16` with 16-bit feature maps when `Gpu::f16` is true.
   - Other models keep 32-bit floats (`ops::conv`).
   - When `VIDCUT_GPU_COOP` is `0`, the cooperative matrices are off. Then the 16-bit layers run in `CONV4` and `CONV`, with 16-bit loads.
   - `CONV4` loads four channels at a time. `Ops::conv` uses it when the input has a multiple of 16 channels and the output a multiple of 4.
@@ -369,7 +368,7 @@ They run the frame interpolation, the slow face model, the model of people and v
 - An `Act` is the activation of a layer: none, leaky ReLU, PReLU, SiLU, GELU or sigmoid.
 - `ops::arena` plans the work buffers of a network. It refuses a buffer that is larger than the GPU takes.
 - `Ops::norm` normalizes across channels. It uses `NORM_SUBGROUP` when the device has `SUBGROUP`.
-- `Ops::copy`, `Ops::norm`, `Ops::windows`, `Ops::warp`, `Ops::dwconv`, `Ops::pool`, `Ops::nearest`, `Ops::resize` and `Ops::add` read 4-value vectors when views align to 4.
+- `Ops::copy`, `Ops::add`, `Ops::combine`, `Ops::pool`, `Ops::nearest`, `Ops::resize`, `Ops::norm`, `Ops::windows`, `Ops::warp` and `Ops::dwconv` read 4-value vectors when views align to 4.
 - `Ops::attend` of EMA-VFI gives each query four threads and an online softmax (`attend_fast_source`).
   - Each thread reads a quarter of the channels as 4-value vectors.
   - The four threads add their parts with subgroup shuffles when the device has `SUBGROUP`. Else they add them in workgroup memory.
@@ -377,13 +376,16 @@ They run the frame interpolation, the slow face model, the model of people and v
   - Cooperative-matrix convolutions require `conv_coop_shared` bytes of workgroup memory, and turn off below it.
 - `compute::Gpu` caches bind groups in an `Lru` of `GROUPS_KEPT` entries. `Gpu::flush` clears it, while `Gpu::flush_keep` keeps it until `Gpu::clear_groups`.
 - A layer never reads and writes one buffer in one pass. Why: wgpu refuses a buffer that is bound as read-only and as writable in one dispatch.
-- `Ops::conv_shuffled` gives a transposed convolution with a stride of 2 as a 1×1 convolution and a pixel shuffle. The Magic Mask uses it.
+- `Ops::deconv_res` runs a transposed convolution with a stride of 2 and a residual. The Magic Mask uses it.
+- On a device with `SHADER_F16`, the Magic Mask keeps its activations, work buffers and `Bank` in 16-bit floats (`tensor_half`).
+  - Its input picture, mask logits, scores and object pointers stay 32-bit floats.
+  - When `VIDCUT_GPU_MATH` is `ref`, or without `SHADER_F16`, all of its buffers and weights are 32-bit floats.
 - `kernels::attend` gives attention in one pass. All attention blocks of the Magic Mask use it.
-  - Both 16-bit kernels read 4-value vectors (`vec4<f32>` or `vec4<f16>`), so each `Rows` input starts and steps in multiples of 4.
+  - Both 16-bit kernels read and write 4-value vectors (`vec4<f32>` or `vec4<f16>`), so each `Rows` view starts and steps in multiples of 4.
   - When the device has cooperative matrices (`flash_coop_fits`), it runs `flash_coop_source`. An 8×8 tile also requires `COOP8_MIN_KEYS` or more keys and a supported head width (`flash_coop8_layout`).
   - For wide heads on 16×16 tiles, `flash_coop16_layout` uses 32-row query tiles (`flash_coop_bq`) so all query channels stay in workgroup memory.
   - Else, when the device has 16-bit float shaders (`flash_fits`), it runs `flash_source` in 16-bit float workgroup memory.
-  - Else it runs the 32-bit float kernel (`attend_source`) for the windowed and pooled blocks and the mask decoder.
+  - Else it runs `attend_source` for the windowed and pooled blocks and the mask decoder.
   - In `attend_source`, a workgroup takes 64 queries of one window and head, or 16 queries when there are fewer than 64.
   - Four threads share each query. Each thread scores 4 keys of a block of 16 and adds up a quarter of the channels of the values.
   - The keys and the values of each block go through workgroup memory.
@@ -391,8 +393,9 @@ They run the frame interpolation, the slow face model, the model of people and v
   - Each thread writes only whole `vec4<f32>` elements of workgroup memory. The four threads of a query exchange numbers through an array of `f32`.
   - Why: WGSL lets a write of one component of a vector change the whole vector. Then two threads that write one vector can lose a write.
   - `Net::load` checks that the heads of the image encoder fit the kernel (`kernels::attend_fits`): a multiple of 4 channels, within `ops::SHARED`.
-  - Memory attention packs queries, keys and values into 16-bit floats with `kernels::rope_pack` and `kernels::pack_half`, then runs `kernels::attend_half`.
-  - On 16×16 tiles with `SPLIT_MIN_KEYS` or more keys, `attend_half_split` splits keys into `FlashSplit` scratch buffers across workgroups and reduces them in `FLASH_SPLIT_COMBINE`.
+  - Memory attention rotates queries and keys in place with `kernels::rope`, then runs `kernels::attend` or `kernels::attend_split`.
+  - On 16×16 tiles with `SPLIT_MIN_KEYS` or more keys, `kernels::attend_split` splits keys into `FlashSplit` scratch buffers across workgroups and reduces them in `FLASH_SPLIT_COMBINE`.
+  - `mask::kernels::Kernels` caches its compiled pipelines in `OnceLock` slots by head width and data type.
 - Without 16-bit float shaders (`SHADER_F16`), the global blocks and the memory attention fall back to `kernels::attend_gemm`.
   - It gives attention as two `CONV4` passes with a `SOFTMAX` pass between them.
   - The keys, turned by `TRANSPOSE`, are the weights of the first pass. The values are the weights of the second pass.

@@ -285,13 +285,6 @@ impl Shape {
     }
 }
 
-#[derive(Clone, Copy)]
-enum WeightsMode {
-    F32,
-    Coop1x1,
-    F16Only,
-}
-
 pub(crate) fn conv(
     gpu: &Gpu,
     s: Shape,
@@ -300,18 +293,7 @@ pub(crate) fn conv(
     act: Act,
     alpha: Option<&[f32]>,
 ) -> Conv {
-    conv_inner(gpu, s, weights, bias, act, alpha, WeightsMode::F32)
-}
-
-pub(crate) fn conv_half(
-    gpu: &Gpu,
-    s: Shape,
-    weights: &[f32],
-    bias: Option<&[f32]>,
-    act: Act,
-    alpha: Option<&[f32]>,
-) -> Conv {
-    conv_inner(gpu, s, weights, bias, act, alpha, WeightsMode::Coop1x1)
+    conv_inner(gpu, s, weights, bias, act, alpha, false)
 }
 
 pub(crate) fn conv_f16(
@@ -322,7 +304,7 @@ pub(crate) fn conv_f16(
     act: Act,
     alpha: Option<&[f32]>,
 ) -> Conv {
-    conv_inner(gpu, s, weights, bias, act, alpha, WeightsMode::F16Only)
+    conv_inner(gpu, s, weights, bias, act, alpha, true)
 }
 
 fn conv_inner(
@@ -332,7 +314,7 @@ fn conv_inner(
     bias: Option<&[f32]>,
     act: Act,
     alpha: Option<&[f32]>,
-    mode: WeightsMode,
+    half: bool,
 ) -> Conv {
     let (kh, kw) = s.k;
     let k = (kh * kw * s.cin) as usize;
@@ -357,23 +339,10 @@ fn conv_inner(
     if let Some(alpha) = alpha {
         a[..alpha.len()].copy_from_slice(alpha);
     }
-    let (weights, weights_f16) = match mode {
-        WeightsMode::F16Only if gpu.f16() => (None, Some(gpu.upload(&halves(&laid)))),
-        WeightsMode::Coop1x1
-            if gpu.coop_tile().is_some()
-                && kh == 1
-                && kw == 1
-                && s.stride == 1
-                && s.pad == (0, 0)
-                && s.cin.is_multiple_of(4)
-                && s.cout.is_multiple_of(4) =>
-        {
-            (
-                Some(gpu.upload(&bytes(&laid))),
-                Some(gpu.upload(&halves(&laid))),
-            )
-        }
-        _ => (Some(gpu.upload(&bytes(&laid))), None),
+    let (weights, weights_f16) = if half && gpu.f16() {
+        (None, Some(gpu.upload(&halves(&laid))))
+    } else {
+        (Some(gpu.upload(&bytes(&laid))), None)
     };
     Conv {
         cin: s.cin,
@@ -606,6 +575,7 @@ pub(crate) struct Kernels {
     store: wgpu::ComputePipeline,
     predict: wgpu::ComputePipeline,
     combine: wgpu::ComputePipeline,
+    combine4: [OnceLock<wgpu::ComputePipeline>; 2],
     combine_half: OnceLock<wgpu::ComputePipeline>,
     window: wgpu::ComputePipeline,
     window4: [OnceLock<wgpu::ComputePipeline>; 2],
@@ -735,6 +705,7 @@ impl Kernels {
             store: make("ops-store", STORE),
             predict: make("ops-predict", PREDICT),
             combine: make("ops-combine", COMBINE),
+            combine4: locks(),
             combine_half: OnceLock::new(),
             window: make("ops-window", WINDOW),
             window4: locks(),
@@ -756,6 +727,7 @@ pub(crate) struct Ops<'a, 'p> {
     pub(crate) pass: &'a mut wgpu::ComputePass<'p>,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum Res<'v> {
     None,
     Before(&'v View),
@@ -931,22 +903,18 @@ impl Ops<'_, '_> {
         }
     }
 
-    pub(crate) fn conv_shuffled(&mut self, c: &Conv, src: &View, dst: &View, res: Res, r: u32) {
-        self.conv_mapped(c, src, dst, res, (src.h, src.w), (1, 0, 1, 0), r);
+    pub(crate) fn deconv(&mut self, d: &Deconv, src: &View, dst: &View, shuffle: u32) {
+        self.deconv_with(d, src, dst, Res::None, shuffle);
     }
 
-    pub(crate) fn deconv(&mut self, d: &Deconv, src: &View, dst: &View, shuffle: u32) {
+    pub(crate) fn deconv_res(&mut self, d: &Deconv, src: &View, dst: &View, res: Res) {
+        self.deconv_with(d, src, dst, res, 1);
+    }
+
+    fn deconv_with(&mut self, d: &Deconv, src: &View, dst: &View, res: Res, shuffle: u32) {
         for (i, c) in d.parts.iter().enumerate() {
             let (py, px) = ((i / 2) as u32, (i % 2) as u32);
-            self.conv_mapped(
-                c,
-                src,
-                dst,
-                Res::None,
-                (src.h, src.w),
-                (2, py, 2, px),
-                shuffle,
-            );
+            self.conv_mapped(c, src, dst, res, (src.h, src.w), (2, py, 2, px), shuffle);
         }
     }
 
@@ -1422,6 +1390,26 @@ impl Ops<'_, '_> {
             &[wa.to_bits(), wb.to_bits()],
         ]);
         let param = self.gpu.uniform(&p);
+        if self.k.profile.vec4
+            && a.c.is_multiple_of(4)
+            && a.aligned4()
+            && b.aligned4()
+            && dst.aligned4()
+        {
+            let pipe = self.k.combine4[usize::from(a.half)].get_or_init(|| {
+                let key = format!("ops-combine4-{}", u8::from(a.half));
+                self.gpu.pipe(&key, || combine4_source(a.half))
+            });
+            let items = a.n as u64 * a.h as u64 * a.w as u64 * (a.c / 4) as u64;
+            self.gpu.dispatch(
+                self.pass,
+                pipe,
+                param,
+                &[&a.buf, &b.buf, &dst.buf],
+                groups(items),
+            );
+            return;
+        }
         let items = a.n as u64 * a.h as u64 * a.w as u64 * a.c as u64;
         let pipe = if !a.half {
             &self.k.combine
@@ -1851,10 +1839,10 @@ mod tests {
     use super::profile::CoopTile;
     use super::{
         add_source, add4_source, attend_fast_source, attend_source, combine_source,
-        conv_coop_source, conv_source, conv4_source, copy_source, copy4_source, cor_source,
-        dwconv_source, dwconv4_source, fill_source, norm_source, norm4_source, pool_source,
-        pool4_source, resize_source, resize4_source, warp_source, warp4_source, window_source,
-        window4_source, wino_gemm_coop_source, wino_gemm_f16_source, wino_in_source,
+        combine4_source, conv_coop_source, conv_source, conv4_source, copy_source, copy4_source,
+        cor_source, dwconv_source, dwconv4_source, fill_source, norm_source, norm4_source,
+        pool_source, pool4_source, resize_source, resize4_source, warp_source, warp4_source,
+        window_source, window4_source, wino_gemm_coop_source, wino_gemm_f16_source, wino_in_source,
         wino_in4_source, wino_out_source, wino_out4_source,
     };
 
@@ -1910,6 +1898,7 @@ mod tests {
             compiles(&add4_source(half));
             compiles(&fill_source(half));
             compiles(&combine_source(half));
+            compiles(&combine4_source(half));
             compiles(&window_source(half));
             compiles(&window4_source(half));
             compiles(&cor_source(half));

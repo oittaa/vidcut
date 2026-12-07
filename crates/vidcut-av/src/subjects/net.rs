@@ -308,7 +308,7 @@ impl<N: Net> Runner<N> {
                 gpu.queue.submit([enc.finish()]);
                 let raw = gpu.fetch(&staging, size, None)?;
                 let values = if v.half {
-                    compute::floats_from_halves(&raw)
+                    compute::from_halves(&raw)
                 } else {
                     compute::floats(&raw)
                 };

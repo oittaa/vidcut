@@ -715,7 +715,7 @@ pub(super) fn add_source(half: bool) -> String {
         .replace("dst: array<f32>;", "dst: array<f16>;")
         .replace(
             "dst[ob + px * ostr + oat + ch] += src[ib + px * istr + iat + ch];",
-            "let at = ob + px * ostr + oat + ch;\n    dst[at] = f16(clamp(f32(dst[at]) + f32(src[ib + px * istr + iat + ch]), -65504.0, 65504.0));",
+            "let di = ob + px * ostr + oat + ch;\n    dst[di] = f16(clamp(f32(dst[di]) + f32(src[ib + px * istr + iat + ch]), -65504.0, 65504.0));",
         );
     format!("enable f16;\n{HEADER}{s}")
 }
@@ -723,10 +723,10 @@ pub(super) fn add_source(half: bool) -> String {
 pub(super) fn add4_source(half: bool) -> String {
     let prefix = if half { "enable f16;\n" } else { "" };
     let ty = if half { "f16" } else { "f32" };
-    let body = if half {
-        "let at = (ob + px * ostr + oat) / 4u + cg;\n    let sum = vec4<f32>(dst[at]) + vec4<f32>(src[(ib + px * istr + iat) / 4u + cg]);\n    dst[at] = vec4<f16>(clamp(sum, vec4<f32>(-65504.0), vec4<f32>(65504.0)));"
+    let update = if half {
+        "dst[di] = vec4<f16>(clamp(vec4<f32>(dst[di]) + vec4<f32>(src[si]), vec4<f32>(-65504.0), vec4<f32>(65504.0)));"
     } else {
-        "dst[(ob + px * ostr + oat) / 4u + cg] += src[(ib + px * istr + iat) / 4u + cg];"
+        "dst[di] += src[si];"
     };
     format!(
         r#"{prefix}{HEADER}
@@ -745,7 +745,9 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     }}
     let cg = i % c4;
     let px = i / c4;
-    {body}
+    let si = (ib + px * istr + iat) / 4u + cg;
+    let di = (ob + px * ostr + oat) / 4u + cg;
+    {update}
 }}
 "#
     )
@@ -1242,6 +1244,51 @@ pub(super) fn combine_source(half: bool) -> String {
             "dst[ob + px * ostr + oat + ch] = f16(clamp(f32(a[ab + px * astr + aat + ch]) * wa + f32(b[bb + px * bstr + bat + ch]) * wb, -65504.0, 65504.0));",
         );
     format!("enable f16;\n{HEADER}{s}")
+}
+
+pub(super) fn combine4_source(half: bool) -> String {
+    let prefix = if half { "enable f16;\n" } else { "" };
+    let ty = if half { "f16" } else { "f32" };
+    let ra = if half {
+        "vec4<f32>(a[(ab + px * astr + aat) / 4u + cg])"
+    } else {
+        "a[(ab + px * astr + aat) / 4u + cg]"
+    };
+    let rb = if half {
+        "vec4<f32>(b[(bb + px * bstr + bat) / 4u + cg])"
+    } else {
+        "b[(bb + px * bstr + bat) / 4u + cg]"
+    };
+    let write = if half {
+        "vec4<f16>(clamp(v, vec4<f32>(-65504.0), vec4<f32>(65504.0)))"
+    } else {
+        "v"
+    };
+    format!(
+        r#"{prefix}{HEADER}
+@group(0) @binding(1) var<storage, read> a: array<vec4<{ty}>>;
+@group(0) @binding(2) var<storage, read> b: array<vec4<{ty}>>;
+@group(0) @binding(3) var<storage, read_write> dst: array<vec4<{ty}>>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+    let n = u(0u);
+    let ab = u(1u); let h = u(2u); let w = u(3u); let astr = u(4u); let aat = u(5u); let c = u(6u);
+    let bb = u(7u); let bstr = u(10u); let bat = u(11u);
+    let ob = u(13u); let ostr = u(16u); let oat = u(17u);
+    let wa = f(19u); let wb = f(20u);
+    let c4 = c / 4u;
+    let i = gid(wg, nw) * 256u + li;
+    if (i >= n * h * w * c4) {{
+        return;
+    }}
+    let cg = i % c4;
+    let px = i / c4;
+    let v = {ra} * wa + {rb} * wb;
+    dst[(ob + px * ostr + oat) / 4u + cg] = {write};
+}}
+"#
+    )
 }
 
 pub(super) const WINDOW: &str = r#"
