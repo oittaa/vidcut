@@ -1891,6 +1891,7 @@ pub struct VideoFrames {
     drawer: Option<Drawer>,
     drawn: i64,
     encoder: Option<Handoff>,
+    defer_memory: bool,
     spent: (Duration, Duration),
     smoother: Option<(Retime, crate::interpolate::User)>,
     colors: bool,
@@ -2069,6 +2070,7 @@ pub(crate) struct Drawer {
     on: std::sync::Arc<crate::screen::Offscreen>,
     screen: crate::screen::Screen,
     encoder: Option<Handoff>,
+    defer_memory: bool,
     through_memory: Option<String>,
     spent: (Duration, Duration),
     more: Vec<DrawnMore>,
@@ -2088,10 +2090,16 @@ impl Drawer {
             on: crate::screen::offscreen().map_err(Error::Invalid)?,
             screen: crate::screen::Screen::for_export(),
             encoder,
+            defer_memory: false,
             through_memory: None,
             spent: Default::default(),
             more: Vec::new(),
         })
+    }
+
+    pub(crate) fn deferred_memory(mut self) -> Self {
+        self.defer_memory = true;
+        self
     }
 
     fn also(&mut self, more: Vec<MoreOut>) {
@@ -2135,10 +2143,11 @@ impl Drawer {
     ) -> Result<frame::Video> {
         let clock = Instant::now();
         self.screen
-            .draw(&self.on.gpu, Some(picture), titles, layers, w, h);
+            .draw_pending(&self.on.gpu, Some(picture), titles, layers, w, h);
         self.spent.0 += clock.elapsed();
         let clock = Instant::now();
         let out = self.planes(pixel, colors);
+        self.screen.flush_pending(&self.on.gpu);
         self.spent.1 += clock.elapsed();
         out
     }
@@ -2151,6 +2160,7 @@ impl Drawer {
         let to = Planes {
             writing: None,
             encoder: self.encoder.as_ref(),
+            defer_memory: self.defer_memory,
             through_memory: &mut self.through_memory,
         };
         to.made(&self.on.gpu, &mut self.screen, pixel, colors)
@@ -2158,12 +2168,13 @@ impl Drawer {
 
     pub(crate) fn more_frames(&mut self, timeline: TimelineSpace) -> Result<Vec<frame::Video>> {
         let clock = Instant::now();
-        let (gpu, screen) = (&self.on.gpu, &mut self.screen);
+        let (gpu, screen, defer_memory) = (&self.on.gpu, &mut self.screen, self.defer_memory);
         let out = (self.more.iter_mut())
             .map(|m| {
                 let to = Planes {
                     writing: Some(&mut m.writing),
                     encoder: m.encoder.as_ref(),
+                    defer_memory,
                     through_memory: &mut m.through_memory,
                 };
                 to.made(gpu, screen, m.pixel, (timeline, m.target))
@@ -2181,6 +2192,7 @@ impl Drawer {
 struct Planes<'a> {
     writing: Option<&'a mut crate::screen::Writing>,
     encoder: Option<&'a Handoff>,
+    defer_memory: bool,
     through_memory: &'a mut Option<String>,
 }
 
@@ -2223,7 +2235,10 @@ impl Planes<'_> {
             Some(Err(e)) => *self.through_memory = Some(e.to_string()),
             None => {}
         }
-        let memory = crate::screen::Sink::Memory;
+        let memory = match (self.defer_memory, self.encoder) {
+            (true, None) => crate::screen::Sink::QueuedMemory,
+            _ => crate::screen::Sink::Memory,
+        };
         let out = screen.encoded_in(self.writing, gpu, pixel, colors, memory)?;
         match self.encoder {
             Some(Handoff::Cuda(_, frames)) => {
@@ -2377,7 +2392,7 @@ impl Single {
         let picture = std::sync::Arc::new(picture);
         let (gpu, screen) = (&self.drawer.on.gpu, &mut self.drawer.screen);
         let ((w, h), form) = (look.size, look.form);
-        screen.draw(
+        screen.draw_pending(
             gpu,
             Some(&picture),
             &[],
@@ -2385,7 +2400,9 @@ impl Single {
             w,
             h,
         );
-        screen.encoded(gpu, pixel, (form.1, form.1), sink)
+        let out = screen.encoded(gpu, pixel, (form.1, form.1), sink);
+        screen.flush_pending(gpu);
+        out
     }
 }
 
@@ -2437,6 +2454,7 @@ impl VideoFrames {
             drawer: None,
             drawn: 0,
             encoder: None,
+            defer_memory: false,
             spent: Default::default(),
             smoother: None,
             colors: false,
@@ -2455,6 +2473,11 @@ impl VideoFrames {
             more_kept: Vec::new(),
             max_texture: None,
         }
+    }
+
+    pub(crate) fn deferred_memory(mut self) -> Self {
+        self.defer_memory = true;
+        self
     }
 
     pub(crate) fn encode_on(mut self, encoder: Option<Handoff>) -> Self {
@@ -2667,6 +2690,9 @@ impl VideoFrames {
     fn start_drawing(&mut self) -> Result<()> {
         if self.drawer.is_none() {
             let mut drawer = Drawer::new(self.encoder.take())?;
+            if self.defer_memory {
+                drawer = drawer.deferred_memory();
+            }
             drawer.also(std::mem::take(&mut self.more));
             drawer.screen.keep_alpha(self.alpha);
             drawer
@@ -2688,7 +2714,7 @@ impl VideoFrames {
 
     pub(crate) fn take_painter(&mut self) -> Result<Painter> {
         self.start_drawing()?;
-        let drawer = self.drawer.take().expect("made above");
+        let drawer = self.drawer.take().expect("made above").deferred_memory();
         let (w, h, _) = self.maker.out();
         Ok(Painter {
             drawer,

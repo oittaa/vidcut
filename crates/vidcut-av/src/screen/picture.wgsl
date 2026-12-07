@@ -52,6 +52,9 @@ fn stored_size() -> vec2<f32> {
 }
 
 fn pixel(u: vec2<f32>) -> vec3<f32> {
+    if (p.flags.w & 64u) != 0u {
+        return rgb(yuv_at(stored(u) * p.upright.zw));
+    }
     return textureSampleLevel(halved, bilinear, stored(u), 0.0).rgb;
 }
 
@@ -190,6 +193,9 @@ fn box_taps(spans: vec2<f32>) -> vec2<u32> {
 }
 
 fn resamples(u: vec2<f32>, spans: vec2<f32>) -> bool {
+    if (p.flags.w & 64u) != 0u {
+        return false;
+    }
     let kind = p.flags.w & 7u;
     if kind == 0u {
         return false;
@@ -474,6 +480,10 @@ fn sample_shown(px: vec2<f32>) -> vec4<f32> {
     file_alpha = opacity(uv);
     placed_share = cover;
     let a = placed_share * file_alpha;
+    if (p.flags.w & 64u) != 0u {
+        let half = vec2<f32>(0.5) / size;
+        return vec4<f32>(pixel(clamp(uv, half, vec2<f32>(1.0) - half)), a);
+    }
     if resamples(uv, spans) {
         return vec4<f32>(sharp(uv, spans), a);
     }
@@ -1221,6 +1231,9 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
     }
     let solid = select(1.0, a, keeps);
     let share = select(a, edge, premultiplied());
+    if (p.flags.w & 64u) != 0u {
+        return vec4<f32>(pixel(rel) * share, solid);
+    }
     if resamples(rel, cover) {
         return vec4<f32>(sharp(rel, cover) * share, solid);
     }
@@ -1234,6 +1247,26 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
         }
     }
     return vec4<f32>(sum / f32(taps.x * taps.y) * share, solid);
+}
+
+@fragment
+fn fs_inline(in: Out) -> @location(0) vec4<f32> {
+    let px = in.position.xy;
+    let keeps = (p.flags.w & 16u) != 0u;
+    let sides = vec4<f32>(px - p.place.xy, p.place.xy + p.place.zw - px);
+    let e = clamp(sides + 0.5, vec4<f32>(0.0), vec4<f32>(1.0));
+    let edge = select(e.x * e.y * e.z * e.w, 1.0, p.shrunk.w > 0.5);
+    if edge <= 0.0 {
+        return vec4<f32>(0.0, 0.0, 0.0, select(1.0, 0.0, keeps));
+    }
+    let rel = (px - p.place.xy) / p.place.zw;
+    let a = opacity(clamp(rel, vec2<f32>(0.0), vec2<f32>(1.0))) * edge;
+    if matte() {
+        return vec4<f32>(vec3<f32>(a), 1.0);
+    }
+    let solid = select(1.0, a, keeps);
+    let share = select(a, edge, premultiplied());
+    return vec4<f32>(rgb(yuv_at(stored(rel) * p.upright.zw)) * share, solid);
 }
 
 struct Lettering {

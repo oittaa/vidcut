@@ -1,6 +1,7 @@
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use vidcut_core::lru::Lru;
 use vidcut_core::model::TimelineSpace;
 
 use super::shared::Shared;
@@ -362,14 +363,21 @@ fn output_site(plane: &Plane) -> [f64; 4] {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Target {
     Memory,
+    QueuedMemory,
     Cuda,
     Surface,
     Held,
 }
 
+impl Target {
+    fn uses_memory(self) -> bool {
+        matches!(self, Self::Memory | Self::QueuedMemory)
+    }
+}
+
 struct Made {
     texture: Option<wgpu::Texture>,
-    buffer: Option<wgpu::Buffer>,
+    view: Option<wgpu::TextureView>,
     packed: Option<wgpu::Buffer>,
     params: wgpu::Buffer,
     size: (u32, u32),
@@ -387,13 +395,30 @@ type Key = (
     u32,
 );
 
+type EncodeBindKey = (wgpu::TextureView, wgpu::Buffer);
+
 const SLOTS: usize = 2;
+const MEMORY_SLOTS: usize = 3;
+const LARGE_FRAME_BYTES: u64 = 64 << 20;
+const ENCODE_BINDS_KEPT: usize = 8;
+
+fn memory_slot_count(target: Target, bytes: u64) -> usize {
+    match target {
+        Target::QueuedMemory if bytes > LARGE_FRAME_BYTES => 2,
+        Target::QueuedMemory => MEMORY_SLOTS,
+        Target::Memory => 1,
+        _ => 0,
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Encoded {
     key: Option<Key>,
     made: Vec<Made>,
+    binds: Lru<EncodeBindKey, wgpu::BindGroup, ENCODE_BINDS_KEPT>,
     slots: Vec<Slot>,
+    memory_slots: Vec<MemorySlot>,
+    reader: Option<MemoryReader>,
     next: usize,
     serial: u64,
 }
@@ -469,17 +494,221 @@ impl Filling {
     }
 }
 
-pub(crate) fn filled(f: &mut frame::Video) -> Result<(Duration, Duration)> {
-    let Some(handed) = super::carried::carried::<Handed>(f, &HANDED) else {
-        return Ok(Default::default());
+type MemorySlot = Arc<MemorySlotInner>;
+
+struct MemorySlotInner {
+    buffer: wgpu::Buffer,
+    state: Mutex<MemorySlotState>,
+    done: Condvar,
+}
+
+#[derive(Default)]
+struct MemorySlotState {
+    pending: Option<u64>,
+    finished: u64,
+    spent: (Duration, Duration),
+    error: Option<String>,
+}
+
+struct MemoryPlane {
+    offset: usize,
+    padded: usize,
+    row: usize,
+    rows: usize,
+}
+
+struct MemoryJob {
+    slot: MemorySlot,
+    device: wgpu::Device,
+    submission: wgpu::SubmissionIndex,
+    planes: Vec<MemoryPlane>,
+    into: frame::Video,
+    serial: u64,
+}
+
+struct MemoryReader {
+    tx: Option<std::sync::mpsc::Sender<MemoryJob>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MemoryReader {
+    fn spawn() -> Option<Self> {
+        let (tx, rx) = std::sync::mpsc::channel::<MemoryJob>();
+        let handle = std::thread::Builder::new()
+            .name("vidcut-readback".into())
+            .spawn(move || {
+                while let Ok(mut job) = rx.recv() {
+                    let result = copy_staging(
+                        &job.slot.buffer,
+                        &job.device,
+                        job.submission,
+                        &job.planes,
+                        &mut job.into,
+                    );
+                    drop(job.into);
+                    let mut state = job
+                        .slot
+                        .state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    state.pending = None;
+                    state.finished = job.serial;
+                    match result {
+                        Ok(spent) => {
+                            state.spent = spent;
+                            state.error = None;
+                        }
+                        Err(e) => {
+                            state.spent = Default::default();
+                            state.error = Some(e.to_string());
+                        }
+                    }
+                    job.slot.done.notify_all();
+                }
+            })
+            .ok()?;
+        Some(Self {
+            tx: Some(tx),
+            handle: Some(handle),
+        })
+    }
+
+    fn send(&self, job: MemoryJob) -> std::result::Result<(), MemoryJob> {
+        match &self.tx {
+            Some(tx) => tx.send(job).map_err(|e| e.0),
+            None => Err(job),
+        }
+    }
+}
+
+impl Drop for MemoryReader {
+    fn drop(&mut self) {
+        self.tx = None;
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+struct MemoryHanded {
+    slot: MemorySlot,
+    serial: u64,
+}
+
+static MEMORY_HANDED: u8 = 0;
+
+impl MemorySlotInner {
+    fn new(buffer: wgpu::Buffer) -> Self {
+        Self {
+            buffer,
+            state: Mutex::new(MemorySlotState::default()),
+            done: Condvar::new(),
+        }
+    }
+
+    fn wait(&self, serial: Option<u64>) -> Result<(Duration, Duration)> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            let waiting = match serial {
+                Some(s) => state.pending == Some(s),
+                None => state.pending.is_some(),
+            };
+            if !waiting {
+                break;
+            }
+            state = self
+                .done
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        if serial.is_none_or(|s| state.finished == s) {
+            if let Some(e) = state.error.take() {
+                return Err(Error::Invalid(e));
+            }
+            return Ok(std::mem::take(&mut state.spent));
+        }
+        Ok(Default::default())
+    }
+}
+
+fn copy_staging(
+    buffer: &wgpu::Buffer,
+    device: &wgpu::Device,
+    submission: wgpu::SubmissionIndex,
+    planes: &[MemoryPlane],
+    into: &mut frame::Video,
+) -> Result<(Duration, Duration)> {
+    let clock = Instant::now();
+    let (tx, rx) = std::sync::mpsc::channel::<std::result::Result<(), wgpu::BufferAsyncError>>();
+    buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    let waited = match wait(device, submission) {
+        Ok(()) => clock.elapsed(),
+        Err(e) => {
+            buffer.unmap();
+            return Err(e);
+        }
     };
-    let spent = lock(&handed.slot).finish(Some(handed.serial))?;
-    super::carried::let_go_of(f);
-    Ok(spent)
+    let clock = Instant::now();
+    match rx.recv() {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            buffer.unmap();
+            return Err(Error::Invalid(format!("the GPU gave no frame back: {e}")));
+        }
+        Err(e) => {
+            buffer.unmap();
+            return Err(Error::Invalid(format!("the GPU gave no frame back: {e}")));
+        }
+    }
+    let mapped = match buffer.slice(..).get_mapped_range() {
+        Ok(mapped) => mapped,
+        Err(e) => {
+            buffer.unmap();
+            return Err(Error::Invalid(format!(
+                "the GPU's frame can't be read: {e}"
+            )));
+        }
+    };
+    for (i, plane) in planes.iter().enumerate() {
+        let stride = into.stride(i);
+        let rows = into.data_mut(i);
+        let n = plane.row.min(stride);
+        if stride == plane.padded && n == stride {
+            let total = stride * plane.rows;
+            rows[..total].copy_from_slice(&mapped[plane.offset..plane.offset + total]);
+        } else {
+            for y in 0..plane.rows {
+                let from = plane.offset + y * plane.padded;
+                let to = y * stride;
+                rows[to..to + n].copy_from_slice(&mapped[from..from + n]);
+            }
+        }
+    }
+    drop(mapped);
+    buffer.unmap();
+    crate::copies::down(into);
+    Ok((waited, clock.elapsed()))
+}
+
+pub(crate) fn filled(f: &mut frame::Video) -> Result<(Duration, Duration)> {
+    if let Some(handed) = super::carried::carried::<Handed>(f, &HANDED) {
+        let spent = lock(&handed.slot).finish(Some(handed.serial))?;
+        super::carried::let_go_of(f);
+        return Ok(spent);
+    }
+    if let Some(handed) = super::carried::carried::<MemoryHanded>(f, &MEMORY_HANDED) {
+        let spent = handed.slot.wait(Some(handed.serial))?;
+        super::carried::let_go_of(f);
+        return Ok(spent);
+    }
+    Ok(Default::default())
 }
 
 pub enum Sink<'a> {
     Memory,
+    QueuedMemory,
     Cuda(&'a CudaDevice, &'a CudaFrames),
     Surface(frame::Video),
     Held,
@@ -489,6 +718,7 @@ impl Sink<'_> {
     fn target(&self) -> Target {
         match self {
             Sink::Memory => Target::Memory,
+            Sink::QueuedMemory => Target::QueuedMemory,
             Sink::Cuda(..) => Target::Cuda,
             Sink::Surface(_) => Target::Surface,
             Sink::Held => Target::Held,
@@ -619,7 +849,9 @@ impl Screen {
         let key = Some((pixel, size, colors.0, colors.1, target, layout.alpha));
         if encoded.key != key {
             encoded.key = None;
+            encoded.binds.clear();
             encoded.slots.clear();
+            encoded.memory_slots.clear();
             let mut offset = 0;
             let mut made_all = Vec::new();
             for p in &layout.planes {
@@ -634,6 +866,24 @@ impl Screen {
                     let shared = shared_out(gpu, device, offset)?;
                     let filling = Filling { shared, work: None };
                     encoded.slots.push(Arc::new(Mutex::new(filling)));
+                }
+                encoded.next = 0;
+            } else if target.uses_memory() {
+                let count = memory_slot_count(target, offset);
+                let staging_size = offset.max(wgpu::COPY_BUFFER_ALIGNMENT);
+                for _ in 0..count {
+                    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("vidcut encoding"),
+                        size: staging_size,
+                        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                        mapped_at_creation: false,
+                    });
+                    encoded
+                        .memory_slots
+                        .push(Arc::new(MemorySlotInner::new(buffer)));
+                }
+                if target == Target::QueuedMemory && encoded.reader.is_none() {
+                    encoded.reader = MemoryReader::spawn();
                 }
                 encoded.next = 0;
             }
@@ -656,16 +906,53 @@ impl Screen {
             }
             _ => None,
         };
+        let memory_slot = match &sink {
+            Sink::Memory | Sink::QueuedMemory => {
+                let slot = encoded
+                    .memory_slots
+                    .get(encoded.next)
+                    .cloned()
+                    .ok_or_else(|| Error::Invalid("no staging memory for the encoder".into()))?;
+                encoded.next = (encoded.next + 1) % encoded.memory_slots.len();
+                slot.wait(None)?;
+                let buffer = slot.buffer.clone();
+                Some((slot, buffer))
+            }
+            _ => None,
+        };
         self.spent.1 += clock.elapsed();
         let surfaces = match &sink {
             Sink::Surface(f) => surface_textures(gpu, f, &layout.planes)?,
             _ => Vec::new(),
         };
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("vidcut encoding"),
-            });
+        let mut planes_ready = Vec::new();
+        if !direct_held {
+            let encoders = gpu.encoders();
+            for (i, (plane, m)) in layout.planes.iter().zip(&encoded.made).enumerate() {
+                let format = match (surfaces.get(i), &m.texture) {
+                    (Some(_), _) => unorm(plane.format),
+                    (None, Some(_)) => plane.format,
+                    (None, None) => return Err(Error::Invalid("a plane has nowhere to go".into())),
+                };
+                planes_ready.push(encoders.pipeline(format)?);
+            }
+        }
+        let pending = self.pending.take();
+        let mut encoder = match &pending {
+            Some(_) => None,
+            None => Some(
+                gpu.device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("vidcut encoding"),
+                    }),
+            ),
+        };
+        let mut pending = pending;
+        let enc = match (&mut pending, &mut encoder) {
+            (Some(p), _) => &mut p.encoder,
+            (None, Some(e)) => e,
+            (None, None) => unreachable!(),
+        };
         if let Some(to) = whole {
             scale_whole(
                 gpu,
@@ -673,55 +960,71 @@ impl Screen {
                 to,
                 writing.alpha,
                 (&mut writing.scale_h, &mut writing.resampler),
-                &mut encoder,
+                enc,
             );
         }
         if !direct_held {
-            for (i, (plane, m)) in layout.planes.iter().zip(&encoded.made).enumerate() {
-                let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("vidcut encoding"),
-                    layout: &gpu.encoders().layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 9,
-                            resource: wgpu::BindingResource::TextureView(&wide.view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 10,
-                            resource: m.params.as_entire_binding(),
-                        },
-                    ],
-                });
-                let (texture, format) = match (surfaces.get(i), &m.texture) {
-                    (Some(t), _) => (t, unorm(plane.format)),
-                    (None, Some(t)) => (t, plane.format),
-                    (None, None) => return Err(Error::Invalid("a plane has nowhere to go".into())),
+            let layout_bg = &gpu.encoders().layout;
+            for (i, ((_, m), pipeline)) in layout
+                .planes
+                .iter()
+                .zip(&encoded.made)
+                .zip(&planes_ready)
+                .enumerate()
+            {
+                let bind_key = (wide.view.clone(), m.params.clone());
+                let bind = match encoded.binds.get(&bind_key) {
+                    Some(group) => group.clone(),
+                    None => {
+                        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("vidcut encoding"),
+                            layout: layout_bg,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 9,
+                                    resource: wgpu::BindingResource::TextureView(&wide.view),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 10,
+                                    resource: m.params.as_entire_binding(),
+                                },
+                            ],
+                        });
+                        encoded.binds.insert(bind_key, group.clone());
+                        group
+                    }
                 };
-                let pipeline = gpu.encoders().pipeline(format)?;
-                let view = texture.create_view(&Default::default());
+                let (texture, surface_view) = match (surfaces.get(i), &m.texture) {
+                    (Some(t), _) => (t, Some(t.create_view(&Default::default()))),
+                    (None, Some(t)) => (t, None),
+                    (None, None) => unreachable!(),
+                };
+                let view = surface_view
+                    .as_ref()
+                    .or(m.view.as_ref())
+                    .expect("made with texture");
                 {
-                    let mut pass = begin(&mut encoder, &view, Some(wgpu::Color::TRANSPARENT));
+                    let mut pass = begin(enc, view, Some(wgpu::Color::TRANSPARENT));
                     pass.set_pipeline(pipeline);
                     pass.set_bind_group(0, &bind, &[]);
                     pass.draw(0..3, 0..1);
                 }
-                if let (Some(packed), Some(buffer)) = (&m.packed, &m.buffer) {
-                    gpu.held
-                        .pack_into(&gpu.device, &mut encoder, texture, packed);
-                    encoder.copy_buffer_to_buffer(packed, 0, buffer, 0, packed.size());
+                if let (Some(packed), Some((_, staging))) = (&m.packed, &memory_slot) {
+                    gpu.held.pack_into(&gpu.device, enc, texture, packed);
+                    enc.copy_buffer_to_buffer(packed, 0, staging, m.offset, packed.size());
                     continue;
                 }
-                let (buffer, offset) = match (&slot, &m.buffer) {
-                    (Some((_, shared)), _) => (shared, m.offset),
-                    (None, Some(buffer)) => (buffer, 0),
+                let buffer = match (&slot, &memory_slot) {
+                    (Some((_, shared)), _) => shared,
+                    (None, Some((_, staging))) => staging,
                     (None, None) => continue,
                 };
-                encoder.copy_texture_to_buffer(
+                enc.copy_texture_to_buffer(
                     texture.as_image_copy(),
                     wgpu::TexelCopyBufferInfo {
                         buffer,
                         layout: wgpu::TexelCopyBufferLayout {
-                            offset,
+                            offset: m.offset,
                             bytes_per_row: Some(m.padded),
                             rows_per_image: Some(m.size.1),
                         },
@@ -735,24 +1038,36 @@ impl Screen {
             }
         }
         let held = match (&sink, direct_held, encoded.made.first()) {
-            (Sink::Held, true, _) => Some(gpu.held.pack(&gpu.device, &mut encoder, &wide.texture)),
+            (Sink::Held, true, _) => Some(gpu.held.pack(&gpu.device, enc, &wide.texture)),
             (
                 Sink::Held,
                 false,
                 Some(Made {
                     texture: Some(t), ..
                 }),
-            ) => Some(gpu.held.pack(&gpu.device, &mut encoder, t)),
+            ) => Some(gpu.held.pack(&gpu.device, enc, t)),
             _ => None,
         };
-        let submission = gpu.submit([encoder.finish()]);
+        let submission = match pending {
+            Some(p) => self.submit_pending(gpu, p),
+            None => gpu.submit([encoder.expect("made above").finish()]),
+        };
         let mut out = match sink {
             Sink::Cuda(_, frames) => {
                 let (slot, _) =
                     slot.ok_or_else(|| Error::Invalid("no memory is shared with CUDA".into()))?;
                 handed(encoded, gpu, frames, submission, slot)?
             }
-            Sink::Memory => read_back(encoded, gpu, pixel, size, submission)?,
+            Sink::QueuedMemory => {
+                let (slot, _) = memory_slot
+                    .ok_or_else(|| Error::Invalid("no staging memory for the encoder".into()))?;
+                handed_memory(encoded, gpu, pixel, size, submission, slot)?
+            }
+            Sink::Memory => {
+                let (slot, _) = memory_slot
+                    .ok_or_else(|| Error::Invalid("no staging memory for the encoder".into()))?;
+                read_memory(encoded, gpu, pixel, size, submission, &slot.buffer)?
+            }
             Sink::Surface(f) => {
                 wait(&gpu.device, submission)?;
                 f
@@ -800,49 +1115,80 @@ fn handed(
     Ok(out)
 }
 
-fn read_back(
+fn memory_planes(encoded: &Encoded) -> Vec<MemoryPlane> {
+    encoded
+        .made
+        .iter()
+        .map(|m| MemoryPlane {
+            offset: m.offset as usize,
+            padded: m.padded as usize,
+            row: m.row as usize,
+            rows: m.size.1 as usize,
+        })
+        .collect()
+}
+
+fn read_memory(
     encoded: &Encoded,
     gpu: &Gpu,
     pixel: format::Pixel,
     size: (u32, u32),
     submission: wgpu::SubmissionIndex,
+    buffer: &wgpu::Buffer,
 ) -> Result<frame::Video> {
-    let buffers: Vec<&wgpu::Buffer> = encoded
-        .made
-        .iter()
-        .filter_map(|m| m.buffer.as_ref())
-        .collect();
-    let (tx, rx) = std::sync::mpsc::channel::<std::result::Result<(), wgpu::BufferAsyncError>>();
-    for buffer in &buffers {
-        let tx = tx.clone();
-        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-    }
-    drop(tx);
-    wait(&gpu.device, submission)?;
-    for r in rx {
-        r.map_err(|e| Error::Invalid(format!("the GPU gave no frame back: {e}")))?;
-    }
     let mut out = frame::Video::new(pixel, size.0, size.1);
-    for (i, (m, buffer)) in encoded.made.iter().zip(&buffers).enumerate() {
-        let stride = out.stride(i);
-        let rows = out.data_mut(i);
-        {
-            let mapped = buffer
-                .slice(..)
-                .get_mapped_range()
-                .map_err(|e| Error::Invalid(format!("the GPU's frame can't be read: {e}")))?;
-            let n = (m.row as usize).min(stride);
-            for y in 0..m.size.1 as usize {
-                let from = y * m.padded as usize;
-                let to = y * stride;
-                rows[to..to + n].copy_from_slice(&mapped[from..from + n]);
-            }
-        }
-        buffer.unmap();
+    let planes = memory_planes(encoded);
+    copy_staging(buffer, &gpu.device, submission, &planes, &mut out)?;
+    Ok(out)
+}
+
+fn handed_memory(
+    encoded: &mut Encoded,
+    gpu: &Gpu,
+    pixel: format::Pixel,
+    size: (u32, u32),
+    submission: wgpu::SubmissionIndex,
+    slot: MemorySlot,
+) -> Result<frame::Video> {
+    let mut out = frame::Video::new(pixel, size.0, size.1);
+    let planes = memory_planes(encoded);
+    let Some(reader) = &encoded.reader else {
+        copy_staging(&slot.buffer, &gpu.device, submission, &planes, &mut out)?;
+        return Ok(out);
+    };
+    let into = crate::export::video::frame_ref(&out)?;
+    encoded.serial += 1;
+    let serial = encoded.serial;
+    {
+        let mut state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.pending = Some(serial);
+        state.error = None;
     }
-    crate::copies::down(&out);
+    let job = MemoryJob {
+        slot: slot.clone(),
+        device: gpu.device.clone(),
+        submission,
+        planes,
+        into,
+        serial,
+    };
+    if let Err(mut job) = reader.send(job) {
+        {
+            let mut state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.pending = None;
+            state.finished = serial;
+            slot.done.notify_all();
+        }
+        copy_staging(
+            &slot.buffer,
+            &job.device,
+            job.submission,
+            &job.planes,
+            &mut job.into,
+        )?;
+        return Ok(out);
+    }
+    super::carried::carry(&mut out, MemoryHanded { slot, serial }, &MEMORY_HANDED)?;
     Ok(out)
 }
 
@@ -1000,6 +1346,7 @@ fn made(
             view_formats: &[],
         })
     });
+    let view = texture.as_ref().map(|t| t.create_view(&Default::default()));
     let row = plane.row(size.0);
     let padded = match plane.packed {
         true => row,
@@ -1009,15 +1356,7 @@ fn made(
     };
     let length =
         (u64::from(padded) * u64::from(size.1)).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
-    let buffer = (target == Target::Memory).then(|| {
-        gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("vidcut encoding"),
-            size: length,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        })
-    });
-    let packed = (plane.packed && target == Target::Memory).then(|| {
+    let packed = (plane.packed && target.uses_memory()).then(|| {
         gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vidcut encoding"),
             size: length,
@@ -1035,7 +1374,7 @@ fn made(
     gpu.queue.write_buffer(&params, 0, &bytes);
     Made {
         texture,
-        buffer,
+        view,
         packed,
         params,
         size,
@@ -1047,7 +1386,7 @@ fn made(
 
 #[cfg(test)]
 mod tests {
-    use super::layout_of;
+    use super::{Target, layout_of, memory_slot_count};
     use crate::ffmpeg::format::Pixel;
 
     #[test]
@@ -1060,5 +1399,13 @@ mod tests {
     fn a_row_of_rgbaf32_packs_16_bytes_a_pixel() {
         let layout = layout_of(Pixel::RGBAF32LE).expect("a layout");
         assert_eq!(layout.planes[0].row(1920), 30_720);
+    }
+
+    #[test]
+    fn queued_memory_uses_three_slots_for_normal_frames_and_two_for_large() {
+        assert_eq!(memory_slot_count(Target::QueuedMemory, 12_441_600), 3);
+        assert_eq!(memory_slot_count(Target::QueuedMemory, 132_710_400), 2);
+        assert_eq!(memory_slot_count(Target::Memory, 12_441_600), 1);
+        assert_eq!(memory_slot_count(Target::Cuda, 12_441_600), 0);
     }
 }
