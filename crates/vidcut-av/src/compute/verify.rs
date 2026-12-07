@@ -1,7 +1,7 @@
 use crate::compute::ops::{
-    Act, Grid, Kernels, Ops, Res, Shape, View, conv_f16, conv_half, deconv_f16,
+    Act, Deconv, Grid, Kernels, Ops, Res, Shape, View, conv, conv_f16, deconv_f16,
 };
-use crate::compute::{self, Gpu, bytes, words};
+use crate::compute::{self, Gpu, bytes, from_halves, words};
 use crate::error::{Error, Result};
 use crate::mask::kernels as mk;
 
@@ -118,11 +118,7 @@ fn check_guarded(
     let v = &g.view;
     let got: Vec<f32> = if v.half {
         let raw = gpu.read(&v.buf, 0, (g.total * 2) as u64)?;
-        raw.as_chunks::<2>()
-            .0
-            .iter()
-            .map(|b| exr::prelude::f16::from_bits(u16::from_le_bytes(*b)).to_f32())
-            .collect()
+        from_halves(&raw)
     } else {
         let raw = gpu.read(&v.buf, 0, (g.total * 4) as u64)?;
         compute::floats(&raw)
@@ -295,7 +291,7 @@ fn check_conv_case(
     let wt_data = rng.vec((cout * cin * kh * kh) as usize, -0.4, 0.4);
     let bias_data = rng.vec(cout as usize, -0.5, 0.5);
     let res_data = rng.vec(pixels * cout as usize, -0.8, 0.8);
-    let c = conv_half(
+    let c = conv_f16(
         gpu,
         Shape::square(cin, cout, kh, 1, pad),
         &wt_data,
@@ -334,21 +330,72 @@ fn check_conv_case(
         &bias_data,
         (Some(&res_data), res_mode, act),
     );
-    let aligned = [s_lay.0, s_lay.1, s_lay.2, d_lay.0, d_lay.1, d_lay.2]
-        .iter()
-        .all(|x| x.is_multiple_of(4));
-    let tol = if gpu.coop_tile().is_some()
-        && m >= 32
-        && kh == 1
-        && cin.is_multiple_of(4)
-        && cout.is_multiple_of(4)
-        && aligned
-    {
-        (5e-3, 5e-3)
+    let tol = if gpu.f16() {
+        if kh > 1 {
+            (1.5e-2, 1.5e-2)
+        } else {
+            (5e-3, 5e-3)
+        }
     } else {
         (5e-4, 5e-4)
     };
     check_guarded(gpu, &dst_g, &exp, tol, label)
+}
+
+fn check_conv_f32_case(
+    gpu: &Gpu,
+    basic: &Kernels,
+    rng: &mut Rng,
+    (m, cin, cout, kh, pad): (u32, u32, u32, u32, i32),
+    layout: ((u32, u32, u32), (u32, u32, u32)),
+    (res_mode, act, label): (u8, Act, &str),
+) -> Result<()> {
+    let (h, w) = if kh == 1 { (1, m) } else { (m, m) };
+    let pixels = (h * w) as usize;
+    let src_data = rng.vec(pixels * cin as usize, -1.5, 1.5);
+    let wt_data = rng.vec((cout * cin * kh * kh) as usize, -0.4, 0.4);
+    let bias_data = rng.vec(cout as usize, -0.5, 0.5);
+    let res_data = rng.vec(pixels * cout as usize, -0.8, 0.8);
+    let c = conv(
+        gpu,
+        Shape::square(cin, cout, kh, 1, pad),
+        &wt_data,
+        Some(&bias_data),
+        act,
+        None,
+    );
+    let (s_lay, d_lay) = layout;
+    let src_g = guarded(gpu, (1, h, w, cin), s_lay, &src_data);
+    let dst_g = guarded_out(gpu, (1, h, w, cout), d_lay);
+    let res_g = guarded(gpu, (1, h, w, cout), d_lay, &res_data);
+    let res = match res_mode {
+        1 => Res::Before(&res_g.view),
+        2 => Res::After(&res_g.view),
+        _ => Res::None,
+    };
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        let mut ops = Ops {
+            gpu,
+            k: basic,
+            pass: &mut pass,
+        };
+        ops.conv(&c, &src_g.view, &dst_g.view, res);
+    }
+    gpu.flush();
+    gpu.queue.submit([enc.finish()]);
+    gpu.wait()?;
+    let exp = cpu_conv(
+        (1, h as usize, w as usize, cin as usize),
+        cout as usize,
+        (kh as usize, kh as usize, pad as usize),
+        &src_data,
+        &wt_data,
+        &bias_data,
+        (Some(&res_data), res_mode, act),
+    );
+    check_guarded(gpu, &dst_g, &exp, (5e-4, 5e-4), label)
 }
 
 fn check_norm_case(
@@ -512,7 +559,7 @@ fn check_attend_case(
         )
     };
     let o_g = guarded_out(gpu, (1, 1, batches * lq, total_c), (base, stride, 0));
-    let gemm = use_gemm.then(|| mk::Gemm::new(gpu, d, lk, lq.min(1024)));
+    let gemm = use_gemm.then(|| mk::Gemm::new(gpu, d, lk, lq.min(1024), false));
     let mut enc = gpu.device.create_command_encoder(&Default::default());
     {
         let mut pass = enc.begin_compute_pass(&Default::default());
@@ -554,10 +601,10 @@ fn check_attend_case(
             let rows = |view, each| mk::Rows { view, each };
             mk::attend(
                 &mut ops,
+                own,
                 &h,
                 rows(&q_g.view, lq * total_c),
-                rows(&k_g.view, lk * total_c),
-                rows(&v_g.view, lk * total_c),
+                (rows(&k_g.view, lk * total_c), rows(&v_g.view, lk * total_c)),
                 rows(&o_g.view, lq * total_c),
             );
         }
@@ -606,49 +653,55 @@ fn cpu_rope(data: &mut [f32], turns: &[f32], rows: usize, d: usize) {
 fn check_attend_half_case(
     gpu: &Gpu,
     basic: &Kernels,
+    own: &mk::Kernels,
     rng: &mut Rng,
     (lq, lk, spatial, d): (u32, u32, u32, u32),
 ) -> Result<()> {
-    check_attend_half_with(gpu, basic, rng, (lq, lk, spatial, d), false)
+    check_attend_half_with(gpu, basic, own, rng, (lq, lk, spatial, d), false, false)
 }
 
 fn check_attend_half_split_case(
     gpu: &Gpu,
     basic: &Kernels,
+    own: &mk::Kernels,
     rng: &mut Rng,
     (lq, lk, spatial, d): (u32, u32, u32, u32),
 ) -> Result<()> {
-    check_attend_half_with(gpu, basic, rng, (lq, lk, spatial, d), true)
+    check_attend_half_with(gpu, basic, own, rng, (lq, lk, spatial, d), true, false)
+}
+
+fn check_attend_half_gemm_case(
+    gpu: &Gpu,
+    basic: &Kernels,
+    own: &mk::Kernels,
+    rng: &mut Rng,
+    (lq, lk, spatial, d): (u32, u32, u32, u32),
+) -> Result<()> {
+    check_attend_half_with(gpu, basic, own, rng, (lq, lk, spatial, d), false, true)
 }
 
 fn check_attend_half_with(
     gpu: &Gpu,
     basic: &Kernels,
+    own: &mk::Kernels,
     rng: &mut Rng,
     (lq, lk, spatial, d): (u32, u32, u32, u32),
     use_split: bool,
+    use_gemm: bool,
 ) -> Result<()> {
-    if !gpu.f16() || !mk::flash_fits(gpu, d) {
+    if !gpu.f16() {
         return Ok(());
     }
-    let half_view = |rows: u32| View {
-        buf: gpu.buffer((GUARD + rows as usize * d as usize + GUARD) * 2),
-        base: GUARD as u32,
-        n: 1,
-        h: 1,
-        w: rows,
-        c: d,
-        stride: d,
-        at: 0,
-        half: true,
-    };
+    if !use_gemm && !mk::flash_fits(gpu, d) && !mk::attend_fits_gpu(gpu, d, lq) {
+        return Ok(());
+    }
     let q_data = rng.vec((lq * d) as usize, -1.0, 1.0);
     let k_data = rng.vec((lk * d) as usize, -1.0, 1.0);
     let v_data = rng.vec((lk * d) as usize, -1.0, 1.0);
-    let q_g = guarded(gpu, (1, 1, lq, d), (GUARD as u32, d, 0), &q_data);
-    let k_g = guarded(gpu, (1, 1, lk, d), (GUARD as u32, d, 0), &k_data);
-    let v_g = guarded(gpu, (1, 1, lk, d), (GUARD as u32, d, 0), &v_data);
-    let o_g = guarded_out(gpu, (1, 1, lq, d), (GUARD as u32, d, 0));
+    let q_g = guarded_as(gpu, (1, 1, lq, d), (GUARD as u32, d, 0), &q_data, true);
+    let k_g = guarded_as(gpu, (1, 1, lk, d), (GUARD as u32, d, 0), &k_data, true);
+    let v_g = guarded_as(gpu, (1, 1, lk, d), (GUARD as u32, d, 0), &v_data, true);
+    let o_g = guarded_out_as(gpu, (1, 1, lq, d), (GUARD as u32, d, 0), true);
     let max_rows = lq.max(lk) as usize;
     let pairs = d as usize / 2;
     let mut turns = Vec::with_capacity(max_rows * pairs * 2);
@@ -659,16 +712,8 @@ fn check_attend_half_with(
     }
     let turns_buf = gpu.buffer(turns.len() * 4);
     gpu.queue.write_buffer(&turns_buf, 0, &bytes(&turns));
-    let hq = half_view(lq);
-    let hk = half_view(lk);
-    let hv = half_view(lk);
-    let q_scale = 1.0 / (d as f32).sqrt();
-    let row_slice = |v: &View, from: u32, count: u32| View {
-        base: v.base + from * v.stride,
-        w: count,
-        ..v.clone()
-    };
     let split = use_split.then(|| mk::FlashSplit::new(gpu, lq, d, 5));
+    let gemm = use_gemm.then(|| mk::Gemm::new(gpu, d, lk, lq.min(1024), true));
     let mut enc = gpu.device.create_command_encoder(&Default::default());
     {
         let mut pass = enc.begin_compute_pass(&Default::default());
@@ -677,45 +722,48 @@ fn check_attend_half_with(
             k: basic,
             pass: &mut pass,
         };
-        mk::rope_pack(&mut ops, &turns_buf, &q_g.view, &hq, lq, q_scale);
-        mk::rope_pack(&mut ops, &turns_buf, &k_g.view, &hk, spatial, 1.0);
-        if lk > spatial {
-            mk::pack_half(
-                &mut ops,
-                &row_slice(&k_g.view, spatial, lk - spatial),
-                &row_slice(&hk, spatial, lk - spatial),
-            );
+        if spatial > 0 {
+            mk::rope(&mut ops, own, &turns_buf, &q_g.view, lq);
+            mk::rope(&mut ops, own, &turns_buf, &k_g.view, spatial);
         }
-        mk::pack_half(&mut ops, &v_g.view, &hv);
-        let h = mk::Heads {
-            batches: 1,
-            lq,
-            lk,
-            heads: 1,
-            dim: d,
-        };
-        let rows = |view, len: u32| mk::Rows {
-            view,
-            each: len * d,
-        };
-        match &split {
-            Some(split) => mk::attend_half_split(
+        if let Some(g) = &gemm {
+            mk::attend_gemm(
                 &mut ops,
-                &h,
-                rows(&hq, lq),
-                rows(&hk, lk),
-                rows(&hv, lk),
-                rows(&o_g.view, lq),
-                split,
-            ),
-            None => mk::attend_half(
-                &mut ops,
-                &h,
-                rows(&hq, lq),
-                rows(&hk, lk),
-                rows(&hv, lk),
-                rows(&o_g.view, lq),
-            ),
+                own,
+                g,
+                (&q_g.view, &k_g.view, &v_g.view, &o_g.view),
+            );
+        } else {
+            let h = mk::Heads {
+                batches: 1,
+                lq,
+                lk,
+                heads: 1,
+                dim: d,
+            };
+            let rows = |view, len: u32| mk::Rows {
+                view,
+                each: len * d,
+            };
+            match &split {
+                Some(split) => mk::attend_split(
+                    &mut ops,
+                    own,
+                    &h,
+                    rows(&q_g.view, lq),
+                    (rows(&k_g.view, lk), rows(&v_g.view, lk)),
+                    rows(&o_g.view, lq),
+                    split,
+                ),
+                None => mk::attend(
+                    &mut ops,
+                    own,
+                    &h,
+                    rows(&q_g.view, lq),
+                    (rows(&k_g.view, lk), rows(&v_g.view, lk)),
+                    rows(&o_g.view, lq),
+                ),
+            }
         }
     }
     gpu.flush();
@@ -723,16 +771,18 @@ fn check_attend_half_with(
     gpu.wait()?;
     let mut q_rot = q_data;
     let mut k_rot = k_data;
-    cpu_rope(&mut q_rot, &turns, lq as usize, d as usize);
-    cpu_rope(&mut k_rot, &turns, spatial as usize, d as usize);
+    if spatial > 0 {
+        cpu_rope(&mut q_rot, &turns, lq as usize, d as usize);
+        cpu_rope(&mut k_rot, &turns, spatial as usize, d as usize);
+    }
     let exp = cpu_attend(
         (1, lq as usize, lk as usize, 1, d as usize),
         &q_rot,
         &k_rot,
         &v_data,
     );
-    let label = format!("attend_half lq={lq} lk={lk} spatial={spatial} d={d}");
-    check_guarded(gpu, &o_g, &exp, (3e-3, 3e-3), &label)
+    let label = format!("attend_half gemm={use_gemm} lq={lq} lk={lk} spatial={spatial} d={d}");
+    check_guarded(gpu, &o_g, &exp, (4e-3, 4e-3), &label)
 }
 
 fn check_scale_stride(gpu: &Gpu, basic: &Kernels, own: &mk::Kernels, rng: &mut Rng) -> Result<()> {
@@ -1243,6 +1293,15 @@ fn check_half_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
         let a_g = guarded_as(gpu, (1, 4, 5, 16), (g, 16, 0), &a_data, true);
         let b_g = guarded_as(gpu, (1, 4, 5, 16), (g, 16, 0), &b_data, true);
         let comb_g = guarded_out_as(gpu, (1, 4, 5, 16), (g, 16, 0), true);
+        let add_g = guarded_as(gpu, (1, 4, 5, 16), (g, 16, 0), &a_data, true);
+        let add_u_a = rng.vec(4 * 5 * 6, -1.0, 1.0);
+        let add_u_b = rng.vec(4 * 5 * 6, -1.0, 1.0);
+        let add_ua = guarded_as(gpu, (1, 4, 5, 6), (g, 6, 0), &add_u_a, true);
+        let add_ub = guarded_as(gpu, (1, 4, 5, 6), (g, 6, 0), &add_u_b, true);
+        let pool_in = rng.vec(4 * 4 * 16, -2.0, 2.0);
+        let psrc = guarded_as(gpu, (1, 4, 4, 16), (g, 16, 0), &pool_in, true);
+        let pdst = guarded_out_as(gpu, (1, 2, 2, 16), (g, 16, 0), true);
+        let near_dst = guarded_out_as(gpu, (1, 4, 4, 16), (g, 16, 0), true);
         let norm_in = rng.vec((6 * 256) as usize, -2.0, 2.0);
         let gamma = rng.vec(256, 0.5, 1.5);
         let beta = rng.vec(256, -0.5, 0.5);
@@ -1260,6 +1319,10 @@ fn check_half_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
             };
             ops.fill(&fill_g.view, 0.25);
             ops.combine(&a_g.view, &b_g.view, &comb_g.view, 1.0, -1.0);
+            ops.add(&b_g.view, &add_g.view);
+            ops.add(&add_ub.view, &add_ua.view);
+            ops.pool(&psrc.view, &pdst.view, 2, 2, 0);
+            ops.nearest(&pdst.view, &near_dst.view);
             ops.norm(&gb, &bb, 1e-6, &nsrc.view, &ndst.view);
         }
         gpu.flush();
@@ -1277,7 +1340,46 @@ fn check_half_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
             .zip(&b_data)
             .map(|(&a, &b)| f64::from(a) - f64::from(b))
             .collect();
-        check_guarded(gpu, &comb_g, &comb_exp, (3e-3, 3e-3), "combine f16")?;
+        check_guarded(gpu, &comb_g, &comb_exp, (3e-3, 3e-3), "combine4 f16")?;
+        let add_exp: Vec<f64> = a_data
+            .iter()
+            .zip(&b_data)
+            .map(|(&a, &b)| f64::from(a) + f64::from(b))
+            .collect();
+        check_guarded(gpu, &add_g, &add_exp, (3e-3, 3e-3), "add4 f16")?;
+        let add_u_exp: Vec<f64> = add_u_a
+            .iter()
+            .zip(&add_u_b)
+            .map(|(&a, &b)| f64::from(a) + f64::from(b))
+            .collect();
+        check_guarded(gpu, &add_ua, &add_u_exp, (3e-3, 3e-3), "add scalar f16")?;
+        let mut pool_exp = vec![0.0; 2 * 2 * 16];
+        for y in 0..2usize {
+            for x in 0..2usize {
+                for ch in 0..16usize {
+                    let mut m = f64::NEG_INFINITY;
+                    for dy in 0..2usize {
+                        for dx in 0..2usize {
+                            m = m.max(f64::from(
+                                pool_in[((y * 2 + dy) * 4 + (x * 2 + dx)) * 16 + ch],
+                            ));
+                        }
+                    }
+                    pool_exp[(y * 2 + x) * 16 + ch] = m;
+                }
+            }
+        }
+        check_guarded(gpu, &pdst, &pool_exp, (3e-3, 3e-3), "pool4 f16")?;
+        let mut near_exp = vec![0.0; 4 * 4 * 16];
+        for y in 0..4usize {
+            for x in 0..4usize {
+                for ch in 0..16usize {
+                    near_exp[(y * 4 + x) * 16 + ch] = pool_exp[((y / 2) * 2 + (x / 2)) * 16 + ch];
+                }
+            }
+        }
+        check_guarded(gpu, &near_dst, &near_exp, (3e-3, 3e-3), "nearest f16")?;
+        check_deconv2_res_half(gpu, basic, rng)?;
         let mut norm_exp = vec![0.0; 6 * 256];
         for r in 0..6usize {
             let row = &norm_in[r * 256..(r + 1) * 256];
@@ -1341,12 +1443,7 @@ fn check_ema_window_attend_half(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Re
             let n = (g.view.n * g.view.h * g.view.w * g.view.c) as usize;
             if g.view.half {
                 let raw = gpu.read(&g.view.buf, 0, (n * 2) as u64)?;
-                Ok(raw
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|b| exr::prelude::f16::from_bits(u16::from_le_bytes(*b)).to_f32())
-                    .collect())
+                Ok(from_halves(&raw))
             } else {
                 Ok(compute::floats(&gpu.read(
                     &g.view.buf,
@@ -1373,6 +1470,73 @@ fn check_ema_window_attend_half(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Re
         }
     }
     Ok(())
+}
+
+fn check_deconv2_res_half(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
+    let (h, w, cin, cout) = (8u32, 9u32, 64u32, 32u32);
+    let src_data = rng.vec((h * w * cin) as usize, -1.0, 1.0);
+    let res_data = rng.vec((h * 2 * w * 2 * cout) as usize, -0.5, 0.5);
+    let wt_data = rng.vec((cin * cout * 4) as usize, -0.2, 0.2);
+    let bias_data = rng.vec(cout as usize, -0.2, 0.2);
+    let parts = (0..4usize)
+        .map(|k| {
+            let mut part = vec![0f32; (cout * cin) as usize];
+            for co in 0..cout as usize {
+                for ci in 0..cin as usize {
+                    part[co * cin as usize + ci] = wt_data[(ci * cout as usize + co) * 4 + k];
+                }
+            }
+            conv_f16(
+                gpu,
+                Shape::square(cin, cout, 1, 1, 0),
+                &part,
+                Some(&bias_data),
+                Act::Gelu,
+                None,
+            )
+        })
+        .collect();
+    let dec = Deconv { parts };
+    let g = GUARD as u32;
+    let src_g = guarded_as(gpu, (1, h, w, cin), (g, cin, 0), &src_data, true);
+    let res_g = guarded_as(gpu, (1, h * 2, w * 2, cout), (g, cout, 0), &res_data, true);
+    let dst_g = guarded_out_as(gpu, (1, h * 2, w * 2, cout), (g, cout, 0), true);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        let mut ops = Ops {
+            gpu,
+            k: basic,
+            pass: &mut pass,
+        };
+        ops.deconv_res(&dec, &src_g.view, &dst_g.view, Res::Before(&res_g.view));
+    }
+    gpu.flush();
+    gpu.queue.submit([enc.finish()]);
+    gpu.wait()?;
+    let mut exp = vec![0.0; (h * 2 * w * 2 * cout) as usize];
+    for iy in 0..h as usize {
+        for ix in 0..w as usize {
+            for py in 0..2usize {
+                for px in 0..2usize {
+                    let k = py * 2 + px;
+                    let oy = iy * 2 + py;
+                    let ox = ix * 2 + px;
+                    for co in 0..cout as usize {
+                        let mut acc = f64::from(bias_data[co]);
+                        for ci in 0..cin as usize {
+                            let s = src_data[(iy * w as usize + ix) * cin as usize + ci];
+                            let wt = wt_data[(ci * cout as usize + co) * 4 + k];
+                            acc += f64::from(s) * f64::from(wt);
+                        }
+                        let pix = (oy * (w as usize * 2) + ox) * cout as usize + co;
+                        exp[pix] = act64(acc + f64::from(res_data[pix]), Act::Gelu, 0.0);
+                    }
+                }
+            }
+        }
+    }
+    check_guarded(gpu, &dst_g, &exp, (2.5e-2, 1.5e-2), "deconv2 res f16")
 }
 
 pub fn run_all() -> Result<()> {
@@ -1431,8 +1595,24 @@ pub fn run_all() -> Result<()> {
         ((GUARD as u32 + 2, 15, 1), (GUARD as u32 + 2, 15, 1)),
         (1, Act::Gelu, "conv unaligned"),
     )?;
+    check_conv_f32_case(
+        &gpu,
+        &basic,
+        &mut rng,
+        (64, 64, 64, 1, 0),
+        ((GUARD as u32, 64, 0), (GUARD as u32, 64, 0)),
+        (2, Act::Gelu, "conv4 f32"),
+    )?;
+    check_conv_f32_case(
+        &gpu,
+        &basic,
+        &mut rng,
+        (19, 12, 12, 1, 0),
+        ((GUARD as u32 + 2, 15, 1), (GUARD as u32 + 2, 15, 1)),
+        (1, Act::Gelu, "conv f32 unaligned"),
+    )?;
     println!(
-        "kernel_check: conv passed ({} shapes + unaligned)",
+        "kernel_check: conv passed ({} shapes + unaligned + f32)",
         conv_shapes.len()
     );
 
@@ -1552,12 +1732,17 @@ pub fn run_all() -> Result<()> {
         true,
         true,
     )?;
-    check_attend_half_case(&gpu, &basic, &mut rng, (67, 260, 200, 64))?;
-    check_attend_half_case(&gpu, &basic, &mut rng, (128, 300, 256, 256))?;
-    check_attend_half_case(&gpu, &basic, &mut rng, (67, 300, 256, 256))?;
-    check_attend_half_case(&gpu, &basic, &mut rng, (35, 149, 128, 256))?;
-    check_attend_half_split_case(&gpu, &basic, &mut rng, (67, 5000, 4096, 256))?;
-    check_attend_half_split_case(&gpu, &basic, &mut rng, (67, 11000, 4096, 256))?;
+    check_attend_half_case(&gpu, &basic, &own, &mut rng, (16, 64, 0, 16))?;
+    check_attend_half_case(&gpu, &basic, &own, &mut rng, (64, 64, 0, 56))?;
+    check_attend_half_case(&gpu, &basic, &own, &mut rng, (67, 260, 200, 64))?;
+    check_attend_half_case(&gpu, &basic, &own, &mut rng, (64, 196, 0, 72))?;
+    check_attend_half_case(&gpu, &basic, &own, &mut rng, (64, 196, 0, 96))?;
+    check_attend_half_case(&gpu, &basic, &own, &mut rng, (128, 300, 256, 256))?;
+    check_attend_half_case(&gpu, &basic, &own, &mut rng, (67, 300, 256, 256))?;
+    check_attend_half_case(&gpu, &basic, &own, &mut rng, (35, 149, 128, 256))?;
+    check_attend_half_split_case(&gpu, &basic, &own, &mut rng, (67, 5000, 4096, 256))?;
+    check_attend_half_split_case(&gpu, &basic, &own, &mut rng, (67, 11000, 4096, 256))?;
+    check_attend_half_gemm_case(&gpu, &basic, &own, &mut rng, (64, 192, 128, 256))?;
     check_scale_stride(&gpu, &basic, &own, &mut rng)?;
     println!("kernel_check: attend + scale passed (windowed + gemm + half + stride)");
 

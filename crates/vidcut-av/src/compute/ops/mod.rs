@@ -285,13 +285,6 @@ impl Shape {
     }
 }
 
-#[derive(Clone, Copy)]
-enum WeightsMode {
-    F32,
-    Coop1x1,
-    F16Only,
-}
-
 pub(crate) fn conv(
     gpu: &Gpu,
     s: Shape,
@@ -300,18 +293,7 @@ pub(crate) fn conv(
     act: Act,
     alpha: Option<&[f32]>,
 ) -> Conv {
-    conv_inner(gpu, s, weights, bias, act, alpha, WeightsMode::F32)
-}
-
-pub(crate) fn conv_half(
-    gpu: &Gpu,
-    s: Shape,
-    weights: &[f32],
-    bias: Option<&[f32]>,
-    act: Act,
-    alpha: Option<&[f32]>,
-) -> Conv {
-    conv_inner(gpu, s, weights, bias, act, alpha, WeightsMode::Coop1x1)
+    conv_inner(gpu, s, weights, bias, act, alpha, false)
 }
 
 pub(crate) fn conv_f16(
@@ -322,7 +304,7 @@ pub(crate) fn conv_f16(
     act: Act,
     alpha: Option<&[f32]>,
 ) -> Conv {
-    conv_inner(gpu, s, weights, bias, act, alpha, WeightsMode::F16Only)
+    conv_inner(gpu, s, weights, bias, act, alpha, true)
 }
 
 fn conv_inner(
@@ -332,7 +314,7 @@ fn conv_inner(
     bias: Option<&[f32]>,
     act: Act,
     alpha: Option<&[f32]>,
-    mode: WeightsMode,
+    half: bool,
 ) -> Conv {
     let (kh, kw) = s.k;
     let k = (kh * kw * s.cin) as usize;
@@ -357,23 +339,10 @@ fn conv_inner(
     if let Some(alpha) = alpha {
         a[..alpha.len()].copy_from_slice(alpha);
     }
-    let (weights, weights_f16) = match mode {
-        WeightsMode::F16Only if gpu.f16() => (None, Some(gpu.upload(&halves(&laid)))),
-        WeightsMode::Coop1x1
-            if gpu.coop_tile().is_some()
-                && kh == 1
-                && kw == 1
-                && s.stride == 1
-                && s.pad == (0, 0)
-                && s.cin.is_multiple_of(4)
-                && s.cout.is_multiple_of(4) =>
-        {
-            (
-                Some(gpu.upload(&bytes(&laid))),
-                Some(gpu.upload(&halves(&laid))),
-            )
-        }
-        _ => (Some(gpu.upload(&bytes(&laid))), None),
+    let (weights, weights_f16) = if half && gpu.f16() {
+        (None, Some(gpu.upload(&halves(&laid))))
+    } else {
+        (Some(gpu.upload(&bytes(&laid))), None)
     };
     Conv {
         cin: s.cin,
@@ -575,7 +544,10 @@ pub(crate) struct Kernels {
     dwconv4: [OnceLock<wgpu::ComputePipeline>; 2],
     dwconv_half: OnceLock<wgpu::ComputePipeline>,
     resize: wgpu::ComputePipeline,
+    resize_half: OnceLock<wgpu::ComputePipeline>,
     pool: wgpu::ComputePipeline,
+    pool4: [OnceLock<wgpu::ComputePipeline>; 2],
+    pool_half: OnceLock<wgpu::ComputePipeline>,
     warp: wgpu::ComputePipeline,
     warp4: [OnceLock<wgpu::ComputePipeline>; 4],
     warp_typed: [OnceLock<wgpu::ComputePipeline>; 4],
@@ -584,6 +556,8 @@ pub(crate) struct Kernels {
     copy4: [OnceLock<wgpu::ComputePipeline>; 4],
     copy_typed: [OnceLock<wgpu::ComputePipeline>; 4],
     add: wgpu::ComputePipeline,
+    add4: [OnceLock<wgpu::ComputePipeline>; 2],
+    add_half: OnceLock<wgpu::ComputePipeline>,
     norm: wgpu::ComputePipeline,
     norm4: [OnceLock<wgpu::ComputePipeline>; 2],
     norm_half: OnceLock<wgpu::ComputePipeline>,
@@ -594,6 +568,7 @@ pub(crate) struct Kernels {
     store: wgpu::ComputePipeline,
     predict: wgpu::ComputePipeline,
     combine: wgpu::ComputePipeline,
+    combine4: [OnceLock<wgpu::ComputePipeline>; 2],
     combine_half: OnceLock<wgpu::ComputePipeline>,
     window: wgpu::ComputePipeline,
     window4: [OnceLock<wgpu::ComputePipeline>; 2],
@@ -688,7 +663,10 @@ impl Kernels {
             dwconv4: locks(),
             dwconv_half: OnceLock::new(),
             resize: make("ops-resize", RESIZE),
+            resize_half: OnceLock::new(),
             pool: make("ops-pool", POOL),
+            pool4: locks(),
+            pool_half: OnceLock::new(),
             warp: make("ops-warp", WARP),
             warp4: locks(),
             warp_typed: locks(),
@@ -697,6 +675,8 @@ impl Kernels {
             copy4: locks(),
             copy_typed: locks(),
             add: make("ops-add", ADD),
+            add4: locks(),
+            add_half: OnceLock::new(),
             norm: if profile.subgroup {
                 make("ops-norm-sg", NORM_SUBGROUP)
             } else {
@@ -711,6 +691,7 @@ impl Kernels {
             store: make("ops-store", STORE),
             predict: make("ops-predict", PREDICT),
             combine: make("ops-combine", COMBINE),
+            combine4: locks(),
             combine_half: OnceLock::new(),
             window: make("ops-window", WINDOW),
             window4: locks(),
@@ -732,6 +713,7 @@ pub(crate) struct Ops<'a, 'p> {
     pub(crate) pass: &'a mut wgpu::ComputePass<'p>,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum Res<'v> {
     None,
     Before(&'v View),
@@ -825,22 +807,18 @@ impl Ops<'_, '_> {
             .dispatch(self.pass, &self.k.wino_out, param, &bufs, groups(items));
     }
 
-    pub(crate) fn conv_shuffled(&mut self, c: &Conv, src: &View, dst: &View, res: Res, r: u32) {
-        self.conv_mapped(c, src, dst, res, (src.h, src.w), (1, 0, 1, 0), r);
+    pub(crate) fn deconv(&mut self, d: &Deconv, src: &View, dst: &View, shuffle: u32) {
+        self.deconv_with(d, src, dst, Res::None, shuffle);
     }
 
-    pub(crate) fn deconv(&mut self, d: &Deconv, src: &View, dst: &View, shuffle: u32) {
+    pub(crate) fn deconv_res(&mut self, d: &Deconv, src: &View, dst: &View, res: Res) {
+        self.deconv_with(d, src, dst, res, 1);
+    }
+
+    fn deconv_with(&mut self, d: &Deconv, src: &View, dst: &View, res: Res, shuffle: u32) {
         for (i, c) in d.parts.iter().enumerate() {
             let (py, px) = ((i / 2) as u32, (i % 2) as u32);
-            self.conv_mapped(
-                c,
-                src,
-                dst,
-                Res::None,
-                (src.h, src.w),
-                (2, py, 2, px),
-                shuffle,
-            );
+            self.conv_mapped(c, src, dst, res, (src.h, src.w), (2, py, 2, px), shuffle);
         }
     }
 
@@ -1076,6 +1054,7 @@ impl Ops<'_, '_> {
         (mul, mulc): (f32, u32),
         nearest: u32,
     ) {
+        assert_eq!(src.half, dst.half);
         let p = words(&[
             &[src.n],
             &src.words(),
@@ -1090,16 +1069,19 @@ impl Ops<'_, '_> {
         ]);
         let param = self.gpu.uniform(&p);
         let items = src.n as u64 * dst.h as u64 * dst.w as u64 * src.c as u64;
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.resize,
-            param,
-            &[&src.buf, &dst.buf],
-            groups(items),
-        );
+        let pipe = if !src.half {
+            &self.k.resize
+        } else {
+            self.k
+                .resize_half
+                .get_or_init(|| self.gpu.pipe("ops-resize-1", || resize_source(true)))
+        };
+        self.gpu
+            .dispatch(self.pass, pipe, param, &[&src.buf, &dst.buf], groups(items));
     }
 
     pub(crate) fn pool(&mut self, src: &View, dst: &View, k: u32, stride: u32, pad: i32) {
+        assert_eq!(src.half, dst.half);
         let p = words(&[
             &[src.n],
             &src.words(),
@@ -1107,14 +1089,26 @@ impl Ops<'_, '_> {
             &[k, stride, pad as u32],
         ]);
         let param = self.gpu.uniform(&p);
+        if self.k.profile.vec4 && src.c.is_multiple_of(4) && src.aligned4() && dst.aligned4() {
+            let pipe = self.k.pool4[usize::from(src.half)].get_or_init(|| {
+                let key = format!("ops-pool4-{}", u8::from(src.half));
+                self.gpu.pipe(&key, || pool4_source(src.half))
+            });
+            let items = src.n as u64 * dst.h as u64 * dst.w as u64 * (src.c / 4) as u64;
+            self.gpu
+                .dispatch(self.pass, pipe, param, &[&src.buf, &dst.buf], groups(items));
+            return;
+        }
         let items = src.n as u64 * dst.h as u64 * dst.w as u64 * src.c as u64;
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.pool,
-            param,
-            &[&src.buf, &dst.buf],
-            groups(items),
-        );
+        let pipe = if !src.half {
+            &self.k.pool
+        } else {
+            self.k
+                .pool_half
+                .get_or_init(|| self.gpu.pipe("ops-pool-1", || pool_source(true)))
+        };
+        self.gpu
+            .dispatch(self.pass, pipe, param, &[&src.buf, &dst.buf], groups(items));
     }
 
     pub(crate) fn scaled(&mut self, src: &View, dst: &View, factor: f32, mul: f32, mulc: u32) {
@@ -1250,16 +1244,29 @@ impl Ops<'_, '_> {
     }
 
     pub(crate) fn add(&mut self, src: &View, dst: &View) {
+        assert_eq!(src.half, dst.half);
         let p = words(&[&[src.n], &src.words(), &dst.words()]);
         let param = self.gpu.uniform(&p);
+        if self.k.profile.vec4 && src.c.is_multiple_of(4) && src.aligned4() && dst.aligned4() {
+            let pipe = self.k.add4[usize::from(src.half)].get_or_init(|| {
+                let key = format!("ops-add4-{}", u8::from(src.half));
+                self.gpu.pipe(&key, || add4_source(src.half))
+            });
+            let items = src.n as u64 * src.h as u64 * src.w as u64 * (src.c / 4) as u64;
+            self.gpu
+                .dispatch(self.pass, pipe, param, &[&src.buf, &dst.buf], groups(items));
+            return;
+        }
         let items = src.n as u64 * src.h as u64 * src.w as u64 * src.c as u64;
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.add,
-            param,
-            &[&src.buf, &dst.buf],
-            groups(items),
-        );
+        let pipe = if !src.half {
+            &self.k.add
+        } else {
+            self.k
+                .add_half
+                .get_or_init(|| self.gpu.pipe("ops-add-1", || add_source(true)))
+        };
+        self.gpu
+            .dispatch(self.pass, pipe, param, &[&src.buf, &dst.buf], groups(items));
     }
 
     pub(crate) fn combine(&mut self, a: &View, b: &View, dst: &View, wa: f32, wb: f32) {
@@ -1272,6 +1279,26 @@ impl Ops<'_, '_> {
             &[wa.to_bits(), wb.to_bits()],
         ]);
         let param = self.gpu.uniform(&p);
+        if self.k.profile.vec4
+            && a.c.is_multiple_of(4)
+            && a.aligned4()
+            && b.aligned4()
+            && dst.aligned4()
+        {
+            let pipe = self.k.combine4[usize::from(a.half)].get_or_init(|| {
+                let key = format!("ops-combine4-{}", u8::from(a.half));
+                self.gpu.pipe(&key, || combine4_source(a.half))
+            });
+            let items = a.n as u64 * a.h as u64 * a.w as u64 * (a.c / 4) as u64;
+            self.gpu.dispatch(
+                self.pass,
+                pipe,
+                param,
+                &[&a.buf, &b.buf, &dst.buf],
+                groups(items),
+            );
+            return;
+        }
         let items = a.n as u64 * a.h as u64 * a.w as u64 * a.c as u64;
         let pipe = if !a.half {
             &self.k.combine
@@ -1700,9 +1727,10 @@ impl Kernels {
 mod tests {
     use super::profile::CoopTile;
     use super::{
-        attend_fast_source, attend_source, combine_source, conv_coop_source, conv_source,
-        conv4_source, copy_source, copy4_source, cor_source, dwconv_source, dwconv4_source,
-        fill_source, norm_source, norm4_source, warp_source, warp4_source, window_source,
+        add_source, add4_source, attend_fast_source, attend_source, combine_source,
+        combine4_source, conv_coop_source, conv_source, conv4_source, copy_source, copy4_source,
+        cor_source, dwconv_source, dwconv4_source, fill_source, norm_source, norm4_source,
+        pool_source, pool4_source, resize_source, warp_source, warp4_source, window_source,
         window4_source,
     };
 
@@ -1750,8 +1778,14 @@ mod tests {
             }
             compiles(&dwconv_source(half));
             compiles(&dwconv4_source(half));
+            compiles(&resize_source(half));
+            compiles(&pool_source(half));
+            compiles(&pool4_source(half));
+            compiles(&add_source(half));
+            compiles(&add4_source(half));
             compiles(&fill_source(half));
             compiles(&combine_source(half));
+            compiles(&combine4_source(half));
             compiles(&window_source(half));
             compiles(&window4_source(half));
             compiles(&cor_source(half));

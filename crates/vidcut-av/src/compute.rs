@@ -167,3 +167,34 @@ pub(crate) fn halves(v: &[f32]) -> Vec<u8> {
     drop(slices);
     out
 }
+
+pub(crate) fn from_halves(raw: &[u8]) -> Vec<f32> {
+    raw.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| exr::prelude::f16::from_bits(u16::from_le_bytes(*b)).to_f32())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{from_halves, halves};
+
+    #[test]
+    fn half_roundtrip_fixed_values() {
+        let vals = [
+            0.0f32,
+            -0.0,
+            1.0,
+            -2.5,
+            65504.0,
+            6.103_515_6e-5,
+            5.960_464_5e-8,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        let raw = halves(&vals);
+        let got = from_halves(&raw);
+        assert_eq!(got, vals);
+    }
+}
