@@ -41,7 +41,8 @@ pub fn di_encode(l: f64) -> f64 {
     }
 }
 
-pub fn di_decode(c: f64) -> f64 {
+#[cfg(test)]
+fn di_decode(c: f64) -> f64 {
     if c <= DI_LOG_CUT {
         c / DI_M
     } else {

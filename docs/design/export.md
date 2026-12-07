@@ -1740,7 +1740,7 @@ The composition of a picture ([spec §8.19](../spec/compositions.md#819-composit
   - With tone mapping, the light goes to the spare texture first. `cs_sky_light` adds the logarithms of the light in each block of 16 × 16 pixels.
   - `cs_sky_light_sum` adds the sums of the blocks. `fs_sky_tone` then divides by the count of pixels and applies the tone map.
   - `place::masked` then adds the masks and the Blend.
-- `Working.masks` holds the masks of a tool, a `place::Masks`. Its shapes come from `Composition::masks_of`. A mask with `pass_through` is left out. `Merging.masks` holds the masks of a Merge in the same way.
+- `Working.masks` holds the masks of a tool, a `place::Masks`. Its shapes come from `Composition::masks_on`. A mask with `pass_through` is left out. `Merging.masks` holds the masks of a Merge in the same way.
   - A picture on the effect mask of a tool gives `Masks.picture`, a `place::Picturing`: the register of that picture, its Channel, its range and its Clip.
   - `Composition::mask_picture` names that node, and `Composition::picture_order` runs it first and counts it as a read. A node that gives no picture there gives a clear register.
   - `place::Shaping` holds one mask in the pixels of the picture: a `place::Figure` for each place of the mask, its border, Solid, Level and Invert.

@@ -1080,7 +1080,7 @@ Writing:
 - The joins are names, not places in the list. Why: a request, the GUI and the OTIO metadata then name a node in one way, and a removal moves no other join.
 - The module `composition` reads a composition:
   - `Composition::picture_order` follows the picture inputs from the MediaOut node back. It gives the nodes in the order that they run, and how many nodes take the picture of each.
-  - `Composition::masks_of` follows the effect masks of a node back. It gives the masks in their order.
+  - `Composition::masks_on` follows the masks on a node input back. It gives the masks in their order.
   - `Composition::loops` finds a loop of joins.
   - `Composition::plain` is the composition of a clip without one: `MediaIn1` joined to `MediaOut1`.
   - `Composition::free_name` gives the name of the tool with the first free number. `Composition::copy_name` adds `_` and the first free number from 1.

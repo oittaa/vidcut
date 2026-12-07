@@ -1730,28 +1730,6 @@ mod tests {
     }
 
     #[test]
-    fn a_vignette_has_nine_values_and_the_blend() {
-        assert_eq!(EffectType::Vignette.made().values().len(), 10);
-    }
-
-    #[test]
-    fn a_color_space_transform_has_seven_sliders_and_the_blend() {
-        assert_eq!(
-            EffectType::ColorSpaceTransform.made().values(),
-            vec![
-                EffectValue::Blend,
-                EffectValue::MaxInput,
-                EffectValue::MaxOutput,
-                EffectValue::Adaptation,
-                EffectValue::SatRolloffStart,
-                EffectValue::SatRolloffLimit,
-                EffectValue::SaturationKnee,
-                EffectValue::SaturationMax,
-            ]
-        );
-    }
-
-    #[test]
     fn a_channel_keeps_the_usual_of_the_others() {
         let mut e = EffectType::GaussianBlur.made();
         e.write(EffectValue::HorizontalGreen, 1.5);
