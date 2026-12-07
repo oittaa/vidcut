@@ -661,7 +661,7 @@ pub struct Editor {
     opened: Option<u64>,
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
@@ -1068,6 +1068,7 @@ impl Editor {
             masks_refreshed(&mut working);
         }
         ops::grade_versions::linked(&self.project, &mut working);
+        ops::clip_filter::after_edit(&self.project, &mut working, now_ms());
         need_timeline(&mut working)?;
         let label = match (&request, parts.as_slice()) {
             (Request::Apply { label: None, .. }, [one]) => one.clone(),
@@ -4450,7 +4451,7 @@ fn edited(
             json!({ "deleted": gone, "open": p.open_id() })
         }
         Request::TimelineSet(set) => {
-            ops::timelines::set(p, set)?;
+            ops::timelines::set(p, set, playhead)?;
             Value::Null
         }
         Request::CompoundOpen { clip, compound } => match (clip, compound) {
@@ -10401,6 +10402,8 @@ fn place_imported(
                 versions: c.versions.clone(),
                 takes: c.takes.clone().filter(|_| keep_ids),
                 camera_raw: None,
+                rendered: false,
+                grade_modified: None,
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -10572,6 +10575,8 @@ fn place_imported(
             versions,
             takes: c.takes.clone().filter(|_| keep_ids),
             camera_raw: None,
+            rendered: false,
+            grade_modified: None,
         };
         put_imported(p, &track_of(&c.track), c.layer, clip);
         placed.insert(track_of(&c.track));

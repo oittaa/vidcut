@@ -246,6 +246,8 @@ pub(crate) const AUDIO_GAP_BOUND: f64 = 1.0;
 
 pub(crate) const DAMAGED_IN_A_ROW: u32 = 100;
 
+const REWIND_SCAN_BYTES: i64 = 8 * 1024 * 1024;
+
 pub(crate) fn file_end(
     start: Option<f64>,
     duration: Option<f64>,
@@ -590,6 +592,8 @@ pub struct VideoReader {
     pending: Option<frame::Video>,
     packet: Option<ffmpeg::Packet>,
     first_pts: Option<i64>,
+    first_dts: Option<i64>,
+    rewind_reopens: bool,
     rotation: u16,
     first_props: Option<FrameProps>,
     deinterlacer: Option<Deinterlacer>,
@@ -601,6 +605,8 @@ pub struct VideoReader {
     standalone: Option<standalone::Standalone>,
     color_space: vidcut_core::model::ColorSpace,
     wide_gamut: bool,
+    #[cfg(test)]
+    reopens: usize,
     _open: Opened,
 }
 
@@ -1224,6 +1230,8 @@ impl VideoReader {
             pending,
             packet: None,
             first_pts,
+            first_dts: None,
+            rewind_reopens: false,
             rotation: 0,
             first_props,
             deinterlacer: None,
@@ -1235,6 +1243,8 @@ impl VideoReader {
             standalone: None,
             color_space: Default::default(),
             wide_gamut: false,
+            #[cfg(test)]
+            reopens: 0,
             _open: open,
         })
     }
@@ -1364,6 +1374,8 @@ impl VideoReader {
         reading: Reading,
     ) -> Result<Self> {
         let mut reader = Self::open_raw(source, device, reading)?;
+        reader.packet = reader.first_packet()?;
+        reader.first_dts = reader.packet.as_ref().and_then(|p| p.dts());
         reader.pending = reader.decode_one()?;
         reader.first_pts = reader.pending.as_ref().and_then(|f| f.pts());
         reader.first_props = reader.pending.as_ref().map(FrameProps::of);
@@ -1462,6 +1474,8 @@ impl VideoReader {
             skipped: None,
             packet: None,
             first_pts: None,
+            first_dts: None,
+            rewind_reopens: false,
             rotation,
             first_props: None,
             deinterlacer: None,
@@ -1472,6 +1486,8 @@ impl VideoReader {
             standalone,
             color_space: Default::default(),
             wide_gamut: false,
+            #[cfg(test)]
+            reopens: 0,
             _open: open,
         })
     }
@@ -1648,8 +1664,9 @@ impl VideoReader {
         loop {
             crate::cancel::stop()?;
             let ts = target.saturating_sub(back);
+            let seek_broken = back > 3600 * one_second;
             let at_start = ts <= first
-                || back > 3600 * one_second
+                || seek_broken
                 || unsafe {
                     ffmpeg::ffi::avformat_seek_file(
                         self.input.as_mut().expect("ffmpeg input").as_mut_ptr(),
@@ -1674,14 +1691,14 @@ impl VideoReader {
                 }
                 self.packet = packet;
             }
-            if at_start {
-                self.rewind()?;
-            } else {
-                self.flush();
-            }
             self.min_pts = None;
             self.pending = None;
-            let frame = self.decode_one()?;
+            let frame = if at_start {
+                self.rewind(seek_broken)?
+            } else {
+                self.flush();
+                self.decode_one()?
+            };
             let past_target = match frame.as_ref() {
                 Some(f) => f.pts().is_some_and(|p| p > target),
                 None => true,
@@ -1715,11 +1732,73 @@ impl VideoReader {
         }
     }
 
-    fn rewind(&mut self) -> Result<()> {
+    fn try_seek_start(&mut self) -> Result<Option<frame::Video>> {
+        if self.rewind_reopens {
+            return Ok(None);
+        }
+        let Some(first) = self.first_pts else {
+            return Ok(None);
+        };
+        let start = [self.start_pts, self.first_dts, Some(first)]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(first);
+        // SAFETY: the input is open and self.stream is a valid stream index.
+        let (ret, scanned, entries) = unsafe {
+            let ctx = self.input.as_mut().expect("ffmpeg input").as_mut_ptr();
+            let pb = (*ctx).pb;
+            let before = if pb.is_null() { 0 } else { (*pb).bytes_read };
+            let ret = ffmpeg::ffi::avformat_seek_file(
+                ctx,
+                self.stream as i32,
+                i64::MIN,
+                start,
+                start,
+                ffmpeg::ffi::AVSEEK_FLAG_BACKWARD,
+            );
+            let after = if pb.is_null() { 0 } else { (*pb).bytes_read };
+            let st = *(*ctx).streams.add(self.stream);
+            let entries = ffmpeg::ffi::avformat_index_get_entries_count(st);
+            (ret, after.saturating_sub(before), entries)
+        };
+        if entries <= 1 && scanned > REWIND_SCAN_BYTES {
+            self.rewind_reopens = true;
+        }
+        if ret < 0 {
+            return Ok(None);
+        }
+        let packet = self.first_packet()?;
+        if packet.is_none() {
+            return Ok(None);
+        }
+        self.packet = packet;
+        self.flush();
+        let frame = self.decode_one()?;
+        if frame.as_ref().and_then(|f| f.pts()) == Some(first) {
+            return Ok(frame);
+        }
+        Ok(None)
+    }
+
+    fn rewind(&mut self, seek_broken: bool) -> Result<Option<frame::Video>> {
+        if !seek_broken && let Some(frame) = self.try_seek_start()? {
+            return Ok(Some(frame));
+        }
+        self.reopen()?;
+        self.decode_one()
+    }
+
+    fn reopen(&mut self) -> Result<()> {
         let input = self.source.open()?;
         crate::export::audio::discard_others(&input, self.stream);
         self.input = Some(input);
+        self.packet = None;
         self.flush();
+        #[cfg(test)]
+        {
+            self.reopens += 1;
+        }
         Ok(())
     }
 
@@ -1903,5 +1982,154 @@ mod tests {
             &[0, 0, 0, 1, 0x09, 0xf0, 0, 0, 1, 0x65, 0x88],
             None
         ));
+    }
+
+    fn read_all_barcodes(reader: &mut super::VideoReader) -> Vec<(Option<i64>, Option<u32>)> {
+        let mut out = Vec::new();
+        while let Some(frame) = reader.next_frame().unwrap() {
+            out.push((frame.pts(), super::read_barcode(&frame).unwrap()));
+        }
+        out
+    }
+
+    fn assert_fast_rewind(spec: &crate::fixture::FixtureSpec) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(spec.file_name());
+        crate::fixture::generate(spec, &path).unwrap();
+        let mut reader = super::VideoReader::open(&path).unwrap();
+        let first = reader.first_pts().unwrap();
+        let truth = read_all_barcodes(&mut reader);
+        assert_eq!(truth.len(), spec.frames as usize);
+        assert_eq!(
+            truth.iter().map(|(_, b)| *b).collect::<Vec<_>>(),
+            (0..spec.frames).map(Some).collect::<Vec<_>>()
+        );
+
+        reader.seek(first).unwrap();
+        assert_eq!(read_all_barcodes(&mut reader), truth);
+
+        let mid = truth[truth.len() / 2].0.unwrap();
+        reader.seek(mid).unwrap();
+        assert_eq!(
+            super::read_barcode(&reader.next_frame().unwrap().unwrap()).unwrap(),
+            Some((truth.len() / 2) as u32)
+        );
+        reader.seek(first.saturating_sub(1000)).unwrap();
+        assert_eq!(read_all_barcodes(&mut reader), truth);
+        assert_eq!(reader.reopens, 0, "reopened on {}", spec.file_name());
+    }
+
+    #[test]
+    fn rewind_reuses_mp4_bframe_input_without_reopening() {
+        let spec = crate::fixture::FixtureSpec::new(
+            crate::fixture::VideoCodec::H264,
+            crate::fixture::Container::Mp4,
+            320,
+            240,
+            (30, 1),
+            12,
+        );
+        assert_fast_rewind(&spec);
+    }
+
+    #[test]
+    fn rewind_reuses_standalone_prores_and_offset_containers() {
+        let prores = crate::fixture::FixtureSpec::new(
+            crate::fixture::VideoCodec::ProRes422Hq,
+            crate::fixture::Container::Mov,
+            160,
+            120,
+            (24, 1),
+            8,
+        );
+        assert_fast_rewind(&prores);
+
+        let mut mkv = crate::fixture::FixtureSpec::new(
+            crate::fixture::VideoCodec::H264,
+            crate::fixture::Container::Mkv,
+            320,
+            240,
+            (30, 1),
+            12,
+        );
+        mkv.start_offset_ms = 500;
+        assert_fast_rewind(&mkv);
+
+        let mut ts = crate::fixture::FixtureSpec::new(
+            crate::fixture::VideoCodec::H264,
+            crate::fixture::Container::MpegTs,
+            320,
+            240,
+            (30, 1),
+            12,
+        );
+        ts.start_offset_ms = 500;
+        assert_fast_rewind(&ts);
+
+        let webm = crate::fixture::FixtureSpec::new(
+            crate::fixture::VideoCodec::Vp9,
+            crate::fixture::Container::Webm,
+            160,
+            120,
+            (30, 1),
+            8,
+        );
+        assert_fast_rewind(&webm);
+
+        let mut vfr = crate::fixture::FixtureSpec::new(
+            crate::fixture::VideoCodec::H264,
+            crate::fixture::Container::Mp4,
+            160,
+            120,
+            (30, 1),
+            12,
+        );
+        vfr.vfr = true;
+        assert_fast_rewind(&vfr);
+
+        let ffv1 = crate::fixture::FixtureSpec::new(
+            crate::fixture::VideoCodec::Ffv1,
+            crate::fixture::Container::Mkv,
+            160,
+            120,
+            (24, 1),
+            8,
+        );
+        assert_fast_rewind(&ffv1);
+    }
+
+    #[test]
+    fn rewind_handles_image_sequence_and_still() {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, h) = (160u32, 32u32);
+        let mut luma = vec![0u8; (w * h) as usize];
+        for k in 0..5u32 {
+            crate::barcode::paint(k, &mut luma, w as usize, h as usize, w as usize);
+            let rgba: Vec<u8> = luma.iter().flat_map(|&y| [y, y, y, 255]).collect();
+            let png = crate::export::still::png_rgba(w, h, &rgba).unwrap();
+            std::fs::write(dir.path().join(format!("img_{:04}.png", 10 + k)), png).unwrap();
+        }
+        let seq = Input::Sequence {
+            pattern: dir.path().join("img_%04d.png"),
+            first: 10,
+            rate: vidcut_core::time::Rational::new(24, 1).unwrap(),
+            raw: None,
+        };
+        let mut reader = super::VideoReader::open_input(&seq).unwrap();
+        let first = reader.first_pts().unwrap();
+        let truth = read_all_barcodes(&mut reader);
+        assert_eq!(truth.len(), 5);
+        reader.seek(first).unwrap();
+        assert_eq!(read_all_barcodes(&mut reader), truth);
+        assert_eq!(reader.reopens, 0);
+
+        let still_path = dir.path().join("img_0010.png");
+        let mut still = super::VideoReader::open(&still_path).unwrap();
+        let still_first = still.first_pts();
+        let still_truth = read_all_barcodes(&mut still);
+        assert_eq!(still_truth.len(), 1);
+        still.seek(still_first.unwrap_or(0)).unwrap();
+        assert_eq!(read_all_barcodes(&mut still), still_truth);
+        assert_eq!(still.reopens, 0);
     }
 }

@@ -444,7 +444,7 @@ The bar and the Jobs button:
     - A drag in the viewer does not take its handles or the boxes of its patterns.
     - The `motion` requests refuse a locked Tracker (`ops::motion::unlocked`).
   - An effect tool uses the rows of the effect sections. `effect_main` adds its rows to the one grid of the node, and `effect_folds` puts its folds below that grid.
-  - A value of an effect tool has its Keyframe button also before its first keyframe (`Knob::value_of`).
+  - A value of an effect tool has its Keyframe button also before its first keyframe (`knob_axis`).
   - A Text+ shows one shading element at a time. `EffectsPage::element` holds it, and `gui.nodes` with `element` sets it. A click on the row of elements sends that request.
 - `Workspace::node_handles` draws the handles of each selected mask with `show_view_controls` on, of each selected Merge and of each selected Text+.
   - For a selected Background with Type Gradient, it draws Start and End (`Grip::Start`, `Grip::End`) and the line between them.
@@ -993,7 +993,7 @@ The bar and the Jobs button:
   - While the switch is off, the graph and the bands are disabled. The curve shows the bands as with the switch on.
 - The effect sections show the effects of the first selected clip (`effect_block`). Each change is one `effects.set` for that clip.
   - A dragged value previews as a picture with the changed effect (`knob_picture`). `Picture::preview` puts a keyframe on each changed value that has keyframes (`Effect::previewed`).
-  - On a value with keyframes, `knob_picture` puts a keyframe on the frame of the playhead (`Knob::keyed_value`). `effects.set` then has `at`.
+  - On a value with keyframes, `knob_picture` puts a keyframe on the frame of the playhead (`Keyed::keys_of`). `effects.set` then has `at`.
   - The section shows the values of the playhead's frame (`Effect::adopted`).
   - On, Move Up, Move Down, Reset and Delete send `effects.set`, `effects.move`, `effects.reset` and `effects.remove`.
   - The Keyframe button and its ease menu send `effects.key`. Previous and Next seek (`step_effect`).

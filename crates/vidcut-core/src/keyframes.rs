@@ -765,10 +765,6 @@ impl PictureValue {
             PictureValue::Position | PictureValue::Zoom | PictureValue::Anchor
         )
     }
-
-    pub fn of_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|v| v.name() == name)
-    }
 }
 
 fn one_at(keys: &[Keyframe], frame: f64) -> Option<f64> {
@@ -1035,19 +1031,6 @@ impl Picture {
     pub fn clear_channel(&mut self, v: PictureValue) {
         for keys in lists_mut(self, v) {
             keys.clear();
-        }
-    }
-
-    pub fn clear_transform_keys(&mut self) {
-        for v in [
-            PictureValue::Position,
-            PictureValue::Zoom,
-            PictureValue::Rotation,
-            PictureValue::Anchor,
-            PictureValue::Pitch,
-            PictureValue::Yaw,
-        ] {
-            self.clear_channel(v);
         }
     }
 

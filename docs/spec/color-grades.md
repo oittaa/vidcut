@@ -461,7 +461,7 @@
     - In the group modes, the menu of a thumbnail starts at Delete Unused Versions.
   - Each group version request is one undo step ([gotcha](../gotchas.md#resolves-edits)).
   - An OTIO file keeps the versions of each group in the metadata of vidcut.
-  - The Grouped filter, a mode for each timeline and Ripple Node Changes to Current Group come later ([todo](../todo/color-gallery.md)).
+  - A mode for each timeline and Ripple Node Changes to Current Group come later ([todo](../todo/color-gallery.md)).
 
 ### 8.36 Grade versions (pp. 157–158, 3054, 3110–3111, 3351–3360)
 
