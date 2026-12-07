@@ -386,13 +386,7 @@ fn edge_field(
     if r.has_focus() {
         t.select |= !mine;
         if t.select && !ui.input(|i| i.pointer.any_down()) {
-            let mut state = out.state;
-            let all = egui::text::CCursorRange::two(
-                egui::text::CCursor::new(0),
-                egui::text::CCursor::new(text.chars().count()),
-            );
-            state.cursor.set_char_range(Some(all));
-            state.store(ui.ctx(), r.id);
+            dialog::select_all(ui.ctx(), out.state, r.id, &text);
             t.select = false;
         }
         t.typing = Some((edge, text));
@@ -1246,13 +1240,7 @@ impl Workspace {
             d.focus = false;
         }
         if d.select && d.loaded {
-            let mut state = out.state;
-            let all = egui::text::CCursorRange::two(
-                egui::text::CCursor::new(0),
-                egui::text::CCursor::new(d.text.chars().count()),
-            );
-            state.cursor.set_char_range(Some(all));
-            state.store(ui.ctx(), r.id);
+            dialog::select_all(ui.ctx(), out.state, r.id, &d.text);
             d.select = false;
         }
         dialog::note(
