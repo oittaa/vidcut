@@ -100,11 +100,17 @@ fn colors_in(p: &Project, plan: &RenderPlan) -> TimelineSpace {
     let share = crate::export::color::picture_share(&plan.video, |piece| {
         let hdr = match piece {
             VideoPiece::Source {
-                media, color_space, ..
-            } if color_space.is_tagged() => pool
-                .get(media.as_str())
-                .and_then(|m| m.info.video.as_ref())
-                .and_then(|v| v.hdr),
+                media,
+                color_space,
+                camera_raw,
+                ..
+            } if color_space.is_tagged() => {
+                camera_raw.as_ref().and_then(|r| r.hdr()).or_else(|| {
+                    pool.get(media.as_str())
+                        .and_then(|m| m.info.video.as_ref())
+                        .and_then(|v| v.hdr)
+                })
+            }
             VideoPiece::Source { color_space, .. } => color_space.hdr(),
             _ => None,
         };
@@ -490,6 +496,10 @@ pub enum VideoPiece {
         /// its media's input LUT, or the project's.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_lut: Option<PathBuf>,
+        /// Resolved Camera Raw decode settings for a RAW media source. Left
+        /// out for non-RAW media.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        camera_raw: Option<Box<crate::camera_raw::ResolvedCameraRaw>>,
     },
     /// A black frame.
     Black { frames: i64 },
@@ -916,6 +926,7 @@ impl MatteFile {
                 excluded: false,
                 made: None,
                 input_lut: m.input_lut.clone().or_else(|| s.input_lut.clone()),
+                camera_raw: raw_for(&s.camera_raw, None, m),
             }])
         };
         let mode = match crate::ops::grade_mattes::has_alpha(m) {
@@ -2039,7 +2050,7 @@ impl Heard {
 pub enum AudioPiece {
     Source {
         media: Box<str>,
-        path: PathBuf,
+        path: Box<PathBuf>,
         /// Which of the media's audio streams.
         stream: u32,
         /// The channels of the stream that its track plays. Left out, all of
@@ -2112,6 +2123,12 @@ pub enum AudioPiece {
         /// Its clip's Reverb, left out when it changes nothing.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reverb: Option<Box<crate::model::Reverb>>,
+        /// Its clip's audio plugins that are on, in order.
+        #[serde(
+            default,
+            skip_serializing_if = "<[crate::model::AudioPlugin]>::is_empty"
+        )]
+        plugins: Box<[crate::model::AudioPlugin]>,
     },
     Silence {
         samples: i64,
@@ -2420,6 +2437,7 @@ impl VideoPiece {
                 excluded,
                 made,
                 input_lut,
+                camera_raw,
                 ..
             } => {
                 let still = matches!(image, Some(Image::Still));
@@ -2442,6 +2460,7 @@ impl VideoPiece {
                     excluded: *excluded,
                     made: *made,
                     input_lut: input_lut.clone(),
+                    camera_raw: camera_raw.clone(),
                 }
             }
             Self::Black { .. } => Self::Black { frames },
@@ -2541,6 +2560,7 @@ impl VideoPiece {
                     placed,
                     excluded,
                     input_lut,
+                    camera_raw,
                     ..
                 },
                 Self::Source {
@@ -2554,6 +2574,7 @@ impl VideoPiece {
                     placed: l2,
                     excluded: e2,
                     input_lut: i2,
+                    camera_raw: r_raw2,
                     ..
                 },
             ) => {
@@ -2563,6 +2584,7 @@ impl VideoPiece {
                     && excluded == e2
                     && retime == r2
                     && input_lut == i2
+                    && camera_raw == r_raw2
                     && pace.is_normal()
                     && p2.is_normal()
                     && cache == c2
@@ -2795,6 +2817,12 @@ impl RenderPlan {
 
     pub fn samples(&self) -> i64 {
         self.fps.frame_to_sample(self.frames, self.sample_rate)
+    }
+
+    pub fn force_highest_raw_quality(&mut self) {
+        for piece in &mut self.video {
+            piece.force_highest_raw_quality();
+        }
     }
 }
 
@@ -3073,6 +3101,43 @@ impl VideoPiece {
             VideoPiece::Mix { under, .. } => under.exact(k),
         }
     }
+
+    pub fn force_highest_raw_quality(&mut self) {
+        match self {
+            VideoPiece::Source { camera_raw, .. } => {
+                if let Some(raw) = camera_raw {
+                    raw.decode_quality = crate::camera_raw::RawDecodeQuality::Full;
+                }
+            }
+            VideoPiece::Flat { pieces, .. } => {
+                let mut v = pieces.to_vec();
+                for piece in &mut v {
+                    piece.force_highest_raw_quality();
+                }
+                *pieces = v.into();
+            }
+            VideoPiece::Mix { under, over } => {
+                under.force_highest_raw_quality();
+                for o in over {
+                    o.piece.force_highest_raw_quality();
+                }
+            }
+            VideoPiece::Black { .. }
+            | VideoPiece::Generated { .. }
+            | VideoPiece::Adjustment { .. } => {}
+        }
+    }
+}
+
+fn raw_for(
+    project: &crate::camera_raw::ProjectCameraRaw,
+    clip: Option<&crate::camera_raw::ClipCameraRaw>,
+    m: &Media,
+) -> Option<Box<crate::camera_raw::ResolvedCameraRaw>> {
+    let info = m.info.video.as_ref()?.raw.as_ref()?;
+    Some(Box::new(crate::camera_raw::ResolvedCameraRaw::resolve(
+        project, clip, info, false,
+    )))
 }
 
 fn push_video(out: &mut Vec<VideoPiece>, piece: VideoPiece) {
@@ -3113,6 +3178,7 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
                 compressor,
                 noise_reduction,
                 reverb,
+                plugins,
                 ..
             }),
             AudioPiece::Source {
@@ -3134,6 +3200,7 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
                 compressor: c2,
                 noise_reduction: nr2,
                 reverb: rv2,
+                plugins: pl2,
                 opens: o2,
                 ..
             },
@@ -3148,7 +3215,8 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
             && compressor == c2
             && noise_reduction == nr2
             && reverb == rv2
-            && !(*o2 && rv2.is_some())
+            && plugins == pl2
+            && !(*o2 && (rv2.is_some() || !pl2.is_empty()))
             && keyed
                 .as_ref()
                 .map(|k| (&k.keys, k.per_frame, k.at + *samples as f64))
@@ -4798,6 +4866,7 @@ impl VideoPlan<'_> {
             excluded: false,
             made: None,
             input_lut: m.input_lut.clone().or_else(|| s.input_lut.clone()),
+            camera_raw: raw_for(&s.camera_raw, c.camera_raw.as_ref(), m),
         })
     }
 }
@@ -5474,7 +5543,7 @@ fn strip_for(
             .filter(|_| crate::leveler::fits(t.format)),
         inserts: (t.inserts.iter())
             .filter(|i| t.effects_in && i.heard())
-            .copied()
+            .cloned()
             .collect(),
         dynamics: t
             .dynamics
@@ -5549,7 +5618,7 @@ fn source_audio(
     });
     AudioPiece::Source {
         media: c.media.as_str().into(),
-        path,
+        path: Box::new(path),
         stream: audio.stream,
         heard,
         origin,
@@ -5592,6 +5661,12 @@ fn source_audio(
             .reverb
             .filter(crate::model::Reverb::heard)
             .map(Box::new),
+        plugins: audio
+            .plugins
+            .iter()
+            .filter(|x| x.heard())
+            .cloned()
+            .collect(),
     }
 }
 
@@ -5934,6 +6009,7 @@ pub fn media_frame(p: &Project, m: &Media, at: i64) -> VideoPiece {
             excluded: false,
             made: None,
             input_lut: m.input_lut_in(&p.settings).map(Path::to_path_buf),
+            camera_raw: raw_for(&p.settings.camera_raw, None, m),
         },
         None => VideoPiece::black(1),
     }
@@ -6035,6 +6111,7 @@ pub fn camera_tape(
                 excluded: false,
                 made: None,
                 input_lut: m.input_lut_in(&p.settings).map(Path::to_path_buf),
+                camera_raw: raw_for(&p.settings.camera_raw, None, m),
             },
         );
         push_audio(&mut lane, sound_of(p, m, from, fps, samples));
@@ -6141,7 +6218,7 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
         elastic_wave: crate::model::ElasticWave::Off,
         opens: true,
         media: m.id.as_str().into(),
-        path,
+        path: Box::new(path),
         stream: 0,
         heard: None,
         origin,
@@ -6160,6 +6237,7 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
         compressor: None,
         noise_reduction: None,
         reverb: None,
+        plugins: Box::default(),
     }
 }
 
@@ -6198,6 +6276,7 @@ fn laid_out(p: &Project, media: &[String], fps: Rational) -> Result<(RenderPlan,
                     excluded: false,
                     made: None,
                     input_lut: m.input_lut_in(&p.settings).map(Path::to_path_buf),
+                    camera_raw: raw_for(&p.settings.camera_raw, None, m),
                 },
             );
         } else {

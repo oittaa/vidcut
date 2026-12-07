@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::Instant;
@@ -9,6 +8,7 @@ use crate::error::Result;
 const MOST: u32 = 65535;
 const SLOT: u64 = 256;
 const SLOTS: usize = 16384;
+const PIPES_KEPT: usize = 512;
 const GROUPS_KEPT: usize = 2048;
 
 pub(crate) struct Param {
@@ -58,7 +58,7 @@ pub(crate) struct Gpu {
     subgroup_max: u32,
     coop_tile: Option<u32>,
     uploaded: AtomicU64,
-    pipes: Mutex<HashMap<String, wgpu::ComputePipeline>>,
+    pipes: Mutex<vidcut_core::lru::Lru<String, wgpu::ComputePipeline, PIPES_KEPT>>,
     ring: Mutex<Ring>,
     groups: Mutex<vidcut_core::lru::Lru<Key, wgpu::BindGroup, GROUPS_KEPT>>,
     scratch: Mutex<Option<(wgpu::Buffer, wgpu::Buffer)>>,
@@ -209,7 +209,7 @@ impl Gpu {
             subgroup_max,
             coop_tile,
             uploaded: AtomicU64::new(0),
-            pipes: Mutex::new(HashMap::new()),
+            pipes: Mutex::new(vidcut_core::lru::Lru::new()),
             ring: Mutex::new(Ring {
                 buffer,
                 mirror: vec![0; SLOTS * SLOT as usize],
@@ -254,10 +254,12 @@ impl Gpu {
 
     pub(crate) fn pipe(&self, key: &str, make: impl FnOnce() -> String) -> wgpu::ComputePipeline {
         let mut pipes = self.pipes.lock().unwrap_or_else(PoisonError::into_inner);
-        pipes
-            .entry(key.to_string())
-            .or_insert_with(|| pipeline(&self.device, make()))
-            .clone()
+        if let Some(pipe) = pipes.get(key) {
+            return pipe.clone();
+        }
+        let pipe = pipeline(&self.device, make());
+        pipes.insert(key.to_string(), pipe.clone());
+        pipe
     }
 
     pub(crate) fn half(&self, body: &str) -> String {
@@ -633,12 +635,16 @@ impl Gpu {
         )
     }
 
-    pub(crate) fn fetch(
+    pub(crate) fn fetch_with(
         &self,
         staging: &wgpu::Buffer,
         size: u64,
         done: Option<wgpu::SubmissionIndex>,
-    ) -> Result<Vec<u8>> {
+        read: impl FnOnce(&[u8]),
+    ) -> Result<()> {
+        if size == 0 {
+            return Ok(());
+        }
         let slice = staging.slice(..size);
         let (tx, rx) = mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |r| {
@@ -653,11 +659,25 @@ impl Gpu {
         rx.recv()
             .map_err(|e| self.error(e))?
             .map_err(|e| self.error(e))?;
-        let out = slice
-            .get_mapped_range()
-            .map_err(|e| self.error(e))?
-            .to_vec();
+        let res = match slice.get_mapped_range() {
+            Ok(data) => {
+                read(&data);
+                Ok(())
+            }
+            Err(e) => Err(self.error(e)),
+        };
         staging.unmap();
+        res
+    }
+
+    pub(crate) fn fetch(
+        &self,
+        staging: &wgpu::Buffer,
+        size: u64,
+        done: Option<wgpu::SubmissionIndex>,
+    ) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.fetch_with(staging, size, done, |data| out = data.to_vec())?;
         Ok(out)
     }
 

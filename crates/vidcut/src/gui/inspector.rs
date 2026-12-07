@@ -8220,6 +8220,79 @@ impl Workspace {
             });
             ui.end_row();
         });
+        let first_id = sounds[0].id.clone();
+        let clip_plugins: Vec<vidcut_core::model::AudioPlugin> = p
+            .clip(&first_id)
+            .and_then(|c| c.audio.as_ref())
+            .map(|a| a.plugins.clone())
+            .unwrap_or_default();
+        let plugin_groups = self.plugins_ui.enabled_by_category();
+        let mut plugin_req: Option<(&'static str, Value)> = None;
+        let mut open_plugin_idx: Option<usize> = None;
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Audio Plugins").strong());
+            ui.menu_button("Add…", |ui| {
+                super::plugin_window::plugin_category_menu(ui, &plugin_groups, |info| {
+                    let ids: Vec<&str> = sounds.iter().map(|s| s.id.as_str()).collect();
+                    plugin_req = Some((
+                        "plugins.add",
+                        json!({ "clips": ids, "plugin": info.id, "format": info.format }),
+                    ));
+                });
+            });
+        });
+        let total_plugins = clip_plugins.len();
+        for (idx, plug) in clip_plugins.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let mut on = plug.on;
+                if ui.checkbox(&mut on, "").clicked() {
+                    plugin_req = Some((
+                        "plugins.set",
+                        json!({ "clip": first_id, "plugin": idx, "on": on }),
+                    ));
+                }
+                ui.add(egui::Label::new(plug.display_name()).truncate());
+                if ui.small_button("Controls").clicked() {
+                    open_plugin_idx = Some(idx);
+                }
+                if idx > 0 && ui.small_button(ARROW_UP).on_hover_text("Move Up").clicked() {
+                    plugin_req = Some((
+                        "plugins.move",
+                        json!({ "clip": first_id, "plugin": idx, "to": idx - 1 }),
+                    ));
+                }
+                if idx + 1 < total_plugins
+                    && ui
+                        .small_button(ARROW_DOWN)
+                        .on_hover_text("Move Down")
+                        .clicked()
+                {
+                    plugin_req = Some((
+                        "plugins.move",
+                        json!({ "clip": first_id, "plugin": idx, "to": idx + 1 }),
+                    ));
+                }
+                if ui
+                    .small_button(ARROW_COUNTER_CLOCKWISE)
+                    .on_hover_text("Reset")
+                    .clicked()
+                {
+                    plugin_req =
+                        Some(("plugins.reset", json!({ "clip": first_id, "plugin": idx })));
+                }
+                if ui.small_button(TRASH).on_hover_text("Delete").clicked() {
+                    plugin_req =
+                        Some(("plugins.remove", json!({ "clip": first_id, "plugin": idx })));
+                }
+            });
+        }
+        if let Some((method, params)) = plugin_req {
+            self.send(method, params);
+        }
+        if let Some(idx) = open_plugin_idx {
+            let _ = self.open_clip_plugin(&first_id, idx, None);
+        }
         if normalize {
             self.open_normalize(sounds.iter().map(|s| s.id.clone()).collect());
         }
@@ -8682,6 +8755,7 @@ impl Workspace {
                 }
                 if tab == Tab::Video && !chosen.is_empty() {
                     let ids: Vec<String> = chosen.iter().map(|c| c.id.clone()).collect();
+                    self.camera_raw_section(ui, p, &ids);
                     self.stabilization_section(ui, p, &ids);
                 }
                 if tab == Tab::Audio && !sounds.is_empty() {
@@ -8695,5 +8769,49 @@ impl Workspace {
         }
         self.settle_tint(&chosen, ui.input(|i| i.pointer.any_down()));
         self.sync_picture_preview();
+    }
+
+    fn camera_raw_section(&mut self, ui: &mut egui::Ui, p: &Project, ids: &[String]) {
+        let Some(id) = ids.first() else {
+            return;
+        };
+        let Some(clip) = p.clip(id) else {
+            return;
+        };
+        let Some(info) = p
+            .media(&clip.media)
+            .and_then(|m| m.info.video.as_ref())
+            .and_then(|v| v.raw.as_ref())
+        else {
+            return;
+        };
+        let mut action = super::camera_raw::ClipRawAction::default();
+        egui::CollapsingHeader::new("Camera Raw")
+            .default_open(true)
+            .show(ui, |ui| {
+                action = super::camera_raw::clip_controls(
+                    ui,
+                    "inspector-raw",
+                    &p.settings.camera_raw,
+                    clip.camera_raw.as_ref(),
+                    info,
+                    true,
+                );
+            });
+        if action.reset {
+            self.send("raw.reset", json!({ "clips": ids }));
+        } else if let Some(raw) = action.changed {
+            let mut params = serde_json::to_value(&raw).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = params.as_object_mut() {
+                obj.insert("clips".into(), json!(ids));
+            }
+            self.send("raw.set", params);
+        }
+        if action.save_sidecar {
+            self.send("raw.sidecar", json!({ "clip": id, "action": "save" }));
+        }
+        if action.reload_sidecar {
+            self.send("raw.sidecar", json!({ "clip": id, "action": "reload" }));
+        }
     }
 }

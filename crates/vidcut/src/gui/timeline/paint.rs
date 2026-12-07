@@ -627,9 +627,19 @@ fn sound(
         );
     }
     if look.status
-        && let Some(e) = c.audio.as_ref().and_then(|a| a.effects.as_ref())
+        && let Some(a) = c.audio.as_ref()
     {
-        effects_badge(&ap, audio, &e.names());
+        let mut names: Vec<String> = a
+            .plugins
+            .iter()
+            .map(|p| p.display_name().to_string())
+            .collect();
+        if let Some(e) = &a.effects {
+            names.extend(e.names());
+        }
+        if !names.is_empty() {
+            effects_badge(&ap, audio, &names);
+        }
     }
     if look.status
         && !c.video

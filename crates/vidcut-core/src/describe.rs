@@ -623,6 +623,15 @@ pub fn describe_at(
         "grade.clear" if d.params["palette"] == "sizing" => {
             format!("Reset the Input Sizing of {}", d.clips("clips"))
         }
+        "grade.clear" if d.params["palette"] == "camera_raw" => {
+            format!("Reset Camera Raw of {}", d.clips("clips"))
+        }
+        "raw.set" => format!("Change Camera Raw of {}", d.clips("clips")),
+        "raw.reset" => format!("Reset Camera Raw of {}", d.clips("clips")),
+        "raw.sidecar" if d.params["action"] == "save" => {
+            format!("Update Sidecar of {}", d.clips("clip"))
+        }
+        "raw.sidecar" => format!("Reload Sidecar of {}", d.clips("clip")),
         "grade.set" => format!("Change the grade of {}", d.clips("clips")),
         "grade.clear" if d.flag("auto_color") => {
             format!("Reset the Auto Color of {}", d.clips("clips"))
@@ -649,6 +658,7 @@ pub fn describe_at(
             d.text("still"),
             d.text("memory")
         ),
+        "gallery.memory.to_still" => format!("Copy memory {} to Gallery", d.text("memory")),
         "gallery.memory.clear" => format!("Clear memory {}", d.text("memory")),
         "gallery.memory.load" if d.text("grade") == "timeline" => {
             format!("Load the timeline grade of memory {}", d.text("memory"))
@@ -668,6 +678,7 @@ pub fn describe_at(
             [one] => format!("Move still {one} to album {}", d.text("album")),
             many => format!("Move {} stills to album {}", many.len(), d.text("album")),
         },
+        "gallery.album.add" if d.text("kind") == "powergrade" => "Add PowerGrade Album".into(),
         "gallery.album.add" => "Add Still Album".into(),
         "color_group.add" => format!("Add {} into a new color group", d.clips("clips")),
         "color_group.assign" => {

@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Album, ApplyKeys, Clip, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, Memory, Project,
-    Still, StillSource, TrackKind,
+    Album, AlbumKind, ApplyKeys, Clip, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, Memory,
+    PowerGrades, Project, Still, StillSource, TrackKind,
 };
 use crate::request::{GradeLevel, GroupGrade};
 
@@ -31,9 +31,18 @@ pub fn keyed(g: &Grade) -> bool {
     g.is_keyed() || g.kept_layers.iter().any(Grade::is_keyed)
 }
 
-fn found<'a>(p: &'a Project, id: &str) -> Result<&'a Still> {
-    p.still(id)
-        .ok_or_else(|| Error::not_found(format!("no still {id}")))
+fn found<'a>(p: &'a Project, pg: &'a PowerGrades, id: &str) -> Result<(&'a Still, bool)> {
+    if let Some(s) = p.still(id) {
+        return Ok((s, false));
+    }
+    if let Some(s) = pg.still(id) {
+        return Ok((s, true));
+    }
+    Err(Error::not_found(format!("no still {id}")))
+}
+
+pub fn is_powergrade_album(id: &str) -> bool {
+    id.starts_with('p')
 }
 
 pub fn open_timeline(p: &Project) -> Result<String> {
@@ -63,16 +72,24 @@ fn source_of(p: &Project, clip: &str, frame: Option<i64>) -> Result<StillSource>
     })
 }
 
-fn album_found<'a>(p: &'a Project, id: &str) -> Result<&'a Album> {
-    p.album(id)
-        .ok_or_else(|| Error::not_found(format!("no album {id}")))
+fn album_found<'a>(p: &'a Project, pg: &'a PowerGrades, id: &str) -> Result<(&'a Album, bool)> {
+    if let Some(a) = p.album(id) {
+        return Ok((a, false));
+    }
+    if let Some(a) = pg.album(id) {
+        return Ok((a, true));
+    }
+    Err(Error::not_found(format!("no album {id}")))
 }
 
-pub fn album_of(p: &Project, album: Option<&str>) -> Result<String> {
+pub fn album_of(p: &Project, pg: &PowerGrades, album: Option<&str>) -> Result<(String, bool)> {
     match album {
-        Some(id) => Ok(album_found(p, id)?.id.clone()),
+        Some(id) => {
+            let (a, is_pg) = album_found(p, pg, id)?;
+            Ok((a.id.clone(), is_pg))
+        }
         None => (p.albums.first())
-            .map(|a| a.id.clone())
+            .map(|a| (a.id.clone(), false))
             .ok_or_else(|| Error::internal("the Gallery has no album")),
     }
 }
@@ -84,61 +101,146 @@ fn named(name: &str) -> Result<String> {
     }
 }
 
-pub fn add_album(p: &mut Project, name: Option<&str>) -> Result<String> {
-    let number = p.next_id.album;
-    let name = match name {
-        Some(n) => named(n)?,
-        None => format!("Stills {number}"),
-    };
-    let id = p.alloc_album_id();
-    p.albums.push(Album {
-        id: id.clone(),
-        name,
-    });
-    Ok(id)
+pub fn add_album(
+    p: &mut Project,
+    pg: &mut PowerGrades,
+    kind: AlbumKind,
+    name: Option<&str>,
+) -> Result<String> {
+    match kind {
+        AlbumKind::Still => {
+            let number = p.next_id.album;
+            let name = match name {
+                Some(n) => named(n)?,
+                None => format!("Stills {number}"),
+            };
+            let id = p.alloc_album_id();
+            p.albums.push(Album {
+                id: id.clone(),
+                name,
+            });
+            Ok(id)
+        }
+        AlbumKind::Powergrade => {
+            let number = pg.next_album;
+            let name = match name {
+                Some(n) => named(n)?,
+                None => format!("PowerGrade {number}"),
+            };
+            let id = pg.alloc_album_id();
+            pg.albums.push(Album {
+                id: id.clone(),
+                name,
+            });
+            Ok(id)
+        }
+    }
 }
 
-pub fn rename_album(p: &mut Project, id: &str, name: &str) -> Result<()> {
+pub fn rename_album(p: &mut Project, pg: &mut PowerGrades, id: &str, name: &str) -> Result<()> {
     let name = named(name)?;
-    album_found(p, id)?;
-    if let Some(a) = p.albums.iter_mut().find(|a| a.id == id) {
+    let (_, is_pg) = album_found(p, pg, id)?;
+    let list = match is_pg {
+        true => &mut pg.albums,
+        false => &mut p.albums,
+    };
+    if let Some(a) = list.iter_mut().find(|a| a.id == id) {
         a.name = name;
     }
     Ok(())
 }
 
-pub fn remove_album(p: &mut Project, id: &str) -> Result<()> {
-    album_found(p, id)?;
-    if p.albums.len() == 1 {
-        return Err(Error::invalid("the Gallery keeps one album at least"));
+pub fn remove_album(p: &mut Project, pg: &mut PowerGrades, id: &str) -> Result<()> {
+    let (_, is_pg) = album_found(p, pg, id)?;
+    match is_pg {
+        true => {
+            if pg.albums.len() == 1 {
+                return Err(Error::invalid(
+                    "the Gallery keeps one PowerGrade album at least",
+                ));
+            }
+            pg.albums.retain(|a| a.id != id);
+            pg.stills.retain(|s| s.album != id);
+        }
+        false => {
+            if p.albums.len() == 1 {
+                return Err(Error::invalid("the Gallery keeps one album at least"));
+            }
+            p.albums.retain(|a| a.id != id);
+            p.stills.retain(|s| s.album != id);
+        }
     }
-    p.albums.retain(|a| a.id != id);
-    p.stills.retain(|s| s.album != id);
     Ok(())
 }
 
-pub fn move_stills(p: &mut Project, ids: &[String], album: &str) -> Result<()> {
+pub type MovedStills = (
+    Vec<(bool, String)>,
+    std::collections::BTreeMap<String, String>,
+);
+
+pub fn move_stills(
+    p: &mut Project,
+    pg: &mut PowerGrades,
+    ids: &[String],
+    album: &str,
+) -> Result<MovedStills> {
     if ids.is_empty() {
         return Err(Error::usage("give the stills to move"));
     }
-    album_found(p, album)?;
+    let (_, to_pg) = album_found(p, pg, album)?;
     for id in ids {
-        found(p, id)?;
+        found(p, pg, id)?;
     }
-    for s in p.stills.iter_mut().filter(|s| ids.contains(&s.id)) {
-        s.album = album.to_string();
+    let mut copied = Vec::new();
+    let mut moved = std::collections::BTreeMap::new();
+    for id in ids {
+        let (_, from_pg) = found(p, pg, id)?;
+        match (from_pg, to_pg) {
+            (false, false) => {
+                if let Some(s) = p.stills.iter_mut().find(|s| s.id == *id) {
+                    s.album = album.to_string();
+                }
+            }
+            (true, true) => {
+                if let Some(s) = pg.stills.iter_mut().find(|s| s.id == *id) {
+                    s.album = album.to_string();
+                }
+            }
+            (false, true) => {
+                let pos = p.stills.iter().position(|s| s.id == *id).expect("checked");
+                let mut s = p.stills.remove(pos);
+                copied.push((true, s.picture.clone()));
+                s.id = pg.alloc_still_id();
+                moved.insert(id.clone(), s.id.clone());
+                s.album = album.to_string();
+                pg.stills.push(s);
+            }
+            (true, false) => {
+                let pos = pg.stills.iter().position(|s| s.id == *id).expect("checked");
+                let mut s = pg.stills.remove(pos);
+                copied.push((false, s.picture.clone()));
+                s.id = p.alloc_still_id();
+                moved.insert(id.clone(), s.id.clone());
+                s.album = album.to_string();
+                p.stills.push(s);
+            }
+        }
     }
-    Ok(())
+    Ok((copied, moved))
 }
 
-pub fn albums(p: &Project) -> Value {
-    let albums: Vec<Value> = (p.albums.iter())
+pub fn albums(p: &Project, pg: &PowerGrades) -> Value {
+    let mut list: Vec<Value> = (p.albums.iter())
         .map(|a| {
             let stills = p.stills.iter().filter(|s| s.album == a.id).count();
-            json!({ "id": a.id, "name": a.name, "stills": stills })
+            json!({ "id": a.id, "name": a.name, "kind": AlbumKind::Still, "stills": stills })
         })
         .collect();
-    json!(albums)
+    list.extend(pg.albums.iter().map(|a| {
+        let stills = pg.stills.iter().filter(|s| s.album == a.id).count();
+        json!({ "id": a.id, "name": a.name, "kind": AlbumKind::Powergrade, "stills": stills })
+    }));
+    json!(list)
 }
 
 pub enum Holder {
@@ -167,6 +269,7 @@ fn place(p: &Project, clip: &str) -> Result<(usize, usize)> {
 
 pub fn grab(
     p: &mut Project,
+    pg: &mut PowerGrades,
     (clip, frame, level): (&str, i64, GradeLevel),
     (to, picture): (Holder, String),
 ) -> Result<Value> {
@@ -186,10 +289,16 @@ pub fn grab(
     let source = source_of(p, clip, Some(frame))?;
     match to {
         Holder::Album(album) => {
-            let album = album_found(p, &album)?.id.clone();
+            let (album, is_pg) = {
+                let (a, is_pg) = album_found(p, pg, &album)?;
+                (a.id.clone(), is_pg)
+            };
             let (track, shot) = place(p, clip)?;
-            let id = p.alloc_still_id();
-            p.stills.push(Still {
+            let id = match is_pg {
+                true => pg.alloc_still_id(),
+                false => p.alloc_still_id(),
+            };
+            let still = Still {
                 id: id.clone(),
                 album,
                 clip: clip.to_string(),
@@ -203,7 +312,11 @@ pub fn grab(
                 timeline_grade,
                 label: String::new(),
                 picture,
-            });
+            };
+            match is_pg {
+                true => pg.stills.push(still),
+                false => p.stills.push(still),
+            }
             Ok(json!({ "still": id }))
         }
         Holder::Memory(slot) => {
@@ -233,28 +346,40 @@ fn remember(p: &mut Project, m: Memory) {
     p.memories.sort_by_key(|o| o.slot);
 }
 
-pub fn number(p: &Project, s: &Still) -> String {
-    let at = |id: &str| p.stills.iter().position(|o| o.id == id);
+pub fn number_in(stills: &[Still], s: &Still) -> String {
+    let at = |id: &str| stills.iter().position(|o| o.id == id);
     let key = |o: &Still| (o.frame, at(&o.id));
     let same = |o: &&Still| {
         (o.album == s.album && o.timeline == s.timeline)
             && (o.track, o.shot) == (s.track, s.shot)
             && key(o) < key(s)
     };
-    let n = p.stills.iter().filter(same).count() + 1;
+    let n = stills.iter().filter(same).count() + 1;
     format!("{}.{}.{}", s.track, s.shot, n)
 }
 
-pub fn numbered<'a>(p: &'a Project, album: &str) -> Vec<(&'a Still, String)> {
-    (p.stills.iter())
+pub fn number(p: &Project, s: &Still) -> String {
+    number_in(&p.stills, s)
+}
+
+pub fn numbered_in<'a>(stills: &'a [Still], album: &str) -> Vec<(&'a Still, String)> {
+    (stills.iter())
         .filter(|s| s.album == album)
-        .map(|s| (s, number(p, s)))
+        .map(|s| (s, number_in(stills, s)))
         .collect()
 }
 
-pub fn label(p: &mut Project, id: &str, text: &str) -> Result<()> {
-    found(p, id)?;
-    if let Some(s) = p.stills.iter_mut().find(|s| s.id == id) {
+pub fn numbered<'a>(p: &'a Project, album: &str) -> Vec<(&'a Still, String)> {
+    numbered_in(&p.stills, album)
+}
+
+pub fn label(p: &mut Project, pg: &mut PowerGrades, id: &str, text: &str) -> Result<()> {
+    let (_, is_pg) = found(p, pg, id)?;
+    let list = match is_pg {
+        true => &mut pg.stills,
+        false => &mut p.stills,
+    };
+    if let Some(s) = list.iter_mut().find(|s| s.id == id) {
         s.label = text.to_string();
     }
     Ok(())
@@ -266,9 +391,16 @@ fn memory_found(p: &Project, slot: char) -> Result<&Memory> {
         .ok_or_else(|| Error::not_found(format!("memory {slot} is empty")))
 }
 
-pub fn copy_to_memory(p: &mut Project, id: &str, slot: char) -> Result<()> {
+pub fn copy_to_memory(
+    p: &mut Project,
+    pg: &PowerGrades,
+    id: &str,
+    slot: char,
+) -> Result<Option<String>> {
     let slot = memory_slot(slot)?;
-    let s = found(p, id)?.clone();
+    let (s, is_pg) = found(p, pg, id)?;
+    let s = s.clone();
+    let copy_pic = is_pg.then(|| s.picture.clone());
     remember(
         p,
         Memory {
@@ -283,7 +415,43 @@ pub fn copy_to_memory(p: &mut Project, id: &str, slot: char) -> Result<()> {
             picture: s.picture,
         },
     );
-    Ok(())
+    Ok(copy_pic)
+}
+
+pub fn copy_from_memory(
+    p: &mut Project,
+    pg: &mut PowerGrades,
+    slot: char,
+    album: Option<&str>,
+) -> Result<(Value, Option<String>)> {
+    let m = memory_found(p, slot)?.clone();
+    let (album, is_pg) = album_of(p, pg, album)?;
+    let (track, shot) = place(p, &m.clip).unwrap_or((1, 1));
+    let id = match is_pg {
+        true => pg.alloc_still_id(),
+        false => p.alloc_still_id(),
+    };
+    let copy_pic = is_pg.then(|| m.picture.clone());
+    let still = Still {
+        id: id.clone(),
+        album,
+        clip: m.clip,
+        timeline: m.timeline,
+        frame: m.frame,
+        track,
+        shot,
+        layers: m.layers,
+        source: m.source,
+        grade: m.grade,
+        timeline_grade: m.timeline_grade,
+        label: String::new(),
+        picture: m.picture,
+    };
+    match is_pg {
+        true => pg.stills.push(still),
+        false => p.stills.push(still),
+    }
+    Ok((json!({ "still": id }), copy_pic))
 }
 
 pub fn clear_memory(p: &mut Project, slot: char) -> Result<()> {
@@ -364,14 +532,15 @@ pub fn memories(p: &Project, dir: &Path) -> Value {
     json!(memories)
 }
 
-pub fn remove(p: &mut Project, ids: &[String]) -> Result<()> {
+pub fn remove(p: &mut Project, pg: &mut PowerGrades, ids: &[String]) -> Result<()> {
     if ids.is_empty() {
         return Err(Error::usage("give the stills to delete"));
     }
     for id in ids {
-        found(p, id)?;
+        found(p, pg, id)?;
     }
     p.stills.retain(|s| !ids.contains(&s.id));
+    pg.stills.retain(|s| !ids.contains(&s.id));
     Ok(())
 }
 
@@ -493,11 +662,13 @@ fn target(p: &Project, clip: &str, keys: ApplyKeys, at: Option<i64>) -> Result<S
 
 pub fn apply(
     p: &mut Project,
+    pg: &PowerGrades,
     id: &str,
     (level, clips): (GradeLevel, &[String]),
     (keys, at): (ApplyKeys, Option<i64>),
 ) -> Result<()> {
-    let still = found(p, id)?.clone();
+    let (still, _) = found(p, pg, id)?;
+    let still = still.clone();
     let held = (still.grade, still.timeline_grade, still.source);
     given(p, id, held, (level, clips), (keys, at))
 }
@@ -568,8 +739,9 @@ fn to_timeline(
     Ok(())
 }
 
-pub fn append(p: &mut Project, id: &str, to: &[GradeOf]) -> Result<()> {
-    let still = found(p, id)?.clone();
+pub fn append(p: &mut Project, pg: &PowerGrades, id: &str, to: &[GradeOf]) -> Result<()> {
+    let (still, _) = found(p, pg, id)?;
+    let still = still.clone();
     let size = p.frame_size();
     if to.is_empty() {
         return Err(Error::usage("give the clips that get the nodes"));
@@ -600,22 +772,279 @@ pub fn append(p: &mut Project, id: &str, to: &[GradeOf]) -> Result<()> {
     Ok(())
 }
 
-pub fn get(p: &Project, dir: &Path) -> Value {
-    let stills: Vec<Value> = (p.stills.iter())
+pub fn get(p: &Project, pg: &PowerGrades, stills_dir: &Path, pg_dir: &Path) -> Value {
+    let mut stills: Vec<Value> = (p.stills.iter())
         .map(|s| {
             json!({
                 "id": s.id,
                 "album": s.album,
+                "kind": AlbumKind::Still,
                 "clip": s.clip,
                 "timeline": s.timeline,
                 "frame": s.frame,
-                "number": number(p, s),
+                "number": number_in(&p.stills, s),
                 "label": s.label,
-                "picture": dir.join(&s.picture),
+                "picture": stills_dir.join(&s.picture),
                 "keyframes": s.grade.as_ref().is_some_and(keyed),
                 "timeline_keyframes": s.timeline_grade.as_ref().is_some_and(keyed),
             })
         })
         .collect();
+    stills.extend(pg.stills.iter().map(|s| {
+        json!({
+            "id": s.id,
+            "album": s.album,
+            "kind": AlbumKind::Powergrade,
+            "clip": s.clip,
+            "timeline": s.timeline,
+            "frame": s.frame,
+            "number": number_in(&pg.stills, s),
+            "label": s.label,
+            "picture": pg_dir.join(&s.picture),
+            "keyframes": s.grade.as_ref().is_some_and(keyed),
+            "timeline_keyframes": s.timeline_grade.as_ref().is_some_and(keyed),
+        })
+    }));
     json!(stills)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::model::{Album, AlbumSort, SortOrder, sorted_albums};
+    use crate::test_support::Fixture;
+
+    #[test]
+    fn powergrade_album_add_and_rename() {
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let added = f.ok(json!({
+            "method": "gallery.album.add",
+            "params": { "kind": "powergrade" }
+        }));
+        assert_eq!(added.result["album"], "p2");
+        f.ok(json!({
+            "method": "gallery.album.rename",
+            "params": { "album": "p2", "name": "Looks" }
+        }));
+        let list = f.ok(json!({ "method": "gallery.album.list", "params": {} }));
+        let names: Vec<(&str, &str)> = list
+            .result
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| (a["id"].as_str().unwrap(), a["name"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            names,
+            vec![("a1", "Stills 1"), ("p1", "PowerGrade 1"), ("p2", "Looks")]
+        );
+    }
+
+    #[test]
+    fn last_powergrade_album_cannot_be_removed() {
+        let mut f = Fixture::new(&[(4.0, false)]);
+        assert_eq!(
+            f.err(json!({ "method": "gallery.album.remove", "params": { "album": "p1" } }))
+                .message,
+            "the Gallery keeps one PowerGrade album at least"
+        );
+    }
+
+    #[test]
+    fn moving_still_to_powergrade_returns_new_id_and_undoes() {
+        let mut f = Fixture::new(&[(6.0, false)]);
+        let a = f.append("m1", 0, 50);
+        f.ok(json!({ "method": "grade.set", "params": { "clips": a, "contrast": 1.4 } }));
+        f.ok(json!({ "method": "gallery.grab", "params": { "at": "10f" } }));
+        let moved = f.ok(json!({
+            "method": "gallery.move",
+            "params": { "stills": "s1", "album": "p1" }
+        }));
+        assert_eq!(moved.result["moved"]["s1"], "pg1");
+        let all = f.ok(json!({ "method": "gallery.get", "params": {} }));
+        assert_eq!(all.result[0]["id"], "pg1");
+        f.ok(json!({ "method": "history.undo", "params": { "steps": 1 } }));
+        let after = f.ok(json!({ "method": "gallery.get", "params": {} }));
+        assert_eq!(after.result[0]["id"], "s1");
+    }
+
+    #[test]
+    fn album_sort_orders_by_date_created_and_name() {
+        let list = vec![
+            Album {
+                id: "a1".into(),
+                name: "Stills 1".into(),
+            },
+            Album {
+                id: "a2".into(),
+                name: "beta".into(),
+            },
+            Album {
+                id: "a3".into(),
+                name: "Alpha".into(),
+            },
+        ];
+        let ids = |s, o| -> Vec<&str> {
+            sorted_albums(&list, s, o)
+                .into_iter()
+                .map(|a| a.id.as_str())
+                .collect()
+        };
+        assert_eq!(
+            ids(AlbumSort::DateCreated, SortOrder::Ascending),
+            ["a1", "a2", "a3"]
+        );
+        assert_eq!(
+            ids(AlbumSort::DateCreated, SortOrder::Descending),
+            ["a3", "a2", "a1"]
+        );
+        assert_eq!(
+            ids(AlbumSort::Name, SortOrder::Ascending),
+            ["a3", "a2", "a1"]
+        );
+        assert_eq!(
+            ids(AlbumSort::Name, SortOrder::Descending),
+            ["a1", "a2", "a3"]
+        );
+    }
+
+    #[test]
+    fn memory_to_still_copies_into_powergrade_and_undoes() {
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let a = f.append("m1", 0, 50);
+        f.ok(json!({ "method": "grade.set", "params": { "clips": a, "saturation": 75.0 } }));
+        f.ok(json!({ "method": "gallery.grab", "params": { "at": "5f", "memory": "A" } }));
+        let pg = f.ok(json!({
+            "method": "gallery.memory.to_still",
+            "params": { "memory": "A", "album": "p1" }
+        }));
+        assert_eq!(pg.result["still"], "pg1");
+        let mems = f.ok(json!({ "method": "gallery.memory.list", "params": {} }));
+        assert_eq!(mems.result[0]["slot"], "A");
+        f.ok(json!({ "method": "history.undo", "params": { "steps": 1 } }));
+        assert!(
+            crate::Env::load_powergrades(&f.env)
+                .unwrap()
+                .stills
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn grade_apply_exact_restores_timeline_and_validates_args() {
+        let mut f = Fixture::new(&[(4.0, false)]);
+        f.append("m1", 0, 50);
+        let orig = crate::model::Grade::usual(f.editor.project().frame_size());
+        f.ok(json!({ "method": "grade.set", "params": { "timeline": true, "contrast": 1.6 } }));
+        f.ok(json!({
+            "method": "grade.apply",
+            "params": { "grade": orig, "level": "timeline", "exact": true }
+        }));
+        assert!(f.editor.project().timeline_grade().is_none());
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.apply",
+                "params": { "grade": orig, "level": "timeline" }
+            }))
+            .message,
+            "`level` requires `exact`"
+        );
+    }
+
+    #[test]
+    fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.vidcut");
+        let f = Fixture::new(&[(4.0, false)]);
+        let store = crate::store::Store::create(&path, f.editor.project()).unwrap();
+        let run = |ed: &mut crate::Editor, req: serde_json::Value| {
+            ed.apply(crate::Envelope::from_json(req).unwrap(), &f.env, None)
+                .unwrap()
+        };
+        let mut ed = store.load().unwrap();
+        run(
+            &mut ed,
+            json!({ "method": "edit.append", "params": { "media": "m1", "range": "0f..50f" } }),
+        );
+        run(
+            &mut ed,
+            json!({ "method": "gallery.grab", "params": { "at": "5f" } }),
+        );
+        run(
+            &mut ed,
+            json!({ "method": "gallery.move", "params": { "stills": "s1", "album": "p1" } }),
+        );
+        store.save(&mut ed).unwrap();
+
+        let mut other = crate::Env::load_powergrades(&f.env).unwrap();
+        other.albums.push(Album {
+            id: "p9".into(),
+            name: "Other Project".into(),
+        });
+        crate::Env::save_powergrades(&f.env, &other).unwrap();
+
+        let mut ed = crate::store::Store::open(&path).unwrap().load().unwrap();
+        run(
+            &mut ed,
+            json!({ "method": "history.undo", "params": { "steps": 1 } }),
+        );
+        let pg = crate::Env::load_powergrades(&f.env).unwrap();
+        assert!(pg.stills.is_empty());
+        assert!(pg.album("p9").is_some());
+        assert_eq!(
+            run(&mut ed, json!({ "method": "gallery.get", "params": {} })).result[0]["id"],
+            "s1"
+        );
+    }
+
+    #[test]
+    fn disk_backed_history_restores_powergrade_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.vidcut");
+        let f = Fixture::new(&[(4.0, false)]);
+        let store = crate::store::Store::create(&path, f.editor.project()).unwrap();
+        let run = |ed: &mut crate::Editor, req: serde_json::Value| {
+            ed.apply(crate::Envelope::from_json(req).unwrap(), &f.env, None)
+                .unwrap()
+        };
+        let mut ed = store.load().unwrap();
+        run(
+            &mut ed,
+            json!({ "method": "edit.append", "params": { "media": "m1", "range": "0f..50f" } }),
+        );
+        run(
+            &mut ed,
+            json!({ "method": "gallery.grab", "params": { "at": "5f" } }),
+        );
+        run(
+            &mut ed,
+            json!({ "method": "gallery.move", "params": { "stills": "s1", "album": "p1" } }),
+        );
+        run(
+            &mut ed,
+            json!({ "method": "history.undo", "params": { "steps": 1 } }),
+        );
+        run(
+            &mut ed,
+            json!({ "method": "gallery.album.add", "params": { "name": "Extra" } }),
+        );
+        store.save(&mut ed).unwrap();
+
+        let mut ed = crate::store::Store::open(&path).unwrap().load().unwrap();
+        let h = run(&mut ed, json!({ "method": "history.get", "params": {} })).result;
+        let branch = h["branches"][0]["steps"][0]["id"].as_u64().unwrap();
+        run(
+            &mut ed,
+            json!({ "method": "history.restore", "params": { "branch": branch } }),
+        );
+        assert_eq!(
+            run(&mut ed, json!({ "method": "gallery.get", "params": {} })).result[0]["id"],
+            "pg1"
+        );
+        assert_eq!(
+            crate::Env::load_powergrades(&f.env).unwrap().stills.len(),
+            1
+        );
+    }
 }

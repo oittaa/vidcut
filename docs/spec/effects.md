@@ -29,7 +29,7 @@
   - vidcut: a click on an effect adds it as on the Edit page, and the window closes. Up and Down pick an effect, and Return adds it.
     - The clip under the playhead is the clip on the highest video track.
     - With no clip that can take an effect, the list shows No Results Found.
-    - The list has only the video effects ([todo](../todo/effects-library.md)).
+    - The list has the video effects and the enabled audio plugins ([todo](../todo/effects-library.md)).
   - vidcut: on the Color page, the effect goes only to the current clip. It goes into the effects of the clip ([todo](../todo/color-page.md)).
   - vidcut: on the Effects page, Shift+Space opens the Select Tool window, and Effects Search does not open.
   - A generator takes no effect. A drag on the Cut page, a drag on the Edit page and the scripting API add none.
@@ -37,10 +37,10 @@
 - **Timeline badge** (pp. 1279, 4006):
   - A clip with a Fusion composition or an audio plugin shows a badge on the timeline.
   - vidcut: a clip with a composition shows no badge for it ([gaps](../todo/gaps.md)).
-  - vidcut has no audio plugins ([plugins](../todo/plugins.md)).
+  - vidcut: audio plugins run on audio clips and track inserts.
   - vidcut: a clip with effects shows an fx badge with their names, at the bottom right of its picture.
   - vidcut: its own effects come first. The effects carried from another editor follow them (D40).
-  - vidcut: the sound of a clip shows an fx badge at its bottom right. It names only the effects carried from another editor.
+  - vidcut: the sound of a clip shows an fx badge at its bottom right. It names the clip audio plugins first, then the effects carried from another editor.
 - **Inspector** (vidcut, X12):
   - The Inspector shows the effects of the first selected clip, after its Upscale section. A change applies to that clip only.
   - Each effect is a section with an on/off box, Move Up, Move Down, Reset and Delete.

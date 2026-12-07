@@ -81,6 +81,9 @@ pub enum Note {
         name: String,
     },
     Speech(SpeechNote),
+    Plugin {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -657,6 +660,19 @@ pub fn run_decoding_on(
 ) -> Result<Vec<Report>> {
     crate::init();
     crate::screen::retry_lost();
+    let forced_plan;
+    let plan = if settings
+        .video
+        .as_ref()
+        .is_some_and(|v| v.force_debayer_highest_quality)
+    {
+        let mut p = plan.clone();
+        p.force_highest_raw_quality();
+        forced_plan = p;
+        &forced_plan
+    } else {
+        plan
+    };
     validate(settings).map_err(|e| Error::Invalid(e.message))?;
     for m in more {
         validate(&m.settings).map_err(|e| Error::Invalid(e.message))?;
@@ -1997,6 +2013,9 @@ fn encode(
             let until = plan.fps.frame_to_sample(j + 1, plan.sample_rate);
             let clock = Instant::now();
             let samples = mix.read_tracks((until - produced) as usize)?;
+            while let Some(message) = mix.unheard() {
+                crate::progress::note(Note::Plugin { message });
+            }
             *sound += clock.elapsed();
             produced = until;
             let clock = Instant::now();

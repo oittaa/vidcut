@@ -1,6 +1,6 @@
 # Edit page
 
-- The Audio Transitions bin and the Audio FX bin of the Effects Library: the crossfades and the audio plugins (p. 803).
+- The Audio Transitions bin of the Effects Library: the crossfades (p. 803).
 - The sort menu of the bin list of the Effects Library (p. 802). Measure its categories.
 - Column layouts of the Edit Index: Create, call up and Delete Column Layout (p. 806).
 - The Show Flags filter of the Edit Index (pp. 807, 1012).

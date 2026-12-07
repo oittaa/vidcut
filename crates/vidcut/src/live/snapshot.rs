@@ -305,6 +305,8 @@ pub struct Snapshot {
     pub render_cache: Arc<Vec<vidcut_core::render_cache::Part>>,
     pub proxy_dir: Arc<Path>,
     pub still_dir: Arc<Path>,
+    pub powergrades: Arc<vidcut_core::model::PowerGrades>,
+    pub powergrades_dir: Arc<Path>,
     pub waveforms: Arc<HashMap<String, Arc<vidcut_av::waveform::Waveform>>>,
     pub jobs: Arc<Vec<super::JobInfo>>,
     pub audio_scrubbing: bool,
@@ -743,6 +745,7 @@ mod tests {
             angle: None,
             versions: None,
             takes: None,
+            camera_raw: None,
             rendered: false,
             grade_modified: None,
         }

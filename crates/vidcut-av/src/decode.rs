@@ -8,6 +8,8 @@ use vidcut_core::model::Media;
 use vidcut_core::render::{self, Image};
 use vidcut_core::time::Rational;
 
+pub mod braw;
+pub mod dng;
 mod openexr;
 pub(crate) mod standalone;
 
@@ -35,25 +37,75 @@ impl Decoder for ffmpeg::decoder::Audio {
     }
 }
 
+struct CachedDngFrame {
+    handle: Arc<dng::BayerPlaneHandle>,
+    pts: Option<i64>,
+    dts: Option<i64>,
+    duration: i64,
+}
+
+struct DngDecodeState {
+    raw: Option<vidcut_core::camera_raw::ResolvedCameraRaw>,
+    last_meta: Option<dng::DngMeta>,
+    last_hash: Option<u64>,
+    cached: Option<CachedDngFrame>,
+}
+
+impl DngDecodeState {
+    fn resolve(
+        &self,
+        meta: &dng::DngMeta,
+    ) -> (
+        vidcut_core::camera_raw::RawDecodeQuality,
+        vidcut_core::camera_raw::CinemaDngSettings,
+    ) {
+        if let Some(raw) = &self.raw
+            && let vidcut_core::camera_raw::ResolvedRawParams::CinemaDng(s) = &raw.params
+        {
+            return (raw.decode_quality, s.clone());
+        }
+        (
+            vidcut_core::camera_raw::RawDecodeQuality::Full,
+            dng::raw_info_of(meta).default_dng(),
+        )
+    }
+}
+
 pub(crate) struct VideoDecoder {
     decoder: ffmpeg::decoder::Video,
     exr: Option<openexr::Planes>,
+    dng: Option<DngDecodeState>,
 }
 
 impl VideoDecoder {
     pub(crate) fn open(
+        ctx: codec::context::Context,
+        codec: Option<ffmpeg::Codec>,
+    ) -> std::result::Result<Self, ffmpeg::Error> {
+        Self::open_with_raw(ctx, codec, None)
+    }
+
+    pub(crate) fn open_with_raw(
         mut ctx: codec::context::Context,
         codec: Option<ffmpeg::Codec>,
+        raw: Option<vidcut_core::camera_raw::ResolvedCameraRaw>,
     ) -> std::result::Result<Self, ffmpeg::Error> {
         let exr = match codec {
             Some(_) => None,
             None => openexr::Planes::take(&mut ctx),
         };
+        let is_tiff = codec.is_none() && exr.is_none() && ctx.id() == codec::Id::TIFF;
         let decoder = match codec {
             Some(codec) => ctx.decoder().open_as(codec)?.video()?,
             None => ctx.decoder().video()?,
         };
-        Ok(Self { decoder, exr })
+        let dng = is_tiff.then_some(DngDecodeState {
+            raw,
+            last_meta: None,
+            last_hash: None,
+            cached: None,
+        });
+        Ok(Self { decoder, exr, dng })
     }
 
     pub(crate) fn whole_frames(mut self) -> Self {
@@ -72,6 +124,9 @@ impl VideoDecoder {
 
     pub(crate) fn flush(&mut self) {
         self.decoder.flush();
+        if let Some(dng) = &mut self.dng {
+            dng.cached = None;
+        }
     }
 
     pub(crate) fn as_mut_ptr(&mut self) -> *mut ffmpeg::ffi::AVCodecContext {
@@ -90,6 +145,39 @@ impl std::ops::Deref for VideoDecoder {
 
 impl Decoder for VideoDecoder {
     fn send_packet(&mut self, packet: &ffmpeg::Packet) -> std::result::Result<(), ffmpeg::Error> {
+        let mut cleaned_dng: Option<ffmpeg::Packet> = None;
+        if let Some(dng_state) = &mut self.dng {
+            dng_state.cached = None;
+            if let Some(bytes) = packet.data() {
+                dng_state.last_meta = dng::parse_dng_meta(bytes);
+                if dng_state.last_meta.is_some() {
+                    let hash = dng::packet_hash(bytes);
+                    dng_state.last_hash = Some(hash);
+                    if let Some(hit) = dng::cached_bayer_plane(hash) {
+                        dng_state.cached = Some(CachedDngFrame {
+                            handle: hit,
+                            pts: packet.pts(),
+                            dts: packet.dts(),
+                            duration: packet.duration(),
+                        });
+                        return Ok(());
+                    }
+                    if let Some(stripped) = dng::strip_dng_wb_tags(bytes) {
+                        let mut p = ffmpeg::Packet::copy(&stripped);
+                        p.set_pts(packet.pts());
+                        p.set_dts(packet.dts());
+                        p.set_duration(packet.duration());
+                        p.set_stream(packet.stream());
+                        cleaned_dng = Some(p);
+                    }
+                } else {
+                    dng_state.last_hash = None;
+                }
+            }
+        }
+        if let Some(cleaned) = &cleaned_dng {
+            return self.decoder.send_packet(cleaned);
+        }
         match &self.exr {
             Some(exr) => self.decoder.send_packet(&exr.packet(packet)?),
             None => self.decoder.send_packet(packet),
@@ -100,7 +188,51 @@ impl Decoder for VideoDecoder {
         &mut self,
         frame: &mut frame::Frame,
     ) -> std::result::Result<(), ffmpeg::Error> {
-        self.decoder.receive_frame(frame)
+        if let Some(dng_state) = &mut self.dng
+            && let Some(cached) = dng_state.cached.take()
+            && let Some(meta) = &dng_state.last_meta
+        {
+            let (quality, settings) = dng_state.resolve(meta);
+            if let Some(mut out) = dng::develop_cached(&cached.handle, meta, quality, &settings) {
+                // SAFETY: sets timestamp metadata on freshly built frame and moves it into caller's frame.
+                unsafe {
+                    let o = &mut *out.as_mut_ptr();
+                    o.pts = cached.pts.unwrap_or(ffmpeg::ffi::AV_NOPTS_VALUE);
+                    o.pkt_dts = cached.dts.unwrap_or(ffmpeg::ffi::AV_NOPTS_VALUE);
+                    o.best_effort_timestamp = o.pts;
+                    o.duration = cached.duration;
+                    ffmpeg::ffi::av_frame_unref(frame.as_mut_ptr());
+                    ffmpeg::ffi::av_frame_move_ref(frame.as_mut_ptr(), out.as_mut_ptr());
+                }
+                return Ok(());
+            }
+        }
+        self.decoder.receive_frame(frame)?;
+        if let Some(dng_state) = &self.dng
+            && let Some(meta) = &dng_state.last_meta
+        {
+            // SAFETY: inspects pixel format of decoded video frame.
+            let pix = format::Pixel::from(unsafe {
+                std::mem::transmute::<i32, ffmpeg::ffi::AVPixelFormat>((*frame.as_ptr()).format)
+            });
+            if dng::is_bayer_pixel(pix) {
+                let mut bayer = frame::Video::empty();
+                // SAFETY: moves decoded Bayer frame into temporary Video wrapper for development.
+                unsafe {
+                    ffmpeg::ffi::av_frame_move_ref(bayer.as_mut_ptr(), frame.as_mut_ptr());
+                }
+                let (quality, settings) = dng_state.resolve(meta);
+                let developed =
+                    dng::develop_from_frame(&bayer, meta, quality, &settings, dng_state.last_hash)
+                        .unwrap_or(bayer);
+                // SAFETY: moves developed RGBAF32LE frame back into caller's frame.
+                unsafe {
+                    let mut dev = developed;
+                    ffmpeg::ffi::av_frame_move_ref(frame.as_mut_ptr(), dev.as_mut_ptr());
+                }
+            }
+        }
+        Ok(())
     }
 
     fn send_eof(&mut self) -> std::result::Result<(), ffmpeg::Error> {
@@ -212,16 +344,37 @@ where
     drain(decoder, frame)
 }
 
+#[derive(Debug, Clone)]
+pub struct RawInput(pub vidcut_core::camera_raw::ResolvedCameraRaw);
+
+impl PartialEq for RawInput {
+    fn eq(&self, other: &Self) -> bool {
+        serde_json::to_vec(&self.0).ok() == serde_json::to_vec(&other.0).ok()
+    }
+}
+
+impl Eq for RawInput {}
+
+impl std::hash::Hash for RawInput {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        if let Ok(bytes) = serde_json::to_vec(&self.0) {
+            bytes.hash(state);
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Input {
     File {
         path: PathBuf,
         rate: Option<Rational>,
+        raw: Option<RawInput>,
     },
     Sequence {
         pattern: PathBuf,
         first: u64,
         rate: Rational,
+        raw: Option<RawInput>,
     },
 }
 
@@ -248,6 +401,7 @@ impl Input {
         Input::File {
             path: path.to_path_buf(),
             rate: None,
+            raw: None,
         }
     }
 
@@ -257,11 +411,33 @@ impl Input {
                 pattern: numbered.pattern.clone(),
                 first: numbered.first,
                 rate: numbered.rate,
+                raw: None,
             },
             Some(Image::Still) | None => Input::File {
                 path: path.to_path_buf(),
                 rate,
+                raw: None,
             },
+        }
+    }
+
+    pub fn with_raw(mut self, raw: Option<vidcut_core::camera_raw::ResolvedCameraRaw>) -> Self {
+        let wrapped = raw.map(RawInput);
+        match &mut self {
+            Input::File { raw: r, .. } | Input::Sequence { raw: r, .. } => *r = wrapped,
+        }
+        self
+    }
+
+    pub fn raw(&self) -> Option<&vidcut_core::camera_raw::ResolvedCameraRaw> {
+        match self {
+            Input::File { raw, .. } | Input::Sequence { raw, .. } => raw.as_ref().map(|r| &r.0),
+        }
+    }
+
+    pub fn raw_input(&self) -> Option<RawInput> {
+        match self {
+            Input::File { raw, .. } | Input::Sequence { raw, .. } => raw.clone(),
         }
     }
 
@@ -298,6 +474,7 @@ impl Input {
                 pattern,
                 first,
                 rate,
+                ..
             } => open_sequence(pattern, *first, *rate),
         }
     }
@@ -402,11 +579,12 @@ pub enum Reading {
 pub struct VideoReader {
     source: Input,
     reading: Reading,
-    input: format::context::Input,
+    input: Option<format::context::Input>,
     stream: usize,
     time_base: ffmpeg::Rational,
     start_pts: Option<i64>,
-    decoder: VideoDecoder,
+    decoder: Option<VideoDecoder>,
+    braw: Option<braw::BrawReader>,
     draining: bool,
     min_pts: Option<i64>,
     pending: Option<frame::Video>,
@@ -999,12 +1177,66 @@ impl VideoReader {
         gpu: Option<&crate::hw::GpuDecoder>,
         reading: Reading,
     ) -> Result<Self> {
+        if braw::is_braw_path(source.path()) {
+            return Self::open_braw(source, gpu, reading);
+        }
         if let Some(gpu) = gpu {
             return Self::open_gpu_or_cpu_as(source, gpu, reading);
         }
         let mut reader = Self::open_with(source, None, reading)?;
         reader.opened(None);
         Ok(reader)
+    }
+
+    fn open_braw(
+        source: &Input,
+        gpu: Option<&crate::hw::GpuDecoder>,
+        reading: Reading,
+    ) -> Result<Self> {
+        let mut reader = braw::BrawReader::open(source.path(), source.raw())?;
+        let fps = reader.fps();
+        let time_base = ffmpeg::Rational(fps.den() as i32, fps.num() as i32);
+        let pending = reader.next_frame()?.map(|(_, f)| f);
+        let first_pts = pending.as_ref().and_then(|f| f.pts());
+        let first_props = pending.as_ref().map(FrameProps::of);
+        let decoding = Arc::new(Decoding {
+            codec: "braw".into(),
+            profile: None,
+            fps: Some(fps.as_f64()),
+            interlaced: false,
+            rotation: 0,
+            decoder: "Blackmagic RAW SDK".into(),
+            gpu: None,
+            why: None,
+        });
+        let open = Opened::new(source.path().to_path_buf());
+        Ok(Self {
+            source: source.clone(),
+            reading,
+            input: None,
+            stream: 0,
+            time_base,
+            start_pts: Some(0),
+            decoder: None,
+            braw: Some(reader),
+            draining: false,
+            min_pts: None,
+            pending,
+            packet: None,
+            first_pts,
+            rotation: 0,
+            first_props,
+            deinterlacer: None,
+            interlaced: false,
+            skipped: None,
+            gpu: gpu.cloned(),
+            kind: None,
+            decoding,
+            standalone: None,
+            color_space: Default::default(),
+            wide_gamut: false,
+            _open: open,
+        })
     }
 
     pub fn open_on(source: &Input, gpu: &crate::hw::GpuDecoder) -> Result<Self> {
@@ -1048,9 +1280,12 @@ impl VideoReader {
     }
 
     fn opened(&mut self, why: Option<&str>) {
+        let Some(decoder) = &self.decoder else {
+            return;
+        };
         // SAFETY: the opened decoder's context, read only.
-        let profile = unsafe { (*self.decoder.as_ptr()).profile };
-        let id: ffmpeg::ffi::AVCodecID = self.decoder.id().into();
+        let profile = unsafe { (*decoder.as_ptr()).profile };
+        let id: ffmpeg::ffi::AVCodecID = decoder.id().into();
         self.decoding = Arc::new(Decoding {
             codec: codec::Id::from(id).name().to_string(),
             profile: c_name(unsafe { ffmpeg::ffi::avcodec_profile_name(id, profile) }),
@@ -1059,10 +1294,7 @@ impl VideoReader {
                 .map(|r| f64::from(r.numerator()) / f64::from(r.denominator())),
             interlaced: self.interlaced,
             rotation: self.rotation,
-            decoder: self
-                .decoder
-                .codec()
-                .map_or("?".into(), |c| c.name().to_string()),
+            decoder: decoder.codec().map_or("?".into(), |c| c.name().to_string()),
             gpu: self.gpu.as_ref().zip(self.kind).map(|(g, k)| g.labeled(k)),
             why: why.map(String::from),
         });
@@ -1079,7 +1311,10 @@ impl VideoReader {
 
     fn open_note(&self) -> String {
         // SAFETY: the opened decoder's context, read only.
-        let threads = unsafe { (*self.decoder.as_ptr()).thread_count };
+        let threads = self
+            .decoder
+            .as_ref()
+            .map_or(1, |d| unsafe { (*d.as_ptr()).thread_count });
         let threads = match threads {
             _ if self.standalone.is_some() => standalone::Standalone::note(),
             1 => "1 thread".to_string(),
@@ -1136,6 +1371,8 @@ impl VideoReader {
         let field_order = unsafe {
             (*reader
                 .input
+                .as_ref()
+                .expect("ffmpeg input")
                 .stream(reader.stream)
                 .expect("found")
                 .parameters()
@@ -1205,7 +1442,7 @@ impl VideoReader {
         }
         let decoder = match &on {
             Some((_, _, codec)) => VideoDecoder::open(ctx, Some(*codec)),
-            None => VideoDecoder::open(ctx, None),
+            None => VideoDecoder::open_with_raw(ctx, None, source.raw().cloned()),
         };
         let decoder = crate::parts::decoder_opened(decoder, codec_id, "video")?;
         let open = Opened::new(path.to_path_buf());
@@ -1213,11 +1450,12 @@ impl VideoReader {
         Ok(Self {
             source: source.clone(),
             reading,
-            input,
+            input: Some(input),
             stream: index,
             time_base,
             start_pts,
-            decoder,
+            decoder: Some(decoder),
+            braw: None,
             draining: false,
             min_pts: None,
             pending: None,
@@ -1267,7 +1505,11 @@ impl VideoReader {
     }
 
     pub fn frame_rate(&self) -> Option<ffmpeg::Rational> {
-        self.source.rate()
+        self.source.rate().or_else(|| {
+            self.braw
+                .as_ref()
+                .map(|b| ffmpeg::Rational(b.fps().num() as i32, b.fps().den() as i32))
+        })
     }
 
     pub fn first_props(&self) -> Option<FrameProps> {
@@ -1383,6 +1625,15 @@ impl VideoReader {
     }
 
     pub fn seek(&mut self, target: i64) -> Result<()> {
+        if let Some(braw) = &mut self.braw {
+            let secs = target as f64 * f64::from(self.time_base.numerator())
+                / f64::from(self.time_base.denominator().max(1));
+            braw.seek(secs);
+            self.pending = braw.next_frame()?.map(|(_, f)| f);
+            self.skipped = None;
+            self.min_pts = Some(target);
+            return Ok(());
+        }
         if self.deinterlacer.is_some() {
             self.deinterlacer = Some(Deinterlacer::new(self.time_base, self.reading));
         }
@@ -1401,7 +1652,7 @@ impl VideoReader {
                 || back > 3600 * one_second
                 || unsafe {
                     ffmpeg::ffi::avformat_seek_file(
-                        self.input.as_mut_ptr(),
+                        self.input.as_mut().expect("ffmpeg input").as_mut_ptr(),
                         self.stream as i32,
                         i64::MIN,
                         ts,
@@ -1446,10 +1697,11 @@ impl VideoReader {
     }
 
     fn first_packet(&mut self) -> Result<Option<ffmpeg::Packet>> {
+        let input = self.input.as_mut().expect("ffmpeg input");
         loop {
             crate::cancel::stop()?;
             let mut packet = ffmpeg::Packet::empty();
-            match packet.read(&mut self.input) {
+            match packet.read(input) {
                 Ok(()) if packet.stream() == self.stream => return Ok(Some(packet)),
                 Ok(()) => continue,
                 Err(ffmpeg::Error::Eof) => return Ok(None),
@@ -1466,13 +1718,15 @@ impl VideoReader {
     fn rewind(&mut self) -> Result<()> {
         let input = self.source.open()?;
         crate::export::audio::discard_others(&input, self.stream);
-        self.input = input;
+        self.input = Some(input);
         self.flush();
         Ok(())
     }
 
     fn flush(&mut self) {
-        self.decoder.flush();
+        if let Some(decoder) = &mut self.decoder {
+            decoder.flush();
+        }
         self.draining = false;
         if let Some(s) = self.standalone.as_mut() {
             s.flushed();
@@ -1480,6 +1734,13 @@ impl VideoReader {
     }
 
     fn decode_one(&mut self) -> Result<Option<frame::Video>> {
+        if let Some(braw) = &mut self.braw {
+            let out = braw.next_frame()?.map(|(_, f)| f);
+            if out.is_some() {
+                DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            return Ok(out);
+        }
         if self.standalone.is_some() {
             return standalone::decode_one(self);
         }
@@ -1488,11 +1749,12 @@ impl VideoReader {
             crate::cancel::stop()?;
             crate::first::wait()?;
             let mut frame = frame::Video::empty();
-            match self.decoder.receive_frame(&mut frame) {
+            let decoder = self.decoder.as_mut().expect("ffmpeg decoder");
+            match decoder.receive_frame(&mut frame) {
                 Ok(()) => {
                     let pts = frame.timestamp();
                     frame.set_pts(pts);
-                    crate::color::default_site(&mut frame, self.decoder.id());
+                    crate::color::default_site(&mut frame, decoder.id());
                     DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     return Ok(Some(frame));
                 }
@@ -1515,20 +1777,24 @@ impl VideoReader {
                 return Ok(None);
             }
             if let Some(packet) = self.packet.take() {
-                send_packet(&mut self.decoder, &packet)?;
+                send_packet(self.decoder.as_mut().expect("ffmpeg decoder"), &packet)?;
                 continue;
             }
             loop {
                 crate::cancel::stop()?;
                 let mut packet = ffmpeg::Packet::empty();
-                match packet.read(&mut self.input) {
+                match packet.read(self.input.as_mut().expect("ffmpeg input")) {
                     Ok(()) if packet.stream() == self.stream => {
-                        send_packet(&mut self.decoder, &packet)?;
+                        send_packet(self.decoder.as_mut().expect("ffmpeg decoder"), &packet)?;
                         break;
                     }
                     Ok(()) => continue,
                     Err(ffmpeg::Error::Eof) => {
-                        self.decoder.send_eof().ctx(|| "flushing decoder".into())?;
+                        self.decoder
+                            .as_mut()
+                            .expect("ffmpeg decoder")
+                            .send_eof()
+                            .ctx(|| "flushing decoder".into())?;
                         self.draining = true;
                         break;
                     }

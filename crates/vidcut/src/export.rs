@@ -308,6 +308,9 @@ pub fn timeline(
     if let Some(message) = otio::unheard_reverb(p, span) {
         notes.push(json!({ "code": "reverb_kept", "message": message }));
     }
+    if let Some(message) = otio::unheard_audio_plugins(p, span) {
+        notes.push(json!({ "code": "audio_plugins_kept", "message": message }));
+    }
     if let Some(message) = otio::unheard_ducking(p, span) {
         notes.push(json!({ "code": "ducking_kept", "message": message }));
     }

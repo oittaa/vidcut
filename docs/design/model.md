@@ -224,10 +224,12 @@ Timelines (spec §3):
   - While a compound clip is open, `Project::vcas` is empty, and `Project::vcas_mut` refuses. A track inside a compound clip has no VCA.
   - An OTIO file carries the VCAs in the `vidcut` metadata of its timeline, and `Track::vca` in the metadata of each track.
 - `Track::inserts` holds the effects on the Mixer strip of an audio track (`Insert`), in the order that they run.
-  - An `Insert` is Noise Reduction or the Reverb, with the settings of the clip effect. Its own `on` is its switch.
+  - An `Insert` is Noise Reduction, the Reverb, or an `AudioPlugin` (`PluginFormat`: VST3, AU or CLAP). Its own `on` is its switch.
   - `ops::inserts` adds, changes, removes and moves them. It refuses more than `INSERTS_MOST` and a Reverb that is on, on a track of more than `MOST_CHANNELS` channels.
+  - `ClipAudio::plugins` holds the audio plugins on a clip (`AudioPlugin`). `ops::plugins` adds, changes, resets, removes and moves them, up to `CLIP_PLUGINS_MOST`.
+  - `PluginCatalog` caches scanned plugin metadata and failed plugins in `audio-plugins.json`. `AudioPluginPrefs` keeps format switches, extra folders, disabled ids and category overrides.
   - `Track::effects_in` off keeps the inserts, and the plan leaves them out.
-  - An OTIO file carries both in the metadata of the track.
+  - An OTIO file carries track inserts, `effects_in`, and clip `audio_plugins` in the metadata of vidcut.
 - `Track::automation` holds the automation of an audio track (`Automation`): a list of points (`Point`) for each `Param`.
   - A point has a timeline frame and a value. Each list is in the order of the frames, with one point on a frame at most.
   - `Automation::at` gives the value at a frame, by the `Ramp` of its `Param`. The mute steps, and the pan goes in a straight line.

@@ -705,6 +705,7 @@ struct Plot {
     params: wgpu::Buffer,
     hits: wgpu::Buffer,
     painted: wgpu::BindGroup,
+    gathered: Option<(wgpu::TextureView, wgpu::BindGroup)>,
     drawn: Option<u64>,
 }
 
@@ -757,17 +758,19 @@ impl Plots {
             params,
             hits,
             painted,
+            gathered: None,
             drawn: None,
         }
     }
 
-    pub(super) fn paint(
+    pub(super) fn paint_in(
         &mut self,
         gpu: &Gpu,
         (canvas, canvas_size): (&wgpu::TextureView, (u32, u32)),
         (colors, draw): (TimelineSpace, u64),
         wanted: &[(Scope, (u32, u32))],
         prefs: Scopes,
+        encoder: &mut wgpu::CommandEncoder,
     ) -> bool {
         if self.prefs != prefs {
             self.prefs = prefs;
@@ -792,48 +795,77 @@ impl Plots {
         if self.plots.iter().all(|p| p.drawn == Some(draw)) {
             return false;
         }
-        let mut encoder = gpu
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("vidcut scope"),
-            });
         for plot in self.plots.iter_mut().filter(|p| p.drawn != Some(draw)) {
             let words = params(plot.scope, (colors, prefs), canvas_size, plot.size);
             gpu.queue
                 .write_buffer(&plot.params, 0, words.as_flattened());
             encoder.clear_buffer(&plot.hits, 0, None);
             let gathering = pipes.gathering(plot.scope);
-            let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("vidcut scope"),
-                layout: &gathering.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: plot.params.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(canvas),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: plot.hits.as_entire_binding(),
-                    },
-                ],
-            });
+            let cached = plot
+                .gathered
+                .as_ref()
+                .is_some_and(|(view, _)| view == canvas);
+            if !cached {
+                let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("vidcut scope"),
+                    layout: &gathering.get_bind_group_layout(0),
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: plot.params.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::TextureView(canvas),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: plot.hits.as_entire_binding(),
+                        },
+                    ],
+                });
+                plot.gathered = Some((canvas.clone(), bind));
+            }
+            let bind = &plot.gathered.as_ref().expect("cached above").1;
             {
                 let mut pass = encoder.begin_compute_pass(&Default::default());
                 pass.set_pipeline(gathering);
-                pass.set_bind_group(0, &bind, &[]);
+                pass.set_bind_group(0, bind, &[]);
                 pass.dispatch_workgroups(canvas_size.0.div_ceil(16), canvas_size.1.div_ceil(16), 1);
             }
             {
-                let mut pass = begin(&mut encoder, &plot.target.view, Some(wgpu::Color::BLACK));
+                let mut pass = begin(encoder, &plot.target.view, Some(wgpu::Color::BLACK));
                 pass.set_pipeline(&pipes.painting);
                 pass.set_bind_group(0, &plot.painted, &[]);
                 pass.draw(0..3, 0..1);
             }
             plot.drawn = Some(draw);
+        }
+        true
+    }
+
+    pub(super) fn paint(
+        &mut self,
+        gpu: &Gpu,
+        (canvas, canvas_size): (&wgpu::TextureView, (u32, u32)),
+        (colors, draw): (TimelineSpace, u64),
+        wanted: &[(Scope, (u32, u32))],
+        prefs: Scopes,
+    ) -> bool {
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("vidcut scope"),
+            });
+        if !self.paint_in(
+            gpu,
+            (canvas, canvas_size),
+            (colors, draw),
+            wanted,
+            prefs,
+            &mut encoder,
+        ) {
+            return false;
         }
         gpu.submit([encoder.finish()]);
         true

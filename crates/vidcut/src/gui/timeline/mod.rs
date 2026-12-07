@@ -461,6 +461,7 @@ pub struct TimelineView {
     pub compressor: Option<super::compressor::CompressorDialog>,
     pub noise: Option<super::noise::NoiseDialog>,
     pub reverb: Option<super::reverb::ReverbDialog>,
+    pub plugin: Option<super::plugin_window::PluginDialog>,
     pub attributes: Option<super::attributes::AttributesDialog>,
     pub paste_last: Option<super::attributes::PasteChoice>,
     pub boring_dialog: Option<(f64, i64)>,
@@ -545,6 +546,7 @@ impl Default for TimelineView {
             compressor: None,
             noise: None,
             reverb: None,
+            plugin: None,
             attributes: None,
             paste_last: None,
             normalize_last: None,
@@ -1947,6 +1949,7 @@ impl Workspace {
         self.compressor_window(ui.ctx());
         self.noise_window(ui.ctx());
         self.reverb_window(ui.ctx());
+        self.plugin_window(ui.ctx());
         self.boring_window(ui.ctx());
         self.subtitle_windows(ui.ctx());
         self.title_tick();
@@ -4074,6 +4077,7 @@ impl Workspace {
                 | Gesture::Adjustment { .. }
                 | Gesture::Transition { .. }
                 | Gesture::Effect { .. }
+                | Gesture::AudioPlugin { .. }
                 | Gesture::Look { .. }
                 | Gesture::Subtitles { .. }
         ) {
@@ -5597,6 +5601,21 @@ impl Workspace {
         });
     }
 
+    pub(crate) fn start_audio_plugin_drag(
+        &mut self,
+        format: vidcut_core::model::PluginFormat,
+        id: String,
+        label: String,
+        press: Pos2,
+    ) {
+        self.timeline.snap_flipped = false;
+        self.timeline.drag = Some(ActiveDrag {
+            drag: Drag::new(Gesture::AudioPlugin { format, id, label }, press),
+            upper: false,
+            preview: Preview::default(),
+        });
+    }
+
     pub(crate) fn start_look_drag(&mut self, name: String, press: Pos2) {
         self.timeline.snap_flipped = false;
         self.timeline.drag = Some(ActiveDrag {
@@ -5654,6 +5673,7 @@ impl Workspace {
                 )),
             ),
             Gesture::Effect { label, .. } => ((*label).to_string(), None),
+            Gesture::AudioPlugin { label, .. } => (label.clone(), None),
             Gesture::Look { name } => (name.clone(), None),
             _ => return,
         };
@@ -6977,6 +6997,7 @@ mod tests {
             angle: None,
             versions: None,
             takes: None,
+            camera_raw: None,
             rendered: false,
             grade_modified: None,
         }

@@ -171,6 +171,11 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
 - **FFmpeg's `tiff` encoder tags each alpha as straight:**
   - FFmpeg 9.0.1 writes ExtraSamples 2 (unassociated alpha) in each TIFF with alpha, also for premultiplied colors.
   - `FrameFiles` changes the tag to 1 (associated alpha) for Premultiplied.
+- **FFmpeg's `tiff` decoder bakes DNG white balance into 16-bit Bayer output:**
+  - FFmpeg 9.0 applies `AsShotNeutral` and `ColorMatrix1` in 16-bit integers and clips highlights to 65535.
+  - `VideoDecoder` strips DNG color matrix and white-balance tags in memory before decoding (`dng::strip_dng_wb_tags`).
+  - `BlackLevel` and `WhiteLevel` stay intact so FFmpeg normalizes black and white levels first.
+  - Camera Raw development then runs on the unclipped linear Bayer samples in 32-bit float.
 - **FFmpeg's `exr` encoder cuts half floats toward zero:**
   - FFmpeg 9.0.2 drops the low bits of a 32-bit float to make a half float. 0.50044 becomes 0.5, not 0.50049.
   - OpenEXR and Resolve Studio 21.2 round to the nearest half float.

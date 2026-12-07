@@ -1,6 +1,7 @@
 pub mod analysis;
 pub mod auto_color;
 pub mod automation;
+pub mod camera_raw;
 pub mod catalog;
 pub mod change;
 pub mod clf;
@@ -44,6 +45,7 @@ pub mod ops;
 pub mod otio;
 pub mod past;
 pub mod place;
+pub mod plugins;
 pub mod preferences;
 pub mod preview;
 pub mod reframe;

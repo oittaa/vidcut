@@ -158,6 +158,7 @@ pub struct Workspace {
     pub(super) history: super::history::HistoryUi,
     pub(super) project_ui: super::project::ProjectUi,
     pub(super) luts: super::luts::Luts,
+    pub(super) plugins_ui: super::plugin_window::PluginsUi,
     pub(super) timelines_ui: super::timelines::TimelinesUi,
     pub(super) import: super::import::ImportUi,
     pub(super) relink: super::relink::RelinkUi,
@@ -338,6 +339,7 @@ impl Workspace {
             history: super::history::HistoryUi::default(),
             project_ui: Default::default(),
             luts: Default::default(),
+            plugins_ui: Default::default(),
             timelines_ui: Default::default(),
             import: Default::default(),
             relink: Default::default(),
@@ -461,6 +463,7 @@ impl Workspace {
             | GuiPanel::Pan
             | GuiPanel::DialogueLeveler
             | GuiPanel::Insert
+            | GuiPanel::Plugin
             | GuiPanel::Meters
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
@@ -540,7 +543,10 @@ impl Workspace {
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
-                live::GuiChange::Insert(track, n) => self.open_insert(&track, n)?,
+                live::GuiChange::Insert(track, n, native) => self.open_insert(&track, n, native)?,
+                live::GuiChange::Plugin(clip, index, native) => {
+                    self.open_clip_plugin(&clip, index, native)?
+                }
                 live::GuiChange::Close(panel) => self.close_panel(panel),
                 live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
                 live::GuiChange::Automation(tracks, pencil) => {
@@ -595,7 +601,37 @@ impl Workspace {
                     album,
                     albums,
                     memories,
-                } => self.set_gallery(album, albums, memories)?,
+                    album_sort,
+                    album_sort_order,
+                    preview_memory,
+                } => self.set_gallery(
+                    album,
+                    albums,
+                    memories,
+                    album_sort,
+                    album_sort_order,
+                    preview_memory,
+                )?,
+                live::GuiChange::Wipe {
+                    on,
+                    still,
+                    style,
+                    invert,
+                    position,
+                    angle,
+                    box_rect,
+                } => self.set_wipe(super::gallery::WipeSet {
+                    on,
+                    still,
+                    style,
+                    invert,
+                    position,
+                    angle,
+                    box_rect,
+                })?,
+                live::GuiChange::SplitScreen { on, mode, outline } => {
+                    self.set_split_screen(on, mode, outline);
+                }
                 live::GuiChange::ColorGroup(group) => self.set_color_group(group)?,
                 live::GuiChange::PageTime(t) => self.page_time(t)?,
             }
@@ -684,6 +720,7 @@ impl Workspace {
             GuiPanel::Pan => self.close_track_pan(),
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
             GuiPanel::Insert => self.close_insert(),
+            GuiPanel::Plugin => self.close_plugin(),
             GuiPanel::KeyframeWindow => self.edit_page.key_window = false,
             GuiPanel::Meters
             | GuiPanel::SourceViewer
@@ -790,6 +827,7 @@ impl Workspace {
             (GuiPanel::Pan, self.track_pan_open()),
             (GuiPanel::DialogueLeveler, self.track_leveler_open()),
             (GuiPanel::Insert, self.insert_open()),
+            (GuiPanel::Plugin, self.plugin_open()),
             (GuiPanel::Meters, audio.is_some_and(|a| a.meters)),
             (GuiPanel::SourceViewer, edit.is_some_and(|e| e.source)),
             (
@@ -850,6 +888,15 @@ impl Workspace {
             node_wide: self.effects_page.grade_wide,
             album: self.shown_album(),
             albums: self.gallery.albums,
+            album_sort: self.gallery.album_sort,
+            album_sort_order: self.gallery.album_sort_order,
+            preview_memory: self.gallery.preview_memory.is_some(),
+            wipe_on: self.gallery.wipe_on,
+            wipe_still: self.active_wipe_still_id(),
+            wipe: self.gallery.wipe,
+            split_screen_on: self.gallery.split_screen_on,
+            split_screen_mode: self.gallery.split_screen_mode,
+            split_screen_outline: self.gallery.split_screen_outline,
             color_group: self.current_color_group(),
             memories: self.gallery.memories,
             viewers: self.viewer_state(),
@@ -3097,6 +3144,7 @@ impl Workspace {
         self.help_window(&ctx);
         self.history_frame(&ctx);
         self.luts_frame();
+        self.plugins_frame(&ctx);
         self.project_windows(&ctx);
         self.timeline_windows(&ctx);
         self.import_window(&ctx);

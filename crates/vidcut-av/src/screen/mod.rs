@@ -1,14 +1,15 @@
 #[cfg(windows)]
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::color::shader_colors;
 use crate::cuda::{CudaDevice, PlaneCopy};
 use crate::hw::Kind;
 use crate::player::{AlphaUse, Layout, Picture, Sampling, TitleOver, TitlePicture};
 use crate::thumbs::Image;
-use vidcut_core::model::{AlphaMode, CompositeMode, Grade, Hdr, TimelineSpace};
+use vidcut_core::lru::Lru;
+use vidcut_core::model::{AlphaMode, CompositeMode, Grade, Hdr, TimelineSpace, WipeParams};
 use vidcut_core::place::{
     Extent, Level, Mix, MixPart, Mixes, Placing, Program, Working, chain, frame_back, lettered,
 };
@@ -82,6 +83,22 @@ pub struct Gpu {
     blur: OnceLock<blur::Pipes>,
     vignette: OnceLock<vignette::Pipes>,
     sharpen: OnceLock<sharpen::Pipes>,
+    picture_ring: Mutex<blur::UniformRing>,
+    picture_binds: Mutex<Lru<PictureBindKey, wgpu::BindGroup, PICTURE_BINDS_KEPT>>,
+}
+
+type PictureBindKey = (wgpu::Buffer, wgpu::TextureView, wgpu::TextureView);
+
+#[derive(Clone)]
+pub(super) struct PictureBind {
+    pub(super) group: wgpu::BindGroup,
+    pub(super) offset: u32,
+}
+
+impl PictureBind {
+    pub(super) fn set<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        pass.set_bind_group(0, &self.group, &[self.offset]);
+    }
 }
 
 struct Can {
@@ -439,6 +456,14 @@ const WIDENS: u32 = 8;
 
 const ALPHA: u32 = 16;
 
+const PRE_RESAMPLED: u32 = 32;
+
+const PICTURE_RING_BYTES: usize = 256 << 10;
+
+const PICTURE_BINDS_KEPT: usize = 64;
+
+const SLOT_BINDS_KEPT: usize = 8;
+
 const ALPHA_OF_16: u32 = 2;
 
 pub fn kernel(sharp: Option<vidcut_core::model::Sharpness>) -> u32 {
@@ -481,52 +506,57 @@ impl Gpu {
             },
             count: None,
         };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("vidcut picture"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+        let uniform = |binding, has_dynamic_offset| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let sampler_entry = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        };
+        let group_layout = |label, entries: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries,
+            })
+        };
+        let pipe_layout = |label, layouts: &[Option<&wgpu::BindGroupLayout>]| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: layouts,
+                immediate_size: 0,
+            })
+        };
+        let layout = group_layout(
+            "vidcut picture",
+            &[
+                uniform(0, true),
                 texture(1),
                 texture(2),
                 texture(3),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
+                sampler_entry(4),
                 texture(7),
                 texture(8),
             ],
-        });
-        let below_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("vidcut below"),
-            entries: &[texture(0)],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("vidcut picture"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let mode_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("vidcut composite"),
-            bind_group_layouts: &[Some(&layout), Some(&below_layout)],
-            immediate_size: 0,
-        });
-        let made = |layout: &wgpu::PipelineLayout,
+        );
+        let below_layout = group_layout("vidcut below", &[texture(0)]);
+        let pipeline_layout = pipe_layout("vidcut picture", &[Some(&layout)]);
+        let mode_layout = pipe_layout("vidcut composite", &[Some(&layout), Some(&below_layout)]);
+        let made = |label: &str,
+                    layout: &wgpu::PipelineLayout,
                     entry: &str,
                     blend: Option<wgpu::BlendState>,
                     format: wgpu::TextureFormat| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("vidcut picture"),
+                label: Some(label),
                 layout: Some(layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
@@ -551,7 +581,9 @@ impl Gpu {
                 cache: None,
             })
         };
-        let pipeline_in = |blend, format| made(&pipeline_layout, "fs", blend, format);
+        let picture_pipe =
+            |layout, entry, blend, format| made("vidcut picture", layout, entry, blend, format);
+        let pipeline_in = |blend, format| picture_pipe(&pipeline_layout, "fs", blend, format);
         let over = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::Constant,
             dst_factor: wgpu::BlendFactor::OneMinusConstant,
@@ -562,6 +594,10 @@ impl Gpu {
             dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
             operation: wgpu::BlendOperation::Add,
         };
+        let premult_blend = wgpu::BlendState {
+            color: premultiplied,
+            alpha: premultiplied,
+        };
         let drawing = |format| Drawing {
             pipeline: pipeline_in(None, format),
             blended: pipeline_in(
@@ -571,189 +607,66 @@ impl Gpu {
                 }),
                 format,
             ),
-            placed: pipeline_in(
-                Some(wgpu::BlendState {
-                    color: premultiplied,
-                    alpha: premultiplied,
-                }),
-                format,
-            ),
-            mode: made(&mode_layout, "fs_mode", None, format),
+            placed: pipeline_in(Some(premult_blend), format),
+            mode: picture_pipe(&mode_layout, "fs_mode", None, format),
         };
         let screen_drawing = drawing(TARGET);
         let wide_drawing = drawing(MIXING);
-        let add = |src_factor| wgpu::BlendComponent {
-            src_factor,
+        let add_one = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
             dst_factor: wgpu::BlendFactor::One,
             operation: wgpu::BlendOperation::Add,
         };
         let adding = pipeline_in(
             Some(wgpu::BlendState {
-                color: add(wgpu::BlendFactor::One),
-                alpha: add(wgpu::BlendFactor::One),
+                color: add_one,
+                alpha: add_one,
             }),
             MIXING,
         );
-        let placed_mode = made(
-            &mode_layout,
-            "fs_mode",
-            Some(wgpu::BlendState {
-                color: premultiplied,
-                alpha: premultiplied,
-            }),
+        let placed_mode = picture_pipe(&mode_layout, "fs_mode", Some(premult_blend), MIXING);
+        let matte_first = picture_pipe(&pipeline_layout, "fs_matte_first", None, MATTE);
+        let matte_more = picture_pipe(&mode_layout, "fs_matte_more", None, MATTE);
+        let matte_fg = picture_pipe(&mode_layout, "fs_matte_fg", Some(premult_blend), MIXING);
+        let lettering_layout = group_layout(
+            "vidcut title",
+            &[sampler_entry(4), uniform(5, false), texture(6)],
+        );
+        let lettering_pipeline_layout = pipe_layout("vidcut title", &[Some(&lettering_layout)]);
+        let lettering = made(
+            "vidcut title",
+            &lettering_pipeline_layout,
+            "fs_title",
+            Some(premult_blend),
+            TARGET,
+        );
+        let lettering_wide = made(
+            "vidcut title",
+            &lettering_pipeline_layout,
+            "fs_title",
+            Some(premult_blend),
             MIXING,
         );
-        let matte_first = made(&pipeline_layout, "fs_matte_first", None, MATTE);
-        let matte_more = made(&mode_layout, "fs_matte_more", None, MATTE);
-        let matte_fg = made(
-            &mode_layout,
-            "fs_matte_fg",
-            Some(wgpu::BlendState {
-                color: premultiplied,
-                alpha: premultiplied,
-            }),
-            MIXING,
+        let moving_layout = group_layout(
+            "vidcut move",
+            &[uniform(11, false), texture(12), texture(13)],
         );
-        let lettering_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("vidcut title"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                texture(6),
-            ],
-        });
-        let lettering_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("vidcut title"),
-                bind_group_layouts: &[Some(&lettering_layout)],
-                immediate_size: 0,
-            });
-        let lettering_in = |format, blend| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("vidcut title"),
-                layout: Some(&lettering_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_title"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(blend),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let over = wgpu::BlendState {
-            color: premultiplied,
-            alpha: premultiplied,
-        };
-        let lettering = lettering_in(TARGET, over);
-        let lettering_wide = lettering_in(MIXING, over);
-        let moving_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("vidcut move"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 11,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                texture(12),
-                texture(13),
-            ],
-        });
-        let moving_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("vidcut move"),
-                bind_group_layouts: &[Some(&moving_layout)],
-                immediate_size: 0,
-            });
-        let moving = made(
+        let moving_pipeline_layout = pipe_layout("vidcut move", &[Some(&moving_layout)]);
+        let moving = picture_pipe(
             &moving_pipeline_layout,
             "fs_motion",
-            Some(wgpu::BlendState {
-                color: premultiplied,
-                alpha: premultiplied,
-            }),
+            Some(premult_blend),
             MIXING,
         );
-        let screen_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("vidcut screen"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 8,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                texture(9),
-            ],
-        });
-        let screen_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("vidcut screen"),
-                bind_group_layouts: &[Some(&screen_layout)],
-                immediate_size: 0,
-            });
-        let screen = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("vidcut screen"),
-            layout: Some(&screen_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_screen"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: TARGET,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let screen_layout = group_layout("vidcut screen", &[uniform(8, false), texture(9)]);
+        let screen_pipeline_layout = pipe_layout("vidcut screen", &[Some(&screen_layout)]);
+        let screen = made(
+            "vidcut screen",
+            &screen_pipeline_layout,
+            "fs_screen",
+            None,
+            TARGET,
+        );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("vidcut picture"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -762,11 +675,11 @@ impl Gpu {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let converting = made(&pipeline_layout, "fs_convert", None, MIXING);
-        let weaving = made(&pipeline_layout, "fs_bwdif", None, MIXING);
-        let halving = made(&pipeline_layout, "fs_halve", None, MIXING);
-        let composing_in = made(&pipeline_layout, "fs_composed_in", None, MIXING);
-        let composing_out = made(&pipeline_layout, "fs_composed_out", None, MIXING);
+        let converting = picture_pipe(&pipeline_layout, "fs_convert", None, MIXING);
+        let weaving = picture_pipe(&pipeline_layout, "fs_bwdif", None, MIXING);
+        let halving = picture_pipe(&pipeline_layout, "fs_halve", None, MIXING);
+        let composing_in = picture_pipe(&pipeline_layout, "fs_composed_in", None, MIXING);
+        let composing_out = picture_pipe(&pipeline_layout, "fs_composed_out", None, MIXING);
         let blank = device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("vidcut no halves"),
@@ -826,6 +739,12 @@ impl Gpu {
             blur: OnceLock::new(),
             vignette: OnceLock::new(),
             sharpen: OnceLock::new(),
+            picture_ring: Mutex::new(blur::UniformRing::new(
+                device,
+                "vidcut blurred",
+                PICTURE_RING_BYTES,
+            )),
+            picture_binds: Mutex::new(Lru::default()),
         }
     }
 
@@ -834,10 +753,92 @@ impl Gpu {
         self
     }
 
+    pub(super) fn picture_bind(
+        &self,
+        bytes: &[u8],
+        (color, alpha): (&wgpu::TextureView, &wgpu::TextureView),
+    ) -> PictureBind {
+        let (params, offset, rotated) = self
+            .picture_ring
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .write(
+                &self.device,
+                &self.queue,
+                "vidcut blurred",
+                bytes,
+                PARAMS as u64,
+            );
+        let key: PictureBindKey = (params.clone(), color.clone(), alpha.clone());
+        let mut cache = self
+            .picture_binds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if rotated {
+            cache.clear();
+        }
+        let group = match cache.get(&key) {
+            Some(group) => group.clone(),
+            None => {
+                let texture = |binding, view| wgpu::BindGroupEntry {
+                    binding,
+                    resource: wgpu::BindingResource::TextureView(view),
+                };
+                let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("vidcut blurred"),
+                    layout: &self.layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: &params,
+                                offset: 0,
+                                size: std::num::NonZeroU64::new(PARAMS as u64),
+                            }),
+                        },
+                        texture(1, color),
+                        texture(2, color),
+                        texture(3, color),
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                        texture(7, color),
+                        texture(8, alpha),
+                    ],
+                });
+                cache.insert(key, group.clone());
+                group
+            }
+        };
+        PictureBind { group, offset }
+    }
+
+    pub(super) fn clear_bind_caches(&self) {
+        self.picture_binds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        if let Some(blur) = self.blur.get() {
+            blur.clear_binds();
+        }
+    }
+
+    fn flush_uniforms(&self) {
+        self.picture_ring
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .flush(&self.queue);
+        if let Some(blur) = self.blur.get() {
+            blur.flush(&self.queue);
+        }
+    }
+
     fn submit(
         &self,
         buffers: impl IntoIterator<Item = wgpu::CommandBuffer>,
     ) -> wgpu::SubmissionIndex {
+        self.flush_uniforms();
         match &self.gate {
             Some(gate) => gate.pass(|| self.queue.submit(buffers)),
             None => self.queue.submit(buffers),
@@ -962,6 +963,36 @@ struct Planes {
     u: wgpu::Texture,
     v: wgpu::Texture,
     a: wgpu::Texture,
+    y_view: wgpu::TextureView,
+    u_view: wgpu::TextureView,
+    v_view: wgpu::TextureView,
+    a_view: wgpu::TextureView,
+}
+
+impl Planes {
+    fn new(
+        key: PlanesKey,
+        y: wgpu::Texture,
+        u: wgpu::Texture,
+        v: wgpu::Texture,
+        a: wgpu::Texture,
+    ) -> Self {
+        let y_view = y.create_view(&Default::default());
+        let u_view = u.create_view(&Default::default());
+        let v_view = v.create_view(&Default::default());
+        let a_view = a.create_view(&Default::default());
+        Self {
+            key,
+            y,
+            u,
+            v,
+            a,
+            y_view,
+            u_view,
+            v_view,
+            a_view,
+        }
+    }
 }
 
 struct Target {
@@ -1133,12 +1164,18 @@ pub struct Screen {
     scoped: Option<Wide>,
     timeline_grade: Option<Grade>,
     drawn_timeline_grade: Option<Grade>,
+    wipe: Option<WipeOverlay>,
+    drawn_wipe: Option<WipeOverlay>,
+    wiped: Option<Wide>,
     frame: Option<(u32, u32)>,
     looked_up: Option<lut::LookedUp>,
     scoping: bool,
     drawn_scoping: bool,
     draws: u64,
     plots: scope::Plots,
+    scope_wanted: Vec<(Scope, (u32, u32))>,
+    scope_prefs: Option<Scopes>,
+    scope_painted: bool,
     shots: shots::Shots,
 }
 
@@ -1304,7 +1341,7 @@ struct AdjLayer {
 }
 
 enum LayerBind {
-    Ready(wgpu::BindGroup),
+    Ready(PictureBind),
     Adj(Box<AdjLayer>),
 }
 
@@ -1321,7 +1358,7 @@ fn adj_bind(
     layer: &AdjLayer,
     (mode, adds, kernel): (u32, f64, u32),
     encoder: &mut wgpu::CommandEncoder,
-) -> wgpu::BindGroup {
+) -> PictureBind {
     let shot = adj_shot
         .filter(|(id, _)| *id == layer.clip)
         .map(|(_, tex)| tex);
@@ -1340,7 +1377,7 @@ fn draw_over(
     (canvas, canvas_texture): (&wgpu::TextureView, &wgpu::Texture),
     below: Option<&Below>,
     drawing: &Drawing,
-    bind: &wgpu::BindGroup,
+    bind: &PictureBind,
     whole: wgpu::Extent3d,
 ) {
     if let Some(below) = below {
@@ -1358,7 +1395,7 @@ fn draw_over(
         }
         None => pass.set_pipeline(&drawing.placed),
     }
-    pass.set_bind_group(0, bind, &[]);
+    bind.set(&mut pass);
     pass.draw(0..3, 0..1);
 }
 
@@ -1435,7 +1472,7 @@ fn draw_matte_step(
     gpu: &Gpu,
     encoder: &mut wgpu::CommandEncoder,
     pair: &[Below; 2],
-    bind: &wgpu::BindGroup,
+    bind: &PictureBind,
     step: usize,
 ) {
     let dst = &pair[step % 2];
@@ -1446,7 +1483,7 @@ fn draw_matte_step(
         pass.set_pipeline(&gpu.matte_more);
         pass.set_bind_group(1, &pair[1 - step % 2].bind, &[]);
     }
-    pass.set_bind_group(0, bind, &[]);
+    bind.set(&mut pass);
     pass.draw(0..3, 0..1);
 }
 
@@ -1456,12 +1493,12 @@ fn draw_matte_fg(
     target: &wgpu::TextureView,
     pair: &[Below; 2],
     steps: usize,
-    bind: &wgpu::BindGroup,
+    bind: &PictureBind,
 ) {
     let src = &pair[(steps - 1) % 2];
     let mut pass = begin(encoder, target, None);
     pass.set_pipeline(&gpu.matte_fg);
-    pass.set_bind_group(0, bind, &[]);
+    bind.set(&mut pass);
     pass.set_bind_group(1, &src.bind, &[]);
     pass.draw(0..3, 0..1);
 }
@@ -1512,7 +1549,7 @@ impl<'a> MixDraw<'a, '_> {
             let bind = self.finished(encoder, side, depth + 1, IN_MIX);
             let mut pass = begin(encoder, view, Some(wgpu::Color::TRANSPARENT));
             pass.set_pipeline(&self.gpu.adding);
-            pass.set_bind_group(0, &bind, &[]);
+            bind.set(&mut pass);
             pass.draw(0..3, 0..1);
         }
         self.gpu.queue.write_buffer(
@@ -1533,7 +1570,7 @@ impl<'a> MixDraw<'a, '_> {
         src: &wgpu::Texture,
         i: usize,
         (mode, adds): (u32, f64),
-    ) -> wgpu::BindGroup {
+    ) -> PictureBind {
         match &self.binds[i].0 {
             LayerBind::Ready(b) => b.clone(),
             LayerBind::Adj(a) => adj_bind(
@@ -1557,7 +1594,7 @@ impl<'a> MixDraw<'a, '_> {
         part: &MixPart,
         depth: usize,
         base: &'a wgpu::Texture,
-    ) -> wgpu::BindGroup {
+    ) -> PictureBind {
         match part {
             MixPart::Layer(i) => self.layer_bind(encoder, base, *i, (self.binds[*i].3, IN_MIX)),
             MixPart::Mix(inner) => {
@@ -1641,7 +1678,7 @@ impl<'a> MixDraw<'a, '_> {
         mix: &Mix,
         depth: usize,
         adds: f64,
-    ) -> wgpu::BindGroup {
+    ) -> PictureBind {
         let canvases = self.canvases;
         let canvas = &canvases[depth];
         if !mix.placing.composed.is_plain() {
@@ -1652,7 +1689,14 @@ impl<'a> MixDraw<'a, '_> {
         let (effects, factor) = bared(&mut placing, &mut 1.0);
         let mode = f64::from(placing.mode.code());
         if effects.is_empty() {
-            return blur::canvas_bind(self.gpu, canvas, &placing, (mode, adds), self.kernel);
+            return self.blurred.canvas_bind(
+                self.gpu,
+                canvas,
+                &placing,
+                (mode, adds),
+                self.kernel,
+                encoder,
+            );
         }
         let how = (&placing, &effects[..], self.kernel);
         self.blurred.canvas_effects(self.gpu, canvas, how, encoder);
@@ -1668,7 +1712,7 @@ impl<'a> MixDraw<'a, '_> {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         depth: usize,
-        bind: &wgpu::BindGroup,
+        bind: &PictureBind,
         (mode, added): (u32, bool),
     ) {
         let mode = if added { 0 } else { mode };
@@ -1690,7 +1734,7 @@ impl<'a> MixDraw<'a, '_> {
             None if added => pass.set_pipeline(&self.gpu.adding),
             None => pass.set_pipeline(&self.gpu.wide_drawing.placed),
         }
-        pass.set_bind_group(0, bind, &[]);
+        bind.set(&mut pass);
         pass.draw(0..3, 0..1);
     }
 }
@@ -1847,6 +1891,22 @@ fn same_titles(a: &[TitleOver], b: &[TitleOver]) -> bool {
         })
 }
 
+struct Converted {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    mips: Vec<wgpu::TextureView>,
+    key: (u32, u32, u32),
+}
+
+type SlotBindKey = (
+    wgpu::Buffer,
+    wgpu::TextureView,
+    wgpu::TextureView,
+    wgpu::TextureView,
+    wgpu::TextureView,
+    wgpu::TextureView,
+);
+
 #[derive(Default)]
 struct Slot {
     planes: Option<Planes>,
@@ -1874,12 +1934,20 @@ struct Slot {
     written: Option<Arc<Picture>>,
     rgb: Option<wgpu::Buffer>,
     rgb_matte: Option<wgpu::Buffer>,
-    converted: Option<(wgpu::Texture, (u32, u32, u32))>,
+    converted: Option<Converted>,
     converted_from: Option<(std::sync::Weak<Picture>, TimelineSpace, Program)>,
     composer: Option<blur::Composer>,
     composed_params: Option<wgpu::Buffer>,
-    own: Option<wgpu::Texture>,
+    own: Option<(wgpu::Texture, wgpu::TextureView)>,
     around: Option<Box<[Slot; 2]>>,
+    binds: Lru<SlotBindKey, wgpu::BindGroup, SLOT_BINDS_KEPT>,
+    resampler: blur::ResampleScratch,
+    resampled_key: Option<(
+        std::sync::Weak<Picture>,
+        TimelineSpace,
+        Program,
+        blur::ResampleSpec,
+    )>,
 }
 
 #[cfg(windows)]
@@ -1904,6 +1972,73 @@ type D3d11Formats = (
 );
 
 pub type Layers<'a> = (&'a [Vec<Placed>], &'a [u32], TimelineSpace);
+
+pub struct WipeStill {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    size: (u32, u32),
+}
+
+impl WipeStill {
+    pub fn bytes(&self) -> usize {
+        (self.size.0 as usize)
+            .saturating_mul(self.size.1 as usize)
+            .saturating_mul(16)
+    }
+}
+
+#[derive(Clone)]
+pub struct WipeOverlay {
+    pub still: Arc<WipeStill>,
+    pub params: WipeParams,
+}
+
+impl PartialEq for WipeOverlay {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.still, &other.still) && self.params == other.params
+    }
+}
+
+pub fn wipe_still_from_floats(gpu: &Gpu, width: u32, height: u32, rgba: &[f32]) -> Arc<WipeStill> {
+    let size = (width.max(1), height.max(1));
+    let extent = wgpu::Extent3d {
+        width: size.0,
+        height: size.1,
+        depth_or_array_layers: 1,
+    };
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("vidcut wipe still"),
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: MIXING,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let bytes: Vec<u8> = rgba.iter().flat_map(|v| v.to_le_bytes()).collect();
+    gpu.queue.write_texture(
+        texture.as_image_copy(),
+        &bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.0 * 16),
+            rows_per_image: Some(size.1),
+        },
+        extent,
+    );
+    let view = texture.create_view(&Default::default());
+    Arc::new(WipeStill {
+        _texture: texture,
+        view,
+        size,
+    })
+}
+
+pub fn load_wipe_still(gpu: &Gpu, path: &std::path::Path) -> Result<Arc<WipeStill>, String> {
+    let (w, h, rgba) = crate::export::still::exr_floats(path).map_err(|e| e.to_string())?;
+    Ok(wipe_still_from_floats(gpu, w, h, &rgba))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drawn {
@@ -1957,6 +2092,10 @@ impl Screen {
         self.shots.timeline = grade.cloned();
     }
 
+    pub fn set_wipe(&mut self, wipe: Option<WipeOverlay>) {
+        self.wipe = wipe;
+    }
+
     pub fn set_shots(&mut self, wanted: Option<ShotsWanted>) {
         self.shots.wanted = wanted.map(|w| ShotsWanted {
             height: shots::sized(w.height),
@@ -2005,6 +2144,7 @@ impl Screen {
                 && self.drawn_display_lut == self.display_lut
                 && self.drawn_scopes_lut == self.scopes_lut
                 && self.drawn_timeline_grade == self.timeline_grade
+                && self.drawn_wipe == self.wipe
                 && self.drawn_scoping == self.scoping
                 && !self.shots.stale();
             if same {
@@ -2109,7 +2249,7 @@ impl Screen {
         let exported = self.exported;
         let alpha = self.alpha;
         let clock = std::time::Instant::now();
-        self.blurred.sized(size, self.frame.unwrap_or(size), n);
+        self.blurred.sized(gpu, size, self.frame.unwrap_or(size), n);
         let blurred = &mut self.blurred;
         let binds: Vec<Bound> = layers
             .iter()
@@ -2244,6 +2384,7 @@ impl Screen {
             || !nests.outer.is_empty()
             || self.output_lut.is_some()
             || self.display_lut.is_some()
+            || self.wipe.is_some()
             || graded.is_some()
             || self.part;
         if !floats {
@@ -2500,7 +2641,7 @@ impl Screen {
                                 pass.set_blend_constant(level_of(*l));
                             }
                         }
-                        pass.set_bind_group(0, bind, &[]);
+                        bind.set(&mut pass);
                         pass.draw(0..3, 0..1);
                     }
                     TopItem::Mix(_) => unreachable!(),
@@ -2551,9 +2692,10 @@ impl Screen {
                 lettered_over(&mut pass, lettering, &self.letters, t);
             }
         }
-        if n > 0 {
+        if n > 0 || self.wipe.is_some() {
             self.after_timeline(gpu, &mut encoder);
         }
+        self.paint_scopes_in(gpu, size, colors, &mut encoder);
         let acquired: Vec<wgpu::CommandBuffer> = self.slots[..layers.len()]
             .iter_mut()
             .flat_map(Slot::take_acquired)
@@ -2568,6 +2710,8 @@ impl Screen {
                 .chain([encoder.finish()])
                 .chain(released),
         );
+        self.blurred.submitted();
+        self.shots.submitted();
         for slot in &mut self.slots[..layers.len()] {
             slot.submitted(gpu);
         }
@@ -2641,7 +2785,7 @@ impl Screen {
         let from = self.full.as_ref().and_then(|f| f.wide.as_ref());
         let wide = self.wide.as_ref().expect("made above");
         if let Some(from) = from {
-            self.blurred.sized(size, whole, 1);
+            self.blurred.sized(gpu, size, whole, 1);
             let view = self
                 .blurred
                 .scaled(gpu, 0, (&from.view, whole), kernel, &mut encoder);
@@ -2649,7 +2793,7 @@ impl Screen {
             let bind = blur::shown_bind(gpu, (view, view), shown, [3.0, 0.0, 0.0, 0.0]);
             let mut pass = begin(&mut encoder, &wide.view, Some(clear));
             pass.set_pipeline(&gpu.wide_drawing.placed);
-            pass.set_bind_group(0, &bind, &[]);
+            bind.set(&mut pass);
             pass.draw(0..3, 0..1);
         } else {
             drop(begin(&mut encoder, &wide.view, Some(clear)));
@@ -2661,9 +2805,45 @@ impl Screen {
             }
         }
         self.after_timeline(gpu, &mut encoder);
+        self.paint_scopes_in(gpu, size, colors, &mut encoder);
         gpu.submit([encoder.finish()]);
+        self.blurred.submitted();
+        self.shots.submitted();
         self.remember(picture, titles, (given, kernels, colors));
         drawn
+    }
+
+    fn paint_scopes_in(
+        &mut self,
+        gpu: &Gpu,
+        size: (u32, u32),
+        colors: TimelineSpace,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        self.scope_painted = false;
+        if !self.scoping || self.scope_wanted.is_empty() {
+            return;
+        }
+        let Some(prefs) = self.scope_prefs else {
+            return;
+        };
+        let Some(target) = self.target.as_ref() else {
+            return;
+        };
+        let canvas = match (&self.scoped, &self.displayed, &self.scopes_lut) {
+            (Some(s), _, _) => &s.view,
+            (None, Some(d), Some(_)) => &d.view,
+            _ => self.wide.as_ref().map_or(&target.view, |w| &w.view),
+        };
+        let next_draw = self.draws + 1;
+        self.scope_painted = self.plots.paint_in(
+            gpu,
+            (canvas, size),
+            (colors, next_draw),
+            &self.scope_wanted,
+            prefs,
+            encoder,
+        );
     }
 
     fn lettered(
@@ -2692,6 +2872,8 @@ impl Screen {
         } else if self.looked_up.as_ref().is_none_or(|l| l.size != size) {
             self.looked_up = Some(lut::LookedUp::new(gpu, size));
         }
+        let wiping = self.wipe.is_some() && !self.exported && !self.part;
+        keep_canvas(&mut self.wiped, wiping, gpu, (size, colors));
         let displaying = self.display_lut.is_some() && !self.exported;
         keep_canvas(&mut self.displayed, displaying, gpu, (size, colors));
         let shares = displaying && self.scopes_lut == self.display_lut;
@@ -2713,6 +2895,20 @@ impl Screen {
         }
         if self.exported || self.part {
             return;
+        }
+        if let (Some(wipe), Some(wiped)) = (&self.wipe, &self.wiped) {
+            blur::wipe_into(
+                gpu,
+                (&w.view, &wipe.still.view, &wiped.view),
+                (w.size, wipe.still.size),
+                wipe.params,
+                encoder,
+            );
+            encoder.copy_texture_to_texture(
+                wiped.texture.as_image_copy(),
+                w.texture.as_image_copy(),
+                w.texture.size(),
+            );
         }
         if let (Some(table), Some(s)) = (&self.scopes_lut, &self.scoped) {
             looked_up(gpu, encoder, (&w.bind, table), &s.view);
@@ -2745,6 +2941,7 @@ impl Screen {
         self.drawn_display_lut = self.display_lut.clone();
         self.drawn_scopes_lut = self.scopes_lut.clone();
         self.drawn_timeline_grade = self.timeline_grade.clone();
+        self.drawn_wipe = self.wipe.clone();
         self.drawn_scoping = self.scoping;
         self.draws += 1;
     }
@@ -2852,11 +3049,11 @@ fn clip_shot(
     if !matches!(picture.sampling(), Sampling::Own | Sampling::Rounded) {
         return None;
     }
-    let (texture, _) = slots.get(i)?.converted.as_ref()?;
+    let converted = slots.get(i)?.converted.as_ref()?;
     let [_, _, w, h] = picture.placement(shots::LARGEST, shots::LARGEST);
     Some(shots::Source {
-        view: texture.create_view(&Default::default()),
-        size: (texture.width(), texture.height()),
+        view: converted.view.clone(),
+        size: (converted.texture.width(), converted.texture.height()),
         turn: picture.rotation(),
         aspect: w / h.max(1.0),
         height,
@@ -2874,7 +3071,7 @@ impl Slot {
         size: (u32, u32),
         how: (Option<&(Placing, f64)>, u32, TimelineSpace, f64),
         encoder: &mut wgpu::CommandEncoder,
-    ) -> wgpu::BindGroup {
+    ) -> PictureBind {
         self.prepare_with(gpu, picture, size, how, encoder, true)
     }
 
@@ -2888,8 +3085,7 @@ impl Slot {
         let size = (picture.width(), picture.height());
         let how = (None, 0, timeline, OVER_ALL);
         self.prepare_with(gpu, picture, size, how, encoder, false);
-        let converted = &self.converted.as_ref().expect("prepared").0;
-        converted.create_view(&Default::default())
+        self.converted.as_ref().expect("prepared").view.clone()
     }
 
     fn prepare_with(
@@ -2900,7 +3096,7 @@ impl Slot {
         how: (Option<&(Placing, f64)>, u32, TimelineSpace, f64),
         encoder: &mut wgpu::CommandEncoder,
         weave: bool,
-    ) -> wgpu::BindGroup {
+    ) -> PictureBind {
         self.filled = None;
         self.upload(gpu, picture, encoder);
         let params = self.params.get_or_insert_with(|| {
@@ -2924,9 +3120,6 @@ impl Slot {
             (None, None) => u32::from(picture.alpha_plane()),
             (None, Some(_)) => 0,
         };
-        let bytes = params_of(picture, size, gpu.can.wide, cover, how, (halvings, alpha));
-        gpu.queue.write_buffer(params, 0, &bytes);
-        let params: &wgpu::Buffer = params;
         let plain = Program::default();
         let plan = match (how.0, picture.sampling()) {
             (_, Sampling::Placed { .. }) | (None, _) => &plain,
@@ -2935,7 +3128,58 @@ impl Slot {
         if plan.is_plain() {
             self.composer = None;
         }
-        let composed = match plan.is_plain() {
+        let turns = u32::from(picture.rotation() / 90) % 4;
+        let (sw, sh) = (picture.width(), picture.height());
+        let upright = if turns % 2 == 1 { (sh, sw) } else { (sw, sh) };
+        let max_tex = gpu.device.limits().max_texture_dimension_2d;
+        let resample_spec = if weave && !matches!(picture.sampling(), Sampling::Placed { .. }) {
+            let copy_alpha = !plan.is_plain();
+            match how.0 {
+                Some((placing, _)) => {
+                    let bounds = match picture.sampling() {
+                        Sampling::Colors { origin, .. } => [
+                            origin.0 as i32,
+                            origin.1 as i32,
+                            (origin.0 + size.0) as i32,
+                            (origin.1 + size.1) as i32,
+                        ],
+                        _ => [0, 0, size.0 as i32, size.1 as i32],
+                    };
+                    blur::ResampleSpec::of_level(
+                        &placing.level,
+                        upright,
+                        bounds,
+                        (how.1, halvings, turns, copy_alpha),
+                        max_tex,
+                    )
+                }
+                None => blur::ResampleSpec::of_rect(
+                    picture.placement(size.0, size.1),
+                    upright,
+                    size,
+                    (how.1, halvings, turns, copy_alpha),
+                    max_tex,
+                ),
+            }
+        } else {
+            None
+        };
+        let (bind_kernel, origin) = match resample_spec {
+            Some(ref spec) => (how.1 | PRE_RESAMPLED, spec.origin),
+            None => (how.1, [0, 0]),
+        };
+        let bytes = params_of(
+            picture,
+            size,
+            gpu.can.wide,
+            cover,
+            (how.0, bind_kernel, how.2, how.3),
+            (halvings, alpha),
+            origin,
+        );
+        gpu.queue.write_buffer(params, 0, &bytes);
+        let params_buf = params.clone();
+        let composed_buf = match plan.is_plain() {
             true => None,
             false => {
                 let buffer = self.composed_params.get_or_insert_with(|| {
@@ -2950,62 +3194,23 @@ impl Slot {
                 bytes[COMPOSED_ALPHA..COMPOSED_ALPHA + 4].copy_from_slice(&3_u32.to_le_bytes());
                 bytes[COMPOSED_MODE..COMPOSED_MODE + 4].copy_from_slice(&2.0_f32.to_le_bytes());
                 gpu.queue.write_buffer(buffer, 0, &bytes);
-                Some(&*buffer)
+                Some(buffer.clone())
             }
         };
         let planes = self.planes.as_ref().expect("uploaded");
-        let view = |t: &wgpu::Texture| t.create_view(&Default::default());
         let (y, u) = self
             .views
             .take()
             .map(|(y, u, _)| (y, u))
-            .unwrap_or_else(|| (view(&planes.y), view(&planes.u)));
-        let v = self.v_view.take().unwrap_or_else(|| view(&planes.v));
-        let a = self.a_view.take().unwrap_or_else(|| view(&planes.a));
-        let bound = |params: &wgpu::Buffer, halved: &wgpu::TextureView| {
-            gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("vidcut picture"),
-                layout: &gpu.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: params.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&y),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&u),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::TextureView(&v),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: wgpu::BindingResource::Sampler(&gpu.sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 7,
-                        resource: wgpu::BindingResource::TextureView(&a),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 8,
-                        resource: wgpu::BindingResource::TextureView(halved),
-                    },
-                ],
-            })
-        };
-        let bind = |halved: &wgpu::TextureView| bound(params, halved);
-        let shown = |halved: &wgpu::TextureView| bound(composed.unwrap_or(params), halved);
+            .unwrap_or_else(|| (planes.y_view.clone(), planes.u_view.clone()));
+        let v = self.v_view.take().unwrap_or_else(|| planes.v_view.clone());
+        let a = self.a_view.take().unwrap_or_else(|| planes.a_view.clone());
         let wanted = (
             picture.width().max(1),
             picture.height().max(1),
             halvings + 1,
         );
-        if self.converted.as_ref().is_none_or(|(_, k)| *k != wanted) {
+        if self.converted.as_ref().is_none_or(|c| c.key != wanted) {
             let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("vidcut converted"),
                 size: wgpu::Extent3d {
@@ -3021,144 +3226,259 @@ impl Slot {
                     | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
-            self.converted = Some((texture, wanted));
+            let view = texture.create_view(&Default::default());
+            let mips = (0..wanted.2)
+                .map(|k| {
+                    texture.create_view(&wgpu::TextureViewDescriptor {
+                        base_mip_level: k,
+                        mip_level_count: Some(1),
+                        ..Default::default()
+                    })
+                })
+                .collect();
+            self.converted = Some(Converted {
+                texture,
+                view,
+                mips,
+                key: wanted,
+            });
             self.converted_from = None;
+            self.resampled_key = None;
+            self.binds.clear();
         }
-        let converted = &self.converted.as_ref().expect("made above").0;
-        if self.converted_from.as_ref().is_some_and(|(p, t, c)| {
+        let mut bound = |params: &wgpu::Buffer, halved: &wgpu::TextureView| -> PictureBind {
+            let key: SlotBindKey = (
+                params.clone(),
+                y.clone(),
+                u.clone(),
+                v.clone(),
+                a.clone(),
+                halved.clone(),
+            );
+            let group = match self.binds.get(&key) {
+                Some(group) => group.clone(),
+                None => {
+                    let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("vidcut picture"),
+                        layout: &gpu.layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                    buffer: params,
+                                    offset: 0,
+                                    size: std::num::NonZeroU64::new(PARAMS as u64),
+                                }),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::TextureView(&y),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 2,
+                                resource: wgpu::BindingResource::TextureView(&u),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 3,
+                                resource: wgpu::BindingResource::TextureView(&v),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 4,
+                                resource: wgpu::BindingResource::Sampler(&gpu.sampler),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 7,
+                                resource: wgpu::BindingResource::TextureView(&a),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 8,
+                                resource: wgpu::BindingResource::TextureView(halved),
+                            },
+                        ],
+                    });
+                    self.binds.insert(key, group.clone());
+                    group
+                }
+            };
+            PictureBind { group, offset: 0 }
+        };
+        let converted_hit = self.converted_from.as_ref().is_some_and(|(p, t, c)| {
             std::ptr::eq(p.as_ptr(), Arc::as_ptr(picture)) && *t == how.2 && c == plan
-        }) {
-            return shown(&converted.create_view(&Default::default()));
-        }
-        let level = |k: u32| {
-            converted.create_view(&wgpu::TextureViewDescriptor {
-                base_mip_level: k,
-                mip_level_count: Some(1),
-                ..Default::default()
-            })
-        };
-        let draw = |encoder: &mut wgpu::CommandEncoder,
-                    to: &wgpu::TextureView,
-                    pipeline: &wgpu::RenderPipeline,
-                    from: &wgpu::BindGroup| {
-            let mut pass = begin(encoder, to, Some(wgpu::Color::TRANSPARENT));
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, from, &[]);
-            pass.draw(0..3, 0..1);
-        };
-        let convert =
-            |encoder: &mut wgpu::CommandEncoder, to: &wgpu::TextureView, from: &wgpu::BindGroup| {
-                let Some(table) = picture.lut() else {
-                    return draw(encoder, to, &gpu.converting, from);
-                };
-                let table = gpu.luts().table(gpu, table);
+        });
+        let converted_view = self.converted.as_ref().expect("made above").view.clone();
+        if !converted_hit {
+            let mips = self.converted.as_ref().expect("made above").mips.clone();
+            let draw = |encoder: &mut wgpu::CommandEncoder,
+                        to: &wgpu::TextureView,
+                        pipeline: &wgpu::RenderPipeline,
+                        from: &PictureBind| {
                 let mut pass = begin(encoder, to, Some(wgpu::Color::TRANSPARENT));
-                pass.set_pipeline(&gpu.luts().converting);
-                pass.set_bind_group(0, from, &[]);
-                pass.set_bind_group(1, &table, &[]);
+                pass.set_pipeline(pipeline);
+                from.set(&mut pass);
                 pass.draw(0..3, 0..1);
             };
-        match picture.woven().filter(|_| weave) {
-            Some(woven) => {
-                if self
-                    .own
-                    .as_ref()
-                    .is_none_or(|t| (t.width(), t.height()) != (wanted.0, wanted.1))
-                {
-                    self.own = Some(gpu.device.create_texture(&wgpu::TextureDescriptor {
-                        label: Some("vidcut woven"),
-                        size: wgpu::Extent3d {
-                            width: wanted.0,
-                            height: wanted.1,
-                            depth_or_array_layers: 1,
-                        },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: MIXING,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                            | wgpu::TextureUsages::TEXTURE_BINDING,
-                        view_formats: &[],
-                    }));
+            let convert =
+                |encoder: &mut wgpu::CommandEncoder, to: &wgpu::TextureView, from: &PictureBind| {
+                    let Some(table) = picture.lut() else {
+                        return draw(encoder, to, &gpu.converting, from);
+                    };
+                    let table = gpu.luts().table(gpu, table);
+                    let mut pass = begin(encoder, to, Some(wgpu::Color::TRANSPARENT));
+                    pass.set_pipeline(&gpu.luts().converting);
+                    from.set(&mut pass);
+                    pass.set_bind_group(1, &table, &[]);
+                    pass.draw(0..3, 0..1);
+                };
+            let blank_bind = bound(&params_buf, &gpu.blank);
+            match picture.woven().filter(|_| weave) {
+                Some(woven) => {
+                    if self
+                        .own
+                        .as_ref()
+                        .is_none_or(|(t, _)| (t.width(), t.height()) != (wanted.0, wanted.1))
+                    {
+                        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                            label: Some("vidcut woven"),
+                            size: wgpu::Extent3d {
+                                width: wanted.0,
+                                height: wanted.1,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: MIXING,
+                            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                                | wgpu::TextureUsages::TEXTURE_BINDING,
+                            view_formats: &[],
+                        });
+                        let view = texture.create_view(&Default::default());
+                        self.own = Some((texture, view));
+                    }
+                    let own = self.own.as_ref().expect("made above").1.clone();
+                    convert(encoder, &own, &blank_bind);
+                    let [first, last] = &mut **self.around.get_or_insert_with(Default::default);
+                    let before = woven
+                        .before
+                        .as_ref()
+                        .map(|p| first.converted_view(gpu, p, how.2, encoder));
+                    let after = woven
+                        .after
+                        .as_ref()
+                        .map(|p| last.converted_view(gpu, p, how.2, encoder));
+                    let three = PictureBind {
+                        group: gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("vidcut weave"),
+                            layout: &gpu.layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                        buffer: &params_buf,
+                                        offset: 0,
+                                        size: std::num::NonZeroU64::new(PARAMS as u64),
+                                    }),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::TextureView(
+                                        before.as_ref().unwrap_or(&own),
+                                    ),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 2,
+                                    resource: wgpu::BindingResource::TextureView(&own),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 3,
+                                    resource: wgpu::BindingResource::TextureView(
+                                        after.as_ref().unwrap_or(&own),
+                                    ),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 4,
+                                    resource: wgpu::BindingResource::Sampler(&gpu.sampler),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 7,
+                                    resource: wgpu::BindingResource::TextureView(&a),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 8,
+                                    resource: wgpu::BindingResource::TextureView(&gpu.blank),
+                                },
+                            ],
+                        }),
+                        offset: 0,
+                    };
+                    draw(encoder, &mips[0], &gpu.weaving, &three);
                 }
-                let own = self
-                    .own
-                    .as_ref()
-                    .expect("made above")
-                    .create_view(&Default::default());
-                convert(encoder, &own, &bind(&gpu.blank));
-                let [first, last] = &mut **self.around.get_or_insert_with(Default::default);
-                let before = woven
-                    .before
-                    .as_ref()
-                    .map(|p| first.converted_view(gpu, p, how.2, encoder));
-                let after = woven
-                    .after
-                    .as_ref()
-                    .map(|p| last.converted_view(gpu, p, how.2, encoder));
-                let three = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("vidcut weave"),
-                    layout: &gpu.layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: params.as_entire_binding(),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::TextureView(
-                                before.as_ref().unwrap_or(&own),
-                            ),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 2,
-                            resource: wgpu::BindingResource::TextureView(&own),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 3,
-                            resource: wgpu::BindingResource::TextureView(
-                                after.as_ref().unwrap_or(&own),
-                            ),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 4,
-                            resource: wgpu::BindingResource::Sampler(&gpu.sampler),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 7,
-                            resource: wgpu::BindingResource::TextureView(&a),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 8,
-                            resource: wgpu::BindingResource::TextureView(&gpu.blank),
-                        },
-                    ],
-                });
-                draw(encoder, &level(0), &gpu.weaving, &three);
+                None => convert(encoder, &mips[0], &blank_bind),
             }
-            None => convert(encoder, &level(0), &bind(&gpu.blank)),
+            if !plan.is_plain() {
+                let (w, h) = (wanted.0, wanted.1);
+                let upright_c = match picture.rotation() / 90 % 2 {
+                    1 => (h, w),
+                    _ => (w, h),
+                };
+                let mip0_bind = bound(&params_buf, &mips[0]);
+                let composer = self.composer.get_or_insert_with(Default::default);
+                let canvas = composer.canvas(gpu, upright_c);
+                draw(encoder, canvas, &gpu.composing_in, &mip0_bind);
+                composer.compose(gpu, plan, encoder);
+                let canvas_view = composer.canvas(gpu, upright_c).clone();
+                let canvas_bind = bound(&params_buf, &canvas_view);
+                draw(encoder, &mips[0], &gpu.composing_out, &canvas_bind);
+            }
+            for k in 1..wanted.2 as usize {
+                let prev_bind = bound(&params_buf, &mips[k - 1]);
+                draw(encoder, &mips[k], &gpu.halving, &prev_bind);
+            }
+            self.converted_from = Some((Arc::downgrade(picture), how.2, plan.clone()));
+            self.resampled_key = None;
         }
-        if !plan.is_plain() {
-            let (w, h) = (wanted.0, wanted.1);
-            let upright = match picture.rotation() / 90 % 2 {
-                1 => (h, w),
-                _ => (w, h),
-            };
-            let composer = self.composer.get_or_insert_with(Default::default);
-            let canvas = composer.canvas(gpu, upright);
-            draw(encoder, canvas, &gpu.composing_in, &bind(&level(0)));
-            composer.compose(gpu, plan, encoder);
-            let canvas = composer.canvas(gpu, upright);
-            draw(encoder, &level(0), &gpu.composing_out, &bind(canvas));
+        let shown_params = composed_buf.as_ref().unwrap_or(&params_buf);
+        match resample_spec {
+            Some(spec) => {
+                let resampled_hit = converted_hit
+                    && self.resampled_key.as_ref().is_some_and(|(p, t, c, s)| {
+                        std::ptr::eq(p.as_ptr(), Arc::as_ptr(picture))
+                            && *t == how.2
+                            && c == plan
+                            && *s == spec
+                    });
+                let view = match resampled_hit
+                    .then(|| self.resampler.view().cloned())
+                    .flatten()
+                {
+                    Some(view) => view,
+                    None => {
+                        let view = self
+                            .resampler
+                            .resample(gpu, &converted_view, &spec, encoder)
+                            .view
+                            .clone();
+                        self.resampled_key =
+                            Some((Arc::downgrade(picture), how.2, plan.clone(), spec));
+                        view
+                    }
+                };
+                bound(shown_params, &view)
+            }
+            None => {
+                if self.resampled_key.is_some() {
+                    self.resampled_key = None;
+                    self.resampler.clear();
+                }
+                bound(shown_params, &converted_view)
+            }
         }
-        for k in 1..wanted.2 {
-            draw(encoder, &level(k), &gpu.halving, &bind(&level(k - 1)));
-        }
-        self.converted_from = Some((Arc::downgrade(picture), how.2, plan.clone()));
-        shown(&converted.create_view(&Default::default()))
     }
 
     fn submitted(&mut self, gpu: &Gpu) {
+        if let Some(composer) = self.composer.as_mut() {
+            composer.submitted();
+        }
         if let Some(i) = self.filled.take() {
             self.shared[i].used(&gpu.queue);
         }
@@ -3348,19 +3668,12 @@ impl Slot {
                 .map(|(raw, (size, format, texture))| {
                     // SAFETY: `raw` is this device's, as described; acquired below into `COPY_SRC`.
                     let imported = unsafe {
-                        gpu.device.create_texture_from_hal::<Vulkan>(
+                        wrap_vulkan_plane(
+                            &gpu.device,
                             raw,
-                            &wgpu::TextureDescriptor {
-                                label,
-                                size,
-                                mip_level_count: 1,
-                                sample_count: 1,
-                                dimension: wgpu::TextureDimension::D2,
-                                format,
-                                usage: wgpu::TextureUsages::COPY_SRC,
-                                view_formats: &[],
-                            },
-                            wgpu::TextureUses::COPY_SRC,
+                            label,
+                            (size, format),
+                            (wgpu::TextureUsages::COPY_SRC, wgpu::TextureUses::COPY_SRC),
                         )
                     };
                     (imported, size, texture)
@@ -3627,6 +3940,7 @@ impl Slot {
         let key = (layout, w, h, wide, alpha, matte);
         if self.planes.as_ref().is_none_or(|p| p.key != key) {
             self.written = None;
+            self.binds.clear();
             let (one, two, four) = if wide {
                 (
                     wgpu::TextureFormat::R16Unorm,
@@ -3678,57 +3992,57 @@ impl Slot {
                 | Layout::Yuv422p
                 | Layout::Yuv422p10
                 | Layout::Yuv444p12
-                | Layout::Gbrp16 => Planes {
+                | Layout::Gbrp16 => Planes::new(
                     key,
-                    y: make((w, h), one),
-                    u: make((cw, ch), one),
-                    v: make((cw, ch), one),
-                    a: a(match layout {
+                    make((w, h), one),
+                    make((cw, ch), one),
+                    make((cw, ch), one),
+                    a(match layout {
                         Layout::Gbrp16 => one,
                         _ => wgpu::TextureFormat::R8Unorm,
                     }),
-                },
-                Layout::Nv12 | Layout::P010 | Layout::P210 | Layout::P416 => Planes {
+                ),
+                Layout::Nv12 | Layout::P010 | Layout::P210 | Layout::P416 => Planes::new(
                     key,
-                    y: make((w, h), one),
-                    u: make((cw, ch), two),
-                    v: make((1, 1), one),
-                    a: a(wgpu::TextureFormat::R8Unorm),
-                },
-                Layout::Ayuv64 => Planes {
+                    make((w, h), one),
+                    make((cw, ch), two),
+                    make((1, 1), one),
+                    a(wgpu::TextureFormat::R8Unorm),
+                ),
+                Layout::Ayuv64 => Planes::new(
                     key,
-                    y: make((w, h), four),
-                    u: make((1, 1), one),
-                    v: make((1, 1), one),
-                    a: a(wgpu::TextureFormat::R8Unorm),
-                },
+                    make((w, h), four),
+                    make((1, 1), one),
+                    make((1, 1), one),
+                    a(wgpu::TextureFormat::R8Unorm),
+                ),
                 Layout::Gbrpf16 | Layout::Gbrpf32 => {
                     let float = match layout {
                         Layout::Gbrpf16 => wgpu::TextureFormat::R16Float,
                         _ => wgpu::TextureFormat::R32Float,
                     };
-                    Planes {
+                    Planes::new(
                         key,
-                        y: make((w, h), float),
-                        u: make((w, h), float),
-                        v: make((w, h), float),
-                        a: a(float),
-                    }
+                        make((w, h), float),
+                        make((w, h), float),
+                        make((w, h), float),
+                        a(float),
+                    )
                 }
-                Layout::Rgbaf32 => Planes {
+                Layout::Rgbaf32 => Planes::new(
                     key,
-                    y: made(
+                    made(
                         (w, h),
                         wgpu::TextureFormat::Rgba32Float,
                         wgpu::TextureUsages::STORAGE_BINDING,
                     ),
-                    u: make((1, 1), one),
-                    v: make((1, 1), one),
-                    a: a(wgpu::TextureFormat::R8Unorm),
-                },
-                Layout::Rgb | Layout::Rgb48 => Planes {
+                    make((1, 1), one),
+                    make((1, 1), one),
+                    a(wgpu::TextureFormat::R8Unorm),
+                ),
+                Layout::Rgb | Layout::Rgb48 => Planes::new(
                     key,
-                    y: made(
+                    made(
                         (w, h),
                         match layout {
                             Layout::Rgb48 => gpu.held.deep,
@@ -3736,10 +4050,10 @@ impl Slot {
                         },
                         wgpu::TextureUsages::STORAGE_BINDING,
                     ),
-                    u: make((1, 1), one),
-                    v: make((1, 1), one),
-                    a: a(wgpu::TextureFormat::R8Unorm),
-                },
+                    make((1, 1), one),
+                    make((1, 1), one),
+                    a(wgpu::TextureFormat::R8Unorm),
+                ),
             });
         }
     }
@@ -3943,13 +4257,21 @@ impl Screen {
 
     pub fn scoping(&mut self, on: bool) {
         self.scoping = on;
+        if !on {
+            self.scope_wanted.clear();
+            self.scope_painted = false;
+        }
     }
 
     pub fn scopes(&mut self, gpu: &Gpu, wanted: &[(Scope, (u32, u32))], prefs: Scopes) -> bool {
         if wanted.is_empty() {
             self.plots.drop_all();
+            self.scope_wanted.clear();
+            self.scope_painted = false;
             return false;
         }
+        self.scope_wanted = wanted.to_vec();
+        self.scope_prefs = Some(prefs);
         let Some(target) = self.target.as_ref() else {
             return false;
         };
@@ -3958,13 +4280,14 @@ impl Screen {
             (None, Some(d), Some(_)) => &d.view,
             _ => self.wide.as_ref().map_or(&target.view, |w| &w.view),
         };
-        self.plots.paint(
+        let painted = self.plots.paint(
             gpu,
             (canvas, target.size),
             (self.drawn_colors, self.draws),
             wanted,
             prefs,
-        )
+        );
+        std::mem::take(&mut self.scope_painted) || painted
     }
 
     pub fn scope_views(&self) -> Vec<(Scope, u64, wgpu::TextureView)> {
@@ -4173,19 +4496,15 @@ fn share_d3d11(
     let (image, y, uv) = gpu.checked(|| {
         // SAFETY: `raw` is this device's, as described; acquired into `RESOURCE` before each use.
         let imported = unsafe {
-            gpu.device.create_texture_from_hal::<Vulkan>(
+            wrap_vulkan_plane(
+                &gpu.device,
                 raw,
-                &wgpu::TextureDescriptor {
-                    label,
-                    size,
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                },
-                wgpu::TextureUses::RESOURCE,
+                label,
+                (size, format),
+                (
+                    wgpu::TextureUsages::TEXTURE_BINDING,
+                    wgpu::TextureUses::RESOURCE,
+                ),
             )
         };
         // SAFETY: wgpu's own texture; only its handle is read.
@@ -4381,6 +4700,33 @@ fn vulkan_layout(can: &Can, layout: Layout) -> Result<(), String> {
 }
 
 #[cfg(any(target_os = "linux", windows))]
+unsafe fn wrap_vulkan_plane(
+    device: &wgpu::Device,
+    raw: <wgpu::hal::api::Vulkan as wgpu::hal::Api>::Texture,
+    label: Option<&str>,
+    (size, format): (wgpu::Extent3d, wgpu::TextureFormat),
+    (usage, uses): (wgpu::TextureUsages, wgpu::TextureUses),
+) -> wgpu::Texture {
+    // SAFETY: caller guarantees `raw` belongs to `device` and matches the descriptor and layout.
+    unsafe {
+        device.create_texture_from_hal::<wgpu::hal::api::Vulkan>(
+            raw,
+            &wgpu::TextureDescriptor {
+                label,
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            },
+            uses,
+        )
+    }
+}
+
+#[cfg(any(target_os = "linux", windows))]
 fn import_vulkan_frame(
     gpu: &Gpu,
     frame: &crate::ffmpeg::frame::Video,
@@ -4417,19 +4763,15 @@ fn import_vulkan_frame(
             .map(|(raw, size, format)| {
                 // SAFETY: `raw` is this device's, as described; draws acquire it into `RESOURCE`.
                 unsafe {
-                    gpu.device.create_texture_from_hal::<Vulkan>(
+                    wrap_vulkan_plane(
+                        &gpu.device,
                         raw,
-                        &wgpu::TextureDescriptor {
-                            label,
-                            size,
-                            mip_level_count: 1,
-                            sample_count: 1,
-                            dimension: wgpu::TextureDimension::D2,
-                            format,
-                            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                            view_formats: &[],
-                        },
-                        wgpu::TextureUses::RESOURCE,
+                        label,
+                        (size, format),
+                        (
+                            wgpu::TextureUsages::TEXTURE_BINDING,
+                            wgpu::TextureUses::RESOURCE,
+                        ),
                     )
                 }
             })
@@ -4756,6 +5098,7 @@ fn params_of(
     cover: (f64, f64),
     (placing, kernel, timeline, adds): (Option<&(Placing, f64)>, u32, TimelineSpace, f64),
     (halvings, alpha): (u32, u32),
+    origin: [i32; 2],
 ) -> Vec<u8> {
     let colors = shader_colors(picture.colors());
     let place = picture.placement(size.0, size.1);
@@ -4856,7 +5199,11 @@ fn params_of(
         woven[1],
         f64::from(u8::from(bare)),
     ]);
-    floats.extend(level_floats(level));
+    let mut lvl = level_floats(level);
+    let tail = lvl.len() - 4;
+    lvl[tail + 1] = f64::from(origin[0]);
+    lvl[tail + 2] = f64::from(origin[1]);
+    floats.extend(lvl);
     for v in floats {
         out.extend_from_slice(&(v as f32).to_le_bytes());
     }

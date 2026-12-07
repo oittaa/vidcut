@@ -652,6 +652,7 @@ mod tests {
             excluded: false,
             made: None,
             input_lut: None,
+            camera_raw: None,
         }
     }
 

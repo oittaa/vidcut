@@ -34,6 +34,7 @@ pub mod nested;
 pub mod normalize;
 pub mod parts;
 pub mod picture;
+pub mod plugins;
 pub mod position_lock;
 pub mod recording;
 pub mod render;
@@ -344,6 +345,7 @@ pub(crate) fn block_clip(
         angle: None,
         versions: None,
         takes: None,
+        camera_raw: None,
         rendered: false,
         grade_modified: None,
     }
@@ -451,6 +453,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         angle: None,
         versions: None,
         takes: None,
+        camera_raw: None,
         rendered: false,
         grade_modified: None,
     };

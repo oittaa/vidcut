@@ -1,3 +1,5 @@
+use std::sync::{Mutex, PoisonError};
+
 use vidcut_core::color_spaces::{self, Light, Ootf};
 use vidcut_core::grade::{
     CURVE_TABLE, Graded, Grading, HALF_KNOTS, HSL_TABLE, Key, KeyFold, LOG_KNOTS, LogCurve,
@@ -25,7 +27,7 @@ use vidcut_core::window_key::{
     CURVE_SAMPLE, FAR_OUTSIDE, Keying, Outline as WindowOutline, Shaped, texel_map,
 };
 
-use super::{Gpu, MIXING, begin, grain, sharpen, vignette};
+use super::{Gpu, MIXING, PRE_RESAMPLED, PictureBind, begin, grain, sharpen, vignette};
 use crate::burn::{Imaged, Inked, Inks, Lettering};
 
 const KERNEL: usize = 35;
@@ -106,6 +108,151 @@ const MIX_CLEAR: f64 = 5.0;
 
 const SHOT_TAPS: u32 = 16;
 
+const BLUR_RING_BYTES: usize = 2 << 20;
+
+const BLUR_SMALL_BIND: u64 = 1024;
+
+const BLUR_LARGE_BIND: u64 = 16384;
+
+const STEP_BINDS_KEPT: usize = 128;
+
+const STORAGE_SLOTS: usize = 32;
+
+const SOFT_STAGING_KEEP_BYTES: u64 = 4 << 20;
+
+const SOFT_STAGING_SLOTS: usize = 4;
+
+pub(super) struct UniformRing {
+    buffer: wgpu::Buffer,
+    mirror: Vec<u8>,
+    align: usize,
+    cursor: usize,
+    dirty: usize,
+}
+
+impl UniformRing {
+    pub(super) fn new(device: &wgpu::Device, label: &'static str, capacity: usize) -> Self {
+        let align = device.limits().min_uniform_buffer_offset_alignment.max(256) as usize;
+        let capacity = capacity.next_multiple_of(align);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: capacity as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            buffer,
+            mirror: vec![0; capacity],
+            align,
+            cursor: 0,
+            dirty: 0,
+        }
+    }
+
+    pub(super) fn write(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &'static str,
+        bytes: &[u8],
+        bind_size: u64,
+    ) -> (wgpu::Buffer, u32, bool) {
+        let need = bytes.len().next_multiple_of(self.align).max(self.align);
+        let window = (bind_size as usize).max(need);
+        let mut rotated = false;
+        if self.cursor + window > self.mirror.len() {
+            self.flush(queue);
+            let next_cap = self
+                .mirror
+                .len()
+                .max(window * 4)
+                .next_multiple_of(self.align);
+            self.buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: next_cap as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            if self.mirror.len() < next_cap {
+                self.mirror.resize(next_cap, 0);
+            }
+            self.cursor = 0;
+            self.dirty = 0;
+            rotated = true;
+        }
+        let at = self.cursor;
+        self.mirror[at..at + bytes.len()].copy_from_slice(bytes);
+        self.cursor += need;
+        (self.buffer.clone(), at as u32, rotated)
+    }
+
+    pub(super) fn flush(&mut self, queue: &wgpu::Queue) {
+        if self.cursor > self.dirty {
+            queue.write_buffer(
+                &self.buffer,
+                self.dirty as u64,
+                &self.mirror[self.dirty..self.cursor],
+            );
+            self.dirty = self.cursor;
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct StoragePool {
+    slots: Vec<wgpu::Buffer>,
+    next: usize,
+}
+
+impl StoragePool {
+    pub(super) fn upload(&mut self, gpu: &Gpu, label: &'static str, bytes: &[u8]) -> wgpu::Buffer {
+        let need = bytes.len().max(4) as u64;
+        if self.next < STORAGE_SLOTS {
+            let idx = self.next;
+            self.next += 1;
+            if idx == self.slots.len() || self.slots[idx].size() < need {
+                let cap = need.max(64).next_power_of_two();
+                let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size: cap,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                if idx == self.slots.len() {
+                    self.slots.push(buf);
+                } else {
+                    self.slots[idx] = buf;
+                }
+            }
+            let buf = self.slots[idx].clone();
+            gpu.queue.write_buffer(&buf, 0, bytes);
+            return buf;
+        }
+        let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: need,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        gpu.queue.write_buffer(&buf, 0, bytes);
+        buf
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.next = 0;
+    }
+}
+
+type StepBindKey = (
+    wgpu::Buffer,
+    u64,
+    wgpu::TextureView,
+    wgpu::TextureView,
+    wgpu::TextureView,
+    wgpu::TextureView,
+    Option<wgpu::Buffer>,
+);
+
 pub(super) struct Pipes {
     layout: wgpu::BindGroupLayout,
     reading: wgpu::BindGroupLayout,
@@ -150,12 +297,20 @@ pub(super) struct Pipes {
     key_gray: wgpu::RenderPipeline,
     key_alpha: wgpu::RenderPipeline,
     key_qualify: wgpu::RenderPipeline,
+    key_despill: wgpu::RenderPipeline,
+    wipe: wgpu::RenderPipeline,
     mask_key: wgpu::RenderPipeline,
     matte: wgpu::RenderPipeline,
     key_morph: wgpu::RenderPipeline,
     key_levels: wgpu::RenderPipeline,
     mask_tint: wgpu::RenderPipeline,
     shot: wgpu::RenderPipeline,
+    resample_h: wgpu::RenderPipeline,
+    resample_v: wgpu::RenderPipeline,
+    empty_strokes: wgpu::Buffer,
+    escape_init: wgpu::Buffer,
+    ring: Mutex<UniformRing>,
+    binds: Mutex<Lru<StepBindKey, wgpu::BindGroup, STEP_BINDS_KEPT>>,
 }
 
 impl Pipes {
@@ -170,17 +325,17 @@ impl Pipes {
             },
             count: None,
         };
-        let buffer = |binding, ty| wgpu::BindGroupLayoutEntry {
+        let buffer = |binding, ty, dynamic| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Buffer {
                 ty,
-                has_dynamic_offset: false,
+                has_dynamic_offset: dynamic,
                 min_binding_size: None,
             },
             count: None,
         };
-        let params = buffer(0, wgpu::BufferBindingType::Uniform);
+        let params = buffer(0, wgpu::BufferBindingType::Uniform, true);
         let views = [texture(1), texture(2), texture(14), texture(15)];
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("vidcut blur"),
@@ -195,7 +350,7 @@ impl Pipes {
                 views[1],
                 views[2],
                 views[3],
-                buffer(3, read),
+                buffer(3, read, false),
             ],
         });
         let of = |layout: &wgpu::BindGroupLayout| {
@@ -233,6 +388,7 @@ impl Pipes {
             })
         };
         let plain = of(&layout);
+        let read_pipe = of(&reading);
         let computing = |entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
@@ -243,12 +399,24 @@ impl Pipes {
                 cache: None,
             })
         };
+        let empty_strokes = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vidcut empty qualifier strokes"),
+            size: 4,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let escape_init = crate::compute::buffer_with(
+            device,
+            "vidcut escape init",
+            &crate::compute::words(&[u32::MAX, 0]),
+            wgpu::BufferUsages::COPY_SRC,
+        );
         Self {
             blur: pipeline(&plain, "fs_blur"),
             mosaic: pipeline(&plain, "fs_mosaic"),
-            vignette: pipeline(&of(&reading), "fs_vignette"),
+            vignette: pipeline(&read_pipe, "fs_vignette"),
             sharpen_taken: pipeline(&plain, "fs_sharpen_taken"),
-            sharpen: pipeline(&of(&reading), "fs_sharpen"),
+            sharpen: pipeline(&read_pipe, "fs_sharpen"),
             color_transform: pipeline(&plain, "fs_color_transform"),
             glow_mask: pipeline(&plain, "fs_glow_mask"),
             glow_cells: pipeline(&plain, "fs_glow_cells"),
@@ -256,20 +424,20 @@ impl Pipes {
             grain_noise: pipeline(&plain, "fs_grain_noise"),
             grain: pipeline(&plain, "fs_grain"),
             boxes: pipeline(&plain, "fs_boxes"),
-            shape: pipeline(&of(&reading), "fs_shape"),
+            shape: pipeline(&read_pipe, "fs_shape"),
             mask_join: pipeline(&plain, "fs_mask_join"),
             picture_mask: pipeline(&plain, "fs_picture_mask"),
             masked: pipeline(&plain, "fs_masked"),
             merge: pipeline(&plain, "fs_merge"),
             merge_across: pipeline(&plain, "fs_merge_across"),
-            background: pipeline(&of(&reading), "fs_background"),
-            noise: pipeline(&of(&reading), "fs_noise"),
+            background: pipeline(&read_pipe, "fs_background"),
+            noise: pipeline(&read_pipe, "fs_noise"),
             plasma: pipeline(&plain, "fs_plasma"),
             mandelbrot_level: pipeline(&plain, "fs_mandelbrot_level"),
-            mandelbrot: pipeline(&of(&reading), "fs_mandelbrot"),
+            mandelbrot: pipeline(&read_pipe, "fs_mandelbrot"),
             escape_span: computing("cs_escape_span"),
             day_sky: pipeline(&plain, "fs_day_sky"),
-            sky_tone: pipeline(&of(&reading), "fs_sky_tone"),
+            sky_tone: pipeline(&read_pipe, "fs_sky_tone"),
             sky_light: computing("cs_sky_light"),
             sky_light_sum: computing("cs_sky_light_sum"),
             grade: pipeline(&plain, "fs_grade"),
@@ -278,22 +446,44 @@ impl Pipes {
             grade_mix: pipeline(&plain, "fs_grade_mix"),
             soft_over: pipeline(&plain, "fs_soft_over"),
             image_fill: pipeline(&plain, "fs_image_fill"),
-            window_key: pipeline(&of(&reading), "fs_window_key"),
-            window_curves: pipeline(&of(&reading), "fs_window_curves"),
+            window_key: pipeline(&read_pipe, "fs_window_key"),
+            window_curves: pipeline(&read_pipe, "fs_window_curves"),
             key_fold: pipeline(&plain, "fs_key_fold"),
             key_luma: pipeline(&plain, "fs_key_luma"),
             key_gray: pipeline(&plain, "fs_key_gray"),
             key_alpha: pipeline(&plain, "fs_key_alpha"),
-            key_qualify: pipeline(&plain, "fs_key_qualify"),
-            mask_key: pipeline(&of(&reading), "fs_mask_key"),
+            key_qualify: pipeline(&read_pipe, "fs_key_qualify"),
+            key_despill: pipeline(&plain, "fs_key_despill"),
+            wipe: pipeline(&plain, "fs_wipe"),
+            mask_key: pipeline(&read_pipe, "fs_mask_key"),
             matte: pipeline(&plain, "fs_matte"),
             key_morph: pipeline(&plain, "fs_key_morph"),
             key_levels: pipeline(&plain, "fs_key_levels"),
             mask_tint: pipeline(&plain, "fs_mask_tint"),
             shot: pipeline(&plain, "fs_shot"),
+            resample_h: pipeline(&plain, "fs_resample_h"),
+            resample_v: pipeline(&plain, "fs_resample_v"),
+            empty_strokes,
+            escape_init,
+            ring: Mutex::new(UniformRing::new(device, "vidcut blur", BLUR_RING_BYTES)),
+            binds: Mutex::new(Lru::default()),
             layout,
             reading,
         }
+    }
+
+    pub(super) fn flush(&self, queue: &wgpu::Queue) {
+        self.ring
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .flush(queue);
+    }
+
+    pub(super) fn clear_binds(&self) {
+        self.binds
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 }
 
@@ -521,7 +711,7 @@ fn shape_bytes(shape: &Shaping, figure: &Figure, joined: bool) -> Vec<u8> {
     ])
 }
 
-fn shape_points(gpu: &Gpu, figure: &Figure) -> wgpu::Buffer {
+fn shape_points(gpu: &Gpu, storage: &mut StoragePool, figure: &Figure) -> wgpu::Buffer {
     let mut floats: Vec<f64> = match &figure.outline {
         Outline::Polygon { points, .. } => points.iter().flatten().copied().collect(),
         _ => Vec::new(),
@@ -529,19 +719,12 @@ fn shape_points(gpu: &Gpu, figure: &Figure) -> wgpu::Buffer {
     if floats.is_empty() {
         floats = vec![0.0; 2];
     }
-    cells_buffer(gpu, &floats)
+    cells_buffer(gpu, storage, &floats)
 }
 
-fn cells_buffer(gpu: &Gpu, floats: &[f64]) -> wgpu::Buffer {
+fn cells_buffer(gpu: &Gpu, storage: &mut StoragePool, floats: &[f64]) -> wgpu::Buffer {
     let bytes = float_bytes(floats);
-    let cells = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("vidcut cells"),
-        size: bytes.len() as u64,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    gpu.queue.write_buffer(&cells, 0, &bytes);
-    cells
+    storage.upload(gpu, "vidcut cells", &bytes)
 }
 
 fn mask_room<'a>(
@@ -805,15 +988,24 @@ fn frame_groups(frame: &Texture) -> (u32, u32) {
     (size.width.div_ceil(16), size.height.div_ceil(16))
 }
 
-fn escape_span(gpu: &Gpu, levels: &Texture, encoder: &mut wgpu::CommandEncoder) -> wgpu::Buffer {
-    let span = crate::compute::buffer_with(
-        &gpu.device,
-        "vidcut escape span",
-        &crate::compute::words(&[u32::MAX, 0]),
-        wgpu::BufferUsages::STORAGE,
-    );
-    let pipeline = &gpu.blur().escape_span;
-    let bind = frame_bind(gpu, pipeline, (Some(levels), &span));
+fn escape_span(
+    gpu: &Gpu,
+    slot: &mut Option<wgpu::Buffer>,
+    levels: &Texture,
+    encoder: &mut wgpu::CommandEncoder,
+) -> wgpu::Buffer {
+    let span = slot.get_or_insert_with(|| {
+        gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vidcut escape span"),
+            size: 8,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    });
+    let pipes = gpu.blur();
+    encoder.copy_buffer_to_buffer(&pipes.escape_init, 0, span, 0, 8);
+    let pipeline = &pipes.escape_span;
+    let bind = frame_bind(gpu, pipeline, (Some(levels), span));
     let (across, down) = frame_groups(levels);
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
         label: Some("vidcut escape span"),
@@ -822,20 +1014,33 @@ fn escape_span(gpu: &Gpu, levels: &Texture, encoder: &mut wgpu::CommandEncoder) 
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, &bind, &[]);
     pass.dispatch_workgroups(across, down, 1);
-    span
+    span.clone()
 }
 
-fn sky_light(gpu: &Gpu, sky: &Texture, encoder: &mut wgpu::CommandEncoder) -> wgpu::Buffer {
+fn sky_light(
+    gpu: &Gpu,
+    slot: &mut Option<(wgpu::Buffer, usize)>,
+    sky: &Texture,
+    encoder: &mut wgpu::CommandEncoder,
+) -> wgpu::Buffer {
     let (across, down) = frame_groups(sky);
-    let light = crate::compute::buffer(
-        &gpu.device,
-        "vidcut sky light",
-        4 * (1 + across as usize * down as usize),
-        wgpu::BufferUsages::STORAGE,
-    );
+    let need = 4 * (1 + across as usize * down as usize);
+    if slot.as_ref().is_none_or(|(_, cap)| *cap < need) {
+        let cap = need.next_power_of_two();
+        *slot = Some((
+            crate::compute::buffer(
+                &gpu.device,
+                "vidcut sky light",
+                cap,
+                wgpu::BufferUsages::STORAGE,
+            ),
+            cap,
+        ));
+    }
+    let light = &slot.as_ref().expect("made above").0;
     let pipes = gpu.blur();
-    let each = frame_bind(gpu, &pipes.sky_light, (Some(sky), &light));
-    let all = frame_bind(gpu, &pipes.sky_light_sum, (None, &light));
+    let each = frame_bind(gpu, &pipes.sky_light, (Some(sky), light));
+    let all = frame_bind(gpu, &pipes.sky_light_sum, (None, light));
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
         label: Some("vidcut sky light"),
         timestamp_writes: None,
@@ -846,25 +1051,26 @@ fn sky_light(gpu: &Gpu, sky: &Texture, encoder: &mut wgpu::CommandEncoder) -> wg
     pass.set_pipeline(&pipes.sky_light_sum);
     pass.set_bind_group(0, &all, &[]);
     pass.dispatch_workgroups(1, 1, 1);
-    light
+    light.clone()
 }
 
-fn stops_buffer(gpu: &Gpu, stops: &[GradientStop]) -> wgpu::Buffer {
+fn stops_buffer(gpu: &Gpu, storage: &mut StoragePool, stops: &[GradientStop]) -> wgpu::Buffer {
     let floats: Vec<f64> = (stops.iter())
         .flat_map(|s| std::iter::once(s.position).chain(s.color))
         .collect();
-    cells_buffer(gpu, &floats)
+    cells_buffer(gpu, storage, &floats)
 }
 
 fn made_into(
     gpu: &Gpu,
+    worked: &mut Worked,
     (making, to, spare, maps): (&Making, &Texture, &Texture, &[&Texture]),
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let size = to.texture.size();
     match making {
         Making::Background(p) => {
-            let stops = stops_buffer(gpu, &p.stops);
+            let stops = stops_buffer(gpu, &mut worked.storage, &p.stops);
             let views = Views {
                 cells: Some(&stops),
                 ..Views::same(&spare.view)
@@ -885,7 +1091,7 @@ fn made_into(
                 draw_step(gpu, sky, Views::same(&spare.view), &to.view, encoder);
             } else {
                 draw_step(gpu, sky, Views::same(&to.view), &spare.view, encoder);
-                let light = sky_light(gpu, spare, encoder);
+                let light = sky_light(gpu, &mut worked.sky_light, spare, encoder);
                 let views = Views {
                     cells: Some(&light),
                     ..Views::same(&spare.view)
@@ -903,7 +1109,7 @@ fn made_into(
             let bytes = escape_bytes(e);
             let level = (&gpu.blur().mandelbrot_level, &bytes[..]);
             draw_step(gpu, level, Views::same(&to.view), &spare.view, encoder);
-            let span = escape_span(gpu, spare, encoder);
+            let span = escape_span(gpu, &mut worked.escape_span, spare, encoder);
             let views = Views {
                 cells: Some(&span),
                 ..Views::same(&spare.view)
@@ -926,7 +1132,7 @@ fn made_into(
             );
         }
         Making::Noise(n) => {
-            let stops = stops_buffer(gpu, &n.stops);
+            let stops = stops_buffer(gpu, &mut worked.storage, &n.stops);
             let mut given = maps.iter();
             let [detail, level] = n.maps.map(|on| match on {
                 true => given.next().map_or(&spare.view, |t| &t.view),
@@ -1041,7 +1247,12 @@ fn picture_bytes(p: &Picturing) -> Vec<u8> {
 
 fn mask_made<'a>(
     gpu: &Gpu,
-    (scratch, room, padded): (&[Texture; 2], &'a [Texture; 2], &mut Option<[Texture; 2]>),
+    (scratch, room, padded, storage): (
+        &[Texture; 2],
+        &'a [Texture; 2],
+        &mut Option<[Texture; 2]>,
+        &mut StoragePool,
+    ),
     (masks, picture): (&Masks, Option<&wgpu::TextureView>),
     encoder: &mut wgpu::CommandEncoder,
 ) -> &'a wgpu::TextureView {
@@ -1071,7 +1282,7 @@ fn mask_made<'a>(
         let mut from = 1;
         for (i, figure) in figures.iter().enumerate() {
             let figure = moved(figure, by);
-            let points = shape_points(gpu, &figure);
+            let points = shape_points(gpu, storage, &figure);
             let views = Views {
                 cells: Some(&points),
                 ..Views::same(&work[from].view)
@@ -1536,9 +1747,313 @@ const SOFT_BATCH_BYTES: u64 = 64 << 20;
 struct Lettered {
     texture: Texture,
     at: (u32, u32),
+    size: (u32, u32),
 }
 
 type Letters = ByBytes<Vec<Lettering>, Option<Lettered>>;
+
+#[derive(Default)]
+struct SoftScratch {
+    back: Option<Texture>,
+    out: Option<Texture>,
+    sharp: Option<Texture>,
+    pair: Option<[Texture; 2]>,
+    colored: Option<Texture>,
+    staging: Vec<wgpu::Buffer>,
+    staging_next: usize,
+    upload: Vec<u8>,
+}
+
+impl SoftScratch {
+    fn reset(&mut self) {
+        self.staging_next = 0;
+    }
+
+    fn reuse_texture<'a>(
+        slot: &'a mut Option<Texture>,
+        gpu: &Gpu,
+        min_size: (u32, u32),
+    ) -> &'a Texture {
+        if slot
+            .as_ref()
+            .is_none_or(|t| t.texture.width() < min_size.0 || t.texture.height() < min_size.1)
+        {
+            *slot = Some(Texture::new(gpu, min_size));
+        }
+        slot.as_ref().expect("made above")
+    }
+
+    fn reuse_pair<'a>(
+        slot: &'a mut Option<[Texture; 2]>,
+        gpu: &Gpu,
+        min_size: (u32, u32),
+    ) -> &'a [Texture; 2] {
+        if slot
+            .as_ref()
+            .is_none_or(|p| p[0].texture.width() < min_size.0 || p[0].texture.height() < min_size.1)
+        {
+            *slot = Some([Texture::new(gpu, min_size), Texture::new(gpu, min_size)]);
+        }
+        slot.as_ref().expect("made above")
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct ResampleSpec {
+    map: [f64; 4],
+    pub(super) origin: [i32; 2],
+    pub(super) dst: (u32, u32),
+    src: (u32, u32),
+    spans: [f64; 2],
+    kind: u32,
+    turns: u32,
+    level: u32,
+    copy_alpha: bool,
+}
+
+impl ResampleSpec {
+    fn build(
+        map: [f64; 4],
+        upright: (u32, u32),
+        box_xy: [i32; 4],
+        (kernel, halvings, turns, copy_alpha): (u32, u32, u32, bool),
+        max_tex: u32,
+    ) -> Option<Self> {
+        let kind = kernel & 7;
+        if kind == 0 || upright.0 == 0 || upright.1 == 0 {
+            return None;
+        }
+        let spans = [
+            map[0].abs() * f64::from(upright.0),
+            map[2].abs() * f64::from(upright.1),
+        ];
+        if !spans[0].is_finite() || !spans[1].is_finite() || spans[0] <= 0.0 || spans[1] <= 0.0 {
+            return None;
+        }
+        let widens = (kernel & super::WIDENS) != 0;
+        let needed = if widens {
+            if (spans[0] - 1.0).abs() > 1e-4 || (spans[1] - 1.0).abs() > 1e-4 {
+                true
+            } else if kind == super::RESIZE {
+                let tx = (map[0] * 0.5 + map[1]) * f64::from(upright.0) - 0.5;
+                let ty = (map[2] * 0.5 + map[3]) * f64::from(upright.1) - 0.5;
+                (tx - tx.round()).abs() > 1e-3 || (ty - ty.round()).abs() > 1e-3
+            } else {
+                false
+            }
+        } else {
+            spans[0].max(spans[1]) < 1.0
+        };
+        if !needed {
+            return None;
+        }
+        let div = if kind == super::RESIZE { 8.0 } else { 4.0 };
+        let level = (spans[0].max(spans[1]) / div)
+            .log2()
+            .ceil()
+            .clamp(0.0, f64::from(halvings)) as u32;
+        let scale = 1u32.checked_shl(level)?;
+        if !upright.0.is_multiple_of(scale) || !upright.1.is_multiple_of(scale) {
+            return None;
+        }
+        let src = (upright.0 / scale, upright.1 / scale);
+        let [x0, y0, x1, y1] = box_xy;
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        let dst = ((x1 - x0) as u32, (y1 - y0) as u32);
+        if dst.0 > max_tex || dst.1 > max_tex || src.1 > max_tex {
+            return None;
+        }
+        Some(Self {
+            map,
+            origin: [x0, y0],
+            dst,
+            src,
+            spans,
+            kind,
+            turns,
+            level,
+            copy_alpha,
+        })
+    }
+
+    pub(super) fn of_level(
+        level: &Level,
+        upright: (u32, u32),
+        bounds: [i32; 4],
+        how: (u32, u32, u32, bool),
+        max_tex: u32,
+    ) -> Option<Self> {
+        let [a, b, e, c, d, f, g, h] = level.back;
+        if b.abs() > 1e-12
+            || c.abs() > 1e-12
+            || g.abs() > 1e-12
+            || h.abs() > 1e-12
+            || a.abs() <= 1e-12
+            || d.abs() <= 1e-12
+        {
+            return None;
+        }
+        let pad = level.outset.max(0.0).ceil() + 2.0;
+        let (xa, xb) = (-e / a, (1.0 - e) / a);
+        let (ya, yb) = (-f / d, (1.0 - f) / d);
+        let x0 = ((xa.min(xb) - pad).floor() as i32).max(bounds[0]);
+        let y0 = ((ya.min(yb) - pad).floor() as i32).max(bounds[1]);
+        let x1 = ((xa.max(xb) + pad).ceil() as i32).min(bounds[2]);
+        let y1 = ((ya.max(yb) + pad).ceil() as i32).min(bounds[3]);
+        Self::build([a, e, d, f], upright, [x0, y0, x1, y1], how, max_tex)
+    }
+
+    pub(super) fn of_rect(
+        place: [f64; 4],
+        upright: (u32, u32),
+        size: (u32, u32),
+        how: (u32, u32, u32, bool),
+        max_tex: u32,
+    ) -> Option<Self> {
+        let [px, py, pw, ph] = place;
+        if pw <= 1e-6 || ph <= 1e-6 {
+            return None;
+        }
+        let x0 = ((px - 2.0).floor() as i32).max(0);
+        let y0 = ((py - 2.0).floor() as i32).max(0);
+        let x1 = ((px + pw + 2.0).ceil() as i32).min(size.0 as i32);
+        let y1 = ((py + ph + 2.0).ceil() as i32).min(size.1 as i32);
+        Self::build(
+            [1.0 / pw, -px / pw, 1.0 / ph, -py / ph],
+            upright,
+            [x0, y0, x1, y1],
+            how,
+            max_tex,
+        )
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let scale = f64::from(1u32 << self.level);
+        let mut out = float_bytes(&[
+            self.map[0],
+            self.map[1],
+            self.map[2],
+            self.map[3],
+            f64::from(self.origin[0]),
+            f64::from(self.origin[1]),
+            self.spans[0],
+            self.spans[1],
+            f64::from(self.src.0),
+            f64::from(self.src.1),
+            0.0,
+            0.0,
+            scale,
+            0.0,
+            0.0,
+            0.0,
+        ]);
+        for v in [
+            self.kind,
+            self.turns,
+            self.level,
+            u32::from(self.copy_alpha),
+        ] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ResampleScratch {
+    horiz: Option<Texture>,
+    out: Option<Texture>,
+}
+
+impl ResampleScratch {
+    pub(super) fn resample(
+        &mut self,
+        gpu: &Gpu,
+        src: &wgpu::TextureView,
+        spec: &ResampleSpec,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> &Texture {
+        let h_size = (spec.dst.0, spec.src.1);
+        if self
+            .horiz
+            .as_ref()
+            .is_none_or(|t| (t.texture.width(), t.texture.height()) != h_size)
+        {
+            self.horiz = Some(Texture::new(gpu, h_size));
+        }
+        if self
+            .out
+            .as_ref()
+            .is_none_or(|t| (t.texture.width(), t.texture.height()) != spec.dst)
+        {
+            self.out = Some(Texture::new(gpu, spec.dst));
+        }
+        let horiz = self.horiz.as_ref().expect("made above");
+        let out = self.out.as_ref().expect("made above");
+        let bytes = spec.bytes();
+        let pipes = gpu.blur();
+        draw_step(
+            gpu,
+            (&pipes.resample_h, &bytes),
+            Views::same(src),
+            &horiz.view,
+            encoder,
+        );
+        draw_step(
+            gpu,
+            (&pipes.resample_v, &bytes),
+            Views::with(&horiz.view, src),
+            &out.view,
+            encoder,
+        );
+        out
+    }
+
+    pub(super) fn view(&self) -> Option<&wgpu::TextureView> {
+        self.out.as_ref().map(|t| &t.view)
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.horiz = None;
+        self.out = None;
+    }
+}
+
+pub(super) fn resample_direct(
+    gpu: &Gpu,
+    horiz: &mut Option<Texture>,
+    src: &wgpu::TextureView,
+    to: &wgpu::TextureView,
+    spec: &ResampleSpec,
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let h_size = (spec.dst.0, spec.src.1);
+    if horiz
+        .as_ref()
+        .is_none_or(|t| (t.texture.width(), t.texture.height()) != h_size)
+    {
+        *horiz = Some(Texture::new(gpu, h_size));
+    }
+    let mid = horiz.as_ref().expect("made above");
+    let bytes = spec.bytes();
+    let pipes = gpu.blur();
+    draw_step(
+        gpu,
+        (&pipes.resample_h, &bytes),
+        Views::same(src),
+        &mid.view,
+        encoder,
+    );
+    draw_step(
+        gpu,
+        (&pipes.resample_v, &bytes),
+        Views::with(&mid.view, src),
+        to,
+        encoder,
+    );
+}
 
 #[derive(Default)]
 struct Worked {
@@ -1554,6 +2069,11 @@ struct Worked {
     across: Option<Texture>,
     mattes: Vec<Vec<MatteTexture>>,
     layer: usize,
+    escape_span: Option<wgpu::Buffer>,
+    sky_light: Option<(wgpu::Buffer, usize)>,
+    storage: StoragePool,
+    soft: SoftScratch,
+    resampler: ResampleScratch,
 }
 
 pub(super) struct MatteTexture {
@@ -1595,35 +2115,65 @@ impl MatteTexture {
     }
 }
 
-fn uploaded(gpu: &Gpu, texture: &Texture, inked: &Inked) {
-    let bytes: Vec<u8> = inked
-        .rgba
-        .iter()
-        .flatten()
-        .flat_map(|v| v.to_le_bytes())
-        .collect();
-    gpu.queue.write_texture(
-        texture.texture.as_image_copy(),
-        &bytes,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(inked.width * 16),
-            rows_per_image: Some(inked.height),
-        },
-        wgpu::Extent3d {
-            width: inked.width,
-            height: inked.height,
-            depth_or_array_layers: 1,
-        },
-    );
+fn write_rgba_bytes(src: &[[f32; 4]], dst: &mut [u8]) {
+    #[cfg(target_endian = "little")]
+    {
+        // SAFETY: `[f32; 4]` has no padding and matches little-endian byte order.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(src.as_ptr().cast::<u8>(), std::mem::size_of_val(src))
+        };
+        dst[..bytes.len()].copy_from_slice(bytes);
+    }
+    #[cfg(not(target_endian = "little"))]
+    {
+        for (chunk, px) in dst.chunks_exact_mut(16).zip(src) {
+            for (c, v) in chunk.chunks_exact_mut(4).zip(px) {
+                c.copy_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
 }
 
-fn lettered(gpu: &Gpu, inked: Inked) -> Lettered {
+fn uploaded(gpu: &Gpu, texture: &Texture, inked: &Inked, scratch: &mut Vec<u8>) {
+    let layout = wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(inked.width * 16),
+        rows_per_image: Some(inked.height),
+    };
+    let extent = wgpu::Extent3d {
+        width: inked.width,
+        height: inked.height,
+        depth_or_array_layers: 1,
+    };
+    #[cfg(target_endian = "little")]
+    {
+        let _ = scratch;
+        // SAFETY: `[f32; 4]` has no padding and matches little-endian byte order.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                inked.rgba.as_ptr().cast::<u8>(),
+                std::mem::size_of_val(inked.rgba.as_slice()),
+            )
+        };
+        gpu.queue
+            .write_texture(texture.texture.as_image_copy(), bytes, layout, extent);
+    }
+    #[cfg(not(target_endian = "little"))]
+    {
+        scratch.resize(inked.rgba.len() * 16, 0);
+        write_rgba_bytes(&inked.rgba, scratch);
+        gpu.queue
+            .write_texture(texture.texture.as_image_copy(), scratch, layout, extent);
+    }
+}
+
+fn lettered(gpu: &Gpu, inked: Inked, scratch: &mut Vec<u8>) -> Lettered {
     let texture = Texture::new(gpu, (inked.width, inked.height));
-    uploaded(gpu, &texture, &inked);
+    uploaded(gpu, &texture, &inked, scratch);
     Lettered {
         texture,
         at: (inked.left, inked.top),
+        size: (inked.width, inked.height),
     }
 }
 
@@ -1654,39 +2204,92 @@ fn batched(boxes: &[[u32; 4]]) -> Vec<std::ops::Range<usize>> {
     out
 }
 
+fn pack_layers(
+    drawn: &mut dyn Iterator<Item = Inked>,
+    count: usize,
+    mut write_row: impl FnMut(usize, &[[f32; 4]]),
+) -> Vec<Inked> {
+    let mut layers: Vec<Inked> = Vec::with_capacity(count);
+    let mut at = 0;
+    for mut layer in drawn.take(count) {
+        let row = row_bytes(layer.width) as usize;
+        let wide = layer.width.max(1) as usize;
+        for (j, line) in layer.rgba.chunks(wide).enumerate() {
+            write_row(at + j * row, line);
+        }
+        at += row * layer.height as usize;
+        layer.rgba = Vec::new();
+        layers.push(layer);
+    }
+    layers
+}
+
+fn write_rgba_view(src: &[[f32; 4]], dst: &mut wgpu::BufferViewMut, at: usize) {
+    #[cfg(target_endian = "little")]
+    {
+        // SAFETY: `[f32; 4]` has no padding and matches little-endian byte order.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(src.as_ptr().cast::<u8>(), std::mem::size_of_val(src))
+        };
+        dst.slice(at..at + bytes.len()).copy_from_slice(bytes);
+    }
+    #[cfg(not(target_endian = "little"))]
+    {
+        let mut row = vec![0u8; src.len() * 16];
+        write_rgba_bytes(src, &mut row);
+        dst.slice(at..at + row.len()).copy_from_slice(&row);
+    }
+}
+
 fn staged(
     gpu: &Gpu,
+    soft: &mut SoftScratch,
     drawn: &mut dyn Iterator<Item = Inked>,
     boxes: &[[u32; 4]],
+    reuse: bool,
 ) -> (wgpu::Buffer, Vec<Inked>) {
     let size = boxes.iter().map(layer_bytes).sum::<u64>().max(16);
+    if reuse && size <= SOFT_STAGING_KEEP_BYTES && soft.staging_next < SOFT_STAGING_SLOTS {
+        let idx = soft.staging_next;
+        soft.staging_next += 1;
+        if idx == soft.staging.len() || soft.staging[idx].size() < size {
+            let cap = size
+                .max(1024)
+                .next_power_of_two()
+                .min(SOFT_STAGING_KEEP_BYTES);
+            let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("vidcut layers"),
+                size: cap,
+                usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            if idx == soft.staging.len() {
+                soft.staging.push(buf);
+            } else {
+                soft.staging[idx] = buf;
+            }
+        }
+        soft.upload.resize(size as usize, 0);
+        let dst = &mut soft.upload[..size as usize];
+        let layers = pack_layers(drawn, boxes.len(), |at, line| {
+            write_rgba_bytes(line, &mut dst[at..at + line.len() * 16]);
+        });
+        let buf = soft.staging[idx].clone();
+        gpu.queue
+            .write_buffer(&buf, 0, &soft.upload[..size as usize]);
+        return (buf, layers);
+    }
     let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("vidcut layers"),
         size,
         usage: wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: true,
     });
-    let mut layers: Vec<Inked> = Vec::with_capacity(boxes.len());
+    let mut layers = Vec::new();
     if let Ok(mut range) = buffer.get_mapped_range_mut(..) {
-        let mut at = 0;
-        for mut layer in drawn.take(boxes.len()) {
-            let row = row_bytes(layer.width) as usize;
-            let wide = layer.width.max(1) as usize;
-            for (j, line) in layer.rgba.chunks(wide).enumerate() {
-                let bytes: Vec<u8> = line
-                    .iter()
-                    .flatten()
-                    .flat_map(|v| v.to_le_bytes())
-                    .collect();
-                let from = at + j * row;
-                range
-                    .slice(from..from + bytes.len())
-                    .copy_from_slice(&bytes);
-            }
-            at += row * layer.height as usize;
-            layer.rgba = Vec::new();
-            layers.push(layer);
-        }
+        layers = pack_layers(drawn, boxes.len(), |at, line| {
+            write_rgba_view(line, &mut range, at);
+        });
     }
     buffer.unmap();
     (buffer, layers)
@@ -1706,36 +2309,38 @@ fn image_codes(i: Imaged) -> [f64; 2] {
     [edges, sampling]
 }
 
-fn softened(gpu: &Gpu, inks: Inks, pictures: &[Option<&Texture>]) -> Option<Lettered> {
-    if inks.sharp() {
-        return inks.drawn().next().map(|inked| lettered(gpu, inked));
-    }
+struct SoftOutput {
+    back: Option<Texture>,
+    at: (u32, u32),
+    size: (u32, u32),
+}
+
+fn soft_composite_into(
+    gpu: &Gpu,
+    soft: &mut SoftScratch,
+    inks: Inks,
+    pictures: &[Option<&Texture>],
+    target: Option<&Texture>,
+    encoder: &mut wgpu::CommandEncoder,
+) -> Option<SoftOutput> {
     let all = inks.bounds()?;
     let size = (all[2] - all[0], all[3] - all[1]);
-    let back = Texture::new(gpu, size);
-    let out = Texture::new(gpu, size);
+    let owned_back = target.is_none().then(|| Texture::new(gpu, size));
     let largest = inks.largest();
-    let sharp = Texture::new(gpu, largest);
-    let pair = [0, 1].map(|_| Texture::new(gpu, largest));
-    let colored = inks.imaged().then(|| Texture::new(gpu, largest));
     let boxes: Vec<[u32; 4]> = inks.boxes().collect();
+    let batches = batched(&boxes);
+    let single_batch = batches.len() == 1;
+    let imaged = inks.imaged();
     let mut drawn = inks.drawn();
-    let mut done: Option<wgpu::SubmissionIndex> = None;
-    for (b, batch) in batched(&boxes).into_iter().enumerate() {
-        if let Some(index) = done.take() {
-            let _ = gpu.device.poll(wgpu::PollType::Wait {
-                submission_index: Some(index),
-                timeout: None,
-            });
-        }
-        let (buffer, layers) = staged(gpu, &mut drawn, &boxes[batch]);
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    for (b, batch) in batches.iter().enumerate() {
+        let (buffer, layers) = staged(gpu, soft, &mut drawn, &boxes[batch.clone()], single_batch);
+        let out = SoftScratch::reuse_texture(&mut soft.out, gpu, size);
+        let sharp = SoftScratch::reuse_texture(&mut soft.sharp, gpu, largest);
+        let pair = SoftScratch::reuse_pair(&mut soft.pair, gpu, largest);
+        let colored = imaged.then(|| SoftScratch::reuse_texture(&mut soft.colored, gpu, largest));
+        let back = target.or(owned_back.as_ref()).expect("target or owned");
         if b == 0 {
-            drop(begin(
-                &mut encoder,
-                &back.view,
-                Some(wgpu::Color::TRANSPARENT),
-            ));
+            drop(begin(encoder, &back.view, Some(wgpu::Color::TRANSPARENT)));
         }
         let mut offset = 0_u64;
         for inked in layers {
@@ -1758,7 +2363,7 @@ fn softened(gpu: &Gpu, inks: Inks, pictures: &[Option<&Texture>]) -> Option<Lett
                 region,
             );
             offset += u64::from(row) * u64::from(inked.height);
-            let start = match (inked.image, &colored) {
+            let start = match (inked.image, colored) {
                 (Some((k, image)), Some(colored)) => {
                     let Some(picture) = pictures.get(k).copied().flatten() else {
                         continue;
@@ -1775,16 +2380,10 @@ fn softened(gpu: &Gpu, inks: Inks, pictures: &[Option<&Texture>]) -> Option<Lett
                         cells: None,
                     };
                     let step = (&gpu.blur().image_fill, &bytes[..]);
-                    draw_step_in(
-                        gpu,
-                        step,
-                        views,
-                        (&colored.view, Some(within)),
-                        &mut encoder,
-                    );
+                    draw_step_in(gpu, step, views, (&colored.view, Some(within)), encoder);
                     colored
                 }
-                _ => &sharp,
+                _ => sharp,
             };
             let [across, down, gain, blend] = inked.soft;
             let ways: Vec<(Pass, bool)> = (passes([across; 4]).into_iter())
@@ -1801,7 +2400,7 @@ fn softened(gpu: &Gpu, inks: Inks, pictures: &[Option<&Texture>]) -> Option<Lett
                 true => start,
                 false => {
                     drop(begin(
-                        &mut encoder,
+                        encoder,
                         &pair[0].view,
                         Some(wgpu::Color::TRANSPARENT),
                     ));
@@ -1812,7 +2411,7 @@ fn softened(gpu: &Gpu, inks: Inks, pictures: &[Option<&Texture>]) -> Option<Lett
                     );
                     let none = ([0.0; 4], [0.0; 4]);
                     let between = (&pair[0], &pair[1]);
-                    blurred_between(gpu, (&ways, BORDER_BLACK), none, between, &mut encoder)
+                    blurred_between(gpu, (&ways, BORDER_BLACK), none, between, encoder)
                 }
             };
             let mut bytes = float_bytes(&[gain, blend, 0.0, 0.0]);
@@ -1825,7 +2424,7 @@ fn softened(gpu: &Gpu, inks: Inks, pictures: &[Option<&Texture>]) -> Option<Lett
                 cells: None,
             };
             let step = (&gpu.blur().soft_over, &bytes[..]);
-            draw_step_in(gpu, step, views, (&out.view, Some(at)), &mut encoder);
+            draw_step_in(gpu, step, views, (&out.view, Some(at)), encoder);
             let corner = wgpu::Origin3d {
                 x: at[0],
                 y: at[1],
@@ -1839,34 +2438,74 @@ fn softened(gpu: &Gpu, inks: Inks, pictures: &[Option<&Texture>]) -> Option<Lett
             };
             encoder.copy_texture_to_texture(spot(&out.texture), spot(&back.texture), region);
         }
-        done = Some(gpu.submit([encoder.finish()]));
+        if !single_batch && b + 1 < batches.len() {
+            let fresh = gpu.device.create_command_encoder(&Default::default());
+            let done = std::mem::replace(encoder, fresh);
+            gpu.submit([done.finish()]);
+        }
     }
-    Some(Lettered {
-        texture: back,
+    Some(SoftOutput {
+        back: owned_back,
         at: (all[0], all[1]),
+        size,
     })
 }
 
-fn lettered_into(made: &Lettered, to: &Texture, encoder: &mut wgpu::CommandEncoder) {
+fn softened(
+    gpu: &Gpu,
+    soft: &mut SoftScratch,
+    inks: Inks,
+    pictures: &[Option<&Texture>],
+    encoder: &mut wgpu::CommandEncoder,
+) -> Option<Lettered> {
+    if inks.sharp() {
+        return inks
+            .drawn()
+            .next()
+            .map(|inked| lettered(gpu, inked, &mut soft.upload));
+    }
+    let out = soft_composite_into(gpu, soft, inks, pictures, None, encoder)?;
+    Some(Lettered {
+        texture: out.back.expect("owned"),
+        at: out.at,
+        size: out.size,
+    })
+}
+
+fn copy_lettered_into(
+    src: &Texture,
+    at: (u32, u32),
+    size: (u32, u32),
+    to: &Texture,
+    encoder: &mut wgpu::CommandEncoder,
+) {
     encoder.copy_texture_to_texture(
-        made.texture.texture.as_image_copy(),
+        src.texture.as_image_copy(),
         wgpu::TexelCopyTextureInfo {
             texture: &to.texture,
             mip_level: 0,
             origin: wgpu::Origin3d {
-                x: made.at.0,
-                y: made.at.1,
+                x: at.0,
+                y: at.1,
                 z: 0,
             },
             aspect: wgpu::TextureAspect::All,
         },
-        made.texture.texture.size(),
+        wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
     );
+}
+
+fn lettered_into(made: &Lettered, to: &Texture, encoder: &mut wgpu::CommandEncoder) {
+    copy_lettered_into(&made.texture, made.at, made.size, to, encoder);
 }
 
 fn letters_into(
     gpu: &Gpu,
-    letters: &mut Letters,
+    worked: &mut Worked,
     (inking, to, pictures): (&Inking, &Texture, &[Option<&Texture>]),
     encoder: &mut wgpu::CommandEncoder,
 ) {
@@ -1876,25 +2515,52 @@ fn letters_into(
         .map(|e| Lettering::of(&inking.text, e, (size.width, size.height)))
         .collect();
     if key.iter().any(Lettering::imaged) {
-        let fresh = gpu.device.create_command_encoder(&Default::default());
-        let done = std::mem::replace(encoder, fresh);
-        gpu.submit([done.finish()]);
-        let inks = crate::burn::inked(&key, REACH);
-        if let Some(made) = inks.and_then(|inks| softened(gpu, inks, pictures)) {
-            lettered_into(&made, to, encoder);
+        let Some(inks) = crate::burn::inked(&key, REACH) else {
+            return;
+        };
+        if inks.sharp() {
+            if let Some(made) = inks
+                .drawn()
+                .next()
+                .map(|inked| lettered(gpu, inked, &mut worked.soft.upload))
+            {
+                lettered_into(&made, to, encoder);
+            }
+            return;
         }
+        let Some(all) = inks.bounds() else {
+            return;
+        };
+        let bounds_size = (all[2] - all[0], all[3] - all[1]);
+        let back = worked.soft.back.take();
+        let back = match back {
+            Some(t)
+                if t.texture.width() >= bounds_size.0 && t.texture.height() >= bounds_size.1 =>
+            {
+                t
+            }
+            _ => Texture::new(gpu, bounds_size),
+        };
+        let done = soft_composite_into(gpu, &mut worked.soft, inks, pictures, Some(&back), encoder);
+        if let Some(out) = done {
+            copy_lettered_into(&back, out.at, out.size, to, encoder);
+        }
+        worked.soft.back = Some(back);
         return;
     }
-    if !letters.contains(&key) {
-        let made = crate::burn::inked(&key, REACH).and_then(|inks| softened(gpu, inks, &[]));
+    if !worked.letters.contains(&key) {
+        let made = crate::burn::inked(&key, REACH)
+            .and_then(|inks| softened(gpu, &mut worked.soft, inks, &[], encoder));
         let pixels = made.as_ref().map_or(0, |m| {
             let s = m.texture.texture.size();
             (s.width * s.height) as usize
         });
-        letters.insert(key.clone(), made, pixels * 16 + LETTERS_ENTRY_BYTES);
-        letters.fit(LETTERS_BYTES);
+        worked
+            .letters
+            .insert(key.clone(), made, pixels * 16 + LETTERS_ENTRY_BYTES);
+        worked.letters.fit(LETTERS_BYTES);
     }
-    if let Some(Some(made)) = letters.get(&key) {
+    if let Some(Some(made)) = worked.letters.get(&key) {
         lettered_into(made, to, encoder);
     }
 }
@@ -1951,6 +2617,11 @@ impl Composer {
         let on = (canvas, &mut self.registers);
         run(gpu, on, (scratch, &mut self.worked), program, encoder);
     }
+
+    pub(super) fn submitted(&mut self) {
+        self.worked.storage.reset();
+        self.worked.soft.reset();
+    }
 }
 
 fn run(
@@ -1995,7 +2666,7 @@ fn run(
                     true => None,
                     false => {
                         let room = mask_room(gpu, &mut worked.masks, size);
-                        let made = (scratch, room, &mut worked.padded);
+                        let made = (scratch, room, &mut worked.padded, &mut worked.storage);
                         Some(mask_made(gpu, made, (&merging.masks, picture), encoder))
                     }
                 };
@@ -2027,11 +2698,11 @@ fn run(
                     .map(|&i| i.then(|| from.next().map(|&k| at(k))).flatten())
                     .collect();
                 let inking = (&**text, to, &pictures[..]);
-                letters_into(gpu, &mut worked.letters, inking, encoder);
+                letters_into(gpu, worked, inking, encoder);
             }
             Op::Make(making) => {
                 let maps: Vec<&Texture> = stage.from.iter().map(|&k| at(k)).collect();
-                made_into(gpu, (making, to, &scratch[0], &maps), encoder);
+                made_into(gpu, worked, (making, to, &scratch[0], &maps), encoder);
             }
         }
     }
@@ -2055,7 +2726,7 @@ pub(super) struct Blurred {
 }
 
 impl Blurred {
-    pub(super) fn sized(&mut self, size: (u32, u32), frame: (u32, u32), n: usize) {
+    pub(super) fn sized(&mut self, gpu: &Gpu, size: (u32, u32), frame: (u32, u32), n: usize) {
         if self.size != size {
             self.size = size;
             self.scratch = None;
@@ -2063,6 +2734,7 @@ impl Blurred {
             self.worked = Worked::default();
             self.layers.clear();
             self.masks.clear();
+            gpu.clear_bind_caches();
         }
         let part = |drawn: u32, whole: u32| (f64::from(drawn) / f64::from(whole.max(1))).min(1.0);
         self.worked.shrink = [part(size.0, frame.0), part(size.1, frame.1)];
@@ -2072,10 +2744,50 @@ impl Blurred {
         self.worked.mattes.resize_with(n, Vec::new);
     }
 
+    pub(super) fn submitted(&mut self) {
+        self.worked.storage.reset();
+        self.worked.soft.reset();
+    }
+
     pub(super) fn make_scratch(&mut self, gpu: &Gpu) {
         let size = self.size;
         self.scratch
             .get_or_insert_with(|| [Texture::new(gpu, size), Texture::new(gpu, size)]);
+    }
+
+    pub(super) fn canvas_bind(
+        &mut self,
+        gpu: &Gpu,
+        canvas: &Texture,
+        placing: &Placing,
+        (mode, adds): (f64, f64),
+        kernel: u32,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> PictureBind {
+        let size = canvas.texture.size();
+        let at = (size.width, size.height);
+        let bounds = [0, 0, self.size.0 as i32, self.size.1 as i32];
+        let max_tex = gpu.device.limits().max_texture_dimension_2d;
+        let spec =
+            ResampleSpec::of_level(&placing.level, at, bounds, (kernel, 0, 0, false), max_tex);
+        let (view, bind_kernel, origin) = match spec {
+            Some(ref spec) => {
+                let tex = self
+                    .worked
+                    .resampler
+                    .resample(gpu, &canvas.view, spec, encoder);
+                (&tex.view, kernel | PRE_RESAMPLED, spec.origin)
+            }
+            None => (&canvas.view, kernel, [0, 0]),
+        };
+        levels_bind_at(
+            gpu,
+            view,
+            &placing.level,
+            [1.0, mode, adds, 6.0],
+            (size, bind_kernel),
+            origin,
+        )
     }
 
     pub(super) fn canvas_effects(
@@ -2085,11 +2797,11 @@ impl Blurred {
         (placing, effects, kernel): (&Placing, &[Working], u32),
         encoder: &mut wgpu::CommandEncoder,
     ) {
+        let cut = self.canvas_bind(gpu, canvas, placing, (0.0, 0.0), kernel, encoder);
         let scratch = self
             .scratch
             .as_ref()
             .expect("made for the effects of a mix");
-        let cut = canvas_bind(gpu, canvas, placing, (0.0, 0.0), kernel);
         add(gpu, &scratch[0].view, &cut, encoder);
         encoder.copy_texture_to_texture(
             scratch[0].texture.as_image_copy(),
@@ -2122,8 +2834,8 @@ impl Blurred {
         if !placing.composed.is_plain() {
             self.composed(gpu, adj, &placing.composed, encoder);
         }
+        let cut = self.canvas_bind(gpu, adj, placing, (0.0, 0.0), kernel, encoder);
         let scratch = self.scratch.as_ref().expect("made for an adjustment clip");
-        let cut = canvas_bind(gpu, adj, placing, (0.0, 0.0), kernel);
         add(gpu, &scratch[0].view, &cut, encoder);
         encoder.copy_texture_to_texture(
             scratch[0].texture.as_image_copy(),
@@ -2240,7 +2952,7 @@ impl Blurred {
         &mut self,
         gpu: &Gpu,
         i: usize,
-        drawn: &wgpu::BindGroup,
+        drawn: &PictureBind,
         effects: &[Working],
         encoder: &mut wgpu::CommandEncoder,
     ) -> &wgpu::TextureView {
@@ -2279,7 +2991,24 @@ impl Blurred {
             height: at.1,
             depth_or_array_layers: 1,
         };
-        let bind = levels_bind(gpu, from, &level, [1.0, 0.0, 0.0, 6.0], (read, kernel));
+        let bounds = [0, 0, size.0 as i32, size.1 as i32];
+        let max_tex = gpu.device.limits().max_texture_dimension_2d;
+        let spec = ResampleSpec::of_level(&level, at, bounds, (kernel, 0, 0, false), max_tex);
+        let (view, bind_kernel, origin) = match spec {
+            Some(ref spec) => {
+                let tex = self.worked.resampler.resample(gpu, from, spec, encoder);
+                (&tex.view, kernel | PRE_RESAMPLED, spec.origin)
+            }
+            None => (from, kernel, [0, 0]),
+        };
+        let bind = levels_bind_at(
+            gpu,
+            view,
+            &level,
+            [1.0, 0.0, 0.0, 6.0],
+            (read, bind_kernel),
+            origin,
+        );
         add(gpu, &own.view, &bind, encoder);
         &own.view
     }
@@ -2288,7 +3017,7 @@ impl Blurred {
         &mut self,
         gpu: &Gpu,
         i: usize,
-        (drawn, placing): (&wgpu::BindGroup, &Placing),
+        (drawn, placing): (&PictureBind, &Placing),
         (effects, live): (&[Working], &[Working]),
         encoder: &mut wgpu::CommandEncoder,
     ) -> (&wgpu::TextureView, &wgpu::TextureView, f64) {
@@ -2333,15 +3062,10 @@ impl Blurred {
     }
 }
 
-fn add(
-    gpu: &Gpu,
-    to: &wgpu::TextureView,
-    drawn: &wgpu::BindGroup,
-    encoder: &mut wgpu::CommandEncoder,
-) {
+fn add(gpu: &Gpu, to: &wgpu::TextureView, drawn: &PictureBind, encoder: &mut wgpu::CommandEncoder) {
     let mut pass = begin(encoder, to, Some(wgpu::Color::TRANSPARENT));
     pass.set_pipeline(&gpu.adding);
-    pass.set_bind_group(0, drawn, &[]);
+    drawn.set(&mut pass);
     pass.draw(0..3, 0..1);
 }
 
@@ -2386,46 +3110,75 @@ fn draw_step_in(
     (to, within): (&wgpu::TextureView, Option<[u32; 4]>),
     encoder: &mut wgpu::CommandEncoder,
 ) {
-    let params = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("vidcut blur"),
-        size: bytes.len() as u64,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    gpu.queue.write_buffer(&params, 0, bytes);
-    let texture = |binding, view| wgpu::BindGroupEntry {
-        binding,
-        resource: wgpu::BindingResource::TextureView(view),
+    let pipes = gpu.blur();
+    let bind_size = if bytes.len() as u64 <= BLUR_SMALL_BIND {
+        BLUR_SMALL_BIND
+    } else {
+        BLUR_LARGE_BIND.max(bytes.len() as u64)
     };
-    let mut entries = vec![
-        wgpu::BindGroupEntry {
-            binding: 0,
-            resource: params.as_entire_binding(),
-        },
-        texture(1, views.source),
-        texture(2, views.start),
-        texture(14, views.second),
-        texture(15, views.mask),
-    ];
-    entries.extend(views.cells.map(|buffer| wgpu::BindGroupEntry {
-        binding: 3,
-        resource: buffer.as_entire_binding(),
-    }));
-    let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("vidcut blur"),
-        layout: if views.cells.is_some() {
-            &gpu.blur().reading
-        } else {
-            &gpu.blur().layout
-        },
-        entries: &entries,
-    });
+    let (params, offset, rotated) = pipes
+        .ring
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .write(&gpu.device, &gpu.queue, "vidcut blur", bytes, bind_size);
+    let key: StepBindKey = (
+        params.clone(),
+        bind_size,
+        views.source.clone(),
+        views.start.clone(),
+        views.second.clone(),
+        views.mask.clone(),
+        views.cells.cloned(),
+    );
+    let mut cache = pipes.binds.lock().unwrap_or_else(PoisonError::into_inner);
+    if rotated {
+        cache.clear();
+    }
+    let bind = match cache.get(&key) {
+        Some(bind) => bind.clone(),
+        None => {
+            let texture = |binding, view| wgpu::BindGroupEntry {
+                binding,
+                resource: wgpu::BindingResource::TextureView(view),
+            };
+            let mut entries = vec![
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &params,
+                        offset: 0,
+                        size: std::num::NonZeroU64::new(bind_size),
+                    }),
+                },
+                texture(1, views.source),
+                texture(2, views.start),
+                texture(14, views.second),
+                texture(15, views.mask),
+            ];
+            entries.extend(views.cells.map(|buffer| wgpu::BindGroupEntry {
+                binding: 3,
+                resource: buffer.as_entire_binding(),
+            }));
+            let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("vidcut blur"),
+                layout: if views.cells.is_some() {
+                    &pipes.reading
+                } else {
+                    &pipes.layout
+                },
+                entries: &entries,
+            });
+            cache.insert(key, bind.clone());
+            bind
+        }
+    };
+    drop(cache);
     let mut drawing = begin(encoder, to, None);
     if let Some([x, y, w, h]) = within {
         drawing.set_scissor_rect(x, y, w, h);
     }
     drawing.set_pipeline(pipeline);
-    drawing.set_bind_group(0, &bind, &[]);
+    drawing.set_bind_group(0, &bind, &[offset]);
     drawing.draw(0..3, 0..1);
 }
 
@@ -2780,6 +3533,7 @@ fn curve_blur(s: &Shaped) -> f64 {
 
 fn curves_blurred<'a>(
     gpu: &Gpu,
+    storage: &mut StoragePool,
     (soft, spot): (&[&Shaped], &Spot),
     scratch: &'a [Texture; 2],
     encoder: &mut wgpu::CommandEncoder,
@@ -2787,7 +3541,7 @@ fn curves_blurred<'a>(
     let size = scratch[0].texture.size();
     let size = (size.width, size.height);
     let (floats, start) = window_cells(soft, &|_| NO_CHANNEL);
-    let buffer = cells_buffer(gpu, &floats);
+    let buffer = cells_buffer(gpu, storage, &floats);
     let how = (false, true, KeyOutput::default());
     let bytes = window_bytes(spot, (soft.len(), start), how);
     let views = Views {
@@ -2834,7 +3588,7 @@ fn key_into(
     gpu: &Gpu,
     to: &Texture,
     (keying, spot): (&Keying, &Spot),
-    (scratch, spare): (&[Texture; 2], &mut Spare),
+    (scratch, spare, storage): (&[Texture; 2], &mut Spare, &mut StoragePool),
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let shaped = keying.shaped(spot.frame);
@@ -2851,14 +3605,14 @@ fn key_into(
         let soft: Vec<&Shaped> = (part.iter().copied())
             .filter(|s| curve_blur(s) > 0.0)
             .collect();
-        let curves =
-            (!soft.is_empty()).then(|| curves_blurred(gpu, (&soft, spot), scratch, encoder));
+        let curves = (!soft.is_empty())
+            .then(|| curves_blurred(gpu, storage, (&soft, spot), scratch, encoder));
         let channel = |i: usize| match curve_blur(part[i]) > 0.0 {
             true => (part[..i].iter().filter(|s| curve_blur(s) > 0.0)).count() as f64,
             false => NO_CHANNEL,
         };
         let (floats, start) = window_cells(&part, &channel);
-        let buffer = cells_buffer(gpu, &floats);
+        let buffer = cells_buffer(gpu, storage, &floats);
         let ends = j + 1 == runs.len();
         let how = (state.is_some(), ends, keying.output);
         let bytes = window_bytes(spot, (part.len(), start), how);
@@ -2926,6 +3680,7 @@ fn key_fold_into(
 
 fn key_qualify_into(
     gpu: &Gpu,
+    storage: &mut StoragePool,
     (from, to): (&Texture, &Texture),
     how: &Qualifying,
     encoder: &mut wgpu::CommandEncoder,
@@ -2939,7 +3694,25 @@ fn key_qualify_into(
     let [r, g, b] = QUALIFIER_LUMA;
     let [cr, cb] = QUALIFIER_CHROMA;
     let [one, two, three] = q.parts();
-    let rgb = q.mode == QualifierMode::Rgb;
+    let (mode_x, space_3d, stroke_count, luma_only, strokes_data) = match q.mode {
+        QualifierMode::Rgb => (1.0, 0.0, 0.0, 0.0, Vec::new()),
+        QualifierMode::ThreeD => {
+            let (count, data) = q.pack_three_d_strokes();
+            (
+                2.0,
+                f64::from(q.space_3d.code()),
+                f64::from(count),
+                flag(q.mode_3d == vidcut_core::model::Qualifier3dMode::Luma),
+                data,
+            )
+        }
+        QualifierMode::Hsl | QualifierMode::Lum => (0.0, 0.0, 0.0, 0.0, Vec::new()),
+    };
+    let owned = (!strokes_data.is_empty()).then(|| {
+        let cells: Vec<u8> = strokes_data.iter().flat_map(|v| v.to_le_bytes()).collect();
+        storage.upload(gpu, "vidcut qualifier strokes", &cells)
+    });
+    let buffer = owned.as_ref().unwrap_or(&gpu.blur().empty_strokes);
     let mut values = Vec::with_capacity(44);
     values.extend_from_slice(&hue);
     values.extend_from_slice(&sat);
@@ -2951,19 +3724,54 @@ fn key_qualify_into(
     for edges in q.rgb_edges() {
         values.extend_from_slice(&edges);
     }
-    values.extend_from_slice(&[flag(rgb), 0.0, 0.0, 0.0]);
+    values.extend_from_slice(&[mode_x, space_3d, stroke_count, luma_only]);
     let bytes = float_bytes(&values);
+    let views = Views {
+        cells: Some(buffer),
+        ..Views::same(&from.view)
+    };
     draw_step(
         gpu,
         (&gpu.blur().key_qualify, &bytes[..]),
-        Views::same(&from.view),
+        views,
         &to.view,
+        encoder,
+    );
+}
+
+pub(super) fn wipe_into(
+    gpu: &Gpu,
+    (live, still, to): (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView),
+    (dst_size, still_size): ((u32, u32), (u32, u32)),
+    wipe: vidcut_core::model::WipeParams,
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let bytes = float_bytes(&[
+        f64::from(wipe.style.code()),
+        wipe.position,
+        wipe.angle.to_radians(),
+        flag(wipe.invert),
+        wipe.box_rect[0],
+        wipe.box_rect[1],
+        wipe.box_rect[2],
+        wipe.box_rect[3],
+        f64::from(dst_size.0),
+        f64::from(dst_size.1),
+        f64::from(still_size.0),
+        f64::from(still_size.1),
+    ]);
+    draw_step(
+        gpu,
+        (&gpu.blur().wipe, &bytes[..]),
+        Views::with(live, still),
+        to,
         encoder,
     );
 }
 
 fn mask_into(
     gpu: &Gpu,
+    storage: &mut StoragePool,
     to: &Texture,
     (masking, spot): (&Masking, &Spot),
     scratch: &Texture,
@@ -2980,13 +3788,7 @@ fn mask_into(
     if cells.is_empty() {
         cells.extend(0f32.to_le_bytes());
     }
-    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("vidcut masks"),
-        size: cells.len() as u64,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    gpu.queue.write_buffer(&buffer, 0, &cells);
+    let buffer = storage.upload(gpu, "vidcut masks", &cells);
     let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = spot.map;
     let [w, h] = spot.frame;
     let count = maps.len() as f64;
@@ -3246,7 +4048,12 @@ fn pass_into(
     gpu: &Gpu,
     pass: &GradePass,
     at: &[&Texture],
-    (scratch, spare, mattes): (&[Texture; 2], &mut Spare, &[MatteTexture]),
+    (scratch, spare, mattes, storage): (
+        &[Texture; 2],
+        &mut Spare,
+        &[MatteTexture],
+        &mut StoragePool,
+    ),
     (blend, spot): (f64, &Spot),
     encoder: &mut wgpu::CommandEncoder,
 ) {
@@ -3255,7 +4062,13 @@ fn pass_into(
             matte_into(gpu, at[*to], (media, *alpha), (mattes, spot), encoder);
         }
         GradePass::Key { to, keying } => {
-            key_into(gpu, at[*to], (keying, spot), (scratch, spare), encoder);
+            key_into(
+                gpu,
+                at[*to],
+                (keying, spot),
+                (scratch, spare, storage),
+                encoder,
+            );
         }
         GradePass::KeyFold {
             to,
@@ -3267,9 +4080,9 @@ fn pass_into(
             from,
             to,
             qualifying,
-        } => key_qualify_into(gpu, (at[*from], at[*to]), qualifying, encoder),
+        } => key_qualify_into(gpu, storage, (at[*from], at[*to]), qualifying, encoder),
         GradePass::Mask { to, masking } => {
-            mask_into(gpu, at[*to], (masking, spot), &scratch[0], encoder);
+            mask_into(gpu, storage, at[*to], (masking, spot), &scratch[0], encoder);
         }
         GradePass::KeyBlur { on, blur } => {
             key_blur_into(gpu, at[*on], (*blur, spot), &scratch[0], encoder);
@@ -3320,6 +4133,37 @@ fn pass_into(
             let how = (grading.as_ref(), blend * k, map);
             grade_into(gpu, at[*on], (scratch, spare), how, encoder);
         }
+        GradePass::Despill {
+            on,
+            color,
+            amount,
+            key,
+        } => {
+            let (k, map) = key_parts(key, at);
+            let bytes = float_bytes(&[
+                color[0],
+                color[1],
+                color[2],
+                *amount,
+                blend * k,
+                flag(map.is_some()),
+                0.0,
+                0.0,
+            ]);
+            let views = Views::with(&at[*on].view, map.unwrap_or(&at[*on].view));
+            draw_step(
+                gpu,
+                (&gpu.blur().key_despill, &bytes[..]),
+                views,
+                &scratch[0].view,
+                encoder,
+            );
+            encoder.copy_texture_to_texture(
+                scratch[0].texture.as_image_copy(),
+                at[*on].texture.as_image_copy(),
+                at[*on].texture.size(),
+            );
+        }
         GradePass::Parallel { on, change, base } => mix_into(
             gpu,
             at[*on],
@@ -3365,7 +4209,12 @@ fn pass_into(
 fn graded_into(
     gpu: &Gpu,
     own: &Texture,
-    (scratch, spare, mattes): (&[Texture; 2], &mut Spare, &[MatteTexture]),
+    (scratch, spare, mattes, storage): (
+        &[Texture; 2],
+        &mut Spare,
+        &[MatteTexture],
+        &mut StoragePool,
+    ),
     (graded, effect, spot): (&Graded, &Working, &Spot),
     encoder: &mut wgpu::CommandEncoder,
 ) {
@@ -3375,7 +4224,14 @@ fn graded_into(
     let at: Vec<&Texture> = std::iter::once(own).chain(&taken).collect();
     for pass in &graded.passes {
         let how = (effect.blend, spot);
-        pass_into(gpu, pass, &at, (scratch, &mut *spare, mattes), how, encoder);
+        pass_into(
+            gpu,
+            pass,
+            &at,
+            (scratch, &mut *spare, mattes, &mut *storage),
+            how,
+            encoder,
+        );
     }
     registers_back(spare, size, taken);
 }
@@ -3446,7 +4302,12 @@ fn tap_into(
 pub(super) fn tapped_into(
     gpu: &Gpu,
     own: &Texture,
-    (scratch, spare, mattes): (&[Texture; 2], &mut Spare, &[MatteTexture]),
+    (scratch, spare, mattes, storage): (
+        &[Texture; 2],
+        &mut Spare,
+        &[MatteTexture],
+        &mut StoragePool,
+    ),
     (graded, back, frame): (&Graded, &[f64; 8], [f64; 2]),
     (atlas, places): (&wgpu::Texture, &[(u32, u32)]),
     encoder: &mut wgpu::CommandEncoder,
@@ -3467,7 +4328,7 @@ pub(super) fn tapped_into(
                 gpu,
                 pass,
                 &at,
-                (scratch, &mut *spare, mattes),
+                (scratch, &mut *spare, mattes, &mut *storage),
                 (1.0, &spot),
                 encoder,
             );
@@ -3614,7 +4475,7 @@ fn effects_into(
             true => None,
             false => {
                 let room = mask_room(gpu, &mut worked.masks, size);
-                let made = (scratch, room, &mut worked.padded);
+                let made = (scratch, room, &mut worked.padded, &mut worked.storage);
                 Some(mask_made(gpu, made, (&effect.masks, picture), encoder))
             }
         };
@@ -3637,7 +4498,7 @@ fn effects_into(
                     .mattes
                     .get(worked.layer)
                     .map_or(&[][..], Vec::as_slice);
-                let room = (scratch, &mut worked.spare, mattes);
+                let room = (scratch, &mut worked.spare, mattes, &mut worked.storage);
                 graded_into(gpu, own, room, (graded.as_ref(), effect, &spot), encoder);
                 continue;
             }
@@ -3688,14 +4549,18 @@ pub(super) fn opened(placing: &Placing) -> Placing {
     out
 }
 
-fn levels_bind(
+fn levels_bind_at(
     gpu: &Gpu,
     view: &wgpu::TextureView,
     level: &Level,
     [opacity, mode, adds, made]: [f64; 4],
     (size, kernel): (wgpu::Extent3d, u32),
-) -> wgpu::BindGroup {
-    let levels = super::level_floats(Some(level));
+    origin: [i32; 2],
+) -> PictureBind {
+    let mut levels = super::level_floats(Some(level));
+    let tail = levels.len() - 4;
+    levels[tail + 1] = f64::from(origin[0]);
+    levels[tail + 2] = f64::from(origin[1]);
     let mut floats = vec![0.0_f64; super::PARAMS / 4 - levels.len()];
     floats[4..6].copy_from_slice(&[f64::from(size.width), f64::from(size.height)]);
     floats[40..45].copy_from_slice(&[1.0, opacity, mode, adds, made]);
@@ -3705,30 +4570,14 @@ fn levels_bind(
     bytes_bind(gpu, &bytes, (view, view))
 }
 
-fn mask_bind(gpu: &Gpu, view: &wgpu::TextureView, placing: &Placing) -> wgpu::BindGroup {
-    levels_bind(
+fn mask_bind(gpu: &Gpu, view: &wgpu::TextureView, placing: &Placing) -> PictureBind {
+    levels_bind_at(
         gpu,
         view,
         &placing.level,
         [1.0, 0.0, 0.0, 4.0],
         (wgpu::Extent3d::default(), 0),
-    )
-}
-
-pub(super) fn canvas_bind(
-    gpu: &Gpu,
-    canvas: &Texture,
-    placing: &Placing,
-    (mode, adds): (f64, f64),
-    kernel: u32,
-) -> wgpu::BindGroup {
-    let made = [1.0, mode, adds, 6.0];
-    levels_bind(
-        gpu,
-        &canvas.view,
-        &placing.level,
-        made,
-        (canvas.texture.size(), kernel),
+        [0, 0],
     )
 }
 
@@ -3737,21 +4586,25 @@ pub(super) fn shown_bind(
     views: (&wgpu::TextureView, &wgpu::TextureView),
     placed: [f64; 4],
     made: [f64; 4],
-) -> wgpu::BindGroup {
+) -> PictureBind {
     let mut floats = vec![0.0_f64; super::PARAMS / 4];
     floats[40..44].copy_from_slice(&placed);
     floats[44..48].copy_from_slice(&made);
     picture_bind(gpu, &floats, views)
 }
 
-pub(super) fn whole_bind(
+pub(super) fn whole_bind_at(
     gpu: &Gpu,
     view: &wgpu::TextureView,
     (w, h): (u32, u32),
     level: Level,
     kernel: u32,
-) -> wgpu::BindGroup {
-    let levels = super::level_floats(Some(&level));
+    origin: [i32; 2],
+) -> PictureBind {
+    let mut levels = super::level_floats(Some(&level));
+    let tail = levels.len() - 4;
+    levels[tail + 1] = f64::from(origin[0]);
+    levels[tail + 2] = f64::from(origin[1]);
     let mut floats = vec![0.0_f64; super::PARAMS / 4 - levels.len()];
     floats[4..6].copy_from_slice(&[f64::from(w), f64::from(h)]);
     floats[40..42].copy_from_slice(&[1.0, 1.0]);
@@ -3772,45 +4625,16 @@ fn picture_bind(
     gpu: &Gpu,
     floats: &[f64],
     views: (&wgpu::TextureView, &wgpu::TextureView),
-) -> wgpu::BindGroup {
+) -> PictureBind {
     bytes_bind(gpu, &float_bytes(floats), views)
 }
 
 fn bytes_bind(
     gpu: &Gpu,
     bytes: &[u8],
-    (color, alpha): (&wgpu::TextureView, &wgpu::TextureView),
-) -> wgpu::BindGroup {
-    let params = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("vidcut blurred"),
-        size: bytes.len() as u64,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    gpu.queue.write_buffer(&params, 0, bytes);
-    let texture = |binding, view| wgpu::BindGroupEntry {
-        binding,
-        resource: wgpu::BindingResource::TextureView(view),
-    };
-    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("vidcut blurred"),
-        layout: &gpu.layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: params.as_entire_binding(),
-            },
-            texture(1, color),
-            texture(2, color),
-            texture(3, color),
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::Sampler(&gpu.sampler),
-            },
-            texture(7, color),
-            texture(8, alpha),
-        ],
-    })
+    views: (&wgpu::TextureView, &wgpu::TextureView),
+) -> PictureBind {
+    gpu.picture_bind(bytes, views)
 }
 
 #[cfg(test)]
@@ -3963,5 +4787,73 @@ mod tests {
             ),
             ((32, 0, 2, 2), (56, 0, 3, 2))
         );
+    }
+
+    #[test]
+    fn separable_resample_skips_rotated_and_tilted_levels() {
+        let mut rotated = vidcut_core::place::Level::centered((3840, 2160), (1920, 1080));
+        rotated.back[1] = 1e-4;
+        let mut tilted = vidcut_core::place::Level::centered((3840, 2160), (1920, 1080));
+        tilted.back[6] = 1e-4;
+        let how = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
+        let bounds = [0, 0, 1920, 1080];
+        assert_eq!(
+            (
+                super::ResampleSpec::of_level(&rotated, (3840, 2160), bounds, how, 8192).is_some(),
+                super::ResampleSpec::of_level(&tilted, (3840, 2160), bounds, how, 8192).is_some(),
+            ),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn separable_resample_skips_unscaled_whole_pixel_rect() {
+        let how = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
+        let whole = super::ResampleSpec::of_rect(
+            [0.0, 0.0, 1920.0, 1080.0],
+            (1920, 1080),
+            (1920, 1080),
+            how,
+            8192,
+        );
+        let shifted = super::ResampleSpec::of_rect(
+            [0.25, 0.0, 1920.0, 1080.0],
+            (1920, 1080),
+            (1920, 1080),
+            how,
+            8192,
+        );
+        assert_eq!((whole.is_some(), shifted.is_some()), (false, true));
+    }
+
+    #[test]
+    fn separable_resample_rejects_odd_mip_dimensions() {
+        let level = vidcut_core::place::Level::centered((1921, 1081), (192, 108));
+        let how = (super::super::RESIZE | super::super::WIDENS, 4, 0, false);
+        let spec = super::ResampleSpec::of_level(&level, (1921, 1081), [0, 0, 192, 108], how, 8192);
+        assert!(spec.is_none());
+    }
+
+    #[test]
+    fn separable_resample_clips_flipped_level_to_destination_box() {
+        let mut level = vidcut_core::place::Level::centered((400, 200), (200, 100));
+        level.back = [-1.0 / 100.0, 0.0, 1.5, 0.0, 1.0 / 50.0, -0.5, 0.0, 0.0];
+        let how = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
+        let spec =
+            super::ResampleSpec::of_level(&level, (400, 200), [0, 0, 200, 100], how, 8192).unwrap();
+        assert_eq!(
+            (spec.origin, spec.dst, spec.spans),
+            ([48, 23], (104, 54), [4.0, 4.0])
+        );
+    }
+
+    #[test]
+    fn write_rgba_bytes_packs_hdr_and_negative_floats() {
+        let src = [[-0.25_f32, 0.5, 1.5, 1.0]];
+        let mut dst = [0u8; 16];
+        super::write_rgba_bytes(&src, &mut dst);
+        let got: [f32; 4] =
+            std::array::from_fn(|i| f32::from_le_bytes(dst[4 * i..4 * i + 4].try_into().unwrap()));
+        assert_eq!(got, [-0.25, 0.5, 1.5, 1.0]);
     }
 }

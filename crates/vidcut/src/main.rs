@@ -23,6 +23,28 @@ fn main() -> ExitCode {
         // SAFETY: single-threaded at this point.
         unsafe { std::env::set_var("LIBVA_MESSAGING_LEVEL", "1") };
     }
+    let raw_args: Vec<String> = std::env::args().collect();
+    if raw_args.get(1).map(String::as_str) == Some(vidcut_av::plugins::SCAN_FLAG) {
+        let (Some(format), Some(target)) = (raw_args.get(2), raw_args.get(3)) else {
+            return ExitCode::from(2);
+        };
+        return match vidcut_av::plugins::run_scan_command(format, target) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if raw_args.get(1).map(String::as_str) == Some(vidcut_av::plugins::HOST_FLAG) {
+        return match vidcut_av::plugins::run_host_worker() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let cli = Cli::parse();
     vidcut_av::light::cache_in(Kind::Analysis.dir());
     let ran = run(&cli);

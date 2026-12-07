@@ -365,6 +365,9 @@ mod tests {
             .filter(|s| matches(s, "w", &Bindings::default()))
             .map(|s| s.title)
             .collect();
-        assert_eq!(found, vec!["Dynamic Trim"]);
+        assert_eq!(
+            found,
+            vec!["Dynamic Trim", "Image wipe", "Invert wipe", "Split screen"]
+        );
     }
 }

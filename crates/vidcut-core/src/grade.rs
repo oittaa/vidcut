@@ -627,7 +627,7 @@ fn key_steps(node: &GradeNode, off: &[bool]) -> Vec<(KeySource, KeyFold)> {
             if windows {
                 steps.push((KeySource::Windows, fold((1.0, 0.0, false), false)));
             }
-            let q = node.qualifier;
+            let q = &node.qualifier;
             if !q.is_usual() {
                 let how = fold((q.gain, q.offset, q.key_invert), windows && !q.mask);
                 steps.push((KeySource::Qualifier, how));
@@ -768,6 +768,12 @@ pub enum Pass {
     Correct {
         on: usize,
         grading: Box<Grading>,
+        key: Key,
+    },
+    Despill {
+        on: usize,
+        color: [f64; 3],
+        amount: f64,
         key: Key,
     },
     Parallel {
@@ -1027,13 +1033,13 @@ impl Uses {
 
     fn twice(&self, node: &GradeNode, c: &Corrector, k: usize) -> bool {
         let seen = self.kept(k) > 0 || self.tapped;
-        node.on && !c.changes_nothing() && self.over[k] > 0 && seen && self.partial(k)
+        node.on && node_changes(c, node) && self.over[k] > 0 && seen && self.partial(k)
     }
 
     fn own(&self, node: &GradeNode, k: usize) -> usize {
         match &node.tool {
             GradeTool::Corrector(c) if node.on => {
-                let own = !c.changes_nothing() && (self.twice(node, c, k) || self.over[k] == 0);
+                let own = node_changes(c, node) && (self.twice(node, c, k) || self.over[k] == 0);
                 usize::from(own) + self.over[k] + usize::from(self.tapped)
             }
             _ => 0,
@@ -1080,14 +1086,14 @@ impl Uses {
             passes.push(Pass::Key { to, keying });
             return Some(Key::Map(to));
         }
-        let q = node.qualifier;
+        let q = &node.qualifier;
         let plain = q.all_on() && q.gain == 1.0 && q.offset == 0.0 && !q.key_invert;
         if let [(KeySource::Qualifier, _)] = steps[..]
             && plain
         {
             let to = r.kept(count);
             let qualifying = Box::new(Qualifying {
-                qualifier: q,
+                qualifier: q.clone(),
                 output: Some(node.key),
             });
             passes.push(Pass::Qualify {
@@ -1113,7 +1119,7 @@ impl Uses {
                 KeySource::Qualifier => {
                     let to = r.kept(1);
                     let qualifying = Box::new(Qualifying {
-                        qualifier: q,
+                        qualifier: q.clone(),
                         output: None,
                     });
                     passes.push(Pass::Qualify {
@@ -1179,6 +1185,10 @@ impl Uses {
     }
 }
 
+fn node_changes(c: &Corrector, node: &GradeNode) -> bool {
+    !c.changes_nothing() || node.qualifier.despill_chroma().is_some()
+}
+
 fn corrected(
     (node, c, k, x): (&GradeNode, &Corrector, usize, usize),
     uses: &mut Uses,
@@ -1192,17 +1202,31 @@ fn corrected(
     }
     let key = uses.keys[k].clone();
     let none = key == Key::Flat(0.0);
-    if c.changes_nothing() || none {
+    let despill = node
+        .qualifier
+        .despill_chroma()
+        .map(|color| (color, node.qualifier.despill));
+    if !node_changes(c, node) || none {
         r.alias(k, x, uses.all[k]);
         (!none).then_some(r.holder[k])
     } else if uses.twice(node, c, k) {
         let mix = r.take(x, passes);
         let on = r.take(x, passes);
-        passes.push(Pass::Correct {
-            on,
-            grading: grading(),
-            key: Key::Flat(1.0),
-        });
+        if !c.changes_nothing() {
+            passes.push(Pass::Correct {
+                on,
+                grading: grading(),
+                key: Key::Flat(1.0),
+            });
+        }
+        if let Some((color, amount)) = despill {
+            passes.push(Pass::Despill {
+                on,
+                color,
+                amount,
+                key: Key::Flat(1.0),
+            });
+        }
         passes.push(Pass::Layer {
             on: mix,
             top: on,
@@ -1225,11 +1249,21 @@ fn corrected(
             0 => key,
             _ => Key::Flat(1.0),
         };
-        passes.push(Pass::Correct {
-            on,
-            grading: grading(),
-            key: key.clone(),
-        });
+        if !c.changes_nothing() {
+            passes.push(Pass::Correct {
+                on,
+                grading: grading(),
+                key: key.clone(),
+            });
+        }
+        if let Some((color, amount)) = despill {
+            passes.push(Pass::Despill {
+                on,
+                color,
+                amount,
+                key: key.clone(),
+            });
+        }
         r.used(&key);
         r.hold(k, on, uses.all[k]);
         Some(on)
@@ -1643,5 +1677,38 @@ impl Grading {
                 .hsl_changed()
                 .then(|| HslCurve::ALL.map(|c| hsl_table(g.hsl(c), c))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Qualifier, QualifierMode, QualifierPickOp};
+
+    #[test]
+    fn despill_only_3d_qualifier_runs_inside_key() {
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        let q = Qualifier {
+            mode: QualifierMode::ThreeD,
+            despill: 0.4,
+            ..Qualifier::default()
+        }
+        .picked_many(QualifierPickOp::Pick, vec![[0.5, 0.5]], &[[0.1, 0.8, 0.2]])
+        .unwrap();
+        g.nodes[0].qualifier = q;
+        let graded = Graded::of(&g).unwrap();
+        assert!(
+            graded
+                .passes
+                .iter()
+                .any(|p| matches!(p, Pass::Qualify { .. }))
+        );
+        assert!(graded.passes.iter().any(|p| matches!(
+            p,
+            Pass::Despill {
+                key: Key::Map(_),
+                ..
+            }
+        )));
     }
 }

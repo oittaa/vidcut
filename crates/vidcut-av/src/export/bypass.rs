@@ -1045,6 +1045,7 @@ fn copyable(
         placed,
         made,
         input_lut,
+        camera_raw,
         ..
     } = piece
     else {
@@ -1068,6 +1069,7 @@ fn copyable(
         }
         && made.is_none()
         && input_lut.is_none()
+        && camera_raw.is_none()
         && match alpha {
             None => true,
             Some(AlphaOut::Premultiplied) => *alpha_mode == AlphaMode::Premultiplied,

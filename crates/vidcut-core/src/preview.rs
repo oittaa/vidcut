@@ -31,6 +31,7 @@ pub fn use_proxies(
             image,
             color_space,
             upscale,
+            camera_raw,
             ..
         } = piece
         else {
@@ -48,6 +49,7 @@ pub fn use_proxies(
             *path = file;
             *image = None;
             *color_space = ColorSpace::Tagged;
+            *camera_raw = None;
             if !used.contains(media) {
                 used.push(media.clone());
             }

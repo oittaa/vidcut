@@ -2658,6 +2658,17 @@ pub enum Request {
         track: String,
         /// The effect.
         effect: crate::model::InsertEffect,
+        /// The catalog id or name of an audio plugin when `effect` is
+        /// `plugin`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plugin: Option<String>,
+        /// The format of the audio plugin (`vst3`, `au` or `clap`) to
+        /// disambiguate or add an uninstalled plugin by id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::PluginFormat>,
+        /// Optional display name when adding an uninstalled plugin by id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         /// The number of the new insert, from 1. The inserts from there on
         /// move down by one. Left out, after the last.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2686,6 +2697,10 @@ pub enum Request {
         /// own. A track of more than 2 channels takes no Reverb.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reverb: Option<ReverbSet>,
+        /// The settings of an audio plugin insert: each field given
+        /// replaces its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plugin: Option<Box<AudioPluginSet>>,
     },
     /// Remove an insert of an audio track. The inserts after it move up by
     /// one.
@@ -4465,6 +4480,37 @@ pub enum Request {
         #[serde(default)]
         tool: Option<PictureTool>,
     },
+    /// The Camera Raw settings of a RAW clip (`c3`, or `V1@15s`), or the
+    /// clip at the playhead: its format, probed camera metadata, clip
+    /// overrides, resolved effective settings and sidecar path.
+    #[serde(rename = "raw.get")]
+    RawGet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+    },
+    /// Change the Camera Raw settings of RAW clips: decode quality, decode
+    /// mode (`project`, `camera_metadata`, `clip` or `format_default`) and
+    /// format-specific development parameters.
+    #[serde(rename = "raw.set")]
+    RawSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clips: Option<OneOrMany<ClipRef>>,
+        #[serde(flatten)]
+        raw: Box<crate::camera_raw::ClipCameraRaw>,
+    },
+    /// Reset the Camera Raw settings of RAW clips back to Project defaults.
+    #[serde(rename = "raw.reset")]
+    RawReset {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clips: Option<OneOrMany<ClipRef>>,
+    },
+    /// Save or reload the `.sidecar` file beside a Blackmagic RAW clip.
+    #[serde(rename = "raw.sidecar")]
+    RawSidecar {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        action: SidecarAction,
+    },
     /// The grade of a clip (`c3`, or `V2@15s`), or with `timeline` the
     /// timeline grade: its nodes, with every value of each corrector, usual
     /// ones too, their keyframes, and the node whose picture goes out.
@@ -4525,7 +4571,7 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
         #[serde(flatten)]
-        node_change: GradeNodeChange,
+        node_change: Box<GradeNodeChange>,
         #[serde(flatten)]
         change: Box<GradeChange>,
     },
@@ -4639,11 +4685,9 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tool: bool,
     },
-    /// The picker of the qualifier: set the ranges of the qualifier of a
-    /// corrector from one pixel of the picture that comes into the
-    /// corrector. In `rgb`, each channel gets its place minus 2 to plus 2,
-    /// with a soft edge of 1. In `lum`, the luminance gets its place minus
-    /// 5 to plus 5, with a soft edge of 2.5. The `hsl` mode has no picker.
+    /// The picker of the qualifier: set or refine the qualifier of a
+    /// corrector from one pixel or a drag stroke of pixels of the picture
+    /// that comes into the corrector. Works in `rgb`, `lum` and `3d`.
     /// Undo takes the change back.
     #[serde(rename = "grade.qualifier.pick")]
     GradeQualifierPick {
@@ -4664,8 +4708,17 @@ pub enum Request {
         /// Left out: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
-        /// The pixel, `[x, y]`, from 0 to 1 across and down the frame.
-        place: [f64; 2],
+        /// One pixel, `[x, y]`, from 0 to 1 across and down the frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<[f64; 2]>,
+        /// A drag stroke of `[x, y]` points, each from 0 to 1 across and
+        /// down the frame.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        places: Vec<[f64; 2]>,
+        /// How the picked pixels change the qualifier: `pick`, `add`,
+        /// `subtract`, `add_soft` or `subtract_soft`. Left out: `pick`.
+        #[serde(default)]
+        op: crate::model::QualifierPickOp,
     },
     /// Add a corrector to the grade of a clip, or with `timeline` to the
     /// timeline grade, as `add` says. Then the nodes get new numbers, as
@@ -4864,6 +4917,13 @@ pub enum Request {
         /// Thumbnail timeline at the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         clips: Option<OneOrMany<ClipRef>>,
+        /// The target grade level when restoring a grade directly. Left
+        /// out: `clip`.
+        #[serde(default)]
+        level: GradeLevel,
+        /// Replace the target grade without preserving nodes.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exact: bool,
     },
     /// Give a corrector of the grade of clips, or with `timeline` of the
     /// timeline grade, copied settings in place of its own (Ctrl+V on the
@@ -5899,13 +5959,17 @@ pub enum Request {
     /// has its id, its name and its count of stills.
     #[serde(rename = "gallery.album.list")]
     GalleryAlbumList {},
-    /// Add Still Album: add an empty album after the others. Left out, the
-    /// name is Stills and the number of the album. Returns the id of the
-    /// album as `album`.
+    /// Add Still Album or Add PowerGrade Album: add an empty album after
+    /// the others. Left out, the name is Stills or PowerGrade and the next
+    /// number. Returns the id of the album as `album`.
     #[serde(rename = "gallery.album.add")]
     GalleryAlbumAdd {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        /// `still` for a project album or `powergrade` for a shared
+        /// PowerGrade album. Left out: `still`.
+        #[serde(default)]
+        kind: crate::model::AlbumKind,
     },
     /// Rename an album of the Gallery.
     #[serde(rename = "gallery.album.rename")]
@@ -6279,10 +6343,21 @@ pub enum Request {
     /// still stays in its album.
     #[serde(rename = "gallery.memory.copy")]
     GalleryMemoryCopy {
-        /// The id of the still (`s1`).
+        /// The id of the still (`s1` or `pg1`).
         still: String,
         /// The slot of the memory, from A to Z.
         memory: char,
+    },
+    /// Copy a memory into a Gallery album as a still. The memory stays in
+    /// its slot. Returns the id of the new still as `still`.
+    #[serde(rename = "gallery.memory.to_still")]
+    GalleryMemoryToStill {
+        /// The slot of the memory, from A to Z.
+        memory: char,
+        /// The target album (`a1` or `p1`). Left out: in a running GUI, the
+        /// open album; else the first still album.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        album: Option<String>,
     },
     /// Clear: empty a memory. Its picture stays in the `stills` folder.
     #[serde(rename = "gallery.memory.clear")]
@@ -6909,6 +6984,78 @@ pub enum Request {
     LooksList {
         #[serde(default)]
         kind: Option<LookKind>,
+    },
+    /// List installed audio plugins from the plugin catalog, together with
+    /// failed plugins from scanning.
+    #[serde(rename = "plugins.list")]
+    PluginsList {
+        /// Filter to one format (`vst3`, `au` or `clap`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::PluginFormat>,
+        /// Include disabled plugins and plugins whose format is turned off.
+        #[serde(default)]
+        all: bool,
+    },
+    /// List the parameters of an audio plugin by catalog id or name. VST3
+    /// parameter values use the normalized `0..1` range; Audio Units and CLAP
+    /// use each parameter's reported `min..max` range.
+    #[serde(rename = "plugins.params")]
+    PluginsParams {
+        /// The plugin id or name from `plugins.list`.
+        plugin: String,
+        /// Optional format (`vst3`, `au` or `clap`) when names collide.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::PluginFormat>,
+    },
+    /// Rescan configured audio plugin folders and refresh the catalog cache.
+    #[serde(rename = "plugins.rescan")]
+    PluginsRescan {
+        /// Retry plugins that previously failed or crashed during scanning.
+        #[serde(default)]
+        clear_failed: bool,
+    },
+    /// Add an audio plugin to one or more audio clips. Returns each clip
+    /// with the place of its new plugin, counted from 0.
+    #[serde(rename = "plugins.add")]
+    PluginsAdd {
+        /// One or more audio clips (`c3`, or `A1@15s`).
+        clips: OneOrMany<ClipRef>,
+        /// The catalog id or name of the audio plugin.
+        plugin: String,
+        /// Optional format (`vst3`, `au` or `clap`) to disambiguate or add
+        /// an uninstalled plugin by id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::PluginFormat>,
+        /// Optional display name when adding an uninstalled plugin by id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Place to insert at, counted from 0. Left out, after the last.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<usize>,
+    },
+    /// Change an audio plugin on a clip (`c3`, or `A1@15s`). `plugin` counts
+    /// from 0, in the order of the clip's audio plugins. VST3 parameter values
+    /// use the normalized `0..1` range; Audio Units and CLAP use `min..max`.
+    #[serde(rename = "plugins.set")]
+    PluginsSet {
+        clip: ClipRef,
+        plugin: usize,
+        #[serde(flatten)]
+        change: Box<AudioPluginSet>,
+    },
+    /// Reset an audio plugin on a clip to its default parameters and clear
+    /// its saved state. `plugin` counts from 0.
+    #[serde(rename = "plugins.reset")]
+    PluginsReset { clip: ClipRef, plugin: usize },
+    /// Remove an audio plugin from a clip. `plugin` counts from 0.
+    #[serde(rename = "plugins.remove")]
+    PluginsRemove { clip: ClipRef, plugin: usize },
+    /// Move an audio plugin on a clip to place `to`. Both count from 0.
+    #[serde(rename = "plugins.move")]
+    PluginsMove {
+        clip: ClipRef,
+        plugin: usize,
+        to: usize,
     },
     /// The LUTs that the menus list, read again now: the `.cube`, `.vlt`,
     /// `.clf` and `.xml` files in vidcut's LUT folder (`folder`, `LUT` in the
@@ -7756,6 +7903,16 @@ pub enum Request {
         /// The number of the insert of the `insert` window, from 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         insert: Option<usize>,
+        /// The clip of the `plugin` window (`c3`, or `A1@15s`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The number of the audio plugin on `clip`, from 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plugin: Option<usize>,
+        /// Open (`true`) or close (`false`) the native plugin window when
+        /// showing a `plugin` or `insert` audio plugin window.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        native: Option<bool>,
     },
     /// Close a window `gui.show` opens. Answers what `gui.state` does.
     #[serde(rename = "gui.close")]
@@ -7906,10 +8063,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         wide: Option<bool>,
     },
-    /// The Gallery of the Color page. `album` shows that album (`a1`),
-    /// `albums` shows or hides the list of albums, and `memories` shows or
-    /// hides the memories. Each value left out stays. Answers what
-    /// `gui.state` does.
+    /// The Gallery of the Color page. `album` shows that album (`a1` or
+    /// `p1`), `albums` shows or hides the list of albums, `memories` shows
+    /// or hides the memories, `album_sort` and `album_sort_order` sort the
+    /// Albums list, and `preview_memory` toggles Preview Memory. Each value
+    /// left out stays. Answers what `gui.state` does.
     #[serde(rename = "gui.gallery")]
     GuiGallery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7918,6 +8076,46 @@ pub enum Request {
         albums: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         memories: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        album_sort: Option<crate::model::AlbumSort>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        album_sort_order: Option<crate::model::SortOrder>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview_memory: Option<bool>,
+    },
+    /// The Gallery Image Wipe of the Color viewer. Each value left out
+    /// stays. Answers what `gui.state` does.
+    #[serde(rename = "gui.wipe")]
+    GuiWipe {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
+        /// The still id (`s1` or `pg1`). Empty string clears it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        still: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style: Option<crate::model::WipeStyle>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invert: Option<bool>,
+        /// From 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<f64>,
+        /// In degrees for `diagonal`, from -180 to 180.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        angle: Option<f64>,
+        /// `[x0, y0, x1, y1]` for `box`, each from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        box_rect: Option<[f64; 4]>,
+    },
+    /// Split Screen comparison of the Color viewer. Each value left out
+    /// stays. Answers what `gui.state` does.
+    #[serde(rename = "gui.split_screen")]
+    GuiSplitScreen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<crate::model::SplitScreenMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
     },
     /// The two viewers of the effects page. `left` and `right` name the
     /// node that each viewer shows. An empty name empties the viewer.
@@ -8326,7 +8524,8 @@ pub struct GradeNodeChange {
     /// -1 to 1. Above 0 the blur is less high, and below 0 less wide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_input_blur_ratio: Option<f64>,
-    /// The mode of the qualifier of a corrector: `hsl`, `rgb` or `lum`.
+    /// The mode of the qualifier of a corrector: `hsl`, `rgb`, `lum` or
+    /// `3d`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_mode: Option<crate::model::QualifierMode>,
     /// The Hue Center of the HSL qualifier of a corrector, from 0 to 100.
@@ -8440,6 +8639,49 @@ pub struct GradeNodeChange {
     /// Matte: the key is where both keys are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_mask: Option<bool>,
+    /// The color space of the 3D qualifier: `yuv`, `hsl`, `hsp` or `lab`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_space_3d: Option<crate::model::Qualifier3dSpace>,
+    /// The falloff mode of the 3D qualifier: `soft`, `flat`, `tight` or
+    /// `luma`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_mode_3d: Option<crate::model::Qualifier3dMode>,
+    /// The spill suppression of the 3D qualifier, from 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_despill: Option<f64>,
+    /// The chroma tolerance of the 3D qualifier, from -160 to 160.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_chroma_tolerance: Option<f64>,
+    /// The chroma softness of the 3D qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_chroma_softness: Option<f64>,
+    /// Scale chroma softness of the 3D qualifier with stroke spread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_adaptive_softness: Option<bool>,
+    /// Horizontal chroma shift of the 3D qualifier, from -2 to 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_chroma_x: Option<f64>,
+    /// Vertical chroma shift of the 3D qualifier, from -2 to 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_chroma_y: Option<f64>,
+    /// Chroma rotation of the 3D qualifier in degrees, from -360 to 360.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_chroma_angle: Option<f64>,
+    /// Low luma offset of the 3D qualifier, from -1 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_luma_low_3d: Option<f64>,
+    /// High luma offset of the 3D qualifier, from -1 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_luma_high_3d: Option<f64>,
+    /// Low luma softness of the 3D qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_luma_low_soft_3d: Option<f64>,
+    /// High luma softness of the 3D qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_luma_high_soft_3d: Option<f64>,
+    /// Replace the stroke list of the 3D qualifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_strokes: Option<Vec<crate::model::QualifierStroke>>,
     /// The input of a key mixer, from 0, that the `mix_` values change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input: Option<u32>,
@@ -8503,6 +8745,18 @@ pub enum GradePalette {
     MagicMask,
     /// The Input Sizing of the clip.
     Sizing,
+    /// The Camera Raw palette of a RAW clip.
+    CameraRaw,
+}
+
+/// Sidecar file operation for a Blackmagic RAW clip (`raw.sidecar`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SidecarAction {
+    /// Write the clip's current resolved settings to `<clip>.sidecar`.
+    Save,
+    /// Reload settings from `<clip>.sidecar` into the clip's metadata defaults.
+    Reload,
 }
 
 /// The Custom curve that the Curves palette shows, and its link.
@@ -10237,6 +10491,9 @@ pub enum GuiPanel {
     /// The window of an insert of a track with sound: the controls of its
     /// effect.
     Insert,
+    /// The window of an audio plugin on a clip: its switch, reset,
+    /// parameters and native plugin window button.
+    Plugin,
     /// The meter panel at the top of the Audio page: a meter for each audio
     /// track and for the mix, and the viewer.
     Meters,
@@ -11009,6 +11266,9 @@ pub struct ProjectSet {
     /// language, `null` goes back to them.
     #[serde(default)]
     pub fillers: Option<std::collections::BTreeMap<String, Option<Vec<String>>>>,
+    /// Project Camera Raw settings for CinemaDNG and Blackmagic RAW.
+    #[serde(default)]
+    pub camera_raw: Option<Box<crate::camera_raw::ProjectCameraRaw>>,
 }
 
 /// A change to an effect: each value given replaces its own. Every value of
@@ -12912,6 +13172,42 @@ pub struct ReverbSet {
     pub late_db: Option<f64>,
 }
 
+/// A change to an audio plugin on a clip or a track insert.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AudioPluginSet {
+    /// Switch of the plugin. Off keeps its parameters and state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+    /// Catalog id or name of the plugin when replacing an insert with
+    /// `effect: plugin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Format (`vst3`, `au` or `clap`) when replacing an insert by id
+    /// without a catalog match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<crate::model::PluginFormat>,
+    /// Display name of the plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Parameter values to update, keyed by parameter id. VST3 uses
+    /// normalized `0..1` values; Audio Units and CLAP use `min..max`.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::model::u32_map"
+    )]
+    #[schemars(with = "BTreeMap<u32, f64>")]
+    pub params: BTreeMap<u32, f64>,
+    /// Reset parameters and clear saved binary state before applying other
+    /// fields.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reset: bool,
+    /// Base64-encoded binary plugin state. An empty string clears saved
+    /// state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+}
+
 /// A change to a clip's equalizer: each field given replaces its own, and
 /// the rest stay as they are. A new one is flat, and on unless `on` is
 /// false. Band 1 is a `hi_pass` at 97 Hz and band 6 a `lo_pass` at
@@ -13131,7 +13427,15 @@ impl<T> OneOrMany<T> {
 pub fn protocol_schema() -> &'static serde_json::Value {
     static SCHEMA: OnceLock<serde_json::Value> = OnceLock::new();
     SCHEMA.get_or_init(|| {
-        serde_json::to_value(schemars::schema_for!(Request)).expect("protocol schema")
+        std::thread::Builder::new()
+            .name("vidcut-schema".into())
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                serde_json::to_value(schemars::schema_for!(Request)).expect("protocol schema")
+            })
+            .expect("schema thread")
+            .join()
+            .expect("schema thread join")
     })
 }
 
@@ -13320,6 +13624,8 @@ impl Request {
                 | Self::GuiGradeNodes { .. }
                 | Self::GuiNodeView { .. }
                 | Self::GuiGallery { .. }
+                | Self::GuiWipe { .. }
+                | Self::GuiSplitScreen { .. }
                 | Self::GuiViewers { .. }
                 | Self::GuiPageTime { .. }
                 | Self::GuiState {}
@@ -13359,6 +13665,9 @@ impl Request {
                 | Self::LooksSave { .. }
                 | Self::LooksDelete { .. }
                 | Self::LutsList {}
+                | Self::PluginsList { .. }
+                | Self::PluginsParams { .. }
+                | Self::PluginsRescan { .. }
                 | Self::EncodersList { .. }
                 | Self::DecodersList {}
                 | Self::ModelsList {}
@@ -13430,6 +13739,7 @@ impl Request {
                     | Self::TitlesList { .. }
                     | Self::GeneratorsList { .. }
                     | Self::PictureGet { .. }
+                    | Self::RawGet { .. }
                     | Self::GradeGet { .. }
                     | Self::MotionList { .. }
                     | Self::SubtitlesExport { .. }
@@ -13478,6 +13788,9 @@ impl Request {
                     | Self::LooksSave { .. }
                     | Self::LooksDelete { .. }
                     | Self::LutsList {}
+                    | Self::PluginsList { .. }
+                    | Self::PluginsParams { .. }
+                    | Self::PluginsRescan { .. }
                     | Self::EncodersList { .. }
                     | Self::DecodersList {}
                     | Self::PreferencesGet {}
@@ -13770,6 +14083,9 @@ mod tests {
                 panel: GuiPanel::Keyframes,
                 track: None,
                 insert: None,
+                clip: None,
+                plugin: None,
+                native: None,
             }
         );
     }

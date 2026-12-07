@@ -2938,6 +2938,7 @@ fn new_video(c: Container) -> VideoSettings {
         bypass_reencode: false,
         use_proxy_media: false,
         flat_pass: Default::default(),
+        force_debayer_highest_quality: true,
     }
 }
 
@@ -3486,6 +3487,12 @@ fn video_advanced(
     }
     super::dialog::row(ui, "", |ui| {
         ui.checkbox(&mut v.use_proxy_media, "Use Proxy Media")
+    });
+    super::dialog::row(ui, "", |ui| {
+        ui.checkbox(
+            &mut v.force_debayer_highest_quality,
+            "Force Debayer Highest Quality",
+        )
     });
     super::dialog::row(ui, "Enable Flat Pass", |ui| {
         use vidcut_core::export::FlatPass;

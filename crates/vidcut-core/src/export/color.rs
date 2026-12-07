@@ -331,6 +331,7 @@ mod tests {
             excluded: false,
             made: None,
             input_lut: None,
+            camera_raw: None,
         }
     }
 
@@ -401,6 +402,7 @@ mod tests {
             bypass_reencode: false,
             use_proxy_media: false,
             flat_pass: Default::default(),
+            force_debayer_highest_quality: true,
         }
     }
 
