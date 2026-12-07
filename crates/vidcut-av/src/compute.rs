@@ -114,11 +114,19 @@ pub(crate) fn group(
 }
 
 pub(crate) fn bytes(v: &[f32]) -> Vec<u8> {
-    v.iter().flat_map(|f| f.to_le_bytes()).collect()
+    let mut out = vec![0u8; v.len() * 4];
+    for (f, d) in v.iter().zip(out.as_chunks_mut::<4>().0) {
+        *d = f.to_le_bytes();
+    }
+    out
 }
 
 pub(crate) fn words(v: &[u32]) -> Vec<u8> {
-    v.iter().flat_map(|f| f.to_le_bytes()).collect()
+    let mut out = vec![0u8; v.len() * 4];
+    for (f, d) in v.iter().zip(out.as_chunks_mut::<4>().0) {
+        *d = f.to_le_bytes();
+    }
+    out
 }
 
 pub(crate) fn half(v: f32) -> u16 {
@@ -178,7 +186,7 @@ pub(crate) fn from_halves(raw: &[u8]) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{from_halves, halves};
+    use super::{bytes, from_halves, halves};
 
     #[test]
     fn half_roundtrip_fixed_values() {
@@ -196,5 +204,6 @@ mod tests {
         let raw = halves(&vals);
         let got = from_halves(&raw);
         assert_eq!(got, vals);
+        assert_eq!(bytes(&[1.0f32, -2.0]), [0, 0, 128, 63, 0, 0, 0, 192]);
     }
 }

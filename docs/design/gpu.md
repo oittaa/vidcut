@@ -350,21 +350,25 @@ They run the frame interpolation, the slow face model, the model of people and v
     - Other convolutions and the parts of `Ops::deconv` need a multiple of two tiles of input channels. They read the input as an implicit matrix, one tap at a time.
     - Layers with fewer output channels use narrower tiles. Why: wide tiles leave most of their columns empty.
     - They read and write 16-bit or 32-bit floats, and keep 32-bit float sums.
-  - The Magic Mask and EMA-VFI use `ops::conv_f16`. Other models keep 32-bit floats (`ops::conv`).
+  - The Magic Mask, EMA-VFI, YOLOX-S, RetinaFace and UNISAL use `ops::conv_f16` with 16-bit feature maps when `Gpu::f16` is true.
+  - Other models keep 32-bit floats (`ops::conv`).
   - When `VIDCUT_GPU_COOP` is `0`, the cooperative matrices are off. Then the 16-bit layers run in `CONV4` and `CONV`, with 16-bit loads.
   - `CONV4` loads four channels at a time. `Ops::conv` uses it when the input has a multiple of 16 channels and the output a multiple of 4.
   - Each `View` of a `CONV4` pass starts on a multiple of 4 floats, with a multiple of 4 floats for each pixel. Other convolutions use `CONV`.
-- `ops::layer` makes a `Layer` from the weights of a convolution.
+- `ops::layer_f16` makes a `Layer` from the weights of a convolution.
   - A 3×3 convolution with a stride of 1 and a padding of 1 is a `Layer::Wino`, Winograd F(4×4, 3×3). Other convolutions are a `Layer::Plain`.
-  - `Ops::wino` has three passes: the input transform (`WINO_IN`), 36 matrix multiplies in one dispatch (`WINO_GEMM`), and the output transform (`WINO_OUT`).
+  - `Ops::wino` has three passes: the input transform (`wino_in_source`), 36 matrix multiplies in one dispatch, and the output transform (`wino_out_source`).
+  - With 16-bit weights and cooperative matrices, the 36 multiplies run in `wino_gemm_coop_source` (`CoopTile::for_wino`), with 32-bit float sums.
+  - Without cooperative matrices, 16-bit Winograd multiplies run in `wino_gemm_f16_source`. 32-bit layers use `WINO_GEMM`.
+  - The transforms use 4-value vectors (`wino_in4_source`, `wino_out4_source`) when channels and views align to 4.
   - The output transform also adds the bias and a residual, and applies the activation.
   - Why: Winograd F(4×4, 3×3) does a quarter of the multiplies of a direct convolution. The transforms read and write more memory.
-  - The caller gives the two work buffers between the passes.
-- `Ops::pool` keeps the largest value of each window. `Ops::nearest` enlarges with the nearest pixel. `Ops::resize` uses a bilinear filter.
+  - The caller gives the two work buffers between the passes. The first holds 16-bit transformed inputs when `Gpu::f16` is true, and the second keeps 32-bit products.
+- `Ops::pool` keeps the largest value of each window. `Ops::nearest` enlarges with the nearest pixel. `Ops::resize` uses a bilinear filter. `Ops::add` sums two tensors.
 - An `Act` is the activation of a layer: none, leaky ReLU, PReLU, SiLU, GELU or sigmoid.
 - `ops::arena` plans the work buffers of a network. It refuses a buffer that is larger than the GPU takes.
 - `Ops::norm` normalizes across channels. It uses `NORM_SUBGROUP` when the device has `SUBGROUP`.
-- `Ops::copy`, `Ops::add`, `Ops::combine`, `Ops::pool`, `Ops::norm`, `Ops::windows`, `Ops::warp` and `Ops::dwconv` read 4-value vectors when their views start and step in multiples of 4.
+- `Ops::copy`, `Ops::add`, `Ops::combine`, `Ops::pool`, `Ops::nearest`, `Ops::resize`, `Ops::norm`, `Ops::windows`, `Ops::warp` and `Ops::dwconv` read 4-value vectors when views align to 4.
 - `Ops::attend` of EMA-VFI gives each query four threads and an online softmax (`attend_fast_source`).
   - Each thread reads a quarter of the channels as 4-value vectors.
   - The four threads add their parts with subgroup shuffles when the device has `SUBGROUP`. Else they add them in workgroup memory.

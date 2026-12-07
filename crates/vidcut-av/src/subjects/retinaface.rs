@@ -56,7 +56,7 @@ fn head(o: &Onnx, gpu: &Gpu, level: usize) -> Result<Conv> {
     w.extend(bw);
     b.extend(bb);
     let s = Shape::square(FEATURES, HEAD, 1, 1, 0);
-    Ok(ops::conv(gpu, s, &w, Some(&b), Act::None, None))
+    Ok(ops::conv_f16(gpu, s, &w, Some(&b), Act::None, None))
 }
 
 fn three<T>(mut make: impl FnMut(usize) -> Result<T>) -> Result<[T; 3]> {
@@ -177,22 +177,22 @@ fn plan(c: &mut Carve, (w, h): (u32, u32), n: u32) -> Work {
         .max()
         .unwrap_or(0);
     Work {
-        wide: c.view(n, h / 2, w / 2, WIDTHS[0]),
-        spare: [(); 3].map(|_| c.view(n, h / 4, w / 4, WIDTHS[0])),
+        wide: c.half_view(n, h / 2, w / 2, WIDTHS[0]),
+        spare: [(); 3].map(|_| c.half_view(n, h / 4, w / 4, WIDTHS[0])),
         input: c.view(n, h, w, 3),
-        lateral: STRIDES.map(|s| c.view(n, h / s, w / s, FEATURES)),
-        up: c.view(n, h / 8, w / 8, FEATURES),
-        merged: [8, 16].map(|s| c.view(n, h / s, w / s, FEATURES)),
+        lateral: STRIDES.map(|s| c.half_view(n, h / s, w / s, FEATURES)),
+        up: c.half_view(n, h / 8, w / 8, FEATURES),
+        merged: [8, 16].map(|s| c.half_view(n, h / s, w / s, FEATURES)),
         context: STRIDES.map(|s| {
             let quarter = FEATURES / 4;
             [
-                c.view(n, h / s, w / s, quarter),
-                c.view(n, h / s, w / s, quarter),
-                c.view(n, h / s, w / s, FEATURES),
+                c.half_view(n, h / s, w / s, quarter),
+                c.half_view(n, h / s, w / s, quarter),
+                c.half_view(n, h / s, w / s, FEATURES),
             ]
         }),
         heads: c.view(n, 1, cells, HEAD),
-        scratch: [(); 2].map(|_| c.view(1, 1, 1, most)),
+        scratch: [c.half_view(1, 1, 1, most), c.view(1, 1, 1, most)],
     }
 }
 

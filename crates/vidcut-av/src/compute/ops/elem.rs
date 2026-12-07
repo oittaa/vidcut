@@ -243,6 +243,78 @@ pub(super) fn resize_source(half: bool) -> String {
     format!("enable f16;\n{HEADER}{s}")
 }
 
+pub(super) fn resize4_source(half: bool) -> String {
+    let prefix = if half { "enable f16;\n" } else { "" };
+    let ty = if half { "f16" } else { "f32" };
+    let read = |expr: &str| {
+        if half {
+            format!("vec4<f32>({expr})")
+        } else {
+            expr.to_string()
+        }
+    };
+    let write = if half {
+        "vec4<f16>(clamp(v, vec4<f32>(-65504.0), vec4<f32>(65504.0)))"
+    } else {
+        "v"
+    };
+    format!(
+        r#"{prefix}{HEADER}
+@group(0) @binding(1) var<storage, read> src: array<vec4<{ty}>>;
+@group(0) @binding(2) var<storage, read_write> dst: array<vec4<{ty}>>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+    let n = u(0u);
+    let ib = u(1u); let ih = u(2u); let iw = u(3u); let istr = u(4u); let iat = u(5u); let c = u(6u);
+    let ob = u(7u); let oh = u(8u); let ow = u(9u); let ostr = u(10u); let oat = u(11u);
+    let scy = f(13u); let scx = f(14u); let mul = f(15u); let mulc = u(16u);
+    let c4 = c / 4u;
+    let i = gid(wg, nw) * 256u + li;
+    if (i >= n * oh * ow * c4) {{
+        return;
+    }}
+    let cg = i % c4;
+    let px = i / c4;
+    let x = px % ow;
+    let y = (px / ow) % oh;
+    let b = px / (ow * oh);
+    var v = vec4<f32>(0.0);
+    if (u(17u) == 1u) {{
+        let ny = min(u32(f32(y) * scy), ih - 1u);
+        let nx = min(u32(f32(x) * scx), iw - 1u);
+        v = {near};
+    }} else {{
+        let fy = max((f32(y) + 0.5) * scy - 0.5, 0.0);
+        let fx = max((f32(x) + 0.5) * scx - 0.5, 0.0);
+        let y0 = min(u32(floor(fy)), ih - 1u);
+        let x0 = min(u32(floor(fx)), iw - 1u);
+        let y1 = min(y0 + 1u, ih - 1u);
+        let x1 = min(x0 + 1u, iw - 1u);
+        let ly = fy - f32(y0);
+        let lx = fx - f32(x0);
+        let row0 = (b * ih + y0) * iw;
+        let row1 = (b * ih + y1) * iw;
+        let a = {a};
+        let bb = {bb};
+        let cc = {cc};
+        let d = {d};
+        v = (1.0 - ly) * ((1.0 - lx) * a + lx * bb) + ly * ((1.0 - lx) * cc + lx * d);
+    }}
+    if (cg * 4u < mulc) {{
+        v *= mul;
+    }}
+    dst[(ob + ((b * oh + y) * ow + x) * ostr + oat) / 4u + cg] = {write};
+}}
+"#,
+        near = read("src[(ib + ((b * ih + ny) * iw + nx) * istr + iat) / 4u + cg]"),
+        a = read("src[(ib + (row0 + x0) * istr + iat) / 4u + cg]"),
+        bb = read("src[(ib + (row0 + x1) * istr + iat) / 4u + cg]"),
+        cc = read("src[(ib + (row1 + x0) * istr + iat) / 4u + cg]"),
+        d = read("src[(ib + (row1 + x1) * istr + iat) / 4u + cg]"),
+    )
+}
+
 pub(super) const POOL: &str = r#"
 @group(0) @binding(1) var<storage, read> src: array<f32>;
 @group(0) @binding(2) var<storage, read_write> dst: array<f32>;

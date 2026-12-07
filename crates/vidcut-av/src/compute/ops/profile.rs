@@ -46,6 +46,32 @@ impl CoopTile {
         }
     }
 
+    pub(super) fn for_wino(tile: u32, t: u32, cout: u32) -> (usize, Self) {
+        match (tile, cout) {
+            (16, c) if c <= 32 => (
+                2,
+                Self {
+                    tile: 16,
+                    sg_n: 1,
+                    tiles_m: 1,
+                    tiles_n: 2,
+                    sc_slots: 8,
+                },
+            ),
+            (16, c) if c <= 64 || t <= 512 => (
+                1,
+                Self {
+                    tile: 16,
+                    sg_n: 2,
+                    tiles_m: 1,
+                    tiles_n: 2,
+                    sc_slots: 8,
+                },
+            ),
+            _ => (0, Self::wide(tile)),
+        }
+    }
+
     pub(super) fn bm(self) -> u32 {
         (8 / self.sg_n) * self.tiles_m * self.tile
     }
@@ -109,6 +135,18 @@ mod tests {
                 CoopTile::for_conv(16, 32).1.bn(),
                 CoopTile::for_conv(16, 64).1.bn(),
                 CoopTile::for_conv(16, 128).1.bn(),
+            ),
+            (32, 64, 128)
+        );
+    }
+
+    #[test]
+    fn coop16_wino_selects_tile_for_size() {
+        assert_eq!(
+            (
+                CoopTile::for_wino(16, 120, 32).1.bn(),
+                CoopTile::for_wino(16, 120, 512).1.bm(),
+                CoopTile::for_wino(16, 1600, 128).1.bm(),
             ),
             (32, 64, 128)
         );

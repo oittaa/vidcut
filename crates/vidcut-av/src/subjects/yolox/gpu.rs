@@ -2,7 +2,7 @@ use std::path::Path;
 
 use vidcut_core::analysis::Found;
 
-use super::{CLASSES, ROW, SAME, STRIDES};
+use super::{CLASSES, SAME, STRIDES};
 use crate::compute::Gpu;
 use crate::compute::ops::{self, Act, Carve, Conv, Layer, Ops, Res, Shape, View};
 use crate::error::{Error, Result};
@@ -15,6 +15,9 @@ const DEPTHS: [usize; 4] = [1, 3, 3, 1];
 const POOLS: [u32; 3] = [5, 9, 13];
 const HIDDEN: u32 = 128;
 const PLACE: u32 = 4;
+const SURE_PAD: u32 = 4;
+const CLASSES_AT: u32 = PLACE + SURE_PAD;
+const HEAD_ROW: u32 = CLASSES_AT + CLASSES as u32;
 
 struct Csp {
     one: Conv,
@@ -65,12 +68,12 @@ impl Convs<'_> {
 
     fn conv(&mut self, s: Shape, act: Act) -> Result<Conv> {
         let (w, b) = self.next(&s)?;
-        Ok(ops::conv(self.gpu, s, &w, Some(&b), act, None))
+        Ok(ops::conv_f16(self.gpu, s, &w, Some(&b), act, None))
     }
 
     fn layer(&mut self, s: Shape, act: Act) -> Result<Layer> {
         let (w, b) = self.next(&s)?;
-        Ok(ops::layer(self.gpu, s, &w, &b, act))
+        Ok(ops::layer_f16(self.gpu, s, &w, &b, act))
     }
 
     fn focus(&mut self, cout: u32) -> Result<Conv> {
@@ -90,7 +93,7 @@ impl Convs<'_> {
             }
         }
         let s = Shape::square(3, cout, 6, 2, 2);
-        Ok(ops::conv(self.gpu, s, &six, Some(&b), SILU, None))
+        Ok(ops::conv_f16(self.gpu, s, &six, Some(&b), SILU, None))
     }
 
     fn down(&mut self, cin: u32, cout: u32) -> Result<Conv> {
@@ -127,13 +130,27 @@ impl Convs<'_> {
         let class = [self.three(HIDDEN)?, self.three(HIDDEN)?];
         let classes = self.one(HIDDEN, CLASSES as u32, Act::Sigmoid)?;
         let place = [self.three(HIDDEN)?, self.three(HIDDEN)?];
+        let boxes = self.one(HIDDEN, PLACE, Act::None)?;
+        let (sw, sb) = self.next(&Shape::square(HIDDEN, 1, 1, 1, 0))?;
+        let mut w = vec![0f32; (SURE_PAD * HIDDEN) as usize];
+        w[..sw.len()].copy_from_slice(&sw);
+        let mut b = vec![0f32; SURE_PAD as usize];
+        b[0] = sb[0];
+        let sure = ops::conv_f16(
+            self.gpu,
+            Shape::square(HIDDEN, SURE_PAD, 1, 1, 0),
+            &w,
+            Some(&b),
+            Act::Sigmoid,
+            None,
+        );
         Ok(Head {
             stem,
             class,
             place,
             classes,
-            boxes: self.one(HIDDEN, PLACE, Act::None)?,
-            sure: self.one(HIDDEN, 1, Act::Sigmoid)?,
+            boxes,
+            sure,
         })
     }
 }
@@ -210,26 +227,26 @@ fn plan(c: &mut Carve, s: u32, n: u32) -> Work {
     let most = wino.iter().map(|&(d, ch)| tiles(d, ch)).max().unwrap_or(0);
     let [c3, c4, c5] = [WIDTHS[2], WIDTHS[3], WIDTHS[4]];
     Work {
-        wide: c.view(n, s / 2, s / 2, WIDTHS[0]),
+        wide: c.half_view(n, s / 2, s / 2, WIDTHS[0]),
         input: c.view(n, s, s, 3),
-        level: [(); 2].map(|_| c.view(n, s / 4, s / 4, WIDTHS[1])),
-        cat: c.view(n, s / 4, s / 4, WIDTHS[1]),
-        part: [(); 3].map(|_| c.view(n, s / 4, s / 4, WIDTHS[1] / 2)),
-        cat8: c.view(n, s / 8, s / 8, 2 * c3),
+        level: [(); 2].map(|_| c.half_view(n, s / 4, s / 4, WIDTHS[1])),
+        cat: c.half_view(n, s / 4, s / 4, WIDTHS[1]),
+        part: [(); 3].map(|_| c.half_view(n, s / 4, s / 4, WIDTHS[1] / 2)),
+        cat8: c.half_view(n, s / 8, s / 8, 2 * c3),
         cat16: [
-            c.view(n, s / 16, s / 16, 2 * c4),
-            c.view(n, s / 16, s / 16, 2 * c3),
+            c.half_view(n, s / 16, s / 16, 2 * c4),
+            c.half_view(n, s / 16, s / 16, 2 * c3),
         ],
-        cat32: c.view(n, s / 32, s / 32, 2 * c4),
-        spp: c.view(n, s / 32, s / 32, 2 * c5),
+        cat32: c.half_view(n, s / 32, s / 32, 2 * c4),
+        spp: c.half_view(n, s / 32, s / 32, 2 * c5),
         pans: [
-            c.view(n, s / 8, s / 8, c3),
-            c.view(n, s / 16, s / 16, c4),
-            c.view(n, s / 32, s / 32, c5),
+            c.half_view(n, s / 8, s / 8, c3),
+            c.half_view(n, s / 16, s / 16, c4),
+            c.half_view(n, s / 32, s / 32, c5),
         ],
-        head: [(); 3].map(|_| c.view(n, s / 8, s / 8, HIDDEN)),
-        heads: c.view(n, 1, cells, ROW as u32),
-        scratch: [(); 2].map(|_| c.view(1, 1, 1, most)),
+        head: [(); 3].map(|_| c.half_view(n, s / 8, s / 8, HIDDEN)),
+        heads: c.view(n, 1, cells, HEAD_ROW),
+        scratch: [c.half_view(1, 1, 1, most), c.view(1, 1, 1, most)],
     }
 }
 
@@ -322,14 +339,15 @@ impl Pass<'_, '_, '_, '_> {
         self.o.conv(
             &h.classes,
             &two,
-            &out.part(PLACE + 1, CLASSES as u32),
+            &out.part(CLASSES_AT, CLASSES as u32),
             Res::None,
         );
         self.o.gpu.mark(|| format!("head{d} box"));
         self.layer(&h.place[0], &stem, &one, Res::None);
         self.layer(&h.place[1], &one, &two, Res::None);
         self.o.conv(&h.boxes, &two, &out.part(0, PLACE), Res::None);
-        self.o.conv(&h.sure, &two, &out.part(PLACE, 1), Res::None);
+        self.o
+            .conv(&h.sure, &two, &out.part(PLACE, SURE_PAD), Res::None);
         self.saw(&format!("head{d}"), out);
     }
 }
@@ -340,7 +358,7 @@ impl Things {
         STRIDES.map(|d| {
             let cols = self.side / d as u32;
             let level = (base, cols);
-            base += cols * cols * ROW as u32 * self.batch;
+            base += cols * cols * HEAD_ROW * self.batch;
             level
         })
     }
@@ -432,7 +450,7 @@ impl net::Net for Things {
         p.conv("bu1", &w.bu1, &pans[1], &cat32.part(0, c4));
         p.csp("n4", &w.n4, &cat32, &pans[2], 32);
         for (i, (base, cols)) in self.levels().into_iter().enumerate() {
-            let out = within(&k.heads, base, n, (cols, cols, ROW as u32));
+            let out = within(&k.heads, base, n, (cols, cols, HEAD_ROW));
             p.head(i, &w.heads[i], &pans[i], &out);
         }
     }
@@ -440,10 +458,16 @@ impl net::Net for Things {
     fn found(&self, values: &[f32], b: u32) -> Vec<Found> {
         let mut found = Vec::new();
         for (i, (base, cols)) in self.levels().into_iter().enumerate() {
-            let cells = (cols * cols) as usize * ROW;
+            let cells = (cols * cols) as usize * HEAD_ROW as usize;
             let first = base as usize + b as usize * cells;
             let level = (self.side as usize, STRIDES[i]);
-            super::boxes(self.classes, &values[first..][..cells], level, &mut found);
+            super::boxes(
+                self.classes,
+                &values[first..][..cells],
+                (HEAD_ROW as usize, CLASSES_AT as usize),
+                level,
+                &mut found,
+            );
         }
         crate::subjects::apart(found, SAME)
     }
