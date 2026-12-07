@@ -2,7 +2,7 @@ use std::path::Path;
 
 use vidcut_core::analysis::Found;
 
-use crate::compute::ops::{self, Act, Conv, Kernels, Ops, Res, Shape, View, tensor};
+use crate::compute::ops::{self, Act, Conv, Kernels, Ops, Res, Shape, View, tensor, tensor_half};
 use crate::compute::{self, Gpu};
 use crate::error::{Error, Result};
 use crate::weights::Torch;
@@ -33,6 +33,9 @@ const FOUR: u32 = 64;
 const TAPS: (usize, usize) = (7, 14);
 const TAPPED: (u32, u32) = (64, 160);
 const SMOOTH: u32 = 41;
+const SMOOTH_RATIO: usize = 8;
+const SMOOTH_SPAN: usize = 7;
+const SMOOTH_BASE: isize = 3;
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const SPREAD: [f32; 3] = [0.229, 0.224, 0.225];
 const SOURCE: &str = "DHF1K";
@@ -58,6 +61,27 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
 }
 "#;
 
+fn gru_source(half: bool) -> String {
+    if !half {
+        return format!("{}{GRU}", ops::HEADER);
+    }
+    let s = GRU
+        .replace("gates: array<f32>;", "gates: array<f16>;")
+        .replace("xs: array<f32>;", "xs: array<f16>;")
+        .replace("h: array<f32>;", "h: array<f16>;")
+        .replace("let r = gates[g];", "let r = f32(gates[g]);")
+        .replace("let z = gates[g + c];", "let z = f32(gates[g + c]);")
+        .replace(
+            "let fresh = tanh(clamp(xs[g + 2u * c] + r * gates[g + 2u * c], -15.0, 15.0));",
+            "let fresh = tanh(clamp(f32(xs[g + 2u * c]) + r * f32(gates[g + 2u * c]), -15.0, 15.0));",
+        )
+        .replace(
+            "h[i] = h[i] + z * (fresh - h[i]);",
+            "let prev = f32(h[i]);\n    h[i] = f16(clamp(prev + z * (fresh - prev), -65504.0, 65504.0));",
+        );
+    format!("enable f16;\n{}{s}", ops::HEADER)
+}
+
 const SMOOTHING: &str = r#"
 @group(0) @binding(1) var<storage, read> wts: array<f32>;
 @group(0) @binding(2) var<storage, read> src: array<f32>;
@@ -65,7 +89,7 @@ const SMOOTHING: &str = r#"
 
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {
-    let n = u(0u); let sh = u(1u); let sw = u(2u); let h = u(3u); let w = u(4u); let k = u(5u);
+    let n = u(0u); let sh = u(1u); let sw = u(2u); let h = u(3u); let w = u(4u);
     let i = gid(wg, nw) * 256u + li;
     if (i >= n * h * w) {
         return;
@@ -73,19 +97,44 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     let x = i % w;
     let y = (i / w) % h;
     let b = i / (w * h);
-    let half = i32(k / 2u);
+    let cy = i32(y / 8u);
+    let py = y % 8u;
+    let cx = i32(x / 8u);
+    let px = x % 8u;
+    let wbase = (py * 8u + px) * 49u;
     var v = 0.0;
-    for (var ky = 0u; ky < k; ky++) {
-        let yy = u32(clamp(i32(y + ky) - half, 0, i32(h) - 1));
-        let row = (b * sh + yy * sh / h) * sw;
-        for (var kx = 0u; kx < k; kx++) {
-            let xx = u32(clamp(i32(x + kx) - half, 0, i32(w) - 1));
-            v = fma(src[row + xx * sw / w], wts[ky * k + kx], v);
+    for (var oy = 0u; oy < 7u; oy++) {
+        let sy = u32(clamp(cy + i32(oy) - 3, 0, i32(sh) - 1));
+        let row = (b * sh + sy) * sw;
+        for (var ox = 0u; ox < 7u; ox++) {
+            let sx = u32(clamp(cx + i32(ox) - 3, 0, i32(sw) - 1));
+            v = fma(src[row + sx], wts[wbase + oy * 7u + ox], v);
         }
     }
     dst[i] = v;
 }
 "#;
+
+fn collapse_smooth(w: &[f32]) -> Vec<f32> {
+    let k = SMOOTH as usize;
+    let half = (k / 2) as isize;
+    let mut out = vec![0.0f32; SMOOTH_RATIO * SMOOTH_RATIO * SMOOTH_SPAN * SMOOTH_SPAN];
+    for py in 0..SMOOTH_RATIO {
+        for px in 0..SMOOTH_RATIO {
+            let base = (py * SMOOTH_RATIO + px) * SMOOTH_SPAN * SMOOTH_SPAN;
+            for ky in 0..k {
+                let oy = (py as isize + ky as isize - half).div_euclid(SMOOTH_RATIO as isize)
+                    + SMOOTH_BASE;
+                for kx in 0..k {
+                    let ox = (px as isize + kx as isize - half).div_euclid(SMOOTH_RATIO as isize)
+                        + SMOOTH_BASE;
+                    out[base + oy as usize * SMOOTH_SPAN + ox as usize] += w[ky * k + kx];
+                }
+            }
+        }
+    }
+    out
+}
 
 pub(super) fn sized(w: u32, h: u32) -> (u32, u32) {
     let aspect = f64::from(h) / f64::from(w.max(1));
@@ -157,7 +206,7 @@ impl Make for Gpu {
     type Taps = wgpu::Buffer;
 
     fn conv(&self, s: Shape, w: &[f32], b: &[f32], act: Act) -> Conv {
-        ops::conv(self, s, w, Some(b), act, None)
+        ops::conv_f16(self, s, w, Some(b), act, None)
     }
 
     fn dw(&self, w: &[f32], b: &[f32]) -> Dw {
@@ -168,7 +217,7 @@ impl Make for Gpu {
     }
 
     fn taps(&self, w: &[f32]) -> wgpu::Buffer {
-        self.upload(&compute::bytes(w))
+        self.upload(&compute::bytes(&collapse_smooth(w)))
     }
 }
 
@@ -513,12 +562,20 @@ fn work(gpu: &Gpu, net: &Net<Gpu>, (w, h): (u32, u32)) -> Work {
     .into_iter()
     .max()
     .unwrap_or(0);
-    let flat = |size: u32| tensor(gpu, FRAMES, 1, 1, size);
-    let at = |div: u32, c: u32| tensor(gpu, FRAMES, h / div, w / div, c);
+    let flat = |size: u32| tensor_half(gpu, FRAMES, 1, 1, size);
+    let at = |div: u32, c: u32| tensor_half(gpu, FRAMES, h / div, w / div, c);
+    let full = |div: u32, c: u32| tensor(gpu, FRAMES, h / div, w / div, c);
     let (fw, fh) = (w / 32, h / 32);
     let wide = LAST + PRIORS;
+    let half = gpu.f16();
+    let prior_vals = priors(&net.gaussians, (fw, fh));
+    let prior_bytes = if half {
+        compute::halves(&prior_vals)
+    } else {
+        compute::bytes(&prior_vals)
+    };
     let feat = View {
-        buf: gpu.upload(&compute::bytes(&priors(&net.gaussians, (fw, fh)))),
+        buf: gpu.upload(&prior_bytes),
         base: 0,
         n: FRAMES,
         h: fh,
@@ -526,10 +583,10 @@ fn work(gpu: &Gpu, net: &Net<Gpu>, (w, h): (u32, u32)) -> Work {
         c: wide,
         stride: wide,
         at: 0,
-        half: false,
+        half,
     };
     Work {
-        input: at(1, 3),
+        input: full(1, 3),
         p: flat(io),
         q: flat(io),
         e: flat(hidden),
@@ -546,8 +603,8 @@ fn work(gpu: &Gpu, net: &Net<Gpu>, (w, h): (u32, u32)) -> Work {
         u2: at(16, TWO),
         cat4: at(8, TWO + FOUR),
         p4: at(8, FOUR),
-        adapt: at(8, 1),
-        map: at(1, 1),
+        adapt: full(8, 1),
+        map: full(1, 1),
     }
 }
 
@@ -608,9 +665,11 @@ impl OnGpu {
         let made = compute::checked(&gpu.device, WHAT, || {
             let net = Read { t, make: &gpu }.net()?;
             let work = work(&gpu, &net, size);
-            let gru = gpu.pipe("unisal-gru", || format!("{}{GRU}", ops::HEADER));
+            let half = gpu.f16();
+            let key = if half { "unisal-gru-1" } else { "unisal-gru" };
+            let gru = gpu.pipe(key, || gru_source(half));
             let smooth = gpu.pipe("unisal-smooth", || format!("{}{SMOOTHING}", ops::HEADER));
-            Ok((Kernels::new(&gpu), net, work, gru, smooth))
+            Ok((Kernels::with_half(&gpu), net, work, gru, smooth))
         })?;
         let (kernels, net, work, gru, smooth) = made;
         Ok(Self {
@@ -726,7 +785,7 @@ impl OnGpu {
         let adapt = self.shaped(&k.adapt, n, 8, 1);
         o.conv(&net.adapt, &p4, &adapt, Res::None);
         let (w, h) = self.size;
-        let param = o.gpu.uniform(&[n, adapt.h, adapt.w, h, w, SMOOTH]);
+        let param = o.gpu.uniform(&[n, adapt.h, adapt.w, h, w]);
         let bufs = [&net.smooth, &adapt.buf, &k.map.buf];
         o.gpu.dispatch(
             o.pass,
@@ -762,7 +821,7 @@ impl OnGpu {
                     self.forward(&mut o, run.len() as u32);
                 }
                 enc.copy_buffer_to_buffer(&self.work.map.buf, 0, &staging, 0, size);
-                gpu.flush();
+                gpu.flush_keep();
                 gpu.queue.submit([enc.finish()]);
                 let values = compute::floats(&gpu.fetch(&staging, size, None)?);
                 out.extend(values.chunks(plane).map(<[f32]>::to_vec));
@@ -770,5 +829,66 @@ impl OnGpu {
             Ok(())
         })?;
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SMOOTH, SMOOTH_RATIO, SMOOTH_SPAN, SMOOTHING, collapse_smooth, gru_source};
+    use crate::compute::ops;
+
+    fn compiles(full: &str) {
+        let module = naga::front::wgsl::parse_str(full).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
+
+    #[test]
+    fn unisal_shaders_compile() {
+        compiles(&gru_source(false));
+        compiles(&gru_source(true));
+        compiles(&format!("{}{SMOOTHING}", ops::HEADER));
+    }
+
+    #[test]
+    fn collapsed_smoothing_matches_direct_filter() {
+        let k = SMOOTH as usize;
+        let half = (k / 2) as isize;
+        let (sh, sw) = (6usize, 8usize);
+        let (h, w) = (sh * SMOOTH_RATIO, sw * SMOOTH_RATIO);
+        let taps: Vec<f32> = (0..k * k)
+            .map(|i| (((i * 37 + 11) % 97) as f32 - 40.0) * 1e-4)
+            .collect();
+        let src: Vec<f32> = (0..sh * sw).map(|i| (i as f32 * 0.37).sin()).collect();
+        let collapsed = collapse_smooth(&taps);
+        for &(y, x) in &[(0, 0), (3, 5), (20, 20), (h - 1, w - 1), (h - 2, 0)] {
+            let mut direct = 0.0f64;
+            for ky in 0..k {
+                let yy = (y as isize + ky as isize - half).clamp(0, h as isize - 1) as usize;
+                let sy = yy * sh / h;
+                for kx in 0..k {
+                    let xx = (x as isize + kx as isize - half).clamp(0, w as isize - 1) as usize;
+                    let sx = xx * sw / w;
+                    direct += f64::from(src[sy * sw + sx]) * f64::from(taps[ky * k + kx]);
+                }
+            }
+            let (cy, py) = ((y / SMOOTH_RATIO) as isize, y % SMOOTH_RATIO);
+            let (cx, px) = ((x / SMOOTH_RATIO) as isize, x % SMOOTH_RATIO);
+            let wb = (py * SMOOTH_RATIO + px) * SMOOTH_SPAN * SMOOTH_SPAN;
+            let mut fast = 0.0f64;
+            for oy in 0..SMOOTH_SPAN {
+                let sy = (cy + oy as isize - 3).clamp(0, sh as isize - 1) as usize;
+                for ox in 0..SMOOTH_SPAN {
+                    let sx = (cx + ox as isize - 3).clamp(0, sw as isize - 1) as usize;
+                    fast += f64::from(src[sy * sw + sx])
+                        * f64::from(collapsed[wb + oy * SMOOTH_SPAN + ox]);
+                }
+            }
+            assert!((direct - fast).abs() < 1e-6);
+        }
     }
 }

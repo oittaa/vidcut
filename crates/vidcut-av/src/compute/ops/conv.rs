@@ -1015,6 +1015,144 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
 }
 "#;
 
+pub(super) fn wino_in_source(half: bool) -> String {
+    if !half {
+        return format!("{HEADER}{WINO_IN}");
+    }
+    let s = WINO_IN
+        .replace("src: array<f32>;", "src: array<f16>;")
+        .replace("v: array<f32>;", "v: array<f16>;")
+        .replace(
+            "return src[u(1u) + ((b * ih + u32(y)) * iw + u32(x)) * u(4u) + u(5u) + ci];",
+            "return f32(src[u(1u) + ((b * ih + u32(y)) * iw + u32(x)) * u(4u) + u(5u) + ci]);",
+        )
+        .replace(
+            "v[at + j * step] = col.a;",
+            "v[at + j * step] = f16(clamp(col.a, -65504.0, 65504.0));",
+        )
+        .replace(
+            "v[at + (6u + j) * step] = col.b;",
+            "v[at + (6u + j) * step] = f16(clamp(col.b, -65504.0, 65504.0));",
+        )
+        .replace(
+            "v[at + (12u + j) * step] = col.c;",
+            "v[at + (12u + j) * step] = f16(clamp(col.c, -65504.0, 65504.0));",
+        )
+        .replace(
+            "v[at + (18u + j) * step] = col.d;",
+            "v[at + (18u + j) * step] = f16(clamp(col.d, -65504.0, 65504.0));",
+        )
+        .replace(
+            "v[at + (24u + j) * step] = col.e;",
+            "v[at + (24u + j) * step] = f16(clamp(col.e, -65504.0, 65504.0));",
+        )
+        .replace(
+            "v[at + (30u + j) * step] = col.f;",
+            "v[at + (30u + j) * step] = f16(clamp(col.f, -65504.0, 65504.0));",
+        );
+    format!("enable f16;\n{HEADER}{s}")
+}
+
+pub(super) fn wino_in4_source(half: bool) -> String {
+    let prefix = if half { "enable f16;\n" } else { "" };
+    let ty = if half { "f16" } else { "f32" };
+    let read = if half {
+        "vec4<f32>(src[(u(1u) + ((b * ih + u32(y)) * iw + u32(x)) * u(4u) + u(5u)) / 4u + cg])"
+    } else {
+        "src[(u(1u) + ((b * ih + u32(y)) * iw + u32(x)) * u(4u) + u(5u)) / 4u + cg]"
+    };
+    let write = |val: &str| {
+        if half {
+            format!("vec4<f16>(clamp({val}, vec4<f32>(-65504.0), vec4<f32>(65504.0)))")
+        } else {
+            val.to_string()
+        }
+    };
+    format!(
+        r#"{prefix}{HEADER}
+@group(0) @binding(1) var<storage, read> src: array<vec4<{ty}>>;
+@group(0) @binding(2) var<storage, read_write> v: array<vec4<{ty}>>;
+
+struct Six4 {{
+    a: vec4<f32>,
+    b: vec4<f32>,
+    c: vec4<f32>,
+    d: vec4<f32>,
+    e: vec4<f32>,
+    f: vec4<f32>,
+}}
+
+fn bt(x: Six4) -> Six4 {{
+    return Six4(
+        4.0 * x.a - 5.0 * x.c + x.e,
+        -4.0 * x.b - 4.0 * x.c + x.d + x.e,
+        4.0 * x.b - 4.0 * x.c - x.d + x.e,
+        -2.0 * x.b - x.c + 2.0 * x.d + x.e,
+        2.0 * x.b - x.c - 2.0 * x.d + x.e,
+        4.0 * x.b - 5.0 * x.d + x.f,
+    );
+}}
+
+fn d(b: u32, y: i32, x: i32, cg: u32) -> vec4<f32> {{
+    let ih = u(2u); let iw = u(3u);
+    if (y < 0 || x < 0 || y >= i32(ih) || x >= i32(iw)) {{
+        return vec4<f32>(0.0);
+    }}
+    return {read};
+}}
+
+fn row(b: u32, y: i32, x: i32, cg: u32) -> Six4 {{
+    return bt(Six4(d(b, y, x, cg), d(b, y, x + 1, cg), d(b, y, x + 2, cg), d(b, y, x + 3, cg), d(b, y, x + 4, cg), d(b, y, x + 5, cg)));
+}}
+
+fn put(at: u32, step: u32, j: u32, col: Six4) {{
+    v[at + j * step] = {wa};
+    v[at + (6u + j) * step] = {wb};
+    v[at + (12u + j) * step] = {wc};
+    v[at + (18u + j) * step] = {wd};
+    v[at + (24u + j) * step] = {we};
+    v[at + (30u + j) * step] = {wf};
+}}
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+    let c4 = u(6u) / 4u; let vb4 = u(7u) / 4u; let t_all = u(8u); let th = u(9u); let tw = u(10u);
+    let i = gid(wg, nw) * 256u + li;
+    if (i >= t_all * c4) {{
+        return;
+    }}
+    let cg = i % c4;
+    let t = i / c4;
+    let tx = t % tw;
+    let ty = (t / tw) % th;
+    let b = t / (tw * th);
+    let y = i32(ty * 4u) - 1;
+    let x = i32(tx * 4u) - 1;
+    let r0 = row(b, y, x, cg);
+    let r1 = row(b, y + 1, x, cg);
+    let r2 = row(b, y + 2, x, cg);
+    let r3 = row(b, y + 3, x, cg);
+    let r4 = row(b, y + 4, x, cg);
+    let r5 = row(b, y + 5, x, cg);
+    let step = t_all * c4;
+    let at = vb4 + t * c4 + cg;
+    put(at, step, 0u, bt(Six4(r0.a, r1.a, r2.a, r3.a, r4.a, r5.a)));
+    put(at, step, 1u, bt(Six4(r0.b, r1.b, r2.b, r3.b, r4.b, r5.b)));
+    put(at, step, 2u, bt(Six4(r0.c, r1.c, r2.c, r3.c, r4.c, r5.c)));
+    put(at, step, 3u, bt(Six4(r0.d, r1.d, r2.d, r3.d, r4.d, r5.d)));
+    put(at, step, 4u, bt(Six4(r0.e, r1.e, r2.e, r3.e, r4.e, r5.e)));
+    put(at, step, 5u, bt(Six4(r0.f, r1.f, r2.f, r3.f, r4.f, r5.f)));
+}}
+"#,
+        wa = write("col.a"),
+        wb = write("col.b"),
+        wc = write("col.c"),
+        wd = write("col.d"),
+        we = write("col.e"),
+        wf = write("col.f"),
+    )
+}
+
 pub(super) const WINO_GEMM: &str = r#"
 @group(0) @binding(1) var<storage, read> va: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> ub: array<vec4<f32>>;
@@ -1169,6 +1307,201 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
 }
 "#;
 
+pub(super) fn wino_gemm_f16_source() -> String {
+    let s = WINO_GEMM
+        .replace("va: array<vec4<f32>>;", "va: array<vec4<f16>>;")
+        .replace("ub: array<vec4<f32>>;", "ub: array<vec4<f16>>;")
+        .replace("return va[i];", "return vec4<f32>(va[i]);")
+        .replace("var pb0 = ub[bi0];", "var pb0 = vec4<f32>(ub[bi0]);")
+        .replace("var pb1 = ub[bi1];", "var pb1 = vec4<f32>(ub[bi1]);")
+        .replace("pb0 = ub[bi0 + ob];", "pb0 = vec4<f32>(ub[bi0 + ob]);")
+        .replace("pb1 = ub[bi1 + ob];", "pb1 = vec4<f32>(ub[bi1 + ob]);");
+    format!("enable f16;\n{HEADER}{s}")
+}
+
+pub(super) fn wino_gemm_coop_source(cfg: CoopTile) -> String {
+    let tile = cfg.tile;
+    let sg_n_cnt = cfg.sg_n;
+    let tiles_m_sg = cfg.tiles_m;
+    let tiles_n_sg = cfg.tiles_n;
+    let bm = cfg.bm();
+    let bn = cfg.bn();
+    let bk = cfg.bk();
+    let sa_stride = bk + 8;
+    let sb_stride = bn + 8;
+    let sa_elems = bm * sa_stride;
+    let sb_elems = bk * sb_stride;
+    let sc_elems = cfg.sc_slots * tile * tile;
+    let gk = bk / 4;
+    let gn = bn / 4;
+    let a_loads = (bm * gk) / 256;
+    let b_loads = (bk * gn) / 256;
+    let tile_sq = tile * tile;
+    let mat = format!("coop_mat{tile}x{tile}");
+    let mut decl_a = String::new();
+    let mut store_a = String::new();
+    let mut fetch_a = String::new();
+    for j in 0..a_loads {
+        let off = j * 256;
+        decl_a.push_str(&format!(
+            "    let ae{j} = li + {off}u;\n\
+             let ar{j} = ae{j} / {gk}u;\n\
+             let ac{j} = (ae{j} % {gk}u) * 4u;\n\
+             var pa{j} = vec4<f16>(0.0h);\n\
+             if (m0 + ar{j} < t && ac{j} < cin) {{ pa{j} = va[abase4 + (m0 + ar{j}) * k4 + ac{j} / 4u]; }}\n"
+        ));
+        store_a.push_str(&format!(
+            "        sa[ar{j} * SA_STRIDE + ac{j}] = pa{j}.x;\n\
+             sa[ar{j} * SA_STRIDE + ac{j} + 1u] = pa{j}.y;\n\
+             sa[ar{j} * SA_STRIDE + ac{j} + 2u] = pa{j}.z;\n\
+             sa[ar{j} * SA_STRIDE + ac{j} + 3u] = pa{j}.w;\n"
+        ));
+        fetch_a.push_str(&format!(
+            "            if (m0 + ar{j} < t && kn + ac{j} < cin) {{\n\
+             pa{j} = va[abase4 + (m0 + ar{j}) * k4 + (kn + ac{j}) / 4u];\n\
+             }} else {{\n\
+             pa{j} = vec4<f16>(0.0h);\n\
+             }}\n"
+        ));
+    }
+    let mut decl_b = String::new();
+    let mut store_b = String::new();
+    let mut fetch_b = String::new();
+    for j in 0..b_loads {
+        let off = j * 256;
+        decl_b.push_str(&format!(
+            "    let be{j} = li + {off}u;\n\
+             let br{j} = be{j} / {gn}u;\n\
+             let bc{j} = (be{j} % {gn}u) * 4u;\n\
+             var pb{j} = vec4<f16>(0.0h);\n\
+             if (br{j} < cin && n0 + bc{j} < cols) {{ pb{j} = ub[bbase4 + br{j} * c4 + (n0 + bc{j}) / 4u]; }}\n"
+        ));
+        store_b.push_str(&format!(
+            "        sb[br{j} * SB_STRIDE + bc{j}] = pb{j}.x;\n\
+             sb[br{j} * SB_STRIDE + bc{j} + 1u] = pb{j}.y;\n\
+             sb[br{j} * SB_STRIDE + bc{j} + 2u] = pb{j}.z;\n\
+             sb[br{j} * SB_STRIDE + bc{j} + 3u] = pb{j}.w;\n"
+        ));
+        fetch_b.push_str(&format!(
+            "            if (kn + br{j} < cin && n0 + bc{j} < cols) {{\n\
+             pb{j} = ub[bbase4 + (kn + br{j}) * c4 + (n0 + bc{j}) / 4u];\n\
+             }} else {{\n\
+             pb{j} = vec4<f16>(0.0h);\n\
+             }}\n"
+        ));
+    }
+    let mut c_decls = String::new();
+    for ti in 0..tiles_m_sg {
+        for tj in 0..tiles_n_sg {
+            c_decls.push_str(&format!("    var c{ti}{tj} = {mat}<f32, C>();\n"));
+        }
+    }
+    let mut k_step = String::new();
+    for ks in [0u32, tile] {
+        k_step.push_str("        {\n");
+        for ti in 0..tiles_m_sg {
+            k_step.push_str(&format!(
+                "        let a{ti} = coopLoadT<{mat}<f16, A>>(&sa[((sg_m * {tiles_m_sg}u + {ti}u) * TILE) * SA_STRIDE + {ks}u], SA_STRIDE);\n"
+            ));
+        }
+        for tj in 0..tiles_n_sg {
+            k_step.push_str(&format!(
+                "        let b{tj} = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * {tiles_n_sg}u + {tj}u) * TILE], SB_STRIDE);\n"
+            ));
+        }
+        for ti in 0..tiles_m_sg {
+            for tj in 0..tiles_n_sg {
+                k_step.push_str(&format!(
+                    "        c{ti}{tj} = coopMultiplyAdd(a{ti}, b{tj}, c{ti}{tj});\n"
+                ));
+            }
+        }
+        k_step.push_str("        }\n");
+    }
+    let mut epilogue = String::new();
+    for ti in 0..tiles_m_sg {
+        for tj in 0..tiles_n_sg {
+            epilogue.push_str(&format!(
+                r#"    coopStoreT(c{ti}{tj}, &sc[sg * {tile_sq}u], {tile}u);
+    workgroupBarrier();
+    for (var q = lane; q < {q_lim}u; q += 32u) {{
+        let off = q * 4u;
+        let rr = off / {tile}u;
+        let cc = off % {tile}u;
+        let m = m0 + (sg_m * {tiles_m_sg}u + {ti}u) * {tile}u + rr;
+        let co = n0 + (sg_n * {tiles_n_sg}u + {tj}u) * {tile}u + cc;
+        if (m < t && co < cout) {{
+            let sbase = sg * {tile_sq}u + off;
+            mc[mbase4 + m * o4 + co / 4u] = vec4<f32>(sc[sbase], sc[sbase + 1u], sc[sbase + 2u], sc[sbase + 3u]);
+        }}
+    }}
+    workgroupBarrier();
+"#,
+                q_lim = tile_sq / 4,
+            ));
+        }
+    }
+    let sg_coords = if sg_n_cnt == 1 {
+        "    let sg_m = sg;\n    let sg_n = 0u;"
+    } else {
+        "    let sg_m = sg / 2u;\n    let sg_n = sg % 2u;"
+    };
+    format!(
+        r#"enable f16;
+enable wgpu_cooperative_matrix;
+{HEADER}
+const TILE: u32 = {tile}u;
+const BM: u32 = {bm}u;
+const BN: u32 = {bn}u;
+const BK: u32 = {bk}u;
+const SA_STRIDE: u32 = {sa_stride}u;
+const SB_STRIDE: u32 = {sb_stride}u;
+
+@group(0) @binding(1) var<storage, read> va: array<vec4<f16>>;
+@group(0) @binding(2) var<storage, read> ub: array<vec4<f16>>;
+@group(0) @binding(3) var<storage, read_write> mc: array<vec4<f32>>;
+
+var<workgroup> sa: array<f16, {sa_elems}>;
+var<workgroup> sb: array<f16, {sb_elems}>;
+var<workgroup> sc: array<f32, {sc_elems}>;
+
+@compute @workgroup_size(256)
+fn main(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(num_workgroups) nw: vec3<u32>,
+    @builtin(local_invocation_index) li: u32,
+    @builtin(subgroup_id) sg: u32,
+    @builtin(subgroup_invocation_id) lane: u32,
+) {{
+    let t = p.v[0u][0u]; let cin = p.v[0u][1u]; let cols = p.v[0u][2u]; let cout = p.v[0u][3u];
+    let vbase4 = p.v[1u][0u]; let mbase_all = p.v[1u][1u]; let tiles_m = p.v[1u][2u]; let tiles_n = p.v[1u][3u];
+    let tiles = tiles_m * tiles_n;
+    let g = wg.x + wg.y * nw.x;
+    let grp = g / tiles;
+    if (grp < 36u) {{
+    let r = g % tiles;
+    let m0 = (r % tiles_m) * BM;
+    let n0 = (r / tiles_m) * BN;
+    let k4 = cin / 4u;
+    let c4 = cols / 4u;
+    let o4 = cout / 4u;
+    let abase4 = vbase4 + grp * t * k4;
+    let bbase4 = grp * cin * c4;
+    let mbase4 = mbase_all + grp * t * o4;
+{sg_coords}
+{c_decls}{decl_a}{decl_b}    for (var k0 = 0u; k0 < cin; k0 += BK) {{
+{store_a}{store_b}        workgroupBarrier();
+        if (k0 + BK < cin) {{
+            let kn = k0 + BK;
+{fetch_a}{fetch_b}        }}
+{k_step}        workgroupBarrier();
+    }}
+{epilogue}    }}
+}}
+"#
+    )
+}
+
 pub(super) const WINO_OUT: &str = r#"
 @group(0) @binding(1) var<storage, read> mo: array<f32>;
 @group(0) @binding(2) var<storage, read> bias: array<f32>;
@@ -1242,3 +1575,144 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     put4(b, y + 3u, x, co, r1 - r2 + 8.0 * r3 - 8.0 * r4 + r5);
 }
 "#;
+
+pub(super) fn wino_out_source(half: bool) -> String {
+    if !half {
+        return format!("{HEADER}{WINO_OUT}");
+    }
+    let s = WINO_OUT
+        .replace("res: array<f32>;", "res: array<f16>;")
+        .replace("dst: array<f32>;", "dst: array<f16>;")
+        .replace(
+            "v += res[u(14u) + ((b * oh + y) * ow + x) * u(17u) + u(18u) + co];",
+            "v += f32(res[u(14u) + ((b * oh + y) * ow + x) * u(17u) + u(18u) + co]);",
+        )
+        .replace(
+            "dst[ob + ((b * oh + y) * ow + x) * ostr + oat + co] = v;",
+            "dst[ob + ((b * oh + y) * ow + x) * ostr + oat + co] = f16(clamp(v, -65504.0, 65504.0));",
+        );
+    format!("enable f16;\n{HEADER}{s}")
+}
+
+pub(super) fn wino_out4_source(half: bool) -> String {
+    let prefix = if half { "enable f16;\n" } else { "" };
+    let ty = if half { "f16" } else { "f32" };
+    let res_read = if half {
+        "vec4<f32>(res[(u(14u) + ((b * oh + y) * ow + x) * u(17u) + u(18u)) / 4u + cg])"
+    } else {
+        "res[(u(14u) + ((b * oh + y) * ow + x) * u(17u) + u(18u)) / 4u + cg]"
+    };
+    let dst_write = if half {
+        "vec4<f16>(clamp(v, vec4<f32>(-65504.0), vec4<f32>(65504.0)))"
+    } else {
+        "v"
+    };
+    format!(
+        r#"{prefix}{HEADER}
+@group(0) @binding(1) var<storage, read> mo: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read> bias: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> alpha: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> res: array<vec4<{ty}>>;
+@group(0) @binding(5) var<storage, read_write> dst: array<vec4<{ty}>>;
+
+struct Four4 {{
+    a: vec4<f32>,
+    b: vec4<f32>,
+    c: vec4<f32>,
+    d: vec4<f32>,
+}}
+
+fn across(at: u32, step: u32, i: u32) -> Four4 {{
+    let a = mo[at + (i * 6u) * step];
+    let b = mo[at + (i * 6u + 1u) * step];
+    let c = mo[at + (i * 6u + 2u) * step];
+    let d = mo[at + (i * 6u + 3u) * step];
+    let e = mo[at + (i * 6u + 4u) * step];
+    let f = mo[at + (i * 6u + 5u) * step];
+    return Four4(
+        a + b + c + d + e,
+        b - c + 2.0 * d - 2.0 * e,
+        b + c + 4.0 * d + 4.0 * e,
+        b - c + 8.0 * d - 8.0 * e + f,
+    );
+}}
+
+fn act4(v: vec4<f32>, code: u32, la: f32, pa: vec4<f32>) -> vec4<f32> {{
+    return vec4<f32>(act(v.x, code, la, pa.x), act(v.y, code, la, pa.y), act(v.z, code, la, pa.z), act(v.w, code, la, pa.w));
+}}
+
+fn put(b: u32, y: u32, x: u32, cg: u32, v0: vec4<f32>) {{
+    let ob = u(1u); let oh = u(2u); let ow = u(3u); let ostr = u(4u); let oat = u(5u);
+    if (y >= oh || x >= ow) {{
+        return;
+    }}
+    var v = v0 + bias[cg];
+    if (u(13u) == 1u) {{
+        v += {res_read};
+    }}
+    v = act4(v, u(11u), f(12u), alpha[cg]);
+    if (u(13u) == 2u) {{
+        v += {res_read};
+    }}
+    dst[(ob + ((b * oh + y) * ow + x) * ostr + oat) / 4u + cg] = {dst_write};
+}}
+
+fn put4(b: u32, y: u32, x: u32, cg: u32, r: Four4) {{
+    put(b, y, x, cg, r.a);
+    put(b, y, x + 1u, cg, r.b);
+    put(b, y, x + 2u, cg, r.c);
+    put(b, y, x + 3u, cg, r.d);
+}}
+
+fn mix_rows(r0: Four4, r1: Four4, r2: Four4, r3: Four4, r4: Four4, r5: Four4, b: u32, y: u32, x: u32, cg: u32) {{
+    put4(b, y, x, cg, Four4(
+        r0.a + r1.a + r2.a + r3.a + r4.a,
+        r0.b + r1.b + r2.b + r3.b + r4.b,
+        r0.c + r1.c + r2.c + r3.c + r4.c,
+        r0.d + r1.d + r2.d + r3.d + r4.d,
+    ));
+    put4(b, y + 1u, x, cg, Four4(
+        r1.a - r2.a + 2.0 * r3.a - 2.0 * r4.a,
+        r1.b - r2.b + 2.0 * r3.b - 2.0 * r4.b,
+        r1.c - r2.c + 2.0 * r3.c - 2.0 * r4.c,
+        r1.d - r2.d + 2.0 * r3.d - 2.0 * r4.d,
+    ));
+    put4(b, y + 2u, x, cg, Four4(
+        r1.a + r2.a + 4.0 * r3.a + 4.0 * r4.a,
+        r1.b + r2.b + 4.0 * r3.b + 4.0 * r4.b,
+        r1.c + r2.c + 4.0 * r3.c + 4.0 * r4.c,
+        r1.d + r2.d + 4.0 * r3.d + 4.0 * r4.d,
+    ));
+    put4(b, y + 3u, x, cg, Four4(
+        r1.a - r2.a + 8.0 * r3.a - 8.0 * r4.a + r5.a,
+        r1.b - r2.b + 8.0 * r3.b - 8.0 * r4.b + r5.b,
+        r1.c - r2.c + 8.0 * r3.c - 8.0 * r4.c + r5.c,
+        r1.d - r2.d + 8.0 * r3.d - 8.0 * r4.d + r5.d,
+    ));
+}}
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+    let c4 = u(6u) / 4u; let mb4 = u(7u) / 4u; let t_all = u(8u); let th = u(9u); let tw = u(10u);
+    let i = gid(wg, nw) * 256u + li;
+    if (i >= t_all * c4) {{
+        return;
+    }}
+    let cg = i % c4;
+    let t = i / c4;
+    let tx = t % tw;
+    let ty = (t / tw) % th;
+    let b = t / (tw * th);
+    let step = t_all * c4;
+    let at = mb4 + t * c4 + cg;
+    let r0 = across(at, step, 0u);
+    let r1 = across(at, step, 1u);
+    let r2 = across(at, step, 2u);
+    let r3 = across(at, step, 3u);
+    let r4 = across(at, step, 4u);
+    let r5 = across(at, step, 5u);
+    mix_rows(r0, r1, r2, r3, r4, r5, b, ty * 4u, tx * 4u, cg);
+}}
+"#
+    )
+}

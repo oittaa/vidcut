@@ -87,12 +87,12 @@ impl Onnx {
 
     pub(super) fn conv(&self, gpu: &Gpu, node: &str, s: Shape, act: Act) -> Result<Conv> {
         let (w, b) = self.parts(node, &s)?;
-        Ok(ops::conv(gpu, s, &w, Some(&b), act, None))
+        Ok(ops::conv_f16(gpu, s, &w, Some(&b), act, None))
     }
 
     pub(super) fn layer(&self, gpu: &Gpu, node: &str, s: Shape, act: Act) -> Result<Layer> {
         let (w, b) = self.parts(node, &s)?;
-        Ok(ops::layer(gpu, s, &w, &b, act))
+        Ok(ops::layer_f16(gpu, s, &w, &b, act))
     }
 }
 
@@ -108,7 +108,10 @@ pub(super) fn within(v: &View, base: u32, n: u32, (h, w, c): (u32, u32, u32)) ->
 }
 
 pub(super) fn plane(wide: &View, ch: u32, batch: u32, n: u32, (h, w): (u32, u32)) -> View {
-    within(wide, ch * batch * h * w, n, (h, w, 1))
+    View {
+        half: false,
+        ..within(wide, ch * batch * h * w, n, (h, w, 1))
+    }
 }
 
 pub(crate) struct Seen {
@@ -192,7 +195,7 @@ pub(crate) struct Runner<N> {
 impl<N: Net> Runner<N> {
     pub(super) fn new(gpu: Gpu, make: impl FnOnce(&Gpu) -> Result<N>) -> Result<Self> {
         let (kernels, net) = compute::checked(&gpu.device, gpu.what, || {
-            Ok((Kernels::new(&gpu), make(&gpu)?))
+            Ok((Kernels::with_half(&gpu), make(&gpu)?))
         })?;
         Ok(Self {
             gpu,
@@ -226,7 +229,7 @@ impl<N: Net> Runner<N> {
                 laps.lap(0);
                 let mut enc = self.encode(run.len() as u32, None);
                 enc.copy_buffer_to_buffer(&heads.buf, 0, &staging, i as u64 * each, each);
-                gpu.flush();
+                gpu.flush_keep();
                 gpu.queue.submit([enc.finish()]);
                 laps.lap(1);
                 if timed == Some(i) {
@@ -293,15 +296,25 @@ impl<N: Net> Runner<N> {
                 self.upload(run);
                 let mut enc = self.encode(n, None);
                 let v = &s.view;
-                let size = u64::from((v.n * v.h * v.w - 1) * v.stride + v.at + v.c) * 4;
+                let elem = if v.half { 2u64 } else { 4u64 };
+                let elems = u64::from((v.n * v.h * v.w - 1) * v.stride + v.at + v.c);
+                let byte_at = u64::from(v.base) * elem;
+                let aligned = byte_at & !3;
+                let lead = ((byte_at - aligned) / elem) as usize;
+                let size = (byte_at - aligned + elems * elem).next_multiple_of(4);
                 let staging = gpu.staging(size);
-                enc.copy_buffer_to_buffer(&v.buf, u64::from(v.base) * 4, &staging, 0, size);
+                enc.copy_buffer_to_buffer(&v.buf, aligned, &staging, 0, size);
                 gpu.flush();
                 gpu.queue.submit([enc.finish()]);
-                let values = compute::floats(&gpu.fetch(&staging, size, None)?);
+                let raw = gpu.fetch(&staging, size, None)?;
+                let values = if v.half {
+                    compute::from_halves(&raw)
+                } else {
+                    compute::floats(&raw)
+                };
                 let mut out = Vec::new();
                 for p in 0..(v.n * v.h * v.w) as usize {
-                    let at = p * v.stride as usize + v.at as usize;
+                    let at = lead + p * v.stride as usize + v.at as usize;
                     out.extend_from_slice(&values[at..at + v.c as usize]);
                 }
                 let shape = [v.n, v.h, v.w, v.c].map(|x| x as usize);

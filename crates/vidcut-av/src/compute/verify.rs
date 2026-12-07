@@ -1,5 +1,6 @@
 use crate::compute::ops::{
-    Act, Deconv, Grid, Kernels, Ops, Res, Shape, View, conv, conv_f16, deconv_f16,
+    self, Act, Deconv, Grid, Kernels, Ops, Res, Shape, View, conv, conv_f16, deconv_f16, layer_f16,
+    tensor, tensor_half,
 };
 use crate::compute::{self, Gpu, bytes, from_halves, words};
 use crate::error::{Error, Result};
@@ -1651,6 +1652,303 @@ fn check_half_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
     Ok(())
 }
 
+fn check_analysis_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
+    let g = GUARD as u32;
+    let modes: &[bool] = if gpu.f16() { &[false, true] } else { &[false] };
+    for &half in modes {
+        let tol = if half { (6e-3, 6e-3) } else { (1e-4, 1e-4) };
+        for &(h, w, c, k, stride, pad, stride_dst, at_dst) in &[
+            (11u32, 13u32, 16u32, 3u32, 2u32, 1i32, 24u32, 4u32),
+            (9, 11, 16, 5, 1, 2, 32, 16),
+            (7, 9, 6, 3, 2, 1, 10, 2),
+        ] {
+            let oh = ((h as i32 + 2 * pad - k as i32) / stride as i32 + 1) as u32;
+            let ow = ((w as i32 + 2 * pad - k as i32) / stride as i32 + 1) as u32;
+            let data = rng.vec((2 * h * w * c) as usize, -2.5, 2.5);
+            let src = guarded_as(gpu, (2, h, w, c), (g, c, 0), &data, half);
+            let dst = guarded_out_as(gpu, (2, oh, ow, c), (g, stride_dst, at_dst), half);
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                let mut ops = Ops {
+                    gpu,
+                    k: basic,
+                    pass: &mut pass,
+                };
+                ops.pool(&src.view, &dst.view, k, stride, pad);
+            }
+            gpu.flush();
+            gpu.queue.submit([enc.finish()]);
+            gpu.wait()?;
+            let mut exp = vec![f64::NEG_INFINITY; (2 * oh * ow * c) as usize];
+            for b in 0..2usize {
+                for y in 0..oh as usize {
+                    for x in 0..ow as usize {
+                        for ch in 0..c as usize {
+                            let mut best = f64::NEG_INFINITY;
+                            for ky in 0..k as usize {
+                                let yy = (y * stride as usize + ky) as isize - pad as isize;
+                                if yy < 0 || yy >= h as isize {
+                                    continue;
+                                }
+                                for kx in 0..k as usize {
+                                    let xx = (x * stride as usize + kx) as isize - pad as isize;
+                                    if xx < 0 || xx >= w as isize {
+                                        continue;
+                                    }
+                                    let v = data[((b * h as usize + yy as usize) * w as usize
+                                        + xx as usize)
+                                        * c as usize
+                                        + ch];
+                                    best = best.max(f64::from(v));
+                                }
+                            }
+                            exp[((b * oh as usize + y) * ow as usize + x) * c as usize + ch] = best;
+                        }
+                    }
+                }
+            }
+            check_guarded(
+                gpu,
+                &dst,
+                &exp,
+                tol,
+                &format!("pool half={half} c={c} k={k} s={stride}"),
+            )?;
+        }
+
+        for &(sh, sw, dh, dw, c, nearest, mul, mulc, dst_stride, dst_at) in &[
+            (
+                6u32, 8u32, 12u32, 16u32, 16u32, true, 1.0f32, 0u32, 24u32, 4u32,
+            ),
+            (6, 8, 12, 16, 16, false, 0.75, 8, 24, 4),
+            (10, 12, 5, 6, 12, true, 1.0, 0, 12, 0),
+            (5, 7, 10, 14, 6, false, 0.5, 3, 10, 2),
+        ] {
+            let data = rng.vec((2 * sh * sw * c) as usize, -2.0, 2.0);
+            let src = guarded_as(gpu, (2, sh, sw, c), (g, c, 0), &data, half);
+            let dst = guarded_out_as(gpu, (2, dh, dw, c), (g, dst_stride, dst_at), half);
+            let scy = sh as f32 / dh as f32;
+            let scx = sw as f32 / dw as f32;
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                let mut ops = Ops {
+                    gpu,
+                    k: basic,
+                    pass: &mut pass,
+                };
+                if nearest {
+                    ops.nearest(&src.view, &dst.view);
+                } else {
+                    ops.resize(&src.view, &dst.view, (scy, scx), mul, mulc);
+                }
+            }
+            gpu.flush();
+            gpu.queue.submit([enc.finish()]);
+            gpu.wait()?;
+            let mut exp = vec![0.0; (2 * dh * dw * c) as usize];
+            for b in 0..2usize {
+                for y in 0..dh as usize {
+                    for x in 0..dw as usize {
+                        for ch in 0..c as usize {
+                            let mut v = if nearest {
+                                let ny = ((y as f32 * scy) as usize).min(sh as usize - 1);
+                                let nx = ((x as f32 * scx) as usize).min(sw as usize - 1);
+                                f64::from(
+                                    data[((b * sh as usize + ny) * sw as usize + nx) * c as usize
+                                        + ch],
+                                )
+                            } else {
+                                let fy = ((y as f32 + 0.5) * scy - 0.5).max(0.0);
+                                let fx = ((x as f32 + 0.5) * scx - 0.5).max(0.0);
+                                let y0 = (fy.floor() as usize).min(sh as usize - 1);
+                                let x0 = (fx.floor() as usize).min(sw as usize - 1);
+                                let y1 = (y0 + 1).min(sh as usize - 1);
+                                let x1 = (x0 + 1).min(sw as usize - 1);
+                                let ly = f64::from(fy - y0 as f32);
+                                let lx = f64::from(fx - x0 as f32);
+                                let at = |yy, xx| {
+                                    f64::from(
+                                        data[((b * sh as usize + yy) * sw as usize + xx)
+                                            * c as usize
+                                            + ch],
+                                    )
+                                };
+                                (1.0 - ly) * ((1.0 - lx) * at(y0, x0) + lx * at(y0, x1))
+                                    + ly * ((1.0 - lx) * at(y1, x0) + lx * at(y1, x1))
+                            };
+                            if (ch as u32) < mulc {
+                                v *= f64::from(mul);
+                            }
+                            exp[((b * dh as usize + y) * dw as usize + x) * c as usize + ch] = v;
+                        }
+                    }
+                }
+            }
+            check_guarded(
+                gpu,
+                &dst,
+                &exp,
+                tol,
+                &format!("resize half={half} nearest={nearest} c={c}"),
+            )?;
+        }
+
+        for &(c, stride, at) in &[(16u32, 24u32, 4u32), (6, 10, 2)] {
+            let (h, w) = (7u32, 9u32);
+            let a_data = rng.vec((2 * h * w * c) as usize, -1.5, 1.5);
+            let b_data = rng.vec((2 * h * w * c) as usize, -1.5, 1.5);
+            let a = guarded_as(gpu, (2, h, w, c), (g, stride, at), &a_data, half);
+            let b = guarded_as(gpu, (2, h, w, c), (g, stride, at), &b_data, half);
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                let mut ops = Ops {
+                    gpu,
+                    k: basic,
+                    pass: &mut pass,
+                };
+                ops.add(&a.view, &b.view);
+            }
+            gpu.flush();
+            gpu.queue.submit([enc.finish()]);
+            gpu.wait()?;
+            let exp: Vec<f64> = a_data
+                .iter()
+                .zip(&b_data)
+                .map(|(&x, &y)| f64::from(x) + f64::from(y))
+                .collect();
+            check_guarded(gpu, &b, &exp, tol, &format!("add half={half} c={c}"))?;
+        }
+    }
+    check_wino_f16(gpu, basic, rng)
+}
+
+fn check_wino_f16(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
+    let g = GUARD as u32;
+    let half = gpu.f16();
+    let cases = [
+        (
+            2u32,
+            9u32,
+            13u32,
+            32u32,
+            32u32,
+            32u32,
+            0u32,
+            0u8,
+            Act::Silu,
+            "wino_f16 32->32",
+        ),
+        (
+            2,
+            11,
+            15,
+            64,
+            64,
+            64,
+            0,
+            1,
+            Act::Leaky(0.0),
+            "wino_f16 64->64 res_before",
+        ),
+        (
+            2,
+            17,
+            21,
+            128,
+            128,
+            128,
+            0,
+            2,
+            Act::Silu,
+            "wino_f16 128->128 res_after",
+        ),
+        (
+            2,
+            10,
+            14,
+            128,
+            32,
+            128,
+            64,
+            0,
+            Act::Leaky(0.0),
+            "wino_f16 128->32 slice",
+        ),
+        (
+            1,
+            9,
+            11,
+            256,
+            256,
+            256,
+            0,
+            1,
+            Act::Leaky(0.0),
+            "wino_f16 256->256",
+        ),
+    ];
+    for (n, h, w, cin, cout, dst_stride, dst_at, res_mode, act, label) in cases {
+        let scale = 1.0 / (cin as f32).sqrt();
+        let src_data = rng.vec((n * h * w * cin) as usize, -1.0, 1.0);
+        let wt_data = rng.vec((cout * cin * 9) as usize, -scale, scale);
+        let bias_data = rng.vec(cout as usize, -0.3, 0.3);
+        let res_data = rng.vec((n * h * w * cout) as usize, -0.5, 0.5);
+        let l = layer_f16(
+            gpu,
+            Shape::square(cin, cout, 3, 1, 1),
+            &wt_data,
+            &bias_data,
+            act,
+        );
+        let src = guarded_as(gpu, (n, h, w, cin), (g, cin, 0), &src_data, half);
+        let dst = guarded_out_as(gpu, (n, h, w, cout), (g, dst_stride, dst_at), half);
+        let res_g = guarded_as(
+            gpu,
+            (n, h, w, cout),
+            (g, dst_stride, dst_at),
+            &res_data,
+            half,
+        );
+        let tiles = ops::WINO as u32 * n * h.div_ceil(4) * w.div_ceil(4);
+        let v = tensor_half(gpu, 1, 1, 1, tiles * cin);
+        let m = tensor(gpu, 1, 1, 1, tiles * cout);
+        let res = match res_mode {
+            1 => Res::Before(&res_g.view),
+            2 => Res::After(&res_g.view),
+            _ => Res::None,
+        };
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            let mut o = Ops {
+                gpu,
+                k: basic,
+                pass: &mut pass,
+            };
+            o.layer(&l, &src.view, &dst.view, res, (&v, &m));
+        }
+        gpu.flush();
+        gpu.queue.submit([enc.finish()]);
+        gpu.wait()?;
+        let exp = cpu_conv_2d(
+            (n as usize, h as usize, w as usize, cin as usize),
+            cout as usize,
+            (3, 3, 1, 1, 1),
+            &src_data,
+            &wt_data,
+            &bias_data,
+            None,
+            (Some(&res_data), res_mode, act),
+        );
+        let tol = if half { (4e-2, 3e-2) } else { (2e-3, 2e-3) };
+        check_guarded(gpu, &dst, &exp, tol, label)?;
+    }
+    Ok(())
+}
+
 fn check_ema_window_attend_half(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
     let grid = Grid::new(gpu, 10, 12, 3);
     let tokens = 2 * grid.tokens();
@@ -2160,6 +2458,84 @@ pub fn run_all() -> Result<()> {
             act: Act::Gelu,
             label: "conv_f16 1x1 narrow f16->f16",
         },
+        Conv2dCase {
+            n: 2,
+            h: 16,
+            w: 16,
+            shape: Shape::square(64, 128, 1, 2, 0),
+            dst_stride: 128,
+            dst_at: 0,
+            in_half: true,
+            out_half: true,
+            res_mode: 0,
+            act: Act::None,
+            label: "conv_f16 1x1 s2 downsample f16->f16",
+        },
+        Conv2dCase {
+            n: 2,
+            h: 12,
+            w: 12,
+            shape: Shape::square(16, 96, 1, 1, 0),
+            dst_stride: 96,
+            dst_at: 0,
+            in_half: true,
+            out_half: true,
+            res_mode: 0,
+            act: Act::Relu6,
+            label: "conv_f16 1x1 mobilenet 16->96 f16->f16",
+        },
+        Conv2dCase {
+            n: 2,
+            h: 10,
+            w: 10,
+            shape: Shape::square(96, 24, 1, 1, 0),
+            dst_stride: 24,
+            dst_at: 0,
+            in_half: true,
+            out_half: true,
+            res_mode: 0,
+            act: Act::None,
+            label: "conv_f16 1x1 mobilenet 96->24 f16->f16",
+        },
+        Conv2dCase {
+            n: 2,
+            h: 10,
+            w: 12,
+            shape: Shape::square(128, 12, 1, 1, 0),
+            dst_stride: 12,
+            dst_at: 0,
+            in_half: true,
+            out_half: false,
+            res_mode: 0,
+            act: Act::None,
+            label: "conv_f16 1x1 head 128->12 f16->f32",
+        },
+        Conv2dCase {
+            n: 1,
+            h: 8,
+            w: 8,
+            shape: Shape::square(128, 80, 1, 1, 0),
+            dst_stride: 88,
+            dst_at: 8,
+            in_half: true,
+            out_half: false,
+            res_mode: 0,
+            act: Act::Sigmoid,
+            label: "conv_f16 1x1 head 128->80 aligned f16->f32",
+        },
+        Conv2dCase {
+            n: 1,
+            h: 16,
+            w: 16,
+            shape: Shape::square(3, 32, 6, 2, 2),
+            dst_stride: 32,
+            dst_at: 0,
+            in_half: false,
+            out_half: true,
+            res_mode: 0,
+            act: Act::Silu,
+            label: "conv_f16 6x6 s2 stem f32->f16",
+        },
     ];
     for case in conv_f16_cases {
         check_conv_f16_case(&gpu, &basic, &mut rng, case)?;
@@ -2243,6 +2619,7 @@ pub fn run_all() -> Result<()> {
     check_dwconv_case(&gpu, &basic, &mut rng, (11, 13, 32, true), "dwconv4 f16")?;
     check_dwconv_case(&gpu, &basic, &mut rng, (11, 13, 6, true), "dwconv f16")?;
     check_half_ops(&gpu, &basic, &mut rng)?;
+    check_analysis_ops(&gpu, &basic, &mut rng)?;
     println!("kernel_check: f16 + 2d coop + deconv + dwconv + ops passed");
     println!("kernel_check: ALL PASSED");
     Ok(())

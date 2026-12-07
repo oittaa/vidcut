@@ -55,10 +55,10 @@ fn colors(picture: &[f32], (cw, ch): (usize, usize), side: usize) -> Vec<f32> {
     out
 }
 
-fn named(row: &[f32]) -> (usize, f32) {
+fn named(sure: f32, classes: &[f32]) -> (usize, f32) {
     let mut best = (0, f32::MIN);
-    for (class, share) in row[5..].iter().enumerate() {
-        let score = row[4] * share;
+    for (class, share) in classes.iter().enumerate() {
+        let score = sure * share;
         if score > best.1 {
             best = (class, score);
         }
@@ -66,10 +66,16 @@ fn named(row: &[f32]) -> (usize, f32) {
     best
 }
 
-fn boxes(classes: &[usize], rows: &[f32], (side, stride): (usize, usize), found: &mut Vec<Found>) {
+fn boxes(
+    classes: &[usize],
+    rows: &[f32],
+    (row_stride, classes_at): (usize, usize),
+    (side, stride): (usize, usize),
+    found: &mut Vec<Found>,
+) {
     let cols = side / stride;
-    for (i, row) in rows.as_chunks::<ROW>().0.iter().enumerate() {
-        let (class, score) = named(row);
+    for (i, row) in rows.chunks_exact(row_stride).enumerate() {
+        let (class, score) = named(row[4], &row[classes_at..classes_at + CLASSES]);
         if score < LEAST || !classes.contains(&class) {
             continue;
         }
@@ -157,7 +163,7 @@ impl Model {
         for stride in STRIDES {
             let cells = (side / stride) * (side / stride);
             let level = &rows[at..][..cells * ROW];
-            boxes(self.classes, level, (side, stride), &mut found);
+            boxes(self.classes, level, (ROW, 5), (side, stride), &mut found);
             at += cells * ROW;
         }
         Ok(super::apart(found, SAME))

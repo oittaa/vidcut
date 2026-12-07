@@ -364,7 +364,8 @@ fn conv_inner(
 pub(crate) const WINO: usize = 36;
 
 pub(crate) struct Wino {
-    u: wgpu::Buffer,
+    u: Option<wgpu::Buffer>,
+    u_f16: Option<wgpu::Buffer>,
     bias: wgpu::Buffer,
     alpha: wgpu::Buffer,
     act: Act,
@@ -373,14 +374,7 @@ pub(crate) struct Wino {
     cols: u32,
 }
 
-pub(crate) fn wino(
-    gpu: &Gpu,
-    cin: u32,
-    cout: u32,
-    weights: &[f32],
-    bias: &[f32],
-    act: Act,
-) -> Wino {
+fn wino_f16(gpu: &Gpu, cin: u32, cout: u32, weights: &[f32], bias: &[f32], act: Act) -> Wino {
     let g = [
         [0.25, 0.0, 0.0],
         [-1.0 / 6.0, -1.0 / 6.0, -1.0 / 6.0],
@@ -410,8 +404,14 @@ pub(crate) fn wino(
     let zeros = vec![0f32; wide];
     let mut b = zeros.clone();
     b[..co_n].copy_from_slice(bias);
+    let (u, u_f16) = if gpu.f16() {
+        (None, Some(gpu.upload(&halves(&laid))))
+    } else {
+        (Some(gpu.upload(&bytes(&laid))), None)
+    };
     Wino {
-        u: gpu.upload(&bytes(&laid)),
+        u,
+        u_f16,
         bias: gpu.upload(&bytes(&b)),
         alpha: gpu.upload(&bytes(&zeros)),
         act,
@@ -441,7 +441,7 @@ fn allowed() -> Allowed {
     }
 }
 
-pub(crate) fn layer(gpu: &Gpu, s: Shape, weights: &[f32], bias: &[f32], act: Act) -> Layer {
+pub(crate) fn layer_f16(gpu: &Gpu, s: Shape, weights: &[f32], bias: &[f32], act: Act) -> Layer {
     if allowed() == Allowed::All
         && s.k == (3, 3)
         && s.stride == 1
@@ -450,9 +450,9 @@ pub(crate) fn layer(gpu: &Gpu, s: Shape, weights: &[f32], bias: &[f32], act: Act
         && s.cin.is_multiple_of(16)
         && s.cout.is_multiple_of(4)
     {
-        Layer::Wino(wino(gpu, s.cin, s.cout, weights, bias, act))
+        Layer::Wino(wino_f16(gpu, s.cin, s.cout, weights, bias, act))
     } else {
-        Layer::Plain(conv(gpu, s, weights, Some(bias), act, None))
+        Layer::Plain(conv_f16(gpu, s, weights, Some(bias), act, None))
     }
 }
 
@@ -510,8 +510,14 @@ pub(crate) struct Kernels {
     conv_typed: [OnceLock<wgpu::ComputePipeline>; 8],
     conv4_typed: [OnceLock<wgpu::ComputePipeline>; 8],
     wino_in: wgpu::ComputePipeline,
+    wino_in4: [OnceLock<wgpu::ComputePipeline>; 2],
+    wino_in_half: OnceLock<wgpu::ComputePipeline>,
     wino_gemm: wgpu::ComputePipeline,
+    wino_gemm_f16: OnceLock<wgpu::ComputePipeline>,
+    wino_gemm_coop: [OnceLock<wgpu::ComputePipeline>; 3],
     wino_out: wgpu::ComputePipeline,
+    wino_out4: [OnceLock<wgpu::ComputePipeline>; 2],
+    wino_out_half: OnceLock<wgpu::ComputePipeline>,
     dwconv: wgpu::ComputePipeline,
     dwconv4: [OnceLock<wgpu::ComputePipeline>; 2],
     dwconv_half: OnceLock<wgpu::ComputePipeline>,
@@ -633,8 +639,14 @@ impl Kernels {
             conv_typed: locks(),
             conv4_typed: locks(),
             wino_in: make("ops-wino-in", WINO_IN),
+            wino_in4: locks(),
+            wino_in_half: OnceLock::new(),
             wino_gemm: make("ops-wino-gemm", WINO_GEMM),
+            wino_gemm_f16: OnceLock::new(),
+            wino_gemm_coop: locks(),
             wino_out: make("ops-wino-out", WINO_OUT),
+            wino_out4: locks(),
+            wino_out_half: OnceLock::new(),
             dwconv: make("ops-dwconv", DWCONV),
             dwconv4: locks(),
             dwconv_half: OnceLock::new(),
@@ -734,42 +746,102 @@ impl Ops<'_, '_> {
         res: Res,
         (v, m): (&View, &View),
     ) {
+        assert_eq!(src.half, dst.half);
+        assert_eq!(src.half, v.half);
+        assert!(!m.half);
         let (th, tw) = (src.h.div_ceil(4), src.w.div_ceil(4));
         let t = src.n * th * tw;
         let p = words(&[&[src.n], &src.words(), &[v.base, t, th, tw]]);
         let param = self.gpu.uniform(&p);
-        let items = u64::from(t) * u64::from(src.c);
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.wino_in,
-            param,
-            &[&src.buf, &v.buf],
-            groups(items),
-        );
-        let (tiles_m, tiles_n) = (t.div_ceil(128), w.cols / 128);
-        let p = [
-            t,
-            w.cin,
-            w.cols,
-            w.cout,
-            v.base / 4,
-            m.base / 4,
-            tiles_m,
-            tiles_n,
-        ];
-        let param = self.gpu.uniform(&p);
-        self.gpu.dispatch(
-            self.pass,
-            &self.k.wino_gemm,
-            param,
-            &[&v.buf, &w.u, &m.buf],
-            WINO as u32 * tiles_m * tiles_n,
-        );
+        if self.k.profile.vec4
+            && src.c.is_multiple_of(4)
+            && src.aligned4()
+            && v.base.is_multiple_of(4)
+        {
+            let pipe = self.k.wino_in4[usize::from(src.half)].get_or_init(|| {
+                let key = format!("ops-wino-in4-{}", u8::from(src.half));
+                self.gpu.pipe(&key, || wino_in4_source(src.half))
+            });
+            let items = u64::from(t) * u64::from(src.c / 4);
+            self.gpu
+                .dispatch(self.pass, pipe, param, &[&src.buf, &v.buf], groups(items));
+        } else {
+            let pipe = if !src.half {
+                &self.k.wino_in
+            } else {
+                self.k
+                    .wino_in_half
+                    .get_or_init(|| self.gpu.pipe("ops-wino-in-1", || wino_in_source(true)))
+            };
+            let items = u64::from(t) * u64::from(src.c);
+            self.gpu
+                .dispatch(self.pass, pipe, param, &[&src.buf, &v.buf], groups(items));
+        }
+        let (u_buf, u_half) = match (&w.u, &w.u_f16) {
+            (Some(u), _) => (u, false),
+            (None, Some(u)) => (u, true),
+            (None, None) => unreachable!("wino without weights"),
+        };
+        assert_eq!(v.half, u_half);
+        if u_half && let Some(tile) = self.k.profile.coop_tile {
+            let (mode_idx, cfg) = CoopTile::for_wino(tile, t, w.cout);
+            let (tiles_m, tiles_n) = (t.div_ceil(cfg.bm()), w.cout.div_ceil(cfg.bn()));
+            let p = [
+                t,
+                w.cin,
+                w.cols,
+                w.cout,
+                v.base / 4,
+                m.base / 4,
+                tiles_m,
+                tiles_n,
+            ];
+            let param = self.gpu.uniform(&p);
+            let pipe = self.k.wino_gemm_coop[mode_idx].get_or_init(|| {
+                let key = format!("ops-wino-gemm-coop-{tile}-{mode_idx}");
+                self.gpu.pipe(&key, || wino_gemm_coop_source(cfg))
+            });
+            self.gpu.dispatch(
+                self.pass,
+                pipe,
+                param,
+                &[&v.buf, u_buf, &m.buf],
+                WINO as u32 * tiles_m * tiles_n,
+            );
+        } else {
+            let (tiles_m, tiles_n) = (t.div_ceil(128), w.cols / 128);
+            let p = [
+                t,
+                w.cin,
+                w.cols,
+                w.cout,
+                v.base / 4,
+                m.base / 4,
+                tiles_m,
+                tiles_n,
+            ];
+            let param = self.gpu.uniform(&p);
+            let pipe = if u_half {
+                self.k
+                    .wino_gemm_f16
+                    .get_or_init(|| self.gpu.pipe("ops-wino-gemm-f16", wino_gemm_f16_source))
+            } else {
+                &self.k.wino_gemm
+            };
+            self.gpu.dispatch(
+                self.pass,
+                pipe,
+                param,
+                &[&v.buf, u_buf, &m.buf],
+                WINO as u32 * tiles_m * tiles_n,
+            );
+        }
         let (mode, r) = match res {
             Res::None => (0, self.k.dummy_view()),
             Res::Before(r) => (1, r.clone()),
             Res::After(r) => (2, r.clone()),
         };
+        assert!(mode == 0 || r.half == dst.half);
         let (code, leak) = w.act.code();
         let p = words(&[
             &[dst.n],
@@ -778,10 +850,32 @@ impl Ops<'_, '_> {
             &r.words(),
         ]);
         let param = self.gpu.uniform(&p);
-        let items = u64::from(t) * u64::from(w.cout);
         let bufs = [&m.buf, &w.bias, &w.alpha, &r.buf, &dst.buf];
-        self.gpu
-            .dispatch(self.pass, &self.k.wino_out, param, &bufs, groups(items));
+        if self.k.profile.vec4
+            && w.cout.is_multiple_of(4)
+            && dst.aligned4()
+            && (mode == 0 || r.aligned4())
+            && m.base.is_multiple_of(4)
+        {
+            let pipe = self.k.wino_out4[usize::from(dst.half)].get_or_init(|| {
+                let key = format!("ops-wino-out4-{}", u8::from(dst.half));
+                self.gpu.pipe(&key, || wino_out4_source(dst.half))
+            });
+            let items = u64::from(t) * u64::from(w.cout / 4);
+            self.gpu
+                .dispatch(self.pass, pipe, param, &bufs, groups(items));
+        } else {
+            let pipe = if !dst.half {
+                &self.k.wino_out
+            } else {
+                self.k
+                    .wino_out_half
+                    .get_or_init(|| self.gpu.pipe("ops-wino-out-1", || wino_out_source(true)))
+            };
+            let items = u64::from(t) * u64::from(w.cout);
+            self.gpu
+                .dispatch(self.pass, pipe, param, &bufs, groups(items));
+        }
     }
 
     pub(crate) fn conv_shuffled(&mut self, c: &Conv, src: &View, dst: &View, res: Res, r: u32) {
@@ -1759,7 +1853,8 @@ mod tests {
         combine4_source, conv_coop_source, conv_source, conv4_source, copy_source, copy4_source,
         cor_source, dwconv_source, dwconv4_source, fill_source, norm_source, norm4_source,
         pool_source, pool4_source, resize_source, resize4_source, warp_source, warp4_source,
-        window_source, window4_source,
+        window_source, window4_source, wino_gemm_coop_source, wino_gemm_f16_source, wino_in_source,
+        wino_in4_source, wino_out_source, wino_out4_source,
     };
 
     fn compiles(full: &str) {
@@ -1835,6 +1930,16 @@ mod tests {
             compiles(&window4_source(half));
             compiles(&cor_source(half));
             compiles(&attend_source(half));
+            compiles(&wino_in_source(half));
+            compiles(&wino_in4_source(half));
+            compiles(&wino_out_source(half));
+            compiles(&wino_out4_source(half));
         }
+        compiles(&wino_gemm_f16_source());
+        for (t, cout) in [(120, 32), (120, 512), (1600, 128)] {
+            let (_, cfg) = CoopTile::for_wino(16, t, cout);
+            compiles(&wino_gemm_coop_source(cfg));
+        }
+        compiles(&wino_gemm_coop_source(CoopTile::wide(8)));
     }
 }
