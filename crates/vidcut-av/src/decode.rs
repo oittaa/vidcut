@@ -246,6 +246,8 @@ pub(crate) const AUDIO_GAP_BOUND: f64 = 1.0;
 
 pub(crate) const DAMAGED_IN_A_ROW: u32 = 100;
 
+const REWIND_SCAN_BYTES: i64 = 8 * 1024 * 1024;
+
 pub(crate) fn file_end(
     start: Option<f64>,
     duration: Option<f64>,
@@ -591,6 +593,7 @@ pub struct VideoReader {
     packet: Option<ffmpeg::Packet>,
     first_pts: Option<i64>,
     first_dts: Option<i64>,
+    rewind_reopens: bool,
     rotation: u16,
     first_props: Option<FrameProps>,
     deinterlacer: Option<Deinterlacer>,
@@ -1228,6 +1231,7 @@ impl VideoReader {
             packet: None,
             first_pts,
             first_dts: None,
+            rewind_reopens: false,
             rotation: 0,
             first_props,
             deinterlacer: None,
@@ -1471,6 +1475,7 @@ impl VideoReader {
             packet: None,
             first_pts: None,
             first_dts: None,
+            rewind_reopens: false,
             rotation,
             first_props: None,
             deinterlacer: None,
@@ -1728,6 +1733,9 @@ impl VideoReader {
     }
 
     fn try_seek_start(&mut self) -> Result<Option<frame::Video>> {
+        if self.rewind_reopens {
+            return Ok(None);
+        }
         let Some(first) = self.first_pts else {
             return Ok(None);
         };
@@ -1737,16 +1745,26 @@ impl VideoReader {
             .min()
             .unwrap_or(first);
         // SAFETY: the input is open and self.stream is a valid stream index.
-        let ret = unsafe {
-            ffmpeg::ffi::avformat_seek_file(
-                self.input.as_mut().expect("ffmpeg input").as_mut_ptr(),
+        let (ret, scanned, entries) = unsafe {
+            let ctx = self.input.as_mut().expect("ffmpeg input").as_mut_ptr();
+            let pb = (*ctx).pb;
+            let before = if pb.is_null() { 0 } else { (*pb).bytes_read };
+            let ret = ffmpeg::ffi::avformat_seek_file(
+                ctx,
                 self.stream as i32,
                 i64::MIN,
                 start,
                 start,
                 ffmpeg::ffi::AVSEEK_FLAG_BACKWARD,
-            )
+            );
+            let after = if pb.is_null() { 0 } else { (*pb).bytes_read };
+            let st = *(*ctx).streams.add(self.stream);
+            let entries = ffmpeg::ffi::avformat_index_get_entries_count(st);
+            (ret, after.saturating_sub(before), entries)
         };
+        if entries <= 1 && scanned > REWIND_SCAN_BYTES {
+            self.rewind_reopens = true;
+        }
         if ret < 0 {
             return Ok(None);
         }
