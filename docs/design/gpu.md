@@ -377,7 +377,7 @@ They run the frame interpolation, the slow face model, the model of people and v
   - Its input picture, mask logits, scores and object pointers stay 32-bit floats.
   - When `VIDCUT_GPU_MATH` is `ref`, or without `SHADER_F16`, all of its buffers and weights are 32-bit floats.
 - `kernels::attend` gives attention in one pass. All attention blocks of the Magic Mask use it.
-  - Both 16-bit kernels read 4-value vectors (`vec4<f32>` or `vec4<f16>`), so each `Rows` input starts and steps in multiples of 4.
+  - Both 16-bit kernels read and write 4-value vectors (`vec4<f32>` or `vec4<f16>`), so each `Rows` view starts and steps in multiples of 4.
   - When the device has cooperative matrices (`flash_coop_fits`), it runs `flash_coop_source`. An 8×8 tile also requires `COOP8_MIN_KEYS` or more keys and a supported head width (`flash_coop8_layout`).
   - For wide heads on 16×16 tiles, `flash_coop16_layout` uses 32-row query tiles (`flash_coop_bq`) so all query channels stay in workgroup memory.
   - Else, when the device has 16-bit float shaders (`flash_fits`), it runs `flash_source` in 16-bit float workgroup memory.
