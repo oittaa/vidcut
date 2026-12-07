@@ -324,6 +324,7 @@ impl Workspace {
             Header::Mode(ViewerMode::MultiSource),
         ];
         let export = matches!(self.effects_page.page, Page::Export | Page::Audio);
+        let color = self.effects_page.page == Page::Color && mode == ViewerMode::Timeline;
         let covering = self.snap.viewer_frame != ViewerFrame::Page;
         let shown: &[Header] = match (export, self.two_viewers(), mode) {
             (true, _, _) | (false, true, ViewerMode::Timeline) => &[],
@@ -335,22 +336,37 @@ impl Workspace {
         let row = Row {
             left: shown,
             fill: Some((Header::Title, Align::Min)),
-            right: match (export, covering) {
-                (true, true) => &[Header::Scopes, Header::FullScreen],
-                (true, false) => &[Header::Scopes],
-                (false, true) => &[
+            right: match (export, color, covering) {
+                (true, _, true) => &[Header::Scopes, Header::FullScreen],
+                (true, _, false) => &[Header::Scopes],
+                (false, true, true) => &[
+                    Header::Wipe,
+                    Header::SplitScreen,
+                    Header::Scopes,
+                    Header::FullScreen,
+                    Header::Duration,
+                ],
+                (false, true, false) => &[
+                    Header::Wipe,
+                    Header::SplitScreen,
+                    Header::Scopes,
+                    Header::Duration,
+                ],
+                (false, false, true) => &[
                     Header::Multicam,
                     Header::Scopes,
                     Header::FullScreen,
                     Header::Duration,
                 ],
-                (false, false) if self.two_viewers() && mode.is_source() => {
+                (false, false, false) if self.two_viewers() && mode.is_source() => {
                     &[Header::Scopes, Header::Duration]
                 }
-                (false, false) => &[Header::Multicam, Header::Scopes, Header::Duration],
+                (false, false, false) => &[Header::Multicam, Header::Scopes, Header::Duration],
             },
             leaving: &[
                 Header::Scopes,
+                Header::SplitScreen,
+                Header::Wipe,
                 Header::Multicam,
                 Header::AudioZoom,
                 Header::AudioTrack,
@@ -363,7 +379,11 @@ impl Workspace {
             group: |h| match h {
                 Header::Mode(_) | Header::Multicam | Header::AudioTrack | Header::AudioZoom => 0,
                 Header::Title => 1,
-                Header::Scopes | Header::FullScreen | Header::Duration => 2,
+                Header::Wipe
+                | Header::SplitScreen
+                | Header::Scopes
+                | Header::FullScreen
+                | Header::Duration => 2,
             },
         };
         ui.horizontal(|ui| {
@@ -410,6 +430,77 @@ impl Workspace {
                     };
                     ui.add(egui::Label::new(title).truncate())
                 }
+                Header::Wipe => {
+                    let on = ws.gallery.wipe_on;
+                    ui.menu_button(
+                        match on {
+                            true => RichText::new("Wipe").color(theme::colors().accent),
+                            false => RichText::new("Wipe"),
+                        },
+                        |ui| {
+                            let mut on = ws.gallery.wipe_on;
+                            if ui.checkbox(&mut on, "Image Wipe").clicked() {
+                                let _ = ws.set_wipe(super::gallery::WipeSet {
+                                    on: Some(on),
+                                    ..Default::default()
+                                });
+                                ui.close();
+                            }
+                            let mut inv = ws.gallery.wipe.invert;
+                            if ui.checkbox(&mut inv, "Invert Wipe").clicked() {
+                                ws.gallery.wipe.invert = inv;
+                                ui.close();
+                            }
+                            ui.separator();
+                            for style in vidcut_core::model::WipeStyle::ALL {
+                                if ui
+                                    .radio(ws.gallery.wipe.style == style, style.label())
+                                    .clicked()
+                                {
+                                    let _ = ws.set_wipe(super::gallery::WipeSet {
+                                        on: Some(true),
+                                        style: Some(style),
+                                        ..Default::default()
+                                    });
+                                    ui.close();
+                                }
+                            }
+                        },
+                    )
+                    .response
+                }
+                Header::SplitScreen => {
+                    let on = ws.gallery.split_screen_on;
+                    ui.menu_button(
+                        match on {
+                            true => RichText::new("Split Screen").color(theme::colors().accent),
+                            false => RichText::new("Split Screen"),
+                        },
+                        |ui| {
+                            let mut on = ws.gallery.split_screen_on;
+                            if ui.checkbox(&mut on, "Split Screen").clicked() {
+                                ws.set_split_screen(Some(on), None, None);
+                                ui.close();
+                            }
+                            let mut out = ws.gallery.split_screen_outline;
+                            if ui.checkbox(&mut out, "Show Outline").clicked() {
+                                ws.set_split_screen(None, None, Some(out));
+                                ui.close();
+                            }
+                            ui.separator();
+                            for m in vidcut_core::model::SplitScreenMode::ALL {
+                                if ui
+                                    .radio(ws.gallery.split_screen_mode == m, m.label())
+                                    .clicked()
+                                {
+                                    ws.set_split_screen(Some(true), Some(m), None);
+                                    ui.close();
+                                }
+                            }
+                        },
+                    )
+                    .response
+                }
                 Header::Scopes => ui.menu_button("Scopes", |ui| ws.scopes_menu(ui)).response,
                 Header::FullScreen => {
                     let on = ws.snap.viewer_frame == ViewerFrame::FullScreen;
@@ -451,8 +542,17 @@ impl Workspace {
             && !dynamic
             && !trimming
             && !sync_grid;
+        let split_screen = !idle
+            && self.effects_page.page == Page::Color
+            && mode == ViewerMode::Timeline
+            && self.gallery.split_screen_on
+            && !dynamic
+            && !trimming
+            && !sync_grid
+            && !multicam;
         let tools = !idle
             && !multicam
+            && !split_screen
             && mode == ViewerMode::Timeline
             && self.timeline.picture_grab.row
             && !dynamic
@@ -488,8 +588,12 @@ impl Workspace {
             .project()
             .map_or(16.0 / 9.0, |p| p.width() as f32 / p.height().max(1) as f32);
         let ppp = ui.ctx().pixels_per_point();
-        let one_picture =
-            !dynamic && !trimming && mode != ViewerMode::MultiSource && !sync_grid && !multicam;
+        let one_picture = !dynamic
+            && !trimming
+            && mode != ViewerMode::MultiSource
+            && !sync_grid
+            && !multicam
+            && !split_screen;
         let (area, plots) = match idle {
             true => (area, Vec::new()),
             false => self.scope_column(area, one_picture, ppp),
@@ -534,6 +638,7 @@ impl Workspace {
             && (mode != ViewerMode::MultiSource || self.snap.multi_alone)
             && !sync_grid
             && !multicam
+            && !split_screen
             && !self.multicam_in_source()
             && !self.sync_clips.open
             && let Some(cells) = &mut self.cells
@@ -575,6 +680,10 @@ impl Workspace {
         }
         if multicam {
             self.multicam_view(ui, area);
+            return;
+        }
+        if split_screen {
+            self.split_screen_view(ui, area);
             return;
         }
         let area_resp = ui.allocate_rect(area, Sense::click_and_drag());
@@ -638,6 +747,7 @@ impl Workspace {
             && !self.window_controls(ui, &area_resp, picture)
             && !self.mask_controls(ui, &area_resp, picture)
             && !self.qualifier_controls(ui, &area_resp, picture)
+            && !self.wipe_controls(ui, &area_resp, picture)
             && !self.reframe_controls(ui, &area_resp, picture)
             && !self.picture_controls(ui, &area_resp, picture)
             && !self.effect_controls(ui, &area_resp, picture)
@@ -655,6 +765,39 @@ impl Workspace {
                     .clicked()
                 {
                     self.grab_still();
+                    ui.close();
+                }
+                let key = (self.snap.bindings.first(Action::ImageWipe)).unwrap_or_default();
+                if ui
+                    .add(
+                        egui::Button::selectable(self.gallery.wipe_on, "Image Wipe")
+                            .shortcut_text(key),
+                    )
+                    .clicked()
+                {
+                    self.toggle_wipe();
+                    ui.close();
+                }
+                let key = (self.snap.bindings.first(Action::InvertWipe)).unwrap_or_default();
+                if ui
+                    .add(
+                        egui::Button::selectable(self.gallery.wipe.invert, "Invert Wipe")
+                            .shortcut_text(key),
+                    )
+                    .clicked()
+                {
+                    self.invert_wipe();
+                    ui.close();
+                }
+                let key = (self.snap.bindings.first(Action::SplitScreen)).unwrap_or_default();
+                if ui
+                    .add(
+                        egui::Button::selectable(self.gallery.split_screen_on, "Split Screen")
+                            .shortcut_text(key),
+                    )
+                    .clicked()
+                {
+                    self.toggle_split_screen();
                     ui.close();
                 }
                 ui.separator();
@@ -2347,6 +2490,8 @@ enum Header {
     AudioZoom,
     Multicam,
     Title,
+    Wipe,
+    SplitScreen,
     Scopes,
     FullScreen,
     Duration,

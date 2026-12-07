@@ -154,6 +154,16 @@ impl GradeNodeChange {
             self.qualifier_offset,
             self.qualifier_hue_width,
             self.qualifier_hue_soft,
+            self.qualifier_despill,
+            self.qualifier_chroma_tolerance,
+            self.qualifier_chroma_softness,
+            self.qualifier_chroma_x,
+            self.qualifier_chroma_y,
+            self.qualifier_chroma_angle,
+            self.qualifier_luma_low_3d,
+            self.qualifier_luma_high_3d,
+            self.qualifier_luma_low_soft_3d,
+            self.qualifier_luma_high_soft_3d,
         ];
         let flags = [
             self.qualifier_hue,
@@ -165,13 +175,27 @@ impl GradeNodeChange {
             self.qualifier_invert,
             self.qualifier_key_invert,
             self.qualifier_mask,
+            self.qualifier_adaptive_softness,
         ];
         values.iter().any(Option::is_some)
             || flags.iter().any(Option::is_some)
             || self.qualifier_mode.is_some()
+            || self.qualifier_space_3d.is_some()
+            || self.qualifier_mode_3d.is_some()
+            || self.qualifier_strokes.is_some()
     }
 
     fn qualifier_changed(&self, q: Qualifier) -> Qualifier {
+        let mode_3d = self.qualifier_mode_3d.unwrap_or(q.mode_3d);
+        let switched_3d = self.qualifier_mode_3d.is_some_and(|m| m != q.mode_3d);
+        let (default_soft, default_adaptive, default_lsoft) = match mode_3d {
+            crate::model::Qualifier3dMode::Tight | crate::model::Qualifier3dMode::Luma => {
+                (0.0, false, 0.0)
+            }
+            crate::model::Qualifier3dMode::Soft | crate::model::Qualifier3dMode::Flat => {
+                (25.0, true, 20.0)
+            }
+        };
         let mut q = Qualifier {
             mode: self.qualifier_mode.unwrap_or(q.mode),
             hue_center: self.qualifier_hue_center.unwrap_or(q.hue_center),
@@ -207,6 +231,38 @@ impl GradeNodeChange {
             invert: self.qualifier_invert.unwrap_or(q.invert),
             key_invert: self.qualifier_key_invert.unwrap_or(q.key_invert),
             mask: self.qualifier_mask.unwrap_or(q.mask),
+            space_3d: self.qualifier_space_3d.unwrap_or(q.space_3d),
+            mode_3d,
+            despill: self.qualifier_despill.unwrap_or(q.despill),
+            chroma_tolerance: self
+                .qualifier_chroma_tolerance
+                .unwrap_or(q.chroma_tolerance),
+            chroma_softness: self.qualifier_chroma_softness.unwrap_or(if switched_3d {
+                default_soft
+            } else {
+                q.chroma_softness
+            }),
+            adaptive_softness: self.qualifier_adaptive_softness.unwrap_or(if switched_3d {
+                default_adaptive
+            } else {
+                q.adaptive_softness
+            }),
+            chroma_x: self.qualifier_chroma_x.unwrap_or(q.chroma_x),
+            chroma_y: self.qualifier_chroma_y.unwrap_or(q.chroma_y),
+            chroma_angle: self.qualifier_chroma_angle.unwrap_or(q.chroma_angle),
+            luma_low_3d: self.qualifier_luma_low_3d.unwrap_or(q.luma_low_3d),
+            luma_high_3d: self.qualifier_luma_high_3d.unwrap_or(q.luma_high_3d),
+            luma_low_soft_3d: self.qualifier_luma_low_soft_3d.unwrap_or(if switched_3d {
+                default_lsoft
+            } else {
+                q.luma_low_soft_3d
+            }),
+            luma_high_soft_3d: self.qualifier_luma_high_soft_3d.unwrap_or(if switched_3d {
+                default_lsoft
+            } else {
+                q.luma_high_soft_3d
+            }),
+            strokes: self.qualifier_strokes.clone().unwrap_or(q.strokes),
             ..q
         };
         match (self.qualifier_hue_width, self.qualifier_hue_soft) {
@@ -468,6 +524,43 @@ fn qualifier_checked(q: &Qualifier) -> Result<()> {
     within(q.blue_high_soft, (0.0, 100.0), "qualifier_blue_high_soft")?;
     within(q.gain, (0.0, 2.0), "qualifier_gain")?;
     within(q.offset, (-1.0, 1.0), "qualifier_offset")?;
+    within(q.despill, (0.0, 1.0), "qualifier_despill")?;
+    within(
+        q.chroma_tolerance,
+        (-160.0, 160.0),
+        "qualifier_chroma_tolerance",
+    )?;
+    within(q.chroma_softness, (0.0, 100.0), "qualifier_chroma_softness")?;
+    within(q.chroma_x, (-2.0, 2.0), "qualifier_chroma_x")?;
+    within(q.chroma_y, (-2.0, 2.0), "qualifier_chroma_y")?;
+    within(q.chroma_angle, (-360.0, 360.0), "qualifier_chroma_angle")?;
+    within(q.luma_low_3d, (-1.0, 1.0), "qualifier_luma_low_3d")?;
+    within(q.luma_high_3d, (-1.0, 1.0), "qualifier_luma_high_3d")?;
+    within(
+        q.luma_low_soft_3d,
+        (0.0, 100.0),
+        "qualifier_luma_low_soft_3d",
+    )?;
+    within(
+        q.luma_high_soft_3d,
+        (0.0, 100.0),
+        "qualifier_luma_high_soft_3d",
+    )?;
+    if q.strokes.len() > crate::model::MAX_QUALIFIER_STROKES {
+        return Err(Error::invalid(format!(
+            "qualifier_strokes holds at most {} strokes",
+            crate::model::MAX_QUALIFIER_STROKES
+        )));
+    }
+    for s in &q.strokes {
+        finite(&s.average, "qualifier stroke average")?;
+        for c in &s.samples {
+            finite(c, "qualifier stroke sample")?;
+        }
+        for pt in &s.points {
+            finite(pt, "qualifier stroke point")?;
+        }
+    }
     if q.hue_soft > 2.0 * q.hue_width {
         return Err(Error::invalid(
             "qualifier_hue_soft is at most 2 times qualifier_hue_width",
@@ -787,7 +880,7 @@ pub fn whole(p: &Project, id: &str) -> Result<Option<Grade>> {
     Ok(c.picture.as_ref().and_then(|pic| pic.grade.clone()))
 }
 
-pub(super) fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
+pub fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> {
     checked(grade)?;
     let frame = p.frame_size();
     match of {
@@ -836,7 +929,7 @@ pub(super) fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> 
     Ok(())
 }
 
-pub(super) fn put_whole(p: &mut Project, id: &str, mut grade: Grade) -> Result<()> {
+pub fn put_whole(p: &mut Project, id: &str, mut grade: Grade) -> Result<()> {
     checked(&grade)?;
     let (ti, ci) = locate(p, id)?;
     super::grade_mattes::fit(p, &p.tracks[ti].clips[ci], &mut grade);
@@ -1306,7 +1399,9 @@ pub fn qualifier_pick(
     p: &mut Project,
     of: &GradeOf,
     (n, at): (u32, Option<i64>),
-    color: [f64; 3],
+    op: crate::model::QualifierPickOp,
+    points: Vec<[f64; 2]>,
+    colors: &[[f64; 3]],
 ) -> Result<()> {
     let frame = key_frame(p, of, at)?;
     let profile = p.settings.dynamics_profile;
@@ -1314,14 +1409,16 @@ pub fn qualifier_pick(
         auto_keyed(g, n, frame, profile);
         let mut hsl = false;
         qualifier_changed(g, n, frame, |q| {
-            q.picked(color).unwrap_or_else(|| {
-                hsl = true;
-                q
-            })
+            q.clone()
+                .picked_many(op, points, colors)
+                .unwrap_or_else(|| {
+                    hsl = true;
+                    q
+                })
         })?;
         match hsl {
             true => Err(Error::invalid(format!(
-                "node {n} has the HSL qualifier: the picker works in RGB and LUM"
+                "node {n} has the HSL qualifier: the picker works in RGB, LUM and 3D"
             ))),
             false => Ok(()),
         }
@@ -1997,7 +2094,7 @@ pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<CopiedNode> {
         animated: d.is_animated(),
         key: d.key,
         key_input: d.key_input,
-        qualifier: d.qualifier,
+        qualifier: d.qualifier.clone(),
         windows: shifted_windows(&d.windows, -start_of(p, of)?),
         shared: d.shared,
     })
@@ -2039,7 +2136,7 @@ pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &CopiedNode) -> Re
             d.animated = copied.animated;
             d.key = copied.key;
             d.key_input = copied.key_input;
-            d.qualifier = copied.qualifier;
+            d.qualifier = copied.qualifier.clone();
             d.windows = shifted_windows(&copied.windows, start);
             if let Some(part) = &part {
                 d.take_shared(part);
@@ -2426,4 +2523,146 @@ pub fn connect(
         stamped(&before, g);
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::model::{
+        Qualifier, Qualifier3dMode, Qualifier3dSpace, QualifierMode, QualifierPickOp,
+    };
+
+    #[test]
+    fn rgb_drag_pick_add_and_subtract_adjust_ranges() {
+        let eq = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} != {b}");
+        let q = Qualifier {
+            mode: QualifierMode::Rgb,
+            ..Qualifier::default()
+        };
+        let picked = q
+            .picked_many(
+                QualifierPickOp::Pick,
+                vec![[0.1, 0.1], [0.2, 0.2]],
+                &[[0.2, 0.4, 0.6], [0.6, 0.4, 0.8]],
+            )
+            .unwrap();
+        eq(picked.red_low, 53.0);
+        eq(picked.red_high, 67.0);
+        eq(picked.blue_low, 63.0);
+        eq(picked.blue_high, 72.0);
+        let added = picked
+            .picked_many(QualifierPickOp::Add, vec![[0.3, 0.3]], &[[0.8, 0.4, 0.6]])
+            .unwrap();
+        eq(added.red_low, 53.0);
+        eq(added.red_high, 72.0);
+        let sub = added
+            .picked_many(
+                QualifierPickOp::Subtract,
+                vec![[0.4, 0.4]],
+                &[[0.8, 0.4, 0.6]],
+            )
+            .unwrap();
+        eq(sub.red_low, 53.0);
+        eq(sub.red_high, 69.0);
+    }
+
+    #[test]
+    fn lum_drag_pick_add_and_subtract_adjust_luma_range() {
+        let eq = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} != {b}");
+        let q = Qualifier {
+            mode: QualifierMode::Lum,
+            ..Qualifier::default()
+        };
+        let picked = q
+            .picked_many(
+                QualifierPickOp::Pick,
+                vec![[0.1, 0.1], [0.2, 0.2]],
+                &[[0.2, 0.2, 0.2], [0.6, 0.6, 0.6]],
+            )
+            .unwrap();
+        eq(picked.lum_low, 50.0);
+        eq(picked.lum_high, 70.0);
+        let added = picked
+            .picked_many(QualifierPickOp::Add, vec![[0.3, 0.3]], &[[0.8, 0.8, 0.8]])
+            .unwrap();
+        eq(added.lum_low, 50.0);
+        eq(added.lum_high, 75.0);
+        let sub = added
+            .picked_many(
+                QualifierPickOp::Subtract,
+                vec![[0.4, 0.4]],
+                &[[0.8, 0.8, 0.8]],
+            )
+            .unwrap();
+        eq(sub.lum_low, 50.0);
+        eq(sub.lum_high, 67.5);
+    }
+
+    #[test]
+    fn three_d_pick_add_and_subtract_pack_strokes() {
+        let q = Qualifier {
+            mode: QualifierMode::ThreeD,
+            ..Qualifier::default()
+        }
+        .picked_many(
+            QualifierPickOp::Pick,
+            vec![[0.1, 0.5], [0.5, 0.5]],
+            &[[0.1, 0.8, 0.1], [0.1, 0.75, 0.4]],
+        )
+        .unwrap()
+        .picked_many(
+            QualifierPickOp::Subtract,
+            vec![[0.5, 0.5]],
+            &[[0.1, 0.75, 0.4]],
+        )
+        .unwrap();
+        assert_eq!(q.strokes.len(), 2);
+        assert!(q.strokes[0].add);
+        assert!(!q.strokes[1].add);
+        let (count, data) = q.pack_three_d_strokes();
+        assert_eq!(count, 2);
+        assert_eq!(data[0], 1.0);
+        assert_eq!(data[1], 2.0);
+        assert_eq!(data[12], -1.0);
+        assert_eq!(data[13], 1.0);
+    }
+
+    #[test]
+    fn three_d_despill_chroma_averages_enabled_positive_strokes() {
+        let mut q = Qualifier {
+            mode: QualifierMode::ThreeD,
+            space_3d: Qualifier3dSpace::Lab,
+            despill: 0.5,
+            ..Qualifier::default()
+        }
+        .picked_many(QualifierPickOp::Pick, vec![[0.5, 0.5]], &[[0.1, 0.8, 0.2]])
+        .unwrap()
+        .picked_many(QualifierPickOp::Add, vec![[0.6, 0.5]], &[[0.3, 0.6, 0.4]])
+        .unwrap()
+        .picked_many(
+            QualifierPickOp::Subtract,
+            vec![[0.1, 0.1]],
+            &[[0.9, 0.1, 0.1]],
+        )
+        .unwrap();
+        assert_eq!(q.despill_chroma(), Some([0.2, 0.7, 0.30000000000000004]));
+        q.strokes[0].enabled = false;
+        assert_eq!(q.despill_chroma(), Some([0.3, 0.6, 0.4]));
+    }
+
+    #[test]
+    fn three_d_mode_tight_clears_adaptive_and_softness_defaults() {
+        let set = crate::request::GradeNodeChange {
+            qualifier_mode: Some(QualifierMode::ThreeD),
+            qualifier_mode_3d: Some(Qualifier3dMode::Tight),
+            ..Default::default()
+        };
+        let q = set.qualifier_changed(Qualifier::default());
+        assert_eq!(q.mode, QualifierMode::ThreeD);
+        assert_eq!(q.mode_3d, Qualifier3dMode::Tight);
+        assert!(!q.adaptive_softness);
+        assert_eq!(
+            (q.chroma_softness, q.luma_low_soft_3d, q.luma_high_soft_3d),
+            (0.0, 0.0, 0.0)
+        );
+    }
 }

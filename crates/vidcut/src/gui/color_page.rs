@@ -6,8 +6,8 @@ use serde_json::{Map, Value, json};
 use vidcut_av::screen::{ShotsOf, ShotsWanted};
 use vidcut_core::model::{
     BlendMode, Corrector, Grade, GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix,
-    KeyOutput, MATTE_KEYS, Picture, Project, Qualifier, QualifierMode, Settings, SharedNode,
-    Sizing, WindowKind, WindowMove,
+    KeyOutput, MATTE_KEYS, Picture, Project, Qualifier, Qualifier3dMode, Qualifier3dSpace,
+    QualifierMode, QualifierPickOp, Settings, SharedNode, Sizing, WindowKind, WindowMove,
 };
 use vidcut_core::ops::color_groups;
 use vidcut_core::ops::grade::{GradeOf, checked, corrector_checked, printed, taken_out};
@@ -108,6 +108,17 @@ const MEMORY_KEYS: [(Action, char); 8] = [
     (Action::SaveMemoryF, 'F'),
     (Action::SaveMemoryG, 'G'),
     (Action::SaveMemoryH, 'H'),
+];
+
+const LOAD_MEMORY_KEYS: [(Action, char); 8] = [
+    (Action::LoadMemoryA, 'A'),
+    (Action::LoadMemoryB, 'B'),
+    (Action::LoadMemoryC, 'C'),
+    (Action::LoadMemoryD, 'D'),
+    (Action::LoadMemoryE, 'E'),
+    (Action::LoadMemoryF, 'F'),
+    (Action::LoadMemoryG, 'G'),
+    (Action::LoadMemoryH, 'H'),
 ];
 
 const KEY_PORT: usize = 1;
@@ -570,10 +581,11 @@ fn qualifier_part(
     }
 }
 
-const QUALIFIER_MODES: [(QualifierMode, &str); 3] = [
+const QUALIFIER_MODES: [(QualifierMode, &str); 4] = [
     (QualifierMode::Hsl, "HSL"),
     (QualifierMode::Rgb, "RGB"),
     (QualifierMode::Lum, "LUM"),
+    (QualifierMode::ThreeD, "3D"),
 ];
 
 const RANGE_TEXTS: [&str; 4] = ["Low", "High", "L.Soft", "H.Soft"];
@@ -625,7 +637,12 @@ fn qualifier_row(
     });
 }
 
-fn qualifier_body(ui: &mut Ui, changes: &mut Vec<Change>, q: Qualifier) {
+fn qualifier_body(
+    ui: &mut Ui,
+    changes: &mut Vec<Change>,
+    q: Qualifier,
+    (picker_op, show_paths): (&mut QualifierPickOp, &mut bool),
+) {
     ui.horizontal(|ui| {
         super::dialog::switch(ui, |ui| {
             for (m, text) in QUALIFIER_MODES {
@@ -644,7 +661,46 @@ fn qualifier_body(ui: &mut Ui, changes: &mut Vec<Change>, q: Qualifier) {
                 value: json!(invert),
             });
         }
+        if matches!(
+            q.mode,
+            QualifierMode::Rgb | QualifierMode::Lum | QualifierMode::ThreeD
+        ) {
+            ui.separator();
+            let ops: &[(QualifierPickOp, &str, &str)] = match q.mode {
+                QualifierMode::ThreeD => &[
+                    (QualifierPickOp::Pick, "Pick", "Picker"),
+                    (QualifierPickOp::Add, "+", "Add Color Range"),
+                    (QualifierPickOp::Subtract, "-", "Subtract Color Range"),
+                ],
+                _ => &[
+                    (QualifierPickOp::Pick, "Pick", "Picker"),
+                    (QualifierPickOp::Add, "+", "Add Color Range"),
+                    (QualifierPickOp::Subtract, "-", "Subtract Color Range"),
+                    (QualifierPickOp::AddSoft, "+S", "Add Softness"),
+                    (QualifierPickOp::SubtractSoft, "-S", "Subtract Softness"),
+                ],
+            };
+            super::dialog::switch(ui, |ui| {
+                for &(op, text, tip) in ops {
+                    if ui
+                        .selectable_label(*picker_op == op, text)
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        *picker_op = op;
+                    }
+                }
+            });
+        }
+        if q.mode == QualifierMode::ThreeD {
+            ui.toggle_value(show_paths, "Paths")
+                .on_hover_text("Show Paths");
+        }
     });
+    if q.mode == QualifierMode::ThreeD {
+        qualifier_3d_body(ui, changes, &q);
+        return;
+    }
     if q.mode == QualifierMode::Rgb {
         let on = [q.red, q.green, q.blue];
         let ranges = [
@@ -687,6 +743,180 @@ fn qualifier_body(ui: &mut Ui, changes: &mut Vec<Change>, q: Qualifier) {
         ("H.Soft", "qualifier_lum_high_soft", q.lum_high_soft),
     ];
     qualifier_row(ui, changes, (("Lum", "qualifier_lum"), q.lum), lum);
+}
+
+fn qualifier_3d_body(ui: &mut Ui, changes: &mut Vec<Change>, q: &Qualifier) {
+    ui.horizontal(|ui| {
+        ui.label("Space");
+        egui::ComboBox::from_id_salt("qual-3d-space")
+            .selected_text(q.space_3d.label())
+            .width(64.0)
+            .show_ui(ui, |ui| {
+                for s in Qualifier3dSpace::ALL {
+                    if ui.selectable_label(q.space_3d == s, s.label()).clicked() && q.space_3d != s
+                    {
+                        changes.push(Change {
+                            field: "qualifier_space_3d",
+                            value: json!(s),
+                        });
+                    }
+                }
+            });
+        ui.label("Mode");
+        egui::ComboBox::from_id_salt("qual-3d-mode")
+            .selected_text(q.mode_3d.label())
+            .width(64.0)
+            .show_ui(ui, |ui| {
+                for m in Qualifier3dMode::ALL {
+                    if ui.selectable_label(q.mode_3d == m, m.label()).clicked() && q.mode_3d != m {
+                        changes.push(Change {
+                            field: "qualifier_mode_3d",
+                            value: json!(m),
+                        });
+                    }
+                }
+            });
+        let mut adaptive = q.adaptive_softness;
+        if ui.checkbox(&mut adaptive, "Adaptive").changed() {
+            changes.push(Change {
+                field: "qualifier_adaptive_softness",
+                value: json!(adaptive),
+            });
+        }
+        slider(
+            ui,
+            changes,
+            ("Despill", "qualifier_despill"),
+            q.despill,
+            0.01,
+            (0.0, 1.0),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label("Chroma");
+        slider(
+            ui,
+            changes,
+            ("Tolerance", "qualifier_chroma_tolerance"),
+            q.chroma_tolerance,
+            0.5,
+            (-160.0, 160.0),
+        );
+        slider(
+            ui,
+            changes,
+            ("Soft", "qualifier_chroma_softness"),
+            q.chroma_softness,
+            0.5,
+            (0.0, 100.0),
+        );
+        slider(
+            ui,
+            changes,
+            ("X", "qualifier_chroma_x"),
+            q.chroma_x,
+            0.005,
+            (-2.0, 2.0),
+        );
+        slider(
+            ui,
+            changes,
+            ("Y", "qualifier_chroma_y"),
+            q.chroma_y,
+            0.005,
+            (-2.0, 2.0),
+        );
+        slider(
+            ui,
+            changes,
+            ("Angle", "qualifier_chroma_angle"),
+            q.chroma_angle,
+            0.5,
+            (-360.0, 360.0),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.label("Luma");
+        slider(
+            ui,
+            changes,
+            ("Low", "qualifier_luma_low_3d"),
+            q.luma_low_3d,
+            0.01,
+            (-1.0, 1.0),
+        );
+        slider(
+            ui,
+            changes,
+            ("High", "qualifier_luma_high_3d"),
+            q.luma_high_3d,
+            0.01,
+            (-1.0, 1.0),
+        );
+        slider(
+            ui,
+            changes,
+            ("L.Soft", "qualifier_luma_low_soft_3d"),
+            q.luma_low_soft_3d,
+            0.5,
+            (0.0, 100.0),
+        );
+        slider(
+            ui,
+            changes,
+            ("H.Soft", "qualifier_luma_high_soft_3d"),
+            q.luma_high_soft_3d,
+            0.5,
+            (0.0, 100.0),
+        );
+    });
+    if !q.strokes.is_empty() {
+        let mut next = q.strokes.clone();
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Strokes");
+            let mut remove = None;
+            for (i, s) in next.iter_mut().enumerate() {
+                let sign = match s.add {
+                    true => "+",
+                    false => "-",
+                };
+                let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let swatch =
+                    Color32::from_rgb(byte(s.average[0]), byte(s.average[1]), byte(s.average[2]));
+                let fill = match s.enabled {
+                    true => swatch,
+                    false => swatch.gamma_multiply(0.35),
+                };
+                let btn = egui::Button::new(format!("{sign} {}", i + 1)).fill(fill);
+                if ui.add(btn).clicked() {
+                    s.enabled = !s.enabled;
+                    changed = true;
+                }
+                if ui
+                    .small_button("×")
+                    .on_hover_text("Remove Stroke")
+                    .clicked()
+                {
+                    remove = Some(i);
+                }
+            }
+            if let Some(i) = remove {
+                next.remove(i);
+                changed = true;
+            }
+            if ui.small_button("Clear").clicked() {
+                next.clear();
+                changed = true;
+            }
+        });
+        if changed {
+            changes.push(Change {
+                field: "qualifier_strokes",
+                value: json!(next),
+            });
+        }
+    }
 }
 
 fn key_mix_row(ui: &mut Ui, changes: &mut Vec<Change>, (i, m): (usize, KeyMix)) {
@@ -817,7 +1047,7 @@ fn qualified(q: Qualifier, c: &Change) -> Qualifier {
         ("hue_soft", Some(v)) => return q.with_hue_soft(v),
         _ => {}
     }
-    let Ok(Value::Object(mut values)) = serde_json::to_value(q) else {
+    let Ok(Value::Object(mut values)) = serde_json::to_value(&q) else {
         return q;
     };
     values.insert(field.to_string(), c.value.clone());
@@ -825,15 +1055,22 @@ fn qualified(q: Qualifier, c: &Change) -> Qualifier {
 }
 
 fn qualifier_changes(from: Qualifier, to: Qualifier) -> Map<String, Value> {
+    let strokes_changed = from.strokes != to.strokes;
+    let strokes = to.strokes.clone();
     let (Ok(Value::Object(a)), Ok(Value::Object(b))) =
-        (serde_json::to_value(from), serde_json::to_value(to))
+        (serde_json::to_value(&from), serde_json::to_value(&to))
     else {
         return Map::new();
     };
-    b.into_iter()
+    let mut out: Map<String, Value> = b
+        .into_iter()
         .filter(|(k, v)| a.get(k) != Some(v))
         .map(|(k, v)| (format!("qualifier_{k}"), v))
-        .collect()
+        .collect();
+    if strokes_changed {
+        out.insert("qualifier_strokes".into(), json!(strokes));
+    }
+    out
 }
 
 fn mixed(m: KeyMix, c: &Change) -> KeyMix {
@@ -2653,7 +2890,15 @@ impl Workspace {
                 None
             }
             GradePalette::Qualifier => {
-                qualifier_body(ui, &mut changes, qualifier_now);
+                qualifier_body(
+                    ui,
+                    &mut changes,
+                    qualifier_now,
+                    (
+                        &mut self.effects_page.qualifier_op,
+                        &mut self.effects_page.show_3d_paths,
+                    ),
+                );
                 None
             }
             GradePalette::Window => {
@@ -2741,6 +2986,7 @@ impl Workspace {
             return true;
         }
         if !changes.is_empty() {
+            self.clear_preview_memory();
             let (quals, changes): (Vec<Change>, Vec<Change>) = changes
                 .into_iter()
                 .partition(|c| c.field.starts_with("qualifier_"));
@@ -3120,8 +3366,9 @@ impl Workspace {
         let held: Vec<char> = (self.project())
             .map(|p| p.memories.iter().map(|m| m.slot).collect())
             .unwrap_or_default();
-        for (_, slot) in MEMORY_KEYS {
-            let button = egui::Button::new(format!("Load Memory {slot}"));
+        for (action, slot) in LOAD_MEMORY_KEYS {
+            let key = self.snap.bindings.first(action).unwrap_or_default();
+            let button = egui::Button::new(format!("Load Memory {slot}")).shortcut_text(key);
             if ui.add_enabled(held.contains(&slot), button).clicked() {
                 self.load_memory(slot);
                 ui.close();
@@ -3135,6 +3382,19 @@ impl Workspace {
                 self.save_memory(slot);
                 ui.close();
             }
+        }
+        ui.separator();
+        let key = self
+            .snap
+            .bindings
+            .first(Action::PreviewMemory)
+            .unwrap_or_default();
+        let mut previewing = self.gallery.preview_memory.is_some();
+        let button = egui::Button::selectable(previewing, "Preview Memory").shortcut_text(key);
+        if ui.add(button).clicked() {
+            previewing = !previewing;
+            self.set_preview_memory(previewing);
+            ui.close();
         }
     }
 
@@ -3395,12 +3655,15 @@ impl Workspace {
         if self.effects_page.page != Page::Color
             || self.effects_page.palette != GradePalette::Qualifier
         {
+            self.effects_page.pick_drag = None;
             return false;
         }
         let Some((of, _, stored)) = self.grade_shown() else {
+            self.effects_page.pick_drag = None;
             return false;
         };
         let Some(n) = self.current_grade_node(&stored) else {
+            self.effects_page.pick_drag = None;
             return false;
         };
         let frame = self.grade_frame(&of);
@@ -3408,24 +3671,111 @@ impl Workspace {
         let corrector = grade
             .node(n)
             .is_some_and(|d| !d.tool.is_mixer() && !d.locked);
-        let mode = qualifier_held(grade, n, frame).map(|q| q.mode);
+        let Some(q) = qualifier_held(grade, n, frame) else {
+            self.effects_page.pick_drag = None;
+            return false;
+        };
         if of.clip().is_none()
             || !corrector
-            || !matches!(mode, Some(QualifierMode::Rgb | QualifierMode::Lum))
+            || !matches!(
+                q.mode,
+                QualifierMode::Rgb | QualifierMode::Lum | QualifierMode::ThreeD
+            )
         {
+            self.effects_page.pick_drag = None;
             return false;
+        }
+        let painter = ui.painter_at(picture);
+        let to_screen = |pt: [f64; 2]| {
+            egui::pos2(
+                picture.left() + pt[0] as f32 * picture.width(),
+                picture.top() + pt[1] as f32 * picture.height(),
+            )
+        };
+        if q.mode == QualifierMode::ThreeD && self.effects_page.show_3d_paths {
+            for s in &q.strokes {
+                let base = match s.add {
+                    true => Color32::from_rgb(70, 150, 255),
+                    false => Color32::from_rgb(240, 75, 75),
+                };
+                let color = match s.enabled {
+                    true => base,
+                    false => base.gamma_multiply(0.35),
+                };
+                let pts: Vec<egui::Pos2> = s.points.iter().copied().map(to_screen).collect();
+                if pts.len() >= 2 {
+                    painter.add(egui::Shape::line(pts, Stroke::new(2.0, color)));
+                } else if let Some(&p0) = pts.first() {
+                    painter.circle_filled(p0, 3.0, color);
+                }
+            }
         }
         let hover = ui.input(|i| i.pointer.hover_pos());
         if hover.is_some_and(|p| picture.contains(p)) {
             ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
         }
-        if resp.clicked_by(egui::PointerButton::Primary)
+        let (shift, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
+        let active_op = if alt {
+            QualifierPickOp::Subtract
+        } else if shift {
+            QualifierPickOp::Add
+        } else {
+            self.effects_page.qualifier_op
+        };
+        let to_norm = |p: egui::Pos2| {
+            let rel = (p - picture.left_top()) / picture.size();
+            [
+                f64::from(rel.x.clamp(0.0, 1.0)),
+                f64::from(rel.y.clamp(0.0, 1.0)),
+            ]
+        };
+        if resp.drag_started_by(egui::PointerButton::Primary)
             && let Some(p) = resp.interact_pointer_pos().filter(|p| picture.contains(*p))
         {
-            let at = (p - picture.left_top()) / picture.size();
+            self.effects_page.pick_drag = Some(vec![to_norm(p)]);
+        }
+        if resp.dragged_by(egui::PointerButton::Primary)
+            && let Some(pts) = self.effects_page.pick_drag.as_mut()
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            let next = to_norm(p);
+            let far = pts.last().is_none_or(|prev| {
+                let dx = (next[0] - prev[0]) * f64::from(picture.width());
+                let dy = (next[1] - prev[1]) * f64::from(picture.height());
+                dx * dx + dy * dy >= 4.0
+            });
+            if far {
+                pts.push(next);
+            }
+            let live_color = match active_op {
+                QualifierPickOp::Subtract | QualifierPickOp::SubtractSoft => {
+                    Color32::from_rgb(240, 75, 75)
+                }
+                _ => Color32::from_rgb(70, 150, 255),
+            };
+            let screen_pts: Vec<egui::Pos2> = pts.iter().copied().map(to_screen).collect();
+            if screen_pts.len() >= 2 {
+                painter.add(egui::Shape::line(screen_pts, Stroke::new(2.0, live_color)));
+            }
+        }
+        if resp.drag_stopped_by(egui::PointerButton::Primary)
+            && let Some(pts) = self.effects_page.pick_drag.take()
+            && !pts.is_empty()
+        {
             let mut params = of.fields("clip");
             params.insert("node".into(), json!(n));
-            params.insert("place".into(), json!([at.x, at.y]));
+            params.insert("places".into(), json!(pts));
+            params.insert("op".into(), json!(active_op));
+            self.send("grade.qualifier.pick", Value::Object(params));
+        } else if resp.clicked_by(egui::PointerButton::Primary)
+            && let Some(p) = resp.interact_pointer_pos().filter(|p| picture.contains(*p))
+        {
+            self.effects_page.pick_drag = None;
+            let at = to_norm(p);
+            let mut params = of.fields("clip");
+            params.insert("node".into(), json!(n));
+            params.insert("place".into(), json!(at));
+            params.insert("op".into(), json!(active_op));
             self.send("grade.qualifier.pick", Value::Object(params));
         }
         true
@@ -3514,6 +3864,29 @@ impl Workspace {
             if struck(action) {
                 self.save_memory(slot);
             }
+        }
+        for (action, slot) in LOAD_MEMORY_KEYS {
+            if struck(action) {
+                self.load_memory(slot);
+            }
+        }
+        if struck(Action::PreviewMemory) {
+            self.toggle_preview_memory();
+        }
+        if struck(Action::ImageWipe) {
+            self.toggle_wipe();
+        }
+        if struck(Action::InvertWipe) {
+            self.invert_wipe();
+        }
+        if struck(Action::SplitScreen) {
+            self.toggle_split_screen();
+        }
+        if struck(Action::PreviousStill) {
+            self.step_wipe_still(-1);
+        }
+        if struck(Action::NextStill) {
+            self.step_wipe_still(1);
         }
         for (action, prior) in [
             (Action::ApplyGradeOneClipPrior, 1),

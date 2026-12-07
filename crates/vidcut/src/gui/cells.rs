@@ -241,6 +241,52 @@ impl Screens {
             size[0],
             size[1],
         );
+        self.register(i, drawn)
+    }
+
+    pub fn draw_shown(
+        &mut self,
+        i: usize,
+        shown: &Shown,
+        overlay: Option<(&str, u32)>,
+        size: [u32; 2],
+    ) -> Option<egui::TextureId> {
+        let gpu = self.gpu.get()?;
+        if self.screens.len() <= i {
+            self.screens.resize_with(i + 1, Screen::new);
+            self.textures.resize(i + 1, None);
+        }
+        self.screens[i].set_output_lut(shown.output_lut.clone());
+        self.screens[i].set_timeline_grade(shown.timeline_grade.as_ref());
+        self.screens[i].set_frame_size(Some(shown.size));
+        let overlaid = overlay.map(|(clip, node)| {
+            shown
+                .placed
+                .iter()
+                .map(|chain| {
+                    chain
+                        .iter()
+                        .map(|p| Placed {
+                            overlay: (p.clip == clip).then_some(node),
+                            ..p.clone()
+                        })
+                        .collect()
+                })
+                .collect::<Vec<Vec<_>>>()
+        });
+        let placed = overlaid.as_deref().unwrap_or(&shown.placed);
+        let drawn = self.screens[i].draw(
+            gpu,
+            Some(&shown.picture),
+            &shown.titles,
+            (placed, &[], shown.colors),
+            size[0],
+            size[1],
+        );
+        self.register(i, drawn)
+    }
+
+    fn register(&mut self, i: usize, drawn: Drawn) -> Option<egui::TextureId> {
         let view = self.screens[i].view()?;
         let filter = wgpu::FilterMode::Nearest;
         let mut renderer = self.render.renderer.write();

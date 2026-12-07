@@ -79,6 +79,7 @@ pub struct FakeEnv {
     pub others: Vec<PathBuf>,
     pub looks: Option<PathBuf>,
     pub transcripts: HashMap<PathBuf, Arc<crate::transcript::Speech>>,
+    pub powergrades: std::sync::Mutex<crate::model::PowerGrades>,
     pub known_voices: std::sync::Mutex<crate::voices::Library>,
 }
 
@@ -271,6 +272,34 @@ impl Env for FakeEnv {
 
     fn still(&self, _plan: &RenderPlan, _dry_run: bool) -> Result<String> {
         Ok("still.exr".into())
+    }
+
+    fn load_powergrades(&self) -> Result<crate::model::PowerGrades> {
+        Ok(self
+            .powergrades
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone())
+    }
+
+    fn save_powergrades(&self, pg: &crate::model::PowerGrades) -> Result<()> {
+        *self.powergrades.lock().unwrap_or_else(|e| e.into_inner()) = pg.clone();
+        Ok(())
+    }
+
+    fn apply_powergrades_deltas(
+        &self,
+        deltas: &[(crate::model::PowerGradesDelta, bool)],
+    ) -> Result<()> {
+        let mut pg = self.powergrades.lock().unwrap_or_else(|e| e.into_inner());
+        for (delta, forward) in deltas {
+            delta.apply(&mut pg, *forward);
+        }
+        Ok(())
+    }
+
+    fn copy_still(&self, _from_dir: &Path, _to_dir: &Path, _name: &str) -> Result<()> {
+        Ok(())
     }
 
     fn loudness(&self, plan: &RenderPlan) -> Result<Loudness> {

@@ -222,6 +222,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("gallery.memory.load", &["memory", "clips"]),
     ("gallery.memory.apply", &["memory", "clips"]),
     ("gallery.memory.copy", &["still", "memory"]),
+    ("gallery.memory.to_still", &["memory", "album"]),
     ("gallery.memory.clear", &["memory"]),
     ("effects.add", &["clips", "kind"]),
     ("comp.add", &["clip", "tool"]),
@@ -368,7 +369,10 @@ const GROUPS: &[(&str, &str)] = &[
         "gallery",
         "Stills of the Color page: pictures of frames, with their grades",
     ),
-    ("gallery.album", "The still albums of the Gallery"),
+    (
+        "gallery.album",
+        "The still and PowerGrade albums of the Gallery",
+    ),
     (
         "color_group",
         "Color groups: clips that share a Pre-Clip and a Post-Clip grade",

@@ -157,6 +157,23 @@ pub enum GuiChange {
         album: Option<String>,
         albums: Option<bool>,
         memories: Option<bool>,
+        album_sort: Option<vidcut_core::model::AlbumSort>,
+        album_sort_order: Option<vidcut_core::model::SortOrder>,
+        preview_memory: Option<bool>,
+    },
+    Wipe {
+        on: Option<bool>,
+        still: Option<String>,
+        style: Option<vidcut_core::model::WipeStyle>,
+        invert: Option<bool>,
+        position: Option<f64>,
+        angle: Option<f64>,
+        box_rect: Option<[f64; 4]>,
+    },
+    SplitScreen {
+        on: Option<bool>,
+        mode: Option<vidcut_core::model::SplitScreenMode>,
+        outline: Option<bool>,
     },
     ColorGroup(String),
     PageTime(PageTime),
@@ -263,6 +280,15 @@ pub struct GuiState {
     pub node_wide: bool,
     pub album: Option<String>,
     pub albums: bool,
+    pub album_sort: vidcut_core::model::AlbumSort,
+    pub album_sort_order: vidcut_core::model::SortOrder,
+    pub preview_memory: bool,
+    pub wipe_on: bool,
+    pub wipe_still: Option<String>,
+    pub wipe: vidcut_core::model::WipeParams,
+    pub split_screen_on: bool,
+    pub split_screen_mode: vidcut_core::model::SplitScreenMode,
+    pub split_screen_outline: bool,
     pub color_group: Option<String>,
     pub memories: bool,
     pub viewers: ViewerState,
@@ -727,6 +753,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         render_cache: Arc::default(),
         proxy_dir: Arc::from(Path::new("")),
         still_dir: Arc::from(Path::new("")),
+        powergrades: Arc::new(AvEnv::new().load_powergrades().unwrap_or_default()),
+        powergrades_dir: Arc::from(AvEnv::new().powergrades_dir()),
         waveforms: Arc::new(HashMap::new()),
         jobs: Arc::new(Vec::new()),
         audio_scrubbing: true,
@@ -857,6 +885,9 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         lost_proxies: Arc::new(HashMap::new()),
         proxy_dir: Arc::from(Path::new("")),
         still_dir: Arc::from(Path::new("")),
+        powergrades: Arc::new(AvEnv::new().load_powergrades().unwrap_or_default()),
+        powergrades_dir: Arc::from(AvEnv::new().powergrades_dir()),
+        powergrades_stamp: None,
         missing_watch: missing::MissingWatch::start(tx.clone()),
         thumbs_wanted: HashMap::new(),
         thumbs_on: thumbs_on(),
@@ -1212,6 +1243,9 @@ struct Live {
     lost_proxies: Arc<HashMap<String, PathBuf>>,
     proxy_dir: Arc<Path>,
     still_dir: Arc<Path>,
+    powergrades: Arc<vidcut_core::model::PowerGrades>,
+    powergrades_dir: Arc<Path>,
+    powergrades_stamp: Option<PgStamp>,
     missing_watch: missing::MissingWatch,
     thumbs_wanted: HashMap<String, String>,
     thumbs_on: bool,
@@ -1278,6 +1312,8 @@ struct Live {
     render: render_cache::Background,
     drops: drops::Drops,
 }
+
+type PgStamp = Option<(Option<std::time::SystemTime>, u64)>;
 
 const PLAYHEADS_KEPT: usize = 64;
 const SOURCE: PlayerId = PlayerId::Source;
@@ -1976,6 +2012,8 @@ impl Live {
             render_cache: self.render.line(),
             proxy_dir: self.proxy_dir.clone(),
             still_dir: self.still_dir.clone(),
+            powergrades: self.powergrades.clone(),
+            powergrades_dir: self.powergrades_dir.clone(),
             waveforms: self.waveforms.clone(),
             jobs: self.jobs.clone(),
             audio_scrubbing: self.audio_scrubbing,
@@ -2396,16 +2434,20 @@ impl Live {
                 Ok(())
             }));
         }
-        if let Request::GradeQualifierPick { place, .. } = &envelope.request {
-            let place = *place;
+        if let Request::GradeQualifierPick { place, places, .. } = &envelope.request {
+            let mut pts = Vec::new();
+            if let Some(p0) = place {
+                pts.push(*p0);
+            }
+            pts.extend_from_slice(places);
             let looks = vidcut_core::editor::qualifier_pick_looks(p, &envelope.request, playhead);
-            if looks.is_empty() {
+            if looks.is_empty() || pts.is_empty() {
                 return None;
             }
             return Some(plain(move || {
                 use vidcut_core::Env;
                 for plan in &looks {
-                    AvEnv::new().picked_color(plan, place)?;
+                    AvEnv::new().picked_colors(plan, &pts)?;
                 }
                 Ok(())
             }));
@@ -4309,12 +4351,53 @@ impl Live {
                 album,
                 albums,
                 memories,
+                album_sort,
+                album_sort_order,
+                preview_memory,
             } => {
                 let change = GuiChange::Gallery {
                     album,
                     albums,
                     memories,
+                    album_sort,
+                    album_sort_order,
+                    preview_memory,
                 };
+                self.gui_change(vec![change], |s| json!(s))
+            }
+            Request::GuiWipe {
+                on,
+                still,
+                style,
+                invert,
+                position,
+                angle,
+                box_rect,
+            } => {
+                if position.is_some_and(|v| !v.is_finite() || !(0.0..=1.0).contains(&v)) {
+                    return Step::Now(Err(Error::usage("position must be from 0 to 1")));
+                }
+                if angle.is_some_and(|v| !v.is_finite() || !(-180.0..=180.0).contains(&v)) {
+                    return Step::Now(Err(Error::usage("angle must be from -180 to 180")));
+                }
+                if box_rect
+                    .is_some_and(|r| !r.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)))
+                {
+                    return Step::Now(Err(Error::usage("box_rect values must be from 0 to 1")));
+                }
+                let change = GuiChange::Wipe {
+                    on,
+                    still,
+                    style,
+                    invert,
+                    position,
+                    angle,
+                    box_rect,
+                };
+                self.gui_change(vec![change], |s| json!(s))
+            }
+            Request::GuiSplitScreen { on, mode, outline } => {
+                let change = GuiChange::SplitScreen { on, mode, outline };
                 self.gui_change(vec![change], |s| json!(s))
             }
             Request::GuiPageTime { at, fast, speed } => {
@@ -5003,7 +5086,10 @@ impl Live {
                 album,
                 memory: None,
                 ..
-            } if album.is_none() => {
+            }
+            | Request::GalleryMemoryToStill { album, .. }
+                if album.is_none() =>
+            {
                 *album = self.renderer.gui_state().and_then(|s| s.album);
             }
             Request::GradePaste { settings, .. } if settings.is_none() => {
@@ -5287,8 +5373,24 @@ impl Live {
             self.open_timeline = None;
             return;
         };
-        let folder = AvEnv::for_project(open.store.path()).proxy_dir();
-        self.still_dir = Arc::from(AvEnv::for_project(open.store.path()).stills_dir());
+        let env = AvEnv::for_project(open.store.path());
+        let folder = env.proxy_dir();
+        self.still_dir = Arc::from(env.stills_dir());
+        self.powergrades_dir = Arc::from(env.powergrades_dir());
+        let pg_file = self.powergrades_dir.join("library.json");
+        let stamp = std::fs::metadata(&pg_file)
+            .ok()
+            .map(|m| (m.modified().ok(), m.len()));
+        let mut pg_err = None;
+        if self.powergrades_stamp != Some(stamp) {
+            match env.load_powergrades() {
+                Ok(pg) => {
+                    self.powergrades = Arc::new(pg);
+                    self.powergrades_stamp = Some(stamp);
+                }
+                Err(e) => pg_err = Some(e.message),
+            }
+        }
         let p = open.project();
         self.missing_watch.watch(
             p.pool_media()
@@ -5303,6 +5405,9 @@ impl Live {
         vidcut_core::editor::masks_refreshed(&mut fresh);
         let project = Arc::new(fresh);
         let path = open.store.path().to_path_buf();
+        if let Some(msg) = pg_err {
+            self.notice(msg, true);
+        }
         let history = match self.project.as_mut().map(OpenProject::steps) {
             Some(Ok(steps)) => Arc::new(steps),
             Some(Err(e)) => {

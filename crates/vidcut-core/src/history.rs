@@ -195,9 +195,8 @@ impl HistoryDb {
                         let mut rel_change = e.change.clone();
                         crate::store::relativize_change(&mut rel_change, dir);
                         let step_json = serde_json::to_string(&e.step).map_err(json_err)?;
-                        let change_raw = serde_json::to_vec(&rel_change).map_err(json_err)?;
-                        let change_blob = compress_bytes(&change_raw)?;
-                        let bytes = step_json.len() + change_raw.len();
+                        let (change_blob, delta_len) = encode_delta(&rel_change, &e.powergrades)?;
+                        let bytes = step_json.len() + delta_len;
                         stmt.execute(params![
                             KIND_STEP,
                             t.undo as i64,
@@ -860,14 +859,42 @@ fn unmarked(step_id: Option<u64>) -> Result<u64> {
     step_id.ok_or_else(|| Error::internal("missing step id in history"))
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredDelta {
+    #[serde(flatten)]
+    change: crate::change::Change,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    powergrades: Option<Box<crate::model::PowerGradesDelta>>,
+}
+
+fn encode_delta(
+    change: &crate::change::Change,
+    powergrades: &Option<Box<crate::model::PowerGradesDelta>>,
+) -> Result<(Vec<u8>, usize)> {
+    let raw = serde_json::to_vec(&StoredDelta {
+        change: change.clone(),
+        powergrades: powergrades.clone(),
+    })
+    .map_err(json_err)?;
+    let len = raw.len();
+    Ok((compress_bytes(&raw)?, len))
+}
+
 fn parse_entry(step_meta: Option<String>, change_delta: Option<Vec<u8>>) -> Result<(Entry, usize)> {
     let json = step_meta.ok_or_else(|| Error::internal("missing step metadata in history"))?;
     let step: Step = serde_json::from_str(&json).map_err(json_err)?;
     let delta_blob =
         change_delta.ok_or_else(|| Error::internal("missing step delta in history"))?;
     let delta_raw = decompress_bytes(&delta_blob)?;
-    let change = serde_json::from_slice(&delta_raw).map_err(json_err)?;
-    Ok((Entry { step, change }, json.len() + delta_raw.len()))
+    let delta: StoredDelta = serde_json::from_slice(&delta_raw).map_err(json_err)?;
+    Ok((
+        Entry {
+            step,
+            change: delta.change,
+            powergrades: delta.powergrades,
+        },
+        json.len() + delta_raw.len(),
+    ))
 }
 
 fn read_entry_cached(
@@ -924,8 +951,7 @@ fn emit_steps(
             }
             *total += 1;
             let step_json = serde_json::to_string(&e.step).map_err(json_err)?;
-            let change_raw = serde_json::to_vec(&e.change).map_err(json_err)?;
-            let change_blob = compress_bytes(&change_raw)?;
+            let (change_blob, _) = encode_delta(&e.change, &e.powergrades)?;
             stmt.execute(params![
                 KIND_STEP,
                 (offset + i + 1) as i64,
