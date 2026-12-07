@@ -26,10 +26,10 @@ use vidcut_core::model::{
     MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, NumberConnect,
     NumberOutput, PaintMode, PathCenter, PathFollow, Pattern, PatternChannel, PatternKind, Picture,
     PictureTool, PivotType, Plasma, PlasmaOperation, PointOutput, Project, ReferenceTime, Retime,
-    RotationOrder, ShadingElement, ShadingMapping, Sharpen, SortBy, Speed, SubPixel, Subject,
-    TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation,
-    TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping, Upscaler,
-    Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    RotationOrder, ShadingElement, ShadingMapping, SortBy, Speed, SubPixel, Subject, TextLayout,
+    TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
+    TransformGamutMapping, TransformSpace, TransformToneMapping, Upscaler, Vignette, VignetteMode,
+    VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::motion::{PathOption, available_paths};
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
@@ -122,7 +122,7 @@ enum Field {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
     Picture(Field),
-    Effect(usize, Knob),
+    Effect(usize, EffectValue, usize),
     Node(usize, EffectValue, usize),
     Part(usize, Part, EffectValue, usize),
     Center(Axis),
@@ -139,760 +139,89 @@ enum Part {
     Pattern(u32),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Knob {
-    Gaussian(GaussianKnob),
-    Mosaic(MosaicKnob),
-    Glow(GlowKnob),
-    Grain(GrainKnob),
-    Vignette(VignetteKnob),
-    Sharpen(SharpenKnob),
-    Transform(TransformKnob),
-    Blend,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum GrainKnob {
-    Opacity,
-    Texture,
-    Size,
-    Aspect,
-    Strength,
-    Offset,
-    Symmetry,
-    Softness,
-    Saturation,
-    Detail,
-    Gain(usize),
-    Tone(usize),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum GlowKnob {
-    Threshold,
-    AlphaThreshold,
-    Spread,
-    Ratio,
-    Relative(usize),
-    Gain,
-    Gamma,
-    Saturation,
-    Filter(usize),
-    SecondGain,
-    SecondSpread,
-    SecondColor(usize),
-    Strength,
-    Detail,
-    Scale,
-    NoiseRatio,
-    Evolution,
-    Seethe,
-    Opacity,
-    Recovery,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum GaussianKnob {
-    Strength,
-    HorizontalStrength,
-    VerticalStrength,
-    Horizontal(usize),
-    Vertical(usize),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum MosaicKnob {
-    Frequency,
-    Smooth,
-    Aliasing,
-    XOffset,
-    YOffset,
-    Aspect,
-    PositionX,
-    PositionY,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum VignetteKnob {
-    Size,
-    Rotation,
-    Anamorphism,
-    CenterX,
-    CenterY,
-    Softness,
-    Transparency,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum SharpenKnob {
-    Amount,
-    Size,
-    Fine,
-    Medium,
-    Large,
-    Chroma,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum TransformKnob {
-    MaxInput,
-    MaxOutput,
-    Adaptation,
-    SatRolloffStart,
-    SatRolloffLimit,
-    SaturationKnee,
-    SaturationMax,
-}
-
-struct Dial {
-    label: &'static str,
-    usual: f64,
-    range: RangeInclusive<f64>,
-    speed: f64,
-}
-
-const CHANNELS: [&str; 4] = ["Red", "Green", "Blue", "Alpha"];
-
-const fn pair((low, high): (f64, f64)) -> RangeInclusive<f64> {
-    low..=high
-}
-
-impl GaussianKnob {
-    fn dial(self) -> Dial {
-        let channel = |c: usize| Dial {
-            label: CHANNELS[c],
-            usual: 1.0,
-            range: 0.0..=2.0,
-            speed: 0.01,
-        };
-        let strength = |label| Dial {
-            label,
-            usual: GaussianBlur::STRENGTH,
-            range: 0.0..=1.0,
-            speed: 0.005,
-        };
-        match self {
-            Self::Strength => strength("Strength"),
-            Self::HorizontalStrength => strength("Horizontal Strength"),
-            Self::VerticalStrength => strength("Vertical Strength"),
-            Self::Horizontal(c) | Self::Vertical(c) => channel(c),
-        }
-    }
-
-    fn read(self, g: &GaussianBlur) -> f64 {
-        match self {
-            Self::Strength | Self::HorizontalStrength => g.across(),
-            Self::VerticalStrength => g.vertical_strength.unwrap_or(GaussianBlur::STRENGTH),
-            Self::Horizontal(c) => g.across_channels()[c],
-            Self::Vertical(c) => g.down_channels()[c],
-        }
-    }
-
-    fn put(self, g: &mut GaussianBlur, v: f64) {
-        match self {
-            Self::Strength | Self::HorizontalStrength => g.strength = Some(v),
-            Self::VerticalStrength => g.vertical_strength = Some(v),
-            Self::Horizontal(c) => {
-                let mut a = g.across_channels();
-                a[c] = v;
-                g.horizontal_channels = Some(a);
-            }
-            Self::Vertical(c) => {
-                let mut a = g.down_channels();
-                a[c] = v;
-                g.vertical_channels = Some(a);
-            }
-        }
-    }
-
-    fn param(self, g: &GaussianBlur) -> (&'static str, Value) {
-        match self {
-            Self::Strength | Self::HorizontalStrength => ("strength", json!(g.across())),
-            Self::VerticalStrength => ("vertical_strength", json!(self.read(g))),
-            Self::Horizontal(_) => ("horizontal_channels", json!(g.across_channels())),
-            Self::Vertical(_) => ("vertical_channels", json!(g.down_channels())),
-        }
+fn effect_speed(v: EffectValue) -> f64 {
+    use EffectValue as V;
+    match v {
+        V::PixelFrequency | V::Rotation => 0.5,
+        V::MaxInput | V::MaxOutput | V::SatRolloffStart => 1.0,
+        V::SatRolloffLimit => 10.0,
+        V::Adaptation => 0.1,
+        V::HorizontalRed
+        | V::HorizontalGreen
+        | V::HorizontalBlue
+        | V::HorizontalAlpha
+        | V::VerticalRed
+        | V::VerticalGreen
+        | V::VerticalBlue
+        | V::VerticalAlpha
+        | V::SharpenAmount
+        | V::FineDetails
+        | V::MediumDetails
+        | V::LargeDetails
+        | V::SharpenChroma => 0.01,
+        V::Position | V::Center => 0.001,
+        V::FineDetailSize => 0.0005,
+        _ => 0.005,
     }
 }
 
-impl MosaicKnob {
-    fn dial(self) -> Dial {
-        let dial = |label, usual, range, speed| Dial {
-            label,
-            usual,
-            range,
-            speed,
-        };
-        let offsets = pair(MosaicBlur::OFFSETS);
-        let anywhere = pair(MosaicBlur::PLACES);
-        match self {
-            Self::Frequency => dial(
-                "Pixel Frequency",
-                MosaicBlur::FREQUENCY,
-                pair(MosaicBlur::FREQUENCIES),
-                0.5,
-            ),
-            Self::Smooth => dial("Smooth Strength", 0.0, pair(MosaicBlur::SMOOTHS), 0.005),
-            Self::Aliasing => dial(
-                "Aliasing",
-                MosaicBlur::ALIASING,
-                pair(MosaicBlur::ALIASINGS),
-                0.005,
-            ),
-            Self::XOffset => dial("X Offset", 0.0, offsets, 0.005),
-            Self::YOffset => dial("Y Offset", 0.0, offsets, 0.005),
-            Self::Aspect => dial(
-                "Aspect",
-                MosaicBlur::STRETCH,
-                pair(MosaicBlur::STRETCHES),
-                0.005,
-            ),
-            Self::PositionX => dial("Position X", MosaicBlur::MIDDLE[0], anywhere, 0.001),
-            Self::PositionY => dial("Position Y", MosaicBlur::MIDDLE[1], anywhere, 0.001),
-        }
-    }
-
-    fn read(self, m: &MosaicBlur) -> f64 {
-        match self {
-            Self::Frequency => m.frequency(),
-            Self::Smooth => m.smooth(),
-            Self::Aliasing => m.box_size(),
-            Self::XOffset => m.offsets()[0],
-            Self::YOffset => m.offsets()[1],
-            Self::Aspect => m.stretch(),
-            Self::PositionX => m.place()[0],
-            Self::PositionY => m.place()[1],
-        }
-    }
-
-    fn put(self, m: &mut MosaicBlur, v: f64) {
-        match self {
-            Self::Frequency => m.pixel_frequency = Some(v),
-            Self::Smooth => m.smooth_strength = Some(v),
-            Self::Aliasing => m.aliasing = Some(v),
-            Self::XOffset => m.x_offset = Some(v),
-            Self::YOffset => m.y_offset = Some(v),
-            Self::Aspect => m.aspect = Some(v),
-            Self::PositionX => m.position = Some([v, m.place()[1]]),
-            Self::PositionY => m.position = Some([m.place()[0], v]),
-        }
-    }
-
-    fn param(self, m: &MosaicBlur) -> (&'static str, Value) {
-        match self {
-            Self::Frequency => ("pixel_frequency", json!(m.frequency())),
-            Self::Smooth => ("smooth_strength", json!(m.smooth())),
-            Self::Aliasing => ("aliasing", json!(m.box_size())),
-            Self::XOffset => ("x_offset", json!(m.offsets()[0])),
-            Self::YOffset => ("y_offset", json!(m.offsets()[1])),
-            Self::Aspect => ("aspect", json!(m.stretch())),
-            Self::PositionX | Self::PositionY => ("position", json!(m.place())),
-        }
-    }
+fn effect_read(e: &Effect, v: EffectValue) -> Option<([f64; 2], RangeInclusive<f64>)> {
+    let (point, range) = e.read_point(v)?;
+    let (lo, hi) = match (&e.kind, v) {
+        (EffectKind::Glow(_), EffectValue::Spread) => Glow::SPREADS,
+        _ => range,
+    };
+    Some((point, lo..=hi))
 }
 
-impl GlowKnob {
-    fn dial(self) -> Dial {
-        let dial = |label, usual, range, speed| Dial {
-            label,
-            usual,
-            range,
-            speed,
-        };
-        let unit = pair(Glow::UNIT);
-        let gains = pair(Glow::GAINS);
-        let spreads = pair(Glow::SPREADS);
-        let colors = pair(Glow::COLORS);
-        match self {
-            Self::Threshold => dial("Shine Threshold", Glow::THRESHOLD, unit, 0.005),
-            Self::AlphaThreshold => {
-                dial("Alpha Level Threshold", Glow::ALPHA_THRESHOLD, unit, 0.005)
-            }
-            Self::Spread => dial("Spread", Glow::SPREAD, spreads, 0.005),
-            Self::Ratio => dial("H vs V Ratio", 0.0, pair(Glow::RATIOS), 0.005),
-            Self::Relative(c) => dial(CHANNELS[c], 1.0, pair(Glow::RELATIVES), 0.005),
-            Self::Gain => dial("Gain", Glow::GAIN, gains, 0.005),
-            Self::Gamma => dial("Gamma", 1.0, pair(Glow::GAMMAS), 0.005),
-            Self::Saturation => dial("Saturation", 1.0, pair(Glow::SATURATIONS), 0.005),
-            Self::Filter(c) | Self::SecondColor(c) => dial(CHANNELS[c], 1.0, colors, 0.005),
-            Self::SecondGain => dial("Gain", Glow::SECONDARY_GAIN, gains, 0.005),
-            Self::SecondSpread => dial("Spread", Glow::SECONDARY_SPREAD, spreads, 0.005),
-            Self::Strength => dial("Strength", Glow::STRENGTH, pair(Glow::STRENGTHS), 0.005),
-            Self::Detail => dial("Detail", Glow::DETAIL, unit, 0.005),
-            Self::Scale => dial("Scale", Glow::SCALE, pair(Glow::SCALES), 0.005),
-            Self::NoiseRatio => dial("H vs V Ratio", 0.0, pair(Glow::NOISE_RATIOS), 0.005),
-            Self::Evolution => dial("Evolution", 0.0, pair(Glow::EVOLUTIONS), 0.005),
-            Self::Seethe => dial("Seethe", Glow::SEETHE, pair(Glow::SEETHES), 0.005),
-            Self::Opacity => dial("Opacity", 1.0, unit, 0.005),
-            Self::Recovery => dial("Source Recovery", 0.0, pair(Glow::RECOVERIES), 0.005),
-        }
-    }
-
-    fn read(self, g: &Glow) -> f64 {
-        match self {
-            Self::Threshold => g.shine(),
-            Self::AlphaThreshold => g.alpha_shine(),
-            Self::Spread => g.wide(),
-            Self::Ratio => g.ratio(),
-            Self::Relative(c) => g.relative()[c],
-            Self::Gain => g.bright(),
-            Self::Gamma => g.curve(),
-            Self::Saturation => g.colorful(),
-            Self::Filter(c) => g.filter()[c],
-            Self::SecondGain => g.second_bright(),
-            Self::SecondSpread => g.second_wide(),
-            Self::SecondColor(c) => g.second_color()[c],
-            Self::Strength => g.noise_strength(),
-            Self::Detail => g.noise_detail(),
-            Self::Scale => g.noise_scale(),
-            Self::NoiseRatio => g.noise_ratio(),
-            Self::Evolution => g.noise_evolution(),
-            Self::Seethe => g.noise_seethe(),
-            Self::Opacity => g.shown(),
-            Self::Recovery => g.recovers(),
-        }
-    }
-
-    fn put(self, g: &mut Glow, v: f64) {
-        let with = |mut all: [f64; 3], c: usize| {
-            all[c] = v;
-            Some(all)
-        };
-        match self {
-            Self::Threshold => g.threshold = Some(v),
-            Self::AlphaThreshold => g.alpha_threshold = Some(v),
-            Self::Spread => g.spread = Some(v),
-            Self::Ratio => g.hv_ratio = Some(v),
-            Self::Relative(c) => g.relative_spread = with(g.relative(), c),
-            Self::Gain => g.gain = Some(v),
-            Self::Gamma => g.gamma = Some(v),
-            Self::Saturation => g.saturation = Some(v),
-            Self::Filter(c) => g.color_filter = with(g.filter(), c),
-            Self::SecondGain => g.secondary_gain = Some(v),
-            Self::SecondSpread => g.secondary_spread = Some(v),
-            Self::SecondColor(c) => g.secondary_color = with(g.second_color(), c),
-            Self::Strength => g.atmosphere_strength = Some(v),
-            Self::Detail => g.atmosphere_detail = Some(v),
-            Self::Scale => g.atmosphere_scale = Some(v),
-            Self::NoiseRatio => g.atmosphere_ratio = Some(v),
-            Self::Evolution => g.atmosphere_evolution = Some(v),
-            Self::Seethe => g.atmosphere_seethe = Some(v),
-            Self::Opacity => g.opacity = Some(v),
-            Self::Recovery => g.recovery = Some(v),
-        }
-    }
-
-    fn param(self, g: &Glow) -> (&'static str, Value) {
-        match self {
-            Self::Threshold => ("threshold", json!(g.shine())),
-            Self::AlphaThreshold => ("alpha_threshold", json!(g.alpha_shine())),
-            Self::Spread => ("spread", json!(g.wide())),
-            Self::Ratio => ("hv_ratio", json!(g.ratio())),
-            Self::Relative(_) => ("relative_spread", json!(g.relative())),
-            Self::Gain => ("gain", json!(g.bright())),
-            Self::Gamma => ("gamma", json!(g.curve())),
-            Self::Saturation => ("saturation", json!(g.colorful())),
-            Self::Filter(_) => ("color_filter", json!(g.filter())),
-            Self::SecondGain => ("secondary_gain", json!(g.second_bright())),
-            Self::SecondSpread => ("secondary_spread", json!(g.second_wide())),
-            Self::SecondColor(_) => ("secondary_color", json!(g.second_color())),
-            Self::Strength => ("atmosphere_strength", json!(g.noise_strength())),
-            Self::Detail => ("atmosphere_detail", json!(g.noise_detail())),
-            Self::Scale => ("atmosphere_scale", json!(g.noise_scale())),
-            Self::NoiseRatio => ("atmosphere_ratio", json!(g.noise_ratio())),
-            Self::Evolution => ("atmosphere_evolution", json!(g.noise_evolution())),
-            Self::Seethe => ("atmosphere_seethe", json!(g.noise_seethe())),
-            Self::Opacity => ("opacity", json!(g.shown())),
-            Self::Recovery => ("recovery", json!(g.recovers())),
-        }
-    }
+fn effect_usual(e: &Effect, v: EffectValue, axis: usize) -> f64 {
+    e.kind().made().read_point(v).map_or(0.0, |(p, _)| p[axis])
 }
 
-const TONES: [&str; 3] = ["Shadows", "Midtones", "Highlights"];
-
-impl GrainKnob {
-    fn dial(self) -> Dial {
-        let dial = |label, usual, range, speed| Dial {
-            label,
-            usual,
-            range,
-            speed,
-        };
-        let unit = pair(FilmGrain::UNIT);
-        match self {
-            Self::Opacity => dial("Opacity", FilmGrain::OPACITY, unit, 0.005),
-            Self::Texture => dial("Texture", FilmGrain::TEXTURE, unit, 0.005),
-            Self::Size => dial("Grain Size", FilmGrain::SIZE, unit, 0.005),
-            Self::Aspect => dial("Grain Aspect Ratio", 1.0, pair(FilmGrain::ASPECTS), 0.005),
-            Self::Strength => dial("Grain Strength", FilmGrain::STRENGTH, unit, 0.005),
-            Self::Offset => dial("Offset", FilmGrain::OFFSET, unit, 0.005),
-            Self::Symmetry => dial("Symmetry", FilmGrain::SYMMETRY, unit, 0.005),
-            Self::Softness => dial("Softness", FilmGrain::SOFTNESS, unit, 0.005),
-            Self::Saturation => dial("Saturation", 0.0, unit, 0.005),
-            Self::Detail => dial("Detail Loss", 0.0, pair(FilmGrain::DETAILS), 0.005),
-            Self::Gain(c) => dial(CHANNELS[c], 1.0, pair(FilmGrain::GAINS), 0.005),
-            Self::Tone(t) => dial(TONES[t], FilmGrain::TONE, unit, 0.005),
-        }
-    }
-
-    fn read(self, g: &FilmGrain) -> f64 {
-        match self {
-            Self::Opacity => g.shown(),
-            Self::Texture => g.rough(),
-            Self::Size => g.large(),
-            Self::Aspect => g.stretch(),
-            Self::Strength => g.strong(),
-            Self::Offset => g.middle(),
-            Self::Symmetry => g.lean(),
-            Self::Softness => g.soft(),
-            Self::Saturation => g.colorful(),
-            Self::Detail => g.lost(),
-            Self::Gain(c) => g.gains()[c],
-            Self::Tone(t) => g.tones()[t],
-        }
-    }
-
-    fn put(self, g: &mut FilmGrain, v: f64) {
-        match self {
-            Self::Opacity => g.opacity = Some(v),
-            Self::Texture => g.texture = Some(v),
-            Self::Size => g.grain_size = Some(v),
-            Self::Aspect => g.grain_aspect = Some(v),
-            Self::Strength => g.grain_strength = Some(v),
-            Self::Offset => g.offset = Some(v),
-            Self::Symmetry => g.symmetry = Some(v),
-            Self::Softness => g.softness = Some(v),
-            Self::Saturation => g.saturation = Some(v),
-            Self::Detail => g.detail_loss = Some(v),
-            Self::Gain(c) => {
-                let mut all = g.gains();
-                all[c] = v;
-                g.channel_gains = Some(all);
-            }
-            Self::Tone(0) => g.shadows = Some(v),
-            Self::Tone(1) => g.midtones = Some(v),
-            Self::Tone(_) => g.highlights = Some(v),
-        }
-    }
-
-    fn param(self, g: &FilmGrain) -> (&'static str, Value) {
-        match self {
-            Self::Opacity => ("opacity", json!(g.shown())),
-            Self::Texture => ("texture", json!(g.rough())),
-            Self::Size => ("grain_size", json!(g.large())),
-            Self::Aspect => ("grain_aspect", json!(g.stretch())),
-            Self::Strength => ("grain_strength", json!(g.strong())),
-            Self::Offset => ("offset", json!(g.middle())),
-            Self::Symmetry => ("symmetry", json!(g.lean())),
-            Self::Softness => ("softness", json!(g.soft())),
-            Self::Saturation => ("saturation", json!(g.colorful())),
-            Self::Detail => ("detail_loss", json!(g.lost())),
-            Self::Gain(_) => ("channel_gains", json!(g.gains())),
-            Self::Tone(0) => ("shadows", json!(g.tones()[0])),
-            Self::Tone(1) => ("midtones", json!(g.tones()[1])),
-            Self::Tone(_) => ("highlights", json!(g.tones()[2])),
-        }
-    }
+fn effect_put(e: &Effect, (v, axis): (EffectValue, usize), to: f64) -> Effect {
+    let Some((mut point, range)) = effect_read(e, v) else {
+        return e.clone();
+    };
+    point[axis] = to.clamp(*range.start(), *range.end());
+    let mut out = e.clone();
+    out.write_point(v, point);
+    effect_checked(&out).unwrap_or_else(|_| e.clone())
 }
 
-impl VignetteKnob {
-    fn dial(self) -> Dial {
-        let dial = |label, usual, range, speed| Dial {
-            label,
-            usual,
-            range,
-            speed,
-        };
-        let anywhere = pair(Vignette::PLACES);
-        let share = pair(Vignette::SHARES);
-        match self {
-            Self::Size => dial("Size", Vignette::SIZE, pair(Vignette::SIZES), 0.005),
-            Self::Rotation => dial("Rotation", 0.0, pair(Vignette::TURNS), 0.5),
-            Self::Anamorphism => dial(
-                "Anamorphism",
-                Vignette::STRETCH,
-                pair(Vignette::STRETCHES),
-                0.005,
-            ),
-            Self::CenterX => dial("Center X", Vignette::MIDDLE[0], anywhere, 0.001),
-            Self::CenterY => dial("Center Y", Vignette::MIDDLE[1], anywhere, 0.001),
-            Self::Softness => dial("Softness", Vignette::SOFTNESS, share, 0.005),
-            Self::Transparency => dial("Transparency", 0.0, share, 0.005),
+fn effect_param(e: &Effect, v: EffectValue) -> (String, Value) {
+    use EffectValue as V;
+    match (&e.kind, v) {
+        (
+            EffectKind::GaussianBlur(g),
+            V::HorizontalRed | V::HorizontalGreen | V::HorizontalBlue | V::HorizontalAlpha,
+        ) => ("horizontal_channels".into(), json!(g.across_channels())),
+        (
+            EffectKind::GaussianBlur(g),
+            V::VerticalRed | V::VerticalGreen | V::VerticalBlue | V::VerticalAlpha,
+        ) => ("vertical_channels".into(), json!(g.down_channels())),
+        (
+            EffectKind::Glow(g),
+            V::RelativeSpreadRed | V::RelativeSpreadGreen | V::RelativeSpreadBlue,
+        ) => ("relative_spread".into(), json!(g.relative())),
+        (EffectKind::Glow(g), V::ColorFilterRed | V::ColorFilterGreen | V::ColorFilterBlue) => {
+            ("color_filter".into(), json!(g.filter()))
         }
-    }
-
-    fn read(self, v: &Vignette) -> f64 {
-        match self {
-            Self::Size => v.large(),
-            Self::Rotation => v.turn(),
-            Self::Anamorphism => v.stretch(),
-            Self::CenterX => v.middle()[0],
-            Self::CenterY => v.middle()[1],
-            Self::Softness => v.soft(),
-            Self::Transparency => v.through(),
-        }
-    }
-
-    fn put(self, v: &mut Vignette, to: f64) {
-        match self {
-            Self::Size => v.size = Some(to),
-            Self::Rotation => v.rotation = Some(to),
-            Self::Anamorphism => v.anamorphism = Some(to),
-            Self::CenterX => v.center = Some([to, v.middle()[1]]),
-            Self::CenterY => v.center = Some([v.middle()[0], to]),
-            Self::Softness => v.softness = Some(to),
-            Self::Transparency => v.transparency = Some(to),
-        }
-    }
-
-    fn param(self, v: &Vignette) -> (&'static str, Value) {
-        match self {
-            Self::Size => ("size", json!(v.large())),
-            Self::Rotation => ("rotation", json!(v.turn())),
-            Self::Anamorphism => ("anamorphism", json!(v.stretch())),
-            Self::CenterX | Self::CenterY => ("center", json!(v.middle())),
-            Self::Softness => ("softness", json!(v.soft())),
-            Self::Transparency => ("transparency", json!(v.through())),
-        }
-    }
-}
-
-impl SharpenKnob {
-    fn dial(self) -> Dial {
-        let gain = |label, usual| Dial {
-            label,
-            usual,
-            range: pair(Sharpen::GAINS),
-            speed: 0.01,
-        };
-        match self {
-            Self::Amount => gain("Sharpen Amount", Sharpen::AMOUNT),
-            Self::Size => Dial {
-                label: "Fine Detail Size",
-                usual: Sharpen::SIZE,
-                range: pair(Sharpen::SIZES),
-                speed: 0.0005,
-            },
-            Self::Fine => gain("Fine Details", Sharpen::GAIN),
-            Self::Medium => gain("Medium Details", Sharpen::GAIN),
-            Self::Large => gain("Large Details", Sharpen::GAIN),
-            Self::Chroma => gain("Sharpen Chroma", Sharpen::GAIN),
-        }
-    }
-
-    fn read(self, s: &Sharpen) -> f64 {
-        match self {
-            Self::Amount => s.amount(),
-            Self::Size => s.size(),
-            Self::Fine => s.fine(),
-            Self::Medium => s.medium(),
-            Self::Large => s.large(),
-            Self::Chroma => s.chroma(),
-        }
-    }
-
-    fn put(self, s: &mut Sharpen, to: f64) {
-        match self {
-            Self::Amount => s.sharpen_amount = Some(to),
-            Self::Size => s.fine_detail_size = Some(to),
-            Self::Fine => s.fine_details = Some(to),
-            Self::Medium => s.medium_details = Some(to),
-            Self::Large => s.large_details = Some(to),
-            Self::Chroma => s.sharpen_chroma = Some(to),
-        }
-    }
-
-    fn param(self, s: &Sharpen) -> (&'static str, Value) {
-        match self {
-            Self::Amount => ("sharpen_amount", json!(s.amount())),
-            Self::Size => ("fine_detail_size", json!(s.size())),
-            Self::Fine => ("fine_details", json!(s.fine())),
-            Self::Medium => ("medium_details", json!(s.medium())),
-            Self::Large => ("large_details", json!(s.large())),
-            Self::Chroma => ("sharpen_chroma", json!(s.chroma())),
-        }
-    }
-}
-
-impl TransformKnob {
-    fn dial(self) -> Dial {
-        match self {
-            Self::MaxInput => Dial {
-                label: "Max. Input",
-                usual: ColorSpaceTransform::MAX_INPUT,
-                range: pair(ColorSpaceTransform::MAX_INPUTS),
-                speed: 1.0,
-            },
-            Self::MaxOutput => Dial {
-                label: "Max. Output",
-                usual: ColorSpaceTransform::MAX_OUTPUT,
-                range: pair(ColorSpaceTransform::MAX_OUTPUTS),
-                speed: 1.0,
-            },
-            Self::Adaptation => Dial {
-                label: "Adaptation",
-                usual: ColorSpaceTransform::ADAPTATION,
-                range: pair(ColorSpaceTransform::ADAPTATIONS),
-                speed: 0.1,
-            },
-            Self::SatRolloffStart => Dial {
-                label: "Sat. Rolloff Start",
-                usual: ColorSpaceTransform::SAT_ROLLOFF_START,
-                range: pair(ColorSpaceTransform::SAT_ROLLOFF_STARTS),
-                speed: 1.0,
-            },
-            Self::SatRolloffLimit => Dial {
-                label: "Sat. Rolloff Limit",
-                usual: ColorSpaceTransform::SAT_ROLLOFF_LIMIT,
-                range: pair(ColorSpaceTransform::SAT_ROLLOFF_LIMITS),
-                speed: 10.0,
-            },
-            Self::SaturationKnee => Dial {
-                label: "Saturation Knee",
-                usual: ColorSpaceTransform::SATURATION_KNEE,
-                range: pair(ColorSpaceTransform::SATURATION_KNEES),
-                speed: 0.005,
-            },
-            Self::SaturationMax => Dial {
-                label: "Saturation Max.",
-                usual: ColorSpaceTransform::SATURATION_MAX,
-                range: pair(ColorSpaceTransform::SATURATION_MAXES),
-                speed: 0.005,
-            },
-        }
-    }
-
-    fn read(self, t: &ColorSpaceTransform) -> f64 {
-        match self {
-            Self::MaxInput => t.max_in_nits(),
-            Self::MaxOutput => t.max_nits(),
-            Self::Adaptation => t.adapt(),
-            Self::SatRolloffStart => t.rolloff_start(),
-            Self::SatRolloffLimit => t.rolloff_limit(),
-            Self::SaturationKnee => t.sat_knee(),
-            Self::SaturationMax => t.sat_max(),
-        }
-    }
-
-    fn put(self, t: &mut ColorSpaceTransform, to: f64) {
-        match self {
-            Self::MaxInput => t.max_input = Some(to),
-            Self::MaxOutput => t.max_output = Some(to),
-            Self::Adaptation => t.adaptation = Some(to),
-            Self::SatRolloffStart => t.sat_rolloff_start = Some(to),
-            Self::SatRolloffLimit => t.sat_rolloff_limit = Some(to),
-            Self::SaturationKnee => t.saturation_knee = Some(to),
-            Self::SaturationMax => t.saturation_max = Some(to),
-        }
-    }
-
-    fn param(self, t: &ColorSpaceTransform) -> (&'static str, Value) {
-        match self {
-            Self::MaxInput => ("max_input", json!(t.max_in_nits())),
-            Self::MaxOutput => ("max_output", json!(t.max_nits())),
-            Self::Adaptation => ("adaptation", json!(t.adapt())),
-            Self::SatRolloffStart => ("sat_rolloff_start", json!(t.rolloff_start())),
-            Self::SatRolloffLimit => ("sat_rolloff_limit", json!(t.rolloff_limit())),
-            Self::SaturationKnee => ("saturation_knee", json!(t.sat_knee())),
-            Self::SaturationMax => ("saturation_max", json!(t.sat_max())),
-        }
-    }
-}
-
-impl Knob {
-    fn dial(self) -> Dial {
-        match self {
-            Knob::Gaussian(k) => k.dial(),
-            Knob::Mosaic(k) => k.dial(),
-            Knob::Glow(k) => k.dial(),
-            Knob::Grain(k) => k.dial(),
-            Knob::Vignette(k) => k.dial(),
-            Knob::Sharpen(k) => k.dial(),
-            Knob::Transform(k) => k.dial(),
-            Knob::Blend => Dial {
-                label: "Blend",
-                usual: 1.0,
-                range: 0.0..=1.0,
-                speed: 0.005,
-            },
-        }
-    }
-
-    fn read(self, e: &Effect) -> f64 {
-        match (self, &e.kind) {
-            (Knob::Gaussian(k), EffectKind::GaussianBlur(g)) => k.read(g),
-            (Knob::Mosaic(k), EffectKind::MosaicBlur(m)) => k.read(m),
-            (Knob::Glow(k), EffectKind::Glow(g)) => k.read(g),
-            (Knob::Grain(k), EffectKind::FilmGrain(g)) => k.read(g),
-            (Knob::Vignette(k), EffectKind::Vignette(s)) => k.read(s),
-            (Knob::Sharpen(k), EffectKind::Sharpen(s)) => k.read(s),
-            (Knob::Transform(k), EffectKind::ColorSpaceTransform(t)) => k.read(t),
-            (Knob::Blend, _) => e.mixed(),
-            _ => self.dial().usual,
-        }
-    }
-
-    fn written(self, e: &Effect, v: f64) -> Effect {
-        let r = self.dial().range;
-        let v = v.clamp(*r.start(), *r.end());
-        let mut out = e.clone();
-        match (self, &mut out.kind) {
-            (Knob::Gaussian(k), EffectKind::GaussianBlur(g)) => k.put(g, v),
-            (Knob::Mosaic(k), EffectKind::MosaicBlur(m)) => k.put(m, v),
-            (Knob::Glow(k), EffectKind::Glow(g)) => k.put(g, v),
-            (Knob::Grain(k), EffectKind::FilmGrain(g)) => k.put(g, v),
-            (Knob::Vignette(k), EffectKind::Vignette(s)) => k.put(s, v),
-            (Knob::Sharpen(k), EffectKind::Sharpen(s)) => k.put(s, v),
-            (Knob::Transform(k), EffectKind::ColorSpaceTransform(t)) => k.put(t, v),
-            (Knob::Blend, _) => out.blend = Some(v),
-            _ => {}
-        }
-        out
-    }
-
-    fn put(self, e: &Effect, v: f64) -> Effect {
-        effect_checked(&self.written(e, v)).unwrap_or_else(|_| e.clone())
-    }
-
-    fn keyed_value(self, e: &Effect) -> Option<(EffectValue, usize)> {
-        self.value_where(e, |v| !e.keys_of(v).is_empty())
-    }
-
-    fn value_of(self, e: &Effect) -> Option<(EffectValue, usize)> {
-        self.value_where(e, |_| true)
-    }
-
-    fn value_where(
-        self,
-        e: &Effect,
-        take: impl Fn(EffectValue) -> bool,
-    ) -> Option<(EffectValue, usize)> {
-        let values = e.values();
-        let mut probe = e.clone();
-        for value in &values {
-            probe.write_point(*value, [f64::NAN; 2]);
-        }
-        let out = self.written(&probe, 0.0);
-        values
-            .into_iter()
-            .filter(|value| take(*value))
-            .find_map(|value| {
-                let axes = if value.pair() { 2 } else { 1 };
-                let axis = out.point(value)[..axes].iter().position(|n| !n.is_nan())?;
-                Some((value, axis))
-            })
-    }
-
-    fn param(self, e: &Effect) -> (&'static str, Value) {
-        match (self, &e.kind) {
-            (Knob::Gaussian(k), EffectKind::GaussianBlur(g)) => k.param(g),
-            (Knob::Mosaic(k), EffectKind::MosaicBlur(m)) => k.param(m),
-            (Knob::Glow(k), EffectKind::Glow(g)) => k.param(g),
-            (Knob::Grain(k), EffectKind::FilmGrain(g)) => k.param(g),
-            (Knob::Vignette(k), EffectKind::Vignette(s)) => k.param(s),
-            (Knob::Sharpen(k), EffectKind::Sharpen(s)) => k.param(s),
-            (Knob::Transform(k), EffectKind::ColorSpaceTransform(t)) => k.param(t),
-            _ => ("blend", json!(e.mixed())),
+        (
+            EffectKind::Glow(g),
+            V::SecondaryColorRed | V::SecondaryColorGreen | V::SecondaryColorBlue,
+        ) => ("secondary_color".into(), json!(g.second_color())),
+        (
+            EffectKind::FilmGrain(g),
+            V::ChannelGainRed | V::ChannelGainGreen | V::ChannelGainBlue,
+        ) => ("channel_gains".into(), json!(g.gains())),
+        _ => {
+            let point = e.read_point(v).map_or([0.0; 2], |(p, _)| p);
+            let value = if v.pair() {
+                json!(point)
+            } else {
+                json!(point[0])
+            };
+            (v.name(), value)
         }
     }
 }
@@ -906,19 +235,18 @@ fn border_label(b: Border) -> &'static str {
     }
 }
 
-fn knob_picture(c: &Chosen, (n, k): (usize, Knob), v: f64) -> Option<Picture> {
+fn knob_picture(c: &Chosen, (n, v, axis): (usize, EffectValue, usize), to: f64) -> Option<Picture> {
     let e = c.shown.effects.get(n)?;
     let mut p = c.shown.clone();
-    p.effects[n] = match k.keyed_value(e) {
-        Some((value, axis)) => {
-            let mut keyed = e.clone();
-            let r = k.dial().range;
-            let mut point = e.point_at(value, c.frame as f64);
-            point[axis] = v.clamp(*r.start(), *r.end());
-            keyed.put_point(value, c.frame, point);
-            keyed
-        }
-        None => k.put(e, v),
+    p.effects[n] = if !e.keys_of(v).is_empty() {
+        let (_, range) = effect_read(e, v)?;
+        let mut keyed = e.clone();
+        let mut point = e.point_at(v, c.frame as f64);
+        point[axis] = to.clamp(*range.start(), *range.end());
+        keyed.put_point(v, c.frame, point);
+        keyed
+    } else {
+        effect_put(e, (v, axis), to)
     };
     Some(p)
 }
@@ -1244,8 +572,7 @@ impl Key {
     fn label(self) -> &'static str {
         match self {
             Key::Picture(f) => f.label(),
-            Key::Effect(_, k) => k.dial().label,
-            Key::Node(..) | Key::Part(..) => "",
+            Key::Effect(..) | Key::Node(..) | Key::Part(..) => "",
             Key::Center(Axis::X) => "Center X",
             Key::Center(Axis::Y) => "Center Y",
             Key::Volume => "Volume",
@@ -1282,7 +609,7 @@ impl Key {
     fn speed(self) -> f64 {
         match self {
             Key::Picture(f) => f.speed(),
-            Key::Effect(_, k) => k.dial().speed,
+            Key::Effect(_, v, _) => effect_speed(v),
             Key::Part(_, Part::Pattern(_), ..) => 0.001,
             Key::Node(_, v, _) | Key::Part(_, _, v, _) => node_speed(v),
             Key::Center(_) => 0.005,
@@ -1315,10 +642,9 @@ impl Key {
     fn usual(self) -> f64 {
         match self {
             Key::Picture(f) => f.usual(),
-            Key::Effect(_, k) => k.dial().usual,
-            Key::Node(..) | Key::Part(..) | Key::Center(_) | Key::Volume | Key::Pan => 0.0,
+            Key::Effect(..) | Key::Node(..) | Key::Part(..) | Key::Center(_) => 0.0,
+            Key::Volume | Key::Pan | Key::Rate | Key::Length => 0.0,
             Key::Speed => 100.0,
-            Key::Rate | Key::Length => 0.0,
         }
     }
 }
@@ -1427,10 +753,9 @@ fn node_effect(n: &Node) -> Option<Effect> {
     Some(e)
 }
 
-fn node_value_of(f: Key, n: &Node) -> Option<EffectValue> {
+fn node_value_of(f: Key) -> Option<EffectValue> {
     match f {
-        Key::Node(_, v, _) | Key::Part(_, _, v, _) => Some(v),
-        Key::Effect(_, k) => node_effect(n).and_then(|e| k.value_of(&e)).map(|(v, _)| v),
+        Key::Node(_, v, _) | Key::Part(_, _, v, _) | Key::Effect(_, v, _) => Some(v),
         _ => None,
     }
 }
@@ -2905,7 +2230,7 @@ fn node_rows(
                     acts,
                 );
             }
-            knob(ui, i, (slot, Knob::Blend), &e, acts);
+            knob(ui, i, (slot, EffectValue::Blend, "Blend"), &e, acts);
         }
         Tool::TextPlus(t) => {
             text_row(ui, (slot, &n.name), &t.text, acts);
@@ -4096,19 +3421,19 @@ impl Workspace {
                     self.send_node("comp.set", clip, stored, json!({ "color": color }));
                 }
                 Act::Toggle(f) => {
-                    if let Some(v) = node_value_of(f, stored) {
+                    if let Some(v) = node_value_of(f) {
                         let params = part_keyed(f, json!({ "value": v }));
                         self.send_node("comp.key", clip, stored, params);
                     }
                 }
                 Act::KeyEase(f, ease) => {
-                    if let Some(v) = node_value_of(f, stored) {
+                    if let Some(v) = node_value_of(f) {
                         let params = part_keyed(f, json!({ "value": v, "ease": ease }));
                         self.send_node("comp.key", clip, stored, params);
                     }
                 }
                 Act::Step(f, dir) => {
-                    let Some(v) = node_value_of(f, stored) else {
+                    let Some(v) = node_value_of(f) else {
                         continue;
                     };
                     let times: Vec<i64> = match (part_of(f), &stored.tool) {
@@ -4191,13 +3516,13 @@ impl Workspace {
                 }
                 params
             }
-            Key::Effect(_, k) => {
+            Key::Effect(_, v, axis) => {
                 let Some(e) = node_effect(shown) else {
                     return;
                 };
-                let (name, v) = k.param(&k.put(&e, value));
+                let (name, out) = effect_param(&effect_put(&e, (v, axis), value), v);
                 let mut params = json!({});
-                params[name] = v;
+                params[name] = out;
                 params
             }
             _ => return,
@@ -4211,7 +3536,7 @@ impl Workspace {
         };
         let k = match h.field {
             Key::Node(k, ..) | Key::Part(k, ..) => k,
-            Key::Effect(n, _) => match slot_node(n) {
+            Key::Effect(n, ..) => match slot_node(n) {
                 Some(k) => k,
                 None => return,
             },
@@ -4247,14 +3572,12 @@ impl Workspace {
                 s.key_list_mut().retain(|x| x.value != v);
                 s.write_point(v, point);
             }
-            Key::Effect(_, knob) => {
+            Key::Effect(_, v, axis) => {
                 let Some(e) = node_effect(&shown) else {
                     return;
                 };
-                if let Some(v) = node_value_of(h.field, n) {
-                    n.key_list_mut().retain(|x| x.value != v);
-                }
-                let after = knob.put(&e, h.value);
+                n.key_list_mut().retain(|x| x.value != v);
+                let after = effect_put(&e, (v, axis), h.value);
                 n.blend = after.blend;
                 if let Tool::Effect(kind) = &mut n.tool {
                     *kind = after.kind;
@@ -5542,37 +4865,57 @@ fn icon(ui: &mut egui::Ui, text: &str, name: &str, on: bool) -> bool {
         .clicked()
 }
 
-fn knob(ui: &mut egui::Ui, i: &Inspector, (n, k): (usize, Knob), e: &Effect, acts: &mut Vec<Act>) {
-    knob_if(ui, i, (n, k, true), e, acts);
+fn knob(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, v, text): (usize, EffectValue, &str),
+    e: &Effect,
+    acts: &mut Vec<Act>,
+) {
+    knob_axis(ui, i, (n, v, 0, text, true), e, acts);
 }
 
 fn knob_if(
     ui: &mut egui::Ui,
     i: &Inspector,
-    (n, k, active): (usize, Knob, bool),
+    (n, v, text, active): (usize, EffectValue, &str, bool),
     e: &Effect,
     acts: &mut Vec<Act>,
 ) {
-    let shown = k.read(e);
-    let dial = k.dial();
-    let values = (shown != dial.usual, shown, dial.range);
-    let found = match slot_node(n) {
-        Some(_) => k.value_of(e),
-        None => k.keyed_value(e),
+    knob_axis(ui, i, (n, v, 0, text, active), e, acts);
+}
+
+fn knob_axis(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, v, axis, text, active): (usize, EffectValue, usize, &str, bool),
+    e: &Effect,
+    acts: &mut Vec<Act>,
+) {
+    let Some((point, range)) = effect_read(e, v) else {
+        return;
     };
-    let keys = found.and_then(|(v, _)| i.mark_of(n, v));
-    field(
-        ui,
-        Key::Effect(n, k),
-        i,
-        values,
-        Look {
-            off: !active,
-            ..Look::default()
-        },
-        keys,
-        acts,
-    );
+    let shown = point[axis];
+    let usual = effect_usual(e, v, axis);
+    let set = shown != usual;
+    let keys = (slot_node(n).is_some() || !e.keys_of(v).is_empty())
+        .then(|| i.mark_of(n, v))
+        .flatten();
+    let f = Key::Effect(n, v, axis);
+    label(ui, text, set);
+    ui.horizontal(|ui| {
+        if !active {
+            ui.disable();
+        }
+        drag(ui, f, i, (shown, range), &Look::default(), acts);
+        if let Some(keys) = keys {
+            key_acts(ui, f, &keys, acts);
+        }
+    });
+    if reset(ui, set) {
+        acts.push(Act::Put(f, usual));
+    }
+    ui.end_row();
 }
 
 fn check(ui: &mut egui::Ui, shown: (usize, &str, bool, bool), put: &str, acts: &mut Vec<Act>) {
@@ -5628,9 +4971,6 @@ fn gaussian_main(
     (n, e, g): (usize, &Effect, &GaussianBlur),
     acts: &mut Vec<Act>,
 ) {
-    let gaussian = |ui: &mut egui::Ui, k: GaussianKnob, acts: &mut Vec<Act>| {
-        knob(ui, i, (n, Knob::Gaussian(k)), e, acts);
-    };
     label(ui, "Split Horizontal and Vertical", g.split);
     let mut split = g.split;
     if ui.checkbox(&mut split, "").clicked() {
@@ -5640,16 +4980,23 @@ fn gaussian_main(
         acts.push(Act::EffectSet(n, json!({ "split": false })));
     }
     ui.end_row();
-    let strengths: &[GaussianKnob] = if g.split {
-        &[
-            GaussianKnob::HorizontalStrength,
-            GaussianKnob::VerticalStrength,
-        ]
+    if g.split {
+        knob(
+            ui,
+            i,
+            (n, EffectValue::Strength, "Horizontal Strength"),
+            e,
+            acts,
+        );
+        knob(
+            ui,
+            i,
+            (n, EffectValue::VerticalStrength, "Vertical Strength"),
+            e,
+            acts,
+        );
     } else {
-        &[GaussianKnob::Strength]
-    };
-    for &k in strengths {
-        gaussian(ui, k, acts);
+        knob(ui, i, (n, EffectValue::Strength, "Strength"), e, acts);
     }
 }
 
@@ -5659,17 +5006,25 @@ fn gaussian_folds(
     (n, e, g): (usize, &Effect, &GaussianBlur),
     acts: &mut Vec<Act>,
 ) {
-    let gaussian = |ui: &mut egui::Ui, k: GaussianKnob, acts: &mut Vec<Act>| {
-        knob(ui, i, (n, Knob::Gaussian(k)), e, acts);
-    };
+    use EffectValue as V;
     fold(ui, (n, "Horizontal Channel Adjustment"), |ui| {
-        for c in 0..CHANNELS.len() {
-            gaussian(ui, GaussianKnob::Horizontal(c), acts);
+        for (v, name) in [
+            (V::HorizontalRed, "Red"),
+            (V::HorizontalGreen, "Green"),
+            (V::HorizontalBlue, "Blue"),
+            (V::HorizontalAlpha, "Alpha"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
         }
     });
     fold(ui, (n, "Vertical Channel Adjustment"), |ui| {
-        for c in 0..CHANNELS.len() {
-            gaussian(ui, GaussianKnob::Vertical(c), acts);
+        for (v, name) in [
+            (V::VerticalRed, "Red"),
+            (V::VerticalGreen, "Green"),
+            (V::VerticalBlue, "Blue"),
+            (V::VerticalAlpha, "Alpha"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
         }
     });
     fold(ui, (n, "Advanced Controls"), |ui| {
@@ -5691,11 +5046,20 @@ fn mosaic_main(
     (n, e, m): (usize, &Effect, &MosaicBlur),
     acts: &mut Vec<Act>,
 ) {
-    let mosaic = |ui: &mut egui::Ui, k: MosaicKnob, acts: &mut Vec<Act>| {
-        knob(ui, i, (n, Knob::Mosaic(k)), e, acts);
-    };
-    mosaic(ui, MosaicKnob::Frequency, acts);
-    mosaic(ui, MosaicKnob::Smooth, acts);
+    knob(
+        ui,
+        i,
+        (n, EffectValue::PixelFrequency, "Pixel Frequency"),
+        e,
+        acts,
+    );
+    knob(
+        ui,
+        i,
+        (n, EffectValue::SmoothStrength, "Smooth Strength"),
+        e,
+        acts,
+    );
     let now = m.shape();
     label(ui, "Cell Shape", now != CellShape::default());
     dialog::switch(ui, |ui| {
@@ -5710,7 +5074,7 @@ fn mosaic_main(
         acts.push(Act::EffectSet(n, json!({ "cell_shape": s })));
     }
     ui.end_row();
-    mosaic(ui, MosaicKnob::Aliasing, acts);
+    knob(ui, i, (n, EffectValue::Aliasing, "Aliasing"), e, acts);
 }
 
 fn mosaic_folds(
@@ -5719,18 +5083,16 @@ fn mosaic_folds(
     (n, e, m): (usize, &Effect, &MosaicBlur),
     acts: &mut Vec<Act>,
 ) {
-    let mosaic = |ui: &mut egui::Ui, k: MosaicKnob, acts: &mut Vec<Act>| {
-        knob(ui, i, (n, Knob::Mosaic(k)), e, acts);
-    };
+    use EffectValue as V;
     fold(ui, (n, "Advanced Controls"), |ui| {
-        for k in [
-            MosaicKnob::XOffset,
-            MosaicKnob::YOffset,
-            MosaicKnob::Aspect,
-            MosaicKnob::PositionX,
-            MosaicKnob::PositionY,
+        for (v, axis, name) in [
+            (V::XOffset, 0, "X Offset"),
+            (V::YOffset, 0, "Y Offset"),
+            (V::Aspect, 0, "Aspect"),
+            (V::Position, 0, "Position X"),
+            (V::Position, 1, "Position Y"),
         ] {
-            mosaic(ui, k, acts);
+            knob_axis(ui, i, (n, v, axis, name, true), e, acts);
         }
         border_row(ui, n, m.edge(), acts);
         check(
@@ -5826,9 +5188,6 @@ fn glow_main(
     (n, e, g): (usize, &Effect, &Glow),
     acts: &mut Vec<Act>,
 ) {
-    let glow = |ui: &mut egui::Ui, k: GlowKnob, acts: &mut Vec<Act>| {
-        knob(ui, i, (n, Knob::Glow(k)), e, acts);
-    };
     choice_row(
         ui,
         (n, "Select Output", "output"),
@@ -5843,8 +5202,20 @@ fn glow_main(
         (&GlowAlpha::ALL, glow_alpha_label),
         acts,
     );
-    glow(ui, GlowKnob::Threshold, acts);
-    glow(ui, GlowKnob::AlphaThreshold, acts);
+    knob(
+        ui,
+        i,
+        (n, EffectValue::Threshold, "Shine Threshold"),
+        e,
+        acts,
+    );
+    knob(
+        ui,
+        i,
+        (n, EffectValue::AlphaThreshold, "Alpha Level Threshold"),
+        e,
+        acts,
+    );
 }
 
 fn glow_folds(
@@ -5853,26 +5224,32 @@ fn glow_folds(
     (n, e, g): (usize, &Effect, &Glow),
     acts: &mut Vec<Act>,
 ) {
-    let glow = |ui: &mut egui::Ui, k: GlowKnob, acts: &mut Vec<Act>| {
-        knob(ui, i, (n, Knob::Glow(k)), e, acts);
-    };
+    use EffectValue as V;
     fold(ui, (n, "Shape And Spread"), |ui| {
-        glow(ui, GlowKnob::Spread, acts);
-        glow(ui, GlowKnob::Ratio, acts);
+        knob(ui, i, (n, V::Spread, "Spread"), e, acts);
+        knob(ui, i, (n, V::HvRatio, "H vs V Ratio"), e, acts);
         label(ui, "Relative Spread", false);
         ui.end_row();
-        for c in 0..3 {
-            glow(ui, GlowKnob::Relative(c), acts);
+        for (v, name) in [
+            (V::RelativeSpreadRed, "Red"),
+            (V::RelativeSpreadGreen, "Green"),
+            (V::RelativeSpreadBlue, "Blue"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
         }
     });
     fold(ui, (n, "Color and Composite"), |ui| {
-        glow(ui, GlowKnob::Gain, acts);
-        glow(ui, GlowKnob::Gamma, acts);
-        glow(ui, GlowKnob::Saturation, acts);
+        knob(ui, i, (n, V::Gain, "Gain"), e, acts);
+        knob(ui, i, (n, V::Gamma, "Gamma"), e, acts);
+        knob(ui, i, (n, V::Saturation, "Saturation"), e, acts);
         label(ui, "Color Filter", false);
         ui.end_row();
-        for c in 0..3 {
-            glow(ui, GlowKnob::Filter(c), acts);
+        for (v, name) in [
+            (V::ColorFilterRed, "Red"),
+            (V::ColorFilterGreen, "Green"),
+            (V::ColorFilterBlue, "Blue"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
         }
     });
     fold(ui, (n, "Secondary Glow"), |ui| {
@@ -5882,10 +5259,14 @@ fn glow_folds(
             "secondary",
             acts,
         );
-        glow(ui, GlowKnob::SecondGain, acts);
-        glow(ui, GlowKnob::SecondSpread, acts);
-        for c in 0..3 {
-            glow(ui, GlowKnob::SecondColor(c), acts);
+        knob(ui, i, (n, V::SecondaryGain, "Gain"), e, acts);
+        knob(ui, i, (n, V::SecondarySpread, "Spread"), e, acts);
+        for (v, name) in [
+            (V::SecondaryColorRed, "Red"),
+            (V::SecondaryColorGreen, "Green"),
+            (V::SecondaryColorBlue, "Blue"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
         }
     });
     fold(ui, (n, "Atmosphere"), |ui| {
@@ -5895,15 +5276,15 @@ fn glow_folds(
             "atmosphere",
             acts,
         );
-        for k in [
-            GlowKnob::Strength,
-            GlowKnob::Detail,
-            GlowKnob::Scale,
-            GlowKnob::NoiseRatio,
-            GlowKnob::Evolution,
-            GlowKnob::Seethe,
+        for (v, name) in [
+            (V::AtmosphereStrength, "Strength"),
+            (V::AtmosphereDetail, "Detail"),
+            (V::AtmosphereScale, "Scale"),
+            (V::AtmosphereRatio, "H vs V Ratio"),
+            (V::AtmosphereEvolution, "Evolution"),
+            (V::AtmosphereSeethe, "Seethe"),
         ] {
-            glow(ui, k, acts);
+            knob(ui, i, (n, v, name), e, acts);
         }
         check(
             ui,
@@ -5927,9 +5308,9 @@ fn glow_folds(
             (&BlendMode::ALL, blend_label),
             acts,
         );
-        glow(ui, GlowKnob::Opacity, acts);
+        knob(ui, i, (n, V::Opacity, "Opacity"), e, acts);
         check(ui, (n, "Invert Effect", g.invert, false), "invert", acts);
-        glow(ui, GlowKnob::Recovery, acts);
+        knob(ui, i, (n, V::Recovery, "Source Recovery"), e, acts);
     });
 }
 
@@ -5973,9 +5354,6 @@ fn grain_main(
     (n, e, g): (usize, &Effect, &FilmGrain),
     acts: &mut Vec<Act>,
 ) {
-    let grain = |ui: &mut egui::Ui, k: GrainKnob, acts: &mut Vec<Act>| {
-        knob(ui, i, (n, Knob::Grain(k)), e, acts);
-    };
     choice_row(
         ui,
         (n, "Film Grain Presets", "preset"),
@@ -5990,7 +5368,7 @@ fn grain_main(
         (&GrainComposite::ALL, grain_composite_label),
         acts,
     );
-    grain(ui, GrainKnob::Opacity, acts);
+    knob(ui, i, (n, EffectValue::Opacity, "Opacity"), e, acts);
     check(
         ui,
         (n, "Grain Only", g.grain_only, false),
@@ -6006,30 +5384,32 @@ fn grain_folds(
     (n, e, g): (usize, &Effect, &FilmGrain),
     acts: &mut Vec<Act>,
 ) {
-    let grain = |ui: &mut egui::Ui, k: GrainKnob, acts: &mut Vec<Act>| {
-        knob(ui, i, (n, Knob::Grain(k)), e, acts);
-    };
+    use EffectValue as V;
     fold(ui, (n, "Grain Params"), |ui| {
-        for k in [
-            GrainKnob::Texture,
-            GrainKnob::Size,
-            GrainKnob::Aspect,
-            GrainKnob::Strength,
-            GrainKnob::Offset,
-            GrainKnob::Symmetry,
-            GrainKnob::Softness,
-            GrainKnob::Saturation,
-            GrainKnob::Detail,
+        for (v, name) in [
+            (V::Texture, "Texture"),
+            (V::GrainSize, "Grain Size"),
+            (V::GrainAspect, "Grain Aspect Ratio"),
+            (V::GrainStrength, "Grain Strength"),
+            (V::Offset, "Offset"),
+            (V::Symmetry, "Symmetry"),
+            (V::Softness, "Softness"),
+            (V::Saturation, "Saturation"),
+            (V::DetailLoss, "Detail Loss"),
         ] {
-            grain(ui, k, acts);
+            knob(ui, i, (n, v, name), e, acts);
         }
     });
     fold(ui, (n, "Advanced Controls"), |ui| {
-        for c in 0..3 {
-            grain(ui, GrainKnob::Gain(c), acts);
-        }
-        for t in 0..3 {
-            grain(ui, GrainKnob::Tone(t), acts);
+        for (v, name) in [
+            (V::ChannelGainRed, "Red"),
+            (V::ChannelGainGreen, "Green"),
+            (V::ChannelGainBlue, "Blue"),
+            (V::Shadows, "Shadows"),
+            (V::Midtones, "Midtones"),
+            (V::Highlights, "Highlights"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
         }
         check(
             ui,
@@ -6068,24 +5448,24 @@ fn vignette_center(
     (n, e, v): (usize, &Effect, &Vignette),
     acts: &mut Vec<Act>,
 ) {
-    let knobs = [VignetteKnob::CenterX, VignetteKnob::CenterY].map(Knob::Vignette);
+    let Some((point, range)) = effect_read(e, EffectValue::Center) else {
+        return;
+    };
     let set = v.middle() != Vignette::MIDDLE;
     label(ui, "Center", set);
     ui.horizontal(|ui| {
-        for k in knobs {
-            let range = k.dial().range;
+        for (axis, shown) in point.into_iter().enumerate() {
             drag(
                 ui,
-                Key::Effect(n, k),
+                Key::Effect(n, EffectValue::Center, axis),
                 i,
-                (k.read(e), range),
+                (shown, range.clone()),
                 &Look::default(),
                 acts,
             );
         }
-        let keys = knobs[0].value_of(e).and_then(|(v, _)| i.mark_of(n, v));
-        if let Some(keys) = keys {
-            key_acts(ui, Key::Effect(n, knobs[0]), &keys, acts);
+        if let Some(keys) = i.mark_of(n, EffectValue::Center) {
+            key_acts(ui, Key::Effect(n, EffectValue::Center, 0), &keys, acts);
         }
     });
     if reset(ui, set) {
@@ -6100,9 +5480,7 @@ fn vignette_main(
     (n, e, v): (usize, &Effect, &Vignette),
     acts: &mut Vec<Act>,
 ) {
-    let vignette = |ui: &mut egui::Ui, k: VignetteKnob, acts: &mut Vec<Act>| {
-        knob(ui, i, (n, Knob::Vignette(k)), e, acts);
-    };
+    use EffectValue as V;
     let advanced = v.mode() == VignetteMode::Advanced;
     let mode = v.mode();
     label(ui, "Operating Mode", mode != VignetteMode::default());
@@ -6141,20 +5519,20 @@ fn vignette_main(
         }
         ui.end_row();
     }
-    vignette(ui, VignetteKnob::Size, acts);
+    knob(ui, i, (n, V::Size, "Size"), e, acts);
     if advanced {
-        vignette(ui, VignetteKnob::Rotation, acts);
+        knob(ui, i, (n, V::Rotation, "Rotation"), e, acts);
     }
-    vignette(ui, VignetteKnob::Anamorphism, acts);
+    knob(ui, i, (n, V::Anamorphism, "Anamorphism"), e, acts);
     if advanced && slot_node(n).is_some() {
         vignette_center(ui, i, (n, e, v), acts);
     } else if advanced {
-        vignette(ui, VignetteKnob::CenterX, acts);
-        vignette(ui, VignetteKnob::CenterY, acts);
+        knob_axis(ui, i, (n, V::Center, 0, "Center X", true), e, acts);
+        knob_axis(ui, i, (n, V::Center, 1, "Center Y", true), e, acts);
     }
-    vignette(ui, VignetteKnob::Softness, acts);
+    knob(ui, i, (n, V::Softness, "Softness"), e, acts);
     if advanced {
-        vignette(ui, VignetteKnob::Transparency, acts);
+        knob(ui, i, (n, V::Transparency, "Transparency"), e, acts);
     }
     let stored = tint_bytes(v.tint());
     let held = i.tinted.as_ref().filter(|t| t.effect == n);
@@ -6247,32 +5625,51 @@ fn transform_main(
         TransformToneMapping::Clip => {
             let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
             check(ui, shown, "custom_max_output", acts);
-            let k = Knob::Transform(TransformKnob::MaxOutput);
-            knob_if(ui, i, (n, k, t.custom_max()), e, acts);
+            knob_if(
+                ui,
+                i,
+                (n, EffectValue::MaxOutput, "Max. Output", t.custom_max()),
+                e,
+                acts,
+            );
         }
         TransformToneMapping::LuminanceMapping
         | TransformToneMapping::DaVinci
         | TransformToneMapping::SaturationPreserving => {
             let shown = (n, "Use Custom Max. Input", t.custom_max_in(), false);
             check(ui, shown, "custom_max_input", acts);
-            let k = Knob::Transform(TransformKnob::MaxInput);
-            knob_if(ui, i, (n, k, t.custom_max_in()), e, acts);
-            let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
-            check(ui, shown, "custom_max_output", acts);
-            let k = Knob::Transform(TransformKnob::MaxOutput);
-            knob_if(ui, i, (n, k, t.custom_max()), e, acts);
-            knob(
+            knob_if(
                 ui,
                 i,
-                (n, Knob::Transform(TransformKnob::Adaptation)),
+                (n, EffectValue::MaxInput, "Max. Input", t.custom_max_in()),
                 e,
                 acts,
             );
+            let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
+            check(ui, shown, "custom_max_output", acts);
+            knob_if(
+                ui,
+                i,
+                (n, EffectValue::MaxOutput, "Max. Output", t.custom_max()),
+                e,
+                acts,
+            );
+            knob(ui, i, (n, EffectValue::Adaptation, "Adaptation"), e, acts);
             if t.tone() == TransformToneMapping::SaturationPreserving {
-                let k = Knob::Transform(TransformKnob::SatRolloffStart);
-                knob(ui, i, (n, k), e, acts);
-                let k = Knob::Transform(TransformKnob::SatRolloffLimit);
-                knob(ui, i, (n, k), e, acts);
+                knob(
+                    ui,
+                    i,
+                    (n, EffectValue::SatRolloffStart, "Sat. Rolloff Start"),
+                    e,
+                    acts,
+                );
+                knob(
+                    ui,
+                    i,
+                    (n, EffectValue::SatRolloffLimit, "Sat. Rolloff Limit"),
+                    e,
+                    acts,
+                );
             }
         }
     }
@@ -6283,10 +5680,20 @@ fn transform_main(
     let shown = (n, "gamut_mapping", "Gamut Mapping Method");
     transform_menu(ui, shown, (t.gamut(), maps), acts);
     if t.gamut() == TransformGamutMapping::SaturationCompression {
-        let k = Knob::Transform(TransformKnob::SaturationKnee);
-        knob(ui, i, (n, k), e, acts);
-        let k = Knob::Transform(TransformKnob::SaturationMax);
-        knob(ui, i, (n, k), e, acts);
+        knob(
+            ui,
+            i,
+            (n, EffectValue::SaturationKnee, "Saturation Knee"),
+            e,
+            acts,
+        );
+        knob(
+            ui,
+            i,
+            (n, EffectValue::SaturationMax, "Saturation Max."),
+            e,
+            acts,
+        );
     }
 }
 
@@ -6353,24 +5760,29 @@ fn effect_folds(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts
 }
 
 fn sharpen_main(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts: &mut Vec<Act>) {
-    let sharpen = |ui: &mut egui::Ui, k: SharpenKnob, acts: &mut Vec<Act>| {
-        knob(ui, i, (n, Knob::Sharpen(k)), e, acts);
-    };
-    sharpen(ui, SharpenKnob::Amount, acts);
+    knob(
+        ui,
+        i,
+        (n, EffectValue::SharpenAmount, "Sharpen Amount"),
+        e,
+        acts,
+    );
 }
 
 fn sharpen_folds(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts: &mut Vec<Act>) {
-    let sharpen = |ui: &mut egui::Ui, k: SharpenKnob, acts: &mut Vec<Act>| {
-        knob(ui, i, (n, Knob::Sharpen(k)), e, acts);
-    };
+    use EffectValue as V;
     fold(ui, (n, "Detail Levels"), |ui| {
-        sharpen(ui, SharpenKnob::Size, acts);
-        sharpen(ui, SharpenKnob::Fine, acts);
-        sharpen(ui, SharpenKnob::Medium, acts);
-        sharpen(ui, SharpenKnob::Large, acts);
+        for (v, name) in [
+            (V::FineDetailSize, "Fine Detail Size"),
+            (V::FineDetails, "Fine Details"),
+            (V::MediumDetails, "Medium Details"),
+            (V::LargeDetails, "Large Details"),
+        ] {
+            knob(ui, i, (n, v, name), e, acts);
+        }
     });
     fold(ui, (n, "Chroma"), |ui| {
-        sharpen(ui, SharpenKnob::Chroma, acts);
+        knob(ui, i, (n, V::SharpenChroma, "Sharpen Chroma"), e, acts);
     });
 }
 
@@ -6698,7 +6110,7 @@ fn effect_block(
         effect_folds(ui, i, (n, e), acts);
         effect_mask_fold(ui, p, (n, e), acts);
         fold(ui, (n, "Global Blend"), |ui| {
-            knob(ui, i, (n, Knob::Blend), e, acts);
+            knob(ui, i, (n, EffectValue::Blend, "Blend"), e, acts);
             check(ui, (n, "Use Alpha", e.use_alpha, true), "use_alpha", acts);
         });
     });
@@ -7287,30 +6699,35 @@ impl Workspace {
                 })
                 .collect(),
             Some(Held {
-                field: Key::Effect(n, k),
+                field: Key::Effect(n, v, axis),
                 value,
                 start,
                 ..
             }) => start
                 .first()
-                .and_then(|c| Some((c.id.clone(), knob_picture(c, (*n, *k), *value)?)))
+                .and_then(|c| Some((c.id.clone(), knob_picture(c, (*n, *v, *axis), *value)?)))
                 .into_iter()
                 .collect(),
             _ => self.inspector_landed(),
         }
     }
 
-    fn send_knob(&mut self, chosen: &[Chosen], (n, k): (usize, Knob), value: f64) {
+    fn send_knob(
+        &mut self,
+        chosen: &[Chosen],
+        (n, v, axis): (usize, EffectValue, usize),
+        value: f64,
+    ) {
         let Some(c) = chosen.first() else {
             return;
         };
-        let Some(to) = knob_picture(c, (n, k), value).filter(|p| *p != c.shown) else {
+        let Some(to) = knob_picture(c, (n, v, axis), value).filter(|p| *p != c.shown) else {
             return;
         };
         let at_frame = c.shown.effects[n].adopted(c.frame as f64);
-        let (name, v) = k.param(&k.put(&at_frame, value));
+        let (name, out) = effect_param(&effect_put(&at_frame, (v, axis), value), v);
         let mut params = json!({ "clip": c.id, "effect": n });
-        params[name] = v;
+        params[name] = out;
         if c.stored.effects.get(n).is_some_and(Effect::has_keys) {
             params["at"] = json!(self.snap.timeline.position);
         }
@@ -7742,7 +7159,7 @@ impl Workspace {
                     Some(f.put_at(&c.shown, &c.shape, value, Some(c.frame)))
                 });
             }
-            Key::Effect(n, k) => self.send_knob(chosen, (n, k), value),
+            Key::Effect(n, v, axis) => self.send_knob(chosen, (n, v, axis), value),
             Key::Node(..) | Key::Part(..) => {}
             Key::Center(axis) => self.send_center(axis, value, chosen),
             Key::Volume => self.send_volume(sounds, value),
@@ -8663,7 +8080,7 @@ impl Workspace {
         let dropped = self.dropped();
         let gone = |k: Key| match k {
             Key::Picture(_) | Key::Center(_) => chosen.is_empty(),
-            Key::Effect(n, _) => chosen.first().is_none_or(|c| c.shown.effects.len() <= n),
+            Key::Effect(n, ..) => chosen.first().is_none_or(|c| c.shown.effects.len() <= n),
             Key::Node(..) | Key::Part(..) => true,
             Key::Volume | Key::Pan => sounds.is_empty(),
             Key::Speed | Key::Rate | Key::Length => paced.is_empty(),
@@ -8813,5 +8230,50 @@ impl Workspace {
         if action.reload_sidecar {
             self.send("raw.sidecar", json!({ "clip": id, "action": "reload" }));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effect_put_clamps_glow_spread_to_slider_range() {
+        let glow = EffectType::Glow.made();
+        let after = effect_put(&glow, (EffectValue::Spread, 0), 5.0);
+        assert_eq!(
+            effect_param(&after, EffectValue::Spread),
+            ("spread".into(), json!(3.0))
+        );
+    }
+
+    #[test]
+    fn effect_param_packs_channel_array_after_single_channel_edit() {
+        let blur = EffectType::GaussianBlur.made();
+        let after = effect_put(&blur, (EffectValue::HorizontalGreen, 0), 1.5);
+        assert_eq!(
+            effect_param(&after, EffectValue::HorizontalGreen),
+            ("horizontal_channels".into(), json!([1.0, 1.5, 1.0, 1.0]))
+        );
+    }
+
+    #[test]
+    fn effect_put_updates_one_axis_of_pair_without_losing_other() {
+        let vignette = EffectType::Vignette.made();
+        let after = effect_put(&vignette, (EffectValue::Center, 1), 0.25);
+        assert_eq!(
+            effect_param(&after, EffectValue::Center),
+            ("center".into(), json!([0.5, 0.25]))
+        );
+    }
+
+    #[test]
+    fn effect_usual_distinguishes_shared_values_across_effects() {
+        let glow = EffectType::Glow.made();
+        let grain = EffectType::FilmGrain.made();
+        assert_eq!(effect_usual(&glow, EffectValue::Opacity, 0), 1.0);
+        assert_eq!(effect_usual(&grain, EffectValue::Opacity, 0), 0.5);
+        assert_eq!(effect_usual(&glow, EffectValue::Saturation, 0), 1.0);
+        assert_eq!(effect_usual(&grain, EffectValue::Saturation, 0), 0.0);
     }
 }
