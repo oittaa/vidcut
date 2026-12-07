@@ -2,6 +2,8 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::time::Instant;
 
+use vidcut_core::lru::Lru;
+
 use super::*;
 
 const SIZE: (u32, u32) = (128, 64);
@@ -9,13 +11,17 @@ const SIZE: (u32, u32) = (128, 64);
 const BLACK: [u16; 3] = [16, 128, 128];
 const BLOCK: [u16; 3] = [235, 240, 16];
 
-static VERDICTS: Mutex<Vec<(&str, format::Pixel, bool)>> = Mutex::new(Vec::new());
+const VERDICTS_KEPT: usize = 64;
+
+static VERDICTS: Mutex<Lru<(&'static str, ffi::AVPixelFormat), bool, VERDICTS_KEPT>> =
+    Mutex::new(Lru::new());
 
 pub(crate) fn gives_bwdifs(f: &frame::Video) -> bool {
     let filter = crate::decode::deinterlacer(f.format());
     let layout = sw_format(f);
+    let key = (filter, ffi::AVPixelFormat::from(layout));
     let mut verdicts = VERDICTS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(&(.., given)) = verdicts.iter().find(|v| (v.0, v.1) == (filter, layout)) {
+    if let Some(&given) = verdicts.get(&key) {
         return given;
     }
     let started = Instant::now();
@@ -47,7 +53,7 @@ pub(crate) fn gives_bwdifs(f: &frame::Video) -> bool {
             false
         }
     };
-    verdicts.push((filter, layout, given));
+    verdicts.insert(key, given);
     given
 }
 

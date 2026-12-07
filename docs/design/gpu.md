@@ -260,8 +260,8 @@ AI Slow (`flashvsr`):
 - One matrix multiply path runs its linear layers and most convolutions (`gemm::run`).
   - When the off-screen device has cooperative matrices, it runs `coop_source` on 16×16 or 8×8 16-bit float tiles with 32-bit float sums.
   - Else it falls back to `source`. Both paths accept the same packed 16-bit float weights and feature layouts.
-- Its block-sparse and cross attention (`kernels::attend`) uses `attend_coop16_wide_source`, `attend_coop16_small_source` or `attend_coop8_source` when cooperative matrices and subgroups fit workgroup memory.
-  - Else it runs `attend_half_source` with `SHADER_F16`, or `attend.wgsl` without it. `last_half_source` reads 16-bit float features for the final convolution when `SHADER_F16` is on.
+- Its block-sparse and cross attention (`kernels::attend`) uses `attend_coop_source` (`AttendCoop`) when cooperative matrices and subgroups fit workgroup memory.
+  - Else it runs `attend_half_source` with `SHADER_F16`, or `attend.wgsl` without it. `last_source` generates the final convolution for 16-bit and 32-bit float features.
 - After the decoder, a color fix gives each picture the low frequencies of its enlarged input picture (`fix::run`).
   - It is the wavelet color correction of FlashVSR+. That code has it as an option, which is off by default.
   - The blur is linear. Thus the shader blurs only the difference between the two pictures, and adds it to the result.
