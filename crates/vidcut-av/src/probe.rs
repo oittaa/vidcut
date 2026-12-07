@@ -268,12 +268,12 @@ pub fn details(path: &Path) -> Result<vidcut_core::model::MediaDetails> {
                 ..Default::default()
             });
         }
-        for a in info.audio {
+        for a in probe_ffmpeg_audio_streams(path, Some(info.duration)) {
             streams.push(vidcut_core::model::StreamDetails {
-                index: a.index,
+                index: a.index as u32,
                 kind: "audio".into(),
-                codec: a.codec,
-                codec_name: "PCM".into(),
+                codec: a.codec.clone(),
+                codec_name: a.codec,
                 sample_rate: Some(a.sample_rate),
                 channels: Some(a.channels),
                 ..Default::default()
@@ -485,23 +485,7 @@ fn probe_braw_media(path: &Path) -> Result<MediaInfo> {
             raw: v.raw,
         }
     });
-    let audio = info
-        .audio
-        .into_iter()
-        .map(|a| AudioStreamInfo {
-            index: a.index as usize,
-            codec: a.codec,
-            sample_rate: a.sample_rate,
-            channels: a.channels,
-            time_base: (1, a.sample_rate as i32),
-            start_pts: Some(0),
-            start_secs: Some(0.0),
-            padding: 0,
-            first_secs: Some(0.0),
-            duration_secs: Some(a.duration),
-            tracks: a.tracks,
-        })
-        .collect();
+    let audio = probe_ffmpeg_audio_streams(path, Some(info.duration));
     Ok(MediaInfo {
         path: path.to_path_buf(),
         format: info.format,
@@ -512,6 +496,63 @@ fn probe_braw_media(path: &Path) -> Result<MediaInfo> {
         timecode,
         time_reference: None,
     })
+}
+
+fn probe_ffmpeg_audio_streams(path: &Path, fallback_duration: Option<f64>) -> Vec<AudioStreamInfo> {
+    let Ok(mut input) = Input::file(path).open() else {
+        return Vec::new();
+    };
+    let skips = start_skips(&mut input);
+    let format = input.format().name().to_string();
+    let header =
+        crate::sound_header::Header::of(Some(path), &format, input.metadata().get("major_brand"));
+    let mut audio = Vec::new();
+    for stream in input.streams() {
+        let params = stream.parameters();
+        if params.medium() != media::Type::Audio {
+            continue;
+        }
+        let tb = stream.time_base();
+        let can_decode = ffmpeg::codec::context::Context::from_parameters(params.clone())
+            .and_then(|mut c| {
+                // SAFETY: sets stream timebase on freshly constructed decoder context.
+                unsafe { (*c.as_mut_ptr()).pkt_timebase = tb.into() };
+                c.decoder().audio()
+            })
+            .is_ok();
+        if !can_decode {
+            continue;
+        }
+        // SAFETY: reads static codec parameters of an open FFmpeg audio stream.
+        let raw = unsafe { &*params.as_ptr() };
+        let codec = params.id().name().to_string();
+        let start_pts = opt_ts(stream.start_time());
+        let skipped = skips
+            .iter()
+            .find_map(|&(i, n)| (i == stream.index()).then_some(n));
+        let padding = (raw.initial_padding.max(0) as u32).saturating_sub(skipped.unwrap_or(0));
+        let tick = f64::from(tb.numerator()) / f64::from(tb.denominator().max(1));
+        let first_secs = start_pts.map(|t| {
+            let rate = f64::from(raw.sample_rate.max(1));
+            let first = t as f64 * tick + f64::from(padding) / rate;
+            (first / tick).round() * tick
+        });
+        let tracks = header.tracks(stream.id(), &codec, &raw.ch_layout);
+        audio.push(AudioStreamInfo {
+            index: stream.index(),
+            codec,
+            sample_rate: raw.sample_rate as u32,
+            channels: raw.ch_layout.nb_channels as u16,
+            time_base: ratio(tb),
+            start_pts,
+            start_secs: start_pts.map(|t| t as f64 * tick),
+            padding,
+            first_secs,
+            duration_secs: stream_duration(&stream).or(fallback_duration),
+            tracks,
+        });
+    }
+    audio
 }
 
 fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Result<MediaInfo> {

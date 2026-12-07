@@ -57,8 +57,6 @@ const TAG_EXIF_IFD: u16 = 34665;
 const TAG_ISO: u16 = 34855;
 const TAG_DNG_VERSION: u16 = 50706;
 const TAG_UNIQUE_CAMERA_MODEL: u16 = 50708;
-const TAG_BLACK_LEVEL: u16 = 50714;
-const TAG_WHITE_LEVEL: u16 = 50717;
 const TAG_COLOR_MATRIX_1: u16 = 50721;
 const TAG_COLOR_MATRIX_2: u16 = 50722;
 const TAG_CAMERA_CALIB_1: u16 = 50723;
@@ -133,8 +131,6 @@ pub struct DngMeta {
     pub camera_model: Option<String>,
     pub cfa_pattern: Option<CfaPattern>,
     pub bits_per_sample: u16,
-    pub black_level: [f64; 4],
-    pub white_level: Option<f64>,
     pub color_matrix1: Option<[[f64; 3]; 3]>,
     pub color_matrix2: Option<[[f64; 3]; 3]>,
     pub camera_calibration1: Option<[[f64; 3]; 3]>,
@@ -160,8 +156,6 @@ impl Default for DngMeta {
             camera_model: None,
             cfa_pattern: None,
             bits_per_sample: 16,
-            black_level: [0.0; 4],
-            white_level: None,
             color_matrix1: None,
             color_matrix2: None,
             camera_calibration1: None,
@@ -1469,19 +1463,6 @@ fn parse_ifd(
                         CfaPattern::from_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
                 }
             }
-            TAG_BLACK_LEVEL => {
-                let vals = read_f64_list(data, typ, cnt, val_off, le);
-                if vals.len() == 1 {
-                    meta.black_level = [vals[0]; 4];
-                } else if vals.len() >= 4 {
-                    meta.black_level = [vals[0], vals[1], vals[2], vals[3]];
-                }
-            }
-            TAG_WHITE_LEVEL => {
-                if let Some(v) = read_f64_list(data, typ, cnt, val_off, le).first().copied() {
-                    meta.white_level = Some(v);
-                }
-            }
             TAG_COLOR_MATRIX_1 => meta.color_matrix1 = read_mat3(data, typ, cnt, val_off, le),
             TAG_COLOR_MATRIX_2 => meta.color_matrix2 = read_mat3(data, typ, cnt, val_off, le),
             TAG_CAMERA_CALIB_1 => meta.camera_calibration1 = read_mat3(data, typ, cnt, val_off, le),
@@ -1842,5 +1823,97 @@ mod tests {
         let back65 = kelvin_tint_to_xy(k65, t65);
         assert!((back65[0] - D65_WHITE[0]).abs() < 1e-3);
         assert!((back65[1] - D65_WHITE[1]).abs() < 1e-3);
+    }
+
+    #[test]
+    fn video_reader_normalizes_bggr_dng_with_black_and_white_level() {
+        let (w, h) = (36u32, 12u32);
+        let cm1 = [
+            3.1339f64, -1.6169, -0.4906, -0.9788, 1.9161, 0.0335, 0.0719, -0.2290, 1.4052,
+        ];
+        let mut extra = Vec::new();
+        let entries_n = 19u16;
+        let data_start = 8 + 2 + usize::from(entries_n) * 12 + 4;
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"II");
+        buf.extend_from_slice(&42u16.to_le_bytes());
+        buf.extend_from_slice(&8u32.to_le_bytes());
+        buf.extend_from_slice(&entries_n.to_le_bytes());
+        let mut add = |tag: u16, typ: u16, cnt: u32, payload: &[u8]| {
+            buf.extend_from_slice(&tag.to_le_bytes());
+            buf.extend_from_slice(&typ.to_le_bytes());
+            buf.extend_from_slice(&cnt.to_le_bytes());
+            if payload.len() <= 4 {
+                let mut v = [0u8; 4];
+                v[..payload.len()].copy_from_slice(payload);
+                buf.extend_from_slice(&v);
+            } else {
+                let off = (data_start + extra.len()) as u32;
+                buf.extend_from_slice(&off.to_le_bytes());
+                extra.extend_from_slice(payload);
+            }
+        };
+        let mut cm_bytes = Vec::new();
+        for v in cm1 {
+            cm_bytes.extend_from_slice(&((v * 10000.0).round() as i32).to_le_bytes());
+            cm_bytes.extend_from_slice(&10000i32.to_le_bytes());
+        }
+        let mut asn_bytes = Vec::new();
+        for _ in 0..3 {
+            asn_bytes.extend_from_slice(&1000u32.to_le_bytes());
+            asn_bytes.extend_from_slice(&1000u32.to_le_bytes());
+        }
+        add(254, 4, 1, &0u32.to_le_bytes());
+        add(256, 4, 1, &w.to_le_bytes());
+        add(257, 4, 1, &h.to_le_bytes());
+        add(258, 3, 1, &16u16.to_le_bytes());
+        add(259, 3, 1, &1u16.to_le_bytes());
+        add(262, 3, 1, &32803u16.to_le_bytes());
+        add(273, 4, 1, &0u32.to_le_bytes());
+        add(277, 3, 1, &1u16.to_le_bytes());
+        add(278, 4, 1, &h.to_le_bytes());
+        add(279, 4, 1, &(w * h * 2).to_le_bytes());
+        add(33421, 3, 2, &[2, 0, 2, 0]);
+        add(33422, 1, 4, &[2, 1, 1, 0]);
+        add(50706, 1, 4, &[1, 4, 0, 0]);
+        add(50714, 4, 1, &256u32.to_le_bytes());
+        add(50717, 4, 1, &4095u32.to_le_bytes());
+        add(50721, 10, 9, &cm_bytes);
+        add(50728, 5, 3, &asn_bytes);
+        add(50730, 10, 1, &[0; 8]);
+        add(50778, 3, 1, &21u16.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&extra);
+        let actual_strip_off = buf.len() as u32;
+        let p = 8 + 2 + 6 * 12 + 8;
+        buf[p..p + 4].copy_from_slice(&actual_strip_off.to_le_bytes());
+        for _y in 0..h {
+            for x in 0..w {
+                let raw: u16 = if x < 12 {
+                    256
+                } else if x < 24 {
+                    256 + (0.18f64 * (4095.0 - 256.0)).round() as u16
+                } else {
+                    4095
+                };
+                buf.extend_from_slice(&raw.to_le_bytes());
+            }
+        }
+        crate::init();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("bggr_black.dng");
+        std::fs::write(&file, &buf).unwrap();
+        let mut reader = crate::decode::VideoReader::open(&file).unwrap();
+        let frame = reader.next_frame().unwrap().unwrap();
+        assert_eq!(frame.format(), format::Pixel::RGBAF32LE);
+        let stride = frame.stride(0);
+        let data = frame.data(0);
+        let px = |x: usize| {
+            let o = 6 * stride + x * 16;
+            f32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]])
+        };
+        assert!(px(6).abs() < 1e-4, "black={}", px(6));
+        assert!((px(18) - 0.6188).abs() < 2e-3, "g18={}", px(18));
+        assert!((px(30) - 1.0).abs() < 1e-3, "white={}", px(30));
     }
 }

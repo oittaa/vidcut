@@ -8,7 +8,7 @@ use vidcut_core::camera_raw::{
     RawColorScience, RawDecodeQuality, RawFormat, RawInfo, ResolvedCameraRaw, ResolvedRawParams,
     TINT_RANGE, WhiteBalancePreset, parse_braw_sidecar, sidecar_path,
 };
-use vidcut_core::model::{AudioInfo, MediaInfo, VideoInfo};
+use vidcut_core::model::{MediaInfo, VideoInfo};
 use vidcut_core::time::Rational;
 
 use crate::error::{Error, Result};
@@ -236,12 +236,6 @@ const IID_CONFIG: Guid = make_iid(
     0xfb40,
     0x4bfb,
     [0x8b, 0xf8, 0x96, 0xea, 0x3f, 0x7d, 0xa3, 0x6e],
-);
-const IID_CLIP_AUDIO: Guid = make_iid(
-    0x76d4_aced,
-    0xe0d6,
-    0x45bb,
-    [0xb5, 0x47, 0x56, 0xb7, 0x43, 0x5b, 0x2a, 0x1d],
 );
 const IID_CALLBACK: Guid = make_iid(
     0xe9f9_8fac,
@@ -1599,32 +1593,6 @@ pub fn probe_braw(path: &Path) -> Result<(MediaInfo, Option<String>)> {
         }
     }
 
-    let mut audio = Vec::new();
-    // SAFETY: queries optional IBlackmagicRawClipAudio interface.
-    if let Some(ca) = ComPtr::from_raw(unsafe { com_query(clip.as_ptr(), &IID_CLIP_AUDIO) }) {
-        let (mut ch, mut sr, mut sc) = (0u32, 0u32, 0u64);
-        // SAFETY: calls audio metadata getters on IBlackmagicRawClipAudio.
-        unsafe {
-            let gch: extern "system" fn(*mut c_void, *mut u32) -> i32 = vslot(ca.as_ptr(), 5);
-            let gsr: extern "system" fn(*mut c_void, *mut u32) -> i32 = vslot(ca.as_ptr(), 6);
-            let gsc: extern "system" fn(*mut c_void, *mut u64) -> i32 = vslot(ca.as_ptr(), 7);
-            let _ = gch(ca.as_ptr(), &mut ch);
-            let _ = gsr(ca.as_ptr(), &mut sr);
-            let _ = gsc(ca.as_ptr(), &mut sc);
-        }
-        if ch > 0 && sr > 0 && sc > 0 {
-            audio.push(AudioInfo {
-                index: 0,
-                codec: "pcm_s24le".into(),
-                sample_rate: sr,
-                channels: ch as u16,
-                tracks: Default::default(),
-                first_pts: 0.0,
-                duration: sc as f64 / f64::from(sr),
-            });
-        }
-    }
-
     let raw_info = RawInfo {
         format: RawFormat::BlackmagicRaw,
         camera,
@@ -1668,7 +1636,7 @@ pub fn probe_braw(path: &Path) -> Result<(MediaInfo, Option<String>)> {
         duration,
         start_time: 0.0,
         video: Some(video),
-        audio,
+        audio: Vec::new(),
         timecode: None,
     };
     // SAFETY: clears callback pointer before COM interfaces drop.

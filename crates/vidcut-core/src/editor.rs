@@ -13441,7 +13441,13 @@ fn raw_sidecar(
                 && let Some(raw) = m.info.video.as_mut().and_then(|v| v.raw.as_mut())
             {
                 raw.sidecar = true;
-                raw.braw_default = Some(resolved_braw);
+                raw.braw_default = Some(resolved_braw.clone());
+                raw.exposure = resolved_braw.exposure;
+                raw.color_temp = resolved_braw.color_temp;
+                raw.tint = resolved_braw.tint;
+                if let Some(iso) = resolved_braw.iso {
+                    raw.iso = Some(iso);
+                }
             }
             Ok(json!({ "path": path, "action": "save" }))
         }

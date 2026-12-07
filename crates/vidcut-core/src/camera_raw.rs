@@ -1706,6 +1706,18 @@ mod tests {
             serde_json::json!({ "clip": clip, "action": "save" }),
         ));
         assert!(sidecar_path(&clip_path).is_file());
+        let saved_raw = f.editor.project().media[0]
+            .info
+            .video
+            .as_ref()
+            .unwrap()
+            .raw
+            .as_ref()
+            .unwrap();
+        assert_eq!(saved_raw.exposure, 1.5);
+        assert_eq!(saved_raw.iso, Some(1600));
+        assert_eq!(saved_raw.color_temp, 4400.0);
+        assert_eq!(saved_raw.tint, -6.0);
 
         f.ok(req("raw.reset", serde_json::json!({ "clips": [clip] })));
         let reloaded = f
