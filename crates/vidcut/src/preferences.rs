@@ -30,6 +30,7 @@ pub fn load() -> Result<Preferences> {
     let p = read()?;
     vidcut_av::gpus::choose(&p.gpu.device);
     vidcut_av::plugins::set_config(audio_plugin_scan_config(&p));
+    vidcut_av::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
     Ok(p)
 }
 
@@ -193,6 +194,7 @@ pub fn get() -> Result<Value> {
     let (p, ignored) = read_noting()?;
     vidcut_av::gpus::choose(&p.gpu.device);
     vidcut_av::plugins::set_config(audio_plugin_scan_config(&p));
+    vidcut_av::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
     let mut v = describe(&p);
     v["ignored"] = json!(ignored);
     Ok(v)
@@ -507,6 +509,7 @@ fn write(p: &Preferences) -> Result<()> {
         .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
     vidcut_av::gpus::choose(&p.gpu.device);
     vidcut_av::plugins::set_config(audio_plugin_scan_config(p));
+    vidcut_av::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
     if !p.thumbnails.disk_cache {
         thumbcache::clear()
             .map_err(|e| Error::internal(format!("{}: {e}", thumbcache::dir().display())))?;

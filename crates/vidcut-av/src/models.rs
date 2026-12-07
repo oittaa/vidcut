@@ -173,6 +173,13 @@ pub fn inspect(
                 loaded: Some("tract"),
             })
         }
+        "wespeaker" => {
+            crate::voices::inspect(dir, download)?;
+            Ok(Inspected {
+                found,
+                loaded: Some("tract"),
+            })
+        }
         "nanovsr" => {
             crate::upscale::nanovsr::inspect(dir, download)?;
             Ok(Inspected {

@@ -29,6 +29,7 @@ pub struct Preferences {
     pub color: ColorPrefs,
     pub luts: LutPrefs,
     pub audio_plugins: AudioPluginPrefs,
+    pub camera_raw: CameraRawPrefs,
     /// The key set that the keys in force come from (`keys.sets`). It is
     /// left out while vidcut's own keys are the set. `keys.use` and
     /// `keys.save` change it.
@@ -1039,6 +1040,15 @@ impl Default for AudioPluginPrefs {
     }
 }
 
+/// Camera Raw decoding paths on this computer.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct CameraRawPrefs {
+    /// Path to the Blackmagic RAW SDK library or its folder. Empty (the
+    /// default) searches the environment and standard SDK locations.
+    pub braw_sdk: PathBuf,
+}
+
 /// What sets the cache's limit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -1211,6 +1221,8 @@ pub struct PreferencesPatch {
     pub luts: Option<LutPrefsPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_plugins: Option<AudioPluginPrefsPatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_raw: Option<CameraRawPrefsPatch>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1234,6 +1246,15 @@ pub struct AudioPluginPrefsPatch {
     /// Category overrides keyed by plugin id. Replaces the previous map.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CameraRawPrefsPatch {
+    /// Path to the Blackmagic RAW SDK library or folder. An empty path
+    /// restores automatic search.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub braw_sdk: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1533,6 +1554,9 @@ impl Preferences {
             if let Some(categories) = &ap.categories {
                 p.audio_plugins.categories = categories.clone();
             }
+        }
+        if let Some(sdk) = patch.camera_raw.as_ref().and_then(|c| c.braw_sdk.as_ref()) {
+            p.camera_raw.braw_sdk = sdk.clone();
         }
         p.check()?;
         Ok(p)

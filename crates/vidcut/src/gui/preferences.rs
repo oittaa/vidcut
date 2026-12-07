@@ -45,6 +45,7 @@ pub(super) struct PreferencesUi {
     lut_folder: Option<PathBuf>,
     adding_plugin_folder: Option<Picked>,
     plugin_folder: Option<PathBuf>,
+    braw_sdk: String,
     confirm_reset: bool,
     reset_saved: bool,
     reset_keep: bool,
@@ -622,6 +623,10 @@ impl Workspace {
                     ui_state.glide = n(&p["editing"]["automation_glide_ms"]);
                     ui_state.still = still_number(p).to_string();
                     ui_state.folders = Folder::ALL.map(|f| f.saved(p).to_string());
+                    ui_state.braw_sdk = p["camera_raw"]["braw_sdk"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string();
                     ui_state.state = Some(r.result);
                     ui_state.error = None;
                 }
@@ -744,7 +749,7 @@ impl Workspace {
                                     Page::Editing => {
                                         editing(ui, &state, busy, ui_state, &mut patch)
                                     }
-                                    Page::Color => color(ui, &state, busy, &mut patch),
+                                    Page::Color => color(ui, &state, busy, ui_state, &mut patch),
                                     Page::Gpu => {
                                         gpu(ui, &state, busy, display.as_deref(), &mut patch)
                                     }
@@ -1110,7 +1115,13 @@ fn editing(
     });
 }
 
-fn color(ui: &mut egui::Ui, state: &Value, busy: bool, patch: &mut Option<Value>) {
+fn color(
+    ui: &mut egui::Ui,
+    state: &Value,
+    busy: bool,
+    ui_state: &mut PreferencesUi,
+    patch: &mut Option<Value>,
+) {
     let p = &state["preferences"]["color"];
     page(ui, "Color", "", |ui| {
         grid(ui, "preferences-color", |ui| {
@@ -1182,6 +1193,37 @@ fn color(ui: &mut egui::Ui, state: &Value, busy: bool, patch: &mut Option<Value>
                     ui.end_row();
                 }
             });
+        ui.add_space(10.0);
+        ui.label(RichText::new("Camera Raw").strong());
+        grid(ui, "preferences-camera-raw", |ui| {
+            label(ui, "Blackmagic RAW SDK");
+            ui.horizontal(|ui| {
+                ui.add_enabled(
+                    !busy,
+                    egui::TextEdit::singleline(&mut ui_state.braw_sdk)
+                        .hint_text("Automatic")
+                        .desired_width(220.0),
+                );
+                let saved = state["preferences"]["camera_raw"]["braw_sdk"]
+                    .as_str()
+                    .unwrap_or_default();
+                let dirty = ui_state.braw_sdk != saved;
+                if ui
+                    .add_enabled(!busy && dirty, egui::Button::new("Apply"))
+                    .clicked()
+                {
+                    *patch = Some(json!({ "camera_raw": { "braw_sdk": ui_state.braw_sdk } }));
+                }
+                if ui
+                    .add_enabled(!busy && !saved.is_empty(), egui::Button::new("Clear"))
+                    .clicked()
+                {
+                    ui_state.braw_sdk.clear();
+                    *patch = Some(json!({ "camera_raw": { "braw_sdk": "" } }));
+                }
+            });
+            ui.end_row();
+        });
     });
 }
 

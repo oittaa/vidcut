@@ -18,19 +18,20 @@ use vidcut_core::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping,
     BlurFilter, Border, BorderLevel, CellShape, CircleShape, Clip, ClipRetime, ClipScaling,
     ColorSpaceTransform, ColorType, CompositeMode, Composition, Connect, DaySky, DynamicZoom, Ease,
-    EbuLevel, Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain,
-    FilterMethod, FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha,
-    GlowFraming, GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite,
-    GrainPreset, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, Keyframe, Mandelbrot,
-    MandelbrotGradient, MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges,
-    MergeOperator, MosaicBlur, Node, NoiseColoring, NumberConnect, NumberOutput, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma,
-    PlasmaOperation, PointOutput, Project, ReferenceTime, Retime, RotationOrder, ShadingElement,
-    ShadingMapping, Sharpen, SortBy, Speed, SubPixel, Subject, TextLayout, TextPlus, Tool,
-    ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
-    TransformGamutMapping, TransformSpace, TransformToneMapping, Upscaler, Vignette, VignetteMode,
-    VignetteShape, WindowMethod, ZoomBox,
+    EbuLevel, Effect, EffectKind, EffectMask, EffectMaskShape, EffectType, EffectValue, FastNoise,
+    FillMethod, FilmGrain, FilterMethod, FindModel, FindValues, FitCharacters, GaussianBlur,
+    Generator, Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient, GradientRepeat, GradientStop,
+    GradientType, GrainComposite, GrainPreset, ImageEdges, ImageSampling, InterpolationSpace,
+    JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, MappingLevel, MappingType, Mask,
+    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, NumberConnect,
+    NumberOutput, PaintMode, PathCenter, PathFollow, Pattern, PatternChannel, PatternKind, Picture,
+    PictureTool, PivotType, Plasma, PlasmaOperation, PointOutput, Project, ReferenceTime, Retime,
+    RotationOrder, ShadingElement, ShadingMapping, Sharpen, SortBy, Speed, SubPixel, Subject,
+    TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation,
+    TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping, Upscaler,
+    Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
+use vidcut_core::ops::motion::{PathOption, available_paths};
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
 use vidcut_core::time::TimeSpec;
@@ -4582,6 +4583,7 @@ enum Act {
     Ease(Ease),
     Mode(CompositeMode),
     Scaling(ClipScaling),
+    Follow(Option<PathFollow>),
     Swap,
     Clear(PictureTool),
     Switch(PictureTool, bool),
@@ -5204,6 +5206,146 @@ fn transform(
             ui.end_row();
         },
     );
+}
+
+fn path_option_label(o: &PathOption) -> String {
+    let base = format!("{} - {} - {}", o.clip_name, o.node, o.pattern_name);
+    match o.has_path {
+        true => base,
+        false => format!("{base} (Empty)"),
+    }
+}
+
+fn mask_value_json(m: &EffectMask) -> Value {
+    json!({
+        "on": m.on,
+        "shape": m.shape,
+        "center": m.center,
+        "size": m.size,
+        "points": m.points,
+        "rotation": m.rotation,
+        "soft": m.soft,
+        "invert": m.invert,
+        "follow": m.follow.as_ref().map_or(Value::Null, super::placing::follow_json),
+    })
+}
+
+fn follow_picker(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    current: Option<&PathFollow>,
+    paths: &[PathOption],
+) -> Option<Option<PathFollow>> {
+    let mut picked = None;
+    let shown = match current {
+        None => "None".to_string(),
+        Some(f) => paths
+            .iter()
+            .find(|o| o.clip == f.clip && o.node == f.node && o.pattern == f.pattern)
+            .map(path_option_label)
+            .unwrap_or_else(|| format!("{} - {} #{}", f.clip, f.node, f.pattern)),
+    };
+    egui::ComboBox::from_id_salt(id)
+        .width(170.0)
+        .selected_text(shown)
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(current.is_none(), "None").clicked() && current.is_some() {
+                picked = Some(None);
+            }
+            for opt in paths {
+                let active = current.is_some_and(|f| {
+                    f.clip == opt.clip && f.node == opt.node && f.pattern == opt.pattern
+                });
+                if ui
+                    .selectable_label(active, path_option_label(opt))
+                    .clicked()
+                    && !active
+                {
+                    let next = match current {
+                        Some(f) => PathFollow {
+                            clip: opt.clip.clone(),
+                            node: opt.node.clone(),
+                            pattern: opt.pattern,
+                            ..f.clone()
+                        },
+                        None => PathFollow::new(opt.clip.clone(), opt.node.clone(), opt.pattern),
+                    };
+                    picked = Some(Some(next));
+                }
+            }
+        });
+    picked
+}
+
+fn follow_rows(ui: &mut egui::Ui, f: &PathFollow) -> Option<PathFollow> {
+    let mut next = f.clone();
+    let mut dirty = false;
+    label(ui, "Track", true);
+    ui.horizontal(|ui| {
+        dirty |= ui.toggle_value(&mut next.position, "Position").changed();
+        dirty |= ui.toggle_value(&mut next.scale, "Scale").changed();
+        dirty |= ui.toggle_value(&mut next.rotation, "Rotation").changed();
+        dirty |= ui.toggle_value(&mut next.relative, "Relative").changed();
+    });
+    ui.end_row();
+    label(ui, "Offset", next.offset != [0.0, 0.0]);
+    ui.horizontal(|ui| {
+        for v in &mut next.offset {
+            dirty |= ui
+                .add(
+                    egui::DragValue::new(v)
+                        .speed(0.005)
+                        .range(-10.0..=10.0)
+                        .fixed_decimals(3),
+                )
+                .changed();
+        }
+    });
+    if reset(ui, next.offset != [0.0, 0.0]) {
+        next.offset = [0.0, 0.0];
+        dirty = true;
+    }
+    ui.end_row();
+    dirty.then_some(next)
+}
+
+fn follow_section(ui: &mut egui::Ui, p: &Project, chosen: &[Chosen], acts: &mut Vec<Act>) {
+    let first = &chosen[0];
+    let current = first.shown.follow.as_ref();
+    let any = chosen.iter().any(|c| c.shown.follow.is_some());
+    let paths: Vec<PathOption> = available_paths(p)
+        .into_iter()
+        .filter(|o| !chosen.iter().any(|c| c.id == o.clip))
+        .collect();
+    let switch = current.map(|f| f.on);
+    let header = |ui: &mut egui::Ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_enabled(any, egui::Button::new("Reset")).clicked()
+        })
+        .inner
+    };
+    let mut next: Option<Option<PathFollow>> = None;
+    let (toggled, cleared) = switched_group(ui, "Follow Path", switch, header, |ui| {
+        label(ui, "Path", current.is_some());
+        if let Some(pick) = follow_picker(ui, "inspector-follow-path", current, &paths) {
+            next = Some(pick);
+        }
+        ui.end_row();
+        if let Some(f) = current
+            && let Some(updated) = follow_rows(ui, f)
+        {
+            next = Some(Some(updated));
+        }
+    });
+    if cleared {
+        acts.push(Act::Follow(None));
+    } else if let Some(on) = toggled
+        && let Some(f) = current
+    {
+        acts.push(Act::Follow(Some(PathFollow { on, ..f.clone() })));
+    } else if let Some(pick) = next {
+        acts.push(Act::Follow(pick));
+    }
 }
 
 fn crop(
@@ -6371,9 +6513,132 @@ fn model_needs(wanted: Wanted) -> Vec<vidcut_av::models::Need> {
     }
 }
 
+fn effect_mask_fold(ui: &mut egui::Ui, p: &Project, (n, e): (usize, &Effect), acts: &mut Vec<Act>) {
+    let shape_label = |s: Option<EffectMaskShape>| s.map_or("None", EffectMaskShape::label);
+    let paths = available_paths(p);
+    fold(ui, (n, "Mask"), |ui| {
+        let current = e.mask.as_ref();
+        let shape = current.map(|m| m.shape);
+        label(ui, "Shape", shape.is_some());
+        egui::ComboBox::from_id_salt(("effect-mask-shape", n))
+            .width(140.0)
+            .selected_text(shape_label(shape))
+            .show_ui(ui, |ui| {
+                let options =
+                    std::iter::once(None).chain(EffectMaskShape::ALL.into_iter().map(Some));
+                for opt in options {
+                    if ui
+                        .selectable_label(shape == opt, shape_label(opt))
+                        .clicked()
+                        && shape != opt
+                    {
+                        let val = match opt {
+                            None => Value::Null,
+                            Some(s) => {
+                                let mut m = current.cloned().unwrap_or_else(|| EffectMask::new(s));
+                                m.shape = s;
+                                if s == EffectMaskShape::Polygon && m.points.len() < 3 {
+                                    m.points = EffectMask::POLYGON_DEFAULT.to_vec();
+                                }
+                                mask_value_json(&m)
+                            }
+                        };
+                        acts.push(Act::EffectSet(n, json!({ "mask": val })));
+                    }
+                }
+            });
+        ui.end_row();
+        let Some(m) = current else {
+            return;
+        };
+        let mut next = m.clone();
+        let mut dirty = false;
+        label(ui, "Active", !next.on || next.invert);
+        ui.horizontal(|ui| {
+            dirty |= ui.checkbox(&mut next.on, "On").changed();
+            dirty |= ui.checkbox(&mut next.invert, "Invert").changed();
+        });
+        ui.end_row();
+        label(ui, "Softness", next.soft != EffectMask::SOFT);
+        dirty |= ui
+            .add(
+                egui::DragValue::new(&mut next.soft)
+                    .speed(0.002)
+                    .range(0.0..=EffectMask::MOST_SOFT)
+                    .fixed_decimals(3),
+            )
+            .changed();
+        ui.end_row();
+        label(ui, "Center", next.center != [0.5, 0.5]);
+        ui.horizontal(|ui| {
+            for v in &mut next.center {
+                dirty |= ui
+                    .add(
+                        egui::DragValue::new(v)
+                            .speed(0.005)
+                            .range(-10.0..=10.0)
+                            .fixed_decimals(3),
+                    )
+                    .changed();
+            }
+        });
+        ui.end_row();
+        if next.shape != EffectMaskShape::Polygon {
+            label(ui, "Size", next.size != EffectMask::SIZE);
+            ui.horizontal(|ui| {
+                for v in &mut next.size {
+                    dirty |= ui
+                        .add(
+                            egui::DragValue::new(v)
+                                .speed(0.005)
+                                .range(0.001..=10.0)
+                                .fixed_decimals(3),
+                        )
+                        .changed();
+                }
+            });
+            ui.end_row();
+        }
+        label(ui, "Rotation", next.rotation != 0.0);
+        dirty |= ui
+            .add(
+                egui::DragValue::new(&mut next.rotation)
+                    .speed(0.5)
+                    .range(-3600.0..=3600.0)
+                    .fixed_decimals(1),
+            )
+            .changed();
+        ui.end_row();
+        label(ui, "Follow Path", next.follow.is_some());
+        if let Some(pick) =
+            follow_picker(ui, ("effect-mask-follow", n), next.follow.as_ref(), &paths)
+        {
+            next.follow = pick;
+            dirty = true;
+        }
+        ui.end_row();
+        if let Some(mut f) = next.follow.clone() {
+            label(ui, "Follow On", !f.on);
+            if ui.checkbox(&mut f.on, "").changed() {
+                next.follow = Some(f.clone());
+                dirty = true;
+            }
+            ui.end_row();
+            if let Some(updated) = follow_rows(ui, &f) {
+                next.follow = Some(updated);
+                dirty = true;
+            }
+        }
+        if dirty {
+            acts.push(Act::EffectSet(n, json!({ "mask": mask_value_json(&next) })));
+        }
+    });
+}
+
 fn effect_block(
     ui: &mut egui::Ui,
     i: &Inspector,
+    p: &Project,
     (n, count): (usize, usize),
     (e, marks): (&Effect, &KeyMark),
     acts: &mut Vec<Act>,
@@ -6431,6 +6696,7 @@ fn effect_block(
     let (toggle, header, _) = state.show_header(ui, header).body(|ui| {
         rows(ui, (n, "main"), |ui| effect_main(ui, i, (n, e), acts));
         effect_folds(ui, i, (n, e), acts);
+        effect_mask_fold(ui, p, (n, e), acts);
         fold(ui, (n, "Global Blend"), |ui| {
             knob(ui, i, (n, Knob::Blend), e, acts);
             check(ui, (n, "Use Alpha", e.use_alpha, true), "use_alpha", acts);
@@ -6458,12 +6724,12 @@ fn shuffled(was: &[Effect], now: &[Effect]) -> bool {
     })
 }
 
-fn effects(ui: &mut egui::Ui, i: &Inspector, c: &Chosen, acts: &mut Vec<Act>) {
+fn effects(ui: &mut egui::Ui, i: &Inspector, p: &Project, c: &Chosen, acts: &mut Vec<Act>) {
     let count = c.shown.effects.len();
     for (n, e) in c.shown.effects.iter().enumerate() {
         let shown = e.adopted(c.frame as f64);
         let marks = c.effect_keys.get(n).cloned().unwrap_or_default();
-        effect_block(ui, i, (n, count), (&shown, &marks), acts);
+        effect_block(ui, i, p, (n, count), (&shown, &marks), acts);
     }
 }
 
@@ -8214,6 +8480,12 @@ impl Workspace {
                     ..c.shown.clone()
                 })
             }),
+            Act::Follow(follow) => self.send_pictures(chosen, |c| {
+                Some(Picture {
+                    follow: follow.clone(),
+                    ..c.shown.clone()
+                })
+            }),
             Act::Swap => self.send_pictures(chosen, |c| {
                 let z = c.shown.dynamic_zoom?;
                 Some(Picture {
@@ -8457,6 +8729,7 @@ impl Workspace {
                     let boxes = self.timeline.picture_grab.tool == Some(PictureTool::DynamicZoom);
                     let at = self.snap.timeline.position;
                     transform(ui, &self.inspector, p, at, &chosen, &mut acts);
+                    follow_section(ui, p, &chosen, &mut acts);
                     let ids: Vec<String> = chosen.iter().map(|c| c.id.clone()).collect();
                     self.reframe_section(ui, p, &ids);
                     let i = &self.inspector;
@@ -8468,7 +8741,7 @@ impl Workspace {
                     self.upscale_section(ui, p, &chosen);
                 }
                 if tab == Tab::Effects && !chosen.is_empty() {
-                    effects(ui, &self.inspector, &chosen[0], &mut acts);
+                    effects(ui, &self.inspector, p, &chosen[0], &mut acts);
                 }
                 if tab == Tab::Audio && !sounds.is_empty() {
                     self.audio_section(ui, p, &sounds, &mut acts);
@@ -8482,6 +8755,7 @@ impl Workspace {
                 }
                 if tab == Tab::Video && !chosen.is_empty() {
                     let ids: Vec<String> = chosen.iter().map(|c| c.id.clone()).collect();
+                    self.camera_raw_section(ui, p, &ids);
                     self.stabilization_section(ui, p, &ids);
                 }
                 if tab == Tab::Audio && !sounds.is_empty() {
@@ -8495,5 +8769,49 @@ impl Workspace {
         }
         self.settle_tint(&chosen, ui.input(|i| i.pointer.any_down()));
         self.sync_picture_preview();
+    }
+
+    fn camera_raw_section(&mut self, ui: &mut egui::Ui, p: &Project, ids: &[String]) {
+        let Some(id) = ids.first() else {
+            return;
+        };
+        let Some(clip) = p.clip(id) else {
+            return;
+        };
+        let Some(info) = p
+            .media(&clip.media)
+            .and_then(|m| m.info.video.as_ref())
+            .and_then(|v| v.raw.as_ref())
+        else {
+            return;
+        };
+        let mut action = super::camera_raw::ClipRawAction::default();
+        egui::CollapsingHeader::new("Camera Raw")
+            .default_open(true)
+            .show(ui, |ui| {
+                action = super::camera_raw::clip_controls(
+                    ui,
+                    "inspector-raw",
+                    &p.settings.camera_raw,
+                    clip.camera_raw.as_ref(),
+                    info,
+                    true,
+                );
+            });
+        if action.reset {
+            self.send("raw.reset", json!({ "clips": ids }));
+        } else if let Some(raw) = action.changed {
+            let mut params = serde_json::to_value(&raw).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = params.as_object_mut() {
+                obj.insert("clips".into(), json!(ids));
+            }
+            self.send("raw.set", params);
+        }
+        if action.save_sidecar {
+            self.send("raw.sidecar", json!({ "clip": id, "action": "save" }));
+        }
+        if action.reload_sidecar {
+            self.send("raw.sidecar", json!({ "clip": id, "action": "reload" }));
+        }
     }
 }

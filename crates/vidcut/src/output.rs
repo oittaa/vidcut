@@ -1112,6 +1112,95 @@ pub fn print(method: &str, r: &Response, json: bool) {
                     speakers_by(m)
                 );
             }
+            let known = r.result["matched_known"].as_array().map_or(0, Vec::len);
+            let clips = r.result["matched_clips"].as_array().map_or(0, Vec::len);
+            if known + clips > 0 {
+                println!("  matched {known} known voice(s), {clips} cross-clip speaker(s)");
+            }
+        }
+        "speakers.match" => {
+            let v = &r.result;
+            let known = v["known"].as_array().map_or(0, Vec::len);
+            let matched = v["matched"].as_array().map_or(0, Vec::len);
+            let cues = v["cues"].as_u64().unwrap_or(0);
+            let verb = if r.dry_run { "would match" } else { "matched" };
+            println!(
+                "{verb} {known} known voice(s) and {matched} cross-clip speaker(s) ({cues} cue(s) updated, rev {})",
+                r.rev
+            );
+            for m in v["known"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .chain(v["matched"].as_array().into_iter().flatten())
+            {
+                println!(
+                    "  {}/{}/{} -> {} ({:.2})",
+                    m["media"].as_str().unwrap_or_default(),
+                    m["stream"],
+                    m["speaker"],
+                    m["name"].as_str().unwrap_or_default(),
+                    m["score"].as_f64().unwrap_or_default()
+                );
+            }
+        }
+        "speakers.reset" => {
+            let verb = if r.dry_run { "would reset" } else { "reset" };
+            println!("{verb} speaker data (rev {})", r.rev);
+        }
+        "voices.list" => {
+            let voices = r.result["voices"].as_array();
+            if voices.is_none_or(Vec::is_empty) {
+                println!("no known voices");
+            } else {
+                for v in voices.into_iter().flatten() {
+                    println!(
+                        "  {:<5} {:<20} {} sample(s), {:.1} s{}",
+                        v["id"].as_str().unwrap_or_default(),
+                        v["name"].as_str().unwrap_or_default(),
+                        v["samples"],
+                        v["secs"].as_f64().unwrap_or_default(),
+                        v["color"]
+                            .as_str()
+                            .map(|c| format!("  {c}"))
+                            .unwrap_or_default()
+                    );
+                }
+            }
+        }
+        "voices.save" => {
+            let v = &r.result["voice"];
+            let verb = match (r.dry_run, r.result["created"].as_bool().unwrap_or(false)) {
+                (true, true) => "would save new known voice",
+                (true, false) => "would update known voice",
+                (false, true) => "saved known voice",
+                (false, false) => "updated known voice",
+            };
+            println!(
+                "{verb} {} ({}): {} sample(s), {:.1} s",
+                v["name"].as_str().unwrap_or_default(),
+                v["id"].as_str().unwrap_or_default(),
+                v["samples"],
+                v["secs"].as_f64().unwrap_or_default()
+            );
+        }
+        "voices.rename" => {
+            let v = &r.result["voice"];
+            let verb = if r.dry_run { "would update" } else { "updated" };
+            println!(
+                "{verb} known voice {} ({})",
+                v["name"].as_str().unwrap_or_default(),
+                v["id"].as_str().unwrap_or_default()
+            );
+        }
+        "voices.remove" => {
+            let v = &r.result["removed"];
+            let verb = if r.dry_run { "would remove" } else { "removed" };
+            println!(
+                "{verb} known voice {} ({})",
+                v["name"].as_str().unwrap_or_default(),
+                v["id"].as_str().unwrap_or_default()
+            );
         }
         "edit.ripple_delete_words" => {
             let verb = if r.dry_run { "would cut" } else { "cut" };

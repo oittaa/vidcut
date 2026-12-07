@@ -114,18 +114,18 @@ pub fn needed(dir: &Path, files: &[&File]) -> Vec<Need> {
 }
 
 pub fn wanted(asked: &Asked) -> Vec<&'static File> {
-    let model = asked
+    let mut out: Vec<&'static File> = asked
         .model_file
         .is_none()
         .then(|| file_of(asked.model))
-        .flatten();
-    model
+        .flatten()
         .into_iter()
-        .chain(
-            (asked.speakers && !speakers_from_service(asked))
-                .then(|| speaker_file(asked.language.as_deref(), asked.speaker_model)),
-        )
-        .collect()
+        .collect();
+    if asked.speakers && !speakers_from_service(asked) {
+        out.push(speaker_file(asked.language.as_deref(), asked.speaker_model));
+        out.push(&crate::voices::WESPEAKER);
+    }
+    out
 }
 
 fn speakers_from_service(asked: &Asked) -> bool {
@@ -1085,7 +1085,7 @@ pub fn transcribe(plan: &RenderPlan, asked: &Asked, options: &Options) -> Result
     drop(session);
     let device = loaded.device.clone();
     drop(loaded);
-    let speakers = match asked.speakers {
+    let (speakers, signatures) = match asked.speakers {
         true => {
             let heard_language = language.clone();
             let at = Hearing {
@@ -1103,9 +1103,19 @@ pub fn transcribe(plan: &RenderPlan, asked: &Asked, options: &Options) -> Result
                 &mut warnings,
             )?;
             transcript::give_speakers(&mut said, &turns);
-            Some((run_id(), by))
+            let spans = vidcut_core::voices::speaker_spans(&said);
+            let signatures =
+                match crate::voices::extract_from_pcm(options.models, &pcm, &spans, asked.download)
+                {
+                    Ok(s) => s,
+                    Err(e) => {
+                        warnings.push(format!("voice signatures skipped: {e}"));
+                        Default::default()
+                    }
+                };
+            (Some((run_id(), by)), signatures)
         }
-        false => None,
+        false => (None, Default::default()),
     };
     Ok(Speech {
         model: asked.model_name(),
@@ -1120,6 +1130,7 @@ pub fn transcribe(plan: &RenderPlan, asked: &Asked, options: &Options) -> Result
         sound_db: (found == FindSpeech::Sound).then_some(floor),
         speakers_by: speakers.as_ref().map(|(_, by)| by.to_string()),
         speakers: speakers.map(|(run, _)| run),
+        signatures,
         notes: Vec::new(),
     })
 }

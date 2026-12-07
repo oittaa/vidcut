@@ -1,6 +1,7 @@
 pub mod analysis;
 pub mod auto_color;
 pub mod automation;
+pub mod camera_raw;
 pub mod catalog;
 pub mod change;
 pub mod clf;
@@ -70,6 +71,7 @@ mod tone_tables;
 pub mod transcript;
 pub mod transcripts;
 pub mod validate;
+pub mod voices;
 pub mod window_key;
 
 pub use editor::{Editor, Env, History, ProbedMedia};

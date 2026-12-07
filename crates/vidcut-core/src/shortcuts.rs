@@ -307,6 +307,20 @@ actions! {
     SaveMemoryF "save_memory_f",
     SaveMemoryG "save_memory_g",
     SaveMemoryH "save_memory_h",
+    LoadMemoryA "load_memory_a",
+    LoadMemoryB "load_memory_b",
+    LoadMemoryC "load_memory_c",
+    LoadMemoryD "load_memory_d",
+    LoadMemoryE "load_memory_e",
+    LoadMemoryF "load_memory_f",
+    LoadMemoryG "load_memory_g",
+    LoadMemoryH "load_memory_h",
+    PreviewMemory "preview_memory",
+    ImageWipe "image_wipe",
+    InvertWipe "invert_wipe",
+    SplitScreen "split_screen",
+    PreviousStill "previous_still",
+    NextStill "next_still",
     TrackForward "track_forward",
     TrackReverse "track_reverse",
     TrackStop "track_stop",
@@ -404,6 +418,20 @@ impl Action {
             | Action::SaveMemoryF
             | Action::SaveMemoryG
             | Action::SaveMemoryH
+            | Action::LoadMemoryA
+            | Action::LoadMemoryB
+            | Action::LoadMemoryC
+            | Action::LoadMemoryD
+            | Action::LoadMemoryE
+            | Action::LoadMemoryF
+            | Action::LoadMemoryG
+            | Action::LoadMemoryH
+            | Action::PreviewMemory
+            | Action::ImageWipe
+            | Action::InvertWipe
+            | Action::SplitScreen
+            | Action::PreviousStill
+            | Action::NextStill
             | Action::TrackForward
             | Action::TrackReverse
             | Action::TrackStop
@@ -2619,6 +2647,104 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["Alt+8"],
         "Save memory H",
         None,
+    ),
+    own(
+        Color,
+        Action::LoadMemoryA,
+        &["Ctrl+1"],
+        "Load memory A",
+        None,
+    ),
+    own(
+        Color,
+        Action::LoadMemoryB,
+        &["Ctrl+2"],
+        "Load memory B",
+        None,
+    ),
+    own(
+        Color,
+        Action::LoadMemoryC,
+        &["Ctrl+3"],
+        "Load memory C",
+        None,
+    ),
+    own(
+        Color,
+        Action::LoadMemoryD,
+        &["Ctrl+4"],
+        "Load memory D",
+        None,
+    ),
+    own(
+        Color,
+        Action::LoadMemoryE,
+        &["Ctrl+5"],
+        "Load memory E",
+        None,
+    ),
+    own(
+        Color,
+        Action::LoadMemoryF,
+        &["Ctrl+6"],
+        "Load memory F",
+        None,
+    ),
+    own(
+        Color,
+        Action::LoadMemoryG,
+        &["Ctrl+7"],
+        "Load memory G",
+        None,
+    ),
+    own(
+        Color,
+        Action::LoadMemoryH,
+        &["Ctrl+8"],
+        "Load memory H",
+        None,
+    ),
+    own(
+        Color,
+        Action::PreviewMemory,
+        &["Alt+Shift+P"],
+        "Preview memory",
+        Some("Hold the current grade while auditioning memories and stills."),
+    ),
+    own(
+        Color,
+        Action::ImageWipe,
+        &["Ctrl+W"],
+        "Image wipe",
+        Some("Toggle the Gallery still wipe in the Color viewer."),
+    ),
+    own(
+        Color,
+        Action::InvertWipe,
+        &["Alt+W"],
+        "Invert wipe",
+        Some("Swap the two sides of the active Gallery wipe."),
+    ),
+    own(
+        Color,
+        Action::SplitScreen,
+        &["Ctrl+Alt+W"],
+        "Split screen",
+        Some("Toggle split screen comparison in the Color viewer."),
+    ),
+    own(
+        Color,
+        Action::PreviousStill,
+        &["Ctrl+Alt+B"],
+        "Previous still",
+        Some("Show the previous still in the Gallery wipe."),
+    ),
+    own(
+        Color,
+        Action::NextStill,
+        &["Ctrl+Alt+N"],
+        "Next still",
+        Some("Show the next still in the Gallery wipe."),
     ),
     own(
         Color,

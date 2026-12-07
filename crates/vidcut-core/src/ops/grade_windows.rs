@@ -38,6 +38,7 @@ pub struct WindowChange {
     pub inner: Option<Vec<[f64; 2]>>,
     pub outer: Option<Vec<[f64; 2]>>,
     pub auto_key: Option<bool>,
+    pub follow: Option<Option<super::motion::PathFollowPatch>>,
 }
 
 fn corrector(g: &mut Grade, n: u32) -> Result<&mut GradeNode> {
@@ -281,8 +282,14 @@ pub(super) fn checked(w: &GradeWindow) -> Result<()> {
         ..WindowChange::default()
     };
     changed(&mut w.clone(), &all)?;
-    if w.track.is_some() && matches!(w.shape, WindowShape::Gradient { .. }) {
+    if (w.track.is_some() || w.follow.is_some()) && matches!(w.shape, WindowShape::Gradient { .. })
+    {
         return Err(Error::invalid(GRADIENT_UNTRACKED));
+    }
+    if let Some(f) = &w.follow
+        && let Some(why) = crate::motion::follow_problem(f)
+    {
+        return Err(Error::invalid(why));
     }
     w.track.as_ref().map_or(Ok(()), track_checked)?;
     moves_checked(&w.moves)
@@ -307,9 +314,14 @@ pub(super) fn keys_checked(w: &GradeWindow, n: u32) -> Result<()> {
                 "each keyframe of a window of node {n} has the shape of the window"
             )));
         }
-        if v.track.is_some() || !v.moves.is_empty() || !v.keys.is_empty() || v.auto_key {
+        if v.track.is_some()
+            || v.follow.is_some()
+            || !v.moves.is_empty()
+            || !v.keys.is_empty()
+            || v.auto_key
+        {
             return Err(Error::invalid(format!(
-                "the window of a keyframe of node {n} has no track, moves, keys or auto_key"
+                "the window of a keyframe of node {n} has no track, follow, moves, keys or auto_key"
             )));
         }
         checked(v)?;
@@ -473,13 +485,44 @@ pub fn set(
     }
     let frame = key_frame(p, of, at)?;
     let profile = p.settings.dynamics_profile;
+    let follow = match &c.follow {
+        Some(Some(patch)) => {
+            let default_clip = match of {
+                GradeOf::Clip(id, _) => Some(id.as_str()),
+                _ => None,
+            };
+            let current = stored(p, of)?;
+            let old = current.node(n).and_then(|d| d.windows.get(i));
+            if old.is_some_and(|w| matches!(w.shape, WindowShape::Gradient { .. })) {
+                return Err(Error::invalid(GRADIENT_UNTRACKED));
+            }
+            Some(Some(super::motion::apply_follow(
+                p,
+                old.and_then(|w| w.follow.as_ref()),
+                patch,
+                default_clip,
+                true,
+                None,
+            )?))
+        }
+        Some(None) => Some(None),
+        None => None,
+    };
     let values = WindowChange {
         auto_key: None,
+        follow: None,
         ..c.clone()
     };
     edited(p, of, |g| {
         if let Some(auto) = c.auto_key {
             window(corrector(g, n)?, n, i)?.auto_key = auto;
+        }
+        if let Some(follow) = &follow {
+            let w = window(corrector(g, n)?, n, i)?;
+            if follow.is_some() && matches!(w.shape, WindowShape::Gradient { .. }) {
+                return Err(Error::invalid(GRADIENT_UNTRACKED));
+            }
+            w.follow = follow.clone();
         }
         match values == WindowChange::default() {
             true => Ok(()),
@@ -649,6 +692,7 @@ pub fn paste(
                     on: w.on,
                     name: std::mem::take(&mut w.name),
                     track: w.track.take(),
+                    follow: w.follow.take(),
                     moves: std::mem::take(&mut w.moves),
                     ..copied.clone()
                 };

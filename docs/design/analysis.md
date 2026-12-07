@@ -293,6 +293,19 @@ flowchart TD
 - In a GUI, `Live::measuring` measures first (`editor::track_looks`). Headless, `work_first` measures on `vidcut-subjects`.
 - The model file is `catalog::VITTRACK_ONNX`. `tracking::get_ready` fetches it when the request has `download`.
 
+### Following paths
+
+- A `PathFollow` binds a clip picture (`Picture.follow`), a clip effect mask (`EffectMask.follow`), or a grade window (`GradeWindow.follow`) to a `Tracker` pattern.
+- `render::resolve_follow` projects each sample of the source `MotionPath` through the source clip's placement (`Placing`) into timeline poses (`FollowedPath`, `FollowPose`).
+  - Tracked paths (`MotionPath.tracked`) hold their nearest pose outside the span. Detection paths from `motion.find` return no pose outside the span.
+  - `render::attach_follows` resolves follows over the piece span into `Placed.follow`, `Placed.effect_follows`, and clip grades during plan building.
+  - `render::resolve_grade_follows` resolves `GradeWindow.follow` into `WindowTrack` matrices and maps clip windows through `place::window_back`.
+  - `render::follow_for` and `render::window_follow_matrix` resolve one frame at a time for viewer overlays (`placing`, `window_overlay`).
+- `place::level` chains `Placed::follow_back` ahead of the clip transform. Thus titles, clips, generators, and compound clips follow paths through one path.
+- `Shaping::of_effect_mask` turns `EffectMask` and its `FollowedPath` into a `Shaping` on `Working.masks`. When an active follow has no pose or cannot resolve, it emits no figures.
+- `ops::motion::apply_follow` refuses self-follows and loops on `Picture.follow`. `ops::motion::tracker_renamed`, `ops::motion::tracker_removed`, and `ops::motion::pattern_removed` keep references valid, including color groups.
+- `ops::motion::remap_follows`, `ops::motion::remap_follows_in_tracks`, and `ops::motion::retarget_split` update `PathFollow.clip` on OpenTimelineIO imports, splits, duplicates, and compound break-aparts.
+
 ## Stabilization
 
 - `picture.stabilize` measures the motion of the camera, and the core decides the correction ([spec](../spec/framing.md#827-stabilization-pp-295-737738-769-923924-12091210-35023503)).
@@ -851,6 +864,16 @@ flowchart TD
 - `clip_speech` numbers the people of the range in order. `transcript::cues` ends a cue where the number changes (`Made::speaker`).
 - `analyze.words` gives each word its speaker, person, name and `file_time`. `speakers.assign` takes these.
 
+**Voice signatures:**
+
+- `crates/vidcut-av/src/voices.rs` computes L2-normalized speaker embeddings (`voices::Signature`) with WeSpeaker CAM++ (`catalog::WESPEAKER`, run through `tract_onnx`).
+- `voices::speaker_spans` extracts clean non-overlapping speech spans for each speaker, trimming edges where two speakers overlap.
+- `voices::extract_from_pcm` computes 80-bin Kaldi Mel filterbank features with per-chunk mean normalization and averages duration-weighted chunk embeddings.
+- Local transcription computes `Speech::signatures` from the decoded 16 kHz PCM in memory. For kept transcripts without signatures, `Env::voice_signatures` decodes through `AudioMix` (`voices::extract_from_plan`) and caches results in `VOICE_SIGS` (`Lru`) and `disk_cache`.
+- `voices::Library` stores cross-project Known Voices (`voices::KnownVoice`) in `voices.json` beside `preferences.toml`.
+- `voices::match_speakers` runs per-clip optimal one-to-one assignment (`voices::best_assignment`): first against `Library`, then against running centroids of speakers in other clips.
+- `media.transcribe`, `subtitles.transcribe` (with `speakers` on) and `speakers.match` apply those links, names, colors and unlocked subtitle cue updates through the history.
+
 **Paid services:**
 
 - `speech_api::transcribe` finds the speech of each file as a local model does (`transcribe::find_speech`).
@@ -1043,8 +1066,8 @@ A file with a `part` piece in its name is still being written, and does not coun
 
 - `crates/vidcut-core/src/analysis.rs`, `crates/vidcut-core/src/editor.rs`, `crates/vidcut-core/src/catalog.rs`, `crates/vidcut-core/src/loudness.rs`
 - `crates/vidcut-core/src/fingerprint.rs`, `crates/vidcut-core/src/dirs.rs`, `crates/vidcut-core/src/disk_cache.rs`
-- `crates/vidcut-core/src/transcript.rs`, `crates/vidcut-core/src/transcripts.rs`, `crates/vidcut-core/src/speakers.rs`, `crates/vidcut-core/src/retime.rs`
-- `crates/vidcut-av/src/analysis.rs`, `crates/vidcut-av/src/transcribe.rs`, `crates/vidcut-av/src/speech_api.rs`, `crates/vidcut-av/src/models.rs`
+- `crates/vidcut-core/src/transcript.rs`, `crates/vidcut-core/src/transcripts.rs`, `crates/vidcut-core/src/speakers.rs`, `crates/vidcut-core/src/voices.rs`, `crates/vidcut-core/src/retime.rs`
+- `crates/vidcut-av/src/analysis.rs`, `crates/vidcut-av/src/transcribe.rs`, `crates/vidcut-av/src/voices.rs`, `crates/vidcut-av/src/speech_api.rs`, `crates/vidcut-av/src/models.rs`
 - `crates/vidcut-av/src/stabilize.rs`, `crates/vidcut-core/src/stabilize.rs`
 - `crates/vidcut-av/src/mask.rs`, `crates/vidcut-av/src/mask/net.rs`, `crates/vidcut-av/src/mask/kernels.rs`, `crates/vidcut-core/src/masks.rs`, `crates/vidcut-core/src/ops/grade_masks.rs`
 - `crates/vidcut-av/src/subjects.rs`, `crates/vidcut-av/src/subjects/yunet.rs`, `crates/vidcut-av/src/subjects/retinaface.rs`, `crates/vidcut-av/src/subjects/yolox.rs`, `crates/vidcut-core/src/motion.rs`

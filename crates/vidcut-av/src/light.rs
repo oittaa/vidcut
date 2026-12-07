@@ -124,12 +124,14 @@ impl Span {
             frames,
             image,
             color_space,
+            camera_raw,
             ..
         } = piece
         else {
             return None;
         };
-        let input = Input::of(path, image.as_ref(), piece.media_rate(fps));
+        let input = Input::of(path, image.as_ref(), piece.media_rate(fps))
+            .with_raw(camera_raw.as_deref().cloned());
         if matches!(image, Some(Image::Still)) {
             return Some(Self {
                 input,
@@ -1106,6 +1108,7 @@ mod tests {
                 pattern: PathBuf::from("/media/f_%04d.exr"),
                 first: 1,
                 rate: Rational::new(24, 1).unwrap(),
+                raw: None,
             },
             ColorSpace::Tagged,
         );

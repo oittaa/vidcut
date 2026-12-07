@@ -274,6 +274,57 @@ pub fn run_with(
             let path = looks::delete(&looks::dir(), *kind, name, envelope.dry_run)?;
             answer(json!({ "deleted": name.trim(), "kind": kind, "path": path }))
         }
+        Request::VoicesList {} => {
+            let _guard = crate::env::VOICES_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let path = vidcut_core::voices::path();
+            let lib = vidcut_core::voices::read(&path)?;
+            let list: Vec<Value> = lib
+                .voices
+                .iter()
+                .map(vidcut_core::editor::known_voice_json)
+                .collect();
+            answer(json!({ "path": path, "voices": list }))
+        }
+        Request::VoicesRename { voice, name, color } => {
+            let color_patch = match color.as_deref().map(str::trim) {
+                None => None,
+                Some("") => Some(None),
+                Some(c) => Some(Some(
+                    vidcut_core::ops::subtitles::checked_color(Some(c), "voice's")?
+                        .unwrap_or_default(),
+                )),
+            };
+            let _guard = crate::env::VOICES_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let path = vidcut_core::voices::path();
+            let mut lib = vidcut_core::voices::read(&path)?;
+            let updated = lib.rename(voice, name.as_deref(), color_patch)?;
+            if !envelope.dry_run {
+                vidcut_core::voices::write(&path, &lib)?;
+            }
+            answer(json!({
+                "voice": vidcut_core::editor::known_voice_json(&updated),
+                "path": path,
+            }))
+        }
+        Request::VoicesRemove { voice } => {
+            let _guard = crate::env::VOICES_LOCK
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let path = vidcut_core::voices::path();
+            let mut lib = vidcut_core::voices::read(&path)?;
+            let removed = lib.remove(voice)?;
+            if !envelope.dry_run {
+                vidcut_core::voices::write(&path, &lib)?;
+            }
+            answer(json!({
+                "removed": vidcut_core::editor::known_voice_json(&removed),
+                "path": path,
+            }))
+        }
         Request::EncodersList { refresh } => {
             let detected = export::detected(*refresh);
             let mut answer_json = json!(detected);
@@ -490,6 +541,9 @@ pub fn run_with(
                 | Request::AnalyzeWords { .. }
                 | Request::MediaTranscribe { .. } => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-transcribe")?;
+                }
+                Request::SpeakersMatch { .. } => {
+                    work_first(&store, &envelope, &env, hooks, "vidcut-voices")?;
                 }
                 Request::SubtitlesRetime { .. } => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-retime")?;

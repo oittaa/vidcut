@@ -145,6 +145,46 @@ purpose = "the SRT caption file NASA publishes with nasa-roman-presser: 1014 cue
 sha256 = "43a5f0800a2c26a93bd41d4f4cc1fb3e16459581815c43c9ff9e558b1e93b805"
 
 [[clip]]
+name = "nasa-moon-base-2026"
+file = "moon-base-update-2026-preview.mp4"
+url = "https://images-assets.nasa.gov/video/KSC-20261107-VP-FMX01-001-MOON-BASE-NEW-CONFERENCE-UPDATE-PROGRAM-1080-M27974/KSC-20261107-VP-FMX01-001-MOON-BASE-NEW-CONFERENCE-UPDATE-PROGRAM-1080-M27974~preview.mp4"
+license = "NASA's metadata: rights 'For copyright and restrictions, refer to http://www.nasa.gov/multimedia/guidelines/index.html' (now https://www.nasa.gov/nasa-brand-center/images-and-media/), usage terms 'PAO Approved For Release'"
+purpose = "NASA's 'NASA Moon Base: November 2026 Update' news conference at KSC, created 2026-11-07 (preview rendition, 456013418 bytes): recurring speakers (George Alderman, Jared Isaacman, Nicky Fox) plus new panelists (Carlos Garcia-Galan, Dayna Ise) in a separate event for cross-video voice signature tests"
+sha256 = "1392ab3bc66f56b96bfc55b9910c753d39109c337024ac1ccfa829efe405af07"
+
+[[clip]]
+name = "nasa-roman-media-day-2026"
+file = "roman-media-day-gsfc-2026-medium.mp4"
+url = "https://images-assets.nasa.gov/video/20260421_GSFC_Roman_Media_Day/20260421_GSFC_Roman_Media_Day~medium.mp4"
+license = "NASA Goddard Space Flight Center video, public release under NASA media usage guidelines (https://www.nasa.gov/nasa-brand-center/images-and-media/)"
+purpose = "NASA's 'NASA News Conference: Nancy Grace Roman Space Telescope is Complete' at GSFC Maryland, created 2026-04-21 (medium rendition, 773305449 bytes): recurring speakers (Jared Isaacman, Nicky Fox, Julie McEnery) plus new GSFC speakers (Bethany, Jamie Dunn) in a different center and room 4 months before nasa-roman-presser"
+sha256 = "be312d70f99adf4c77a8772e4b47c47fc66aa2a6620d72dd5ca4f95521c24dfb"
+
+[[clip]]
+name = "nasa-asknasa-nicky-fox-2020"
+file = "asknasa-sun-nicky-fox-2020-medium.mp4"
+url = "https://images-assets.nasa.gov/video/NHQ_2020_0106_AskNASA/NHQ_2020_0106_AskNASA~medium.mp4"
+license = "NASA Headquarters video, public release under NASA media usage guidelines (https://www.nasa.gov/nasa-brand-center/images-and-media/)"
+purpose = "NASA HQ '#AskNASA: Is the Sun a ball of fire?', created 2020-01-06 (medium rendition, 96509910 bytes): Nicky Fox speaking in a separate studio 6.5 years before nasa-roman-presser, for cross-year voice signature tests"
+sha256 = "abba27fef8bbec3e339e1390f9dff4efe2d643332a2127c2a334a017338e8480"
+
+[[clip]]
+name = "nasa-artemis2-isaacman-medium"
+file = "artemis2-isaacman-inflight-2026-medium.mp4"
+url = "https://images-assets.nasa.gov/video/jsc2026m000075_ArtemisII_IsaacmanInFlightEvent_04062026/jsc2026m000075_ArtemisII_IsaacmanInFlightEvent_04062026~medium.mp4"
+license = "NASA Johnson Space Center video, public release under NASA media usage guidelines (https://www.nasa.gov/nasa-brand-center/images-and-media/)"
+purpose = "NASA JSC 'Artemis II Crew Discusses Mission with NASA Administrator Jared Isaacman', created 2026-04-07 (medium rendition, 17m26s, 48000 Hz stereo, 309948965 bytes): Jared Isaacman speaking with the Artemis II astronauts from Mission Control Houston, for cross-video voice signature and transcription tests"
+sha256 = "0a228a4ac65e7db83145491970d6a4598a5ae78b7b4bf83e117b7d29c3534bb9"
+
+[[clip]]
+name = "nasa-artemis2-isaacman-captions"
+file = "artemis2-isaacman-inflight-2026.srt"
+url = "https://images-assets.nasa.gov/video/jsc2026m000075_ArtemisII_IsaacmanInFlightEvent_04062026/jsc2026m000075_ArtemisII_IsaacmanInFlightEvent_04062026.srt"
+license = "NASA Johnson Space Center caption file, public release under NASA media usage guidelines (https://www.nasa.gov/nasa-brand-center/images-and-media/)"
+purpose = "the published SRT file for nasa-artemis2-isaacman-medium (63 bytes)"
+sha256 = "815422363ff69a90366562047a7fe637f90816390f183f61846ab6a6ba9f3be6"
+
+[[clip]]
 name = "gulliver-fi"
 file = "gulliverinmatkat_13_swift_128kb.mp3"
 url = "https://archive.org/download/gulliverin_matkat_kaukaisilla_mailla_1611_librivox/gulliverinmatkat_13_swift_128kb.mp3"

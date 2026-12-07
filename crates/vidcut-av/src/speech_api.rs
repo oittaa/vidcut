@@ -343,6 +343,7 @@ pub fn transcribe(plans: &[&RenderPlan], asked: &Asked, options: &Options) -> Re
             sound_db: found.1,
             speakers_by: speakers.as_ref().map(|(_, by)| by.to_string()),
             speakers: speakers.map(|(run, _)| run),
+            signatures: Default::default(),
             notes: notes.clone(),
         });
     }

@@ -54,6 +54,7 @@ pub(super) struct Format {
     loudness_scale: LoudnessScale,
     version_names: Vec<String>,
     remote_versions: bool,
+    camera_raw: vidcut_core::camera_raw::ProjectCameraRaw,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +104,7 @@ impl Default for Format {
             loudness_scale: LoudnessScale::Ebu9,
             version_names: version_fields(&[]),
             remote_versions: false,
+            camera_raw: vidcut_core::camera_raw::ProjectCameraRaw::default(),
         }
     }
 }
@@ -144,6 +146,7 @@ impl Format {
             loudness_scale: p.settings.loudness_scale,
             version_names: version_fields(&p.settings.version_names),
             remote_versions: p.settings.remote_versions,
+            camera_raw: p.settings.camera_raw.clone(),
         }
     }
 
@@ -690,6 +693,7 @@ enum OpenOtio {
 pub(super) struct ProjectUi {
     new: Option<NewProject>,
     settings: Option<(Format, Format)>,
+    raw_profile: Option<vidcut_core::camera_raw::RawFormat>,
     pub(super) found: Found,
     otio: Option<OpenOtio>,
 }
@@ -922,20 +926,35 @@ impl Workspace {
         let mut apply = None;
         let mut lut_action = None;
         let luts = &*self.snap.luts;
+        let mut raw_profile = self
+            .project_ui
+            .raw_profile
+            .unwrap_or(vidcut_core::camera_raw::RawFormat::CinemaDng);
         egui::Window::new("Project Settings")
             .collapsible(false)
             .resizable(false)
             .default_pos(near_center(ctx, 420.0, 160.0))
             .open(&mut open)
             .show(ctx, |ui| {
-                format.edit(ui, (!empty).then_some("only with no timelines"));
-                format.edit_scaling(ui);
-                lut_action = format.colors_grid(ui, Some(luts));
-                format.edit_ai(ui);
-                format.edit_dynamics(ui);
-                format.edit_layers(ui);
-                format.edit_loudness(ui);
-                format.edit_versions(ui);
+                egui::ScrollArea::vertical()
+                    .max_height(560.0)
+                    .show(ui, |ui| {
+                        format.edit(ui, (!empty).then_some("only with no timelines"));
+                        format.edit_scaling(ui);
+                        lut_action = format.colors_grid(ui, Some(luts));
+                        egui::CollapsingHeader::new("Camera Raw").show(ui, |ui| {
+                            super::camera_raw::project_controls(
+                                ui,
+                                &mut format.camera_raw,
+                                &mut raw_profile,
+                            );
+                        });
+                        format.edit_ai(ui);
+                        format.edit_dynamics(ui);
+                        format.edit_layers(ui);
+                        format.edit_loudness(ui);
+                        format.edit_versions(ui);
+                    });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     let changes = changes(&format, &was);
@@ -950,6 +969,7 @@ impl Workspace {
                     }
                 });
             });
+        self.project_ui.raw_profile = Some(raw_profile);
         match lut_action {
             Some(LutAction::Update) => self.update_luts(),
             Some(LutAction::OpenFolder) => self.open_lut_folder(),
@@ -1045,6 +1065,9 @@ fn changes(now: &Format, was: &Format) -> Value {
     }
     if now.remote_versions != was.remote_versions {
         set.insert("remote_versions".into(), json!(now.remote_versions));
+    }
+    if now.camera_raw != was.camera_raw {
+        set.insert("camera_raw".into(), json!(now.camera_raw));
     }
     Value::Object(set)
 }

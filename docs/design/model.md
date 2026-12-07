@@ -1564,7 +1564,7 @@ Requests:
 Reset:
 
 - `reset` (`reset::plan`, `reset::run`) empties the config, cache and state dirs, except the paths that it keeps:
-  - presets, themes, looks and the LUT folder of vidcut (unless `saved`)
+  - presets, themes, looks, `voices.json` and the LUT folder of vidcut (unless `saved`)
   - the downloaded models and kept paid replies (with `keep_downloads`)
   - the folders of playback files set as absolute paths (`PlaybackFiles`)
 - It compares the paths after it resolves links (`dirs::canonical`). It does not follow a link to reach a kept path. When it removes a link, the folder that the link names stays.
@@ -1581,9 +1581,13 @@ Reset:
 - `names` names a person, and `colors` gives a person a color.
 - `links` makes the speaker of a file (its voice: media, stream, number) a person other than the person of its run.
 - `assigned` gives the words of a file between two times to a person. The last assignment comes first.
-- All of these go through the history, as any edit does (`speakers.set`, `speakers.link`, `speakers.assign`).
+- All of these go through the history, as any edit does (`speakers.set`, `speakers.link`, `speakers.assign`, `speakers.match`, `speakers.reset`).
 - `speakers.join` makes one person into another person everywhere (`Speakers::join`). The speakers and cues of the first person go to the other person.
+- `speakers.match` matches speakers by voice signature (`voices::match_speakers`) against `voices::Library` and across clips, updating `links`, `names`, `colors` and unlocked cues.
+- `speakers.reset` clears `names`, `colors`, `links` and `assigned` on `Project::speakers`.
+- `voices.list`, `voices.rename` and `voices.remove` are projectless and edit `voices.json` beside `preferences.toml`. `voices.save` enrolls a speaker or media span into `voices.json` (`voices::Library::enroll`).
 - A cue names its person by the same key (`Cue::speaker`). `Speakers::key_for` finds the person that a name names.
+- Known Voices matched into a project use `voices::known_person` as their person key unless an existing person already has that name.
 - Thus a name that is typed, or read from a WebVTT voice, becomes a new person only when no one has it.
 
 ## Validation

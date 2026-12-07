@@ -4357,6 +4357,7 @@ struct KeyQualifying {
 };
 
 @group(0) @binding(0) var<uniform> key_qualifying: KeyQualifying;
+@group(0) @binding(3) var<storage, read> qualifier_strokes: array<f32>;
 
 fn qualify_fall(t: f32) -> f32 {
     let s = clamp(t, 0.0, 1.0);
@@ -4387,6 +4388,134 @@ fn qualify_range(v: f32, e: vec4<f32>) -> f32 {
     return qualify_low(v, e.x, e.y) * qualify_high(v, e.z, e.w);
 }
 
+fn rgb_hue_rad(c: vec3<f32>, mx: f32, d: f32) -> f32 {
+    if d <= 1e-6 {
+        return 0.0;
+    }
+    var h = 0.0;
+    if abs(mx - c.r) <= 1e-6 {
+        let raw = (c.g - c.b) / d;
+        h = raw - 6.0 * floor(raw / 6.0);
+    } else if abs(mx - c.g) <= 1e-6 {
+        h = (c.b - c.r) / d + 2.0;
+    } else {
+        h = (c.r - c.g) / d + 4.0;
+    }
+    return h * 1.0471975512;
+}
+
+fn qual_lab_lin(v: f32) -> f32 {
+    let a = abs(v);
+    let p = select(0.0, pow(a, 2.2), a > 0.0);
+    return select(-p, p, v >= 0.0);
+}
+
+fn qual_lab_f(t: f32) -> f32 {
+    if t > 0.008856 {
+        return pow(t, 1.0 / 3.0);
+    }
+    return 7.787 * t + 16.0 / 116.0;
+}
+
+fn three_d_coords(c: vec3<f32>, space: u32, w: vec3<f32>, chroma: vec2<f32>) -> vec3<f32> {
+    if space == 1u {
+        let mx = max(c.r, max(c.g, c.b));
+        let mn = min(c.r, min(c.g, c.b));
+        let l = 0.5 * (mx + mn);
+        let d = mx - mn;
+        let denom = max(1.0 - abs(2.0 * l - 1.0), 1e-4);
+        let sat = select(0.0, clamp(d / denom, 0.0, 1.0), d > 1e-6);
+        let h = rgb_hue_rad(c, mx, d);
+        return vec3<f32>(l, 0.5 * sat * cos(h), 0.5 * sat * sin(h));
+    }
+    if space == 2u {
+        let p2 = w.x * c.r * abs(c.r) + w.y * c.g * abs(c.g) + w.z * c.b * abs(c.b);
+        let p = select(-sqrt(abs(p2)), sqrt(abs(p2)), p2 >= 0.0);
+        let mx = max(c.r, max(c.g, c.b));
+        let mn = min(c.r, min(c.g, c.b));
+        let d = mx - mn;
+        let sat = select(0.0, clamp(d / abs(mx), 0.0, 1.0), abs(mx) > 1e-6);
+        let h = rgb_hue_rad(c, mx, d);
+        return vec3<f32>(p, 0.5 * sat * cos(h), 0.5 * sat * sin(h));
+    }
+    if space == 3u {
+        let lr = qual_lab_lin(c.r);
+        let lg = qual_lab_lin(c.g);
+        let lb = qual_lab_lin(c.b);
+        let x = (0.4124564 * lr + 0.3575761 * lg + 0.1804375 * lb) / 0.95047;
+        let y = 0.2126729 * lr + 0.7151522 * lg + 0.0721750 * lb;
+        let z = (0.0193339 * lr + 0.1191920 * lg + 0.9503041 * lb) / 1.08883;
+        let fx = qual_lab_f(x);
+        let fy = qual_lab_f(y);
+        let fz = qual_lab_f(z);
+        return vec3<f32>((116.0 * fy - 16.0) / 100.0, 5.0 * (fx - fy) / 1.28, 2.0 * (fy - fz) / 1.28);
+    }
+    let y = dot(c, w);
+    let u = (c.b - y) / chroma.y;
+    let v = (c.r - y) / chroma.x;
+    return vec3<f32>(y, u, v);
+}
+
+fn qualify_three_d(c: vec3<f32>, q: KeyQualifying) -> f32 {
+    let space = u32(round(q.mode.y));
+    let count = u32(round(q.mode.z));
+    let luma_only = q.mode.w > 0.5;
+    let p = three_d_coords(c, space, q.luma.xyz, q.chroma.xy);
+    var pos = 0.0;
+    var neg = 0.0;
+    var pos_count = 0u;
+    var neg_count = 0u;
+    var idx = 0u;
+    for (var s = 0u; s < count; s = s + 1u) {
+        let sign_v = qualifier_strokes[idx];
+        let n = u32(round(qualifier_strokes[idx + 1u]));
+        let core_r = qualifier_strokes[idx + 2u];
+        let soft_w = qualifier_strokes[idx + 3u];
+        let lo = qualifier_strokes[idx + 4u];
+        let hi = qualifier_strokes[idx + 5u];
+        let lsoft = qualifier_strokes[idx + 6u];
+        let hsoft = qualifier_strokes[idx + 7u];
+        idx = idx + 8u;
+        var kc = 1.0;
+        if !luma_only {
+            var best = 1e9;
+            for (var j = 0u; j < n; j = j + 1u) {
+                let a = vec2<f32>(qualifier_strokes[idx + j * 2u], qualifier_strokes[idx + j * 2u + 1u]);
+                if j + 1u < n {
+                    let b = vec2<f32>(
+                        qualifier_strokes[idx + (j + 1u) * 2u],
+                        qualifier_strokes[idx + (j + 1u) * 2u + 1u],
+                    );
+                    let ab = b - a;
+                    let denom = dot(ab, ab);
+                    let t = select(0.0, clamp(dot(p.yz - a, ab) / denom, 0.0, 1.0), denom > 1e-12);
+                    best = min(best, length(p.yz - (a + ab * t)));
+                } else {
+                    best = min(best, length(p.yz - a));
+                }
+            }
+            kc = qualify_high(best, core_r, core_r + soft_w);
+        }
+        idx = idx + n * 2u;
+        let kl = qualify_low(p.x, lo - lsoft, lo) * qualify_high(p.x, hi, hi + hsoft);
+        let ks = kc * kl;
+        if sign_v > 0.0 {
+            pos = max(pos, ks);
+            pos_count = pos_count + 1u;
+        } else {
+            neg = max(neg, ks);
+            neg_count = neg_count + 1u;
+        }
+    }
+    if pos_count == 0u && neg_count == 0u {
+        return 1.0;
+    }
+    if pos_count == 0u {
+        return clamp(1.0 - neg, 0.0, 1.0);
+    }
+    return clamp(pos * (1.0 - neg), 0.0, 1.0);
+}
+
 @fragment
 fn fs_key_qualify(in: Out) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.position.xy);
@@ -4397,7 +4526,9 @@ fn fs_key_qualify(in: Out) -> @location(0) vec4<f32> {
     let cr = (w.y * (c.r - c.g) + w.z * (c.r - c.b)) / q.chroma.x;
     let cb = (w.x * (c.b - c.r) + w.y * (c.b - c.g)) / q.chroma.y;
     var key = 1.0;
-    if q.mode.x > 0.5 {
+    if q.mode.x > 1.5 {
+        key = qualify_three_d(c, q);
+    } else if q.mode.x > 0.5 {
         let v = q.chroma.w + c * q.luma.w;
         if q.parts.x > 0.5 {
             key = min(key, qualify_range(v.r, q.red));
@@ -4436,6 +4567,31 @@ fn fs_key_qualify(in: Out) -> @location(0) vec4<f32> {
         key = clamp(select(v, 1.0 - v, o.w > 0.5), 0.0, 1.0);
     }
     return vec4<f32>(key);
+}
+
+struct KeyDespilling {
+    spill: vec4<f32>,
+    key: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> key_despilling: KeyDespilling;
+
+@fragment
+fn fs_key_despill(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let src = textureLoad(blur_source, px, 0);
+    let k = select(1.0, textureLoad(blur_start, px, 0).r, key_despilling.key.y > 0.5)
+        * key_despilling.key.x;
+    let w = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let rgb = effect_taken(src, 0.0).rgb;
+    let yc = dot(rgb, w);
+    let yt = dot(key_despilling.spill.rgb, w);
+    let dc = rgb - vec3<f32>(yc);
+    let dt = key_despilling.spill.rgb - vec3<f32>(yt);
+    let denom = max(dot(dt, dt), 1e-6);
+    let proj = max(0.0, dot(dc, dt) / denom);
+    let out = rgb - (key_despilling.spill.w * clamp(k, 0.0, 1.0) * proj) * dt;
+    return vec4<f32>(out * src.a, src.a);
 }
 
 @fragment
@@ -5030,4 +5186,76 @@ fn fs_grain(in: Out) -> @location(0) vec4<f32> {
         made = mix(c, mixed(u32(graining.shift.z), l, c), o);
     }
     return effect_mixed(px, vec4<f32>(made, 1.0), graining.gains.w, 0.0);
+}
+
+struct Wiping {
+    params: vec4<f32>,
+    rect: vec4<f32>,
+    size: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> wiping: Wiping;
+
+fn sample_still(uv: vec2<f32>, dims: vec2<f32>) -> vec4<f32> {
+    let p = uv * dims - vec2<f32>(0.5);
+    let i0 = vec2<i32>(floor(p));
+    let f = clamp(p - vec2<f32>(i0), vec2<f32>(0.0), vec2<f32>(1.0));
+    let hi = vec2<i32>(dims) - vec2<i32>(1);
+    let c00 = textureLoad(blur_start, clamp(i0, vec2<i32>(0), hi), 0);
+    let c10 = textureLoad(blur_start, clamp(i0 + vec2<i32>(1, 0), vec2<i32>(0), hi), 0);
+    let c01 = textureLoad(blur_start, clamp(i0 + vec2<i32>(0, 1), vec2<i32>(0), hi), 0);
+    let c11 = textureLoad(blur_start, clamp(i0 + vec2<i32>(1, 1), vec2<i32>(0), hi), 0);
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
+@fragment
+fn fs_wipe(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let live = textureLoad(blur_source, px, 0);
+    let uv = (vec2<f32>(px) + vec2<f32>(0.5)) / max(wiping.size.xy, vec2<f32>(1.0));
+    let still = sample_still(uv, max(wiping.size.zw, vec2<f32>(1.0)));
+    let style = u32(round(wiping.params.x));
+    let pos = clamp(wiping.params.y, 0.0, 1.0);
+    let angle = wiping.params.z;
+    let invert = wiping.params.w > 0.5;
+    if style == 3u {
+        let factor = select(pos, 1.0 - pos, invert);
+        return mix(live, still, factor);
+    }
+    if style == 4u {
+        let top = select(live, still, invert);
+        let bot = select(still, live, invert);
+        let a = clamp(top.a, 0.0, 1.0);
+        return vec4<f32>(top.rgb + bot.rgb * (1.0 - a), 1.0);
+    }
+    if style == 5u {
+        let d = abs(live.rgb - still.rgb);
+        return vec4<f32>(d, 1.0);
+    }
+    var show_still = false;
+    if style == 0u {
+        show_still = uv.x < pos;
+    } else if style == 1u {
+        show_still = uv.y < pos;
+    } else if style == 2u {
+        let n = vec2<f32>(cos(angle), sin(angle));
+        show_still = dot(uv - vec2<f32>(pos, 0.5), n) < 0.0;
+    } else if style == 6u {
+        let r = wiping.rect;
+        show_still = uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w;
+    } else if style == 7u {
+        let bands = 8.0;
+        show_still = fract(uv.y * bands) < pos;
+    } else if style == 8u {
+        let cols = 8.0;
+        let aspect = wiping.size.y / max(wiping.size.x, 1.0);
+        let rows = max(1.0, round(cols * aspect));
+        let row = floor(uv.y * rows);
+        let phase = row - 2.0 * floor(row * 0.5);
+        show_still = fract(uv.x * cols + 0.5 * phase) < pos;
+    }
+    if invert {
+        show_still = !show_still;
+    }
+    return select(live, still, show_still);
 }

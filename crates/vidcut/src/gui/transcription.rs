@@ -192,6 +192,9 @@ enum Act {
     Name(String, String),
     Link(Heard, u32, String),
     Assign(Heard, f64, String),
+    SaveVoice(String, String),
+    MatchSpeakers,
+    OpenVoices,
     Main(String),
     Remove(String),
     Pick(usize, usize),
@@ -730,6 +733,10 @@ fn speaker_name(
             rename = true;
             ui.close();
         }
+        if ui.button("Save Known Voice…").clicked() {
+            acts.push(Act::SaveVoice(w.person.clone(), w.name.clone()));
+            ui.close();
+        }
         if w.speaker == 0 {
             return;
         }
@@ -1135,6 +1142,20 @@ impl Workspace {
                             .unwrap_or_else(|| "en".into());
                         t.editing = Some(FillerEditor::new(language, Scope::Project));
                         t.edit_error = None;
+                    }
+                });
+                super::dialog::row(ui, "Speakers", |ui| {
+                    let has_speakers = items
+                        .as_ref()
+                        .is_some_and(|i| i.iter().any(|x| x.who.is_some()));
+                    if ui
+                        .add_enabled(has_speakers, egui::Button::new("Match Speakers"))
+                        .clicked()
+                    {
+                        acts.push(Act::MatchSpeakers);
+                    }
+                    if ui.button("Known Voices…").clicked() {
+                        acts.push(Act::OpenVoices);
                     }
                 });
             });
@@ -1552,8 +1573,10 @@ impl Workspace {
             }
         } else {
             for act in acts {
-                if let Act::Transcribe(ids) = act {
-                    self.open_transcribe(ids);
+                match act {
+                    Act::Transcribe(ids) => self.open_transcribe(ids),
+                    Act::OpenVoices => self.voices.open_list(&self.live, ctx),
+                    _ => {}
                 }
             }
         }
@@ -1635,6 +1658,19 @@ impl Workspace {
                     "person": person,
                 }),
             ),
+            Act::SaveVoice(person, name) => {
+                let color = self
+                    .project()
+                    .and_then(|p| p.speakers.colors.get(&person).cloned());
+                self.voices.open_save(&self.live, ctx, person, name, color);
+            }
+            Act::MatchSpeakers => {
+                self.send("speakers.match", json!({ "download": true }));
+                self.export.show_jobs = true;
+            }
+            Act::OpenVoices => {
+                self.voices.open_list(&self.live, ctx);
+            }
             Act::Main(key) => {
                 if let Some(m) = &read.media {
                     self.send(

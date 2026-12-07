@@ -1327,6 +1327,9 @@ impl Workspace {
                             d.take_person(&p.speakers, k);
                         }
                     });
+                if ui.button("Voices…").clicked() {
+                    self.voices.open_list(&self.live, ui.ctx());
+                }
             });
             if let Some(k) = &d.speaker {
                 dialog::row(ui, "Name", |ui| {

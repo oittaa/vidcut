@@ -150,12 +150,15 @@ pub(super) struct Pipes {
     key_gray: wgpu::RenderPipeline,
     key_alpha: wgpu::RenderPipeline,
     key_qualify: wgpu::RenderPipeline,
+    key_despill: wgpu::RenderPipeline,
+    wipe: wgpu::RenderPipeline,
     mask_key: wgpu::RenderPipeline,
     matte: wgpu::RenderPipeline,
     key_morph: wgpu::RenderPipeline,
     key_levels: wgpu::RenderPipeline,
     mask_tint: wgpu::RenderPipeline,
     shot: wgpu::RenderPipeline,
+    empty_strokes: wgpu::Buffer,
 }
 
 impl Pipes {
@@ -243,6 +246,12 @@ impl Pipes {
                 cache: None,
             })
         };
+        let empty_strokes = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vidcut empty qualifier strokes"),
+            size: 4,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
         Self {
             blur: pipeline(&plain, "fs_blur"),
             mosaic: pipeline(&plain, "fs_mosaic"),
@@ -284,13 +293,16 @@ impl Pipes {
             key_luma: pipeline(&plain, "fs_key_luma"),
             key_gray: pipeline(&plain, "fs_key_gray"),
             key_alpha: pipeline(&plain, "fs_key_alpha"),
-            key_qualify: pipeline(&plain, "fs_key_qualify"),
+            key_qualify: pipeline(&of(&reading), "fs_key_qualify"),
+            key_despill: pipeline(&plain, "fs_key_despill"),
+            wipe: pipeline(&plain, "fs_wipe"),
             mask_key: pipeline(&of(&reading), "fs_mask_key"),
             matte: pipeline(&plain, "fs_matte"),
             key_morph: pipeline(&plain, "fs_key_morph"),
             key_levels: pipeline(&plain, "fs_key_levels"),
             mask_tint: pipeline(&plain, "fs_mask_tint"),
             shot: pipeline(&plain, "fs_shot"),
+            empty_strokes,
             layout,
             reading,
         }
@@ -2939,7 +2951,32 @@ fn key_qualify_into(
     let [r, g, b] = QUALIFIER_LUMA;
     let [cr, cb] = QUALIFIER_CHROMA;
     let [one, two, three] = q.parts();
-    let rgb = q.mode == QualifierMode::Rgb;
+    let (mode_x, space_3d, stroke_count, luma_only, strokes_data) = match q.mode {
+        QualifierMode::Rgb => (1.0, 0.0, 0.0, 0.0, Vec::new()),
+        QualifierMode::ThreeD => {
+            let (count, data) = q.pack_three_d_strokes();
+            (
+                2.0,
+                f64::from(q.space_3d.code()),
+                f64::from(count),
+                flag(q.mode_3d == vidcut_core::model::Qualifier3dMode::Luma),
+                data,
+            )
+        }
+        QualifierMode::Hsl | QualifierMode::Lum => (0.0, 0.0, 0.0, 0.0, Vec::new()),
+    };
+    let owned = (!strokes_data.is_empty()).then(|| {
+        let cells: Vec<u8> = strokes_data.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vidcut qualifier strokes"),
+            size: cells.len() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        gpu.queue.write_buffer(&buffer, 0, &cells);
+        buffer
+    });
+    let buffer = owned.as_ref().unwrap_or(&gpu.blur().empty_strokes);
     let mut values = Vec::with_capacity(44);
     values.extend_from_slice(&hue);
     values.extend_from_slice(&sat);
@@ -2951,13 +2988,47 @@ fn key_qualify_into(
     for edges in q.rgb_edges() {
         values.extend_from_slice(&edges);
     }
-    values.extend_from_slice(&[flag(rgb), 0.0, 0.0, 0.0]);
+    values.extend_from_slice(&[mode_x, space_3d, stroke_count, luma_only]);
     let bytes = float_bytes(&values);
+    let views = Views {
+        cells: Some(buffer),
+        ..Views::same(&from.view)
+    };
     draw_step(
         gpu,
         (&gpu.blur().key_qualify, &bytes[..]),
-        Views::same(&from.view),
+        views,
         &to.view,
+        encoder,
+    );
+}
+
+pub(super) fn wipe_into(
+    gpu: &Gpu,
+    (live, still, to): (&wgpu::TextureView, &wgpu::TextureView, &wgpu::TextureView),
+    (dst_size, still_size): ((u32, u32), (u32, u32)),
+    wipe: vidcut_core::model::WipeParams,
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let bytes = float_bytes(&[
+        f64::from(wipe.style.code()),
+        wipe.position,
+        wipe.angle.to_radians(),
+        flag(wipe.invert),
+        wipe.box_rect[0],
+        wipe.box_rect[1],
+        wipe.box_rect[2],
+        wipe.box_rect[3],
+        f64::from(dst_size.0),
+        f64::from(dst_size.1),
+        f64::from(still_size.0),
+        f64::from(still_size.1),
+    ]);
+    draw_step(
+        gpu,
+        (&gpu.blur().wipe, &bytes[..]),
+        Views::with(live, still),
+        to,
         encoder,
     );
 }
@@ -3319,6 +3390,37 @@ fn pass_into(
             let (k, map) = key_parts(key, at);
             let how = (grading.as_ref(), blend * k, map);
             grade_into(gpu, at[*on], (scratch, spare), how, encoder);
+        }
+        GradePass::Despill {
+            on,
+            color,
+            amount,
+            key,
+        } => {
+            let (k, map) = key_parts(key, at);
+            let bytes = float_bytes(&[
+                color[0],
+                color[1],
+                color[2],
+                *amount,
+                blend * k,
+                flag(map.is_some()),
+                0.0,
+                0.0,
+            ]);
+            let views = Views::with(&at[*on].view, map.unwrap_or(&at[*on].view));
+            draw_step(
+                gpu,
+                (&gpu.blur().key_despill, &bytes[..]),
+                views,
+                &scratch[0].view,
+                encoder,
+            );
+            encoder.copy_texture_to_texture(
+                scratch[0].texture.as_image_copy(),
+                at[*on].texture.as_image_copy(),
+                at[*on].texture.size(),
+            );
         }
         GradePass::Parallel { on, change, base } => mix_into(
             gpu,

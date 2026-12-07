@@ -1222,6 +1222,8 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - A `Qualify` pass makes the key of a qualifier with `fs_key_qualify`, from the picture that comes into the node (`Qualifying`).
     - `Qualifier::parts` gives the parts that are on in the mode (`QualifierMode`). In `Lum`, the Hue and Sat parts are off.
     - In `Rgb`, the pass takes the smallest key of the channels that are on (`Qualifier::rgb_edges`). In `Hsl` and `Lum`, it takes the product of the parts.
+    - In `ThreeD`, `Qualifier::pack_three_d_strokes` packs enabled positive and negative `QualifierStroke` polylines into a storage buffer (`qualifier_strokes`). `fs_key_qualify` evaluates distance in `Qualifier3dSpace` (`Yuv`, `Hsl`, `Hsp` or `Lab`) with `Qualifier3dMode` falloff.
+    - When `Qualifier::despill_chroma` is active in `ThreeD`, a `Pass::Despill` pass (`fs_key_despill`) suppresses spill along the keyed chroma axis while preserving luma.
     - A node with only a qualifier, with all its parts on and the Qualifier row at its usual values, keeps its one `Qualify` pass. It applies the Key Output (`Qualifier::all_on`). A `Lum` qualifier always folds.
     - Why: this key goes out with no remap, as measured. Each other qualifier key folds, and the fold gives the remap ([spec §8.28](../spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)).
   - A `Mask` pass makes the key of a Magic Mask with `fs_mask_key`, from the maps of the frame (`Masking`). A `KeyFold` always follows it ([analysis](analysis.md#subject-masks)).
@@ -1304,10 +1306,10 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - Neural mode runs `auto_color::balance` in `vidcut-av` to give six `exposure` and three `white` values (`AutoResult::Neural`). With `gpu.acceleration` on, it runs in `compute::ops` and a GPU failure returns an error that names `gpu.acceleration`. With it off, the CPU runs the model.
   - Legacy mode runs `auto_color::balance` in `vidcut-core` to give Lift and Gain (`AutoResult::Legacy`).
   - `ops::grade::auto_color` writes the `AutoColor` tool in neural mode, or Lift and Gain in legacy mode.
-- `grade.qualifier.pick` is the picker of the RGB and LUM modes ([spec §8.28](../spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)):
+- `grade.qualifier.pick` is the picker of the RGB, LUM and 3D modes ([spec §8.28](../spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)):
   - `editor::qualifier_pick_looks` makes the `RenderPlan` of one frame, as for Auto Color in neural mode (`node_input_plan`). The corrector is at its usual values, and the plan stops at the node. A locked node gets an error before the render.
-  - `Env::picked_color` renders that frame in float and reads the pixel at `place`. `PICKS` keeps recent results keyed by plan and place.
-  - `Qualifier::picked` sets the ranges around the place of the pixel (`Qualifier::place`), with `QUALIFIER_RGB_PICK` or `QUALIFIER_LUM_PICK`. `ops::grade::qualifier_pick` writes them as `grade.set` does.
+  - `Env::picked_colors` renders that frame once in float and samples pixels along `place` or `places`. `PICKS` keeps recent results keyed by plan and points.
+  - `Qualifier::picked_many` applies `QualifierPickOp` (`Pick`, `Add`, `Subtract`, `AddSoft` or `SubtractSoft`) to ranges or 3D strokes. `ops::grade::qualifier_pick` writes them as `grade.set` does.
 - The Auto Color tool (`Corrector::auto_color`) holds `exposure` and `white` numbers (`grade_auto`).
   - `ToolGrading` passes `exposure` and `white_scale` directly to `fs_grade` and `fs_grade_stats`.
   - `fs_grade` applies the tool first, before step 1. `fs_grade_stats` also applies it. Thus the tone stage filters the luma that it changes.
@@ -1504,16 +1506,18 @@ The passes:
 The stills of the Color page ([spec §8.31](../spec/color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)):
 
 - `Project::stills` holds each `Still` in the project file. A still holds copies of the grades, not links to them. Thus a later change of the clip does not change the still.
-- `Project::albums` holds each `Album`, in the order in which they were made. `Still::album` names the album of a still.
-  - `NextIds::album` gives the next ID and the number of the next default name. Thus an ID is not used again, and a stale ID gives an error.
+- `Project::albums` holds each project `Album`, in creation order. `PowerGrades` holds shared PowerGrade albums (`p<N>`) and stills (`pg<N>`) in `Env::powergrades_dir`.
+  - `NextIds::album` gives the next still album ID, and `PowerGrades::next_album` gives the next PowerGrade album ID. Stale IDs give an error.
   - `validate` refuses a project with no album, an album with no name, and a still whose album is not in the project.
+  - `Entry::powergrades` records `PowerGradesDelta` changes so undo, redo and history restore revert PowerGrade edits and cross-album moves without overwriting concurrent library edits.
+  - `sorted_albums` orders both album lists by `AlbumSort` (`DateCreated` or `Name`) and `SortOrder` (`Ascending` or `Descending`).
 - `Still::track` and `Still::shot` keep the place of the clip at the grab. `ops::gallery::number` gives the still ID from them at each read.
   - Why: a grab, a delete or a move of a still can change the third number of other stills.
 - `Project::memories` holds each `Memory`, in the order of its slot. A memory holds what a still holds, with a `slot` in place of an album and a label.
   - `validate` refuses two memories in one slot, and a slot that is not a letter from A to Z.
 - `ops::gallery` holds the edits: `grab`, `remove`, `apply`, `append`, `label` and `get`.
   - `grab` takes a `Holder`: an album, or the slot of a memory. Thus Save Memory draws its picture as a grab does.
-  - `copy_to_memory`, `clear_memory`, `load_memory` and `apply_memory` change the memories. A copy shares the picture file of the still.
+  - `copy_to_memory`, `copy_from_memory`, `clear_memory`, `load_memory` and `apply_memory` change the memories. Copies share picture files across albums and copy OpenEXR files when crossing into PowerGrades.
   - `load_memory` stores one node stack layer with `ops::grade::store`. `apply_memory` and `apply` share `given`.
   - `load_memory` refuses a grade with keyframes. Why: Load Memory of keyframes is not measured.
   - `add_album`, `rename_album`, `remove_album` and `move_stills` change the albums. `remove_album` takes out the stills of the album with it.
@@ -1546,9 +1550,12 @@ The stills of the Color page ([spec §8.31](../spec/color-grades.md#831-gallery-
   - `still::exr_rgba` reads a picture at the height of the tile, on `vidcut-still`. It averages the pixels into the smaller size, then clamps them to 8 bits.
   - The live `Selection` holds the selected stills in `stills`. `selection.set` changes it, and a still that leaves the project leaves it.
   - A `gallery.apply` with no `clips` in the Clip mode gets the clips selected in the Thumbnail timeline and the clip at the playhead (`Live::edit_at`).
-  - `Gallery` holds the open album and the switches of the Albums list and the memories. `gui.gallery` sets them (`Workspace::set_gallery`), and `gui.state` gives them.
-  - `Workspace::memory_bank` draws the memories. A drop of `Dragged` on a memory sends `gallery.memory.copy`.
-  - `Workspace::save_memory` and `Workspace::load_memory` send the requests of the Color > Memories menu.
+  - `Gallery` holds the open album, sort mode, Preview Memory snapshot (`PreviewSnapshot`), wipe state (`WipeParams`), split screen state (`SplitScreenMode`) and visibility switches.
+  - `gui.gallery`, `gui.wipe` and `gui.split_screen` change these settings (`Workspace::set_gallery`, `Workspace::set_wipe`, `Workspace::set_split_screen`), and `gui.state` reports them.
+  - `Workspace::memory_bank` draws the memories. Dropping `Dragged` on a memory sends `gallery.memory.copy`. Dragging `DraggedMemory` onto the grid or an album sends `gallery.memory.to_still`.
+  - `Workspace::save_memory`, `Workspace::load_memory` and `Workspace::toggle_preview_memory` drive Color > Memories and its shortcuts.
+  - `Screen::set_wipe` composites the float32 frame with a byte-budgeted `WipeStill` (`WIPE_STILLS_BYTES`, `still::exr_floats`, `fs_wipe`) decoded off-thread before scopes and the display LUT.
+  - `Workspace::split_screen_view` caches `SplitScreenMode` plans in `Lru` (`SPLIT_CELLS_KEPT`) and renders cells using `Cells::show_plan`, `Screens::draw_shown` and cached still textures.
   - A `gallery.memory.load` or `gallery.memory.apply` with no `clips` gets the targets of `gallery.apply` (`Live::color_targets`).
   - Change Label edits the label in place, in `label_field`.
   - `Workspace::shown_album` gives the open album. An album that left the project gives the first album.

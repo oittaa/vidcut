@@ -67,6 +67,7 @@ fn main() {
                 cache: Default::default(),
                 excluded: false,
                 made: None,
+                camera_raw: None,
             };
             let t = Instant::now();
             reader

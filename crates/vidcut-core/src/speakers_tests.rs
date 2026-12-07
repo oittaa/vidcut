@@ -148,3 +148,230 @@ fn a_person_made_up_by_name_is_called_that() {
 fn an_unnamed_person_is_speaker_and_its_number() {
     assert_eq!(Speakers::default().name("r7/3"), "Speaker 3");
 }
+
+fn signed_speech(
+    run: &str,
+    words: Vec<Word>,
+    sigs: &[(u32, f64, [f32; 4])],
+) -> std::sync::Arc<crate::transcript::Speech> {
+    let mut signatures = std::collections::BTreeMap::new();
+    for &(spk, secs, vec) in sigs {
+        signatures.insert(
+            spk,
+            crate::voices::Signature {
+                model: crate::voices::MODEL.into(),
+                secs,
+                vector: crate::voices::normalize(&vec).unwrap(),
+            },
+        );
+    }
+    std::sync::Arc::new(crate::transcript::Speech {
+        model: "test".into(),
+        device: "cpu".into(),
+        language: Some("en".into()),
+        timing: crate::transcript::Timing::Words,
+        pieces: 1,
+        longest_piece: 10.0,
+        said: vec![said(words)],
+        warnings: Vec::new(),
+        found: crate::request::FindSpeech::Sound,
+        sound_db: None,
+        speakers: Some(run.into()),
+        speakers_by: Some("sortformer".into()),
+        signatures,
+        notes: Vec::new(),
+    })
+}
+
+fn two_clip_fixture() -> crate::test_support::Fixture {
+    let mut f = crate::test_support::Fixture::new(&[(10.0, true), (10.0, true)]);
+    let alice = [1.0, 0.0, 0.0, 0.0];
+    let bob = [0.0, 1.0, 0.0, 0.0];
+    let carol = [0.0, 0.0, 1.0, 0.0];
+    f.env.transcripts.insert(
+        std::path::PathBuf::from("/media/1.mp4"),
+        signed_speech(
+            "run1",
+            vec![
+                word("hello", 0.5, 1.5, Some(1)),
+                word("there", 3.0, 4.0, Some(2)),
+            ],
+            &[(1, 4.0, alice), (2, 4.0, bob)],
+        ),
+    );
+    f.env.transcripts.insert(
+        std::path::PathBuf::from("/media/2.mp4"),
+        signed_speech(
+            "run2",
+            vec![
+                word("again", 0.5, 1.5, Some(1)),
+                word("world", 3.0, 4.0, Some(2)),
+            ],
+            &[(1, 4.0, carol), (2, 4.0, alice)],
+        ),
+    );
+    f
+}
+
+#[test]
+fn speakers_match_links_cross_clip_voices_and_undoes_cleanly() {
+    use serde_json::json;
+    let mut f = two_clip_fixture();
+    f.append("m1", 0, 250);
+    f.append("m2", 0, 250);
+    f.ok(json!({
+        "method": "subtitles.add",
+        "params": {"track": "S1", "at": "0f", "end": "50f", "text": "hello", "speaker": "run1/1"}
+    }));
+    f.ok(json!({
+        "method": "subtitles.add",
+        "params": {"track": "S1", "at": "300f", "end": "350f", "text": "world", "speaker": "run2/2"}
+    }));
+
+    let r = f.ok(json!({"method": "speakers.match", "params": {}}));
+    assert_eq!(r.result["matched"].as_array().unwrap().len(), 1);
+    assert_eq!(r.result["cues"], 1);
+    assert_eq!(
+        f.editor
+            .project()
+            .speakers
+            .links
+            .get("m2/0/2")
+            .map(String::as_str),
+        Some("run1/1")
+    );
+    assert!(!f.editor.project().speakers.links.contains_key("m2/0/1"));
+    assert_eq!(
+        f.editor.project().subtitles[0].cues[1].speaker.as_deref(),
+        Some("run1/1")
+    );
+
+    f.ok(json!({"method": "history.undo", "params": {}}));
+    assert!(f.editor.project().speakers.links.is_empty());
+    assert_eq!(
+        f.editor.project().subtitles[0].cues[1].speaker.as_deref(),
+        Some("run2/2")
+    );
+
+    f.ok(json!({"method": "history.redo", "params": {}}));
+    assert_eq!(
+        f.editor
+            .project()
+            .speakers
+            .links
+            .get("m2/0/2")
+            .map(String::as_str),
+        Some("run1/1")
+    );
+}
+
+#[test]
+fn voices_save_and_speakers_match_recognize_voices_across_projects() {
+    use serde_json::json;
+    let mut a = two_clip_fixture();
+    a.ok(json!({
+        "method": "speakers.set",
+        "params": {"person": "run1/1", "name": "Alice", "color": "#4488ff"}
+    }));
+    let saved = a.ok(json!({
+        "method": "voices.save",
+        "params": {"person": "run1/1"}
+    }));
+    assert_eq!(saved.result["created"], true);
+    assert_eq!(saved.result["voice"]["name"], "Alice");
+    assert_eq!(saved.result["voice"]["color"], "#4488ff");
+
+    let library = a.env.known_voices.lock().unwrap().clone();
+    let mut b = two_clip_fixture();
+    *b.env.known_voices.lock().unwrap() = library;
+
+    let r = b.ok(json!({"method": "speakers.match", "params": {}}));
+    assert_eq!(r.result["known"].as_array().unwrap().len(), 2);
+    assert_eq!(r.result["matched"].as_array().unwrap().len(), 0);
+    let people = b.ok(json!({"method": "speakers.list", "params": {}}));
+    let alice = people.result["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "Alice")
+        .unwrap();
+    assert_eq!(alice["known_voice"], saved.result["voice"]["id"]);
+    assert_eq!(alice["color"], "#4488ff");
+    assert_eq!(alice["signed"], true);
+    assert_eq!(alice["voices"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn speakers_reset_clears_links_and_names_and_undoes() {
+    use serde_json::json;
+    let mut f = two_clip_fixture();
+    f.ok(json!({
+        "method": "speakers.set",
+        "params": {"person": "run1/1", "name": "Alice"}
+    }));
+    f.ok(json!({"method": "speakers.match", "params": {}}));
+    assert!(!f.editor.project().speakers.links.is_empty());
+
+    let reset = f.ok(json!({"method": "speakers.reset", "params": {}}));
+    assert_eq!(reset.result["links"], 1);
+    assert_eq!(reset.result["names"], 1);
+    assert!(f.editor.project().speakers.links.is_empty());
+    assert!(f.editor.project().speakers.names.is_empty());
+
+    f.ok(json!({"method": "history.undo", "params": {}}));
+    assert_eq!(
+        f.editor
+            .project()
+            .speakers
+            .names
+            .get("run1/1")
+            .map(String::as_str),
+        Some("Alice")
+    );
+    assert_eq!(
+        f.editor
+            .project()
+            .speakers
+            .links
+            .get("m2/0/2")
+            .map(String::as_str),
+        Some("run1/1")
+    );
+}
+
+#[test]
+fn subtitles_transcribe_auto_matches_known_and_cross_clip_speakers() {
+    use serde_json::json;
+    let mut f = two_clip_fixture();
+    f.append("m1", 0, 250);
+    f.append("m2", 0, 250);
+    f.env
+        .known_voices
+        .lock()
+        .unwrap()
+        .enroll(
+            None,
+            Some("Alice"),
+            Some("#4488ff".into()),
+            crate::voices::VoiceSample {
+                secs: 4.0,
+                vector: vec![1.0, 0.0, 0.0, 0.0],
+                source: None,
+            },
+            crate::voices::MODEL,
+        )
+        .unwrap();
+
+    f.ok(json!({
+        "method": "subtitles.transcribe",
+        "params": {"hear": "transcript", "speakers": true}
+    }));
+    let cues = &f.editor.project().subtitles[0].cues;
+    assert_eq!(cues.len(), 4);
+    assert_eq!(cues[0].text, "hello");
+    assert_eq!(cues[3].text, "world");
+    assert_eq!(cues[0].speaker, cues[3].speaker);
+    let alice_key = cues[0].speaker.as_deref().unwrap();
+    assert_eq!(f.editor.project().speakers.name(alice_key), "Alice");
+    assert_ne!(cues[1].speaker, cues[2].speaker);
+}

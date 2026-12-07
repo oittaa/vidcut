@@ -415,12 +415,14 @@ impl Tiles {
                 path,
                 image,
                 color_space,
+                camera_raw,
                 ..
             } = &mut from_proxy
             {
                 *path = proxy;
                 *image = None;
                 *color_space = Default::default();
+                *camera_raw = None;
             }
             pieces.push(from_proxy);
         }

@@ -153,7 +153,7 @@ The AI stages get the picture in the timeline color space (`Single`).
 
 vidcut has none of the other stages of the spec:
 
-- Camera Raw, Lens Correction and Fusion;
+- Lens Correction and Fusion;
 - Open FX, the Resolve FX other than Gaussian Blur, Mosaic Blur, Glow, Film Grain, Vignette and Sharpen, Output Sizing and Data Burn-In.
 
 ### LUT files
@@ -182,6 +182,23 @@ The [spec](../spec/order-of-operations.md#the-lut-tables) gives the math of a LU
 - On the GPU, `screen::lut` packs the `Step` list into a `LutOp` storage buffer (`table_ops`). It concatenates all 1D and 3D tables into `table_rows`.
   - `looked_up` runs each `LutOp` in sequence in one fragment pass.
 - `Editor` reads the file when a request sets the path (`checked_lut`). Thus a request cannot put a broken file into the project.
+
+### Camera Raw
+
+The [spec](../spec/camera-raw.md) gives the Camera Raw settings and inheritance rules.
+
+- `camera_raw` in vidcut-core holds `ProjectCameraRaw`, `ClipCameraRaw`, `RawInfo` and `ResolvedCameraRaw`.
+- Probing fills `VideoInfo::raw` for `.dng` files, `.dng` sequences and `.braw` clips (`probe_dng_file`, `probe_braw`).
+- `render::flatten` resolves project and clip settings into `VideoPiece::Source` (`camera_raw`). `VideoPiece::goes_on_as`, `render_cache` and `source_key` include it.
+- Exports call `RenderPlan::force_highest_raw_quality` when `force_debayer_highest_quality` is on.
+- `decode::dng` parses TIFF and SubIFD DNG tags and develops FFmpeg Bayer frames into full-range 32-bit float RGBA (`RGBAF32LE`).
+  - Decoded Bayer planes sit in a `ByBytes` LRU cache (`RAW_BAYER_BYTES`) so slider edits re-develop without re-decoding TIFF data.
+  - CinemaDNG sequences run across the standalone frame pool (`standalone`).
+- `decode::braw` dynamically loads the Blackmagic RAW SDK (`BrawReader`) via `libloading`.
+  - It checks `CameraRawPrefs` (`braw_sdk`), `VIDCUT_BRAW_SDK`, COM registration on Windows and standard SDK paths.
+  - It decodes frames through the SDK CPU buffer pipeline into full-range 32-bit float RGBA (`RGBAF32LE`).
+- Requests `raw.get`, `raw.set`, `raw.reset` and `raw.sidecar` edit clips with undo and manage `.sidecar` files.
+- The GUI exposes controls in Project Settings, the Inspector and `GradePalette::CameraRaw` on the Color page.
 - The menus of LUTs list the `.cube`, `.vlt`, `.clf` and `.xml` files (`cube::EXTENSIONS`) that `LutList::read` finds:
   - in the LUT folder of vidcut (`luts::dir`, `LUT` in the config dir);
   - in the folders of `luts.folders` in the preferences (`LutPrefs`);

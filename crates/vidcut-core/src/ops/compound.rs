@@ -538,6 +538,7 @@ fn put_back(
     inner: &Track,
     parts: &[Clip],
     made: &mut Vec<String>,
+    all_renamed: &mut HashMap<String, String>,
 ) {
     let mut renamed = HashMap::new();
     let fresh = (parts.first().and_then(|c| c.compound.as_deref()))
@@ -553,6 +554,7 @@ fn put_back(
         if fresh || p.clip(&y.id).is_some() {
             let id = p.alloc_clip_id();
             renamed.insert(y.id.clone(), id.clone());
+            all_renamed.insert(y.id.clone(), id.clone());
             y.id = id;
         }
         made.push(y.id.clone());
@@ -658,6 +660,7 @@ fn spread(
     let (shown, played) = (pieces(block), pieces(heard));
     let mut links = linked::Relink::new(p);
     let mut made = Vec::new();
+    let mut all_renamed = HashMap::new();
     let mut taken = HashSet::new();
     for inner in &source {
         let (base, host, parts) = match inner.kind {
@@ -681,8 +684,9 @@ fn spread(
             )));
         }
         let ti = target(p, inner, n, (host.start, host.end()), lay)?;
-        put_back(p, (ti, lay), inner, parts, &mut made);
+        put_back(p, (ti, lay), inner, parts, &mut made, &mut all_renamed);
     }
+    super::motion::remap_follows(p, &made, false, &all_renamed);
     let keyed = |c: &Clip| c.speed.as_ref().is_some_and(|s| s.sections.len() > 1);
     let mode = keyed(heard).then(|| {
         heard

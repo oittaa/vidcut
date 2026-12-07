@@ -339,8 +339,13 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
             placed,
             made: shape,
             input_lut,
+            camera_raw,
             ..
         } => {
+            let raw = camera_raw
+                .as_ref()
+                .and_then(|r| serde_json::to_string(r).ok())
+                .map_or(String::new(), |s| format!("|raw:{s}"));
             let lut = input_lut.as_deref().map_or(String::new(), |lut| {
                 format!("|{}", vidcut_core::cube::stamp(lut))
             });
@@ -358,7 +363,13 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
                             .effects
                             .iter_mut()
                             .for_each(|e| e.render_cache = false);
-                        (picture, p.mapped)
+                        let follow = p.follow.as_ref().map(|f| f.stamp());
+                        let effect_follows: Vec<(usize, u64)> = p
+                            .effect_follows
+                            .iter()
+                            .map(|(i, f)| (*i, f.stamp()))
+                            .collect();
+                        (picture, p.mapped, follow, effect_follows)
                     })
                     .collect()
             };
@@ -381,7 +392,7 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
                 String::new()
             };
             format!(
-                "{}|{:x}|{image:?}|{}|{}|{alpha_mode:?}{made}{lut}",
+                "{}|{:x}|{image:?}|{}|{}|{alpha_mode:?}{made}{lut}{raw}",
                 path.display(),
                 origin.to_bits(),
                 plan.fps,
@@ -547,11 +558,14 @@ mod tests {
                 adjustment: false,
                 overlay: None,
                 mattes: Vec::new(),
+                follow: None,
+                effect_follows: Vec::new(),
             }],
             cache: Default::default(),
             excluded: false,
             made: None,
             input_lut: None,
+            camera_raw: None,
         }
     }
 

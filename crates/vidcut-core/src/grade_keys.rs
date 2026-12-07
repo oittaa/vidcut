@@ -329,7 +329,17 @@ impl Qualifier {
             blue_high_soft: one(self.blue_high_soft, to.blue_high_soft),
             gain: one(self.gain, to.gain),
             offset: one(self.offset, to.offset),
-            ..*self
+            despill: one(self.despill, to.despill),
+            chroma_tolerance: one(self.chroma_tolerance, to.chroma_tolerance),
+            chroma_softness: one(self.chroma_softness, to.chroma_softness),
+            chroma_x: one(self.chroma_x, to.chroma_x),
+            chroma_y: one(self.chroma_y, to.chroma_y),
+            chroma_angle: one(self.chroma_angle, to.chroma_angle),
+            luma_low_3d: one(self.luma_low_3d, to.luma_low_3d),
+            luma_high_3d: one(self.luma_high_3d, to.luma_high_3d),
+            luma_low_soft_3d: one(self.luma_low_soft_3d, to.luma_low_soft_3d),
+            luma_high_soft_3d: one(self.luma_high_soft_3d, to.luma_high_soft_3d),
+            ..self.clone()
         }
     }
 
@@ -385,6 +395,44 @@ impl Qualifier {
             offset: p(&self.offset, &was.offset, &now.offset),
             key_invert: f(&self.key_invert, &was.key_invert, &now.key_invert),
             mask: f(&self.mask, &was.mask, &now.mask),
+            space_3d: pick(&self.space_3d, &was.space_3d, &now.space_3d),
+            mode_3d: pick(&self.mode_3d, &was.mode_3d, &now.mode_3d),
+            despill: p(&self.despill, &was.despill, &now.despill),
+            chroma_tolerance: p(
+                &self.chroma_tolerance,
+                &was.chroma_tolerance,
+                &now.chroma_tolerance,
+            ),
+            chroma_softness: p(
+                &self.chroma_softness,
+                &was.chroma_softness,
+                &now.chroma_softness,
+            ),
+            adaptive_softness: f(
+                &self.adaptive_softness,
+                &was.adaptive_softness,
+                &now.adaptive_softness,
+            ),
+            chroma_x: p(&self.chroma_x, &was.chroma_x, &now.chroma_x),
+            chroma_y: p(&self.chroma_y, &was.chroma_y, &now.chroma_y),
+            chroma_angle: p(&self.chroma_angle, &was.chroma_angle, &now.chroma_angle),
+            luma_low_3d: p(&self.luma_low_3d, &was.luma_low_3d, &now.luma_low_3d),
+            luma_high_3d: p(&self.luma_high_3d, &was.luma_high_3d, &now.luma_high_3d),
+            luma_low_soft_3d: p(
+                &self.luma_low_soft_3d,
+                &was.luma_low_soft_3d,
+                &now.luma_low_soft_3d,
+            ),
+            luma_high_soft_3d: p(
+                &self.luma_high_soft_3d,
+                &was.luma_high_soft_3d,
+                &now.luma_high_soft_3d,
+            ),
+            strokes: if was.strokes == now.strokes {
+                self.strokes.clone()
+            } else {
+                now.strokes.clone()
+            },
         }
     }
 }
@@ -693,6 +741,7 @@ impl GradeWindow {
     pub fn untracked(&self) -> GradeWindow {
         GradeWindow {
             track: None,
+            follow: None,
             moves: Vec::new(),
             keys: Vec::new(),
             auto_key: false,
@@ -730,6 +779,7 @@ impl GradeWindow {
         let to = self.values_mut(key);
         *to = GradeWindow {
             track: to.track.take(),
+            follow: to.follow.take(),
             moves: std::mem::take(&mut to.moves),
             keys: std::mem::take(&mut to.keys),
             auto_key: to.auto_key,
@@ -758,6 +808,7 @@ impl GradeWindow {
     pub fn held_at(&self, frame: i64) -> GradeWindow {
         GradeWindow {
             track: self.track.clone(),
+            follow: self.follow.clone(),
             moves: self.moves.clone(),
             ..self.changed_at(frame).untracked()
         }
@@ -766,6 +817,7 @@ impl GradeWindow {
     pub fn frozen_at(&self, frame: i64) -> GradeWindow {
         GradeWindow {
             track: self.track.clone(),
+            follow: self.follow.clone(),
             moves: self.moves.clone(),
             ..self.at(frame as f64).untracked()
         }
@@ -953,6 +1005,7 @@ impl GradeWindow {
             rotate: one(self.rotate, to.rotate),
             opacity: one(self.opacity, to.opacity),
             track: self.track.clone(),
+            follow: self.follow.clone(),
             moves: self.moves.clone(),
             keys: self.keys.clone(),
             auto_key: self.auto_key,
@@ -1063,6 +1116,7 @@ impl GradeWindow {
             rotate: one(self.rotate, was.rotate, now.rotate),
             opacity: one(self.opacity, was.opacity, now.opacity),
             track: self.track.clone(),
+            follow: self.follow.clone(),
             moves: self.moves.clone(),
             keys: self.keys.clone(),
             auto_key: self.auto_key,
@@ -1416,7 +1470,10 @@ impl GradeNode {
     }
 
     pub fn qualifier_changed_at(&self, frame: i64) -> Option<Qualifier> {
-        let q = (self.changed_key(frame)).map_or(self.qualifier, |i| self.keys[i].qualifier);
+        let q = (self.changed_key(frame)).map_or_else(
+            || self.qualifier.clone(),
+            |i| self.keys[i].qualifier.clone(),
+        );
         self.own().map(|_| q)
     }
 
@@ -1425,15 +1482,15 @@ impl GradeNode {
         frame: i64,
         change: impl FnOnce(Qualifier) -> Qualifier,
     ) -> Option<()> {
-        let change = |q: &Qualifier| change(*q);
+        let change = |q: &Qualifier| change(q.clone());
         self.keyed_change(frame, Self::qualifier_mut, change, Qualifier::carried)
     }
 
     pub fn qualifier_at(&self, frame: f64) -> Qualifier {
         match self.span(frame) {
-            None => self.qualifier,
+            None => self.qualifier.clone(),
             Some((k, Some((n, w)))) => k.qualifier.blended(&n.qualifier, w),
-            Some((k, None)) => k.qualifier,
+            Some((k, None)) => k.qualifier.clone(),
         }
     }
 
@@ -1584,9 +1641,10 @@ impl Grade {
     }
 
     pub fn is_tracked(&self) -> bool {
-        (self.nodes.iter())
-            .any(|d| (d.windows.iter()).any(|w| w.track.is_some() || !w.moves.is_empty()))
-            || self.layers.iter().any(Grade::is_tracked)
+        (self.nodes.iter()).any(|d| {
+            (d.windows.iter())
+                .any(|w| w.track.is_some() || w.follow.is_some() || !w.moves.is_empty())
+        }) || self.layers.iter().any(Grade::is_tracked)
     }
 
     pub fn at(&self, frame: f64) -> Cow<'_, Grade> {

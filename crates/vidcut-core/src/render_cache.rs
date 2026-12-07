@@ -974,6 +974,7 @@ fn cached(file: &Path, at: u32, frames: i64) -> VideoPiece {
         excluded: false,
         made: None,
         input_lut: None,
+        camera_raw: None,
     }
 }
 
@@ -996,6 +997,7 @@ fn from_file(layer: &mut VideoPiece, file: &Path, at: u32, shape: Option<Shape>)
         retime,
         made,
         input_lut,
+        camera_raw,
         ..
     } = layer
     {
@@ -1011,6 +1013,7 @@ fn from_file(layer: &mut VideoPiece, file: &Path, at: u32, shape: Option<Shape>)
         *alpha_mode = Default::default();
         *retime = Default::default();
         *input_lut = None;
+        *camera_raw = None;
         match placing {
             false if upscale.ai() => upscale.upscaler = Upscaler::Classic,
             false => {}

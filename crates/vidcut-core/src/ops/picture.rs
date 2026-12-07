@@ -53,6 +53,11 @@ pub fn checked(p: &Picture) -> Result<Option<Shared<Picture>>> {
             "a clip has no Pre-Clip grade of its own: it is the grade of its color group",
         ));
     }
+    if let Some(f) = &p.follow
+        && let Some(why) = crate::motion::follow_problem(f)
+    {
+        return Err(Error::invalid(why));
+    }
     let effects = p
         .effects
         .iter()
@@ -556,6 +561,11 @@ pub fn effect_checked(e: &Effect) -> Result<Effect> {
 
 fn plain_effect_checked(e: &Effect) -> Result<Effect> {
     within(e.blend, (0.0, 1.0), "an effect's blend is from 0 to 1")?;
+    if let Some(m) = &e.mask
+        && let Some(why) = crate::motion::mask_problem(m)
+    {
+        return Err(Error::invalid(why));
+    }
     Ok(Effect {
         kind: kind_checked(&e.kind)?,
         blend: e.blend.filter(|v| *v != 1.0),
@@ -1937,6 +1947,7 @@ pub struct PictureChange {
     pub composite_mode: Option<CompositeMode>,
     pub opacity: Option<f64>,
     pub scaling: Option<ClipScaling>,
+    pub follow: Option<Option<super::motion::PathFollowPatch>>,
 }
 
 impl PictureChange {
@@ -2032,7 +2043,7 @@ pub fn changed(old: &Picture, change: &PictureChange) -> Picture {
     p
 }
 
-const NEEDS: &str = "picture.set needs a position, zoom, rotation, anchor, pitch, yaw, flip, crop, crop softness, switch, Dynamic Zoom, composite mode, opacity, scaling or stabilization";
+const NEEDS: &str = "picture.set needs a position, zoom, rotation, anchor, pitch, yaw, flip, crop, crop softness, switch, Dynamic Zoom, composite mode, opacity, scaling, stabilization or follow";
 
 pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i64>) -> Result<()> {
     if change.is_empty() {
@@ -2106,6 +2117,20 @@ pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i
             picture.scaling = next.scaling;
             wrote = true;
         }
+        if let Some(follow) = &change.follow {
+            picture.follow = match follow {
+                None => None,
+                Some(fp) => Some(super::motion::apply_follow(
+                    p,
+                    old.follow.as_ref(),
+                    fp,
+                    None,
+                    false,
+                    Some(id),
+                )?),
+            };
+            wrote = true;
+        }
         if !wrote {
             continue;
         }
@@ -2169,6 +2194,7 @@ pub fn cleared(old: &Picture, tool: PictureTool) -> Picture {
             scaling: old.scaling,
             stabilization: old.stabilization,
             input_sizing: old.input_sizing,
+            follow: old.follow,
             ..Picture::default()
         },
         PictureTool::Crop => {
@@ -2247,6 +2273,7 @@ pub fn shown(c: &Clip) -> Value {
         "scaling": p.scaling,
         "stabilization": stabilization_shown(p.stabilization.as_ref()),
         "input_sizing": super::input_sizing::shown(p.input_sizing.as_ref()),
+        "follow": p.follow,
         "effects": p.effects.iter().map(effect_shown).collect::<Vec<_>>(),
     })
 }
@@ -2275,6 +2302,7 @@ pub fn effect_shown(e: &Effect) -> Value {
         "blend": e.mixed(),
         "use_alpha": e.use_alpha,
         "render_cache": e.render_cache,
+        "mask": e.mask,
     });
     let more = match &e.kind {
         EffectKind::GaussianBlur(b) => json!({

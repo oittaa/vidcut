@@ -201,6 +201,7 @@ fn split_at(p: &mut Project, ti: usize, t: i64) -> Option<String> {
             x.from = Some(new_id.clone());
         }
     }
+    motion::retarget_split(p, &left_id, &new_id, t);
     Some(new_id)
 }
 
@@ -344,6 +345,7 @@ pub(crate) fn block_clip(
         angle: None,
         versions: None,
         takes: None,
+        camera_raw: None,
     }
 }
 
@@ -449,6 +451,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         angle: None,
         versions: None,
         takes: None,
+        camera_raw: None,
     };
     grade_versions::for_new_clip(p, &mut c);
     Ok(c)
