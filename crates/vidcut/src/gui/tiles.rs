@@ -134,7 +134,6 @@ pub struct Tiles {
     disk: bool,
     asked: RefCell<Vec<Job>>,
     shown: RefCell<Vec<TileKey>>,
-    missing: HashSet<TileKey>,
     pub proxies: Arc<Path>,
     queue: Arc<Queue>,
     results: Receiver<(TileKey, u64, Image)>,
@@ -157,7 +156,6 @@ impl Tiles {
             disk: false,
             asked: RefCell::default(),
             shown: RefCell::default(),
-            missing: HashSet::new(),
             proxies: Arc::from(Path::new("")),
             queue: Arc::new(Queue {
                 waiting: Mutex::default(),
@@ -447,11 +445,6 @@ impl Tiles {
         }
         let asked = std::mem::take(self.asked.get_mut());
         let mut w = self.queue.waiting.lock().unwrap_or_else(|e| e.into_inner());
-        self.missing = asked
-            .iter()
-            .map(|j| j.key.clone())
-            .filter(|k| !w.failed.contains(k))
-            .collect();
         let mut seen = HashSet::new();
         let mut jobs: Vec<Job> = asked
             .into_iter()
@@ -517,15 +510,6 @@ impl Tiles {
                 self.kept.remove(&key.media);
             }
         }
-    }
-
-    pub fn usage(&self) -> (usize, usize) {
-        (self.used.len(), self.bytes)
-    }
-
-    pub fn pending(&self) -> usize {
-        let w = self.queue.waiting.lock().unwrap_or_else(|e| e.into_inner());
-        self.missing.union(&w.busy).count()
     }
 }
 

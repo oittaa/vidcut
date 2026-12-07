@@ -119,24 +119,7 @@ impl Workspace {
         dialog::window(ctx, "Effects Search", &mut open, |ui| {
             dialog::form(ui, "effects-search-form", |ui| {
                 dialog::row(ui, "Find", |ui| {
-                    let output = egui::TextEdit::singleline(&mut s.text)
-                        .desired_width(260.0)
-                        .show(ui);
-                    let edit = output.response;
-                    if !edit.has_focus() {
-                        edit.request_focus();
-                    }
-                    if s.focus {
-                        let mut state = output.state;
-                        let all = egui::text::CCursorRange::two(
-                            egui::text::CCursor::new(0),
-                            egui::text::CCursor::new(s.text.chars().count()),
-                        );
-                        state.cursor.set_char_range(Some(all));
-                        state.store(ui.ctx(), edit.id);
-                        s.focus = false;
-                    }
-                    if edit.changed() {
+                    if dialog::search_line(ui, &mut s.text, &mut s.focus, 260.0) {
                         s.at = 0;
                         changed = true;
                     }
