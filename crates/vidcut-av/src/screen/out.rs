@@ -404,6 +404,8 @@ pub(crate) struct Writing {
     premultiplied: bool,
     written: Option<(u32, u32)>,
     whole: Option<Wide>,
+    scale_h: Option<super::blur::Texture>,
+    resampler: super::blur::ResampleScratch,
     encoded: Encoded,
 }
 
@@ -665,7 +667,14 @@ impl Screen {
                 label: Some("vidcut encoding"),
             });
         if let Some(to) = whole {
-            scale_whole(gpu, drawn, to, &mut encoder);
+            scale_whole(
+                gpu,
+                drawn,
+                to,
+                writing.alpha,
+                (&mut writing.scale_h, &mut writing.resampler),
+                &mut encoder,
+            );
         }
         if !direct_held {
             for (i, (plane, m)) in layout.planes.iter().zip(&encoded.made).enumerate() {
@@ -837,18 +846,50 @@ fn read_back(
     Ok(out)
 }
 
-fn scale_whole(gpu: &Gpu, from: &Wide, to: &Wide, encoder: &mut wgpu::CommandEncoder) {
+fn scale_whole(
+    gpu: &Gpu,
+    from: &Wide,
+    to: &Wide,
+    keep_alpha: bool,
+    (horiz, resampler): (
+        &mut Option<super::blur::Texture>,
+        &mut super::blur::ResampleScratch,
+    ),
+    encoder: &mut wgpu::CommandEncoder,
+) {
     let level = vidcut_core::place::Level::centered(from.size, to.size);
-    let bind = super::blur::whole_bind(
-        gpu,
-        &from.view,
+    let kernel = super::RESIZE | super::WIDENS;
+    let bounds = [0, 0, to.size.0 as i32, to.size.1 as i32];
+    let max_tex = gpu.device.limits().max_texture_dimension_2d;
+    let spec = super::blur::ResampleSpec::of_level(
+        &level,
         from.size,
-        level,
-        super::RESIZE | super::WIDENS,
+        bounds,
+        (kernel, 0, 0, false),
+        max_tex,
     );
+    let same_aspect = u64::from(from.size.0) * u64::from(to.size.1)
+        == u64::from(to.size.0) * u64::from(from.size.1);
+    if !keep_alpha
+        && let Some(ref spec) = spec
+        && same_aspect
+        && spec.origin == [0, 0]
+        && spec.dst == to.size
+    {
+        super::blur::resample_direct(gpu, horiz, &from.view, &to.view, spec, encoder);
+        return;
+    }
+    let (view, bind_kernel, origin) = match spec {
+        Some(ref spec) => {
+            let tex = resampler.resample(gpu, &from.view, spec, encoder);
+            (&tex.view, kernel | super::PRE_RESAMPLED, spec.origin)
+        }
+        None => (&from.view, kernel, [0, 0]),
+    };
+    let bind = super::blur::whole_bind_at(gpu, view, from.size, level, bind_kernel, origin);
     let mut pass = begin(encoder, &to.view, Some(wgpu::Color::BLACK));
     pass.set_pipeline(&gpu.wide_drawing.placed);
-    pass.set_bind_group(0, &bind, &[]);
+    bind.set(&mut pass);
     pass.draw(0..3, 0..1);
 }
 
