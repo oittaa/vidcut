@@ -525,10 +525,11 @@ fn lag(c: &Clip, of: &Clip) -> Option<i64> {
 }
 
 fn in_order(p: &Project) -> impl Iterator<Item = &Clip> {
-    p.tracks_of(TrackKind::Video)
-        .into_iter()
-        .chain(p.tracks_of(TrackKind::Audio))
-        .flat_map(|i| &p.tracks[i].clips)
+    p.tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Video)
+        .chain(p.tracks.iter().filter(|t| t.kind == TrackKind::Audio))
+        .flat_map(|t| &t.clips)
 }
 
 fn partner<'a>(group: impl IntoIterator<Item = &'a Clip>, c: &Clip) -> Option<&'a Clip> {
@@ -547,21 +548,29 @@ pub fn offset(p: &Project, c: &Clip) -> Option<i64> {
 }
 
 pub fn offsets(p: &Project) -> HashMap<String, i64> {
-    let mut groups: HashMap<u32, Vec<&Clip>> = HashMap::new();
-    for c in in_order(p) {
-        if let Some(l) = c.link {
-            groups.entry(l).or_default().push(c);
+    let mut linked: Vec<(u32, usize, &Clip)> = in_order(p)
+        .enumerate()
+        .filter_map(|(i, c)| Some((c.link?, i, c)))
+        .collect();
+    if linked.len() < 2 {
+        return HashMap::new();
+    }
+    linked.sort_unstable_by_key(|&(l, i, _)| (l, i));
+    let mut out = HashMap::new();
+    for group in linked.chunk_by(|a, b| a.0 == b.0) {
+        if group.len() < 2 {
+            continue;
+        }
+        for &(_, _, c) in group {
+            if let Some(d) = partner(group.iter().map(|&(_, _, o)| o), c)
+                .and_then(|o| lag(c, o))
+                .filter(|&d| d != 0)
+            {
+                out.insert(c.id.clone(), d);
+            }
         }
     }
-    groups
-        .values()
-        .flat_map(|g| {
-            g.iter().filter_map(|c| {
-                let d = lag(c, partner(g.iter().copied(), c)?).filter(|&d| d != 0)?;
-                Some((c.id.clone(), d))
-            })
-        })
-        .collect()
+    out
 }
 
 pub fn others(p: &Project, id: &str) -> Vec<(String, i64)> {
@@ -705,4 +714,68 @@ pub fn resync(p: &mut Project, id: &str, how: crate::request::Resync, gap: bool)
         into_place(p, &o, d, (slip, gap))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Fixture;
+
+    fn linked_project() -> Project {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        f.ok(serde_json::json!({
+            "method": "edit.append",
+            "params": { "media": "m1" }
+        }));
+        let mut p = f.editor.project().clone();
+        let mut a = p.tracks[0].clips[0].clone();
+        a.id = "c2".into();
+        a.video = false;
+        a.link = Some(1);
+        p.tracks[0].clips[0].audio = None;
+        p.tracks[0].clips[0].link = Some(1);
+        p.tracks[1].clips.push(a);
+        p
+    }
+
+    #[test]
+    fn offsets_is_empty_when_linked_clips_are_in_sync() {
+        let p = linked_project();
+        assert!(offsets(&p).is_empty());
+    }
+
+    #[test]
+    fn offsets_reports_opposite_lags_for_slipped_linked_pair() {
+        let mut p = linked_project();
+        p.tracks[1].clips[0].start += 12;
+        assert_eq!(
+            offsets(&p),
+            HashMap::from([("c1".into(), -12), ("c2".into(), 12)])
+        );
+    }
+
+    #[test]
+    fn offsets_ignores_unlinked_clips() {
+        let mut p = linked_project();
+        p.tracks[1].clips[0].start += 12;
+        p.tracks[0].clips[0].link = None;
+        p.tracks[1].clips[0].link = None;
+        assert!(offsets(&p).is_empty());
+    }
+
+    #[test]
+    fn offsets_picks_first_out_of_sync_audio_partner_in_track_order() {
+        let mut p = linked_project();
+        let mut a2 = p.tracks[1].clips[0].clone();
+        a2.id = "c3".into();
+        a2.start += 7;
+        p.tracks.push(crate::model::Track {
+            clips: vec![a2].into(),
+            ..crate::model::Track::new("A2", TrackKind::Audio)
+        });
+        assert_eq!(
+            offsets(&p),
+            HashMap::from([("c1".into(), -7), ("c3".into(), 7)])
+        );
+    }
 }

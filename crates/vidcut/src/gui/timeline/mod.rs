@@ -402,6 +402,45 @@ impl Default for Options {
 }
 
 #[derive(Debug)]
+pub(super) struct DragPreviewCache {
+    base: Arc<Project>,
+    preview: Preview,
+    moved: Option<Arc<Project>>,
+}
+
+#[derive(Debug)]
+pub(super) struct DrawnCache {
+    project: Arc<Project>,
+    placed: Option<Arc<paint::Placed>>,
+    pool: Option<Arc<HashMap<String, usize>>>,
+    sync: Option<Arc<HashMap<String, i64>>>,
+}
+
+fn drag_moved_with(
+    cache: &mut Option<DragPreviewCache>,
+    p: &Arc<Project>,
+    preview: &Preview,
+) -> Option<Arc<Project>> {
+    if !preview.has_moved() {
+        *cache = None;
+        return None;
+    }
+    if let Some(c) = cache.as_ref()
+        && Arc::ptr_eq(&c.base, p)
+        && c.preview.same_move(preview)
+    {
+        return c.moved.clone();
+    }
+    let moved = preview.moved(p).map(Arc::new);
+    *cache = Some(DragPreviewCache {
+        base: p.clone(),
+        preview: preview.clone(),
+        moved: moved.clone(),
+    });
+    moved
+}
+
+#[derive(Debug)]
 pub struct ActiveDrag {
     pub drag: Drag,
     pub upper: bool,
@@ -476,7 +515,8 @@ pub struct TimelineView {
     pub rev: u64,
     pub sent_trim: Option<SentTrim>,
     pub enlarged: Option<String>,
-    pub placed: Option<(Arc<Project>, Arc<paint::Placed>)>,
+    pub(super) drawn: Option<DrawnCache>,
+    pub(super) drag_cache: Option<DragPreviewCache>,
     pub cue_menu: Option<cues::CueMenu>,
     pub(super) adding: Option<crate::gui::export::Ask>,
     pub cue_dialog: Option<crate::gui::subtitles::CueDialog>,
@@ -563,7 +603,8 @@ impl Default for TimelineView {
             tracks: 0,
             rev: 0,
             sent_trim: None,
-            placed: None,
+            drawn: None,
+            drag_cache: None,
             cue_menu: None,
             adding: None,
             cue_dialog: None,
@@ -627,15 +668,52 @@ impl TimelineView {
         self.edit.or_else(|| self.edits.last().copied())
     }
 
-    fn placed_for(&mut self, p: &Arc<Project>) -> Arc<paint::Placed> {
-        if let Some((q, placed)) = &self.placed
-            && Arc::ptr_eq(q, p)
-        {
-            return placed.clone();
+    fn drawn_cache(&mut self, p: &Arc<Project>) -> &mut DrawnCache {
+        let same = self
+            .drawn
+            .as_ref()
+            .is_some_and(|c| Arc::ptr_eq(&c.project, p));
+        if !same {
+            self.drawn = Some(DrawnCache {
+                project: p.clone(),
+                placed: None,
+                pool: None,
+                sync: None,
+            });
         }
-        let placed = Arc::new(paint::placed(p));
-        self.placed = Some((p.clone(), placed.clone()));
-        placed
+        self.drawn.as_mut().expect("set above")
+    }
+
+    fn placed_for(&mut self, p: &Arc<Project>) -> Arc<paint::Placed> {
+        let cache = self.drawn_cache(p);
+        cache
+            .placed
+            .get_or_insert_with(|| Arc::new(paint::placed(p)))
+            .clone()
+    }
+
+    fn pool_for(&mut self, p: &Arc<Project>) -> Arc<HashMap<String, usize>> {
+        let cache = self.drawn_cache(p);
+        cache
+            .pool
+            .get_or_insert_with(|| Arc::new(paint::pool_index(p)))
+            .clone()
+    }
+
+    fn sync_for(&mut self, p: &Arc<Project>) -> Arc<HashMap<String, i64>> {
+        let cache = self.drawn_cache(p);
+        cache
+            .sync
+            .get_or_insert_with(|| Arc::new(ops::linked::offsets(p)))
+            .clone()
+    }
+
+    fn drag_moved(&mut self, p: &Arc<Project>) -> Option<Arc<Project>> {
+        let Some(d) = &self.drag else {
+            self.drag_cache = None;
+            return None;
+        };
+        drag_moved_with(&mut self.drag_cache, p, &d.preview)
     }
 }
 
@@ -1061,6 +1139,10 @@ impl Workspace {
     }
 
     pub(crate) fn trim_sent(&mut self, trimmed: Project) {
+        self.trim_sent_shared(Arc::new(trimmed));
+    }
+
+    fn trim_sent_shared(&mut self, project: Arc<Project>) {
         let rev = self.project().map_or(0, |p| p.rev);
         let until = match &self.timeline.sent_trim {
             Some(s) if rev < s.until => s.until + 1,
@@ -1068,7 +1150,7 @@ impl Workspace {
         };
         self.timeline.sent_trim = Some(SentTrim {
             until,
-            project: Arc::new(trimmed),
+            project,
             since: std::time::Instant::now(),
         });
     }
@@ -1309,43 +1391,40 @@ impl Workspace {
         self.timeline.layout = Some(layout.clone());
 
         let dragged = match (&trimmed, &before) {
-            (None, None) => self
-                .timeline
-                .drag
-                .as_ref()
-                .and_then(|d| d.preview.moved(&p)),
+            (None, None) => self.timeline.drag_moved(&p),
             _ => None,
         };
-        let (drawn, edits_on) = match (&trimmed, &before) {
-            (Some((q, _)), _) => (q, &*p),
-            (None, Some(q)) => (&**q, &**q),
-            (None, None) => (dragged.as_ref().unwrap_or(&*p), &*p),
+        let drawn_arc: Arc<Project> = match (trimmed, &before, dragged) {
+            (Some((q, _)), _, _) => Arc::new(q),
+            (None, Some(q), _) => q.clone(),
+            (None, None, Some(q)) => q,
+            (None, None, None) => p.clone(),
         };
+        let drawn: &Project = &drawn_arc;
+        let edits_on: &Project = before.as_deref().unwrap_or(&p);
         let cached = self.snap.render_cache.clone();
-        let cache_line: &[Part] = if std::ptr::eq(drawn, &*p) {
+        let cache_line: &[Part] = if Arc::ptr_eq(&drawn_arc, &p) {
             &cached
         } else {
             &[]
         };
-        let placed = match (&trimmed, &before, &dragged) {
-            (Some((q, _)), _, _) => Arc::new(paint::placed(q)),
-            (None, Some(q), _) => Arc::new(paint::placed(q)),
-            (None, None, Some(q)) => Arc::new(paint::placed(q)),
-            (None, None, None) => self.timeline.placed_for(&p),
-        };
+        let placed = self.timeline.placed_for(&drawn_arc);
         let none = Vec::new();
         let placed_on = |t: &Track| placed.get(&t.id).unwrap_or(&none);
-        let pool = drawn.pool();
+        let pool_index = self.timeline.pool_for(&drawn_arc);
+        let pool = paint::Pool::new(drawn, &pool_index);
         let tiles = self.tiles.take();
         let (waveforms, missing) = (self.snap.waveforms.clone(), self.snap.missing.clone());
         let transcribed = self.snap.transcribed.clone();
-        let title_thumbs = self.title_thumbs.prepare(ui.ctx(), drawn).clone();
+        let title_thumbs = self.title_thumbs.prepare(ui.ctx(), &drawn_arc);
         let chosen_keys = self.timeline.keys.clone();
         let audio_trim = self.audio_trim(drawn);
-        let sync = match self.effects_page.page {
-            Page::Cut => HashMap::new(),
-            _ => ops::linked::offsets(drawn),
+        let empty_sync = HashMap::new();
+        let sync_arc = match self.effects_page.page {
+            Page::Cut => None,
+            _ => Some(self.timeline.sync_for(&drawn_arc)),
         };
+        let sync: &HashMap<String, i64> = sync_arc.as_deref().unwrap_or(&empty_sync);
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let fading = match self.timeline.drag.as_ref().map(|d| &d.drag.gesture) {
             Some(Gesture::FadeLength { clip, .. } | Gesture::FadeCurve { clip, .. }) => {
@@ -1359,11 +1438,11 @@ impl Workspace {
             tiles: tiles.as_ref(),
             missing: &missing,
             transcribed: &transcribed,
-            pool: &pool,
+            pool,
             titles: &title_thumbs,
             keys: &chosen_keys,
             audio_trim: &audio_trim,
-            sync: &sync,
+            sync,
             pointer,
             fading: fading.as_deref(),
             elastic_view: elastic_view.as_deref(),
@@ -3986,7 +4065,7 @@ impl Workspace {
         })
     }
 
-    fn run_drag(&mut self, ui: &egui::Ui, p: &Project, layout: &Layout, now: Instant) {
+    fn run_drag(&mut self, ui: &egui::Ui, p: &Arc<Project>, layout: &Layout, now: Instant) {
         let Some(mut d) = self.timeline.drag.take() else {
             return;
         };
@@ -4135,10 +4214,11 @@ impl Workspace {
                 if (d.preview.gains.is_some()
                     || d.preview.fades.is_some()
                     || !d.preview.trims.is_empty())
-                    && let Some(q) = d.preview.moved(p)
+                    && let Some(q) = drag_moved_with(&mut self.timeline.drag_cache, p, &d.preview)
                 {
-                    self.trim_sent(q);
+                    self.trim_sent_shared(q);
                 }
+                self.timeline.drag_cache = None;
                 if let Some(g) = d.preview.gains.as_ref().filter(|g| !g.picked.is_empty()) {
                     self.timeline.keys.clone_from(&g.picked);
                 }
@@ -7015,5 +7095,99 @@ mod tests {
             ..Track::new("A1", TrackKind::Audio)
         };
         assert_eq!(nearest_edit(&t, 110, Side::Audio), Some(68));
+    }
+
+    fn project_with_audio_clip() -> Arc<Project> {
+        let mut p = Project::new(vidcut_core::model::Settings::default());
+        p.tracks = vec![Track {
+            clips: vec![clip("c1", 0, 100, true)].into(),
+            ..Track::new("A1", TrackKind::Audio)
+        }]
+        .into();
+        Arc::new(p)
+    }
+
+    #[test]
+    fn drag_preview_cache_reuses_moved_project_when_move_fields_match() {
+        let p = project_with_audio_clip();
+        let mut cache = None;
+        let mut a = Preview {
+            gains: Some(gesture::Gains {
+                clips: vec![("c1".into(), -6.0)],
+                y: Some(10.0),
+                ..Default::default()
+            }),
+            snapped: Some(10),
+            ..Preview::default()
+        };
+        let first = drag_moved_with(&mut cache, &p, &a).unwrap();
+        a.snapped = Some(20);
+        a.gains.as_mut().unwrap().y = Some(11.0);
+        let second = drag_moved_with(&mut cache, &p, &a).unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(
+            second.clip("c1").unwrap().audio.as_ref().unwrap().gain_db,
+            -6.0
+        );
+    }
+
+    #[test]
+    fn drag_preview_cache_recomputes_when_move_values_change() {
+        let p = project_with_audio_clip();
+        let mut cache = None;
+        let a = Preview {
+            gains: Some(gesture::Gains {
+                clips: vec![("c1".into(), -6.0)],
+                ..Default::default()
+            }),
+            ..Preview::default()
+        };
+        let b = Preview {
+            gains: Some(gesture::Gains {
+                clips: vec![("c1".into(), -12.0)],
+                ..Default::default()
+            }),
+            ..Preview::default()
+        };
+        let first = drag_moved_with(&mut cache, &p, &a).unwrap();
+        let second = drag_moved_with(&mut cache, &p, &b).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(
+            second.clip("c1").unwrap().audio.as_ref().unwrap().gain_db,
+            -12.0
+        );
+    }
+
+    #[test]
+    fn drag_preview_cache_recomputes_when_base_project_changes() {
+        let p1 = project_with_audio_clip();
+        let p2 = project_with_audio_clip();
+        let mut cache = None;
+        let pv = Preview {
+            gains: Some(gesture::Gains {
+                clips: vec![("c1".into(), -3.0)],
+                ..Default::default()
+            }),
+            ..Preview::default()
+        };
+        let first = drag_moved_with(&mut cache, &p1, &pv).unwrap();
+        let second = drag_moved_with(&mut cache, &p2, &pv).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert!(drag_moved_with(&mut cache, &p2, &Preview::default()).is_none());
+        assert!(cache.is_none());
+    }
+
+    #[test]
+    fn drawn_cache_reuses_derived_maps_for_the_same_project_arc() {
+        let p = project_with_audio_clip();
+        let q = Arc::new((*p).clone());
+        let mut view = TimelineView::default();
+        let placed_a = view.placed_for(&p);
+        let pool_a = view.pool_for(&p);
+        let sync_a = view.sync_for(&p);
+        assert!(Arc::ptr_eq(&placed_a, &view.placed_for(&p)));
+        assert!(Arc::ptr_eq(&pool_a, &view.pool_for(&p)));
+        assert!(Arc::ptr_eq(&sync_a, &view.sync_for(&p)));
+        assert!(!Arc::ptr_eq(&pool_a, &view.pool_for(&q)));
     }
 }
