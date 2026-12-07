@@ -1,7 +1,8 @@
 use egui::{CursorIcon, DragValue, Label, Response, RichText, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
 use serde_json::{Map, Value, json};
-use vidcut_core::model::{GradeWindow, WindowKind, WindowShape};
+use vidcut_core::model::{GradeWindow, PathFollow, WindowKind, WindowShape};
+use vidcut_core::ops::motion::PathOption;
 
 use super::theme;
 
@@ -76,6 +77,7 @@ pub(super) enum WindowAct {
     Paste(bool),
     Convert,
     Value(usize, Field, f64),
+    Follow(usize, Option<PathFollow>),
 }
 
 pub(super) fn first_of(kind: WindowKind) -> usize {
@@ -283,6 +285,7 @@ pub(super) fn window_palette(
     (windows, current, usual): (&[GradeWindow], usize, Option<&GradeWindow>),
     (editing, locked): (&mut Option<(usize, String)>, bool),
     copied: Option<WindowKind>,
+    paths: &[PathOption],
 ) -> Vec<WindowAct> {
     let mut acts = Vec::new();
     ui.horizontal(|ui| {
@@ -358,7 +361,7 @@ pub(super) fn window_palette(
         let Some(w) = windows.get(current) else {
             return;
         };
-        let shown = ui.vertical(|ui| fields(ui, (current, w, usual), &mut acts));
+        let shown = ui.vertical(|ui| fields(ui, (current, w, usual), paths, &mut acts));
         let shown = shown.response.rect;
         let x = (list.right() + shown.left()) / 2.0;
         let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
@@ -443,6 +446,7 @@ fn name_field(
 fn fields(
     ui: &mut Ui,
     (i, w, usual): (usize, &GradeWindow, Option<&GradeWindow>),
+    paths: &[PathOption],
     acts: &mut Vec<WindowAct>,
 ) {
     for (title, list) in [("Transform", TRANSFORM), ("Softness", SOFTNESS)] {
@@ -457,6 +461,101 @@ fn fields(
                     ui.end_row();
                 }
             });
+    }
+    if !matches!(w.shape, WindowShape::Gradient { .. }) {
+        follow_controls(ui, i, w, paths, acts);
+    }
+}
+
+fn path_label(o: &PathOption) -> String {
+    let base = format!("{} - {} - {}", o.clip_name, o.node, o.pattern_name);
+    match o.has_path {
+        true => base,
+        false => format!("{base} (Empty)"),
+    }
+}
+
+fn follow_controls(
+    ui: &mut Ui,
+    i: usize,
+    w: &GradeWindow,
+    paths: &[PathOption],
+    acts: &mut Vec<WindowAct>,
+) {
+    ui.add_space(4.0);
+    ui.strong("Follow Path");
+    let current = w.follow.as_ref();
+    let shown = match current {
+        None => "None".to_string(),
+        Some(f) => paths
+            .iter()
+            .find(|o| o.clip == f.clip && o.node == f.node && o.pattern == f.pattern)
+            .map(path_label)
+            .unwrap_or_else(|| format!("{} - {} #{}", f.clip, f.node, f.pattern)),
+    };
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt(("window-follow-path", i))
+            .width(190.0)
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(current.is_none(), "None").clicked() && current.is_some() {
+                    acts.push(WindowAct::Follow(i, None));
+                }
+                for opt in paths {
+                    let active = current.is_some_and(|f| {
+                        f.clip == opt.clip && f.node == opt.node && f.pattern == opt.pattern
+                    });
+                    if ui.selectable_label(active, path_label(opt)).clicked() && !active {
+                        let next = match current {
+                            Some(f) => PathFollow {
+                                clip: opt.clip.clone(),
+                                node: opt.node.clone(),
+                                pattern: opt.pattern,
+                                ..f.clone()
+                            },
+                            None => PathFollow {
+                                relative: true,
+                                ..PathFollow::new(opt.clip.clone(), opt.node.clone(), opt.pattern)
+                            },
+                        };
+                        acts.push(WindowAct::Follow(i, Some(next)));
+                    }
+                }
+            });
+        if let Some(f) = current {
+            let mut next = f.clone();
+            let mut dirty = false;
+            dirty |= ui.checkbox(&mut next.on, "On").changed();
+            if dirty {
+                acts.push(WindowAct::Follow(i, Some(next)));
+            }
+        }
+    });
+    if let Some(f) = current {
+        let mut next = f.clone();
+        let mut dirty = false;
+        ui.horizontal(|ui| {
+            dirty |= ui.toggle_value(&mut next.position, "Position").changed();
+            dirty |= ui.toggle_value(&mut next.scale, "Scale").changed();
+            dirty |= ui.toggle_value(&mut next.rotation, "Rotation").changed();
+            dirty |= ui.toggle_value(&mut next.relative, "Relative").changed();
+        });
+        ui.horizontal(|ui| {
+            ui.label("Offset");
+            for v in &mut next.offset {
+                dirty |= ui
+                    .add(
+                        DragValue::new(v)
+                            .speed(0.005)
+                            .range(-10.0..=10.0)
+                            .fixed_decimals(3),
+                    )
+                    .changed();
+            }
+        });
+        if dirty {
+            acts.push(WindowAct::Follow(i, Some(next)));
+        }
     }
 }
 

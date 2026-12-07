@@ -1,6 +1,5 @@
 # Motion tracking
 
-- Paths that a title, a clip or a polygon window follows.
 - Face finds on the GPU, and faces under 10 pixels.
 - Number plates, animals and screens as subjects.
 - Measure the foreground alone at the hard edge of the filter test of Corner Positioning, to check the partial pixel.

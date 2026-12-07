@@ -223,6 +223,7 @@ fn fresh_ids(p: &mut Project, t: &mut crate::model::Timeline) {
             x.from.iter_mut().chain(x.to.iter_mut()).for_each(renamed);
         }
     }
+    super::motion::remap_follows_in_tracks(&mut t.tracks, t.grade.as_mut(), &clips);
     for m in &mut t.markers {
         m.id = p.alloc_marker_id();
     }

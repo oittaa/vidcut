@@ -2959,6 +2959,62 @@ pub fn resolve_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<S
         .ok_or_else(|| Error::not_found(format!("no clip {r}")))
 }
 
+fn resolve_follow_set(
+    p: &Project,
+    s: &crate::request::PathFollowSet,
+    playhead: Option<i64>,
+) -> Result<ops::motion::PathFollowPatch> {
+    let clip = s
+        .clip
+        .as_ref()
+        .map(|c| resolve_clip(p, c, playhead))
+        .transpose()?;
+    let reference = s
+        .reference
+        .as_ref()
+        .map(|o| o.as_ref().map(|t| resolve(p, t, playhead)).transpose())
+        .transpose()?;
+    Ok(ops::motion::PathFollowPatch {
+        on: s.on,
+        clip,
+        node: s.node.clone(),
+        pattern: s.pattern,
+        position: s.position,
+        scale: s.scale,
+        rotation: s.rotation,
+        relative: s.relative,
+        offset: s.offset,
+        reference,
+    })
+}
+
+fn resolve_mask_set(
+    p: &Project,
+    m: &crate::request::EffectMaskSet,
+    playhead: Option<i64>,
+) -> Result<ops::motion::EffectMaskPatch> {
+    let follow = m
+        .follow
+        .as_ref()
+        .map(|o| {
+            o.as_deref()
+                .map(|s| resolve_follow_set(p, s, playhead))
+                .transpose()
+        })
+        .transpose()?;
+    Ok(ops::motion::EffectMaskPatch {
+        on: m.on,
+        shape: m.shape,
+        center: m.center,
+        size: m.size,
+        points: m.points.clone(),
+        rotation: m.rotation,
+        soft: m.soft,
+        invert: m.invert,
+        follow,
+    })
+}
+
 pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<String> {
     if p.tracks.iter().any(|t| t.layer_of(r).is_some()) {
         return Ok(r.clone());
@@ -6860,12 +6916,21 @@ fn edited(
             at,
             dynamic_zoom,
             stabilization,
+            follow,
         } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             let at = match at {
                 Some(t) => Some(resolve(p, t, playhead)?),
                 None => playhead,
             };
+            let follow = follow
+                .as_ref()
+                .map(|o| {
+                    o.as_deref()
+                        .map(|s| resolve_follow_set(p, s, playhead))
+                        .transpose()
+                })
+                .transpose()?;
             let change = ops::picture::PictureChange {
                 dynamic_zoom: *dynamic_zoom,
                 stabilization: *stabilization,
@@ -6894,6 +6959,7 @@ fn edited(
                 composite_mode: *composite_mode,
                 opacity: *opacity,
                 scaling: *scaling,
+                follow,
             };
             ops::picture::set(p, &ids, &change, at)?;
             Value::Null
@@ -7695,11 +7761,20 @@ fn edited(
             inner,
             outer,
             auto_key,
+            follow,
             at,
             frame_mode,
         } => {
             let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
+            let follow = follow
+                .as_ref()
+                .map(|o| {
+                    o.as_deref()
+                        .map(|s| resolve_follow_set(p, s, playhead))
+                        .transpose()
+                })
+                .transpose()?;
             let change = ops::grade_windows::WindowChange {
                 on: *on,
                 name: name.clone(),
@@ -7718,6 +7793,7 @@ fn edited(
                 inner: inner.clone(),
                 outer: outer.clone(),
                 auto_key: *auto_key,
+                follow,
             };
             match frame_mode {
                 true => ops::grade_windows::set_frame(p, &of, (*node, *window), &change, at)?,
@@ -7879,7 +7955,16 @@ fn edited(
                 Some(t) => Some(resolve(p, t, playhead)?),
                 None => playhead,
             };
-            ops::effect::set(p, &id, *effect, change, at)?;
+            let mask = change
+                .mask
+                .as_ref()
+                .map(|o| {
+                    o.as_deref()
+                        .map(|m| resolve_mask_set(p, m, playhead))
+                        .transpose()
+                })
+                .transpose()?;
+            ops::effect::set(p, &id, *effect, change, mask.as_ref(), at)?;
             Value::Null
         }
         Request::EffectsKey {
@@ -10119,6 +10204,12 @@ fn place_imported(
         }
     }
     ops::linked::link_blocks(p, &clips);
+    let renamed_follows: HashMap<String, String> = t
+        .clips
+        .iter()
+        .filter_map(|c| Some((c.id.clone()?, made.get(&c.key)?.0.clone())))
+        .collect();
+    ops::motion::remap_follows(p, &clips, t.grade.is_some(), &renamed_follows);
     if !t.has_audio_tracks {
         let pictures: Vec<String> = clips
             .iter()

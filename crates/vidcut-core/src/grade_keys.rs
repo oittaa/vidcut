@@ -693,6 +693,7 @@ impl GradeWindow {
     pub fn untracked(&self) -> GradeWindow {
         GradeWindow {
             track: None,
+            follow: None,
             moves: Vec::new(),
             keys: Vec::new(),
             auto_key: false,
@@ -730,6 +731,7 @@ impl GradeWindow {
         let to = self.values_mut(key);
         *to = GradeWindow {
             track: to.track.take(),
+            follow: to.follow.take(),
             moves: std::mem::take(&mut to.moves),
             keys: std::mem::take(&mut to.keys),
             auto_key: to.auto_key,
@@ -758,6 +760,7 @@ impl GradeWindow {
     pub fn held_at(&self, frame: i64) -> GradeWindow {
         GradeWindow {
             track: self.track.clone(),
+            follow: self.follow.clone(),
             moves: self.moves.clone(),
             ..self.changed_at(frame).untracked()
         }
@@ -766,6 +769,7 @@ impl GradeWindow {
     pub fn frozen_at(&self, frame: i64) -> GradeWindow {
         GradeWindow {
             track: self.track.clone(),
+            follow: self.follow.clone(),
             moves: self.moves.clone(),
             ..self.at(frame as f64).untracked()
         }
@@ -953,6 +957,7 @@ impl GradeWindow {
             rotate: one(self.rotate, to.rotate),
             opacity: one(self.opacity, to.opacity),
             track: self.track.clone(),
+            follow: self.follow.clone(),
             moves: self.moves.clone(),
             keys: self.keys.clone(),
             auto_key: self.auto_key,
@@ -1063,6 +1068,7 @@ impl GradeWindow {
             rotate: one(self.rotate, was.rotate, now.rotate),
             opacity: one(self.opacity, was.opacity, now.opacity),
             track: self.track.clone(),
+            follow: self.follow.clone(),
             moves: self.moves.clone(),
             keys: self.keys.clone(),
             auto_key: self.auto_key,
@@ -1584,9 +1590,10 @@ impl Grade {
     }
 
     pub fn is_tracked(&self) -> bool {
-        (self.nodes.iter())
-            .any(|d| (d.windows.iter()).any(|w| w.track.is_some() || !w.moves.is_empty()))
-            || self.layers.iter().any(Grade::is_tracked)
+        (self.nodes.iter()).any(|d| {
+            (d.windows.iter())
+                .any(|w| w.track.is_some() || w.follow.is_some() || !w.moves.is_empty())
+        }) || self.layers.iter().any(Grade::is_tracked)
     }
 
     pub fn at(&self, frame: f64) -> Cow<'_, Grade> {

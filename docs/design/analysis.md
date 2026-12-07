@@ -293,6 +293,19 @@ flowchart TD
 - In a GUI, `Live::measuring` measures first (`editor::track_looks`). Headless, `work_first` measures on `vidcut-subjects`.
 - The model file is `catalog::VITTRACK_ONNX`. `tracking::get_ready` fetches it when the request has `download`.
 
+### Following paths
+
+- A `PathFollow` binds a clip picture (`Picture.follow`), a clip effect mask (`EffectMask.follow`), or a grade window (`GradeWindow.follow`) to a `Tracker` pattern.
+- `render::resolve_follow` projects each sample of the source `MotionPath` through the source clip's placement (`Placing`) into timeline poses (`FollowedPath`, `FollowPose`).
+  - Tracked paths (`MotionPath.tracked`) hold their nearest pose outside the span. Detection paths from `motion.find` return no pose outside the span.
+  - `render::attach_follows` resolves follows over the piece span into `Placed.follow`, `Placed.effect_follows`, and clip grades during plan building.
+  - `render::resolve_grade_follows` resolves `GradeWindow.follow` into `WindowTrack` matrices and maps clip windows through `place::window_back`.
+  - `render::follow_for` and `render::window_follow_matrix` resolve one frame at a time for viewer overlays (`placing`, `window_overlay`).
+- `place::level` chains `Placed::follow_back` ahead of the clip transform. Thus titles, clips, generators, and compound clips follow paths through one path.
+- `Shaping::of_effect_mask` turns `EffectMask` and its `FollowedPath` into a `Shaping` on `Working.masks`. When an active follow has no pose or cannot resolve, it emits no figures.
+- `ops::motion::apply_follow` refuses self-follows and loops on `Picture.follow`. `ops::motion::tracker_renamed`, `ops::motion::tracker_removed`, and `ops::motion::pattern_removed` keep references valid, including color groups.
+- `ops::motion::remap_follows`, `ops::motion::remap_follows_in_tracks`, and `ops::motion::retarget_split` update `PathFollow.clip` on OpenTimelineIO imports, splits, duplicates, and compound break-aparts.
+
 ## Stabilization
 
 - `picture.stabilize` measures the motion of the camera, and the core decides the correction ([spec](../spec/framing.md#827-stabilization-pp-295-737738-769-923924-12091210-35023503)).
