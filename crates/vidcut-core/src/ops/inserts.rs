@@ -5,11 +5,13 @@ use crate::request::{AudioPluginSet, NoiseReductionSet, ReverbSet};
 
 pub const INSERTS_MOST: usize = 6;
 pub const FORGOTTEN_DB: f64 = 120.0;
+pub const PLUGIN_MEMORY_SECS: f64 = 2.0;
 
 pub fn memory_secs(i: &Insert) -> f64 {
     match i {
         Insert::NoiseReduction(n) => crate::noise_reduction::memory_secs(n, FORGOTTEN_DB),
         Insert::Reverb(r) => crate::reverb::memory_secs(r, FORGOTTEN_DB),
+        Insert::Plugin(p) if p.on => PLUGIN_MEMORY_SECS,
         Insert::Plugin(_) => 0.0,
     }
 }
@@ -264,4 +266,23 @@ pub fn moved(
         sound_track(p, track)?.inserts.remove(k);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::model::{AudioPlugin, Insert, PluginFormat};
+
+    use super::memory_secs;
+
+    #[test]
+    fn enabled_plugin_insert_requests_tail_preroll_and_bypassed_does_not() {
+        let mut plug = AudioPlugin::new(
+            PluginFormat::Vst3,
+            "00000000000000000000000000000001",
+            "Rev",
+        );
+        assert_eq!(memory_secs(&Insert::Plugin(plug.clone())), 2.0);
+        plug.on = false;
+        assert_eq!(memory_secs(&Insert::Plugin(plug)), 0.0);
+    }
 }

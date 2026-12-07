@@ -2079,11 +2079,15 @@ impl Vst3Instance {
         self.format_param(id, value)
     }
 
-    pub(crate) fn take_editor_edits(&mut self) -> Vec<(u32, f64, String)> {
-        let raw = self
+    pub(crate) fn take_editor_edits(&mut self) -> (Vec<(u32, f64, String)>, bool) {
+        let (raw, restarted) = self
             .inbox
             .lock()
-            .map(|mut g| std::mem::take(&mut g.edits))
+            .map(|mut g| {
+                let edits = std::mem::take(&mut g.edits);
+                let restarted = std::mem::take(&mut g.restarted);
+                (edits, restarted)
+            })
             .unwrap_or_default();
         let mut out = Vec::new();
         for (id, value) in raw {
@@ -2092,7 +2096,14 @@ impl Vst3Instance {
             let display = self.format_param(id, value);
             out.push((id, value, display));
         }
-        out
+        if restarted {
+            for (id, value, display) in self.param_values() {
+                let value = value.clamp(0.0, 1.0);
+                self.param_changes.push(id, value);
+                out.push((id, value, display));
+            }
+        }
+        (out, restarted)
     }
 
     pub(crate) fn get_state(&self) -> Vec<u8> {
@@ -2333,5 +2344,28 @@ impl Drop for Vst3Instance {
             com_release(self.handler as *mut c_void);
             com_release(self.host_app as *mut c_void);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::c_void;
+    use std::sync::{Arc, Mutex};
+
+    use super::{ComponentHandler, HandlerInbox, com_release, handler_restart_component};
+
+    #[test]
+    fn restart_component_marks_handler_inbox_and_clears_on_take() {
+        let inbox = Arc::new(Mutex::new(HandlerInbox::default()));
+        let handler = ComponentHandler::new(Arc::clone(&inbox));
+        // SAFETY: invoking our own COM `IComponentHandler::restartComponent` on a live handler.
+        unsafe {
+            handler_restart_component(handler as *mut c_void, 0);
+            com_release(handler as *mut c_void);
+        }
+        let first = std::mem::take(&mut inbox.lock().unwrap().restarted);
+        let second = std::mem::take(&mut inbox.lock().unwrap().restarted);
+        assert!(first);
+        assert!(!second);
     }
 }

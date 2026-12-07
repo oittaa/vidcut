@@ -851,7 +851,9 @@ impl Workspace {
                                             d.spec.params.insert(p.id, val);
                                             d.dirty_params.insert(p.id, val);
                                             live_edits.push((p.id, val));
-                                            if p.step_count == 1 {
+                                            if p.step_count == 1
+                                                || (!resp.dragged() && !resp.drag_stopped())
+                                            {
                                                 finished_drag = true;
                                             }
                                         }
@@ -920,6 +922,8 @@ impl Workspace {
         }
         if finished_drag && !d.dirty_params.is_empty() {
             let params = std::mem::take(&mut d.dirty_params);
+            d.dirty_state = None;
+            d.last_edit = None;
             if !d.faulted
                 && let Some(tx) = &d.cmd_tx
             {

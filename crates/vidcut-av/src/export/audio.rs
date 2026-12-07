@@ -1089,6 +1089,7 @@ struct Lane {
     reverb: Option<Reverberator>,
     plugins: Vec<(AudioPlugin, HostedPlugin)>,
     plugin_format: (u32, u16),
+    plugin_fed: i64,
     unheard: Option<String>,
     dip: Option<Arc<Dip>>,
     at: i64,
@@ -1118,6 +1119,7 @@ impl Lane {
             reverb: None,
             plugins: Vec::new(),
             plugin_format: (0, 0),
+            plugin_fed: 0,
             unheard: None,
             dip: None,
             at: 0,
@@ -1142,6 +1144,8 @@ impl Lane {
                 if old_spec != next {
                     if !host.update(next) {
                         *host = HostedPlugin::open(next, rate, channels, PLUGIN_MAX_BLOCK);
+                    } else if reset {
+                        host.reset();
                     }
                     *old_spec = next.clone();
                 } else if reset {
@@ -1238,12 +1242,14 @@ impl Lane {
             if left < n {
                 self.piece = i;
                 self.pos = left;
+                self.plugin_fed = left;
                 return;
             }
             left -= n;
         }
         self.piece = self.pieces.len();
         self.pos = 0;
+        self.plugin_fed = 0;
     }
 
     fn mix_into(&mut self, out: &mut [f32], rate: u32, mask: u64) -> Result<()> {
@@ -1393,6 +1399,7 @@ impl Lane {
                     self.reverb = reverb
                         .as_deref()
                         .and_then(|r| Reverberator::new(*r, rate, channels));
+                    self.plugin_fed = self.pos;
                     self.sync_plugins(plugins, rate, channels, true);
                     self.started = true;
                 }
@@ -1407,43 +1414,90 @@ impl Lane {
                 if opens {
                     self.sync_plugins(plugins, rate, channels, false);
                 }
-                self.scratch.clear();
+                let after = self.pieces.get(self.piece + 1);
+                let next_continues = after.is_some_and(|n| {
+                    matches!(n, AudioPiece::Source { opens: false, .. })
+                        && plays_on(&piece, n)
+                        && isolation_of(n) == *isolation
+                        && leveler_of(n) == leveler.as_deref().copied()
+                        && noise_of(n) == noise_reduction.as_deref().copied()
+                        && reverb_of(n) == reverb.as_deref().copied()
+                        && plugins_of(n) == plugins.as_ref()
+                });
                 let source = self.source.as_mut().expect("open");
-                let (isolator, paced) = (&mut self.isolator, &mut self.paced);
-                let mut read = |n: usize, out: &mut Vec<f32>| -> Result<()> {
-                    match (isolator.as_mut(), paced.as_mut()) {
-                        (Some(iso), Some(paced)) => {
-                            iso.read(n, out, |n, out| paced.read(source, n, out))
+                let (
+                    isolator,
+                    paced,
+                    denoiser,
+                    leveler_fx,
+                    reverb_fx,
+                    filter_fx,
+                    dynamics_fx,
+                    plugin_fed,
+                ) = (
+                    &mut self.isolator,
+                    &mut self.paced,
+                    &mut self.denoiser,
+                    &mut self.leveler,
+                    &mut self.reverb,
+                    &mut self.filter,
+                    &mut self.dynamics,
+                    &mut self.plugin_fed,
+                );
+                let mut pre_plugins = |hop: usize, part: &mut Vec<f32>| -> Result<()> {
+                    let live = if next_continues {
+                        hop
+                    } else {
+                        hop.min((len - *plugin_fed).max(0) as usize)
+                    };
+                    part.clear();
+                    if live > 0 {
+                        let mut read = |m: usize, dst: &mut Vec<f32>| -> Result<()> {
+                            match (isolator.as_mut(), paced.as_mut()) {
+                                (Some(iso), Some(paced)) => {
+                                    iso.read(m, dst, |m, dst| paced.read(source, m, dst))
+                                }
+                                (Some(iso), None) => iso.read(m, dst, |m, dst| source.read(m, dst)),
+                                (None, Some(paced)) => paced.read(source, m, dst),
+                                (None, None) => source.read(m, dst),
+                            }
+                        };
+                        let mut clean = |m: usize, dst: &mut Vec<f32>| -> Result<()> {
+                            match denoiser.as_mut() {
+                                Some(d) => d.read(m, dst, &mut read),
+                                None => read(m, dst),
+                            }
+                        };
+                        match leveler_fx.as_mut() {
+                            Some(leveler) => leveler.read(live, part, clean)?,
+                            None => clean(live, part)?,
                         }
-                        (Some(iso), None) => iso.read(n, out, |n, out| source.read(n, out)),
-                        (None, Some(paced)) => paced.read(source, n, out),
-                        (None, None) => source.read(n, out),
+                        part.resize(live * ch, 0.0);
+                        if let Some(reverb) = reverb_fx.as_mut() {
+                            reverb.run(&mut part[..live * ch]);
+                        }
+                        if let Some(filter) = filter_fx.as_mut() {
+                            filter.run(&mut part[..live * ch]);
+                        }
+                        if let Some((_, dynamics)) = dynamics_fx.as_mut() {
+                            dynamics.run(&mut part[..live * ch]);
+                        }
+                        *plugin_fed += live as i64;
                     }
-                };
-                let denoiser = &mut self.denoiser;
-                let mut clean = |n: usize, out: &mut Vec<f32>| -> Result<()> {
-                    match denoiser.as_mut() {
-                        Some(d) => d.read(n, out, &mut read),
-                        None => read(n, out),
+                    if live < hop {
+                        part.resize(hop * ch, 0.0);
                     }
+                    Ok(())
                 };
-                match self.leveler.as_mut() {
-                    Some(leveler) => leveler.read(take, &mut self.scratch, clean)?,
-                    None => clean(take, &mut self.scratch)?,
-                }
-                if let Some(reverb) = self.reverb.as_mut() {
-                    reverb.run(&mut self.scratch[..take * ch]);
-                }
-                if let Some(filter) = self.filter.as_mut() {
-                    filter.run(&mut self.scratch[..take * ch]);
-                }
-                if let Some((_, dynamics)) = self.dynamics.as_mut() {
-                    dynamics.run(&mut self.scratch[..take * ch]);
-                }
-                for (_, plugin) in &mut self.plugins {
-                    plugin.process(&mut self.scratch[..take * ch]);
-                    if let Some(msg) = plugin.take_warning() {
-                        self.unheard.get_or_insert(msg);
+                self.scratch.clear();
+                if self.plugins.is_empty() {
+                    pre_plugins(take, &mut self.scratch)?;
+                } else {
+                    run_clip_plugins(&mut self.plugins, take, &mut self.scratch, &mut pre_plugins)?;
+                    for (_, plugin) in &mut self.plugins {
+                        if let Some(msg) = plugin.take_warning() {
+                            self.unheard.get_or_insert(msg);
+                        }
                     }
                 }
                 let trim = if self.bused { 1.0 } else { self.trim };
@@ -1506,6 +1560,7 @@ impl Lane {
             if self.pos >= len {
                 self.piece += 1;
                 self.pos = 0;
+                self.plugin_fed = (self.plugin_fed - len).max(0);
             }
         }
         Ok(())
@@ -1561,6 +1616,18 @@ fn plugins_of(piece: &AudioPiece) -> &[AudioPlugin] {
         AudioPiece::Source { plugins, .. } => plugins,
         AudioPiece::Silence { .. } => &[],
     }
+}
+
+fn run_clip_plugins(
+    plugins: &mut [(AudioPlugin, HostedPlugin)],
+    n: usize,
+    out: &mut Vec<f32>,
+    pull: &mut impl FnMut(usize, &mut Vec<f32>) -> Result<()>,
+) -> Result<()> {
+    let Some(((_, last), rest)) = plugins.split_last_mut() else {
+        return pull(n, out);
+    };
+    last.read(n, out, |hop, part| run_clip_plugins(rest, hop, part, pull))
 }
 
 fn isolation_of(piece: &AudioPiece) -> Option<f64> {
@@ -1772,7 +1839,11 @@ impl Inserted {
     }
 
     fn reads_ahead(&self) -> bool {
-        matches!(self.run, Some(Fx::Denoise(_)))
+        match &self.run {
+            Some(Fx::Denoise(_)) => true,
+            Some(Fx::Plugin(p)) => p.latency_samples() > 0,
+            _ => false,
+        }
     }
 }
 
@@ -2101,13 +2172,7 @@ impl Feed<'_> {
                 out.extend(part);
                 Ok(())
             }
-            Some(Fx::Plugin(p)) => {
-                let mut part = Vec::new();
-                self.inserted(b, rest, n, &mut part)?;
-                p.process(&mut part);
-                out.extend(part);
-                Ok(())
-            }
+            Some(Fx::Plugin(p)) => p.read(n, out, |hop, part| self.inserted(b, rest, hop, part)),
             None => self.inserted(b, rest, n, out),
         }
     }
@@ -3006,37 +3071,94 @@ mod tests {
 
     #[test]
     fn missing_clip_and_insert_plugins_bypass_dry_and_report_unheard() {
+        crate::plugins::with_test_catalog(vidcut_core::plugins::PluginCatalog::default(), || {
+            let dir = tempfile::tempdir().unwrap();
+            let src = dir.path().join("tone.wav");
+            wav(&src, 2, 0.25);
+            let missing = vidcut_core::model::AudioPlugin::new(
+                vidcut_core::model::PluginFormat::Clap,
+                "missing.plugin.id",
+                "Missing FX",
+            );
+            let clip_piece: AudioPiece = serde_json::from_value(serde_json::json!({
+                "kind": "source",
+                "media": "m",
+                "path": src,
+                "stream": 0,
+                "origin": 0.0,
+                "source_sample": 0,
+                "samples": 512,
+                "gain_db": 0.0,
+                "plugins": [missing],
+            }))
+            .unwrap();
+            let strip = Strip {
+                lanes: vec![0],
+                into: None,
+                leveler: None,
+                inserts: vec![vidcut_core::model::Insert::Plugin(
+                    vidcut_core::model::AudioPlugin::new(
+                        vidcut_core::model::PluginFormat::Clap,
+                        "missing.insert.id",
+                        "Missing Insert",
+                    ),
+                )],
+                dynamics: None,
+                key: None,
+                equalizer: None,
+                pan: 0.0,
+                law: PanLaw::Stereo,
+                gain_db: 0.0,
+                format: Some(TrackFormat::Stereo),
+                outputs: vec![],
+                sends: vec![],
+                muted: false,
+                fader: None,
+                pan_curve: None,
+                mute: None,
+            };
+            let mut dry = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0);
+            let dry_out = dry.read(512).unwrap();
+            let mut mix = AudioMix::new(&[vec![clip_piece]], RATE, 2, 0).bused(&[strip]);
+            let wet_out = mix.read(512).unwrap();
+            assert_eq!(wet_out, dry_out);
+            let w1 = mix.unheard().unwrap();
+            let w2 = mix.unheard().unwrap();
+            assert!(w1.contains("Missing FX"));
+            assert!(w2.contains("Missing Insert"));
+            assert_eq!(mix.unheard(), None);
+        });
+    }
+
+    #[test]
+    fn track_insert_plugin_lookahead_stays_aligned_with_dry_track() {
         let dir = tempfile::tempdir().unwrap();
-        let src = dir.path().join("tone.wav");
-        wav(&src, 2, 0.25);
-        let missing = vidcut_core::model::AudioPlugin::new(
-            vidcut_core::model::PluginFormat::Clap,
-            "missing.plugin.id",
-            "Missing FX",
-        );
-        let clip_piece: AudioPiece = serde_json::from_value(serde_json::json!({
-            "kind": "source",
-            "media": "m",
-            "path": src,
-            "stream": 0,
-            "origin": 0.0,
-            "source_sample": 0,
-            "samples": 512,
-            "gain_db": 0.0,
-            "plugins": [missing],
-        }))
-        .unwrap();
+        let src = dir.path().join("impulse.wav");
+        let data = RATE * 2 * 2;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&RATE.to_le_bytes());
+        b.extend_from_slice(&(RATE * 4).to_le_bytes());
+        b.extend_from_slice(&4u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data.to_le_bytes());
+        for i in 0..RATE {
+            let v: i16 = if i == 100 { 16_384 } else { 0 };
+            b.extend_from_slice(&v.to_le_bytes());
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        std::fs::write(&src, b).unwrap();
         let strip = Strip {
             lanes: vec![0],
             into: None,
             leveler: None,
-            inserts: vec![vidcut_core::model::Insert::Plugin(
-                vidcut_core::model::AudioPlugin::new(
-                    vidcut_core::model::PluginFormat::Clap,
-                    "missing.insert.id",
-                    "Missing Insert",
-                ),
-            )],
+            inserts: Vec::new(),
             dynamics: None,
             key: None,
             equalizer: None,
@@ -3051,15 +3173,28 @@ mod tests {
             pan_curve: None,
             mute: None,
         };
-        let mut dry = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0);
-        let dry_out = dry.read(512).unwrap();
-        let mut mix = AudioMix::new(&[vec![clip_piece]], RATE, 2, 0).bused(&[strip]);
-        let wet_out = mix.read(512).unwrap();
-        assert_eq!(wet_out, dry_out);
-        let w1 = mix.unheard().unwrap();
-        let w2 = mix.unheard().unwrap();
-        assert!(w1.contains("Missing FX"));
-        assert!(w2.contains("Missing Insert"));
-        assert_eq!(mix.unheard(), None);
+        let mut mix = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0).bused(&[strip]);
+        mix.strips[0].inserts.push(super::Inserted {
+            settings: vidcut_core::model::Insert::Plugin(vidcut_core::model::AudioPlugin::new(
+                vidcut_core::model::PluginFormat::Clap,
+                "test.delay",
+                "Delay",
+            )),
+            rate: RATE,
+            channels: 2,
+            run: Some(super::Fx::Plugin(Box::new(
+                crate::plugins::HostedPlugin::test_delay(64, 2),
+            ))),
+        });
+        let out = mix.read(512).unwrap();
+        let peak_frame = out
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1[0].abs().total_cmp(&b.1[0].abs()))
+            .unwrap()
+            .0;
+        assert_eq!(peak_frame, 100);
     }
 }

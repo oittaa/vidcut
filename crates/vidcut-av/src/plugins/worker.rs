@@ -250,10 +250,10 @@ impl LocalPlugin {
         }
     }
 
-    fn take_editor_edits(&mut self) -> Vec<(u32, f64, String)> {
+    fn take_editor_edits(&mut self) -> (Vec<(u32, f64, String)>, bool) {
         match self {
             Self::Vst3(v) => v.take_editor_edits(),
-            Self::Clap(_) | Self::Au(_) => Vec::new(),
+            Self::Clap(_) | Self::Au(_) => (Vec::new(), false),
         }
     }
 }
@@ -502,8 +502,8 @@ pub fn run_host_worker() -> Result<()> {
                     {
                         editor = None;
                     }
-                    let edits = p.take_editor_edits();
-                    let state = if !edits.is_empty() {
+                    let (edits, restarted) = p.take_editor_edits();
+                    let state = if !edits.is_empty() || restarted {
                         let raw = p.get_state();
                         (!raw.is_empty()).then(|| encode_base64(&raw))
                     } else {

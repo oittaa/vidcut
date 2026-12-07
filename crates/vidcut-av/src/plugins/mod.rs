@@ -80,6 +80,25 @@ static PREFS: Mutex<ScanConfig> = Mutex::new(ScanConfig {
     disabled: Vec::new(),
 });
 
+#[cfg(test)]
+thread_local! {
+    static TEST_CATALOG: std::cell::RefCell<Option<PluginCatalog>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_test_catalog<R>(cat: PluginCatalog, f: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_CATALOG.with(|cell| *cell.borrow_mut() = None);
+        }
+    }
+    TEST_CATALOG.with(|cell| *cell.borrow_mut() = Some(cat));
+    let _reset = Reset;
+    f()
+}
+
 pub fn set_config(config: ScanConfig) {
     if let Ok(mut guard) = PREFS.lock() {
         *guard = config;
@@ -91,6 +110,10 @@ pub fn current_config() -> ScanConfig {
 }
 
 pub fn catalog() -> PluginCatalog {
+    #[cfg(test)]
+    if let Some(cat) = TEST_CATALOG.with(|cell| cell.borrow().clone()) {
+        return cat;
+    }
     let mut guard = CATALOG.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(cat) = guard.get(&()) {
         return cat.clone();
@@ -291,6 +314,8 @@ pub fn scan_catalog(config: &ScanConfig, force_rescan: bool) -> PluginCatalog {
 enum Backend {
     Remote(Box<worker::RemotePlugin>),
     Local(worker::LocalPlugin),
+    #[cfg(test)]
+    Delay(std::collections::VecDeque<f32>),
 }
 
 #[derive(Debug, Clone)]
@@ -308,6 +333,7 @@ pub struct HostedPlugin {
     backend: Option<Backend>,
     params: Vec<PluginParamInfo>,
     latency_samples: u32,
+    pending_skip: usize,
     tail_samples: u32,
     has_editor: bool,
     faulted: Option<String>,
@@ -430,6 +456,7 @@ impl HostedPlugin {
             backend: Some(backend),
             params,
             latency_samples,
+            pending_skip: latency_samples as usize,
             tail_samples,
             has_editor,
             faulted: None,
@@ -454,9 +481,31 @@ impl HostedPlugin {
             backend: None,
             params: Vec::new(),
             latency_samples: 0,
+            pending_skip: 0,
             tail_samples: 0,
             has_editor: false,
             faulted: Some(reason),
+            warned: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_delay(latency_samples: u32, channels: u16) -> Self {
+        let ch = channels.max(1);
+        let queue =
+            std::iter::repeat_n(0.0f32, latency_samples as usize * usize::from(ch)).collect();
+        Self {
+            name: "Delay".into(),
+            spec: AudioPlugin::new(PluginFormat::Clap, "test.delay", "Delay"),
+            channels: ch,
+            max_block: 512,
+            backend: Some(Backend::Delay(queue)),
+            params: Vec::new(),
+            latency_samples,
+            pending_skip: latency_samples as usize,
+            tail_samples: 0,
+            has_editor: false,
+            faulted: None,
             warned: false,
         }
     }
@@ -559,6 +608,8 @@ impl HostedPlugin {
                     (id, v, disp)
                 })
                 .collect(),
+            #[cfg(test)]
+            Backend::Delay(_) => Vec::new(),
         }
     }
 
@@ -575,6 +626,8 @@ impl HostedPlugin {
                 }
             },
             Backend::Local(l) => l.param_values(),
+            #[cfg(test)]
+            Backend::Delay(_) => Vec::new(),
         }
     }
 
@@ -589,6 +642,8 @@ impl HostedPlugin {
                 }
             }
             Backend::Local(l) => l.set_state(bytes),
+            #[cfg(test)]
+            Backend::Delay(_) => {}
         }
     }
 
@@ -605,10 +660,17 @@ impl HostedPlugin {
                 }
             },
             Backend::Local(l) => l.get_state(),
+            #[cfg(test)]
+            Backend::Delay(_) => Vec::new(),
         }
     }
 
     pub fn reset(&mut self) {
+        self.pending_skip = if self.backend.is_some() {
+            self.latency_samples as usize
+        } else {
+            0
+        };
         let Some(backend) = self.backend.as_mut() else {
             return;
         };
@@ -619,7 +681,46 @@ impl HostedPlugin {
                 }
             }
             Backend::Local(l) => l.reset(),
+            #[cfg(test)]
+            Backend::Delay(q) => {
+                q.clear();
+                q.extend(std::iter::repeat_n(
+                    0.0f32,
+                    self.latency_samples as usize * usize::from(self.channels.max(1)),
+                ));
+            }
         }
+    }
+
+    pub fn read(
+        &mut self,
+        n: usize,
+        out: &mut Vec<f32>,
+        mut pull: impl FnMut(usize, &mut Vec<f32>) -> crate::error::Result<()>,
+    ) -> crate::error::Result<()> {
+        if n == 0 {
+            return Ok(());
+        }
+        let ch = usize::from(self.channels.max(1));
+        let skip = if self.backend.is_some() {
+            self.pending_skip
+        } else {
+            0
+        };
+        let total = n + skip;
+        let mut buf = Vec::with_capacity(total * ch);
+        pull(total, &mut buf)?;
+        buf.resize(total * ch, 0.0);
+        if self.backend.is_some() {
+            self.process(&mut buf);
+        }
+        self.pending_skip = 0;
+        if self.backend.is_some() {
+            out.extend_from_slice(&buf[skip * ch..]);
+        } else {
+            out.extend_from_slice(&buf[..n * ch]);
+        }
+        Ok(())
     }
 
     pub fn process(&mut self, interleaved: &mut [f32]) {
@@ -639,6 +740,13 @@ impl HostedPlugin {
                     }
                 }
                 Backend::Local(l) => l.process(chunk),
+                #[cfg(test)]
+                Backend::Delay(q) => {
+                    for s in chunk.iter_mut() {
+                        q.push_back(*s);
+                        *s = q.pop_front().unwrap_or(0.0);
+                    }
+                }
             }
         }
     }
@@ -691,6 +799,7 @@ impl HostedPlugin {
 
     fn fail(&mut self, why: String) {
         self.backend = None;
+        self.pending_skip = 0;
         self.faulted = Some(format!(
             "Audio plugin '{}' crashed and was bypassed: {why}",
             self.name
@@ -776,5 +885,29 @@ mod tests {
                     .contains("is disabled in Preferences")
             );
         }
+    }
+
+    #[test]
+    fn hosted_plugin_read_compensates_lookahead_latency_to_exact_sample() {
+        let mut host = HostedPlugin::test_delay(64, 2);
+        let mut src_pos = 0usize;
+        let mut pull = |frames: usize, dst: &mut Vec<f32>| -> crate::error::Result<()> {
+            for i in 0..frames {
+                let f = src_pos + i;
+                let s = if f == 10 || f == 300 { 1.0f32 } else { 0.0f32 };
+                dst.push(s);
+                dst.push(s);
+            }
+            src_pos += frames;
+            Ok(())
+        };
+        let mut out = Vec::new();
+        host.read(256, &mut out, &mut pull).unwrap();
+        host.read(256, &mut out, &mut pull).unwrap();
+        assert_eq!(out.len(), 512 * 2);
+        assert_eq!(out[10 * 2], 1.0);
+        assert_eq!(out[300 * 2], 1.0);
+        let non_zero: usize = out.iter().filter(|&&x| x != 0.0).count();
+        assert_eq!(non_zero, 4);
     }
 }
