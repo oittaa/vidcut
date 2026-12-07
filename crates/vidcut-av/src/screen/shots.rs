@@ -68,6 +68,7 @@ struct Room {
     own: Texture,
     scratch: [Texture; 2],
     spare: Spare,
+    storage: blur::StoragePool,
 }
 
 struct Atlas {
@@ -141,6 +142,7 @@ impl Shots {
                 own: Texture::new(gpu, (w, h)),
                 scratch: [Texture::new(gpu, (w, h)), Texture::new(gpu, (w, h))],
                 spare: Spare::default(),
+                storage: blur::StoragePool::default(),
             });
         }
         let room = self.room.as_mut().expect("made above");
@@ -165,7 +167,7 @@ impl Shots {
         let places: Vec<(u32, u32)> = (0..count)
             .map(|i| ((i % COLUMNS) * w, (i / COLUMNS) * h))
             .collect();
-        let room_parts = (&room.scratch, &mut room.spare, mattes);
+        let room_parts = (&room.scratch, &mut room.spare, mattes, &mut room.storage);
         let into = (&atlas.wide.texture, &places[..]);
         let back = shot_back(fit, source.frame, source.aspect);
         let how = (&graded, &back, source.frame);
@@ -179,6 +181,12 @@ impl Shots {
         self.cells = (graded.taps.iter().zip(&places))
             .map(|(t, &(x, y))| (t.node, [x, y, w, h]))
             .collect();
+    }
+
+    pub(super) fn submitted(&mut self) {
+        if let Some(room) = self.room.as_mut() {
+            room.storage.reset();
+        }
     }
 
     pub(super) fn settle(&mut self) {
