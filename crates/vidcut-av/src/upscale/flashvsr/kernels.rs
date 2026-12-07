@@ -15,8 +15,94 @@ pub(super) struct Norm<'a> {
     pub(super) first: u32,
 }
 
+const NORM_REDUCE: &str = r#"var<workgroup> red: array<f32, 256>;
+
+fn total(li: u32, v: f32) -> f32 {
+    red[li] = v;
+    workgroupBarrier();
+    for (var s = 128u; s > 0u; s = s / 2u) {
+        if (li < s) {
+            red[li] += red[li + s];
+        }
+        workgroupBarrier();
+    }
+    let t = red[0];
+    workgroupBarrier();
+    return t;
+}"#;
+
+fn norm_source(chan: bool) -> String {
+    let (header, body) = if chan {
+        (
+            r#"struct P { rows: u32, c: u32, base: u32, pad: u32 }
+@group(0) @binding(0) var<uniform> p: P;
+@group(0) @binding(1) var<storage, read> x: array<f32>;
+@group(0) @binding(2) var<storage, read> w: array<f32>;
+@group(0) @binding(3) var<storage, read_write> dst: array<u32>;"#,
+            r#"    let base = r * p.c;
+    var ss = 0.0;
+    for (var i = li; i < p.c; i += 256u) {
+        let v = x[base + i];
+        ss += v * v;
+    }
+    let norm = sqrt(total(li, ss));
+    let scale = sqrt(f32(p.c)) / max(norm, 1e-12);
+    for (var i = li; i < p.c / 2u; i += 256u) {
+        let a = x[base + i * 2u] * scale * w[i * 2u];
+        let b = x[base + i * 2u + 1u] * scale * w[i * 2u + 1u];
+        let v = vec2<f32>(a, b);
+        dst[p.base + base / 2u + i] = pack2x16float(v / (1.0 + exp(-v)));
+    }"#,
+        )
+    } else {
+        (
+            r#"struct P { rows: u32, first: u32, eps: f32, pad: u32 }
+@group(0) @binding(0) var<uniform> p: P;
+@group(0) @binding(1) var<storage, read> x: array<f32>;
+@group(0) @binding(2) var<storage, read> mul: array<f32>;
+@group(0) @binding(3) var<storage, read> add: array<f32>;
+@group(0) @binding(4) var<storage, read_write> dst: array<u32>;
+
+const D: u32 = 1536u;"#,
+            r#"    let base = (p.first + r) * D;
+    var s = 0.0;
+    for (var j = 0u; j < 6u; j++) {
+        s += x[base + li + j * 256u];
+    }
+    let mean = total(li, s) / f32(D);
+    var q = 0.0;
+    for (var j = 0u; j < 6u; j++) {
+        let d = x[base + li + j * 256u] - mean;
+        q += d * d;
+    }
+    let rstd = inverseSqrt(total(li, q) / f32(D) + p.eps);
+    for (var j = 0u; j < 3u; j++) {
+        let c = (li + j * 256u) * 2u;
+        let a = (x[base + c] - mean) * rstd * mul[c] + add[c];
+        let b = (x[base + c + 1u] - mean) * rstd * mul[c + 1u] + add[c + 1u];
+        dst[r * (D / 2u) + c / 2u] = pack2x16float(vec2<f32>(a, b));
+    }"#,
+        )
+    };
+    format!(
+        r#"{header}
+
+{NORM_REDUCE}
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nwg: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+    let r = wg.x + wg.y * nwg.x;
+    if (r >= p.rows) {{
+        return;
+    }}
+{body}
+}}
+"#
+    )
+}
+
 pub(super) fn layer_norm(gpu: &Gpu, pass: &mut wgpu::ComputePass, n: &Norm) {
-    let pipe = gpu.pipe("layernorm", || include_str!("layernorm.wgsl").into());
+    let pipe = gpu.pipe("layernorm", || norm_source(false));
     let p = gpu.uniform(&[n.rows, n.first, EPS.to_bits(), 0]);
     gpu.dispatch(pass, &pipe, p, &[n.x, n.mul, n.add, n.out], n.rows);
 }
@@ -44,7 +130,7 @@ pub(super) fn chan_norm(
     c: u32,
     base: u32,
 ) {
-    let pipe = gpu.pipe("channorm", || include_str!("channorm.wgsl").into());
+    let pipe = gpu.pipe("channorm", || norm_source(true));
     let p = gpu.uniform(&[count, c, base, 0]);
     gpu.dispatch(pass, &pipe, p, &[x, weight, out], count);
 }
@@ -382,306 +468,133 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nwg: vec3
     )
 }
 
-fn attend_coop16_wide_source() -> String {
-    let mut rescale = String::new();
-    let mut mix_v = String::new();
-    let mut store = String::new();
-    for p in 0..2u32 {
-        let tail = if p == 0 {
-            "            workgroupBarrier();\n"
-        } else {
-            ""
-        };
-        rescale += &format!(
-            r#"            coopStoreT(o_{p}, &ss[sg * 256u], 16u);
-            workgroupBarrier();
-            for (var idx = lane; idx < 256u; idx += 32u) {{
-                ss[sg * 256u + idx] *= scorr[sg_m * 16u + idx / 16u];
-            }}
-            workgroupBarrier();
-            o_{p} = coopLoadT<coop_mat16x16<f32, C>>(&ss[sg * 256u], 16u);
-{tail}"#
-        );
-        mix_v += &format!(
-            "                let vb_{p} = coopLoadT<coop_mat16x16<f16, B>>(&skv[ks * SV_STR + (sg_n * 2u + {p}u) * 16u], SV_STR);\n\
-             o_{p} = coopMultiplyAdd(pa, vb_{p}, o_{p});\n"
-        );
-        let store_tail = if p == 0 {
-            "    workgroupBarrier();\n"
-        } else {
-            ""
-        };
-        store += &format!(
-            r#"    coopStoreT(o_{p}, &ss[sg * 256u], 16u);
-    workgroupBarrier();
-    for (var q4 = lane; q4 < 64u; q4 += 32u) {{
-        let off = q4 * 4u;
-        let rr = off / 16u;
-        let cc = off % 16u;
-        let inv = 1.0 / sl[sg_m * 16u + rr];
-        let sb = sg * 256u + off;
-        let v = vec4<f32>(ss[sb], ss[sb + 1u], ss[sb + 2u], ss[sb + 3u]) * inv;
-        dst[(q0 + sg_m * 16u + rr) * 384u + h * 32u + ((sg_n * 2u + {p}u) * 16u + cc) / 4u] = vec4<f16>(v);
-    }}
-{store_tail}"#
-        );
-    }
-    format!(
-        r#"enable f16;
-enable wgpu_cooperative_matrix;
-{ATTEND_COMMON_F16}
-const SQ_STR: u32 = 136u;
-const SV_STR: u32 = 136u;
-const SP_STR: u32 = 72u;
-
-var<workgroup> sq: array<f16, 4352>;
-var<workgroup> skv: array<f16, 8704>;
-var<workgroup> sp: array<f16, 2304>;
-var<workgroup> ss: array<f32, 2048>;
-var<workgroup> sm: array<f32, 32>;
-var<workgroup> sl: array<f32, 32>;
-var<workgroup> scorr: array<f32, 32>;
-var<workgroup> blocks: u32;
-var<workgroup> cur_kb: u32;
-var<workgroup> need_rescale: u32;
-
-@compute @workgroup_size(256)
-fn main(
-    @builtin(workgroup_id) wg: vec3<u32>,
-    @builtin(num_workgroups) nwg: vec3<u32>,
-    @builtin(local_invocation_index) li: u32,
-    @builtin(subgroup_id) sg: u32,
-    @builtin(subgroup_invocation_id) lane: u32,
-) {{
-    let idx = wg.x + wg.y * nwg.x;
-    if (idx < p.count * 48u) {{
-    let part = idx % 4u;
-    let h = (idx / 4u) % 12u;
-    let qb = p.first + idx / 48u;
-    let q0 = qb * 128u + part * 32u;
-    let sg_m = sg / 4u;
-    let sg_n = sg % 4u;
-    if (li < 32u) {{
-        sm[li] = -3.0e38;
-        sl[li] = 0.0;
-    }}
-    for (var e = li; e < 1024u; e += 256u) {{
-        let r = e / 32u;
-        let cg = e % 32u;
-        let qv = q[(q0 + r) * 384u + h * 32u + cg];
-        let at = r * SQ_STR + cg * 4u;
-        sq[at] = qv.x; sq[at + 1u] = qv.y; sq[at + 2u] = qv.z; sq[at + 3u] = qv.w;
-    }}
-    if (li == 0u) {{
-        if (p.dense > 0u) {{
-            blocks = p.dense;
-        }} else {{
-            blocks = counts[h * p.qbs + qb];
-        }}
-    }}
-    let n = workgroupUniformLoad(&blocks);
-    var o_0 = coop_mat16x16<f32, C>();
-    var o_1 = coop_mat16x16<f32, C>();
-    let scale = 1.0 / sqrt(128.0);
-    for (var b = 0u; b < n; b++) {{
-        if (li == 0u) {{
-            if (p.dense > 0u) {{
-                cur_kb = b;
-            }} else {{
-                cur_kb = list[(h * p.qbs + qb) * p.stride + b];
-            }}
-        }}
-        let kb = workgroupUniformLoad(&cur_kb);
-        let at_blk = row_of(kb);
-        for (var t0 = 0u; t0 < 128u; t0 += 64u) {{
-            for (var e = li; e < 2048u; e += 256u) {{
-                let r = e / 32u;
-                let cg = e % 32u;
-                let kv = key_at(at_blk, (at_blk.y + t0 + r) * 384u + h * 32u + cg);
-                let at = r * SV_STR + cg * 4u;
-                skv[at] = kv.x; skv[at + 1u] = kv.y; skv[at + 2u] = kv.z; skv[at + 3u] = kv.w;
-            }}
-            workgroupBarrier();
-            var s0 = coop_mat16x16<f32, C>();
-            for (var dk = 0u; dk < 128u; dk += 16u) {{
-                let qa = coopLoadT<coop_mat16x16<f16, A>>(&sq[sg_m * 16u * SQ_STR + dk], SQ_STR);
-                let kb0 = coopLoad<coop_mat16x16<f16, B>>(&skv[sg_n * 16u * SV_STR + dk], SV_STR);
-                s0 = coopMultiplyAdd(qa, kb0, s0);
-            }}
-            coopStoreT(s0, &ss[sg_m * 16u * 64u + sg_n * 16u], 64u);
-            workgroupBarrier();
-            let tid = sg * 32u + lane;
-            let row = tid / 8u;
-            let pt = tid % 8u;
-            var lm = -3.0e38;
-            for (var j = 0u; j < 8u; j++) {{
-                lm = max(lm, ss[row * 64u + pt * 8u + j] * scale);
-            }}
-            var mv = max(lm, subgroupShuffleXor(lm, 1u));
-            mv = max(mv, subgroupShuffleXor(mv, 2u));
-            mv = max(mv, subgroupShuffleXor(mv, 4u));
-            let m_old = sm[row];
-            let mn = max(m_old, mv);
-            let corr = exp(m_old - mn);
-            var lsum = 0.0;
-            for (var j = 0u; j < 8u; j++) {{
-                let pv = exp(ss[row * 64u + pt * 8u + j] * scale - mn);
-                sp[row * SP_STR + pt * 8u + j] = f16(pv);
-                lsum += pv;
-            }}
-            var ltot = lsum + subgroupShuffleXor(lsum, 1u);
-            ltot = ltot + subgroupShuffleXor(ltot, 2u);
-            ltot = ltot + subgroupShuffleXor(ltot, 4u);
-            if (pt == 0u) {{
-                sm[row] = mn;
-                scorr[row] = corr;
-                sl[row] = sl[row] * corr + ltot;
-            }}
-            workgroupBarrier();
-            if (li == 0u) {{
-                var mc = 1.0;
-                for (var i = 0u; i < 32u; i++) {{
-                    mc = min(mc, scorr[i]);
-                }}
-                need_rescale = select(0u, 1u, (b > 0u || t0 > 0u) && mc < 1.0);
-            }}
-            if (workgroupUniformLoad(&need_rescale) != 0u) {{
-{rescale}            }}
-            for (var e = li; e < 2048u; e += 256u) {{
-                let r = e / 32u;
-                let cg = e % 32u;
-                let vv = val_at(at_blk, (at_blk.y + t0 + r) * 384u + h * 32u + cg);
-                let at = r * SV_STR + cg * 4u;
-                skv[at] = vv.x; skv[at + 1u] = vv.y; skv[at + 2u] = vv.z; skv[at + 3u] = vv.w;
-            }}
-            workgroupBarrier();
-            for (var ks = 0u; ks < 64u; ks += 16u) {{
-                let pa = coopLoadT<coop_mat16x16<f16, A>>(&sp[sg_m * 16u * SP_STR + ks], SP_STR);
-{mix_v}            }}
-            workgroupBarrier();
-        }}
-    }}
-{store}    }}
-}}
-"#
-    )
+#[derive(Clone, Copy)]
+enum AttendCoop {
+    Tile16Wide,
+    Tile16Small,
+    Tile8,
 }
 
-fn attend_coop16_small_source() -> String {
-    let mut rescale = String::new();
-    let mut mix_v = String::new();
+fn attend_coop_source(kind: AttendCoop) -> String {
+    let tile = match kind {
+        AttendCoop::Tile8 => 8u32,
+        AttendCoop::Tile16Wide | AttendCoop::Tile16Small => 16u32,
+    };
+    let tile_sq = tile * tile;
+    let m_tiles = 16 / tile;
+    let n_tiles = 32 / tile;
+    let tk = match kind {
+        AttendCoop::Tile8 => 32u32,
+        AttendCoop::Tile16Wide | AttendCoop::Tile16Small => 64u32,
+    };
+    let split_kv = matches!(kind, AttendCoop::Tile16Small);
+    let sp_str = tk + 8;
+    let skv_elems = match kind {
+        AttendCoop::Tile16Wide => 8704u32,
+        AttendCoop::Tile16Small => 4608,
+        AttendCoop::Tile8 => 4352,
+    };
+    let sp_elems = 32 * sp_str;
+    let ss_elems = 32 * tk;
+    let j_lim = tk / 8;
+    let q4_lim = tile_sq / 4;
+    let mat = format!("coop_mat{tile}x{tile}");
+    let sk_str_decl = if split_kv {
+        "const SK_STR: u32 = 72u;\n"
+    } else {
+        ""
+    };
+    let mut decl = String::new();
     let mut store = String::new();
-    for p in 0..2u32 {
-        let tail = if p == 0 {
-            "            workgroupBarrier();\n"
-        } else {
-            ""
-        };
-        rescale += &format!(
-            r#"            coopStoreT(o_{p}, &ss[sg * 256u], 16u);
-            workgroupBarrier();
-            for (var idx = lane; idx < 256u; idx += 32u) {{
-                ss[sg * 256u + idx] *= scorr[sg_m * 16u + idx / 16u];
-            }}
-            workgroupBarrier();
-            o_{p} = coopLoadT<coop_mat16x16<f32, C>>(&ss[sg * 256u], 16u);
-{tail}"#
-        );
-        mix_v += &format!(
-            "                    let vb_{p} = coopLoadT<coop_mat16x16<f16, B>>(&skv[ki * SV_STR + (sg_n * 2u + {p}u) * 16u], SV_STR);\n\
-             o_{p} = coopMultiplyAdd(pa, vb_{p}, o_{p});\n"
-        );
-        let store_tail = if p == 0 {
-            "    workgroupBarrier();\n"
-        } else {
-            ""
-        };
-        store += &format!(
-            r#"    coopStoreT(o_{p}, &ss[sg * 256u], 16u);
+    for m in 0..m_tiles {
+        let m_off = m * tile;
+        for p in 0..n_tiles {
+            decl += &format!("    var o_{m}_{p} = {mat}<f32, C>();\n");
+            let store_tail = if m + 1 == m_tiles && p + 1 == n_tiles {
+                ""
+            } else {
+                "    workgroupBarrier();\n"
+            };
+            store += &format!(
+                r#"    coopStoreT(o_{m}_{p}, &ss[sg * {tile_sq}u], {tile}u);
     workgroupBarrier();
-    for (var q4 = lane; q4 < 64u; q4 += 32u) {{
+    for (var q4 = lane; q4 < {q4_lim}u; q4 += 32u) {{
         let off = q4 * 4u;
-        let rr = off / 16u;
-        let cc = off % 16u;
-        let inv = 1.0 / sl[sg_m * 16u + rr];
-        let sb = sg * 256u + off;
+        let rr = off / {tile}u;
+        let cc = off % {tile}u;
+        let inv = 1.0 / sl[sg_m * 16u + {m_off}u + rr];
+        let sb = sg * {tile_sq}u + off;
         let v = vec4<f32>(ss[sb], ss[sb + 1u], ss[sb + 2u], ss[sb + 3u]) * inv;
-        dst[(q0 + sg_m * 16u + rr) * 384u + h * 32u + ((sg_n * 2u + {p}u) * 16u + cc) / 4u] = vec4<f16>(v);
+        dst[(q0 + sg_m * 16u + {m_off}u + rr) * 384u + h * 32u + ((sg_n * {n_tiles}u + {p}u) * {tile}u + cc) / 4u] = vec4<f16>(v);
     }}
 {store_tail}"#
+            );
+        }
+    }
+    let mut rescale = String::new();
+    for p in 0..n_tiles {
+        let slot_of = |m: u32| {
+            if m == 0 {
+                "sg".to_string()
+            } else {
+                format!("({}u + sg)", m * 8)
+            }
+        };
+        for m in 0..m_tiles {
+            let slot = slot_of(m);
+            rescale +=
+                &format!("            coopStoreT(o_{m}_{p}, &ss[{slot} * {tile_sq}u], {tile}u);\n");
+        }
+        rescale += &format!(
+            "            workgroupBarrier();\n            for (var idx = lane; idx < {tile_sq}u; idx += 32u) {{\n"
+        );
+        for m in 0..m_tiles {
+            let slot = slot_of(m);
+            let m_off = m * tile;
+            rescale += &format!(
+                "                ss[{slot} * {tile_sq}u + idx] *= scorr[sg_m * 16u + {m_off}u + idx / {tile}u];\n"
+            );
+        }
+        rescale += "            }\n            workgroupBarrier();\n";
+        for m in 0..m_tiles {
+            let slot = slot_of(m);
+            rescale += &format!(
+                "            o_{m}_{p} = coopLoadT<{mat}<f32, C>>(&ss[{slot} * {tile_sq}u], {tile}u);\n"
+            );
+        }
+        if p + 1 < n_tiles {
+            rescale += "            workgroupBarrier();\n";
+        }
+    }
+    let mut s_decls = String::new();
+    let mut s_stores = String::new();
+    for m in 0..m_tiles {
+        s_decls += &format!("            var s_{m} = {mat}<f32, C>();\n");
+        s_stores += &format!(
+            "            coopStoreT(s_{m}, &ss[(sg_m * 16u + {}u) * {tk}u + sg_n * {tile}u], {tk}u);\n",
+            m * tile
         );
     }
-    format!(
-        r#"enable f16;
-enable wgpu_cooperative_matrix;
-{ATTEND_COMMON_F16}
-const SQ_STR: u32 = 136u;
-const SK_STR: u32 = 72u;
-const SV_STR: u32 = 136u;
-const SP_STR: u32 = 72u;
-
-var<workgroup> sq: array<f16, 4352>;
-var<workgroup> skv: array<f16, 4608>;
-var<workgroup> sp: array<f16, 2304>;
-var<workgroup> ss: array<f32, 2048>;
-var<workgroup> sm: array<f32, 32>;
-var<workgroup> sl: array<f32, 32>;
-var<workgroup> scorr: array<f32, 32>;
-var<workgroup> blocks: u32;
-var<workgroup> cur_kb: u32;
-var<workgroup> need_rescale: u32;
-
-@compute @workgroup_size(256)
-fn main(
-    @builtin(workgroup_id) wg: vec3<u32>,
-    @builtin(num_workgroups) nwg: vec3<u32>,
-    @builtin(local_invocation_index) li: u32,
-    @builtin(subgroup_id) sg: u32,
-    @builtin(subgroup_invocation_id) lane: u32,
-) {{
-    let idx = wg.x + wg.y * nwg.x;
-    if (idx < p.count * 48u) {{
-    let part = idx % 4u;
-    let h = (idx / 4u) % 12u;
-    let qb = p.first + idx / 48u;
-    let q0 = qb * 128u + part * 32u;
-    let sg_m = sg / 4u;
-    let sg_n = sg % 4u;
-    if (li < 32u) {{
-        sm[li] = -3.0e38;
-        sl[li] = 0.0;
-    }}
-    for (var e = li; e < 1024u; e += 256u) {{
-        let r = e / 32u;
-        let cg = e % 32u;
-        let qv = q[(q0 + r) * 384u + h * 32u + cg];
-        let at = r * SQ_STR + cg * 4u;
-        sq[at] = qv.x; sq[at + 1u] = qv.y; sq[at + 2u] = qv.z; sq[at + 3u] = qv.w;
-    }}
-    if (li == 0u) {{
-        if (p.dense > 0u) {{
-            blocks = p.dense;
-        }} else {{
-            blocks = counts[h * p.qbs + qb];
-        }}
-    }}
-    let n = workgroupUniformLoad(&blocks);
-    var o_0 = coop_mat16x16<f32, C>();
-    var o_1 = coop_mat16x16<f32, C>();
-    let scale = 1.0 / sqrt(128.0);
-    for (var b = 0u; b < n; b++) {{
-        if (li == 0u) {{
-            if (p.dense > 0u) {{
-                cur_kb = b;
-            }} else {{
-                cur_kb = list[(h * p.qbs + qb) * p.stride + b];
-            }}
-        }}
-        let kb = workgroupUniformLoad(&cur_kb);
-        let at_blk = row_of(kb);
-        for (var t0 = 0u; t0 < 128u; t0 += 64u) {{
-            var s0 = coop_mat16x16<f32, C>();
-            for (var d0 = 0u; d0 < 128u; d0 += 64u) {{
+    let qk_step = |k_off: &str, k_str: &str, indent: &str| {
+        let mut s = String::new();
+        for m in 0..m_tiles {
+            s += &format!(
+                "{indent}let qa_{m} = coopLoadT<{mat}<f16, A>>(&sq[(sg_m * 16u + {}u) * SQ_STR + {k_off}dk], SQ_STR);\n",
+                m * tile
+            );
+        }
+        s += &format!(
+            "{indent}let kb0 = coopLoad<{mat}<f16, B>>(&skv[sg_n * {tile}u * {k_str} + dk], {k_str});\n"
+        );
+        for m in 0..m_tiles {
+            s += &format!("{indent}s_{m} = coopMultiplyAdd(qa_{m}, kb0, s_{m});\n");
+        }
+        s
+    };
+    let qk_block = if split_kv {
+        let step = qk_step("d0 + ", "SK_STR", "                    ");
+        format!(
+            r#"{s_decls}            for (var d0 = 0u; d0 < 128u; d0 += 64u) {{
                 let d0_4 = d0 / 4u;
                 for (var e = li; e < 1024u; e += 256u) {{
                     let r = e / 16u;
@@ -691,53 +604,51 @@ fn main(
                     skv[at] = kv.x; skv[at + 1u] = kv.y; skv[at + 2u] = kv.z; skv[at + 3u] = kv.w;
                 }}
                 workgroupBarrier();
-                for (var dk = 0u; dk < 64u; dk += 16u) {{
-                    let qa = coopLoadT<coop_mat16x16<f16, A>>(&sq[sg_m * 16u * SQ_STR + d0 + dk], SQ_STR);
-                    let kb0 = coopLoad<coop_mat16x16<f16, B>>(&skv[sg_n * 16u * SK_STR + dk], SK_STR);
-                    s0 = coopMultiplyAdd(qa, kb0, s0);
-                }}
+                for (var dk = 0u; dk < 64u; dk += {tile}u) {{
+{step}                }}
                 workgroupBarrier();
             }}
-            coopStoreT(s0, &ss[sg_m * 16u * 64u + sg_n * 16u], 64u);
-            workgroupBarrier();
-            let tid = sg * 32u + lane;
-            let row = tid / 8u;
-            let pt = tid % 8u;
-            var lm = -3.0e38;
-            for (var j = 0u; j < 8u; j++) {{
-                lm = max(lm, ss[row * 64u + pt * 8u + j] * scale);
-            }}
-            var mv = max(lm, subgroupShuffleXor(lm, 1u));
-            mv = max(mv, subgroupShuffleXor(mv, 2u));
-            mv = max(mv, subgroupShuffleXor(mv, 4u));
-            let m_old = sm[row];
-            let mn = max(m_old, mv);
-            let corr = exp(m_old - mn);
-            var lsum = 0.0;
-            for (var j = 0u; j < 8u; j++) {{
-                let pv = exp(ss[row * 64u + pt * 8u + j] * scale - mn);
-                sp[row * SP_STR + pt * 8u + j] = f16(pv);
-                lsum += pv;
-            }}
-            var ltot = lsum + subgroupShuffleXor(lsum, 1u);
-            ltot = ltot + subgroupShuffleXor(ltot, 2u);
-            ltot = ltot + subgroupShuffleXor(ltot, 4u);
-            if (pt == 0u) {{
-                sm[row] = mn;
-                scorr[row] = corr;
-                sl[row] = sl[row] * corr + ltot;
+{s_stores}"#
+        )
+    } else {
+        let kv_elems = tk * 32;
+        let step = qk_step("", "SV_STR", "                ");
+        format!(
+            r#"            for (var e = li; e < {kv_elems}u; e += 256u) {{
+                let r = e / 32u;
+                let cg = e % 32u;
+                let kv = key_at(at_blk, (at_blk.y + t0 + r) * 384u + h * 32u + cg);
+                let at = r * SV_STR + cg * 4u;
+                skv[at] = kv.x; skv[at + 1u] = kv.y; skv[at + 2u] = kv.z; skv[at + 3u] = kv.w;
             }}
             workgroupBarrier();
-            if (li == 0u) {{
-                var mc = 1.0;
-                for (var i = 0u; i < 32u; i++) {{
-                    mc = min(mc, scorr[i]);
-                }}
-                need_rescale = select(0u, 1u, (b > 0u || t0 > 0u) && mc < 1.0);
-            }}
-            if (workgroupUniformLoad(&need_rescale) != 0u) {{
-{rescale}            }}
-            for (var ks = 0u; ks < 64u; ks += 32u) {{
+{s_decls}            for (var dk = 0u; dk < 128u; dk += {tile}u) {{
+{step}            }}
+{s_stores}"#
+        )
+    };
+    let pv_step = |sp_col: &str, kv_row: &str, indent: &str| {
+        let mut s = String::new();
+        for m in 0..m_tiles {
+            s += &format!(
+                "{indent}let pa_{m} = coopLoadT<{mat}<f16, A>>(&sp[(sg_m * 16u + {}u) * SP_STR + {sp_col}], SP_STR);\n",
+                m * tile
+            );
+        }
+        for p in 0..n_tiles {
+            s += &format!(
+                "{indent}let vb_{p} = coopLoadT<{mat}<f16, B>>(&skv[{kv_row} * SV_STR + (sg_n * {n_tiles}u + {p}u) * {tile}u], SV_STR);\n"
+            );
+            for m in 0..m_tiles {
+                s += &format!("{indent}o_{m}_{p} = coopMultiplyAdd(pa_{m}, vb_{p}, o_{m}_{p});\n");
+            }
+        }
+        s
+    };
+    let pv_block = if split_kv {
+        let step = pv_step("ks + ki", "ki", "                    ");
+        format!(
+            r#"            for (var ks = 0u; ks < 64u; ks += 32u) {{
                 for (var e = li; e < 1024u; e += 256u) {{
                     let r = e / 32u;
                     let cg = e % 32u;
@@ -746,86 +657,40 @@ fn main(
                     skv[at] = vv.x; skv[at + 1u] = vv.y; skv[at + 2u] = vv.z; skv[at + 3u] = vv.w;
                 }}
                 workgroupBarrier();
-                for (var ki = 0u; ki < 32u; ki += 16u) {{
-                    let pa = coopLoadT<coop_mat16x16<f16, A>>(&sp[sg_m * 16u * SP_STR + ks + ki], SP_STR);
-{mix_v}                }}
+                for (var ki = 0u; ki < 32u; ki += {tile}u) {{
+{step}                }}
                 workgroupBarrier();
-            }}
-        }}
-    }}
-{store}    }}
-}}
-"#
-    )
-}
-
-fn attend_coop8_source() -> String {
-    let mut decl = String::new();
-    let mut rescale = String::new();
-    let mut mix_v = String::new();
-    let mut store = String::new();
-    for m in 0..2u32 {
-        for p in 0..4u32 {
-            decl += &format!("    var o_{m}_{p} = coop_mat8x8<f32, C>();\n");
-            let m_off = m * 8;
-            let store_tail = if m == 1 && p == 3 {
-                ""
-            } else {
-                "    workgroupBarrier();\n"
-            };
-            store += &format!(
-                r#"    coopStoreT(o_{m}_{p}, &ss[sg * 64u], 8u);
-    workgroupBarrier();
-    if (lane < 16u) {{
-        let off = lane * 4u;
-        let rr = off / 8u;
-        let cc = off % 8u;
-        let inv = 1.0 / sl[sg_m * 16u + {m_off}u + rr];
-        let sb = sg * 64u + off;
-        let v = vec4<f32>(ss[sb], ss[sb + 1u], ss[sb + 2u], ss[sb + 3u]) * inv;
-        dst[(q0 + sg_m * 16u + {m_off}u + rr) * 384u + h * 32u + ((sg_n * 4u + {p}u) * 8u + cc) / 4u] = vec4<f16>(v);
-    }}
-{store_tail}"#
-            );
-        }
-    }
-    for p in 0..4u32 {
-        let tail = if p < 3 {
-            "            workgroupBarrier();\n"
-        } else {
-            ""
-        };
-        rescale += &format!(
-            r#"            coopStoreT(o_0_{p}, &ss[sg * 64u], 8u);
-            coopStoreT(o_1_{p}, &ss[(8u + sg) * 64u], 8u);
-            workgroupBarrier();
-            for (var idx = lane; idx < 64u; idx += 32u) {{
-                ss[sg * 64u + idx] *= scorr[sg_m * 16u + idx / 8u];
-                ss[(8u + sg) * 64u + idx] *= scorr[sg_m * 16u + 8u + idx / 8u];
+            }}"#
+        )
+    } else {
+        let kv_elems = tk * 32;
+        let step = pv_step("ks", "ks", "                ");
+        format!(
+            r#"            for (var e = li; e < {kv_elems}u; e += 256u) {{
+                let r = e / 32u;
+                let cg = e % 32u;
+                let vv = val_at(at_blk, (at_blk.y + t0 + r) * 384u + h * 32u + cg);
+                let at = r * SV_STR + cg * 4u;
+                skv[at] = vv.x; skv[at + 1u] = vv.y; skv[at + 2u] = vv.z; skv[at + 3u] = vv.w;
             }}
             workgroupBarrier();
-            o_0_{p} = coopLoadT<coop_mat8x8<f32, C>>(&ss[sg * 64u], 8u);
-            o_1_{p} = coopLoadT<coop_mat8x8<f32, C>>(&ss[(8u + sg) * 64u], 8u);
-{tail}"#
-        );
-        mix_v += &format!(
-            "                let vb_{p} = coopLoadT<coop_mat8x8<f16, B>>(&skv[ks * SV_STR + (sg_n * 4u + {p}u) * 8u], SV_STR);\n\
-             o_0_{p} = coopMultiplyAdd(pa0, vb_{p}, o_0_{p});\n\
-             o_1_{p} = coopMultiplyAdd(pa1, vb_{p}, o_1_{p});\n"
-        );
-    }
+            for (var ks = 0u; ks < {tk}u; ks += {tile}u) {{
+{step}            }}
+            workgroupBarrier();"#
+        )
+    };
     format!(
         r#"enable f16;
 enable wgpu_cooperative_matrix;
 {ATTEND_COMMON_F16}
 const SQ_STR: u32 = 136u;
-const SV_STR: u32 = 136u;
-const SP_STR: u32 = 40u;
+{sk_str_decl}const SV_STR: u32 = 136u;
+const SP_STR: u32 = {sp_str}u;
 
 var<workgroup> sq: array<f16, 4352>;
-var<workgroup> skv: array<f16, 4352>;
-var<workgroup> sp: array<f16, 1280>;
-var<workgroup> ss: array<f32, 1024>;
+var<workgroup> skv: array<f16, {skv_elems}>;
+var<workgroup> sp: array<f16, {sp_elems}>;
+var<workgroup> ss: array<f32, {ss_elems}>;
 var<workgroup> sm: array<f32, 32>;
 var<workgroup> sl: array<f32, 32>;
 var<workgroup> scorr: array<f32, 32>;
@@ -879,33 +744,14 @@ fn main(
         }}
         let kb = workgroupUniformLoad(&cur_kb);
         let at_blk = row_of(kb);
-        for (var t0 = 0u; t0 < 128u; t0 += 32u) {{
-            for (var e = li; e < 1024u; e += 256u) {{
-                let r = e / 32u;
-                let cg = e % 32u;
-                let kv = key_at(at_blk, (at_blk.y + t0 + r) * 384u + h * 32u + cg);
-                let at = r * SV_STR + cg * 4u;
-                skv[at] = kv.x; skv[at + 1u] = kv.y; skv[at + 2u] = kv.z; skv[at + 3u] = kv.w;
-            }}
-            workgroupBarrier();
-            var s0 = coop_mat8x8<f32, C>();
-            var s1 = coop_mat8x8<f32, C>();
-            for (var dk = 0u; dk < 128u; dk += 8u) {{
-                let qa0 = coopLoadT<coop_mat8x8<f16, A>>(&sq[(sg_m * 16u + 0u) * SQ_STR + dk], SQ_STR);
-                let qa1 = coopLoadT<coop_mat8x8<f16, A>>(&sq[(sg_m * 16u + 8u) * SQ_STR + dk], SQ_STR);
-                let kb0 = coopLoad<coop_mat8x8<f16, B>>(&skv[sg_n * 8u * SV_STR + dk], SV_STR);
-                s0 = coopMultiplyAdd(qa0, kb0, s0);
-                s1 = coopMultiplyAdd(qa1, kb0, s1);
-            }}
-            coopStoreT(s0, &ss[(sg_m * 16u + 0u) * 32u + sg_n * 8u], 32u);
-            coopStoreT(s1, &ss[(sg_m * 16u + 8u) * 32u + sg_n * 8u], 32u);
-            workgroupBarrier();
+        for (var t0 = 0u; t0 < 128u; t0 += {tk}u) {{
+{qk_block}            workgroupBarrier();
             let tid = sg * 32u + lane;
             let row = tid / 8u;
             let pt = tid % 8u;
             var lm = -3.0e38;
-            for (var j = 0u; j < 4u; j++) {{
-                lm = max(lm, ss[row * 32u + pt * 4u + j] * scale);
+            for (var j = 0u; j < {j_lim}u; j++) {{
+                lm = max(lm, ss[row * {tk}u + pt * {j_lim}u + j] * scale);
             }}
             var mv = max(lm, subgroupShuffleXor(lm, 1u));
             mv = max(mv, subgroupShuffleXor(mv, 2u));
@@ -914,9 +760,9 @@ fn main(
             let mn = max(m_old, mv);
             let corr = exp(m_old - mn);
             var lsum = 0.0;
-            for (var j = 0u; j < 4u; j++) {{
-                let pv = exp(ss[row * 32u + pt * 4u + j] * scale - mn);
-                sp[row * SP_STR + pt * 4u + j] = f16(pv);
+            for (var j = 0u; j < {j_lim}u; j++) {{
+                let pv = exp(ss[row * {tk}u + pt * {j_lim}u + j] * scale - mn);
+                sp[row * SP_STR + pt * {j_lim}u + j] = f16(pv);
                 lsum += pv;
             }}
             var ltot = lsum + subgroupShuffleXor(lsum, 1u);
@@ -937,19 +783,7 @@ fn main(
             }}
             if (workgroupUniformLoad(&need_rescale) != 0u) {{
 {rescale}            }}
-            for (var e = li; e < 1024u; e += 256u) {{
-                let r = e / 32u;
-                let cg = e % 32u;
-                let vv = val_at(at_blk, (at_blk.y + t0 + r) * 384u + h * 32u + cg);
-                let at = r * SV_STR + cg * 4u;
-                skv[at] = vv.x; skv[at + 1u] = vv.y; skv[at + 2u] = vv.z; skv[at + 3u] = vv.w;
-            }}
-            workgroupBarrier();
-            for (var ks = 0u; ks < 32u; ks += 8u) {{
-                let pa0 = coopLoadT<coop_mat8x8<f16, A>>(&sp[(sg_m * 16u + 0u) * SP_STR + ks], SP_STR);
-                let pa1 = coopLoadT<coop_mat8x8<f16, A>>(&sp[(sg_m * 16u + 8u) * SP_STR + ks], SP_STR);
-{mix_v}            }}
-            workgroupBarrier();
+{pv_block}
         }}
     }}
 {store}    }}
@@ -962,16 +796,21 @@ pub(super) fn attend(gpu: &Gpu, pass: &mut wgpu::ComputePass, a: &Attend, first:
     let shared = gpu.shared_bytes();
     let (pipe, groups) = match gpu.coop_tile().filter(|_| gpu.subgroup()) {
         Some(16) if shared >= ATTEND_COOP16_WIDE_SHARED => (
-            gpu.pipe("attend-coop-16-wide", attend_coop16_wide_source),
+            gpu.pipe("attend-coop-16-wide", || {
+                attend_coop_source(AttendCoop::Tile16Wide)
+            }),
             count * 48,
         ),
         Some(16) if shared >= ATTEND_COOP16_SMALL_SHARED => (
-            gpu.pipe("attend-coop-16-small", attend_coop16_small_source),
+            gpu.pipe("attend-coop-16-small", || {
+                attend_coop_source(AttendCoop::Tile16Small)
+            }),
             count * 48,
         ),
-        Some(8) if shared >= ATTEND_COOP8_SHARED => {
-            (gpu.pipe("attend-coop-8", attend_coop8_source), count * 48)
-        }
+        Some(8) if shared >= ATTEND_COOP8_SHARED => (
+            gpu.pipe("attend-coop-8", || attend_coop_source(AttendCoop::Tile8)),
+            count * 48,
+        ),
         _ if gpu.f16() => (gpu.pipe("attend-f16", attend_half_source), count * 24),
         _ => (
             gpu.pipe("attend", || include_str!("attend.wgsl").into()),
@@ -1057,43 +896,11 @@ pub(super) struct Last<'a> {
     pub(super) w: u32,
 }
 
-fn last_half_source() -> String {
-    r#"enable f16;
-struct P { wm: u32, hm: u32, r0: u32, rows: u32, sy0: u32, w: u32, pad0: u32, pad1: u32 }
-@group(0) @binding(0) var<uniform> p: P;
-@group(0) @binding(1) var<storage, read> src: array<vec4<f16>>;
-@group(0) @binding(2) var<storage, read> wts: array<u32>;
-@group(0) @binding(3) var<storage, read> bias: array<f32>;
-@group(0) @binding(4) var<storage, read_write> dst: array<f32>;
-
-const K: u32 = 1152u;
-
-var<workgroup> wf: array<vec4<f32>, 1152>;
-
-fn weight(n: u32, k: u32) -> f32 {
-    let v = unpack2x16float(wts[(n * K + k) / 2u]);
-    return select(v.x, v.y, k % 2u == 1u);
-}
-
-@compute @workgroup_size(16, 16)
-fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) li: u32) {
-    for (var k = li; k < K; k += 256u) {
-        wf[k] = vec4<f32>(weight(0u, k), weight(1u, k), weight(2u, k), 0.0);
-    }
-    workgroupBarrier();
-    if (id.x >= p.w || id.y >= p.rows) {
-        return;
-    }
-    let y = p.r0 + id.y;
-    let x = id.x;
-    var a = vec3<f32>(0.0);
-    for (var t = 0u; t < 9u; t++) {
-        let yy = i32(y) + i32(t / 3u) - 1;
-        let xx = i32(x) + i32(t % 3u) - 1;
-        if (yy < 0 || xx < 0 || yy >= i32(p.hm) || xx >= i32(p.wm)) {
-            continue;
-        }
-        let base = ((u32(yy) - p.sy0) * p.wm + u32(xx)) * 32u;
+fn last_source(half: bool) -> String {
+    let prefix = if half { "enable f16;\n" } else { "" };
+    let src_ty = if half { "vec4<f16>" } else { "u32" };
+    let inner = if half {
+        r#"        let base = ((u32(yy) - p.sy0) * p.wm + u32(xx)) * 32u;
         let wb = t * 128u;
         for (var c = 0u; c < 32u; c++) {
             let v = vec4<f32>(src[base + c]);
@@ -1105,23 +912,68 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_
             a = fma(vec3<f32>(v.y), w1, a);
             a = fma(vec3<f32>(v.z), w2, a);
             a = fma(vec3<f32>(v.w), w3, a);
-        }
-    }
+        }"#
+    } else {
+        r#"        let base = ((u32(yy) - p.sy0) * p.wm + u32(xx)) * 64u;
+        let wb = t * 128u;
+        for (var c = 0u; c < 64u; c++) {
+            let v = unpack2x16float(src[base + c]);
+            let w0 = wf[wb + c * 2u].xyz;
+            let w1 = wf[wb + c * 2u + 1u].xyz;
+            a = fma(vec3<f32>(v.x), w0, a);
+            a = fma(vec3<f32>(v.y), w1, a);
+        }"#
+    };
+    format!(
+        r#"{prefix}struct P {{ wm: u32, hm: u32, r0: u32, rows: u32, sy0: u32, w: u32, pad0: u32, pad1: u32 }}
+@group(0) @binding(0) var<uniform> p: P;
+@group(0) @binding(1) var<storage, read> src: array<{src_ty}>;
+@group(0) @binding(2) var<storage, read> wts: array<u32>;
+@group(0) @binding(3) var<storage, read> bias: array<f32>;
+@group(0) @binding(4) var<storage, read_write> dst: array<f32>;
+
+const K: u32 = 1152u;
+
+var<workgroup> wf: array<vec4<f32>, 1152>;
+
+fn weight(n: u32, k: u32) -> f32 {{
+    let v = unpack2x16float(wts[(n * K + k) / 2u]);
+    return select(v.x, v.y, k % 2u == 1u);
+}}
+
+@compute @workgroup_size(16, 16)
+fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+    for (var k = li; k < K; k += 256u) {{
+        wf[k] = vec4<f32>(weight(0u, k), weight(1u, k), weight(2u, k), 0.0);
+    }}
+    workgroupBarrier();
+    if (id.x >= p.w || id.y >= p.rows) {{
+        return;
+    }}
+    let y = p.r0 + id.y;
+    let x = id.x;
+    var a = vec3<f32>(0.0);
+    for (var t = 0u; t < 9u; t++) {{
+        let yy = i32(y) + i32(t / 3u) - 1;
+        let xx = i32(x) + i32(t % 3u) - 1;
+        if (yy < 0 || xx < 0 || yy >= i32(p.hm) || xx >= i32(p.wm)) {{
+            continue;
+        }}
+{inner}
+    }}
     let at = (y * p.w + x) * 3u;
     dst[at] = clamp(a.x + bias[0], 0.0, 1.0);
     dst[at + 1u] = clamp(a.y + bias[1], 0.0, 1.0);
     dst[at + 2u] = clamp(a.z + bias[2], 0.0, 1.0);
-}
+}}
 "#
-    .into()
+    )
 }
 
 pub(super) fn last(gpu: &Gpu, pass: &mut wgpu::ComputePass, l: &Last) {
-    let pipe = if gpu.f16() {
-        gpu.pipe("last-f16", last_half_source)
-    } else {
-        gpu.pipe("last", || include_str!("last.wgsl").into())
-    };
+    let half = gpu.f16();
+    let key = if half { "last-f16" } else { "last" };
+    let pipe = gpu.pipe(key, || last_source(half));
     let p = gpu.uniform(&[l.wm, l.hm, l.r0, l.rows, l.sy0, l.w, 0, 0]);
     gpu.set(pass, &pipe, p, &[l.src, l.weights, l.bias, l.out]);
     pass.dispatch_workgroups(l.w.div_ceil(16), l.rows.div_ceil(16), 1);
@@ -1129,10 +981,7 @@ pub(super) fn last(gpu: &Gpu, pass: &mut wgpu::ComputePass, l: &Last) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        attend_coop8_source, attend_coop16_small_source, attend_coop16_wide_source,
-        attend_half_source, last_half_source,
-    };
+    use super::{AttendCoop, attend_coop_source, attend_half_source, last_source, norm_source};
 
     fn compiles(full: &str) {
         let module = naga::front::wgsl::parse_str(full).unwrap();
@@ -1148,10 +997,12 @@ mod tests {
     fn flashvsr_attend_shaders_compile() {
         compiles(include_str!("attend.wgsl"));
         compiles(&attend_half_source());
-        compiles(&attend_coop16_wide_source());
-        compiles(&attend_coop16_small_source());
-        compiles(&attend_coop8_source());
-        compiles(include_str!("last.wgsl"));
-        compiles(&last_half_source());
+        compiles(&attend_coop_source(AttendCoop::Tile16Wide));
+        compiles(&attend_coop_source(AttendCoop::Tile16Small));
+        compiles(&attend_coop_source(AttendCoop::Tile8));
+        compiles(&last_source(false));
+        compiles(&last_source(true));
+        compiles(&norm_source(false));
+        compiles(&norm_source(true));
     }
 }

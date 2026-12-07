@@ -138,10 +138,6 @@ pub fn release() {
     ENGINE.release();
 }
 
-pub fn model_size((w, h): (u32, u32)) -> (u32, u32) {
-    (w.next_multiple_of(128), h.next_multiple_of(128))
-}
-
 pub struct Stream {
     inner: run::Stream,
     _lent: Option<crate::player::Lent>,
@@ -218,7 +214,7 @@ impl Stream {
                 .as_ref()
                 .zip(plan.room)
                 .and_then(|(on, room)| crate::player::lend_on(on, plan.need, room));
-            Ok((run::Stream::new(gpu, geometry, &plan.resident, dump)?, lent))
+            Ok((run::Stream::new(gpu, geometry, &plan, dump)?, lent))
         })?;
         Ok(Self { inner, _lent: lent })
     }
