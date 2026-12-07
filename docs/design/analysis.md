@@ -864,6 +864,16 @@ flowchart TD
 - `clip_speech` numbers the people of the range in order. `transcript::cues` ends a cue where the number changes (`Made::speaker`).
 - `analyze.words` gives each word its speaker, person, name and `file_time`. `speakers.assign` takes these.
 
+**Voice signatures:**
+
+- `crates/vidcut-av/src/voices.rs` computes L2-normalized speaker embeddings (`voices::Signature`) with WeSpeaker CAM++ (`catalog::WESPEAKER`, run through `tract_onnx`).
+- `voices::speaker_spans` extracts clean non-overlapping speech spans for each speaker, trimming edges where two speakers overlap.
+- `voices::extract_from_pcm` computes 80-bin Kaldi Mel filterbank features with per-chunk mean normalization and averages duration-weighted chunk embeddings.
+- Local transcription computes `Speech::signatures` from the decoded 16 kHz PCM in memory. For kept transcripts without signatures, `Env::voice_signatures` decodes through `AudioMix` (`voices::extract_from_plan`) and caches results in `VOICE_SIGS` (`Lru`) and `disk_cache`.
+- `voices::Library` stores cross-project Known Voices (`voices::KnownVoice`) in `voices.json` beside `preferences.toml`.
+- `voices::match_speakers` runs per-clip optimal one-to-one assignment (`voices::best_assignment`): first against `Library`, then against running centroids of speakers in other clips.
+- `media.transcribe`, `subtitles.transcribe` (with `speakers` on) and `speakers.match` apply those links, names, colors and unlocked subtitle cue updates through the history.
+
 **Paid services:**
 
 - `speech_api::transcribe` finds the speech of each file as a local model does (`transcribe::find_speech`).
@@ -1056,8 +1066,8 @@ A file with a `part` piece in its name is still being written, and does not coun
 
 - `crates/vidcut-core/src/analysis.rs`, `crates/vidcut-core/src/editor.rs`, `crates/vidcut-core/src/catalog.rs`, `crates/vidcut-core/src/loudness.rs`
 - `crates/vidcut-core/src/fingerprint.rs`, `crates/vidcut-core/src/dirs.rs`, `crates/vidcut-core/src/disk_cache.rs`
-- `crates/vidcut-core/src/transcript.rs`, `crates/vidcut-core/src/transcripts.rs`, `crates/vidcut-core/src/speakers.rs`, `crates/vidcut-core/src/retime.rs`
-- `crates/vidcut-av/src/analysis.rs`, `crates/vidcut-av/src/transcribe.rs`, `crates/vidcut-av/src/speech_api.rs`, `crates/vidcut-av/src/models.rs`
+- `crates/vidcut-core/src/transcript.rs`, `crates/vidcut-core/src/transcripts.rs`, `crates/vidcut-core/src/speakers.rs`, `crates/vidcut-core/src/voices.rs`, `crates/vidcut-core/src/retime.rs`
+- `crates/vidcut-av/src/analysis.rs`, `crates/vidcut-av/src/transcribe.rs`, `crates/vidcut-av/src/voices.rs`, `crates/vidcut-av/src/speech_api.rs`, `crates/vidcut-av/src/models.rs`
 - `crates/vidcut-av/src/stabilize.rs`, `crates/vidcut-core/src/stabilize.rs`
 - `crates/vidcut-av/src/mask.rs`, `crates/vidcut-av/src/mask/net.rs`, `crates/vidcut-av/src/mask/kernels.rs`, `crates/vidcut-core/src/masks.rs`, `crates/vidcut-core/src/ops/grade_masks.rs`
 - `crates/vidcut-av/src/subjects.rs`, `crates/vidcut-av/src/subjects/yunet.rs`, `crates/vidcut-av/src/subjects/retinaface.rs`, `crates/vidcut-av/src/subjects/yolox.rs`, `crates/vidcut-core/src/motion.rs`

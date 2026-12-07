@@ -209,59 +209,70 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
 }
 "#;
 
-pub(super) fn resize_source(half: bool) -> String {
-    if !half {
-        return format!("{HEADER}{RESIZE}");
+pub(super) fn resize_source(in_half: bool, out_half: bool) -> String {
+    let mut s = RESIZE.to_string();
+    if in_half {
+        s = s
+            .replace("src: array<f32>;", "src: array<f16>;")
+            .replace(
+                "v = src[ib + ((b * ih + ny) * iw + nx) * istr + iat + ch];",
+                "v = f32(src[ib + ((b * ih + ny) * iw + nx) * istr + iat + ch]);",
+            )
+            .replace(
+                "let a = src[ib + (row0 + x0) * istr + iat + ch];",
+                "let a = f32(src[ib + (row0 + x0) * istr + iat + ch]);",
+            )
+            .replace(
+                "let bb = src[ib + (row0 + x1) * istr + iat + ch];",
+                "let bb = f32(src[ib + (row0 + x1) * istr + iat + ch]);",
+            )
+            .replace(
+                "let cc = src[ib + (row1 + x0) * istr + iat + ch];",
+                "let cc = f32(src[ib + (row1 + x0) * istr + iat + ch]);",
+            )
+            .replace(
+                "let d = src[ib + (row1 + x1) * istr + iat + ch];",
+                "let d = f32(src[ib + (row1 + x1) * istr + iat + ch]);",
+            );
     }
-    let s = RESIZE
-        .replace("src: array<f32>;", "src: array<f16>;")
-        .replace("dst: array<f32>;", "dst: array<f16>;")
-        .replace(
-            "v = src[ib + ((b * ih + ny) * iw + nx) * istr + iat + ch];",
-            "v = f32(src[ib + ((b * ih + ny) * iw + nx) * istr + iat + ch]);",
-        )
-        .replace(
-            "let a = src[ib + (row0 + x0) * istr + iat + ch];",
-            "let a = f32(src[ib + (row0 + x0) * istr + iat + ch]);",
-        )
-        .replace(
-            "let bb = src[ib + (row0 + x1) * istr + iat + ch];",
-            "let bb = f32(src[ib + (row0 + x1) * istr + iat + ch]);",
-        )
-        .replace(
-            "let cc = src[ib + (row1 + x0) * istr + iat + ch];",
-            "let cc = f32(src[ib + (row1 + x0) * istr + iat + ch]);",
-        )
-        .replace(
-            "let d = src[ib + (row1 + x1) * istr + iat + ch];",
-            "let d = f32(src[ib + (row1 + x1) * istr + iat + ch]);",
-        )
-        .replace(
+    if out_half {
+        s = s.replace("dst: array<f32>;", "dst: array<f16>;").replace(
             "dst[ob + ((b * oh + y) * ow + x) * ostr + oat + ch] = v;",
             "dst[ob + ((b * oh + y) * ow + x) * ostr + oat + ch] = f16(clamp(v, -65504.0, 65504.0));",
         );
-    format!("enable f16;\n{HEADER}{s}")
+    }
+    if in_half || out_half {
+        format!("enable f16;\n{HEADER}{s}")
+    } else {
+        format!("{HEADER}{s}")
+    }
 }
 
-pub(super) fn resize4_source(half: bool) -> String {
-    let prefix = if half { "enable f16;\n" } else { "" };
-    let ty = if half { "f16" } else { "f32" };
-    let read = |expr: &str| {
-        if half {
+pub(super) fn resize4_source(in_half: bool, out_half: bool) -> String {
+    let prefix = if in_half || out_half {
+        "enable f16;\n"
+    } else {
+        ""
+    };
+    let in_ty = if in_half { "f16" } else { "f32" };
+    let out_ty = if out_half { "f16" } else { "f32" };
+    let load = |idx: &str| {
+        let expr = format!("src[(ib + ({idx}) * istr + iat) / 4u + cg]");
+        if in_half {
             format!("vec4<f32>({expr})")
         } else {
-            expr.to_string()
+            expr
         }
     };
-    let write = if half {
+    let write = if out_half {
         "vec4<f16>(clamp(v, vec4<f32>(-65504.0), vec4<f32>(65504.0)))"
     } else {
         "v"
     };
     format!(
         r#"{prefix}{HEADER}
-@group(0) @binding(1) var<storage, read> src: array<vec4<{ty}>>;
-@group(0) @binding(2) var<storage, read_write> dst: array<vec4<{ty}>>;
+@group(0) @binding(1) var<storage, read> src: array<vec4<{in_ty}>>;
+@group(0) @binding(2) var<storage, read_write> dst: array<vec4<{out_ty}>>;
 
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
@@ -283,7 +294,7 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     if (u(17u) == 1u) {{
         let ny = min(u32(f32(y) * scy), ih - 1u);
         let nx = min(u32(f32(x) * scx), iw - 1u);
-        v = {near};
+        v = {load_n};
     }} else {{
         let fy = max((f32(y) + 0.5) * scy - 0.5, 0.0);
         let fx = max((f32(x) + 0.5) * scx - 0.5, 0.0);
@@ -295,10 +306,10 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
         let lx = fx - f32(x0);
         let row0 = (b * ih + y0) * iw;
         let row1 = (b * ih + y1) * iw;
-        let a = {a};
-        let bb = {bb};
-        let cc = {cc};
-        let d = {d};
+        let a = {load_a};
+        let bb = {load_b};
+        let cc = {load_c};
+        let d = {load_d};
         v = (1.0 - ly) * ((1.0 - lx) * a + lx * bb) + ly * ((1.0 - lx) * cc + lx * d);
     }}
     if (cg * 4u < mulc) {{
@@ -307,11 +318,11 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     dst[(ob + ((b * oh + y) * ow + x) * ostr + oat) / 4u + cg] = {write};
 }}
 "#,
-        near = read("src[(ib + ((b * ih + ny) * iw + nx) * istr + iat) / 4u + cg]"),
-        a = read("src[(ib + (row0 + x0) * istr + iat) / 4u + cg]"),
-        bb = read("src[(ib + (row0 + x1) * istr + iat) / 4u + cg]"),
-        cc = read("src[(ib + (row1 + x0) * istr + iat) / 4u + cg]"),
-        d = read("src[(ib + (row1 + x1) * istr + iat) / 4u + cg]"),
+        load_n = load("(b * ih + ny) * iw + nx"),
+        load_a = load("row0 + x0"),
+        load_b = load("row0 + x1"),
+        load_c = load("row1 + x0"),
+        load_d = load("row1 + x1"),
     )
 }
 
@@ -466,6 +477,57 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
         }
     }
     dst[ob + ((b * h + y) * w + x) * ostr + oat + ch] = v;
+}
+"#;
+
+pub(super) const WARP3: &str = r#"
+@group(0) @binding(1) var<storage, read> src: array<f32>;
+@group(0) @binding(2) var<storage, read> flow: array<f32>;
+@group(0) @binding(3) var<storage, read_write> dst: array<f32>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    let n = u(0u);
+    let ib = u(1u); let ih = u(2u); let w = u(3u); let istr = u(4u); let iat = u(5u);
+    let ob = u(7u); let h = u(8u); let ostr = u(10u); let oat = u(11u);
+    let fb = u(13u); let fstr = u(16u); let fat = u(17u);
+    let oy = u(19u); let flip = u(20u);
+    let px = gid(wg, nw) * 256u + li;
+    if (px >= n * h * w) {
+        return;
+    }
+    let x = px % w;
+    let y = (px / w) % h;
+    let b = px / (w * h);
+    let fl = fb + ((b * h + y) * w + x) * fstr + fat;
+    let gx = -1.0 + 2.0 * f32(x) / f32(w - 1u) + flow[fl] / ((f32(w) - 1.0) / 2.0);
+    let gy = -1.0 + 2.0 * f32(y + oy) / f32(ih - 1u) + flow[fl + 1u] / ((f32(ih) - 1.0) / 2.0);
+    let sx = clamp((gx + 1.0) / 2.0 * (f32(w) - 1.0), 0.0, f32(w) - 1.0);
+    let sy = clamp((gy + 1.0) / 2.0 * (f32(ih) - 1.0), 0.0, f32(ih) - 1.0);
+    let x0 = floor(sx);
+    let y0 = floor(sy);
+    let lx = sx - x0;
+    let ly = sy - y0;
+    var v0 = 0.0;
+    var v1 = 0.0;
+    var v2 = 0.0;
+    for (var j = 0u; j < 4u; j++) {
+        let xx = i32(x0) + i32(j % 2u);
+        let yy = i32(y0) + i32(j / 2u);
+        let wt = select(1.0 - lx, lx, j % 2u == 1u) * select(1.0 - ly, ly, j / 2u == 1u);
+        if (xx >= 0 && yy >= 0 && xx < i32(w) && yy < i32(ih)) {
+            let rx = select(u32(xx), w - 1u - u32(xx), flip == 1u);
+            let ry = select(u32(yy), ih - 1u - u32(yy), flip == 1u);
+            let sa = ib + ((b * ih + ry) * w + rx) * istr + iat;
+            v0 = fma(wt, src[sa], v0);
+            v1 = fma(wt, src[sa + 1u], v1);
+            v2 = fma(wt, src[sa + 2u], v2);
+        }
+    }
+    let da = ob + ((b * h + y) * w + x) * ostr + oat;
+    dst[da] = v0;
+    dst[da + 1u] = v1;
+    dst[da + 2u] = v2;
 }
 "#;
 
@@ -1074,45 +1136,6 @@ pub(super) fn fill_source(half: bool) -> String {
         );
     format!("enable f16;\n{HEADER}{s}")
 }
-
-pub(super) const FINISH: &str = r#"
-@group(0) @binding(1) var<storage, read> w0: array<f32>;
-@group(0) @binding(2) var<storage, read> w1: array<f32>;
-@group(0) @binding(3) var<storage, read> mask: array<f32>;
-@group(0) @binding(4) var<storage, read> res: array<f32>;
-@group(0) @binding(5) var<storage, read_write> dst: array<vec4<f32>>;
-
-fn value(q: u32, ch: u32) -> f32 {
-    let b0 = u(1u); let s0 = u(4u); let a0 = u(5u);
-    let b1 = u(7u); let s1 = u(10u); let a1 = u(11u);
-    let bm = u(13u); let sm = u(16u); let am = u(17u);
-    let br = u(19u); let sr = u(22u); let ar = u(23u);
-    let refine = u(29u);
-    let m = 1.0 / (1.0 + exp(-mask[bm + q * sm + am]));
-    var v = w0[b0 + q * s0 + a0 + ch] * m + w1[b1 + q * s1 + a1 + ch] * (1.0 - m);
-    if (refine == 1u) {
-        v += res[br + q * sr + ar + ch] * 2.0 - 1.0;
-    }
-    return v;
-}
-
-@compute @workgroup_size(256)
-fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {
-    let ow = u(27u);
-    let oh = u(30u);
-    let i = gid(wg, nw) * 256u + li;
-    if (i >= ow * oh) {
-        return;
-    }
-    let w = u(3u);
-    let top = u(25u);
-    let left = u(26u);
-    let y = i / ow + top;
-    let x = i % ow + left;
-    let q = y * w + x;
-    dst[i] = vec4<f32>(value(q, 0u), value(q, 1u), value(q, 2u), 1.0);
-}
-"#;
 
 pub(super) const LOAD: &str = r#"
 @group(0) @binding(1) var<storage, read> rgb: array<vec4<f32>>;
