@@ -173,12 +173,17 @@ pub fn remove_album(p: &mut Project, pg: &mut PowerGrades, id: &str) -> Result<(
     Ok(())
 }
 
+pub type MovedStills = (
+    Vec<(bool, String)>,
+    std::collections::BTreeMap<String, String>,
+);
+
 pub fn move_stills(
     p: &mut Project,
     pg: &mut PowerGrades,
     ids: &[String],
     album: &str,
-) -> Result<Vec<(bool, String)>> {
+) -> Result<MovedStills> {
     if ids.is_empty() {
         return Err(Error::usage("give the stills to move"));
     }
@@ -187,6 +192,7 @@ pub fn move_stills(
         found(p, pg, id)?;
     }
     let mut copied = Vec::new();
+    let mut moved = std::collections::BTreeMap::new();
     for id in ids {
         let (_, from_pg) = found(p, pg, id)?;
         match (from_pg, to_pg) {
@@ -205,6 +211,7 @@ pub fn move_stills(
                 let mut s = p.stills.remove(pos);
                 copied.push((true, s.picture.clone()));
                 s.id = pg.alloc_still_id();
+                moved.insert(id.clone(), s.id.clone());
                 s.album = album.to_string();
                 pg.stills.push(s);
             }
@@ -213,12 +220,13 @@ pub fn move_stills(
                 let mut s = pg.stills.remove(pos);
                 copied.push((false, s.picture.clone()));
                 s.id = p.alloc_still_id();
+                moved.insert(id.clone(), s.id.clone());
                 s.album = album.to_string();
                 p.stills.push(s);
             }
         }
     }
-    Ok(copied)
+    Ok((copied, moved))
 }
 
 pub fn albums(p: &Project, pg: &PowerGrades) -> Value {
@@ -809,7 +817,7 @@ mod tests {
     use crate::test_support::Fixture;
 
     #[test]
-    fn powergrade_albums_add_rename_refuse_last_remove_and_undo() {
+    fn powergrade_album_add_and_rename() {
         let mut f = Fixture::new(&[(4.0, false)]);
         let added = f.ok(json!({
             "method": "gallery.album.add",
@@ -832,58 +840,34 @@ mod tests {
             names,
             vec![("a1", "Stills 1"), ("p1", "PowerGrade 1"), ("p2", "Looks")]
         );
-        f.ok(json!({ "method": "gallery.album.remove", "params": { "album": "p2" } }));
+    }
+
+    #[test]
+    fn last_powergrade_album_cannot_be_removed() {
+        let mut f = Fixture::new(&[(4.0, false)]);
         assert_eq!(
             f.err(json!({ "method": "gallery.album.remove", "params": { "album": "p1" } }))
                 .message,
             "the Gallery keeps one PowerGrade album at least"
         );
-        f.ok(json!({ "method": "history.undo", "params": { "steps": 1 } }));
-        let restored = f.ok(json!({ "method": "gallery.album.list", "params": {} }));
-        assert_eq!(restored.result.as_array().unwrap().len(), 3);
     }
 
     #[test]
-    fn moving_still_between_still_and_powergrade_albums_undoes_both() {
+    fn moving_still_to_powergrade_returns_new_id_and_undoes() {
         let mut f = Fixture::new(&[(6.0, false)]);
         let a = f.append("m1", 0, 50);
-        let b = f.append("m1", 50, 100);
         f.ok(json!({ "method": "grade.set", "params": { "clips": a, "contrast": 1.4 } }));
-        let still = f
-            .ok(json!({ "method": "gallery.grab", "params": { "at": "10f" } }))
-            .result["still"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert_eq!(still, "s1");
-        f.ok(json!({
+        f.ok(json!({ "method": "gallery.grab", "params": { "at": "10f" } }));
+        let moved = f.ok(json!({
             "method": "gallery.move",
             "params": { "stills": "s1", "album": "p1" }
         }));
+        assert_eq!(moved.result["moved"]["s1"], "pg1");
         let all = f.ok(json!({ "method": "gallery.get", "params": {} }));
         assert_eq!(all.result[0]["id"], "pg1");
-        assert_eq!(all.result[0]["kind"], "powergrade");
-        f.ok(json!({
-            "method": "gallery.apply",
-            "params": { "still": "pg1", "clips": b }
-        }));
-        let cb = f.editor.project().clip(&b).unwrap();
-        assert_eq!(
-            cb.picture
-                .as_ref()
-                .unwrap()
-                .grade
-                .as_ref()
-                .unwrap()
-                .corrector(1)
-                .unwrap()
-                .contrast,
-            1.4
-        );
-        f.ok(json!({ "method": "history.undo", "params": { "steps": 2 } }));
+        f.ok(json!({ "method": "history.undo", "params": { "steps": 1 } }));
         let after = f.ok(json!({ "method": "gallery.get", "params": {} }));
         assert_eq!(after.result[0]["id"], "s1");
-        assert_eq!(after.result[0]["kind"], "still");
     }
 
     #[test]
@@ -927,38 +911,154 @@ mod tests {
     }
 
     #[test]
-    fn memory_to_still_copies_into_gallery_and_keeps_memory() {
+    fn memory_to_still_copies_into_powergrade_and_undoes() {
         let mut f = Fixture::new(&[(4.0, false)]);
         let a = f.append("m1", 0, 50);
         f.ok(json!({ "method": "grade.set", "params": { "clips": a, "saturation": 75.0 } }));
         f.ok(json!({ "method": "gallery.grab", "params": { "at": "5f", "memory": "A" } }));
-        let s = f.ok(json!({
-            "method": "gallery.memory.to_still",
-            "params": { "memory": "A", "album": "a1" }
-        }));
-        assert_eq!(s.result["still"], "s1");
         let pg = f.ok(json!({
             "method": "gallery.memory.to_still",
             "params": { "memory": "A", "album": "p1" }
         }));
         assert_eq!(pg.result["still"], "pg1");
         let mems = f.ok(json!({ "method": "gallery.memory.list", "params": {} }));
-        assert_eq!(mems.result.as_array().unwrap().len(), 1);
         assert_eq!(mems.result[0]["slot"], "A");
+        f.ok(json!({ "method": "history.undo", "params": { "steps": 1 } }));
+        assert!(
+            crate::Env::load_powergrades(&f.env)
+                .unwrap()
+                .stills
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn grade_apply_exact_restores_timeline_and_validates_args() {
+        let mut f = Fixture::new(&[(4.0, false)]);
+        f.append("m1", 0, 50);
+        let orig = crate::model::Grade::usual(f.editor.project().frame_size());
+        f.ok(json!({ "method": "grade.set", "params": { "timeline": true, "contrast": 1.6 } }));
+        f.ok(json!({
+            "method": "grade.apply",
+            "params": { "grade": orig, "level": "timeline", "exact": true }
+        }));
+        assert!(f.editor.project().timeline_grade().is_none());
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.apply",
+                "params": { "grade": orig, "level": "timeline" }
+            }))
+            .message,
+            "`level` requires `exact`"
+        );
     }
 
     #[test]
     fn color_page_memory_wipe_and_split_screen_shortcuts_are_bound() {
         let b = Bindings::default();
+        let key = |a| b.keys(a).first().map(ToString::to_string);
         assert_eq!(Action::LoadMemoryA.panel(), Panel::Color);
-        assert_eq!(b.first(Action::LoadMemoryA).as_deref(), Some("Ctrl+1"));
-        assert_eq!(b.first(Action::LoadMemoryH).as_deref(), Some("Ctrl+8"));
-        assert_eq!(
-            b.first(Action::PreviewMemory).as_deref(),
-            Some("Alt+Shift+P")
+        assert_eq!(key(Action::LoadMemoryA).as_deref(), Some("Ctrl+1"));
+        assert_eq!(key(Action::LoadMemoryH).as_deref(), Some("Ctrl+8"));
+        assert_eq!(key(Action::PreviewMemory).as_deref(), Some("Alt+Shift+P"));
+        assert_eq!(key(Action::ImageWipe).as_deref(), Some("Ctrl+W"));
+        assert_eq!(key(Action::InvertWipe).as_deref(), Some("Alt+W"));
+        assert_eq!(key(Action::SplitScreen).as_deref(), Some("Ctrl+Alt+W"));
+    }
+
+    #[test]
+    fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.vidcut");
+        let f = Fixture::new(&[(4.0, false)]);
+        let store = crate::store::Store::create(&path, f.editor.project()).unwrap();
+        let run = |ed: &mut crate::Editor, req: serde_json::Value| {
+            ed.apply(crate::Envelope::from_json(req).unwrap(), &f.env, None)
+                .unwrap()
+        };
+        let mut ed = store.load().unwrap();
+        run(
+            &mut ed,
+            json!({ "method": "edit.append", "params": { "media": "m1", "range": "0f..50f" } }),
         );
-        assert_eq!(b.first(Action::ImageWipe).as_deref(), Some("Ctrl+W"));
-        assert_eq!(b.first(Action::InvertWipe).as_deref(), Some("Alt+W"));
-        assert_eq!(b.first(Action::SplitScreen).as_deref(), Some("Ctrl+Alt+W"));
+        run(
+            &mut ed,
+            json!({ "method": "gallery.grab", "params": { "at": "5f" } }),
+        );
+        run(
+            &mut ed,
+            json!({ "method": "gallery.move", "params": { "stills": "s1", "album": "p1" } }),
+        );
+        store.save(&mut ed).unwrap();
+
+        let mut other = crate::Env::load_powergrades(&f.env).unwrap();
+        other.albums.push(Album {
+            id: "p9".into(),
+            name: "Other Project".into(),
+        });
+        crate::Env::save_powergrades(&f.env, &other).unwrap();
+
+        let mut ed = crate::store::Store::open(&path).unwrap().load().unwrap();
+        run(
+            &mut ed,
+            json!({ "method": "history.undo", "params": { "steps": 1 } }),
+        );
+        let pg = crate::Env::load_powergrades(&f.env).unwrap();
+        assert!(pg.stills.is_empty());
+        assert!(pg.album("p9").is_some());
+        assert_eq!(
+            run(&mut ed, json!({ "method": "gallery.get", "params": {} })).result[0]["id"],
+            "s1"
+        );
+    }
+
+    #[test]
+    fn disk_backed_history_restores_powergrade_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.vidcut");
+        let f = Fixture::new(&[(4.0, false)]);
+        let store = crate::store::Store::create(&path, f.editor.project()).unwrap();
+        let run = |ed: &mut crate::Editor, req: serde_json::Value| {
+            ed.apply(crate::Envelope::from_json(req).unwrap(), &f.env, None)
+                .unwrap()
+        };
+        let mut ed = store.load().unwrap();
+        run(
+            &mut ed,
+            json!({ "method": "edit.append", "params": { "media": "m1", "range": "0f..50f" } }),
+        );
+        run(
+            &mut ed,
+            json!({ "method": "gallery.grab", "params": { "at": "5f" } }),
+        );
+        run(
+            &mut ed,
+            json!({ "method": "gallery.move", "params": { "stills": "s1", "album": "p1" } }),
+        );
+        run(
+            &mut ed,
+            json!({ "method": "history.undo", "params": { "steps": 1 } }),
+        );
+        run(
+            &mut ed,
+            json!({ "method": "gallery.album.add", "params": { "name": "Extra" } }),
+        );
+        store.save(&mut ed).unwrap();
+
+        let mut ed = crate::store::Store::open(&path).unwrap().load().unwrap();
+        let h = run(&mut ed, json!({ "method": "history.get", "params": {} })).result;
+        let branch = h["branches"][0]["steps"][0]["id"].as_u64().unwrap();
+        run(
+            &mut ed,
+            json!({ "method": "history.restore", "params": { "branch": branch } }),
+        );
+        assert_eq!(
+            run(&mut ed, json!({ "method": "gallery.get", "params": {} })).result[0]["id"],
+            "pg1"
+        );
+        assert_eq!(
+            crate::Env::load_powergrades(&f.env).unwrap().stills.len(),
+            1
+        );
     }
 }

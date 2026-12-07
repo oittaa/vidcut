@@ -411,6 +411,9 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Each channel has Low, High, Low Soft and High Soft (p. 3255).
   - The Luma mode keys the luma alone. It is the HSL mode with Hue and Sat off, and it turns off their controls (p. 3255).
   - The Luma mode has Lum Low, High, Low Soft and High Soft (p. 3256).
+  - The 3D mode keys a 3D color volume from positive and negative strokes in YUV, HSL, HSP or LAB (pp. 3241–3262).
+  - 3D mode provides Soft, Flat, Tight and Luma falloff modes, Despill, Chroma Tolerance, Chroma Softness and Adaptive Softness (pp. 3256–3262). It also provides X, Y, Angle and Luma controls.
+  - Dragging the picker samples a color stroke. Add Color Range and Subtract Color Range refine the selection (pp. 3247–3250).
 - With YRGB, a Rec.709 timeline and no color management:
   - The usual values are Hue Center 50, Width 100, Soft 0 and Sym 50. Sat and Lum have Low 0, High 100, L.Soft 0 and H.Soft 0. The three switches are on.
   - A new node with HSL and the usual values gives the key 1 at each pixel.

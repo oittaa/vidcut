@@ -185,8 +185,16 @@
   - With two node stack layers and N 1, node 1 of layer 2 of the clip stays.
 - **The Albums list**:
   - Add Still Album opens the new album. The second album of a project is Stills 2 (p. 3341).
+  - PowerGrade albums live below a divider under Still albums and start with PowerGrade 1 (pp. 3334–3339).
+  - PowerGrade albums persist across projects. Dragging a still between Still and PowerGrade albums moves it (pp. 3334–3339).
   - With the sort Date Created and Ascending, the Albums list keeps the order in which the albums were made. A rename does not change it.
   - With one album left, Remove Current Album is not greyed.
+- **Memories, wipes and split screen**:
+  - Ctrl+1 to Ctrl+8 load Memories A to H. Alt+Shift+P toggles Preview Memory to audition memories without losing the current grade (pp. 3365, 3394).
+  - Dragging a memory into the Gallery copies it into an album while keeping the memory slot intact (p. 3348).
+  - Image Wipe (Ctrl+W) offers Horizontal, Vertical, Diagonal, Mix, Alpha, Difference, Box, Venetian Blind and Checkerboard styles (pp. 3085–3087, 3340–3345).
+  - Invert Wipe (Alt+W) swaps the two sides. Ctrl+Alt+B and Ctrl+Alt+N step to the previous and next still (pp. 3086, 3344).
+  - Split Screen (Ctrl+Alt+W) compares clips, versions, stills, albums, neighbors, groups and highlight modes (pp. 3088–3090). Show Outline marks the active view.
 - [The todo](../todo/color-gallery.md) lists the parts of the Gallery that vidcut does not have yet.
 - vidcut:
   - The Gallery panel is at the left of the viewer on the Color page. It shows the stills of the open album, the oldest first.
@@ -278,7 +286,7 @@
     - `gallery.album.add` adds an album (`kind`: `still` or `powergrade`). Add Still Album and Add PowerGrade Album in the menu do it and open the new album.
     - Left out, the name is Stills or PowerGrade and the next number. Numbers do not repeat.
     - `gallery.album.rename` renames a still or PowerGrade album. A double-click on an album does it: type the name, then press Enter. An empty name gives an error.
-    - `gallery.move` moves stills between still and PowerGrade albums. A drag of a still onto an album does it.
+    - `gallery.move` moves stills between still and PowerGrade albums. Moving across stores allocates a new still ID and returns it in `moved`. A drag of a still onto an album does it.
     - A drag of a selected still moves all the selected stills of the open album.
     - `gallery.album.remove` deletes an album and each still in it. Remove Current Album does it, after a Delete prompt.
     - The last still album and the last PowerGrade album stay. Their removal gives an error.

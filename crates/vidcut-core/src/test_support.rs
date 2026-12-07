@@ -260,6 +260,17 @@ impl Env for FakeEnv {
         Ok(())
     }
 
+    fn apply_powergrades_deltas(
+        &self,
+        deltas: &[(crate::model::PowerGradesDelta, bool)],
+    ) -> Result<()> {
+        let mut pg = self.powergrades.lock().unwrap_or_else(|e| e.into_inner());
+        for (delta, forward) in deltas {
+            delta.apply(&mut pg, *forward);
+        }
+        Ok(())
+    }
+
     fn copy_still(&self, _from_dir: &Path, _to_dir: &Path, _name: &str) -> Result<()> {
         Ok(())
     }

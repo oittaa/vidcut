@@ -1914,6 +1914,14 @@ pub struct WipeStill {
     size: (u32, u32),
 }
 
+impl WipeStill {
+    pub fn bytes(&self) -> usize {
+        (self.size.0 as usize)
+            .saturating_mul(self.size.1 as usize)
+            .saturating_mul(16)
+    }
+}
+
 #[derive(Clone)]
 pub struct WipeOverlay {
     pub still: Arc<WipeStill>,

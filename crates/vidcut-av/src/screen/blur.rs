@@ -158,6 +158,7 @@ pub(super) struct Pipes {
     key_levels: wgpu::RenderPipeline,
     mask_tint: wgpu::RenderPipeline,
     shot: wgpu::RenderPipeline,
+    empty_strokes: wgpu::Buffer,
 }
 
 impl Pipes {
@@ -245,6 +246,12 @@ impl Pipes {
                 cache: None,
             })
         };
+        let empty_strokes = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vidcut empty qualifier strokes"),
+            size: 4,
+            usage: wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
         Self {
             blur: pipeline(&plain, "fs_blur"),
             mosaic: pipeline(&plain, "fs_mosaic"),
@@ -295,6 +302,7 @@ impl Pipes {
             key_levels: pipeline(&plain, "fs_key_levels"),
             mask_tint: pipeline(&plain, "fs_mask_tint"),
             shot: pipeline(&plain, "fs_shot"),
+            empty_strokes,
             layout,
             reading,
         }
@@ -2957,17 +2965,18 @@ fn key_qualify_into(
         }
         QualifierMode::Hsl | QualifierMode::Lum => (0.0, 0.0, 0.0, 0.0, Vec::new()),
     };
-    let mut cells: Vec<u8> = strokes_data.iter().flat_map(|v| v.to_le_bytes()).collect();
-    if cells.is_empty() {
-        cells.extend(0f32.to_le_bytes());
-    }
-    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("vidcut qualifier strokes"),
-        size: cells.len() as u64,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
+    let owned = (!strokes_data.is_empty()).then(|| {
+        let cells: Vec<u8> = strokes_data.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vidcut qualifier strokes"),
+            size: cells.len() as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        gpu.queue.write_buffer(&buffer, 0, &cells);
+        buffer
     });
-    gpu.queue.write_buffer(&buffer, 0, &cells);
+    let buffer = owned.as_ref().unwrap_or(&gpu.blur().empty_strokes);
     let mut values = Vec::with_capacity(44);
     values.extend_from_slice(&hue);
     values.extend_from_slice(&sat);
@@ -2982,7 +2991,7 @@ fn key_qualify_into(
     values.extend_from_slice(&[mode_x, space_3d, stroke_count, luma_only]);
     let bytes = float_bytes(&values);
     let views = Views {
-        cells: Some(&buffer),
+        cells: Some(buffer),
         ..Views::same(&from.view)
     };
     draw_step(

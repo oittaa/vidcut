@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui::{
@@ -9,8 +10,8 @@ use serde_json::{Value, json};
 use vidcut_av::thumbs::Image;
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
-    Album, AlbumKind, AlbumSort, ApplyKeys, Grade, GradeLink, Project, Settings, SortOrder,
-    SplitScreenMode, Still, WipeParams, WipeStyle, sorted_albums,
+    Album, AlbumKind, AlbumSort, ApplyKeys, Grade, GradeLink, PowerGrades, Project, Settings,
+    SortOrder, SplitScreenMode, Still, WipeParams, WipeStyle, sorted_albums,
 };
 use vidcut_core::ops::gallery::{is_powergrade_album, numbered_in};
 use vidcut_core::ops::grade::{GradeOf, PRESERVED_NODES};
@@ -24,6 +25,7 @@ use super::workspace::{Workspace, dim};
 use crate::threads::Work;
 
 pub(super) const STILLS_KEPT: usize = 96;
+const SPLIT_CELLS_KEPT: usize = 4;
 const PICTURE: egui::Vec2 = vec2(112.0, 63.0);
 const SLOT: egui::Vec2 = vec2(56.0, 32.0);
 const CELL_GAP: f32 = 8.0;
@@ -68,8 +70,27 @@ enum BoxGrab {
     Bottom,
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SplitKey {
+    rev: u64,
+    mode: SplitScreenMode,
+    frame: i64,
+    active_clip: Option<String>,
+    active_node: u32,
+    open_album: Option<String>,
+    selected_clips: Vec<String>,
+    selected_stills: Vec<String>,
+}
+
+struct SplitEntry {
+    project: Arc<Project>,
+    powergrades: Arc<PowerGrades>,
+    cells: Arc<Vec<SplitCell>>,
+}
+
 pub(super) struct Gallery {
     kept: Lru<(PathBuf, u32), Option<egui::TextureHandle>, STILLS_KEPT>,
+    split_cells: Lru<SplitKey, SplitEntry, SPLIT_CELLS_KEPT>,
     loading: Option<(PathBuf, u32)>,
     sender: Sender<Loaded>,
     results: Receiver<Loaded>,
@@ -89,6 +110,8 @@ pub(super) struct Gallery {
     renaming: Option<Renaming>,
     labeling: Option<Labeling>,
     removing: Option<String>,
+    pending_album: Option<crate::live::Answer>,
+    pending_move: Option<crate::live::Answer>,
 }
 
 impl Default for Gallery {
@@ -96,6 +119,7 @@ impl Default for Gallery {
         let (sender, results) = channel();
         Self {
             kept: Lru::default(),
+            split_cells: Lru::default(),
             loading: None,
             sender,
             results,
@@ -115,6 +139,8 @@ impl Default for Gallery {
             renaming: None,
             labeling: None,
             removing: None,
+            pending_album: None,
+            pending_move: None,
         }
     }
 }
@@ -454,6 +480,56 @@ impl Workspace {
         }
     }
 
+    fn take_gallery_replies(&mut self) {
+        if let Some(done) = self
+            .gallery
+            .pending_album
+            .as_ref()
+            .and_then(crate::live::Answer::take)
+        {
+            self.gallery.pending_album = None;
+            if let Ok(r) = done
+                && let Some(id) = r.result["album"].as_str()
+            {
+                self.gallery.album = Some(id.to_string());
+            }
+        }
+        if let Some(done) = self
+            .gallery
+            .pending_move
+            .as_ref()
+            .and_then(crate::live::Answer::take)
+        {
+            self.gallery.pending_move = None;
+            if let Ok(r) = done
+                && let Some(map) = r.result["moved"].as_object()
+            {
+                if let Some(cur) = self.gallery.wipe_still.as_deref()
+                    && let Some(next) = map.get(cur).and_then(Value::as_str)
+                {
+                    self.gallery.wipe_still = Some(next.to_string());
+                }
+                let mut changed = false;
+                let next_sel: Vec<String> = self
+                    .snap
+                    .selection
+                    .stills
+                    .iter()
+                    .map(|id| match map.get(id).and_then(Value::as_str) {
+                        Some(new_id) => {
+                            changed = true;
+                            new_id.to_string()
+                        }
+                        None => id.clone(),
+                    })
+                    .collect();
+                if changed {
+                    self.send("selection.set", json!({ "stills": next_sel }));
+                }
+            }
+        }
+    }
+
     pub(super) fn keep_preview_memory_if_moved(&mut self) {
         let Some(snap) = &self.gallery.preview_memory else {
             return;
@@ -474,6 +550,7 @@ impl Workspace {
 
     pub(super) fn gallery_panel(&mut self, ui: &mut egui::Ui) {
         self.keep_preview_memory_if_moved();
+        self.take_gallery_replies();
         let mut act = None;
         ui.horizontal(|ui| {
             let on = self.gallery.albums;
@@ -884,19 +961,19 @@ impl Workspace {
             }
             Some(Act::Delete(stills)) => self.send("gallery.remove", json!({ "stills": stills })),
             Some(Act::Move(stills, album)) => {
-                self.send("gallery.move", json!({ "stills": stills, "album": album }));
+                self.gallery.pending_move =
+                    Some(self.live.request_answered(
+                        "gallery.move",
+                        json!({ "stills": stills, "album": album }),
+                    ));
             }
             Some(Act::Albums(on)) => self.send("gui.gallery", json!({ "albums": on })),
             Some(Act::Open(album)) => self.send("gui.gallery", json!({ "album": album })),
             Some(Act::AddAlbum(kind)) => {
-                let next = match kind {
-                    AlbumKind::Still => self.project().map(|p| format!("a{}", p.next_id.album)),
-                    AlbumKind::Powergrade => Some(format!("p{}", self.snap.powergrades.next_album)),
-                };
-                self.send("gallery.album.add", json!({ "kind": kind }));
-                if let Some(next) = next {
-                    self.gallery.album = Some(next);
-                }
+                self.gallery.pending_album = Some(
+                    self.live
+                        .request_answered("gallery.album.add", json!({ "kind": kind })),
+                );
             }
             Some(Act::StartRename(album, text)) => {
                 self.gallery.renaming = Some(Renaming {
@@ -1144,7 +1221,37 @@ impl Workspace {
         let mode = self.gallery.split_screen_mode;
         let frame = self.snap.timeline.position;
         let active_clip = self.color_clip();
-        let cells = self.split_cells(&p, mode, frame, active_clip.as_deref());
+        let active_node = self.effects_page.grade_nodes.last().copied().unwrap_or(1);
+        let key = SplitKey {
+            rev: p.rev,
+            mode,
+            frame,
+            active_clip: active_clip.clone(),
+            active_node,
+            open_album: self.shown_album(),
+            selected_clips: self.snap.selection.clips.clone(),
+            selected_stills: self.snap.selection.stills.clone(),
+        };
+        let cells = match self.gallery.split_cells.get(&key) {
+            Some(hit)
+                if Arc::ptr_eq(&hit.project, &p)
+                    && Arc::ptr_eq(&hit.powergrades, &self.snap.powergrades) =>
+            {
+                Arc::clone(&hit.cells)
+            }
+            _ => {
+                let built = Arc::new(self.split_cells(&p, mode, frame, active_clip.as_deref()));
+                self.gallery.split_cells.insert(
+                    key,
+                    SplitEntry {
+                        project: Arc::clone(&p),
+                        powergrades: Arc::clone(&self.snap.powergrades),
+                        cells: Arc::clone(&built),
+                    },
+                );
+                built
+            }
+        };
         if cells.is_empty() {
             ui.painter_at(area).text(
                 area.center(),

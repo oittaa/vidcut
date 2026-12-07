@@ -446,6 +446,88 @@ impl PowerGrades {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PowerGradesDelta {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub albums: Vec<(String, Option<Album>, Option<Album>)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stills: Vec<(String, Option<Still>, Option<Still>)>,
+}
+
+impl PowerGradesDelta {
+    pub fn between(before: &PowerGrades, after: &PowerGrades) -> Option<Self> {
+        let mut albums = Vec::new();
+        for a in &before.albums {
+            match after.album(&a.id) {
+                Some(b) if b == a => {}
+                other => albums.push((a.id.clone(), Some(a.clone()), other.cloned())),
+            }
+        }
+        for b in &after.albums {
+            if before.album(&b.id).is_none() {
+                albums.push((b.id.clone(), None, Some(b.clone())));
+            }
+        }
+        let mut stills = Vec::new();
+        for s in &before.stills {
+            match after.still(&s.id) {
+                Some(t) if t == s => {}
+                other => stills.push((s.id.clone(), Some(s.clone()), other.cloned())),
+            }
+        }
+        for t in &after.stills {
+            if before.still(&t.id).is_none() {
+                stills.push((t.id.clone(), None, Some(t.clone())));
+            }
+        }
+        if albums.is_empty() && stills.is_empty() {
+            None
+        } else {
+            Some(Self { albums, stills })
+        }
+    }
+
+    pub fn apply(&self, pg: &mut PowerGrades, forward: bool) {
+        let advance = |next: &mut u64, id: &str, prefix: &str| {
+            if let Some(n) = id.strip_prefix(prefix).and_then(|s| s.parse::<u64>().ok()) {
+                *next = (*next).max(n + 1);
+            }
+        };
+        for (id, before, after) in &self.albums {
+            let target = if forward { after } else { before };
+            match target {
+                Some(a) => {
+                    advance(&mut pg.next_album, &a.id, "p");
+                    if let Some(cur) = pg.albums.iter_mut().find(|x| x.id == *id) {
+                        *cur = a.clone();
+                    } else {
+                        pg.albums.push(a.clone());
+                    }
+                }
+                None => {
+                    if pg.albums.len() > 1 {
+                        pg.albums.retain(|x| x.id != *id);
+                    }
+                }
+            }
+        }
+        for (id, before, after) in &self.stills {
+            let target = if forward { after } else { before };
+            match target {
+                Some(s) => {
+                    advance(&mut pg.next_still, &s.id, "pg");
+                    if let Some(cur) = pg.stills.iter_mut().find(|x| x.id == *id) {
+                        *cur = s.clone();
+                    } else {
+                        pg.stills.push(s.clone());
+                    }
+                }
+                None => pg.stills.retain(|x| x.id != *id),
+            }
+        }
+    }
+}
+
 pub fn sorted_albums(albums: &[Album], sort: AlbumSort, order: SortOrder) -> Vec<&Album> {
     let mut list: Vec<(usize, &Album)> = albums.iter().enumerate().collect();
     if sort == AlbumSort::Name {
@@ -557,7 +639,7 @@ impl Default for WipeParams {
 }
 
 /// What the Color viewer shows in Split Screen mode.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SplitScreenMode {
     /// Up to 16 selected clips side by side.
@@ -8148,96 +8230,6 @@ impl Qualifier {
             count += 1;
         }
         (count, data)
-    }
-
-    pub fn three_d_key(&self, rgb: [f64; 3]) -> f64 {
-        let (count, data) = self.pack_three_d_strokes();
-        let [luma, cx, cy] = three_d_coords(rgb, self.space_3d);
-        let luma_only = self.mode_3d == Qualifier3dMode::Luma;
-        let fall = |t: f64| {
-            let s = t.clamp(0.0, 1.0);
-            1.0 - s * s * (3.0 - 2.0 * s)
-        };
-        let qlow = |v: f64, a: f64, b: f64| {
-            if v >= b {
-                1.0
-            } else if v <= a {
-                0.0
-            } else {
-                fall((b - v) / (b - a))
-            }
-        };
-        let qhigh = |v: f64, a: f64, b: f64| {
-            if v <= a {
-                1.0
-            } else if v >= b {
-                0.0
-            } else {
-                fall((v - a) / (b - a))
-            }
-        };
-        let mut pos = 0.0f64;
-        let mut neg = 0.0f64;
-        let mut pos_count = 0u32;
-        let mut neg_count = 0u32;
-        let mut idx = 0usize;
-        for _ in 0..count {
-            let sign = f64::from(data[idx]);
-            let n = data[idx + 1] as usize;
-            let core_r = f64::from(data[idx + 2]);
-            let soft_w = f64::from(data[idx + 3]);
-            let lo = f64::from(data[idx + 4]);
-            let hi = f64::from(data[idx + 5]);
-            let lsoft = f64::from(data[idx + 6]);
-            let hsoft = f64::from(data[idx + 7]);
-            idx += 8;
-            let kc = if luma_only {
-                1.0
-            } else {
-                let mut best = f64::INFINITY;
-                for j in 0..n {
-                    let ax = f64::from(data[idx + j * 2]);
-                    let ay = f64::from(data[idx + j * 2 + 1]);
-                    if j + 1 < n {
-                        let bx = f64::from(data[idx + (j + 1) * 2]);
-                        let by = f64::from(data[idx + (j + 1) * 2 + 1]);
-                        let abx = bx - ax;
-                        let aby = by - ay;
-                        let denom = abx * abx + aby * aby;
-                        let t = if denom > 1e-12 {
-                            (((cx - ax) * abx + (cy - ay) * aby) / denom).clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        };
-                        best = best.min((cx - (ax + abx * t)).hypot(cy - (ay + aby * t)));
-                    } else {
-                        best = best.min((cx - ax).hypot(cy - ay));
-                    }
-                }
-                qhigh(best, core_r, core_r + soft_w)
-            };
-            idx += n * 2;
-            let kl = qlow(luma, lo - lsoft, lo) * qhigh(luma, hi, hi + hsoft);
-            let ks = kc * kl;
-            if sign > 0.0 {
-                pos = pos.max(ks);
-                pos_count += 1;
-            } else {
-                neg = neg.max(ks);
-                neg_count += 1;
-            }
-        }
-        let mut key = if pos_count == 0 && neg_count == 0 {
-            1.0
-        } else if pos_count == 0 {
-            1.0 - neg
-        } else {
-            pos * (1.0 - neg)
-        };
-        if self.invert {
-            key = 1.0 - key;
-        }
-        key.clamp(0.0, 1.0)
     }
 
     pub fn despill_chroma(&self) -> Option<[f64; 3]> {

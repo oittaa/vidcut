@@ -2598,49 +2598,55 @@ mod tests {
     }
 
     #[test]
-    fn three_d_qualifier_keys_positive_and_carves_negative_strokes() {
+    fn three_d_pick_add_and_subtract_pack_strokes() {
         let q = Qualifier {
             mode: QualifierMode::ThreeD,
-            chroma_softness: 0.0,
-            luma_low_soft_3d: 0.0,
-            luma_high_soft_3d: 0.0,
             ..Qualifier::default()
-        };
-        let q = q
-            .picked_many(
-                QualifierPickOp::Pick,
-                vec![[0.1, 0.5], [0.5, 0.5]],
-                &[[0.1, 0.8, 0.1], [0.1, 0.75, 0.4]],
-            )
-            .unwrap();
-        let q = q
-            .picked_many(
-                QualifierPickOp::Subtract,
-                vec![[0.5, 0.5]],
-                &[[0.1, 0.75, 0.4]],
-            )
-            .unwrap();
+        }
+        .picked_many(
+            QualifierPickOp::Pick,
+            vec![[0.1, 0.5], [0.5, 0.5]],
+            &[[0.1, 0.8, 0.1], [0.1, 0.75, 0.4]],
+        )
+        .unwrap()
+        .picked_many(
+            QualifierPickOp::Subtract,
+            vec![[0.5, 0.5]],
+            &[[0.1, 0.75, 0.4]],
+        )
+        .unwrap();
         assert_eq!(q.strokes.len(), 2);
-        assert_eq!(q.three_d_key([0.1, 0.8, 0.1]), 1.0);
-        assert_eq!(q.three_d_key([0.1, 0.75, 0.4]), 0.0);
-        assert_eq!(q.three_d_key([0.9, 0.1, 0.1]), 0.0);
+        assert!(q.strokes[0].add);
+        assert!(!q.strokes[1].add);
+        let (count, data) = q.pack_three_d_strokes();
+        assert_eq!(count, 2);
+        assert_eq!(data[0], 1.0);
+        assert_eq!(data[1], 2.0);
+        assert_eq!(data[12], -1.0);
+        assert_eq!(data[13], 1.0);
     }
 
     #[test]
-    fn three_d_qualifier_spaces_and_despill_chroma_work() {
-        for space in Qualifier3dSpace::ALL {
-            let q = Qualifier {
-                mode: QualifierMode::ThreeD,
-                space_3d: space,
-                despill: 0.5,
-                ..Qualifier::default()
-            }
-            .picked_many(QualifierPickOp::Pick, vec![[0.5, 0.5]], &[[0.1, 0.8, 0.2]])
-            .unwrap();
-            assert_eq!(q.three_d_key([0.1, 0.8, 0.2]), 1.0);
-            assert!(q.three_d_key([0.85, 0.1, 0.1]) < 0.05);
-            assert_eq!(q.despill_chroma(), Some([0.1, 0.8, 0.2]));
+    fn three_d_despill_chroma_averages_enabled_positive_strokes() {
+        let mut q = Qualifier {
+            mode: QualifierMode::ThreeD,
+            space_3d: Qualifier3dSpace::Lab,
+            despill: 0.5,
+            ..Qualifier::default()
         }
+        .picked_many(QualifierPickOp::Pick, vec![[0.5, 0.5]], &[[0.1, 0.8, 0.2]])
+        .unwrap()
+        .picked_many(QualifierPickOp::Add, vec![[0.6, 0.5]], &[[0.3, 0.6, 0.4]])
+        .unwrap()
+        .picked_many(
+            QualifierPickOp::Subtract,
+            vec![[0.1, 0.1]],
+            &[[0.9, 0.1, 0.1]],
+        )
+        .unwrap();
+        assert_eq!(q.despill_chroma(), Some([0.2, 0.7, 0.30000000000000004]));
+        q.strokes[0].enabled = false;
+        assert_eq!(q.despill_chroma(), Some([0.3, 0.6, 0.4]));
     }
 
     #[test]

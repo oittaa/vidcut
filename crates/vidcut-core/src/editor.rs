@@ -211,6 +211,26 @@ pub trait Env {
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
     }
 
+    fn apply_powergrades_deltas(
+        &self,
+        deltas: &[(crate::model::PowerGradesDelta, bool)],
+    ) -> Result<()> {
+        if deltas.is_empty() {
+            return Ok(());
+        }
+        let dir = self.powergrades_dir();
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
+        let path = dir.join("library.json");
+        let _guard = crate::temp::lock(&path)
+            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
+        let mut pg = self.load_powergrades()?;
+        for (delta, forward) in deltas {
+            delta.apply(&mut pg, *forward);
+        }
+        self.save_powergrades(&pg)
+    }
+
     fn copy_still(&self, from_dir: &Path, to_dir: &Path, name: &str) -> Result<()> {
         let src = from_dir.join(name);
         let dst = to_dir.join(name);
@@ -506,7 +526,7 @@ pub struct Entry {
     pub step: Step,
     pub change: Change,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub powergrades: Option<Box<(crate::model::PowerGrades, crate::model::PowerGrades)>>,
+    pub powergrades: Option<Box<crate::model::PowerGradesDelta>>,
 }
 
 impl Entry {
@@ -598,6 +618,9 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }
+
+type PgDeltaOp = (crate::model::PowerGradesDelta, bool);
+type Stepped = (Project, History, Vec<Step>, Vec<PgDeltaOp>);
 
 impl Editor {
     pub fn new(project: Project, mut history: History) -> Self {
@@ -960,8 +983,8 @@ impl Editor {
             Request::HistoryGo { step } => return self.go_to(step, dry_run, env),
             Request::HistoryMark { step, name } => return self.mark(step, Some(name), dry_run),
             Request::HistoryUnmark { step } => return self.mark(step, None, dry_run),
-            Request::HistoryRestore { branch } => return self.restore(branch, dry_run),
-            Request::HistoryRevert { step } => return self.revert(step, client, dry_run),
+            Request::HistoryRestore { branch } => return self.restore(branch, dry_run, env),
+            Request::HistoryRevert { step } => return self.revert(step, client, dry_run, env),
             Request::RenderEnded { .. } => return self.recorded(&request, dry_run),
             _ => {}
         }
@@ -1038,20 +1061,10 @@ impl Editor {
             )));
         }
         let pg_change = before_pg
-            .filter(|b| *b != working_pg)
-            .map(|b| (env, b, working_pg));
+            .as_ref()
+            .and_then(|b| crate::model::PowerGradesDelta::between(b, &working_pg))
+            .map(|d| (env, d));
         self.commit_with_pg(working, step, result, warnings, dry_run, pg_change)
-    }
-
-    fn commit(
-        &mut self,
-        working: Project,
-        step: Step,
-        result: Value,
-        warnings: Vec<String>,
-        dry_run: bool,
-    ) -> Result<Response> {
-        self.commit_with_pg(working, step, result, warnings, dry_run, None)
     }
 
     fn commit_with_pg(
@@ -1061,11 +1074,7 @@ impl Editor {
         result: Value,
         warnings: Vec<String>,
         dry_run: bool,
-        pg_change: Option<(
-            &dyn Env,
-            crate::model::PowerGrades,
-            crate::model::PowerGrades,
-        )>,
+        pg_change: Option<(&dyn Env, crate::model::PowerGradesDelta)>,
     ) -> Result<Response> {
         ops::position_lock::check(&self.project, &working)?;
         let changes = diff(&self.project, &working);
@@ -1095,9 +1104,9 @@ impl Editor {
             }
         };
         let powergrades = match pg_change {
-            Some((env, before, after)) => {
-                env.save_powergrades(&after)?;
-                Some(Box::new((before, after)))
+            Some((env, delta)) => {
+                env.apply_powergrades_deltas(&[(delta.clone(), true)])?;
+                Some(Box::new(delta))
             }
             None => None,
         };
@@ -1187,7 +1196,7 @@ impl Editor {
         })
     }
 
-    fn restore(&mut self, id: u64, dry_run: bool) -> Result<Response> {
+    fn restore(&mut self, id: u64, dry_run: bool, env: &dyn Env) -> Result<Response> {
         if self.db.is_none() {
             return Err(Error::invalid(
                 "this project's undo history isn't saved yet, so it keeps no versions",
@@ -1201,19 +1210,25 @@ impl Editor {
         })?;
         let after = chain[0].0;
         let (u, _) = self.history_counts();
-        let (mut project, back) = match after.cmp(&u) {
-            std::cmp::Ordering::Less => (
-                self.stepped((u - after) as u32, true)?.0,
-                Some(Moved::Undo((u - after) as u32)),
-            ),
-            std::cmp::Ordering::Greater => (
-                self.stepped((after - u) as u32, false)?.0,
-                Some(Moved::Redo((after - u) as u32)),
-            ),
-            std::cmp::Ordering::Equal => (self.project.clone(), None),
+        let (mut project, back, mut pg_ops) = match after.cmp(&u) {
+            std::cmp::Ordering::Less => {
+                let (p, _, _, pg) = self.stepped((u - after) as u32, true)?;
+                (p, Some(Moved::Undo((u - after) as u32)), pg)
+            }
+            std::cmp::Ordering::Greater => {
+                let (p, _, _, pg) = self.stepped((after - u) as u32, false)?;
+                (p, Some(Moved::Redo((after - u) as u32)), pg)
+            }
+            std::cmp::Ordering::Equal => (self.project.clone(), None, Vec::new()),
         };
         let mut moved: Vec<Moved> = back.into_iter().collect();
-        let at = climb(&chain, &mut project, usize::MAX, &mut moved)?;
+        let at = climb_with_pg(
+            &chain,
+            &mut project,
+            usize::MAX,
+            &mut moved,
+            Some(&mut pg_ops),
+        )?;
         let labels: Vec<&str> = chain
             .iter()
             .flat_map(|(_, entries)| entries.iter().map(|e| e.step.label.as_str()))
@@ -1230,6 +1245,7 @@ impl Editor {
                 warnings: Vec::new(),
             });
         }
+        env.apply_powergrades_deltas(&pg_ops)?;
         let now = now_ms();
         project.rev = self.project.rev + 1;
         project.edited = Some(now);
@@ -1263,7 +1279,13 @@ impl Editor {
         db.chain(id)?.ok_or_else(missing)
     }
 
-    fn revert(&mut self, step: usize, client: Option<Client>, dry_run: bool) -> Result<Response> {
+    fn revert(
+        &mut self,
+        step: usize,
+        client: Option<Client>,
+        dry_run: bool,
+        env: &dyn Env,
+    ) -> Result<Response> {
         let (u, _) = self.history_counts();
         if u == 0 {
             return Err(Error::invalid("there are no steps to revert"));
@@ -1291,6 +1313,13 @@ impl Editor {
         };
         let mine = ours(&target.change);
         for (j, e) in later.iter().enumerate() {
+            if target.powergrades.is_some() && e.powergrades.is_some() {
+                return Err(Error::conflict(format!(
+                    "can't revert step {step}: step {} (\u{201c}{}\u{201d}) changed PowerGrades since",
+                    step + 1 + j,
+                    e.step.label,
+                )));
+            }
             if let Some(path) = crate::change::overlap(&mine, &ours(&e.change)) {
                 return Err(Error::conflict(format!(
                     "can't revert step {step}: step {} (\u{201c}{}\u{201d}) changed {} since",
@@ -1327,9 +1356,24 @@ impl Editor {
                 problems.join("; ")
             )));
         }
+        let pg_change = target.powergrades.as_ref().map(|pg| {
+            let inverted = crate::model::PowerGradesDelta {
+                albums: pg
+                    .albums
+                    .iter()
+                    .map(|(id, a, b)| (id.clone(), b.clone(), a.clone()))
+                    .collect(),
+                stills: pg
+                    .stills
+                    .iter()
+                    .map(|(id, a, b)| (id.clone(), b.clone(), a.clone()))
+                    .collect(),
+            };
+            (env, inverted)
+        });
         let label = format!("Revert \u{201c}{}\u{201d}", target.step.label);
         let result = json!({ "reverted": step, "label": target.step.label });
-        self.commit(
+        self.commit_with_pg(
             working,
             Step {
                 label,
@@ -1341,6 +1385,7 @@ impl Editor {
             result,
             warnings,
             dry_run,
+            pg_change,
         )
     }
 
@@ -1403,16 +1448,7 @@ impl Editor {
         }
     }
 
-    fn stepped(
-        &self,
-        steps: u32,
-        undo: bool,
-    ) -> Result<(
-        Project,
-        History,
-        Vec<Step>,
-        Option<crate::model::PowerGrades>,
-    )> {
+    fn stepped(&self, steps: u32, undo: bool) -> Result<Stepped> {
         let (u, r) = self.history_counts();
         let available = if undo { u } else { r };
         if available < steps as usize || steps == 0 {
@@ -1430,7 +1466,7 @@ impl Editor {
             Some(_) => self.history_view(steps as usize)?,
         };
         let mut moved = Vec::new();
-        let mut pg_restore = None;
+        let mut pg_ops = Vec::new();
         for _ in 0..steps {
             let (from, to) = if undo {
                 (&mut history.undo, &mut history.redo)
@@ -1442,7 +1478,7 @@ impl Editor {
             #[cfg(debug_assertions)]
             entry.change.apply(&mut json, !undo).map_err(fits)?;
             if let Some(pg) = &entry.powergrades {
-                pg_restore = Some(if undo { pg.0.clone() } else { pg.1.clone() });
+                pg_ops.push(((**pg).clone(), !undo));
             }
             moved.push(entry.step.clone());
             to.push(entry);
@@ -1452,7 +1488,7 @@ impl Editor {
             serde_json::from_value::<Project>(json).is_ok_and(|q| q == project),
             "the undo step makes another project as JSON"
         );
-        Ok((project, history, moved, pg_restore))
+        Ok((project, history, moved, pg_ops))
     }
 
     fn recorded(&mut self, request: &Request, dry_run: bool) -> Result<Response> {
@@ -1480,7 +1516,7 @@ impl Editor {
         dry_run: bool,
         env: &dyn Env,
     ) -> Result<Response> {
-        let (mut project, history, moved, pg_restore) = self.stepped(steps, undo)?;
+        let (mut project, history, moved, pg_ops) = self.stepped(steps, undo)?;
         let changes = diff(&self.project, &project);
         let (u, _) = self.history_counts();
         let at = if undo {
@@ -1509,9 +1545,7 @@ impl Editor {
                 warnings: Vec::new(),
             });
         }
-        if let Some(pg) = pg_restore {
-            env.save_powergrades(&pg)?;
-        }
+        env.apply_powergrades_deltas(&pg_ops)?;
         project.rev = self.project.rev + 1;
         project.edited = Some(now_ms());
         self.project = project;
@@ -1840,6 +1874,16 @@ pub(crate) fn climb(
     last: usize,
     moved: &mut Vec<Moved>,
 ) -> Result<usize> {
+    climb_with_pg(chain, project, last, moved, None)
+}
+
+fn climb_with_pg(
+    chain: &[(usize, Vec<Entry>)],
+    project: &mut Project,
+    last: usize,
+    moved: &mut Vec<Moved>,
+    mut pg_ops: Option<&mut Vec<(crate::model::PowerGradesDelta, bool)>>,
+) -> Result<usize> {
     let fits = |e: String| Error::internal(format!("the undo history doesn't fit: {e}"));
     let mut at = chain.first().map_or(0, |c| c.0);
     let mut placed: &[Entry] = &[];
@@ -1847,6 +1891,9 @@ pub(crate) fn climb(
         if k > 0 {
             for e in placed[*inner..].iter().rev() {
                 undo_step(project, &e.change, false).map_err(fits)?;
+                if let (Some(pg), Some(dst)) = (&e.powergrades, pg_ops.as_deref_mut()) {
+                    dst.push(((**pg).clone(), false));
+                }
             }
             if placed.len() > *inner {
                 moved.push(Moved::Undo((placed.len() - inner) as u32));
@@ -1859,6 +1906,9 @@ pub(crate) fn climb(
         };
         for e in &entries[..take] {
             undo_step(project, &e.change, true).map_err(fits)?;
+            if let (Some(pg), Some(dst)) = (&e.powergrades, pg_ops.as_deref_mut()) {
+                dst.push(((**pg).clone(), true));
+            }
         }
         moved.extend(
             entries[..take]
@@ -4096,7 +4146,10 @@ fn batch(
 }
 
 pub fn trimmed(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
-    let mut pg = crate::model::PowerGrades::default();
+    let mut pg = match uses_powergrades(request) {
+        true => env.load_powergrades()?,
+        false => crate::model::PowerGrades::default(),
+    };
     let one = |q: &mut Project, pg: &mut crate::model::PowerGrades, r: &Request| match r {
         Request::EditTrim { .. }
         | Request::EditRoll { .. }
@@ -7229,7 +7282,7 @@ fn edited(
             Value::Null
         }
         Request::GalleryMove { stills, album } => {
-            let copied = ops::gallery::move_stills(p, pg, &stills.to_vec(), album)?;
+            let (copied, moved) = ops::gallery::move_stills(p, pg, &stills.to_vec(), album)?;
             if !dry_run {
                 let (sd, pd) = (env.stills_dir(), env.powergrades_dir());
                 for (to_pg, pic) in copied {
@@ -7239,7 +7292,7 @@ fn edited(
                     }
                 }
             }
-            Value::Null
+            json!({ "moved": moved })
         }
         Request::GalleryAlbumAdd { name, kind } => {
             json!({ "album": ops::gallery::add_album(p, pg, *kind, name.as_deref())? })
@@ -7571,9 +7624,20 @@ fn edited(
             exact,
         } => {
             let at = || playhead.ok_or_else(|| Error::usage("give `clips`: there is no playhead"));
-            if *exact && let Some(g) = grade {
+            if *exact {
+                if from.is_some() || prior.is_some() {
+                    return Err(Error::usage(
+                        "give `grade` with `exact`, not `from` or `prior`",
+                    ));
+                }
+                let g = grade
+                    .as_ref()
+                    .ok_or_else(|| Error::usage("give `grade` with `exact`"))?;
                 match level {
                     crate::request::GradeLevel::Timeline => {
+                        if clips.is_some() {
+                            return Err(Error::usage("give `clips` or `timeline`, not both"));
+                        }
                         ops::grade::store(p, &ops::grade::GradeOf::Timeline, g)?;
                         return Ok(json!({ "clips": [] }));
                     }
@@ -7599,6 +7663,9 @@ fn edited(
                         return Ok(json!({ "clips": to }));
                     }
                 }
+            }
+            if *level != crate::request::GradeLevel::Clip {
+                return Err(Error::usage("`level` requires `exact`"));
             }
             let (given, to) = match (prior, clips) {
                 (Some(_), Some(_)) => {
@@ -11176,7 +11243,10 @@ pub fn models_after(
     playhead: Option<i64>,
 ) -> Result<Models> {
     let mut working = p.clone();
-    let mut pg = crate::model::PowerGrades::default();
+    let mut pg = match uses_powergrades(request) {
+        true => env.load_powergrades()?,
+        false => crate::model::PowerGrades::default(),
+    };
     match request {
         Request::Apply { commands, .. } => {
             batch(&mut working, &mut pg, commands, env, playhead, true, None)?;

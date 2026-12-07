@@ -4580,8 +4580,9 @@ struct KeyDespilling {
 fn fs_key_despill(in: Out) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.position.xy);
     let src = textureLoad(blur_source, px, 0);
-    let k = select(key_despilling.key.x, textureLoad(blur_start, px, 0).r, key_despilling.key.y > 0.5);
-    let w = vec3<f32>(0.299, 0.587, 0.114);
+    let k = select(1.0, textureLoad(blur_start, px, 0).r, key_despilling.key.y > 0.5)
+        * key_despilling.key.x;
+    let w = vec3<f32>(0.2126, 0.7152, 0.0722);
     let rgb = effect_taken(src, 0.0).rgb;
     let yc = dot(rgb, w);
     let yt = dot(key_despilling.spill.rgb, w);

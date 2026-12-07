@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -9,14 +10,16 @@ use eframe::wgpu;
 use eframe::wgpu::FilterMode::{Linear, Nearest};
 use vidcut_av::player::Player;
 use vidcut_core::Error;
-use vidcut_core::lru::Lru;
+use vidcut_core::lru::{ByBytes, Lru};
 
 use super::workspace::{NodeShots, ScopePictures};
 use crate::live::stats::{PlayerStats, ViewerStats};
 use crate::live::{Capture, Presented};
+use crate::threads::Work;
 use vidcut_av::screen::Gate;
 use vidcut_av::screen::{
-    Drawn, Gpu, Lut, Screen, ShotsShown, ShotsWanted, WipeOverlay, WipeStill, load_wipe_still,
+    Drawn, Gpu, Lut, Screen, ShotsShown, ShotsWanted, WipeOverlay, WipeStill,
+    wipe_still_from_floats,
 };
 use vidcut_core::model::WipeParams;
 use vidcut_core::preferences::{Scope, Scopes};
@@ -477,25 +480,67 @@ impl MonitorLuts {
     }
 }
 
-const WIPES_KEPT: usize = 16;
+const WIPE_STILLS_BYTES: usize = 128 * 1024 * 1024;
 
-#[derive(Default)]
+type LoadedWipe = (PathBuf, Option<(u32, u32, Vec<f32>)>);
+
 struct WipeStills {
-    kept: Lru<PathBuf, Option<Arc<WipeStill>>, WIPES_KEPT>,
+    kept: ByBytes<PathBuf, Arc<WipeStill>>,
+    loading: Option<PathBuf>,
+    sender: Sender<LoadedWipe>,
+    results: Receiver<LoadedWipe>,
 }
 
-impl WipeStills {
-    fn get(&mut self, gpu: &Gpu, path: &Path) -> Option<Arc<WipeStill>> {
-        if let Some(found) = self.kept.get(path) {
-            return found.clone();
+impl Default for WipeStills {
+    fn default() -> Self {
+        let (sender, results) = channel();
+        Self {
+            kept: ByBytes::default(),
+            loading: None,
+            sender,
+            results,
         }
-        let loaded = load_wipe_still(gpu, path).ok();
-        self.kept.insert(path.to_path_buf(), loaded.clone());
-        loaded
     }
 }
 
-fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
+impl WipeStills {
+    fn take(&mut self, gpu: &Gpu) {
+        while let Ok((path, loaded)) = self.results.try_recv() {
+            if self.loading.as_ref() == Some(&path) {
+                self.loading = None;
+            }
+            if let Some((w, h, rgba)) = loaded {
+                let still = wipe_still_from_floats(gpu, w, h, &rgba);
+                let bytes = still.bytes();
+                self.kept.insert(path, still, bytes);
+                self.kept.fit(WIPE_STILLS_BYTES);
+            }
+        }
+    }
+
+    fn get(&mut self, gpu: &Gpu, path: &Path, shared: &Arc<Shared>) -> Option<Arc<WipeStill>> {
+        self.take(gpu);
+        if let Some(found) = self.kept.get(path) {
+            return Some(Arc::clone(found));
+        }
+        if self.loading.is_some() {
+            return None;
+        }
+        self.loading = Some(path.to_path_buf());
+        let (path, sender, wake) = (path.to_path_buf(), self.sender.clone(), Arc::clone(shared));
+        let started = crate::threads::spawn("vidcut-wipe", Work::Job, move || {
+            let decoded = vidcut_av::export::still::exr_floats(&path).ok();
+            let _ = sender.send((path, decoded));
+            wake.change(|_| {});
+        });
+        if started.is_err() {
+            self.loading = None;
+        }
+        None
+    }
+}
+
+fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
     let mut screen = Screen::new();
     let mut other = Screen::new();
     let mut luts = MonitorLuts::default();
@@ -541,7 +586,7 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
         }
         let wipe_overlay = wipe.and_then(|(path, params)| {
             wipes
-                .get(gpu, &path)
+                .get(gpu, &path, shared)
                 .map(|still| WipeOverlay { still, params })
         });
         screen.set_wipe(wipe_overlay);

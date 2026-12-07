@@ -1033,13 +1033,13 @@ impl Uses {
 
     fn twice(&self, node: &GradeNode, c: &Corrector, k: usize) -> bool {
         let seen = self.kept(k) > 0 || self.tapped;
-        node.on && !c.changes_nothing() && self.over[k] > 0 && seen && self.partial(k)
+        node.on && node_changes(c, node) && self.over[k] > 0 && seen && self.partial(k)
     }
 
     fn own(&self, node: &GradeNode, k: usize) -> usize {
         match &node.tool {
             GradeTool::Corrector(c) if node.on => {
-                let own = !c.changes_nothing() && (self.twice(node, c, k) || self.over[k] == 0);
+                let own = node_changes(c, node) && (self.twice(node, c, k) || self.over[k] == 0);
                 usize::from(own) + self.over[k] + usize::from(self.tapped)
             }
             _ => 0,
@@ -1185,6 +1185,10 @@ impl Uses {
     }
 }
 
+fn node_changes(c: &Corrector, node: &GradeNode) -> bool {
+    !c.changes_nothing() || node.qualifier.despill_chroma().is_some()
+}
+
 fn corrected(
     (node, c, k, x): (&GradeNode, &Corrector, usize, usize),
     uses: &mut Uses,
@@ -1202,7 +1206,7 @@ fn corrected(
         .qualifier
         .despill_chroma()
         .map(|color| (color, node.qualifier.despill));
-    if (c.changes_nothing() && despill.is_none()) || none {
+    if !node_changes(c, node) || none {
         r.alias(k, x, uses.all[k]);
         (!none).then_some(r.holder[k])
     } else if uses.twice(node, c, k) {
@@ -1673,5 +1677,38 @@ impl Grading {
                 .hsl_changed()
                 .then(|| HslCurve::ALL.map(|c| hsl_table(g.hsl(c), c))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Qualifier, QualifierMode, QualifierPickOp};
+
+    #[test]
+    fn despill_only_3d_qualifier_runs_inside_key() {
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        let q = Qualifier {
+            mode: QualifierMode::ThreeD,
+            despill: 0.4,
+            ..Qualifier::default()
+        }
+        .picked_many(QualifierPickOp::Pick, vec![[0.5, 0.5]], &[[0.1, 0.8, 0.2]])
+        .unwrap();
+        g.nodes[0].qualifier = q;
+        let graded = Graded::of(&g).unwrap();
+        assert!(
+            graded
+                .passes
+                .iter()
+                .any(|p| matches!(p, Pass::Qualify { .. }))
+        );
+        assert!(graded.passes.iter().any(|p| matches!(
+            p,
+            Pass::Despill {
+                key: Key::Map(_),
+                ..
+            }
+        )));
     }
 }

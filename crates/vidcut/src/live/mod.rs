@@ -887,6 +887,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         still_dir: Arc::from(Path::new("")),
         powergrades: Arc::new(AvEnv::new().load_powergrades().unwrap_or_default()),
         powergrades_dir: Arc::from(AvEnv::new().powergrades_dir()),
+        powergrades_stamp: None,
         missing_watch: missing::MissingWatch::start(tx.clone()),
         thumbs_wanted: HashMap::new(),
         thumbs_on: thumbs_on(),
@@ -1244,6 +1245,7 @@ struct Live {
     still_dir: Arc<Path>,
     powergrades: Arc<vidcut_core::model::PowerGrades>,
     powergrades_dir: Arc<Path>,
+    powergrades_stamp: Option<PgStamp>,
     missing_watch: missing::MissingWatch,
     thumbs_wanted: HashMap<String, String>,
     thumbs_on: bool,
@@ -1310,6 +1312,8 @@ struct Live {
     render: render_cache::Background,
     drops: drops::Drops,
 }
+
+type PgStamp = Option<(Option<std::time::SystemTime>, u64)>;
 
 const PLAYHEADS_KEPT: usize = 64;
 const SOURCE: PlayerId = PlayerId::Source;
@@ -5357,8 +5361,19 @@ impl Live {
         let folder = env.proxy_dir();
         self.still_dir = Arc::from(env.stills_dir());
         self.powergrades_dir = Arc::from(env.powergrades_dir());
-        if let Ok(pg) = env.load_powergrades() {
-            self.powergrades = Arc::new(pg);
+        let pg_file = self.powergrades_dir.join("library.json");
+        let stamp = std::fs::metadata(&pg_file)
+            .ok()
+            .map(|m| (m.modified().ok(), m.len()));
+        let mut pg_err = None;
+        if self.powergrades_stamp != Some(stamp) {
+            match env.load_powergrades() {
+                Ok(pg) => {
+                    self.powergrades = Arc::new(pg);
+                    self.powergrades_stamp = Some(stamp);
+                }
+                Err(e) => pg_err = Some(e.message),
+            }
         }
         let p = open.project();
         self.missing_watch.watch(
@@ -5374,6 +5389,9 @@ impl Live {
         vidcut_core::editor::masks_refreshed(&mut fresh);
         let project = Arc::new(fresh);
         let path = open.store.path().to_path_buf();
+        if let Some(msg) = pg_err {
+            self.notice(msg, true);
+        }
         let history = match self.project.as_mut().map(OpenProject::steps) {
             Some(Ok(steps)) => Arc::new(steps),
             Some(Err(e)) => {

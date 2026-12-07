@@ -1505,7 +1505,7 @@ The stills of the Color page ([spec §8.31](../spec/color-grades.md#831-gallery-
 - `Project::albums` holds each project `Album`, in creation order. `PowerGrades` holds shared PowerGrade albums (`p<N>`) and stills (`pg<N>`) in `Env::powergrades_dir`.
   - `NextIds::album` gives the next still album ID, and `PowerGrades::next_album` gives the next PowerGrade album ID. Stale IDs give an error.
   - `validate` refuses a project with no album, an album with no name, and a still whose album is not in the project.
-  - `Entry::powergrades` records before and after `PowerGrades` snapshots so undo and redo revert PowerGrade edits and cross-album moves atomically.
+  - `Entry::powergrades` records `PowerGradesDelta` changes so undo, redo and history restore revert PowerGrade edits and cross-album moves without overwriting concurrent library edits.
   - `sorted_albums` orders both album lists by `AlbumSort` (`DateCreated` or `Name`) and `SortOrder` (`Ascending` or `Descending`).
 - `Still::track` and `Still::shot` keep the place of the clip at the grab. `ops::gallery::number` gives the still ID from them at each read.
   - Why: a grab, a delete or a move of a still can change the third number of other stills.
@@ -1550,8 +1550,8 @@ The stills of the Color page ([spec §8.31](../spec/color-grades.md#831-gallery-
   - `gui.gallery`, `gui.wipe` and `gui.split_screen` change these settings (`Workspace::set_gallery`, `Workspace::set_wipe`, `Workspace::set_split_screen`), and `gui.state` reports them.
   - `Workspace::memory_bank` draws the memories. Dropping `Dragged` on a memory sends `gallery.memory.copy`. Dragging `DraggedMemory` onto the grid or an album sends `gallery.memory.to_still`.
   - `Workspace::save_memory`, `Workspace::load_memory` and `Workspace::toggle_preview_memory` drive Color > Memories and its shortcuts.
-  - `Screen::set_wipe` composites the float32 frame with a cached `WipeStill` (`WIPES_KEPT`, `still::exr_floats`, `fs_wipe`) before scopes and the display LUT.
-  - `Workspace::split_screen_view` renders all nine `SplitScreenMode` views using `Cells::show_plan`, `Screens::draw_shown` and cached still textures.
+  - `Screen::set_wipe` composites the float32 frame with a byte-budgeted `WipeStill` (`WIPE_STILLS_BYTES`, `still::exr_floats`, `fs_wipe`) decoded off-thread before scopes and the display LUT.
+  - `Workspace::split_screen_view` caches `SplitScreenMode` plans in `Lru` (`SPLIT_CELLS_KEPT`) and renders cells using `Cells::show_plan`, `Screens::draw_shown` and cached still textures.
   - A `gallery.memory.load` or `gallery.memory.apply` with no `clips` gets the targets of `gallery.apply` (`Live::color_targets`).
   - Change Label edits the label in place, in `label_field`.
   - `Workspace::shown_album` gives the open album. An album that left the project gives the first album.

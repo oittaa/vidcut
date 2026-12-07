@@ -1,6 +1,7 @@
 # Color page
 
 - The HSL picker. Its rule also gives the Hue and Sat values that the LUM picker sets.
+- Measure exact 3D Qualifier volume falloff and Despill constants against reference renders.
 - Matte Finesse of the Qualifier: measure Blur Radius at other radii and frame sizes, and the rules of Clean Black and Morph.
 - The RGB qualifier with a switch off and soft edges: measure if the key gets Q.
 - The qualifier picker: measure if it reads the input or the output of the node.
