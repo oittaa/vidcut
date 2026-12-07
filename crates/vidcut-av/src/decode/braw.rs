@@ -188,7 +188,11 @@ struct Guid {
 }
 
 #[cfg(not(windows))]
-type Guid = [u8; 16];
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Guid {
+    bytes: [u8; 16],
+}
 
 #[cfg(windows)]
 type RefIid = *const Guid;
@@ -205,10 +209,12 @@ const fn make_iid(d1: u32, d2: u16, d3: u16, d4: [u8; 8]) -> Guid {
     let b1 = d1.to_be_bytes();
     let b2 = d2.to_be_bytes();
     let b3 = d3.to_be_bytes();
-    [
-        b1[0], b1[1], b1[2], b1[3], b2[0], b2[1], b3[0], b3[1], d4[0], d4[1], d4[2], d4[3], d4[4],
-        d4[5], d4[6], d4[7],
-    ]
+    Guid {
+        bytes: [
+            b1[0], b1[1], b1[2], b1[3], b2[0], b2[1], b3[0], b3[1], d4[0], d4[1], d4[2], d4[3],
+            d4[4], d4[5], d4[6], d4[7],
+        ],
+    }
 }
 
 #[cfg(windows)]
