@@ -1,6 +1,5 @@
 # Color page
 
-- The 3D mode of the Qualifier, a drag of a picker, and Add and Subtract Color Range.
 - The HSL picker. Its rule also gives the Hue and Sat values that the LUM picker sets.
 - Matte Finesse of the Qualifier: measure Blur Radius at other radii and frame sizes, and the rules of Clean Black and Morph.
 - The RGB qualifier with a switch off and soft edges: measure if the key gets Q.

@@ -167,6 +167,13 @@ pub trait Env {
         ))
     }
 
+    fn picked_colors(&self, plan: &RenderPlan, places: &[[f64; 2]]) -> Result<Vec<[f64; 3]>> {
+        places
+            .iter()
+            .map(|&place| self.picked_color(plan, place))
+            .collect()
+    }
+
     fn still(&self, plan: &RenderPlan, dry_run: bool) -> Result<String> {
         let _ = (plan, dry_run);
         Err(Error::usage("stills are drawn by the vidcut program"))
@@ -175,6 +182,47 @@ pub trait Env {
     fn stills_dir(&self) -> PathBuf {
         self.proxy_dir()
             .with_file_name(crate::preferences::STILLS_FOLDER)
+    }
+
+    fn powergrades_dir(&self) -> PathBuf {
+        self.proxy_dir().with_file_name("powergrades")
+    }
+
+    fn load_powergrades(&self) -> Result<crate::model::PowerGrades> {
+        let path = self.powergrades_dir().join("library.json");
+        match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| Error::invalid(format!("{}: {e}", path.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok(crate::model::PowerGrades::default())
+            }
+            Err(e) => Err(Error::usage(format!("{}: {e}", path.display()))),
+        }
+    }
+
+    fn save_powergrades(&self, pg: &crate::model::PowerGrades) -> Result<()> {
+        let dir = self.powergrades_dir();
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
+        let path = dir.join("library.json");
+        let bytes = serde_json::to_vec_pretty(pg)
+            .map_err(|e| Error::internal(format!("saving PowerGrades: {e}")))?;
+        crate::temp::write(&path, &bytes)
+            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
+    }
+
+    fn copy_still(&self, from_dir: &Path, to_dir: &Path, name: &str) -> Result<()> {
+        let src = from_dir.join(name);
+        let dst = to_dir.join(name);
+        if dst.is_file() || !src.is_file() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(to_dir)
+            .map_err(|e| Error::usage(format!("{}: {e}", to_dir.display())))?;
+        let bytes =
+            std::fs::read(&src).map_err(|e| Error::usage(format!("{}: {e}", src.display())))?;
+        crate::temp::write(&dst, &bytes)
+            .map_err(|e| Error::usage(format!("{}: {e}", dst.display())))
     }
 
     fn subject_masks(
@@ -457,6 +505,8 @@ pub struct Entry {
     #[serde(flatten)]
     pub step: Step,
     pub change: Change,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub powergrades: Option<Box<(crate::model::PowerGrades, crate::model::PowerGrades)>>,
 }
 
 impl Entry {
@@ -464,6 +514,7 @@ impl Entry {
         Self {
             step: Step::labeled(label),
             change,
+            powergrades: None,
         }
     }
 }
@@ -904,9 +955,9 @@ impl Editor {
             });
         }
         match request {
-            Request::HistoryUndo { steps } => return self.step_history(steps, true, dry_run),
-            Request::HistoryRedo { steps } => return self.step_history(steps, false, dry_run),
-            Request::HistoryGo { step } => return self.go_to(step, dry_run),
+            Request::HistoryUndo { steps } => return self.step_history(steps, true, dry_run, env),
+            Request::HistoryRedo { steps } => return self.step_history(steps, false, dry_run, env),
+            Request::HistoryGo { step } => return self.go_to(step, dry_run, env),
             Request::HistoryMark { step, name } => return self.mark(step, Some(name), dry_run),
             Request::HistoryUnmark { step } => return self.mark(step, None, dry_run),
             Request::HistoryRestore { branch } => return self.restore(branch, dry_run),
@@ -915,17 +966,30 @@ impl Editor {
             _ => {}
         }
         let mut working = self.project.clone();
+        let before_pg = match uses_powergrades(&request) {
+            true => Some(env.load_powergrades()?),
+            false => None,
+        };
+        let mut working_pg = before_pg.clone().unwrap_or_default();
         let mut parts = Vec::new();
         let result = match &request {
             Request::Apply { commands, .. } => batch(
                 &mut working,
+                &mut working_pg,
                 commands,
                 env,
                 playhead,
                 dry_run,
                 Some(&mut parts),
             )?,
-            _ => mutate(&mut working, &request, env, playhead, dry_run)?,
+            _ => mutate(
+                &mut working,
+                &mut working_pg,
+                &request,
+                env,
+                playhead,
+                dry_run,
+            )?,
         };
         ops::linked::end_lone(&mut working);
         ops::shared::synced(&mut working);
@@ -973,16 +1037,35 @@ impl Editor {
                 problems.join("; ")
             )));
         }
-        self.commit(working, step, result, warnings, dry_run)
+        let pg_change = before_pg
+            .filter(|b| *b != working_pg)
+            .map(|b| (env, b, working_pg));
+        self.commit_with_pg(working, step, result, warnings, dry_run, pg_change)
     }
 
     fn commit(
+        &mut self,
+        working: Project,
+        step: Step,
+        result: Value,
+        warnings: Vec<String>,
+        dry_run: bool,
+    ) -> Result<Response> {
+        self.commit_with_pg(working, step, result, warnings, dry_run, None)
+    }
+
+    fn commit_with_pg(
         &mut self,
         mut working: Project,
         step: Step,
         result: Value,
         warnings: Vec<String>,
         dry_run: bool,
+        pg_change: Option<(
+            &dyn Env,
+            crate::model::PowerGrades,
+            crate::model::PowerGrades,
+        )>,
     ) -> Result<Response> {
         ops::position_lock::check(&self.project, &working)?;
         let changes = diff(&self.project, &working);
@@ -997,15 +1080,26 @@ impl Editor {
             });
         }
         let (clips, spans) = crate::steps::places(&self.project, &working);
-        let Some(change) = changed(&mut self.project, &mut working) else {
-            return Ok(Response {
-                rev: self.project.rev,
-                changes,
-                result,
-                dry_run: false,
-                via: String::new(),
-                warnings: Vec::new(),
-            });
+        let change = match (changed(&mut self.project, &mut working), &pg_change) {
+            (Some(c), _) => c,
+            (None, Some(_)) => Change::Fields(BTreeMap::new()),
+            (None, None) => {
+                return Ok(Response {
+                    rev: self.project.rev,
+                    changes,
+                    result,
+                    dry_run: false,
+                    via: String::new(),
+                    warnings: Vec::new(),
+                });
+            }
+        };
+        let powergrades = match pg_change {
+            Some((env, before, after)) => {
+                env.save_powergrades(&after)?;
+                Some(Box::new((before, after)))
+            }
+            None => None,
         };
         let now = now_ms();
         working.rev = self.project.rev + 1;
@@ -1020,6 +1114,7 @@ impl Editor {
                 ..step
             },
             change,
+            powergrades,
         });
         Ok(Response {
             rev: self.project.rev,
@@ -1284,18 +1379,19 @@ impl Editor {
                 ..Step::default()
             },
             change,
+            powergrades: None,
         });
     }
 
-    fn go_to(&mut self, step: usize, dry_run: bool) -> Result<Response> {
+    fn go_to(&mut self, step: usize, dry_run: bool, env: &dyn Env) -> Result<Response> {
         let (u, r) = self.history_counts();
         match step {
             s if s > u + r => Err(Error::invalid(format!(
                 "no step {step}: the undo history has {}",
                 u + r
             ))),
-            s if s < u => self.step_history((u - s) as u32, true, dry_run),
-            s if s > u => self.step_history((s - u) as u32, false, dry_run),
+            s if s < u => self.step_history((u - s) as u32, true, dry_run, env),
+            s if s > u => self.step_history((s - u) as u32, false, dry_run, env),
             _ => Ok(Response {
                 rev: self.project.rev,
                 changes: Changes::default(),
@@ -1307,7 +1403,16 @@ impl Editor {
         }
     }
 
-    fn stepped(&self, steps: u32, undo: bool) -> Result<(Project, History, Vec<Step>)> {
+    fn stepped(
+        &self,
+        steps: u32,
+        undo: bool,
+    ) -> Result<(
+        Project,
+        History,
+        Vec<Step>,
+        Option<crate::model::PowerGrades>,
+    )> {
         let (u, r) = self.history_counts();
         let available = if undo { u } else { r };
         if available < steps as usize || steps == 0 {
@@ -1325,6 +1430,7 @@ impl Editor {
             Some(_) => self.history_view(steps as usize)?,
         };
         let mut moved = Vec::new();
+        let mut pg_restore = None;
         for _ in 0..steps {
             let (from, to) = if undo {
                 (&mut history.undo, &mut history.redo)
@@ -1335,6 +1441,9 @@ impl Editor {
             undo_step(&mut project, &entry.change, !undo).map_err(fits)?;
             #[cfg(debug_assertions)]
             entry.change.apply(&mut json, !undo).map_err(fits)?;
+            if let Some(pg) = &entry.powergrades {
+                pg_restore = Some(if undo { pg.0.clone() } else { pg.1.clone() });
+            }
             moved.push(entry.step.clone());
             to.push(entry);
         }
@@ -1343,7 +1452,7 @@ impl Editor {
             serde_json::from_value::<Project>(json).is_ok_and(|q| q == project),
             "the undo step makes another project as JSON"
         );
-        Ok((project, history, moved))
+        Ok((project, history, moved, pg_restore))
     }
 
     fn recorded(&mut self, request: &Request, dry_run: bool) -> Result<Response> {
@@ -1364,8 +1473,14 @@ impl Editor {
         })
     }
 
-    fn step_history(&mut self, steps: u32, undo: bool, dry_run: bool) -> Result<Response> {
-        let (mut project, history, moved) = self.stepped(steps, undo)?;
+    fn step_history(
+        &mut self,
+        steps: u32,
+        undo: bool,
+        dry_run: bool,
+        env: &dyn Env,
+    ) -> Result<Response> {
+        let (mut project, history, moved, pg_restore) = self.stepped(steps, undo)?;
         let changes = diff(&self.project, &project);
         let (u, _) = self.history_counts();
         let at = if undo {
@@ -1393,6 +1508,9 @@ impl Editor {
                 via: String::new(),
                 warnings: Vec::new(),
             });
+        }
+        if let Some(pg) = pg_restore {
+            env.save_powergrades(&pg)?;
         }
         project.rev = self.project.rev + 1;
         project.edited = Some(now_ms());
@@ -3907,8 +4025,27 @@ fn need_timeline(p: &mut Project) -> Result<()> {
     Ok(())
 }
 
+fn uses_powergrades(request: &Request) -> bool {
+    match request {
+        Request::GalleryGrab { .. }
+        | Request::GalleryLabel { .. }
+        | Request::GalleryMemoryCopy { .. }
+        | Request::GalleryMemoryToStill { .. }
+        | Request::GalleryRemove { .. }
+        | Request::GalleryMove { .. }
+        | Request::GalleryAlbumAdd { .. }
+        | Request::GalleryAlbumRename { .. }
+        | Request::GalleryAlbumRemove { .. }
+        | Request::GalleryApply { .. }
+        | Request::GalleryAppend { .. } => true,
+        Request::Apply { commands, .. } => commands.iter().any(uses_powergrades),
+        _ => false,
+    }
+}
+
 fn batch(
     p: &mut Project,
+    pg: &mut crate::model::PowerGrades,
     commands: &[Request],
     env: &dyn Env,
     playhead: Option<i64>,
@@ -3940,8 +4077,8 @@ fn batch(
                 labels.push(label_of(cmd, p, playhead));
             }
             ops::grade_versions::stores_filled(p);
-            let r =
-                mutate(p, cmd, env, playhead, dry_run).and_then(|v| need_timeline(p).map(|()| v));
+            let r = mutate(p, pg, cmd, env, playhead, dry_run)
+                .and_then(|v| need_timeline(p).map(|()| v));
             ops::nested::ends_kept(p);
             ops::nested::synced(p);
             r
@@ -3959,24 +4096,28 @@ fn batch(
 }
 
 pub fn trimmed(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
-    let one = |q: &mut Project, r: &Request| match r {
+    let mut pg = crate::model::PowerGrades::default();
+    let one = |q: &mut Project, pg: &mut crate::model::PowerGrades, r: &Request| match r {
         Request::EditTrim { .. }
         | Request::EditRoll { .. }
         | Request::EditAudioRoll { .. }
         | Request::EditSlip { .. }
-        | Request::EditSlide { .. } => mutate(q, r, env, None, true).map(drop),
+        | Request::EditSlide { .. } => mutate(q, pg, r, env, None, true).map(drop),
         _ => Err(Error::usage(format!("{} is not a trim", r.method()))),
     };
     let mut q = p.clone();
     match request {
-        Request::Apply { commands, .. } => commands.iter().try_for_each(|r| one(&mut q, r))?,
-        r => one(&mut q, r)?,
+        Request::Apply { commands, .. } => {
+            commands.iter().try_for_each(|r| one(&mut q, &mut pg, r))?
+        }
+        r => one(&mut q, &mut pg, r)?,
     }
     Ok(q)
 }
 
 fn mutate(
     p: &mut Project,
+    pg: &mut crate::model::PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
@@ -3990,7 +4131,7 @@ fn mutate(
         true => None,
         false => ops::layers::swap_in(p, request)?,
     };
-    let out = edited(p, request, env, playhead, dry_run);
+    let out = edited(p, pg, request, env, playhead, dry_run);
     if let Some(s) = swapped {
         ops::layers::swap_out(p, s);
     }
@@ -4003,6 +4144,7 @@ fn mutate(
 
 fn edited(
     p: &mut Project,
+    pg: &mut crate::model::PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
@@ -6958,16 +7100,29 @@ fn edited(
             node,
             at,
             place,
+            places,
+            op,
         } => {
-            if !place.iter().all(|v| (0.0..=1.0).contains(v)) {
+            let mut pts = Vec::new();
+            if let Some(p0) = place {
+                pts.push(*p0);
+            }
+            pts.extend_from_slice(places);
+            if pts.is_empty() {
+                return Err(Error::usage("give `place` or `places`"));
+            }
+            if !pts
+                .iter()
+                .all(|pt| pt.iter().all(|v| (0.0..=1.0).contains(v)))
+            {
                 return Err(Error::usage("`place` is from 0 to 1 across and down"));
             }
             let of = grade_of(p, clip, (false, *layer, *group), playhead)?;
             let n = node.unwrap_or(1);
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             let plan = pick_plan(p, &of, n, at)?;
-            let color = env.picked_color(&plan, *place)?;
-            ops::grade::qualifier_pick(p, &of, (n, at), color)?;
+            let colors = env.picked_colors(&plan, &pts)?;
+            ops::grade::qualifier_pick(p, &of, (n, at), *op, pts, &colors)?;
             Value::Null
         }
         Request::GradeAdd {
@@ -6999,12 +7154,15 @@ fn edited(
             })?;
             need_timeline(p)?;
             ops::gallery::open_timeline(p)?;
-            let to = match (album, memory) {
+            let (to, to_pg) = match (album, memory) {
                 (Some(_), Some(_)) => {
                     return Err(Error::usage("give `album` or `memory`, not both"));
                 }
-                (_, Some(m)) => Holder::Memory(ops::gallery::memory_slot(*m)?),
-                (a, None) => Holder::Album(ops::gallery::album_of(p, a.as_deref())?),
+                (_, Some(m)) => (Holder::Memory(ops::gallery::memory_slot(*m)?), false),
+                (a, None) => {
+                    let (id, is_pg) = ops::gallery::album_of(p, pg, a.as_deref())?;
+                    (Holder::Album(id), is_pg)
+                }
             };
             let clip = ops::gallery::graded_clip(p, t)?;
             if grade.group().is_some() {
@@ -7012,15 +7170,31 @@ fn edited(
             }
             let plan = still_plan(p, t)?;
             let picture = env.still(&plan, dry_run)?;
-            ops::gallery::grab(p, (&clip, t, *grade), (to, picture))?
+            if to_pg && !dry_run {
+                env.copy_still(&env.stills_dir(), &env.powergrades_dir(), &picture)?;
+            }
+            ops::gallery::grab(p, pg, (&clip, t, *grade), (to, picture))?
         }
         Request::GalleryLabel { still, label } => {
-            ops::gallery::label(p, still, label)?;
+            ops::gallery::label(p, pg, still, label)?;
             Value::Null
         }
         Request::GalleryMemoryCopy { still, memory } => {
-            ops::gallery::copy_to_memory(p, still, *memory)?;
+            if let Some(pic) = ops::gallery::copy_to_memory(p, pg, still, *memory)?
+                && !dry_run
+            {
+                env.copy_still(&env.powergrades_dir(), &env.stills_dir(), &pic)?;
+            }
             Value::Null
+        }
+        Request::GalleryMemoryToStill { memory, album } => {
+            let (out, copy_pic) = ops::gallery::copy_from_memory(p, pg, *memory, album.as_deref())?;
+            if let Some(pic) = copy_pic
+                && !dry_run
+            {
+                env.copy_still(&env.stills_dir(), &env.powergrades_dir(), &pic)?;
+            }
+            out
         }
         Request::GalleryMemoryClear { memory } => {
             ops::gallery::clear_memory(p, *memory)?;
@@ -7051,18 +7225,27 @@ fn edited(
             Value::Null
         }
         Request::GalleryRemove { stills } => {
-            ops::gallery::remove(p, &stills.to_vec())?;
+            ops::gallery::remove(p, pg, &stills.to_vec())?;
             Value::Null
         }
         Request::GalleryMove { stills, album } => {
-            ops::gallery::move_stills(p, &stills.to_vec(), album)?;
+            let copied = ops::gallery::move_stills(p, pg, &stills.to_vec(), album)?;
+            if !dry_run {
+                let (sd, pd) = (env.stills_dir(), env.powergrades_dir());
+                for (to_pg, pic) in copied {
+                    match to_pg {
+                        true => env.copy_still(&sd, &pd, &pic)?,
+                        false => env.copy_still(&pd, &sd, &pic)?,
+                    }
+                }
+            }
             Value::Null
         }
-        Request::GalleryAlbumAdd { name } => {
-            json!({ "album": ops::gallery::add_album(p, name.as_deref())? })
+        Request::GalleryAlbumAdd { name, kind } => {
+            json!({ "album": ops::gallery::add_album(p, pg, *kind, name.as_deref())? })
         }
         Request::GalleryAlbumRename { album, name } => {
-            ops::gallery::rename_album(p, album, name)?;
+            ops::gallery::rename_album(p, pg, album, name)?;
             Value::Null
         }
         Request::ColorGroupAdd { clips, name } => {
@@ -7199,7 +7382,7 @@ fn edited(
             Value::Null
         }
         Request::GalleryAlbumRemove { album } => {
-            ops::gallery::remove_album(p, album)?;
+            ops::gallery::remove_album(p, pg, album)?;
             Value::Null
         }
         Request::GalleryApply {
@@ -7211,7 +7394,7 @@ fn edited(
         } => {
             let (keys, at) = gallery_keys(p, *keyframes, at.as_ref(), playhead)?;
             let ids = gallery_targets(p, clips.as_ref(), *grade, (at, playhead))?;
-            ops::gallery::apply(p, still, (*grade, &ids), (keys, at))?;
+            ops::gallery::apply(p, pg, still, (*grade, &ids), (keys, at))?;
             Value::Null
         }
         Request::GalleryAppend {
@@ -7248,7 +7431,7 @@ fn edited(
                 Some(side) => ops::color_groups::grades_of(p, &ids, side)?,
                 None => ids.into_iter().map(|id| GradeOf::Clip(id, layer)).collect(),
             };
-            ops::gallery::append(p, still, &to)?;
+            ops::gallery::append(p, pg, still, &to)?;
             Value::Null
         }
         Request::GradeRemove {
@@ -7384,8 +7567,39 @@ fn edited(
             prior,
             grade,
             clips,
+            level,
+            exact,
         } => {
             let at = || playhead.ok_or_else(|| Error::usage("give `clips`: there is no playhead"));
+            if *exact && let Some(g) = grade {
+                match level {
+                    crate::request::GradeLevel::Timeline => {
+                        ops::grade::store(p, &ops::grade::GradeOf::Timeline, g)?;
+                        return Ok(json!({ "clips": [] }));
+                    }
+                    l if l.group().is_some() => {
+                        let side = l.group().expect("checked");
+                        let to = match clips {
+                            Some(refs) => resolve_clips(p, &refs.to_vec(), playhead)?,
+                            None => vec![ops::gallery::graded_clip(p, at()?)?],
+                        };
+                        for of in ops::color_groups::grades_of(p, &to, side)? {
+                            ops::grade::store(p, &of, g)?;
+                        }
+                        return Ok(json!({ "clips": to }));
+                    }
+                    _ => {
+                        let to = match clips {
+                            Some(refs) => resolve_clips(p, &refs.to_vec(), playhead)?,
+                            None => vec![ops::gallery::graded_clip(p, at()?)?],
+                        };
+                        for clip in &to {
+                            ops::grade::put_whole(p, clip, g.clone())?;
+                        }
+                        return Ok(json!({ "clips": to }));
+                    }
+                }
+            }
             let (given, to) = match (prior, clips) {
                 (Some(_), Some(_)) => {
                     return Err(Error::usage("give `prior` or `clips`, not both"));
@@ -8599,7 +8813,7 @@ fn edited(
             fill_contents(p, &made, env, at, &mut seen, &mut warnings);
             json!({ "clips": made, "warnings": warnings })
         }
-        Request::Apply { commands, .. } => batch(p, commands, env, playhead, dry_run, None)?,
+        Request::Apply { commands, .. } => batch(p, pg, commands, env, playhead, dry_run, None)?,
         Request::SpeakersSet {
             person,
             name,
@@ -10962,12 +11176,13 @@ pub fn models_after(
     playhead: Option<i64>,
 ) -> Result<Models> {
     let mut working = p.clone();
+    let mut pg = crate::model::PowerGrades::default();
     match request {
         Request::Apply { commands, .. } => {
-            batch(&mut working, commands, env, playhead, true, None)?;
+            batch(&mut working, &mut pg, commands, env, playhead, true, None)?;
         }
         _ => {
-            mutate(&mut working, request, env, playhead, true)?;
+            mutate(&mut working, &mut pg, request, env, playhead, true)?;
         }
     }
     let (retimes, upscalers) = models_used(p);
@@ -11145,7 +11360,7 @@ fn pick_plan(p: &Project, of: &ops::grade::GradeOf, n: u32, at: Option<i64>) -> 
     node_input_plan(p, of, (n, at, reads), |c, q| {
         if q.mode == crate::model::QualifierMode::Hsl {
             return Err(Error::invalid(format!(
-                "node {n} has the HSL qualifier: the picker works in RGB and LUM"
+                "node {n} has the HSL qualifier: the picker works in RGB, LUM and 3D"
             )));
         }
         *c = crate::model::Corrector::default();
@@ -11199,7 +11414,7 @@ fn node_input_plan(
     if d.locked {
         return Err(ops::grade::locked(n));
     }
-    let q = d.qualifier;
+    let q = d.qualifier.clone();
     match &mut d.tool {
         crate::model::GradeTool::Corrector(c) => reset(c, &q)?,
         _ => return Err(Error::invalid(format!("node {n} is a mixer"))),
@@ -13717,8 +13932,14 @@ pub fn query(
             let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
             ops::grade::get(p, &of, at)?
         }
-        Request::GalleryGet {} => ops::gallery::get(p, &env.stills_dir()),
-        Request::GalleryAlbumList {} => ops::gallery::albums(p),
+        Request::GalleryGet {} => {
+            let pg = env.load_powergrades()?;
+            ops::gallery::get(p, &pg, &env.stills_dir(), &env.powergrades_dir())
+        }
+        Request::GalleryAlbumList {} => {
+            let pg = env.load_powergrades()?;
+            ops::gallery::albums(p, &pg)
+        }
         Request::ColorGroupGet {} => ops::color_groups::get(p),
         Request::GalleryMemoryList {} => ops::gallery::memories(p, &env.stills_dir()),
         Request::PictureGet { clip } => {

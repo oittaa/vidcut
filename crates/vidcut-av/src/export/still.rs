@@ -196,6 +196,42 @@ pub fn exr_rgba(path: &Path, height: u32) -> Result<crate::thumbs::Image> {
     })
 }
 
+struct FloatImage {
+    width: usize,
+    height: usize,
+    rgba: Vec<f32>,
+}
+
+pub fn exr_floats(path: &Path) -> Result<(u32, u32, Vec<f32>)> {
+    use ::exr::prelude::{RgbaChannels, Vec2, read_first_rgba_layer_from_file};
+    let image = read_first_rgba_layer_from_file(
+        path,
+        |from: Vec2<usize>, _: &RgbaChannels| {
+            let w = from.0.max(1);
+            let h = from.1.max(1);
+            FloatImage {
+                width: w,
+                height: h,
+                rgba: vec![0.0; w * h * 4],
+            }
+        },
+        |img: &mut FloatImage, at: Vec2<usize>, (r, g, b, a): (f32, f32, f32, f32)| {
+            if at.0 >= img.width || at.1 >= img.height {
+                return;
+            }
+            let base = (at.1 * img.width + at.0) * 4;
+            let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
+            img.rgba[base] = clean(r);
+            img.rgba[base + 1] = clean(g);
+            img.rgba[base + 2] = clean(b);
+            img.rgba[base + 3] = if a.is_finite() { a } else { 1.0 };
+        },
+    )
+    .map_err(|e| Error::Invalid(format!("reading {}: {e}", path.display())))?;
+    let out = image.layer_data.channel_data.pixels;
+    Ok((out.width as u32, out.height as u32, out.rgba))
+}
+
 pub fn write_png(
     piece: &VideoPiece,
     fps: Rational,
@@ -207,4 +243,34 @@ pub fn write_png(
     let bytes = png(piece, fps, sizes, colors, decoder)?;
     vidcut_core::temp::write(path, &bytes)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exr_floats_reads_unclamped_float32_pixels() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hdr.exr");
+        let (w, h) = (2u32, 2u32);
+        let green = [0.25f32, 1.5, -0.2, 0.5];
+        let blue = [0.1f32, 0.2, 0.8, 0.0];
+        let red = [1.2f32, 0.0, 0.4, 0.75];
+        let mut planes = Vec::with_capacity(48);
+        for plane in [green, blue, red] {
+            for v in plane {
+                planes.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        let fps = Rational::new(24, 1).unwrap();
+        super::super::openexr::Writer::still((w, h), fps)
+            .write(&planes, None, &path)
+            .unwrap();
+        let (rw, rh, rgba) = exr_floats(&path).unwrap();
+        assert_eq!((rw, rh), (2, 2));
+        assert_eq!(&rgba[0..4], &[1.2, 0.25, 0.1, 1.0]);
+        assert_eq!(&rgba[4..8], &[0.0, 1.5, 0.2, 1.0]);
+        assert_eq!(&rgba[8..12], &[0.4, -0.2, 0.8, 1.0]);
+    }
 }

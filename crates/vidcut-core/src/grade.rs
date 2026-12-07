@@ -627,7 +627,7 @@ fn key_steps(node: &GradeNode, off: &[bool]) -> Vec<(KeySource, KeyFold)> {
             if windows {
                 steps.push((KeySource::Windows, fold((1.0, 0.0, false), false)));
             }
-            let q = node.qualifier;
+            let q = &node.qualifier;
             if !q.is_usual() {
                 let how = fold((q.gain, q.offset, q.key_invert), windows && !q.mask);
                 steps.push((KeySource::Qualifier, how));
@@ -768,6 +768,12 @@ pub enum Pass {
     Correct {
         on: usize,
         grading: Box<Grading>,
+        key: Key,
+    },
+    Despill {
+        on: usize,
+        color: [f64; 3],
+        amount: f64,
         key: Key,
     },
     Parallel {
@@ -1080,14 +1086,14 @@ impl Uses {
             passes.push(Pass::Key { to, keying });
             return Some(Key::Map(to));
         }
-        let q = node.qualifier;
+        let q = &node.qualifier;
         let plain = q.all_on() && q.gain == 1.0 && q.offset == 0.0 && !q.key_invert;
         if let [(KeySource::Qualifier, _)] = steps[..]
             && plain
         {
             let to = r.kept(count);
             let qualifying = Box::new(Qualifying {
-                qualifier: q,
+                qualifier: q.clone(),
                 output: Some(node.key),
             });
             passes.push(Pass::Qualify {
@@ -1113,7 +1119,7 @@ impl Uses {
                 KeySource::Qualifier => {
                     let to = r.kept(1);
                     let qualifying = Box::new(Qualifying {
-                        qualifier: q,
+                        qualifier: q.clone(),
                         output: None,
                     });
                     passes.push(Pass::Qualify {
@@ -1192,17 +1198,31 @@ fn corrected(
     }
     let key = uses.keys[k].clone();
     let none = key == Key::Flat(0.0);
-    if c.changes_nothing() || none {
+    let despill = node
+        .qualifier
+        .despill_chroma()
+        .map(|color| (color, node.qualifier.despill));
+    if (c.changes_nothing() && despill.is_none()) || none {
         r.alias(k, x, uses.all[k]);
         (!none).then_some(r.holder[k])
     } else if uses.twice(node, c, k) {
         let mix = r.take(x, passes);
         let on = r.take(x, passes);
-        passes.push(Pass::Correct {
-            on,
-            grading: grading(),
-            key: Key::Flat(1.0),
-        });
+        if !c.changes_nothing() {
+            passes.push(Pass::Correct {
+                on,
+                grading: grading(),
+                key: Key::Flat(1.0),
+            });
+        }
+        if let Some((color, amount)) = despill {
+            passes.push(Pass::Despill {
+                on,
+                color,
+                amount,
+                key: Key::Flat(1.0),
+            });
+        }
         passes.push(Pass::Layer {
             on: mix,
             top: on,
@@ -1225,11 +1245,21 @@ fn corrected(
             0 => key,
             _ => Key::Flat(1.0),
         };
-        passes.push(Pass::Correct {
-            on,
-            grading: grading(),
-            key: key.clone(),
-        });
+        if !c.changes_nothing() {
+            passes.push(Pass::Correct {
+                on,
+                grading: grading(),
+                key: key.clone(),
+            });
+        }
+        if let Some((color, amount)) = despill {
+            passes.push(Pass::Despill {
+                on,
+                color,
+                amount,
+                key: key.clone(),
+            });
+        }
         r.used(&key);
         r.hold(k, on, uses.all[k]);
         Some(on)

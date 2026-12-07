@@ -303,6 +303,7 @@ impl eframe::App for App {
         let _open = gate.opened();
         let (luts, checked) = self.ws.monitor_luts();
         self.viewer.show_luts(luts, checked);
+        self.viewer.show_wipe(self.ws.wipe_target());
         if let Some(why) = self.viewer.lut_failed() {
             self.ws.say(why);
         }

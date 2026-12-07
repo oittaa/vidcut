@@ -8,7 +8,7 @@ use crate::cuda::{CudaDevice, PlaneCopy};
 use crate::hw::Kind;
 use crate::player::{AlphaUse, Layout, Picture, Sampling, TitleOver, TitlePicture};
 use crate::thumbs::Image;
-use vidcut_core::model::{AlphaMode, CompositeMode, Grade, Hdr, TimelineSpace};
+use vidcut_core::model::{AlphaMode, CompositeMode, Grade, Hdr, TimelineSpace, WipeParams};
 use vidcut_core::place::{
     Extent, Level, Mix, MixPart, Mixes, Placing, Program, Working, chain, frame_back, lettered,
 };
@@ -1133,6 +1133,9 @@ pub struct Screen {
     scoped: Option<Wide>,
     timeline_grade: Option<Grade>,
     drawn_timeline_grade: Option<Grade>,
+    wipe: Option<WipeOverlay>,
+    drawn_wipe: Option<WipeOverlay>,
+    wiped: Option<Wide>,
     frame: Option<(u32, u32)>,
     looked_up: Option<lut::LookedUp>,
     scoping: bool,
@@ -1905,6 +1908,65 @@ type D3d11Formats = (
 
 pub type Layers<'a> = (&'a [Vec<Placed>], &'a [u32], TimelineSpace);
 
+pub struct WipeStill {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    size: (u32, u32),
+}
+
+#[derive(Clone)]
+pub struct WipeOverlay {
+    pub still: Arc<WipeStill>,
+    pub params: WipeParams,
+}
+
+impl PartialEq for WipeOverlay {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.still, &other.still) && self.params == other.params
+    }
+}
+
+pub fn wipe_still_from_floats(gpu: &Gpu, width: u32, height: u32, rgba: &[f32]) -> Arc<WipeStill> {
+    let size = (width.max(1), height.max(1));
+    let extent = wgpu::Extent3d {
+        width: size.0,
+        height: size.1,
+        depth_or_array_layers: 1,
+    };
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("vidcut wipe still"),
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: MIXING,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let bytes: Vec<u8> = rgba.iter().flat_map(|v| v.to_le_bytes()).collect();
+    gpu.queue.write_texture(
+        texture.as_image_copy(),
+        &bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(size.0 * 16),
+            rows_per_image: Some(size.1),
+        },
+        extent,
+    );
+    let view = texture.create_view(&Default::default());
+    Arc::new(WipeStill {
+        _texture: texture,
+        view,
+        size,
+    })
+}
+
+pub fn load_wipe_still(gpu: &Gpu, path: &std::path::Path) -> Result<Arc<WipeStill>, String> {
+    let (w, h, rgba) = crate::export::still::exr_floats(path).map_err(|e| e.to_string())?;
+    Ok(wipe_still_from_floats(gpu, w, h, &rgba))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drawn {
     Same,
@@ -1957,6 +2019,10 @@ impl Screen {
         self.shots.timeline = grade.cloned();
     }
 
+    pub fn set_wipe(&mut self, wipe: Option<WipeOverlay>) {
+        self.wipe = wipe;
+    }
+
     pub fn set_shots(&mut self, wanted: Option<ShotsWanted>) {
         self.shots.wanted = wanted.map(|w| ShotsWanted {
             height: shots::sized(w.height),
@@ -2005,6 +2071,7 @@ impl Screen {
                 && self.drawn_display_lut == self.display_lut
                 && self.drawn_scopes_lut == self.scopes_lut
                 && self.drawn_timeline_grade == self.timeline_grade
+                && self.drawn_wipe == self.wipe
                 && self.drawn_scoping == self.scoping
                 && !self.shots.stale();
             if same {
@@ -2244,6 +2311,7 @@ impl Screen {
             || !nests.outer.is_empty()
             || self.output_lut.is_some()
             || self.display_lut.is_some()
+            || self.wipe.is_some()
             || graded.is_some()
             || self.part;
         if !floats {
@@ -2551,7 +2619,7 @@ impl Screen {
                 lettered_over(&mut pass, lettering, &self.letters, t);
             }
         }
-        if n > 0 {
+        if n > 0 || self.wipe.is_some() {
             self.after_timeline(gpu, &mut encoder);
         }
         let acquired: Vec<wgpu::CommandBuffer> = self.slots[..layers.len()]
@@ -2692,6 +2760,8 @@ impl Screen {
         } else if self.looked_up.as_ref().is_none_or(|l| l.size != size) {
             self.looked_up = Some(lut::LookedUp::new(gpu, size));
         }
+        let wiping = self.wipe.is_some() && !self.exported && !self.part;
+        keep_canvas(&mut self.wiped, wiping, gpu, (size, colors));
         let displaying = self.display_lut.is_some() && !self.exported;
         keep_canvas(&mut self.displayed, displaying, gpu, (size, colors));
         let shares = displaying && self.scopes_lut == self.display_lut;
@@ -2713,6 +2783,20 @@ impl Screen {
         }
         if self.exported || self.part {
             return;
+        }
+        if let (Some(wipe), Some(wiped)) = (&self.wipe, &self.wiped) {
+            blur::wipe_into(
+                gpu,
+                (&w.view, &wipe.still.view, &wiped.view),
+                (w.size, wipe.still.size),
+                wipe.params,
+                encoder,
+            );
+            encoder.copy_texture_to_texture(
+                wiped.texture.as_image_copy(),
+                w.texture.as_image_copy(),
+                w.texture.size(),
+            );
         }
         if let (Some(table), Some(s)) = (&self.scopes_lut, &self.scoped) {
             looked_up(gpu, encoder, (&w.bind, table), &s.view);
@@ -2745,6 +2829,7 @@ impl Screen {
         self.drawn_display_lut = self.display_lut.clone();
         self.drawn_scopes_lut = self.scopes_lut.clone();
         self.drawn_timeline_grade = self.timeline_grade.clone();
+        self.drawn_wipe = self.wipe.clone();
         self.drawn_scoping = self.scoping;
         self.draws += 1;
     }

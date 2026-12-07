@@ -241,7 +241,7 @@
     - `gallery.label` sets the label of a still. Change Label in the menu of a still does it, in a field under the still.
     - Enter keeps the text. A click outside the field or Esc keeps the old label.
     - An empty label takes the label away.
-    - A double-click under the still ID does nothing. The wipe comes later ([todo](../todo/color-gallery.md)).
+    - A double-click on a still or under its still ID toggles the Gallery wipe on that still.
     - Each label is one undo step ([gotchas](../gotchas.md#resolves-edits)).
   - Memories:
     - `gallery.grab` with `memory`, a letter from A to Z, saves a memory. A save replaces what the memory held, with no prompt.
@@ -252,7 +252,10 @@
     - The 26 memories, A to Z, show as boxes. Each box shows its picture, or black, and its letter in the corner.
     - `gallery.memory.copy` copies a still into a memory. A drag of a still onto a memory does it.
     - With more than one still in the drag, the first still goes into the memory.
-    - `gallery.memory.load` gives the grade of a memory. Color > Memories > Load Memory A to H does it. An empty memory is grey there.
+    - `gallery.memory.to_still` copies a memory into an album while keeping the memory intact. A drag of a memory into the Gallery or onto an album does it.
+    - `gallery.memory.load` gives the grade of a memory. Color > Memories > Load Memory A to H and Ctrl+1 to Ctrl+8 do it. An empty memory is grey there.
+    - Color > Memories > Preview Memory and Alt+Shift+P hold the current grade while auditioning memories and stills. Pressing it again restores the held grade.
+    - `gui.gallery` with `preview_memory` toggles Preview Memory, and `gui.state` gives `preview_memory`.
     - In the Clip mode, the shown node stack layer of each target takes the same layer of the memory.
     - A memory of one layer gives that layer. The other layers of the target stay.
     - The targets are those of `gallery.apply`.
@@ -263,24 +266,32 @@
     - `gallery.memory.clear` empties a memory. Clear in the menu of a memory does it.
     - `gallery.memory.list` gives each memory, with its slot and the path of its picture.
     - Each save, copy, load, apply and clear is one undo step.
-    - Ctrl+1 to Ctrl+8 for Load Memory, Preview Memory and a drag of a memory into the Gallery come later ([todo](../todo/color-gallery.md)).
-  - Albums:
-    - A new project has one album, Stills 1, with the ID `a1`.
+  - Albums and PowerGrades:
+    - A new project has one still album, Stills 1, with the ID `a1`. The shared library starts with one PowerGrade album, PowerGrade 1, with the ID `p1`.
+    - PowerGrade albums and their stills (`pg1`, `pg2`, ...) persist across projects in the user configuration directory.
     - The Albums button at the top left of the Gallery shows or hides the Albums list. `gui.gallery` with `albums` does the same.
-    - The list shows the albums in the order in which they were made.
-    - A click on an album opens it. A right-click opens it and shows its menu. `gui.gallery` with `album` opens an album.
+    - The Albums list shows still albums above a divider and PowerGrade albums below it.
+    - Sort By in the menu of the Albums list sorts both sections by Date Created or Name, Ascending or Descending.
+    - `gui.gallery` with `album_sort` and `album_sort_order` sets the sort, and `gui.state` reports both values.
+    - A click on an album opens it. A right-click opens it and shows its menu. `gui.gallery` with `album` opens a still or PowerGrade album.
     - `gui.state` gives the open `album` and whether the list shows (`albums`).
-    - `gallery.album.add` adds an album after the others. Add Still Album in the menu of the Albums list does it and opens the new album.
-    - Left out, the name is Stills and the next number. The number goes up by one with each album and is not used again.
-    - `gallery.album.rename` renames an album. A double-click on an album does it: type the name, then press Enter. An empty name gives an error.
-    - `gallery.move` moves stills into an album. A drag of a still onto an album does it.
+    - `gallery.album.add` adds an album (`kind`: `still` or `powergrade`). Add Still Album and Add PowerGrade Album in the menu do it and open the new album.
+    - Left out, the name is Stills or PowerGrade and the next number. Numbers do not repeat.
+    - `gallery.album.rename` renames a still or PowerGrade album. A double-click on an album does it: type the name, then press Enter. An empty name gives an error.
+    - `gallery.move` moves stills between still and PowerGrade albums. A drag of a still onto an album does it.
     - A drag of a selected still moves all the selected stills of the open album.
     - `gallery.album.remove` deletes an album and each still in it. Remove Current Album does it, after a Delete prompt.
-    - The last album stays. Its removal gives an error.
-    - `gallery.album.list` gives each album, with its count of stills.
+    - The last still album and the last PowerGrade album stay. Their removal gives an error.
+    - `gallery.album.list` gives each still and PowerGrade album, with its `kind` and count of stills.
     - Each add, rename, move and removal is one undo step.
+  - Gallery wipes and split screen:
+    - Image Wipe (Ctrl+W) compares the active frame against a still in Horizontal, Vertical, Diagonal, Mix, Alpha, Difference, Box, Venetian Blind or Checkerboard style.
+    - Invert Wipe (Alt+W) swaps the two sides. Ctrl+Alt+B and Ctrl+Alt+N step to the previous and next still.
+    - Dragging in the viewer moves the wipe split, crop box, blend or strips. Alt-dragging in Diagonal style rotates the angle.
+    - `gui.wipe` sets `on`, `still`, `style`, `invert`, `position`, `angle` and `box_rect`. `gui.state` reports them.
+    - Split Screen (Ctrl+Alt+W) shows Selected Clips, Versions, Versions and Original, Selected Still Images, Selected Still Grades, Selected Album, Neighbor Clips, Current Group or Highlight Modes.
+    - `gui.split_screen` sets `on`, `mode` and `outline`. `gui.state` reports them.
   - The .T end of the ID of a still grabbed in the Timeline mode, and the drag into the viewer, come later ([todo](../todo/color-gallery.md)).
-  - PowerGrade albums and the sort menu of the Albums list come later ([todo](../todo/color-gallery.md)).
 
 ### 8.32 Copying grades between clips (pp. 3361–3364, 3464)
 

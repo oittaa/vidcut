@@ -450,19 +450,22 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The Lum fields show 0.1 more than the typed value ([gotchas](../gotchas.md#resolves-edits)).
   - Blur Radius 20 of Matte Finesse blurs an RGB key of a 1920×1080 frame. The blur is a Gaussian with an sd of 2.14 px.
 - vidcut:
-  - Qualifier at the top of the palette selects the Qualifier palette. A switch selects HSL, RGB or LUM. Each mode has the key above.
+  - Qualifier at the top of the palette selects the Qualifier palette. A switch selects HSL, RGB, LUM or 3D. Each mode has the key above.
   - RGB shows a Red, a Green and a Blue row. LUM shows the HSL rows with Hue and Sat gray.
-  - `grade.set` with `qualifier_mode` sets the mode. The `qualifier_red_`, `qualifier_green_` and `qualifier_blue_` values set the RGB ranges.
+  - 3D keys a 3D color volume in YUV, HSL, HSP or LAB from positive and negative strokes.
+  - 3D provides Soft, Flat, Tight and Luma falloff modes, Despill, Chroma Tolerance, Chroma Softness and Adaptive Softness. It also provides X, Y, Angle, and Luma Low, High and Softness controls.
+  - Each 3D stroke toggles on or off by clicking its average-color swatch, or deletes individually. Paths toggles stroke overlays in the viewer.
+  - `grade.set` with `qualifier_mode` sets the mode (`hsl`, `rgb`, `lum` or `3d`). The `qualifier_red_`, `qualifier_green_`, `qualifier_blue_` and 3D `qualifier_` fields set each mode's values.
   - In RGB, the usual values are Low 0, High 100 and soft 0, with the three switches on.
   - In RGB with a switch off, the key goes through Q, as in HSL. With the three switches off, the key is 1.
   - LUM uses the Lum values of HSL. A change of mode keeps the values of the other modes.
-  - The picker works in RGB and LUM. A click on the viewer, or `grade.qualifier.pick`, reads one pixel of the picture that comes into the corrector.
-    - The pixel is at the place of the click on the frame.
-    - It sets the ranges, with a value past an end at that end. It is one undo step.
+  - The picker works in RGB, LUM and 3D. A click or drag on the viewer, or `grade.qualifier.pick` with `place` or `places`, reads pixels of the picture that comes into the corrector.
+    - `op` selects `pick`, `add` (Add Color Range), `subtract` (Subtract Color Range), `add_soft` or `subtract_soft`. Shift adds and Alt subtracts during a click or drag.
+    - It sets or refines the ranges or 3D strokes, with out-of-range values clamped. It is one undo step.
     - It leaves the switches. In LUM, it leaves the Hue and Sat values.
     - A locked node refuses it, as it refuses `grade.set`. The viewer then shows no picker.
     - A channel value exactly on a hard edge gives the key 1.
-  - The HSL picker, a drag of the picker, the 3D mode and Matte Finesse come later ([todo](../todo/color-page.md)).
+  - The HSL picker and Matte Finesse come later ([todo](../todo/color-page.md)).
   - The palette has Invert, and the switch and the four values of each part.
   - The Key palette has the Qualifier row after the Key Output: Invert, Matte, Gain and Offset.
   - `grade.set` with the `qualifier_` values. It refuses a value past an end, and a Soft above 2 times Width.

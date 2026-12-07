@@ -867,7 +867,14 @@ fn parse_entry(step_meta: Option<String>, change_delta: Option<Vec<u8>>) -> Resu
         change_delta.ok_or_else(|| Error::internal("missing step delta in history"))?;
     let delta_raw = decompress_bytes(&delta_blob)?;
     let change = serde_json::from_slice(&delta_raw).map_err(json_err)?;
-    Ok((Entry { step, change }, json.len() + delta_raw.len()))
+    Ok((
+        Entry {
+            step,
+            change,
+            powergrades: None,
+        },
+        json.len() + delta_raw.len(),
+    ))
 }
 
 fn read_entry_cached(

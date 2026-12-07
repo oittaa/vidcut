@@ -15,7 +15,10 @@ use super::workspace::{NodeShots, ScopePictures};
 use crate::live::stats::{PlayerStats, ViewerStats};
 use crate::live::{Capture, Presented};
 use vidcut_av::screen::Gate;
-use vidcut_av::screen::{Drawn, Gpu, Lut, Screen, ShotsShown, ShotsWanted};
+use vidcut_av::screen::{
+    Drawn, Gpu, Lut, Screen, ShotsShown, ShotsWanted, WipeOverlay, WipeStill, load_wipe_still,
+};
+use vidcut_core::model::WipeParams;
 use vidcut_core::preferences::{Scope, Scopes};
 
 type Engine = Arc<Player>;
@@ -46,6 +49,7 @@ struct State {
     shots: Option<ShotsWanted>,
     shots_shown: Option<ShotsShown>,
     overlay: Option<(String, u32)>,
+    wipe: Option<(PathBuf, WipeParams)>,
     luts: Asked,
     lut_why: Option<String>,
     colors: vidcut_core::model::TimelineSpace,
@@ -266,6 +270,15 @@ impl Viewer {
         }
     }
 
+    pub fn show_wipe(&self, wipe: Option<(PathBuf, WipeParams)>) {
+        let mut s = self.shared.lock();
+        if s.wipe != wipe {
+            s.wipe = wipe;
+            s.woken = true;
+            self.shared.wake.notify_all();
+        }
+    }
+
     pub fn lut_failed(&self) -> Option<String> {
         self.shared.lock().lut_why.take()
     }
@@ -464,16 +477,35 @@ impl MonitorLuts {
     }
 }
 
+const WIPES_KEPT: usize = 16;
+
+#[derive(Default)]
+struct WipeStills {
+    kept: Lru<PathBuf, Option<Arc<WipeStill>>, WIPES_KEPT>,
+}
+
+impl WipeStills {
+    fn get(&mut self, gpu: &Gpu, path: &Path) -> Option<Arc<WipeStill>> {
+        if let Some(found) = self.kept.get(path) {
+            return found.clone();
+        }
+        let loaded = load_wipe_still(gpu, path).ok();
+        self.kept.insert(path.to_path_buf(), loaded.clone());
+        loaded
+    }
+}
+
 fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
     let mut screen = Screen::new();
     let mut other = Screen::new();
     let mut luts = MonitorLuts::default();
+    let mut wipes = WipeStills::default();
     let mut generation = 0u64;
     let mut other_generation = 0u64;
     let mut other_shown = false;
     let mut next: Option<Instant> = None;
     loop {
-        let (tasks, engine, want, other_want, upscale, scopes, prefs, shots, asked, overlay) = {
+        let (tasks, engine, want, other_want, upscale, scopes, prefs, shots, asked, overlay, wipe) = {
             let mut s = shared.lock();
             while !s.woken && !s.stop {
                 let wait = next.map_or(IDLE, |n| n.saturating_duration_since(Instant::now()));
@@ -501,11 +533,18 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
                 s.shots.clone(),
                 s.luts.clone(),
                 s.overlay.clone(),
+                s.wipe.clone(),
             )
         };
         if let Some(why) = luts.ask(asked) {
             shared.lock().lut_why = Some(why);
         }
+        let wipe_overlay = wipe.and_then(|(path, params)| {
+            wipes
+                .get(gpu, &path)
+                .map(|still| WipeOverlay { still, params })
+        });
+        screen.set_wipe(wipe_overlay);
         let now = Instant::now();
         let shown = engine.as_ref().and_then(|e| e.present(now));
         let [w, h] = want;

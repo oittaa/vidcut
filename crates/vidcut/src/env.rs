@@ -226,8 +226,8 @@ static LOUD: Mutex<Lru<String, Loudness, LOUD_KEPT>> = Mutex::new(Lru::new());
 const BALANCES_KEPT: usize = 16;
 static BALANCES: Mutex<Lru<(bool, String), AutoResult, BALANCES_KEPT>> = Mutex::new(Lru::new());
 const PICKS_KEPT: usize = 64;
-type PickKey = (String, [u64; 2]);
-static PICKS: Mutex<Lru<PickKey, [f64; 3], PICKS_KEPT>> = Mutex::new(Lru::new());
+type PickKey = (String, Vec<[u64; 2]>);
+static PICKS: Mutex<Lru<PickKey, Vec<[f64; 3]>, PICKS_KEPT>> = Mutex::new(Lru::new());
 
 fn loud_key(plan: &RenderPlan) -> String {
     let bytes = serde_json::to_vec(&serde_json::json!({
@@ -628,13 +628,23 @@ impl Env for AvEnv {
     }
 
     fn picked_color(&self, plan: &RenderPlan, place: [f64; 2]) -> Result<[f64; 3]> {
+        self.picked_colors(plan, &[place])?
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::invalid("the picture has no pixels"))
+    }
+
+    fn picked_colors(&self, plan: &RenderPlan, places: &[[f64; 2]]) -> Result<Vec<[f64; 3]>> {
+        if places.is_empty() {
+            return Ok(Vec::new());
+        }
         let lock = || PICKS.lock().unwrap_or_else(PoisonError::into_inner);
-        let key = (
+        let key: PickKey = (
             vidcut_core::fingerprint::digest(&serde_json::to_vec(plan).unwrap_or_default()),
-            place.map(f64::to_bits),
+            places.iter().map(|p| p.map(f64::to_bits)).collect(),
         );
         if let Some(v) = lock().get(&key) {
-            return Ok(*v);
+            return Ok(v.clone());
         }
         if self.heard_only {
             return Err(Error::conflict(
@@ -654,13 +664,37 @@ impl Env for AvEnv {
         if w == 0 || h == 0 {
             return Err(Error::invalid("the picture has no pixels"));
         }
-        let at = |v: f64, n: u32| ((v * f64::from(n)) as usize).min(n as usize - 1);
-        let (x, y) = (at(place[0], w), at(place[1], h));
-        let color = (pixels.get(y * w as usize + x))
-            .map(|c| c.map(f64::from))
-            .ok_or_else(|| Error::invalid("the picture has no pixels"))?;
-        lock().insert(key, color);
-        Ok(color)
+        let at = |v: f64, n: u32| ((v * f64::from(n)) as isize).clamp(0, n as isize - 1);
+        let mut out = Vec::new();
+        let mut last: Option<(usize, usize)> = None;
+        let mut push_px = |x: usize, y: usize| {
+            if last != Some((x, y))
+                && let Some(c) = pixels.get(y * w as usize + x)
+            {
+                out.push(c.map(f64::from));
+                last = Some((x, y));
+            }
+        };
+        if places.len() == 1 {
+            push_px(at(places[0][0], w) as usize, at(places[0][1], h) as usize);
+        } else {
+            for seg in places.windows(2) {
+                let (x0, y0) = (at(seg[0][0], w), at(seg[0][1], h));
+                let (x1, y1) = (at(seg[1][0], w), at(seg[1][1], h));
+                let steps = (x1 - x0).abs().max((y1 - y0).abs()).max(1);
+                for s in 0..=steps {
+                    let t = s as f64 / steps as f64;
+                    let x = (x0 as f64 + (x1 - x0) as f64 * t).round() as usize;
+                    let y = (y0 as f64 + (y1 - y0) as f64 * t).round() as usize;
+                    push_px(x.min(w as usize - 1), y.min(h as usize - 1));
+                }
+            }
+        }
+        if out.is_empty() {
+            return Err(Error::invalid("the picture has no pixels"));
+        }
+        lock().insert(key, out.clone());
+        Ok(out)
     }
 
     fn still(&self, plan: &RenderPlan, dry_run: bool) -> Result<String> {
@@ -689,6 +723,10 @@ impl Env for AvEnv {
             .map(|p| p.playback_files)
             .unwrap_or_default()
             .stills_in(&dir)
+    }
+
+    fn powergrades_dir(&self) -> PathBuf {
+        paths::config_dir().join("powergrades")
     }
 
     fn voice_isolation(&self, download: bool) -> Result<()> {
