@@ -118,25 +118,6 @@ struct Staged {
     done: Option<wgpu::SubmissionIndex>,
 }
 
-struct DecodeBands {
-    t1: wgpu::Buffer,
-    t2: wgpu::Buffer,
-    picture: wgpu::Buffer,
-    low: (wgpu::Buffer, wgpu::Buffer),
-}
-
-impl DecodeBands {
-    fn new(gpu: &Gpu, g: &Geometry) -> Self {
-        let low = (g.w * g.h * 3 * 4) as usize;
-        Self {
-            t1: gpu.buffer(((BAND + 4) * g.wm * 128 * 2) as usize),
-            t2: gpu.buffer(((BAND + 2) * g.wm * 128 * 2) as usize),
-            picture: gpu.buffer((g.w * g.h) as usize * 12),
-            low: (gpu.buffer(low), gpu.buffer(low)),
-        }
-    }
-}
-
 struct Mems {
     a: Vec<wgpu::Buffer>,
     b: Vec<wgpu::Buffer>,
@@ -162,11 +143,9 @@ pub(super) struct Stream {
     map1: [u32; 6],
     map2: [u32; 4],
     mems: Mems,
-    loaners: Vec<(wgpu::Buffer, wgpu::Buffer)>,
-    uploads: Vec<Option<wgpu::SubmissionIndex>>,
-    loaner_next: usize,
+    loaner: Option<(wgpu::Buffer, wgpu::Buffer)>,
+    upload: Option<wgpu::SubmissionIndex>,
     staging: Option<(wgpu::Buffer, wgpu::Buffer)>,
-    decode_bands: DecodeBands,
     lent: Option<crate::player::LentMemory>,
     fed: u64,
     chunk: u64,
@@ -460,13 +439,6 @@ fn stride() -> u64 {
     u64::from(GLOBAL_RANGE * GLOBAL_RANGE * (GLOBAL_KEEP + 2))
 }
 
-fn decode_bands_bytes(g: &Geometry) -> u64 {
-    let wm = u64::from(g.wm);
-    u64::from(BAND + 4) * wm * 128 * 2
-        + u64::from(BAND + 2) * wm * 128 * 2
-        + u64::from(g.w * g.h) * (12 + 2 * 12)
-}
-
 fn persistent(g: &Geometry) -> u64 {
     let (tf, p8) = (u64::from(g.tf), u64::from(g.p8()));
     let pooled: u64 = (0..super::LAYERS)
@@ -477,7 +449,6 @@ fn persistent(g: &Geometry) -> u64 {
         + 4 * tf * 2048 * 2
         + 3 * (p8 * 512 + 4 * p8 * 256 + 16 * p8 * 128) * 2
         + pooled
-        + decode_bands_bytes(g)
 }
 
 fn chunk_work(g: &Geometry) -> u64 {
@@ -491,10 +462,14 @@ fn chunk_work(g: &Geometry) -> u64 {
         + slab * (DIM + FFN) as u64 * 2
         + rows * 128 * 4 * 2
         + rows * stride() * 4 * 2;
+    let wm = u64::from(g.wm);
+    let bands = u64::from(BAND + 4) * wm * 128 * 2
+        + u64::from(BAND + 2) * wm * 128 * 2
+        + u64::from(g.w * g.h) * (12 + 2 * 12);
     let first = p8 * (784 + 3 * 512 + 4 * 256) * 2;
     let second = p8 * 4 * (2 * 256 + 512) * 2;
     let third = p8 * 4 * 512 * 2 + p8 * 16 * 2 * 128 * 2;
-    let decode = first.max(second).max(third) + wino_scratch(g);
+    let decode = bands + first.max(second).max(third) + wino_scratch(g);
     lq.max(blocks).max(decode) + 2 * 16 * 4 * p8 * 4
 }
 
@@ -521,7 +496,6 @@ pub(super) struct Plan {
     pub(super) resident: Vec<bool>,
     pub(super) need: u64,
     pub(super) room: Option<u64>,
-    pub(super) loaners: usize,
 }
 
 fn in_ram(host: u64, g: &Geometry) -> Result<()> {
@@ -547,7 +521,6 @@ pub(super) fn plan(gpu: &Gpu, g: &Geometry) -> Result<Plan> {
         resident: vec![true; kv.len()],
         need: fixed + kv.iter().sum::<u64>(),
         room: None,
-        loaners: 0,
     };
     let Some(room) = gpu.listed.as_ref().and_then(crate::player::room_on) else {
         return Ok(all);
@@ -558,22 +531,16 @@ pub(super) fn plan(gpu: &Gpu, g: &Geometry) -> Result<Plan> {
             ..all
         });
     }
-    let max_kv = kv.iter().copied().max().unwrap_or(0);
-    let single_host = 2 * max_kv;
-    if fixed + single_host > room {
+    let host_path = 2 * kv.iter().copied().max().unwrap_or(0);
+    if fixed + host_path > room {
         return Err(Error::Invalid(format!(
             "the AI Slow upscaler needs about {} GB of GPU memory at {}x{}, and {} GB of this GPU is free",
-            gigabytes(fixed + single_host),
+            gigabytes(fixed + host_path),
             g.wm,
             g.hm,
             gigabytes(room)
         )));
     }
-    let (loaners, host_path) = if fixed + 3 * max_kv <= room {
-        (2, 3 * max_kv)
-    } else {
-        (1, single_host)
-    };
     let mut used = fixed + host_path;
     let resident: Vec<bool> = kv
         .iter()
@@ -596,7 +563,6 @@ pub(super) fn plan(gpu: &Gpu, g: &Geometry) -> Result<Plan> {
         resident,
         need: used,
         room: Some(room),
-        loaners,
     })
 }
 
@@ -640,18 +606,12 @@ impl Stream {
                 }
             })
             .collect::<Vec<_>>();
-        let loaners: Vec<_> = match caches
+        let loaner = caches
             .iter()
             .filter(|c| matches!(c.keys, Keys::Host { .. }))
             .map(|c| c.keep as usize * size)
             .max()
-        {
-            Some(b) => (0..plan.loaners.max(1))
-                .map(|_| (gpu.buffer(b), gpu.buffer(b)))
-                .collect(),
-            None => Vec::new(),
-        };
-        let uploads = vec![None; loaners.len()];
+            .map(|b| (gpu.buffer(b), gpu.buffer(b)));
         let p8 = g.p8() as usize;
         let mem = |p: usize, n: usize| (0..3).map(|_| gpu.buffer(p * n * 2)).collect();
         let mut stream = Self {
@@ -668,11 +628,9 @@ impl Stream {
                 b: mem(p8 * 4, 256),
                 c: mem(p8 * 16, 128),
             },
-            loaners,
-            uploads,
-            loaner_next: 0,
+            loaner,
+            upload: None,
             staging: None,
-            decode_bands: DecodeBands::new(gpu, &g),
             lent: None,
             fed: 0,
             chunk: 0,
@@ -700,7 +658,7 @@ impl Stream {
         let g = self.g;
         gpu.wait()?;
         while let Some(room) = gpu.listed.as_ref().and_then(crate::player::room_on) {
-            let upload = self.loaners.first().map_or(0, |(k, v)| k.size() + v.size());
+            let upload = self.loaner.as_ref().map_or(0, |(k, v)| k.size() + v.size());
             let need = chunk_work(&g) + upload;
             if need <= room {
                 break;
@@ -745,21 +703,11 @@ impl Stream {
         cache.keys = Keys::Host { k: hk, v: hv };
         let bytes = cache.keep as u64 * size;
         self.lend_memory();
-        if self.loaners.first().is_none_or(|(k, _)| k.size() < bytes) {
-            self.loaners.clear();
-            self.uploads.clear();
-            self.loaner_next = 0;
+        if self.loaner.as_ref().is_none_or(|(k, _)| k.size() < bytes) {
+            self.loaner = None;
+            self.upload = None;
             gpu.wait()?;
-            let room = gpu.listed.as_ref().and_then(crate::player::room_on);
-            let slots = if room.is_none_or(|r| chunk_work(&self.g) + 6 * bytes <= r) {
-                2
-            } else {
-                1
-            };
-            self.loaners = (0..slots)
-                .map(|_| (gpu.buffer(bytes as usize), gpu.buffer(bytes as usize)))
-                .collect();
-            self.uploads = vec![None; slots];
+            self.loaner = Some((gpu.buffer(bytes as usize), gpu.buffer(bytes as usize)));
         }
         gpu.wait()
     }
@@ -956,7 +904,7 @@ impl Stream {
             });
             e.submit();
             gpu.wait()?;
-            self.uploads.fill(None);
+            self.upload = None;
         }
         if let Some(dir) = self.dump.as_ref() {
             let shape = [16, 4, g.h8 as usize, g.w8 as usize];
@@ -1236,15 +1184,13 @@ impl Stream {
         if let Some(s) = staged.as_mut() {
             s.done = done;
         }
-        let (kc, vc, loaner_slot) = match &self.caches[i].keys {
-            Keys::Gpu { k, v } => (k, v, None),
+        let (kc, vc, host) = match &self.caches[i].keys {
+            Keys::Gpu { k, v } => (k, v, false),
             Keys::Host { k, v } => {
-                let slot = self.loaner_next;
-                self.loaner_next = (slot + 1) % self.loaners.len();
-                if let Some(done) = self.uploads[slot].take() {
+                if let Some(done) = self.upload.take() {
                     gpu.wait_for(done)?;
                 }
-                let (lk, lv) = &self.loaners[slot];
+                let (lk, lv) = self.loaner.as_ref().expect("a loaner for the host caches");
                 let size = window(&g);
                 for rslot in &self.caches[i].ring {
                     let at = u64::from(*rslot) * size;
@@ -1252,7 +1198,7 @@ impl Stream {
                     gpu.queue.write_buffer(lv, at, &v[*rslot as usize]);
                     self.host_bytes += 2 * size;
                 }
-                (lk, lv, Some(slot))
+                (lk, lv, true)
             }
         };
         let attend = Attend {
@@ -1277,8 +1223,8 @@ impl Stream {
             e.pass(|pass| kernels::attend(gpu, pass, &attend, first, count));
             last_attend = e.submit();
         }
-        if let Some(slot) = loaner_slot {
-            self.uploads[slot] = last_attend;
+        if host {
+            self.upload = last_attend;
         }
         e.pass(|pass| {
             rows(
@@ -1496,6 +1442,11 @@ impl Stream {
         let (w8, h8) = (g.w8, g.h8);
         let p8 = g.p8();
         let half = |count: u32, n: u32| gpu.buffer((count * n * 2) as usize);
+        let t1 = gpu.buffer(((BAND + 4) * g.wm * 128 * 2) as usize);
+        let t2 = gpu.buffer(((BAND + 2) * g.wm * 128 * 2) as usize);
+        let picture = gpu.buffer((g.w * g.h) as usize * 12);
+        let low = (g.w * g.h * 3 * 4) as usize;
+        let low = (gpu.buffer(low), gpu.buffer(low));
         let mut frames = Vec::new();
         for j in 0..4u32 {
             crate::cancel::stop()?;
@@ -1685,24 +1636,18 @@ impl Stream {
                             &[],
                         )
                     });
-                    self.last(gpu, model, &ct1, &mut e);
+                    self.last(gpu, model, &ct1, (&t1, &t2, &picture), &mut e);
                     let out_bytes = (g.w * g.h) as usize * crate::screen::held::RGBAF32;
                     let out = gpu.buffer(out_bytes);
                     let pictures = crate::upscale::fix::Pictures::Packed {
                         frames: &self.frames,
-                        made: &self.decode_bands.picture,
+                        made: &picture,
                         out: &out,
                         wm: g.wm,
                         base: self.slot(index as u64) * g.plane(),
                     };
                     e.pass(|pass| {
-                        crate::upscale::fix::run(
-                            gpu,
-                            pass,
-                            &pictures,
-                            (&self.decode_bands.low.0, &self.decode_bands.low.1),
-                            (g.w, g.h),
-                        )
+                        crate::upscale::fix::run(gpu, pass, &pictures, (&low.0, &low.1), (g.w, g.h))
                     });
                     e.submit();
                     if let Some(dir) = self.dump.as_ref() {
@@ -1726,14 +1671,16 @@ impl Stream {
         Ok(frames)
     }
 
-    fn last(&self, gpu: &Gpu, model: &Model, g3: &wgpu::Buffer, e: &mut Enc) {
+    fn last(
+        &self,
+        gpu: &Gpu,
+        model: &Model,
+        g3: &wgpu::Buffer,
+        (t1, t2, picture): (&wgpu::Buffer, &wgpu::Buffer, &wgpu::Buffer),
+        e: &mut Enc,
+    ) {
         let g = self.g;
         let d = &model.dec;
-        let (t1, t2, picture) = (
-            &self.decode_bands.t1,
-            &self.decode_bands.t2,
-            &self.decode_bands.picture,
-        );
         let (w, h) = (g.wm, g.hm);
         for r0 in (0..g.h).step_by(BAND as usize) {
             let r1 = (r0 + BAND).min(h);
