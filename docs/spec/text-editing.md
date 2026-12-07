@@ -99,7 +99,7 @@
     - First, Previous, Next and Last go to the differences.
     - The project keeps the words that it took. They stay when their transcript is removed.
   - `analyze.words`, `media.leave_out`, `media.words.set`, `edit.ripple_delete_words`, `edit.cut`, `edit.copy` and `edit.paste` do the same by request.
-  - Details: D63, D73; deviations X9 and X14.
+  - Details: D63, D73; deviation X14.
 
 ## Decisions
 
@@ -132,9 +132,9 @@
   - A word matches whatever its capitals and the punctuation around it.
   - The Transcription window shows a pause of a second or more between words as (...).
   - X takes the sentence around a word: from after the last word that ends with . ! ? or … up to the next such word.
-- **D73. Speakers** (§8.13; pp. 997–1001; deviation X9).
+- **D73. Speakers** (§8.13; pp. 997–1001).
   - The manual's Speaker Detection numbers speakers, and remembers their voices across the clips of a project.
-  - vidcut numbers the speakers for each run. It uses one of these:
+  - vidcut numbers speakers for each run, then matches them by voice signature across clips and projects. It uses one of these speaker models:
     - On this computer: MOSS-Transcribe-Diarize for English and Chinese, else NVIDIA's Sortformer.
     - xAI's diarization, over every file of one request.
     - Gemini's diarization, over its one request.
@@ -155,5 +155,11 @@
   - A word gets the speaker heard over most of it.
   - A person is `Speaker N` until named.
   - These belong to the project (`speakers.*`): names, colors, speakers joined across files, and words given to another person.
-  - A transcript kept with a file keeps only its numbers.
+  - A transcript kept with a file keeps its speaker numbers and each speaker's voice signature (`WeSpeaker CAM++`).
+  - Voice signatures use clean, non-overlapping turns of each speaker.
+  - When transcription runs with `speakers` on, vidcut automatically matches each clip's voices. `speakers.match` (Match Speakers) runs the same match on demand.
+  - Matching compares each clip's speakers one-to-one against Known Voices first, then one-to-one against speakers in other clips of the project.
+  - Known Voices (`voices.list`, `voices.save`, `voices.rename`, `voices.remove`, and the Known Voices window) store named voices and colors in `voices.json` beside `preferences.toml`.
+  - When a voice matches a Known Voice, vidcut applies its name and color across projects.
+  - Reset Speaker Data (`speakers.reset`) clears all speaker names, colors, links and word assignments in the project, with undo and redo.
   - A cue of Create Subtitles from Audio ends where the person changes, and keeps that person (§8.12).

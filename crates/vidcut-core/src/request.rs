@@ -10,13 +10,13 @@ use crate::looks::{LookKind, SubtitleLook, TitleLook};
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, BackgroundFill, BlendMode, BlurClipping, BlurFilter,
     Border, BorderLevel, CellShape, CircleShape, ColorType, CompositeMode, Connect, CurvePoint,
-    DuckDetect, DynamicZoom, Ease, EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod,
-    FindModel, FindValues, FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade,
-    GradeKeyKind, GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite,
-    GrainPreset, Handle, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, LowerThirdLine,
-    MandelbrotGradient, MappingLevel, MappingType, MarkPart, MaskChannel, MergeEdges,
-    MergeOperator, Node, NoiseColoring, NumberConnect, PaintMode, PathBend, PathCenter, PathSample,
-    PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
+    DuckDetect, DynamicZoom, Ease, EbuLevel, EffectMaskShape, EffectType, EffectValue, FillMethod,
+    FilterMethod, FindModel, FindValues, FitCharacters, GeneratorKind, GlowAlpha, GlowFraming,
+    GlowOutput, Grade, GradeKeyKind, GradeWindow, GradientRepeat, GradientStop, GradientType,
+    GrainComposite, GrainPreset, Handle, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle,
+    LowerThirdLine, MandelbrotGradient, MappingLevel, MappingType, MarkPart, MaskChannel,
+    MergeEdges, MergeOperator, Node, NoiseColoring, NumberConnect, PaintMode, PathBend, PathCenter,
+    PathSample, PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
     ReferenceTime, RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode,
     Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind,
     TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma,
@@ -527,6 +527,89 @@ pub enum Request {
         #[serde(default)]
         person: Option<String>,
     },
+    /// Match speakers by their voice signatures against known voices across
+    /// projects and one-to-one across clips in this project. Updates
+    /// `speakers.links`, names, colors and unlocked subtitle cues.
+    #[serde(rename = "speakers.match")]
+    SpeakersMatch {
+        /// Match only these pool items' speakers; without it, every
+        /// transcribed item with speakers.
+        #[serde(default)]
+        media: Option<OneOrMany<String>>,
+        /// Minimum cosine similarity (0 to 1) required to match two voices.
+        #[serde(default)]
+        threshold: Option<f32>,
+        /// Match against saved known voices across projects (`voices.list`).
+        /// Default: true.
+        #[serde(default = "yes")]
+        known: bool,
+        /// Match recurring speakers one-to-one across clips in this project.
+        /// Default: true.
+        #[serde(default = "yes")]
+        clips: bool,
+        /// Replace existing speaker links on the targeted media instead of
+        /// keeping them.
+        #[serde(default)]
+        replace: bool,
+        /// Download the voice signature model if it isn't on this computer yet.
+        #[serde(default)]
+        download: bool,
+    },
+    /// Reset Speaker Data: forget all speaker names, colors, links and word
+    /// assignments in this project.
+    #[serde(rename = "speakers.reset")]
+    SpeakersReset {},
+    /// List the known voices saved across projects beside `preferences.toml`.
+    #[serde(rename = "voices.list")]
+    VoicesList {},
+    /// Enroll a speaker from this project into known voices (`voices.json`),
+    /// by `person` (`speakers.list`), by `media` + `speaker`, or by `media` +
+    /// `start` and `end` seconds.
+    #[serde(rename = "voices.save")]
+    VoicesSave {
+        /// A person from `speakers.list` or by name.
+        #[serde(default)]
+        person: Option<String>,
+        /// Pool item id, when enrolling directly from one file instead of
+        /// `person`.
+        #[serde(default)]
+        media: Option<String>,
+        #[serde(default)]
+        stream: u32,
+        /// Speaker number in `media`'s transcript.
+        #[serde(default)]
+        speaker: Option<u32>,
+        /// Start time in seconds of `media`'s sound, paired with `end`.
+        #[serde(default)]
+        start: Option<f64>,
+        /// End time in seconds of `media`'s sound, paired with `start`.
+        #[serde(default)]
+        end: Option<f64>,
+        /// Existing known voice id or name to add this sample to.
+        #[serde(default)]
+        voice: Option<String>,
+        /// Name for the known voice. Defaults to `person`'s name when named.
+        #[serde(default)]
+        name: Option<String>,
+        /// Default cue color (`#rrggbb`, `#rgb`, or color name).
+        #[serde(default)]
+        color: Option<String>,
+        /// Download the voice signature model if it isn't on this computer yet.
+        #[serde(default)]
+        download: bool,
+    },
+    /// Rename a known voice or change its default cue color (`""` clears it).
+    #[serde(rename = "voices.rename")]
+    VoicesRename {
+        voice: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<String>,
+    },
+    /// Remove a known voice from `voices.json`.
+    #[serde(rename = "voices.remove")]
+    VoicesRemove { voice: String },
     /// Leave words of a pool item out of every edit of it, as Delete does in
     /// the Transcription window on a source clip: their spans (source frames,
     /// as `analyze.words` gives them with `media`) are struck through there,
@@ -4260,6 +4343,13 @@ pub enum Request {
         /// changes the picture only when `picture.stabilize` runs again.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stabilization: Option<StabilizationSet>,
+        /// Follow a tracked motion path on another clip; null takes it off.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        follow: Option<Option<Box<PathFollowSet>>>,
     },
     /// Analyze the motion of the camera in a clip (`c3`, or `V2@15s`) and
     /// steady its picture. Each value given replaces its own first. The
@@ -5282,6 +5372,14 @@ pub enum Request {
         /// with `frame_mode`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         auto_key: Option<bool>,
+        /// Follow a tracked motion path on this clip or another clip; null
+        /// takes it off. Not on a gradient window, and not with `frame_mode`.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        follow: Option<Option<Box<PathFollowSet>>>,
     },
     /// Turn a circle, a linear window or a polygon of a corrector into a
     /// curve of the same shape, with no softness. The curve goes last in
@@ -10145,6 +10243,8 @@ pub enum GuiPanel {
     /// The Transcription window: the words of the source clip or the
     /// timeline, from their media's transcripts.
     Transcription,
+    /// Known Voices: saved voice signatures recognized across projects.
+    Voices,
     /// The metadata strip at the top of the Media tab: the selected
     /// media's format at a glance.
     Metadata,
@@ -11041,6 +11141,14 @@ pub struct EffectChange {
     /// mode and in its User mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub render_cache: Option<bool>,
+    /// A mask window that limits where the effect applies, optionally
+    /// following a tracked motion path; null removes it.
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mask: Option<Option<Box<EffectMaskSet>>>,
     #[serde(flatten)]
     pub values: KindChange,
 }
@@ -12376,6 +12484,96 @@ pub struct KindChange {
     pub hdr_standard_conversion: Option<bool>,
 }
 
+/// A change to a `PathFollow`: each value given replaces its own.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PathFollowSet {
+    /// Off, the follow stays and does nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+    /// The clip whose tracker holds the path (`c1`, or `V1@2s`). On an effect
+    /// mask or clip grade window, left out means the clip itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<ClipRef>,
+    /// The name of the Tracker node in that clip's composition. Left out, the
+    /// clip's first Tracker node is picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    /// The number of the pattern in the tracker, from 1. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<u32>,
+    /// Follow the center of the path across and down. Usual: on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<bool>,
+    /// Follow the change of size of the box of the path from `reference`.
+    /// Usual: off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<bool>,
+    /// Follow the change of rotation of the box of the path from `reference`.
+    /// Usual: off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<bool>,
+    /// Move from the path's position on `reference` instead of pinning the
+    /// middle to the path. Usual: off on a clip, title or effect mask; on on a
+    /// grade window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relative: Option<bool>,
+    /// Shift from the followed position, `[x, y]` as fractions of the timeline
+    /// frame, Y down. Usual: `[0, 0]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<[f64; 2]>,
+    /// Timeline time where `scale`, `rotation` and `relative` position match
+    /// the follower's own values; null resets it to automatic.
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reference: Option<Option<TimeSpec>>,
+}
+
+/// A change to an `EffectMask`: each value given replaces its own.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EffectMaskSet {
+    /// Off, the mask stays on the effect and does nothing. Usual: on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+    /// `polygon`, `ellipse` or `rectangle`. Usual: `polygon`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<EffectMaskShape>,
+    /// Center of the mask in timeline fractions from top left, Y down.
+    /// Usual: `[0.5, 0.5]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center: Option<[f64; 2]>,
+    /// Width and height of an `ellipse` or `rectangle` mask as fractions of
+    /// the timeline frame. Usual: `[0.25, 0.25]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f64; 2]>,
+    /// Vertices of a `polygon` mask relative to `center`, in timeline frame
+    /// fractions, Y down (3 to 128 points).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<Vec<[f64; 2]>>,
+    /// Counterclockwise rotation in degrees. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<f64>,
+    /// Softness of the mask edge as a fraction of frame width, from 0 to 0.5.
+    /// Usual: 0.02.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soft: Option<f64>,
+    /// Apply the effect outside the mask instead of inside. Usual: off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invert: Option<bool>,
+    /// Follow a tracked motion path on this clip or another clip; null takes
+    /// it off.
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub follow: Option<Option<Box<PathFollowSet>>>,
+}
+
 /// A change to a clip's Dynamic Zoom: each field given replaces its own,
 /// and the rest stay as they are. A clip without one starts from a start
 /// box 0.8 of the picture and an end box all of it, both in the middle,
@@ -13302,6 +13500,9 @@ impl Request {
                 | Self::ServicesRemoveKey { .. }
                 | Self::CacheList {}
                 | Self::CacheClear { .. }
+                | Self::VoicesList {}
+                | Self::VoicesRename { .. }
+                | Self::VoicesRemove { .. }
         )
     }
 
@@ -13352,7 +13553,10 @@ impl Request {
                     | Self::MotionList { .. }
                     | Self::SubtitlesExport { .. }
                     | Self::AnalyzeWords { .. }
-                    | Self::MediaTranscribe { .. }
+                    | Self::MediaTranscribe {
+                        speakers: false,
+                        ..
+                    }
                     | Self::MediaTranscriptsList { .. }
                     | Self::MediaTranscriptsRemove { .. }
                     | Self::MediaList {}
@@ -13414,6 +13618,10 @@ impl Request {
                     | Self::EditCopy { .. }
                     | Self::CacheList {}
                     | Self::CacheClear { .. }
+                    | Self::VoicesList {}
+                    | Self::VoicesSave { .. }
+                    | Self::VoicesRename { .. }
+                    | Self::VoicesRemove { .. }
             )
     }
 

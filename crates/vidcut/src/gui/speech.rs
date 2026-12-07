@@ -138,13 +138,15 @@ fn languages(model: SpeechModel) -> Vec<&'static str> {
 }
 
 fn wanted(s: &Settings) -> Vec<&'static models::File> {
-    transcribe::file_of(s.model)
-        .into_iter()
-        .chain(
-            (s.speakers && !s.model.paid())
-                .then(|| transcribe::speaker_file(s.language.as_deref(), s.speaker_model)),
-        )
-        .collect()
+    let mut out: Vec<&'static models::File> = transcribe::file_of(s.model).into_iter().collect();
+    if s.speakers && !s.model.paid() {
+        out.push(transcribe::speaker_file(
+            s.language.as_deref(),
+            s.speaker_model,
+        ));
+        out.push(&vidcut_av::voices::WESPEAKER);
+    }
+    out
 }
 
 fn find_rows(ui: &mut egui::Ui, s: &mut Settings) {

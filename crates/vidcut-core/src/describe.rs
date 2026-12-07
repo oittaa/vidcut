@@ -59,6 +59,11 @@ pub fn describe_at(
             )
         }
         "speakers.set" => d.speaker_set(),
+        "speakers.join" => "Join speakers".into(),
+        "speakers.link" => "Link speaker".into(),
+        "speakers.assign" => "Assign words to speaker".into(),
+        "speakers.match" => "Match speakers by voice".into(),
+        "speakers.reset" => "Reset speaker data".into(),
         "media.marks.clear" => format!("Clear the source marks of {}", d.media("media")),
         "media.flags.add" => format!("Flag {} {}", d.flagged(), d.text("color")),
         "media.flags.clear" if d.params["color"].is_string() => {

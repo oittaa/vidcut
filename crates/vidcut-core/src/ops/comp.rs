@@ -402,6 +402,7 @@ pub fn rename(p: &mut Project, id: &str, name: &str, to: &str) -> Result<Value> 
         }
     }
     c.nodes[i].name = next.clone();
+    super::motion::tracker_renamed(p, id, name, &next);
     Ok(json!({ "clip": id, "node": next }))
 }
 
@@ -429,6 +430,7 @@ pub fn remove(p: &mut Project, id: &str, name: &str) -> Result<()> {
         }
     }
     tidied(p, id)?;
+    super::motion::tracker_removed(p, id, name);
     Ok(())
 }
 
@@ -1070,6 +1072,9 @@ pub fn set(
         unhooked(c, name, pattern);
     }
     tidied(p, id)?;
+    if change.remove_pattern {
+        super::motion::pattern_removed(p, id, name, pattern);
+    }
     Ok(())
 }
 

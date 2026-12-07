@@ -2799,7 +2799,7 @@ impl VideoFrames {
         let timeline_grade = self
             .timeline_grade
             .as_ref()
-            .filter(|g| g.is_keyed())
+            .filter(|g| g.is_keyed() || g.is_tracked())
             .map(|g| g.at((self.graded_from + j) as f64).into_owned());
         let placed = piece
             .filter(|_| !self.colors)

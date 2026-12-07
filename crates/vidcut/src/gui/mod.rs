@@ -102,6 +102,7 @@ mod upscale;
 mod versions;
 mod video;
 mod viewer;
+mod voices;
 mod window;
 mod window_overlay;
 mod window_tracker;
