@@ -40,7 +40,7 @@ impl Frame {
             info.device,
             &info.device_pci_bus_id,
         ));
-        let (plan, _) = vidcut_core::render::flatten_lanes(p, t, t + 1)?;
+        let plan = vidcut_core::render::flatten_video(p, t, t + 1)?;
         if let Some(lut) = &plan.output_lut {
             vidcut_av::screen::load_lut(lut).map_err(|e| Error::invalid(e.to_string()))?;
         }

@@ -88,16 +88,33 @@ pub fn timeline_colors(p: &Project) -> TimelineSpace {
     }
 }
 
-pub fn auto_colors(p: &Project) -> TimelineSpace {
-    let Ok((plan, _)) = plan_lanes(p, 0, p.end(), false) else {
-        return TimelineSpace::Sdr;
-    };
-    colors_in(p, &plan)
+fn may_be_hdr(p: &Project) -> bool {
+    p.media.iter().any(|m| {
+        if m.color_space.is_tagged() {
+            m.info
+                .video
+                .as_ref()
+                .is_some_and(|v| v.hdr.is_some() || v.raw.is_some())
+        } else {
+            m.color_space.hdr().is_some()
+        }
+    })
 }
 
-fn colors_in(p: &Project, plan: &RenderPlan) -> TimelineSpace {
+pub fn auto_colors(p: &Project) -> TimelineSpace {
+    let end = p.end();
+    if end <= 0 || !may_be_hdr(p) {
+        return TimelineSpace::Sdr;
+    }
+    let Ok(video) = video_span(p, 0, end) else {
+        return TimelineSpace::Sdr;
+    };
+    colors_in(p, &video)
+}
+
+fn colors_in(p: &Project, video: &[VideoPiece]) -> TimelineSpace {
     let pool = p.pool();
-    let share = crate::export::color::picture_share(&plan.video, |piece| {
+    let share = crate::export::color::picture_share(video, |piece| {
         let hdr = match piece {
             VideoPiece::Source {
                 media,
@@ -4533,6 +4550,10 @@ pub fn flatten(p: &Project, a: i64, b: i64) -> Result<RenderPlan> {
     flatten_lanes(p, a, b).map(|(plan, _)| plan)
 }
 
+pub fn flatten_in_colors(p: &Project, a: i64, b: i64, colors: TimelineSpace) -> Result<RenderPlan> {
+    flatten_lanes_in_colors(p, a, b, colors).map(|(plan, _)| plan)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaneTrack {
     pub track: String,
@@ -4543,14 +4564,131 @@ pub fn flatten_lanes(p: &Project, a: i64, b: i64) -> Result<(RenderPlan, Vec<Lan
     colored(p, a, b, false)
 }
 
+pub fn flatten_lanes_in_colors(
+    p: &Project,
+    a: i64,
+    b: i64,
+    colors: TimelineSpace,
+) -> Result<(RenderPlan, Vec<LaneTrack>)> {
+    let (mut plan, lanes) = plan_lanes(p, a, b, false)?;
+    plan.colors = colors;
+    Ok((plan, lanes))
+}
+
 pub fn flatten_led(p: &Project, a: i64, b: i64) -> Result<RenderPlan> {
     colored(p, a, b, true).map(|(plan, _)| plan)
+}
+
+pub fn flatten_video(p: &Project, a: i64, b: i64) -> Result<RenderPlan> {
+    let mut plan = flatten_video_in_colors(p, a, b, TimelineSpace::Sdr)?;
+    plan.colors = match p.timeline_colors() {
+        TimelineColors::Auto if (a, b) == (0, p.end()) => colors_in(p, &plan.video),
+        _ => timeline_colors(p),
+    };
+    Ok(plan)
+}
+
+pub fn flatten_video_in_colors(
+    p: &Project,
+    a: i64,
+    b: i64,
+    colors: TimelineSpace,
+) -> Result<RenderPlan> {
+    if a < 0 || b <= a {
+        return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
+    }
+    with_prepared(p, |p, within| {
+        let s = &p.flat_settings();
+        let video = planned_video(p, within, (a, b))?;
+        let timeline_grade = p.timeline_grade().cloned().map(|mut g| {
+            resolve_grade_follows(p, &mut g, (a, b), a, None);
+            g
+        });
+        Ok(RenderPlan {
+            fps: s.fps,
+            width: s.width,
+            height: s.height,
+            sample_rate: s.sample_rate,
+            channels: s.channels,
+            frames: b - a,
+            video,
+            audio: Vec::new(),
+            ducking: Vec::new(),
+            strips: Vec::new(),
+            buses: Vec::new(),
+            bus: p.monitor(),
+            range: (a, b),
+            lead: 0,
+            name: "timeline".into(),
+            colors,
+            output_lut: s.output_lut.clone(),
+            timeline_grade,
+            fields: false,
+        })
+    })
+}
+
+pub fn video_span(p: &Project, a: i64, b: i64) -> Result<Vec<VideoPiece>> {
+    if a < 0 || b <= a {
+        return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
+    }
+    with_prepared(p, |p, within| planned_video(p, within, (a, b)))
+}
+
+pub fn patch_video(
+    video: &[VideoPiece],
+    (lo, hi): (i64, i64),
+    replacement: Vec<VideoPiece>,
+) -> Vec<VideoPiece> {
+    let mut out = Vec::with_capacity(video.len() + replacement.len());
+    let mut replacement = Some(replacement);
+    let mut pos = 0i64;
+    let mut tail_merged = false;
+    for piece in video {
+        let len = piece.frames();
+        let end = pos + len;
+        if end <= lo {
+            out.push(piece.clone());
+        } else if pos >= hi {
+            if let Some(rep) = replacement.take() {
+                for r in rep {
+                    push_video(&mut out, r);
+                }
+            }
+            if !tail_merged {
+                push_video(&mut out, piece.clone());
+                tail_merged = true;
+            } else {
+                out.push(piece.clone());
+            }
+        } else {
+            if pos < lo {
+                push_video(&mut out, piece.part(0, lo - pos));
+            }
+            if let Some(rep) = replacement.take() {
+                for r in rep {
+                    push_video(&mut out, r);
+                }
+            }
+            if end > hi {
+                push_video(&mut out, piece.part(hi - pos, end - hi));
+                tail_merged = true;
+            }
+        }
+        pos = end;
+    }
+    if let Some(rep) = replacement {
+        for r in rep {
+            push_video(&mut out, r);
+        }
+    }
+    out
 }
 
 fn colored(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec<LaneTrack>)> {
     let (mut plan, lanes) = plan_lanes(p, a, b, led)?;
     plan.colors = match p.timeline_colors() {
-        TimelineColors::Auto if (a, b) == (0, p.end()) => colors_in(p, &plan),
+        TimelineColors::Auto if (a, b) == (0, p.end()) => colors_in(p, &plan.video),
         _ => timeline_colors(p),
     };
     Ok((plan, lanes))
@@ -4563,10 +4701,10 @@ fn lead_of(strips: &[Strip], fps: Rational) -> i64 {
     (secs * fps.as_f64()).ceil() as i64
 }
 
-fn plan_lanes(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec<LaneTrack>)> {
-    if a < 0 || b <= a {
-        return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
-    }
+fn with_prepared<T>(
+    p: &Project,
+    f: impl FnOnce(&Project, Option<&Within>) -> Result<T>,
+) -> Result<T> {
     let lowered = crate::ops::nested::lowered(p);
     let p = lowered.as_ref().unwrap_or(p);
     let flat = crate::ops::layers::flattened(p);
@@ -4580,44 +4718,53 @@ fn plan_lanes(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec
         Some((q, w)) => (q, Some(w)),
         None => (p, None),
     };
-    let s = &p.flat_settings();
-    let video = planned_video(p, within, (a, b))?;
-    let (mut audio, mut lanes, mut strips) = planned_audio(p, within, (a, b))?;
-    let lead = match led {
-        true => lead_of(&strips, s.fps).min(a),
-        false => 0,
-    };
-    if lead > 0 {
-        (audio, lanes, strips) = planned_audio(p, within, (a - lead, b))?;
+    f(p, within)
+}
+
+fn plan_lanes(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec<LaneTrack>)> {
+    if a < 0 || b <= a {
+        return Err(Error::invalid(format!("nothing to render in {a}..{b}")));
     }
-    let buses = planned_buses(p);
-    let ducking = crate::duck::planned(p, &lanes, a - lead, b);
-    let timeline_grade = p.timeline_grade().cloned().map(|mut g| {
-        resolve_grade_follows(p, &mut g, (a, b), a, None);
-        g
-    });
-    let plan = RenderPlan {
-        fps: s.fps,
-        width: s.width,
-        height: s.height,
-        sample_rate: s.sample_rate,
-        channels: s.channels,
-        frames: b - a,
-        video,
-        audio,
-        ducking,
-        strips,
-        buses,
-        bus: p.monitor(),
-        range: (a, b),
-        lead,
-        name: "timeline".into(),
-        colors: TimelineSpace::Sdr,
-        output_lut: s.output_lut.clone(),
-        timeline_grade,
-        fields: false,
-    };
-    Ok((plan, lanes))
+    with_prepared(p, |p, within| {
+        let s = &p.flat_settings();
+        let video = planned_video(p, within, (a, b))?;
+        let (mut audio, mut lanes, mut strips) = planned_audio(p, within, (a, b))?;
+        let lead = match led {
+            true => lead_of(&strips, s.fps).min(a),
+            false => 0,
+        };
+        if lead > 0 {
+            (audio, lanes, strips) = planned_audio(p, within, (a - lead, b))?;
+        }
+        let buses = planned_buses(p);
+        let ducking = crate::duck::planned(p, &lanes, a - lead, b);
+        let timeline_grade = p.timeline_grade().cloned().map(|mut g| {
+            resolve_grade_follows(p, &mut g, (a, b), a, None);
+            g
+        });
+        let plan = RenderPlan {
+            fps: s.fps,
+            width: s.width,
+            height: s.height,
+            sample_rate: s.sample_rate,
+            channels: s.channels,
+            frames: b - a,
+            video,
+            audio,
+            ducking,
+            strips,
+            buses,
+            bus: p.monitor(),
+            range: (a, b),
+            lead,
+            name: "timeline".into(),
+            colors: TimelineSpace::Sdr,
+            output_lut: s.output_lut.clone(),
+            timeline_grade,
+            fields: false,
+        };
+        Ok((plan, lanes))
+    })
 }
 
 struct VideoLane<'a> {
@@ -7304,5 +7451,56 @@ mod tests {
         );
         let own = flatten(f.editor.project(), 0, 30).unwrap();
         assert_eq!(own.colors, TimelineSpace::DaVinciWideGamut);
+    }
+
+    #[test]
+    fn auto_colors_resolves_sdr_hdr_color_space_override_and_majority() {
+        let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
+        f.append("m1", 0, 20);
+        f.append("m2", 0, 40);
+        let mut p = f.editor.project().clone();
+        assert_eq!(auto_colors(&p), TimelineSpace::Sdr);
+        p.media[1].info.video.as_mut().unwrap().hdr = Some(crate::model::Hdr::Pq);
+        assert_eq!(auto_colors(&p), TimelineSpace::Pq);
+        p.media[1].color_space = ColorSpace::Bt709;
+        assert_eq!(auto_colors(&p), TimelineSpace::Sdr);
+        p.media[1].color_space = ColorSpace::Hlg;
+        assert_eq!(auto_colors(&p), TimelineSpace::Hlg);
+    }
+
+    #[test]
+    fn flatten_video_in_colors_matches_flatten_video_and_skips_audio() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        f.append("m1", 0, 50);
+        let p = f.editor.project();
+        let full = flatten(p, 10, 11).unwrap();
+        let fast = flatten_video_in_colors(p, 10, 11, TimelineSpace::Pq).unwrap();
+        assert_eq!(fast.video, full.video);
+        assert_eq!(fast.colors, TimelineSpace::Pq);
+        assert!(fast.audio.is_empty());
+        assert!(fast.strips.is_empty());
+    }
+
+    #[test]
+    fn patch_video_matches_full_flatten_across_picture_edit_and_transition() {
+        let mut f = Fixture::new(&[(10.0, false), (10.0, false)]);
+        let _c1 = f.append("m1", 10, 50);
+        let c2 = f.append("m2", 10, 50);
+        let _c3 = f.append("m1", 10, 50);
+        req(
+            &mut f,
+            "edit.dissolve",
+            json!({"track": "V1", "at": 40, "before": 5, "after": 5}),
+        );
+        let base = flatten(f.editor.project(), 0, 120).unwrap();
+        req(
+            &mut f,
+            "picture.set",
+            json!({"clips": [c2], "zoom": [1.5, 1.5]}),
+        );
+        let full = flatten(f.editor.project(), 0, 120).unwrap();
+        let rep = video_span(f.editor.project(), 30, 85).unwrap();
+        let patched = patch_video(&base.video, (30, 85), rep);
+        assert_eq!(patched, full.video);
     }
 }
