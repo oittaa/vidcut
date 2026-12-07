@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
@@ -26,6 +28,10 @@ const TIMELINE_CLIP: &str = "Timeline Clip";
 pub const COMPOUNDS_KEPT: &str =
     "compound clips and nested timelines kept as blocks, playing their clips";
 const EFFECTS_KEPT: &str = "clip effects kept on their clips but not shown or played";
+
+fn read_json<T: DeserializeOwned>(v: &Value) -> Option<T> {
+    (!v.is_null()).then(|| T::deserialize(v).ok()).flatten()
+}
 
 pub fn note_kept(warnings: &mut Vec<String>, names: &[String]) {
     let head = format!("{EFFECTS_KEPT}: ");
@@ -413,9 +419,8 @@ fn speed_of(
     notes: &mut SpeedNotes,
 ) -> Option<Speed> {
     let effect = effect?;
-    let ours = serde_json::from_value::<Vec<Section>>(item["metadata"][VIDCUT]["sections"].clone())
-        .ok()
-        .filter(|s| !s.is_empty());
+    let ours =
+        read_json::<Vec<Section>>(&item["metadata"][VIDCUT]["sections"]).filter(|s| !s.is_empty());
     let mut speed = Speed {
         effect: None,
         ..Speed::constant(1.0)
@@ -662,7 +667,7 @@ fn our_skip(speed: &mut Option<Speed>, item: &Value) {
 }
 
 fn our_keys(meta: &Value, key: &str) -> Option<Vec<Keyframe>> {
-    serde_json::from_value(meta.get(key)?.clone()).ok()
+    read_json(meta.get(key)?)
 }
 
 fn our_pan_keys(meta: &Value) -> Option<Vec<Keyframe>> {
@@ -821,6 +826,7 @@ fn export_with(
         Locations::Absolute => Vec::new(),
     };
     let mut block = |c: &Clip,
+                     m: Option<&Media>,
                      k: &Compound,
                      label: &str,
                      source: i64,
@@ -830,6 +836,7 @@ fn export_with(
         let mut it = compound_item(
             p,
             c,
+            m,
             k,
             label,
             (source, frames),
@@ -843,7 +850,7 @@ fn export_with(
         }
         Ok(it)
     };
-    let media: HashMap<&str, &Media> = p.media.iter().map(|m| (m.id.as_str(), m)).collect();
+    let media = p.pool();
     let shown_color = |c: &Clip| {
         c.color
             .as_deref()
@@ -870,8 +877,14 @@ fn export_with(
             if m.is_none() && !c.is_block() {
                 return Err(Error::internal(format!("no media {}", c.media)));
             }
-            let label = p
-                .clip_name(c)
+            let label = c
+                .name
+                .as_deref()
+                .filter(|n| !n.is_empty())
+                .map(str::to_string)
+                .or_else(|| c.adjustment.then(|| Clip::ADJUSTMENT_CLIP.to_string()))
+                .or_else(|| c.compound.is_some().then(|| p.clip_name(c)).flatten())
+                .or_else(|| m.map(|m| m.name.clone()))
                 .or_else(|| c.title.as_ref().map(|t| titles::name(t).to_string()))
                 .or_else(|| {
                     c.generator
@@ -935,7 +948,7 @@ fn export_with(
                 let effects = with_picture(c, effects, g, c.content_at(s));
                 let compound = p.clip_compound(c);
                 let mut it = match compound {
-                    Some(k) => block(c, k, &label, c.source_at(s), e - s, effects)?,
+                    Some(k) => block(c, m, k, &label, c.source_at(s), e - s, effects)?,
                     None => item(
                         &label,
                         c,
@@ -1115,7 +1128,7 @@ fn export_with(
                             x.written(c.source_at(s), s > c.start, e < c.end())
                         }),
                     );
-                    let mut it = block(c, k, &label, c.source_at(s), e - s, effects)?;
+                    let mut it = block(c, m, k, &label, c.source_at(s), e - s, effects)?;
                     tie(&mut it, k, group);
                     own_pace(&mut it["metadata"][VIDCUT], c, s);
                     audio.push(it);
@@ -1390,7 +1403,7 @@ fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
     };
     let frames = inner.max(source_end);
     let markers: Vec<crate::model::Marker> =
-        serde_json::from_value(item["metadata"][VIDCUT]["markers"].clone()).unwrap_or_default();
+        read_json(&item["metadata"][VIDCUT]["markers"]).unwrap_or_default();
     let start_tc = item["metadata"][VIDCUT]["start_tc"]
         .as_i64()
         .filter(|&n| n >= 0)
@@ -1515,6 +1528,7 @@ fn stack_for(
 fn compound_item(
     p: &Project,
     c: &Clip,
+    m: Option<&Media>,
     k: &Compound,
     label: &str,
     (source, frames): (i64, i64),
@@ -1554,7 +1568,7 @@ fn compound_item(
     if let Some(x) = &c.takes {
         v["metadata"][VIDCUT]["takes"] = json!(x);
     }
-    let remote = p.media(&c.media).map(|m| &m.remote_versions);
+    let remote = m.map(|m| &m.remote_versions);
     if let Some(r) = remote.filter(|r| !r.is_empty()) {
         v["metadata"][VIDCUT]["remote_versions"] = json!(r);
     }
@@ -1871,7 +1885,7 @@ impl ImportedClip {
             linked_at: item["metadata"][VIDCUT]["linked_at"].as_i64(),
             color_group: our_str(item, "color_group"),
             versions: our_versions(item),
-            takes: serde_json::from_value(item["metadata"][VIDCUT]["takes"].clone()).ok(),
+            takes: read_json(&item["metadata"][VIDCUT]["takes"]),
             remote_versions: our_remote_versions(item),
             effects: Vec::new(),
             audio_effects: Vec::new(),
@@ -1951,18 +1965,13 @@ impl ImportedTrack {
                     .unwrap_or(false),
             solo_safe: audio && meta["solo_safe"].as_bool().unwrap_or(false),
             volume_db: meta["volume_db"].as_f64().filter(|_| audio).unwrap_or(0.0),
-            voice_isolation: serde_json::from_value(meta["voice_isolation"].clone())
-                .ok()
-                .filter(|_| audio),
-            dialogue_leveler: serde_json::from_value(meta["dialogue_leveler"].clone())
-                .ok()
+            voice_isolation: read_json(&meta["voice_isolation"]).filter(|_| audio),
+            dialogue_leveler: read_json(&meta["dialogue_leveler"])
                 .filter(|l| audio && crate::leveler::problem(l).is_none()),
-            duck: serde_json::from_value(meta["duck"].clone())
-                .ok()
+            duck: read_json(&meta["duck"])
                 .filter(|_| audio)
                 .map(crate::model::Duck::clamped),
-            inserts: serde_json::from_value::<Vec<crate::model::Insert>>(meta["inserts"].clone())
-                .ok()
+            inserts: read_json::<Vec<crate::model::Insert>>(&meta["inserts"])
                 .filter(|_| audio)
                 .map(|list| {
                     (list.into_iter())
@@ -1972,11 +1981,9 @@ impl ImportedTrack {
                 })
                 .unwrap_or_default(),
             effects_in: !audio || meta["effects_in"].as_bool().unwrap_or(true),
-            dynamics: serde_json::from_value(meta["dynamics"].clone())
-                .ok()
+            dynamics: read_json(&meta["dynamics"])
                 .filter(|d| audio && crate::dynamics::problem(d).is_none()),
-            equalizer: serde_json::from_value(meta["equalizer"].clone())
-                .ok()
+            equalizer: read_json(&meta["equalizer"])
                 .map(crate::model::TrackEqualizer::clamped)
                 .filter(|e| audio && crate::equalizer::track::problem(e).is_none()),
             pan: meta["pan"]
@@ -2000,17 +2007,14 @@ impl ImportedTrack {
                 .or_else(|| editor["Audio Type"].as_str().and_then(audio_type_read))
                 .filter(|_| audio)
                 .unwrap_or_default(),
-            outputs: serde_json::from_value(meta["outputs"].clone())
-                .ok()
+            outputs: read_json(&meta["outputs"])
                 .filter(|_| audio)
                 .unwrap_or_else(|| vec![crate::model::FIRST_BUS.to_string()]),
-            sends: serde_json::from_value(meta["sends"].clone())
-                .ok()
+            sends: read_json(&meta["sends"])
                 .filter(|_| audio)
                 .unwrap_or_default(),
             vca: meta["vca"].as_str().filter(|_| audio).map(String::from),
-            automation: serde_json::from_value(meta["automation"].clone())
-                .ok()
+            automation: read_json(&meta["automation"])
                 .filter(|a: &crate::automation::Automation| audio && a.problem().is_none())
                 .unwrap_or_default(),
             automation_armed: audio && meta["automation_armed"] == json!(true),
@@ -2564,8 +2568,7 @@ fn our_str(item: &Value, key: &str) -> Option<String> {
 }
 
 fn our_versions(item: &Value) -> Option<crate::model::GradeVersions> {
-    let v = item["metadata"][VIDCUT].get("versions")?.clone();
-    let mut v: crate::model::GradeVersions = serde_json::from_value(v).ok()?;
+    let mut v: crate::model::GradeVersions = read_json(item["metadata"][VIDCUT].get("versions")?)?;
     for x in &mut v.local {
         x.grade.iter_mut().for_each(Grade::unshared);
     }
@@ -2579,8 +2582,7 @@ fn our_remote_versions(item: &Value) -> Vec<crate::model::GradeVersion> {
     let Some(v) = item["metadata"][VIDCUT].get("remote_versions") else {
         return Vec::new();
     };
-    let mut v: Vec<crate::model::GradeVersion> =
-        serde_json::from_value(v.clone()).unwrap_or_default();
+    let mut v: Vec<crate::model::GradeVersion> = read_json(v).unwrap_or_default();
     for x in &mut v {
         x.grade.iter_mut().for_each(Grade::unshared);
     }
@@ -2591,8 +2593,7 @@ fn our_remote_versions(item: &Value) -> Vec<crate::model::GradeVersion> {
 }
 
 fn our_picture(item: &Value) -> Option<Picture> {
-    let mut p: Picture =
-        serde_json::from_value(item["metadata"][VIDCUT].get("picture")?.clone()).ok()?;
+    let mut p: Picture = read_json(item["metadata"][VIDCUT].get("picture")?)?;
     p.grade.iter_mut().for_each(Grade::unshared);
     crate::ops::picture::checked(&p)
         .ok()
@@ -2825,8 +2826,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                 let gain_keys =
                     our_keys(meta, "gain_keys").unwrap_or_else(|| effects::gain_keys(item));
                 effects::drop_gain_keys(&mut effects);
-                let equalizer = serde_json::from_value(meta["equalizer"].clone())
-                    .ok()
+                let equalizer = read_json(&meta["equalizer"])
                     .filter(|e| crate::equalizer::problem(e).is_none())
                     .or_else(|| effects::equalizer(item));
                 let c = ImportedClip {
@@ -2861,22 +2861,22 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                         .or_else(|| effects::pan_on(item))
                         .unwrap_or(true),
                     pan_keys: our_pan_keys(meta).unwrap_or_else(|| effects::pan_keys(item)),
-                    dialogue_leveler: serde_json::from_value(meta["dialogue_leveler"].clone()).ok(),
-                    compressor: serde_json::from_value(meta["compressor"].clone()).ok(),
-                    noise_reduction: serde_json::from_value(meta["noise_reduction"].clone()).ok(),
-                    reverb: serde_json::from_value(meta["reverb"].clone()).ok(),
-                    audio_plugins: serde_json::from_value::<Vec<crate::model::AudioPlugin>>(
-                        meta["audio_plugins"].clone(),
+                    dialogue_leveler: read_json(&meta["dialogue_leveler"]),
+                    compressor: read_json(&meta["compressor"]),
+                    noise_reduction: read_json(&meta["noise_reduction"]),
+                    reverb: read_json(&meta["reverb"]),
+                    audio_plugins: read_json::<Vec<crate::model::AudioPlugin>>(
+                        &meta["audio_plugins"],
                     )
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|p| crate::plugins::problem(p).is_none())
                     .take(crate::ops::plugins::CLIP_PLUGINS_MOST)
                     .collect(),
-                    voice_isolation: serde_json::from_value(meta["voice_isolation"].clone()).ok(),
+                    voice_isolation: read_json(&meta["voice_isolation"]),
                     fade_in: effects::sound_fade(item, true),
                     fade_out: effects::sound_fade(item, false),
-                    elastic_wave: serde_json::from_value(meta["elastic_wave"].clone()).unwrap_or(
+                    elastic_wave: read_json(&meta["elastic_wave"]).unwrap_or(
                         match speed.as_ref().is_some_and(|s| s.sections.len() > 1) {
                             true => crate::model::ElasticWave::Voice,
                             false => crate::model::ElasticWave::Off,
@@ -3043,25 +3043,24 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     markers.retain(|k| k.at >= 0);
     markers.sort();
     markers.dedup();
-    let marks: Marks =
-        serde_json::from_value(tl["metadata"][VIDCUT]["marks"].clone()).unwrap_or_default();
+    let marks: Marks = read_json(&tl["metadata"][VIDCUT]["marks"]).unwrap_or_default();
     let grade = tl["metadata"][VIDCUT]
         .get("grade")
-        .and_then(|v| serde_json::from_value::<Grade>(v.clone()).ok())
+        .and_then(read_json::<Grade>)
         .filter(|g| crate::ops::grade::checked(g).is_ok());
     let mut buses = tl["metadata"][VIDCUT]
         .get("buses")
-        .and_then(|v| serde_json::from_value::<Vec<Bus>>(v.clone()).ok())
+        .and_then(read_json::<Vec<Bus>>)
         .filter(|b| crate::ops::buses::problem(b).is_none());
     let monitor = (tl["metadata"][VIDCUT]["monitor"].as_str())
-        .filter(|m| {
-            let all = buses.clone().unwrap_or_else(|| vec![Bus::first()]);
-            crate::ops::buses::monitor_problem(&all, Some(m)).is_none()
+        .filter(|m| match &buses {
+            Some(all) => crate::ops::buses::monitor_problem(all, Some(m)).is_none(),
+            None => crate::ops::buses::monitor_problem(&[Bus::first()], Some(m)).is_none(),
         })
         .map(str::to_string);
     let vcas: Vec<crate::model::Vca> = tl["metadata"][VIDCUT]
         .get("vcas")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .and_then(read_json)
         .filter(|v: &Vec<crate::model::Vca>| crate::ops::vcas::problem(v, &[]).is_none())
         .unwrap_or_default();
     for b in buses.iter_mut().flatten() {
@@ -3071,7 +3070,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     }
     let project = tl["metadata"][VIDCUT]
         .get("project")
-        .and_then(|v| match serde_json::from_value::<ProjectMeta>(v.clone()) {
+        .and_then(|v| match ProjectMeta::deserialize(v) {
             Ok(meta) => Some(meta),
             Err(e) => {
                 warnings.push(format!(
@@ -3110,6 +3109,15 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     })
 }
 
+fn metadata_note(what: &str, named: &[&str]) -> Option<String> {
+    (!named.is_empty()).then(|| {
+        format!(
+            "{what} stays in vidcut's own metadata, so other editors won't hear it: {}",
+            named.join(", ")
+        )
+    })
+}
+
 fn track_kept(
     p: &Project,
     span: Option<(i64, i64)>,
@@ -3117,7 +3125,7 @@ fn track_kept(
     heard: impl Fn(&crate::model::Track) -> bool,
 ) -> Option<String> {
     let (a, b) = span.unwrap_or((0, p.end()));
-    let named: Vec<String> = p
+    let named: Vec<&str> = p
         .tracks
         .iter()
         .filter(|t| heard(t))
@@ -3126,14 +3134,9 @@ fn track_kept(
                 .iter()
                 .any(|c| c.audio.is_some() && exported(c, a, b))
         })
-        .map(|t| t.id.clone())
+        .map(|t| t.id.as_str())
         .collect();
-    (!named.is_empty()).then(|| {
-        format!(
-            "{what} stays in vidcut's own metadata, so other editors won't hear it: {}",
-            named.join(", ")
-        )
-    })
+    metadata_note(what, &named)
 }
 
 pub fn unheard_bus_outputs(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
@@ -3196,9 +3199,9 @@ pub fn unheard_track_automation(p: &Project, span: Option<(i64, i64)>) -> Option
 
 pub fn unheard_layers(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     let (a, b) = span.unwrap_or((0, p.end()));
-    let named: Vec<String> = (p.tracks.iter())
+    let named: Vec<&str> = (p.tracks.iter())
         .filter(|t| t.layers.iter().flatten().any(|c| exported(c, a, b)))
-        .map(|t| t.id.clone())
+        .map(|t| t.id.as_str())
         .collect();
     (!named.is_empty()).then(|| {
         format!(
@@ -3230,12 +3233,7 @@ fn kept_in_metadata(
         .filter(|c| exported(c, a, b))
         .map(|c| c.id.as_str())
         .collect();
-    (!named.is_empty()).then(|| {
-        format!(
-            "{what} stays in vidcut's own metadata, so other editors won't hear it: {}",
-            named.join(", ")
-        )
-    })
+    metadata_note(what, &named)
 }
 
 pub fn unheard_compressor(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
@@ -3270,33 +3268,26 @@ pub fn unheard_leveler(p: &Project, span: Option<(i64, i64)>) -> Option<String> 
 
 pub fn unheard_isolation(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     let (a, b) = span.unwrap_or((0, p.end()));
-    let mut named: Vec<String> = Vec::new();
+    let mut named: Vec<&str> = Vec::new();
     for t in &p.tracks {
-        let clips: Vec<&Clip> = t
-            .clips
-            .iter()
-            .filter(|c| {
-                c.audio
-                    .as_ref()
-                    .is_some_and(|au| au.voice_isolation.is_some_and(|v| v.heard().is_some()))
-            })
-            .filter(|c| exported(c, a, b))
-            .collect();
-        match t.voice_isolation.and_then(|v| v.heard()) {
-            Some(_)
-                if t.clips
+        let track_heard = t.voice_isolation.and_then(|v| v.heard()).is_some()
+            && t.clips
+                .iter()
+                .any(|c| c.audio.is_some() && exported(c, a, b));
+        if track_heard {
+            named.push(t.id.as_str());
+        } else {
+            named.extend(
+                t.clips
                     .iter()
-                    .any(|c| c.audio.is_some() && exported(c, a, b)) =>
-            {
-                named.push(t.id.clone())
-            }
-            _ => named.extend(clips.iter().map(|c| c.id.clone())),
+                    .filter(|c| {
+                        c.audio.as_ref().is_some_and(|au| {
+                            au.voice_isolation.is_some_and(|v| v.heard().is_some())
+                        }) && exported(c, a, b)
+                    })
+                    .map(|c| c.id.as_str()),
+            );
         }
     }
-    (!named.is_empty()).then(|| {
-        format!(
-            "Voice Isolation stays in vidcut's own metadata, so other editors won't hear it: {}",
-            named.join(", ")
-        )
-    })
+    metadata_note("Voice Isolation", &named)
 }

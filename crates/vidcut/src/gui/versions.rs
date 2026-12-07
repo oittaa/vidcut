@@ -275,66 +275,49 @@ impl Workspace {
         let Some(n) = &mut self.versions.naming else {
             return;
         };
-        let (mut open, mut ok) = (true, false);
-        let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let title = match (&n.group, n.version) {
             (Some(_), _) => "Group Version Name",
             (None, Some(_)) => "Version Name",
             (None, None) => "New Version",
         };
-        dialog::window(ctx, title, &mut open, |ui| {
-            let mut enter = false;
-            dialog::form(ui, "version-name-form", |ui| {
-                dialog::row(ui, "Name", |ui| {
-                    let output = egui::TextEdit::singleline(&mut n.text)
-                        .desired_width(260.0)
-                        .show(ui);
-                    let edit = output.response;
-                    if n.focus {
-                        edit.request_focus();
-                        let mut state = output.state;
-                        let all = egui::text::CCursorRange::two(
-                            egui::text::CCursor::new(0),
-                            egui::text::CCursor::new(n.text.chars().count()),
-                        );
-                        state.cursor.set_char_range(Some(all));
-                        state.store(ui.ctx(), edit.id);
-                        n.focus = false;
-                    }
-                    enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                });
+        let show_options = n.version.is_none() && n.group.is_none();
+        let only = &mut n.first_mark_only;
+        let Some(ok) = dialog::name_window(
+            ctx,
+            dialog::NamePrompt {
+                title,
+                form_id: "version-name-form",
+                ok: "OK",
+                empty_why: None,
+            },
+            &mut n.text,
+            &mut n.focus,
+            |ui, text| {
                 if !names.is_empty() {
                     dialog::row(ui, "Preset", |ui| {
                         egui::ComboBox::from_id_salt("version-name-preset")
                             .selected_text("Choose")
                             .show_ui(ui, |ui| {
                                 for name in &names {
-                                    if ui.selectable_label(n.text == *name, name).clicked() {
-                                        n.text.clone_from(name);
+                                    if ui.selectable_label(*text == *name, name).clicked() {
+                                        text.clone_from(name);
                                     }
                                 }
                             });
                     });
                 }
-                if n.version.is_none() && n.group.is_none() {
+                if show_options {
                     dialog::row(ui, "Options", |ui| {
                         dialog::switch(ui, |ui| {
-                            let only = &mut n.first_mark_only;
                             ui.selectable_value(only, false, "Copy All Marks");
                             ui.selectable_value(only, true, "Copy First Mark Only");
                         });
                     });
                 }
-            });
-            let named = !n.text.trim().is_empty();
-            dialog::footer(ui, |ui| {
-                ok = dialog::main_button(ui, "OK", named) || (enter && named);
-                cancel |= ui.button("Cancel").clicked();
-            });
-        });
-        if !(ok || cancel || !open) {
+            },
+        ) else {
             return;
-        }
+        };
         let Some(n) = self.versions.naming.take() else {
             return;
         };

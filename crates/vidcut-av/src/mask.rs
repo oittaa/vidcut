@@ -291,8 +291,6 @@ impl Drop for Track {
 
 const PART_BYTES: usize = 256 << 20;
 
-type Picture = (u32, u32, Vec<[f32; 3]>);
-
 fn ended(frame: i64) -> Error {
     Error::Invalid(format!(
         "the picture of the Magic Mask track ends before frame {frame}"
@@ -502,11 +500,6 @@ impl Pictures {
         let mut frames = frames.in_frame(size);
         frames.read_pieces(&crate::tracking::pieces(plan, from, to));
         Ok(Self { frames })
-    }
-
-    pub fn next_picture(&mut self) -> Result<Option<Picture>> {
-        let frame = self.frames.next_frame()?;
-        Ok(frame.map(|f| crate::export::still::floats_of(&f)))
     }
 
     fn read_held(

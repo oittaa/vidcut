@@ -57,6 +57,10 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - FFmpeg 8.0's H.264 decoder forgets its hardware context on a flush. The next keyframe builds another context (190–260 ms for 1080p on NVDEC).
   - FFmpeg 9 keeps the context. HEVC and AV1 keep it in both versions.
   - `VideoReader::seek` checks the first packet, and seeks again before it flushes. Thus a seek flushes once.
+- **FFmpeg's Matroska demuxer reads the whole file on a seek when the index has one entry** (8.0, 9.0: matroskadec.c).
+  - A single-keyframe Matroska stream leaves the search at the last index entry, so every seek scans all remaining clusters.
+  - Reopening the file stops at the probe buffer and reads far less data.
+  - `VideoReader::try_seek_start` switches later rewinds to a reopen when a seek with at most one index entry scans past `REWIND_SCAN_BYTES`.
 - **Matroska exports content light levels only when MaxCLL and MaxFALL are both non-zero**.
   - Decoders put the HDR values of the container on each frame whose bitstream has none.
   - `hdr::of_frame` reads the values of a file from its first decoded frame.

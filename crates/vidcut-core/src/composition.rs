@@ -549,14 +549,6 @@ impl Merge {
         self.clamp_coverage.unwrap_or(true)
     }
 
-    pub fn z_offset(&self) -> f64 {
-        self.foreground_z_offset.unwrap_or(0.0)
-    }
-
-    pub fn back_additive(&self) -> f64 {
-        self.background_subtractive_additive.unwrap_or(1.0)
-    }
-
     pub fn locks(&self, v: EffectValue) -> bool {
         self.auto_resolution
             && matches!(
@@ -3129,10 +3121,6 @@ impl Composition {
         }
         self.node(node.effect_mask.as_deref()?)
             .filter(|m| !m.tool.is_mask())
-    }
-
-    pub fn masks_of(&self, node: &Node) -> Vec<&Node> {
-        self.masks_on(node, NodeInput::EffectMask)
     }
 
     pub fn masks_on(&self, node: &Node, input: NodeInput) -> Vec<&Node> {
