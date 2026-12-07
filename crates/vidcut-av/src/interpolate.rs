@@ -343,7 +343,7 @@ impl Engine {
             };
             run(&mut o);
         }
-        self.gpu.flush();
+        self.gpu.flush_keep();
         self.gpu.queue.submit([enc.finish()]);
     }
 
@@ -377,6 +377,7 @@ impl Engine {
         let (state, out) = match kept {
             Some(h) => (h.state, h.out),
             None => {
+                gpu.clear_groups();
                 let out = gpu.buffer((whole as usize).next_multiple_of(4));
                 let state = match (r, self.loaded(r)) {
                     (Retime::FrameBlend, _) => {
@@ -384,7 +385,7 @@ impl Engine {
                     }
                     (_, Some(Net::Rife(net))) => {
                         let scale = if w >= UHD.0 || h >= UHD.1 { 0.5 } else { 1.0 };
-                        State::Rife(Box::new(net.pair(gpu, rife::padded(size, scale), scale)))
+                        State::Rife(Box::new(net.pair(gpu, rife::padded(size, scale), scale)?))
                     }
                     (_, Some(Net::Ema(_))) => State::Ema(Box::new(ema::Pair::new(gpu, size)?)),
                     _ => return Err(Error::Invalid(format!("{} has no model", r.title()))),

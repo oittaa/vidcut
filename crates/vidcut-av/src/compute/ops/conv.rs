@@ -533,9 +533,11 @@ pub(super) fn conv4_source(in_half: bool, out_half: bool, wts_half: bool) -> Str
 pub(super) fn conv_coop_source(
     cfg: CoopTile,
     spatial: bool,
+    shuffled: bool,
     in_half: bool,
     out_half: bool,
 ) -> String {
+    assert!(!shuffled || spatial);
     let pv = |i: u32| format!("p.v[{}u][{}u]", i / 4, i % 4);
     let tile = cfg.tile;
     let sg_n_cnt = cfg.sg_n;
@@ -552,7 +554,9 @@ pub(super) fn conv_coop_source(
     let gk = bk / 4;
     let gn = bn / 4;
     let a_loads = (bm * gk) / 256;
-    let b_loads = (bk * gn) / 256;
+    let b_elems = bk * gn;
+    let b_loads = b_elems.div_ceil(256);
+    assert!((bm * gk).is_multiple_of(256) && (b_elems < 256 || b_elems.is_multiple_of(256)));
     let tile_sq = tile * tile;
     let mat = format!("coop_mat{tile}x{tile}");
     let in_ty = if in_half { "f16" } else { "f32" };
@@ -647,21 +651,37 @@ pub(super) fn conv_coop_source(
     let mut fetch_b = String::new();
     for j in 0..b_loads {
         let off = j * 256;
+        let guard = if b_elems < 256 {
+            format!("be{j} < {b_elems}u && ")
+        } else {
+            String::new()
+        };
         decl_b.push_str(&format!(
             "    let be{j} = li + {off}u;\n\
              let br{j} = be{j} / {gn}u;\n\
              let bc{j} = (be{j} % {gn}u) * 4u;\n\
              var pb{j} = vec4<f16>(0.0h);\n\
-             if (br{j} < {k_lim} && n0 + bc{j} < cols) {{ pb{j} = wts[(br{j} * cols + n0 + bc{j}) / 4u]; }}\n"
+             if ({guard}br{j} < {k_lim} && n0 + bc{j} < cols) {{ pb{j} = wts[(br{j} * cols + n0 + bc{j}) / 4u]; }}\n"
         ));
-        store_b.push_str(&format!(
-            "        sb[br{j} * SB_STRIDE + bc{j}] = pb{j}.x;\n\
-             sb[br{j} * SB_STRIDE + bc{j} + 1u] = pb{j}.y;\n\
-             sb[br{j} * SB_STRIDE + bc{j} + 2u] = pb{j}.z;\n\
-             sb[br{j} * SB_STRIDE + bc{j} + 3u] = pb{j}.w;\n"
-        ));
+        if b_elems < 256 {
+            store_b.push_str(&format!(
+                "        if (be{j} < {b_elems}u) {{\n\
+                 sb[br{j} * SB_STRIDE + bc{j}] = pb{j}.x;\n\
+                 sb[br{j} * SB_STRIDE + bc{j} + 1u] = pb{j}.y;\n\
+                 sb[br{j} * SB_STRIDE + bc{j} + 2u] = pb{j}.z;\n\
+                 sb[br{j} * SB_STRIDE + bc{j} + 3u] = pb{j}.w;\n\
+                 }}\n"
+            ));
+        } else {
+            store_b.push_str(&format!(
+                "        sb[br{j} * SB_STRIDE + bc{j}] = pb{j}.x;\n\
+                 sb[br{j} * SB_STRIDE + bc{j} + 1u] = pb{j}.y;\n\
+                 sb[br{j} * SB_STRIDE + bc{j} + 2u] = pb{j}.z;\n\
+                 sb[br{j} * SB_STRIDE + bc{j} + 3u] = pb{j}.w;\n"
+            ));
+        }
         fetch_b.push_str(&format!(
-            "            if (kn + br{j} < {k_lim} && n0 + bc{j} < cols) {{\n\
+            "            if ({guard}kn + br{j} < {k_lim} && n0 + bc{j} < cols) {{\n\
              pb{j} = wts[((kn + br{j}) * cols + n0 + bc{j}) / 4u];\n\
              }} else {{\n\
              pb{j} = vec4<f16>(0.0h);\n\
@@ -675,7 +695,8 @@ pub(super) fn conv_coop_source(
         }
     }
     let mut k_step = String::new();
-    for ks in [0u32, tile] {
+    for k in 0..cfg.bk_tiles {
+        let ks = k * tile;
         k_step.push_str("        {\n");
         for ti in 0..tiles_m_sg {
             k_step.push_str(&format!(
@@ -701,6 +722,16 @@ pub(super) fn conv_coop_source(
     } else {
         "let pix = m;"
     };
+    let dst_ty = if shuffled {
+        format!("array<{out_ty}>")
+    } else {
+        format!("array<vec4<{out_ty}>>")
+    };
+    let act4_fn = if shuffled {
+        ""
+    } else {
+        "\nfn act4(v: vec4<f32>, code: u32, la: f32, pa: vec4<f32>) -> vec4<f32> {\n    return vec4<f32>(act(v.x, code, la, pa.x), act(v.y, code, la, pa.y), act(v.z, code, la, pa.z), act(v.w, code, la, pa.w));\n}\n"
+    };
     let res_read = if out_half {
         "vec4<f32>(res[(rb + pix * rstr + rat + co) / 4u])"
     } else {
@@ -711,11 +742,63 @@ pub(super) fn conv_coop_source(
     } else {
         "v"
     };
+    let res_scalar = if out_half {
+        "f32(res[rb + pix * rstr + rat + ch])"
+    } else {
+        "res[rb + pix * rstr + rat + ch]"
+    };
+    let dst_scalar = if out_half {
+        "f16(clamp(val, -65504.0, 65504.0))"
+    } else {
+        "val"
+    };
     let mut epilogue = String::new();
     for ti in 0..tiles_m_sg {
         for tj in 0..tiles_n_sg {
-            epilogue.push_str(&format!(
-                r#"    coopStoreT(c{ti}{tj}, &sc[sg * {tile_sq}u], {tile}u);
+            if shuffled {
+                epilogue.push_str(&format!(
+                    r#"    coopStoreT(c{ti}{tj}, &sc[sg * {tile_sq}u], {tile}u);
+    workgroupBarrier();
+    for (var q = lane; q < {q_lim}u; q += 32u) {{
+        let off = q * 4u;
+        let rr = off / {tile}u;
+        let cc = off % {tile}u;
+        let m = m0 + (sg_m * {tiles_m_sg}u + {ti}u) * {tile}u + rr;
+        let co = n0 + (sg_n * {tiles_n_sg}u + {tj}u) * {tile}u + cc;
+        if (m < m_all && co < cout) {{
+            let ob_b = m / per;
+            let or_r = m % per;
+            let by = ((or_r / qw) * oym + oya) * shuffle;
+            let bx = ((or_r % qw) * oxm + oxa) * shuffle;
+            let sbase = sg * {tile_sq}u + off;
+            let v = vec4<f32>(sc[sbase], sc[sbase + 1u], sc[sbase + 2u], sc[sbase + 3u]) + bias[co / 4u];
+            let pa = alpha[co / 4u];
+            let sq = shuffle * shuffle;
+            for (var j = 0u; j < 4u; j++) {{
+                let coj = co + j;
+                let oy_p = by + (coj % sq) / shuffle;
+                let ox_p = bx + coj % shuffle;
+                let ch = coj / sq;
+                let pix = (ob_b * oh + oy_p) * ow + ox_p;
+                var val = v[j];
+                if (rmode == 1u) {{
+                    val += {res_scalar};
+                }}
+                val = act(val, code, la, pa[j]);
+                if (rmode == 2u) {{
+                    val += {res_scalar};
+                }}
+                dst[ob + pix * ostr + oat + ch] = {dst_scalar};
+            }}
+        }}
+    }}
+    workgroupBarrier();
+"#,
+                    q_lim = tile_sq / 4,
+                ));
+            } else {
+                epilogue.push_str(&format!(
+                    r#"    coopStoreT(c{ti}{tj}, &sc[sg * {tile_sq}u], {tile}u);
     workgroupBarrier();
     for (var q = lane; q < {q_lim}u; q += 32u) {{
         let off = q * 4u;
@@ -739,10 +822,16 @@ pub(super) fn conv_coop_source(
     }}
     workgroupBarrier();
 "#,
-                q_lim = tile_sq / 4,
-            ));
+                    q_lim = tile_sq / 4,
+                ));
+            }
         }
     }
+    let shuffle_decl = if shuffled {
+        format!("    let shuffle = {};\n", pv(39))
+    } else {
+        String::new()
+    };
     let spatial_decls = if spatial {
         format!(
             "    let ih = {ih}; let iw = {iw}; let oh = {oh}; let ow = {ow};\n\
@@ -750,7 +839,7 @@ pub(super) fn conv_coop_source(
              let oym = {oym}; let oya = {oya}; let oxm = {oxm}; let oxa = {oxa};\n\
              let kw = {kw}; let sy = {sy}; let sx = {sx};\n\
              let py = bitcast<i32>({py}); let px = bitcast<i32>({px});\n\
-             let dy = {dy}; let dx = {dx}; let kk = {kk};\n",
+             let dy = {dy}; let dx = {dx}; let kk = {kk};\n{shuffle_decl}",
             ih = pv(2),
             iw = pv(3),
             oh = pv(8),
@@ -794,17 +883,13 @@ const SB_STRIDE: u32 = {sb_stride}u;
 @group(0) @binding(2) var<storage, read> bias: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> alpha: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read> src: array<vec4<{in_ty}>>;
-@group(0) @binding(5) var<storage, read_write> dst: array<vec4<{out_ty}>>;
-@group(0) @binding(6) var<storage, read> res: array<vec4<{out_ty}>>;
+@group(0) @binding(5) var<storage, read_write> dst: {dst_ty};
+@group(0) @binding(6) var<storage, read> res: {dst_ty};
 
 var<workgroup> sa: array<f16, {sa_elems}>;
 var<workgroup> sb: array<f16, {sb_elems}>;
 var<workgroup> sc: array<f32, {sc_elems}>;
-
-fn act4(v: vec4<f32>, code: u32, la: f32, pa: vec4<f32>) -> vec4<f32> {{
-    return vec4<f32>(act(v.x, code, la, pa.x), act(v.y, code, la, pa.y), act(v.z, code, la, pa.z), act(v.w, code, la, pa.w));
-}}
-
+{act4_fn}
 @compute @workgroup_size(256)
 fn main(
     @builtin(workgroup_id) wg: vec3<u32>,
