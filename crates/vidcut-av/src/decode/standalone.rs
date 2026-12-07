@@ -1,4 +1,6 @@
 use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -8,8 +10,11 @@ use super::{
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, codec, ffi, format, frame};
 use crate::pool::tasks::Ordered;
+use vidcut_core::lru::Lru;
 
 const IDLE: Duration = Duration::from_secs(10);
+
+const DECODERS_KEPT: usize = 16;
 
 fn in_flight() -> usize {
     crate::pool::threads_for(Reading::Stream)
@@ -35,10 +40,76 @@ pub(super) struct Kind {
     params: codec::Parameters,
     time_base: ffmpeg::Rational,
     raw: Option<super::RawInput>,
+    hash: u64,
 }
 
 // SAFETY: only read once made.
 unsafe impl Sync for Kind {}
+
+unsafe fn raw_bytes<'a>(p: *const u8, n: usize) -> &'a [u8] {
+    if p.is_null() || n == 0 {
+        &[]
+    } else {
+        // SAFETY: caller ensures pointer and length come from FFmpeg's codec parameters.
+        unsafe { std::slice::from_raw_parts(p, n) }
+    }
+}
+
+unsafe fn extradata(p: &ffi::AVCodecParameters) -> &[u8] {
+    // SAFETY: extradata pointer and size belong to p.
+    unsafe { raw_bytes(p.extradata, usize::try_from(p.extradata_size).unwrap_or(0)) }
+}
+
+unsafe fn coded_side_data(p: &ffi::AVCodecParameters) -> Vec<(i32, &[u8])> {
+    if p.coded_side_data.is_null() {
+        return Vec::new();
+    }
+    let n = usize::try_from(p.nb_coded_side_data).unwrap_or(0);
+    (0..n)
+        .map(|i| {
+            // SAFETY: i is within nb_coded_side_data for p.
+            let sd = unsafe { &*p.coded_side_data.add(i) };
+            // SAFETY: sd.data and sd.size belong to the side-data entry.
+            (sd.type_ as i32, unsafe { raw_bytes(sd.data, sd.size) })
+        })
+        .collect()
+}
+
+fn hash_kind(
+    params: &codec::Parameters,
+    time_base: ffmpeg::Rational,
+    raw: &Option<super::RawInput>,
+) -> u64 {
+    let mut h = DefaultHasher::new();
+    (time_base.numerator(), time_base.denominator()).hash(&mut h);
+    raw.hash(&mut h);
+    // SAFETY: params' own fields and buffers, read only.
+    unsafe {
+        let a = &*params.as_ptr();
+        (a.codec_type as i32).hash(&mut h);
+        (a.codec_id as i32).hash(&mut h);
+        a.codec_tag.hash(&mut h);
+        a.format.hash(&mut h);
+        a.bits_per_coded_sample.hash(&mut h);
+        a.bits_per_raw_sample.hash(&mut h);
+        a.profile.hash(&mut h);
+        a.level.hash(&mut h);
+        a.width.hash(&mut h);
+        a.height.hash(&mut h);
+        (a.sample_aspect_ratio.num, a.sample_aspect_ratio.den).hash(&mut h);
+        (a.framerate.num, a.framerate.den).hash(&mut h);
+        (a.field_order as i32).hash(&mut h);
+        (a.color_range as i32).hash(&mut h);
+        (a.color_primaries as i32).hash(&mut h);
+        (a.color_trc as i32).hash(&mut h);
+        (a.color_space as i32).hash(&mut h);
+        (a.chroma_location as i32).hash(&mut h);
+        a.video_delay.hash(&mut h);
+        extradata(a).hash(&mut h);
+        coded_side_data(a).hash(&mut h);
+    }
+    h.finish()
+}
 
 impl Kind {
     fn new(
@@ -46,10 +117,12 @@ impl Kind {
         time_base: ffmpeg::Rational,
         raw: Option<super::RawInput>,
     ) -> Self {
+        let hash = hash_kind(&params, time_base, &raw);
         Self {
             params,
             time_base,
             raw,
+            hash,
         }
     }
 
@@ -57,30 +130,9 @@ impl Kind {
         // SAFETY: both parameters' own fields and data, read only.
         unsafe {
             let (a, b) = (&*self.params.as_ptr(), &*other.params.as_ptr());
-            let bytes = |p: *const u8, n: usize| {
-                if p.is_null() || n == 0 {
-                    &[][..]
-                } else {
-                    std::slice::from_raw_parts(p, n)
-                }
-            };
-            let extradata = |p: &ffi::AVCodecParameters| {
-                bytes(p.extradata, usize::try_from(p.extradata_size).unwrap_or(0))
-            };
-            let side_data = |p: &ffi::AVCodecParameters| {
-                if p.coded_side_data.is_null() {
-                    return Vec::new();
-                }
-                let n = usize::try_from(p.nb_coded_side_data).unwrap_or(0);
-                (0..n)
-                    .map(|i| {
-                        let sd = &*p.coded_side_data.add(i);
-                        (sd.type_ as i32, bytes(sd.data, sd.size))
-                    })
-                    .collect::<Vec<_>>()
-            };
             let ratio = |r: ffi::AVRational| (r.num, r.den);
-            self.time_base == other.time_base
+            (self.time_base.numerator(), self.time_base.denominator())
+                == (other.time_base.numerator(), other.time_base.denominator())
                 && self.raw == other.raw
                 && a.codec_type == b.codec_type
                 && a.codec_id == b.codec_id
@@ -102,7 +154,7 @@ impl Kind {
                 && a.chroma_location == b.chroma_location
                 && a.video_delay == b.video_delay
                 && extradata(a) == extradata(b)
-                && side_data(a) == side_data(b)
+                && coded_side_data(a) == coded_side_data(b)
         }
     }
 
@@ -196,30 +248,54 @@ fn decode(decoder: &mut Option<VideoDecoder>, job: &Job) -> Outcome {
     }
 }
 
-struct Kept {
-    kind: Arc<Kind>,
-    decoder: VideoDecoder,
-    used: Instant,
+#[derive(Clone)]
+struct Key(Arc<Kind>);
+
+impl PartialEq for Key {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || (self.0.hash == other.0.hash && self.0.same(&other.0))
+    }
+}
+
+impl Eq for Key {}
+
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash.hash(state);
+    }
 }
 
 thread_local! {
-    static KEPT: RefCell<Vec<Kept>> = const { RefCell::new(Vec::new()) };
+    static KEPT: RefCell<Lru<Key, (VideoDecoder, Instant), DECODERS_KEPT>> =
+        const { RefCell::new(Lru::new()) };
+}
+
+fn evict_idle<K: Hash + Eq + Clone, V, const N: usize>(
+    kept: &mut Lru<K, (V, Instant), N>,
+    now: Instant,
+) {
+    while kept
+        .iter()
+        .next()
+        .is_some_and(|(_, (_, used))| now.saturating_duration_since(*used) >= IDLE)
+    {
+        kept.pop_oldest();
+    }
+}
+
+fn next_expiry<K, V, const N: usize>(kept: &Lru<K, (V, Instant), N>) -> Option<Instant> {
+    kept.iter().next().map(|(_, (_, used))| *used + IDLE)
 }
 
 fn on_pool(job: Job) -> Outcome {
     KEPT.with_borrow_mut(|kept| {
-        let found = kept
-            .iter()
-            .position(|k| Arc::ptr_eq(&k.kind, &job.kind) || k.kind.same(&job.kind));
-        let mut decoder = found.map(|i| kept.swap_remove(i).decoder);
+        let key = Key(job.kind.clone());
+        let mut decoder = kept.remove(&key).map(|(_, (d, _))| d);
+        let had = decoder.is_some();
         let outcome = decode(&mut decoder, &job);
         if let Some(decoder) = decoder {
-            kept.push(Kept {
-                kind: job.kind.clone(),
-                decoder,
-                used: Instant::now(),
-            });
-            if found.is_none() {
+            kept.insert(key, (decoder, Instant::now()));
+            if !had {
                 crate::debug!(
                     "decoding",
                     "{}: keeps a decoder for frames that stand alone, {} ({} kept)",
@@ -236,7 +312,7 @@ fn on_pool(job: Job) -> Outcome {
 pub(crate) fn close_idle() -> Option<Instant> {
     KEPT.with_borrow_mut(|kept| {
         let before = kept.len();
-        kept.retain(|k| k.used.elapsed() < IDLE);
+        evict_idle(kept, Instant::now());
         if kept.len() < before {
             crate::debug!(
                 "decoding",
@@ -246,7 +322,7 @@ pub(crate) fn close_idle() -> Option<Instant> {
                 kept.len()
             );
         }
-        kept.iter().map(|k| k.used + IDLE).min()
+        next_expiry(kept)
     })
 }
 
@@ -397,7 +473,19 @@ fn fill(r: &mut VideoReader) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::Times;
+    use super::{IDLE, Key, Kind, Times, evict_idle, next_expiry};
+    use crate::ffmpeg::{self, codec};
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use vidcut_core::lru::Lru;
+
+    fn hash_of(k: &Key) -> u64 {
+        let mut h = DefaultHasher::new();
+        k.hash(&mut h);
+        h.finish()
+    }
 
     #[test]
     fn a_frame_without_a_pts_takes_its_dts() {
@@ -416,5 +504,48 @@ mod tests {
         let mut times = Times::new();
         times.guess(Some(10), Some(1));
         assert_eq!(times.guess(Some(9), Some(2)), Some(2));
+    }
+
+    #[test]
+    fn idle_decoders_leave_in_lru_order() {
+        let base = Instant::now();
+        let mut kept: Lru<u32, ((), Instant), 4> = Lru::new();
+        kept.insert(1, ((), base));
+        kept.insert(2, ((), base + Duration::from_secs(4)));
+        kept.insert(3, ((), base + Duration::from_secs(8)));
+
+        evict_idle(&mut kept, base + Duration::from_secs(11));
+        assert_eq!(kept.iter().map(|(k, _)| *k).collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(
+            next_expiry(&kept),
+            Some(base + Duration::from_secs(4) + IDLE)
+        );
+
+        evict_idle(&mut kept, base + Duration::from_secs(20));
+        assert!(kept.is_empty());
+        assert_eq!(next_expiry(&kept), None);
+    }
+
+    #[test]
+    fn equal_stream_kinds_share_key_and_hash() {
+        crate::init();
+        let a = Key(Arc::new(Kind::new(
+            codec::Parameters::new(),
+            ffmpeg::Rational(1, 24),
+            None,
+        )));
+        let b = Key(Arc::new(Kind::new(
+            codec::Parameters::new(),
+            ffmpeg::Rational(1, 24),
+            None,
+        )));
+        let c = Key(Arc::new(Kind::new(
+            codec::Parameters::new(),
+            ffmpeg::Rational(1, 30),
+            None,
+        )));
+        assert!(a == b);
+        assert_eq!(hash_of(&a), hash_of(&b));
+        assert!(a != c);
     }
 }
