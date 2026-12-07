@@ -763,13 +763,16 @@ impl ClapInstance {
                 in_events: &in_ev,
                 out_events: &out_ev,
             };
+            const CLAP_PROCESS_ERROR: i32 = 0;
             // SAFETY: all buffers and event lists live for the `process` call.
-            let _ = unsafe { ((*self.plugin).process)(self.plugin, &proc) };
+            let status = unsafe { ((*self.plugin).process)(self.plugin, &proc) };
             self.pending.clear();
-            for f in 0..frames {
-                for c in 0..ch {
-                    let s = self.out_bufs[c][f];
-                    interleaved[(offset + f) * ch + c] = if s.is_finite() { s } else { 0.0 };
+            if status != CLAP_PROCESS_ERROR {
+                for f in 0..frames {
+                    for c in 0..ch {
+                        let s = self.out_bufs[c][f];
+                        interleaved[(offset + f) * ch + c] = if s.is_finite() { s } else { 0.0 };
+                    }
                 }
             }
             self.steady_time += frames as i64;

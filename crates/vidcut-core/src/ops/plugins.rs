@@ -207,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn clip_plugin_add_set_move_reset_remove_and_plan() {
+    fn add_clip_plugin_resolves_name_and_id_into_sequential_slots() {
         let (mut p, cid) = audio_fixture();
         let cat = sample_catalog();
         let lim = resolve(&cat, "LoudMax", None, None).unwrap();
@@ -220,6 +220,20 @@ mod tests {
             add(&mut p, std::slice::from_ref(&cid), &eq, None).unwrap(),
             json!([{"clip": cid, "plugin": 1}])
         );
+        let list = &p.clip(&cid).unwrap().audio.as_ref().unwrap().plugins;
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "LoudMax");
+        assert_eq!(list[1].name, "Clean EQ");
+    }
+
+    #[test]
+    fn set_and_shift_clip_plugin_updates_params_state_and_order() {
+        let (mut p, cid) = audio_fixture();
+        let cat = sample_catalog();
+        let lim = resolve(&cat, "LoudMax", None, None).unwrap();
+        let eq = resolve(&cat, "org.example.eq", None, None).unwrap();
+        add(&mut p, std::slice::from_ref(&cid), &lim, None).unwrap();
+        add(&mut p, std::slice::from_ref(&cid), &eq, None).unwrap();
         set(
             &mut p,
             &cid,
@@ -232,12 +246,37 @@ mod tests {
         )
         .unwrap();
         shift(&mut p, &cid, 1, 0).unwrap();
+        let list = &p.clip(&cid).unwrap().audio.as_ref().unwrap().plugins;
+        assert_eq!(list[0].name, "Clean EQ");
+        assert_eq!(list[1].name, "LoudMax");
+        assert_eq!(list[1].params.get(&0), Some(&0.75));
+        assert_eq!(list[1].state.as_deref(), Some("AQID"));
+    }
+
+    #[test]
+    fn render_flatten_omits_bypassed_clip_plugins_and_keeps_active_ones() {
+        let (mut p, cid) = audio_fixture();
+        let cat = sample_catalog();
+        let lim = resolve(&cat, "LoudMax", None, None).unwrap();
+        let eq = resolve(&cat, "org.example.eq", None, None).unwrap();
+        add(&mut p, std::slice::from_ref(&cid), &eq, None).unwrap();
+        add(&mut p, std::slice::from_ref(&cid), &lim, None).unwrap();
         set(
             &mut p,
             &cid,
             0,
             &AudioPluginSet {
                 on: Some(false),
+                ..AudioPluginSet::default()
+            },
+        )
+        .unwrap();
+        set(
+            &mut p,
+            &cid,
+            1,
+            &AudioPluginSet {
+                params: BTreeMap::from([(0, 0.75)]),
                 ..AudioPluginSet::default()
             },
         )
@@ -249,25 +288,46 @@ mod tests {
         assert_eq!(plugins.len(), 1);
         assert_eq!(plugins[0].name, "LoudMax");
         assert_eq!(plugins[0].params.get(&0), Some(&0.75));
-        reset(&mut p, &cid, 1).unwrap();
-        assert!(
-            p.clip(&cid).unwrap().audio.as_ref().unwrap().plugins[1]
-                .params
-                .is_empty()
-        );
-        remove(&mut p, &cid, 0).unwrap();
-        assert_eq!(
-            p.clip(&cid).unwrap().audio.as_ref().unwrap().plugins.len(),
-            1
-        );
     }
 
     #[test]
-    fn insert_plugin_ops_and_otio_round_trip() {
+    fn reset_and_remove_clip_plugin_clears_state_and_removes_slot() {
         let (mut p, cid) = audio_fixture();
         let cat = sample_catalog();
         let lim = resolve(&cat, "LoudMax", None, None).unwrap();
         add(&mut p, std::slice::from_ref(&cid), &lim, None).unwrap();
+        set(
+            &mut p,
+            &cid,
+            0,
+            &AudioPluginSet {
+                params: BTreeMap::from([(0, 0.75)]),
+                state: Some("AQID".into()),
+                ..AudioPluginSet::default()
+            },
+        )
+        .unwrap();
+        reset(&mut p, &cid, 0).unwrap();
+        let after_reset = &p.clip(&cid).unwrap().audio.as_ref().unwrap().plugins[0];
+        assert!(after_reset.params.is_empty());
+        assert_eq!(after_reset.state, None);
+        remove(&mut p, &cid, 0).unwrap();
+        assert!(
+            p.clip(&cid)
+                .unwrap()
+                .audio
+                .as_ref()
+                .unwrap()
+                .plugins
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn insert_plugin_copies_between_tracks_and_replaces_with_reverb() {
+        let (mut p, _) = audio_fixture();
+        let cat = sample_catalog();
+        let lim = resolve(&cat, "LoudMax", None, None).unwrap();
         inserts::add_plugin(&mut p, "A1", lim, None).unwrap();
         inserts::set(
             &mut p,
@@ -285,7 +345,6 @@ mod tests {
         .unwrap();
         p.tracks.push(Track::new("A2", TrackKind::Audio));
         inserts::moved(&mut p, "A1", 1, (Some("A2"), None), true).unwrap();
-        assert_eq!(p.track("A2").unwrap().inserts.len(), 1);
         assert!(matches!(
             p.track("A2").unwrap().inserts[0],
             Insert::Plugin(ref x) if x.params.get(&0) == Some(&0.5)
@@ -305,6 +364,29 @@ mod tests {
             p.track("A2").unwrap().inserts[0],
             Insert::Reverb(_)
         ));
+    }
+
+    #[test]
+    fn otio_round_trips_clip_and_track_plugins_and_reports_unheard() {
+        let (mut p, cid) = audio_fixture();
+        let cat = sample_catalog();
+        let lim = resolve(&cat, "LoudMax", None, None).unwrap();
+        add(&mut p, std::slice::from_ref(&cid), &lim, None).unwrap();
+        inserts::add_plugin(&mut p, "A1", lim, None).unwrap();
+        inserts::set(
+            &mut p,
+            "A1",
+            1,
+            &InsertChange {
+                plugin: Some(AudioPluginSet {
+                    params: BTreeMap::from([(0, 0.5)]),
+                    ..Default::default()
+                }),
+                ..InsertChange::default()
+            },
+            &cat,
+        )
+        .unwrap();
         assert!(otio::unheard_audio_plugins(&p, None).is_some());
         assert!(otio::unheard_track_inserts(&p, None).is_some());
         let doc = otio::export(&p, "test", None, otio::Locations::Absolute).unwrap();
@@ -313,14 +395,17 @@ mod tests {
         assert_eq!(audio_clip.audio_plugins.len(), 1);
         assert_eq!(audio_clip.audio_plugins[0].name, "LoudMax");
         let a1 = imported.tracks.iter().find(|t| t.id == "A1").unwrap();
-        assert_eq!(a1.inserts.len(), 1);
         assert!(matches!(
             a1.inserts[0],
             Insert::Plugin(ref x) if x.params.get(&0) == Some(&0.5)
         ));
+    }
+
+    #[test]
+    fn plugins_set_request_deserializes_string_param_keys() {
         let req = crate::request::Request::from_parts(
             "plugins.set",
-            Some(json!({ "clip": cid, "plugin": 0, "params": { "0": 0.75 }, "on": true })),
+            Some(json!({ "clip": "c1", "plugin": 0, "params": { "0": 0.75 }, "on": true })),
         )
         .unwrap();
         assert!(matches!(

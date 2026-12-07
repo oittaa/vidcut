@@ -540,8 +540,10 @@ impl Workspace {
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
-                live::GuiChange::Insert(track, n) => self.open_insert(&track, n)?,
-                live::GuiChange::Plugin(clip, index) => self.open_clip_plugin(&clip, index)?,
+                live::GuiChange::Insert(track, n, native) => self.open_insert(&track, n, native)?,
+                live::GuiChange::Plugin(clip, index, native) => {
+                    self.open_clip_plugin(&clip, index, native)?
+                }
                 live::GuiChange::Close(panel) => self.close_panel(panel),
                 live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
                 live::GuiChange::Automation(tracks, pencil) => {

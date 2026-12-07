@@ -34,18 +34,13 @@ pub enum PluginStatus {
 pub struct PluginParamInfo {
     pub id: u32,
     pub name: String,
-    #[serde(default)]
     pub units: String,
     pub min: f64,
     pub max: f64,
     pub default: f64,
-    #[serde(default)]
     pub step_count: u32,
-    #[serde(default)]
     pub read_only: bool,
-    #[serde(default)]
     pub bypass: bool,
-    #[serde(default)]
     pub display: String,
 }
 
@@ -54,17 +49,11 @@ pub struct PluginInfo {
     pub format: PluginFormat,
     pub id: String,
     pub name: String,
-    #[serde(default)]
     pub vendor: String,
-    #[serde(default)]
     pub category: String,
-    #[serde(default)]
     pub version: String,
-    #[serde(default)]
     pub path: PathBuf,
-    #[serde(default)]
     pub has_editor: bool,
-    #[serde(default)]
     pub parameters: Vec<PluginParamInfo>,
 }
 
@@ -88,9 +77,7 @@ pub struct FailedPlugin {
     pub path: PathBuf,
     pub name: String,
     pub error: String,
-    #[serde(default)]
     pub mtime_secs: u64,
-    #[serde(default)]
     pub size: u64,
 }
 
@@ -105,11 +92,8 @@ pub struct ScannedFile {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PluginCatalog {
-    #[serde(default)]
     pub scanned: Vec<ScannedFile>,
-    #[serde(default)]
     pub plugins: Vec<PluginInfo>,
-    #[serde(default)]
     pub failed: Vec<FailedPlugin>,
 }
 
@@ -260,46 +244,50 @@ fn default_clap_paths() -> Vec<PathBuf> {
 
 pub fn normalize_category(raw: &str) -> &'static str {
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("eq") || lower.contains("filter") {
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let has = |word: &str| tokens.contains(&word);
+    let has_prefix = |prefix: &str| tokens.iter().any(|t| t.starts_with(prefix));
+    if has("eq") || has("equalizer") || has("equaliser") || has("filter") {
         "EQ"
-    } else if lower.contains("dynamics")
-        || lower.contains("compress")
-        || lower.contains("limit")
-        || lower.contains("gate")
-        || lower.contains("deess")
+    } else if has("dynamics")
+        || has_prefix("compress")
+        || has_prefix("limit")
+        || has("gate")
+        || has("expander")
+        || has("deess")
+        || has("deesser")
         || lower.contains("de-ess")
     {
         "Dynamics"
-    } else if lower.contains("reverb") {
+    } else if has("reverb") {
         "Reverb"
-    } else if lower.contains("delay") || lower.contains("echo") {
+    } else if has("delay") || has("echo") {
         "Delay"
-    } else if lower.contains("restoration") || lower.contains("noise") {
+    } else if has("restoration") || has("noise") || has("denoise") || has("denoiser") {
         "Noise Reduction"
-    } else if lower.contains("modulation")
-        || lower.contains("chorus")
-        || lower.contains("flanger")
-        || lower.contains("phaser")
-        || lower.contains("tremolo")
+    } else if has("modulation")
+        || has("chorus")
+        || has("flanger")
+        || has("phaser")
+        || has("tremolo")
     {
         "Modulation"
-    } else if lower.contains("pitch") {
+    } else if has("pitch") || has("shifter") {
         "Pitch"
-    } else if lower.contains("distortion")
-        || lower.contains("harmonic")
-        || lower.contains("saturat")
-        || lower.contains("overdrive")
-    {
+    } else if has("distortion") || has("harmonic") || has_prefix("saturat") || has("overdrive") {
         "Harmonic"
-    } else if lower.contains("analyzer") || lower.contains("meter") {
+    } else if has("analyzer") || has("analyser") || has_prefix("meter") {
         "Metering"
-    } else if lower.contains("spatial") || lower.contains("surround") || lower.contains("pan") {
+    } else if has("spatial") || has("surround") || has("pan") || has("panner") {
         "Surround"
-    } else if lower.contains("instrument") || lower.contains("synth") {
+    } else if has("instrument") || has_prefix("synth") {
         "Instruments"
-    } else if lower.contains("channel") {
+    } else if has("channel") {
         "Channel"
-    } else if lower.contains("tool") || lower.contains("utility") {
+    } else if has("tool") || has("tools") || has("utility") {
         "Tools"
     } else {
         "Other"
@@ -403,13 +391,15 @@ pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
     if !bytes.len().is_multiple_of(4) {
         return None;
     }
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    for chunk in bytes.as_chunks::<4>().0 {
+    let chunks = bytes.as_chunks::<4>().0;
+    let last = chunks.len() - 1;
+    let mut out = Vec::with_capacity(chunks.len() * 3);
+    for (i, chunk) in chunks.iter().enumerate() {
         let a = b64_val(chunk[0])?;
         let b = b64_val(chunk[1])?;
         out.push((a << 2) | (b >> 4));
         if chunk[2] == b'=' {
-            if chunk[3] != b'=' {
+            if chunk[3] != b'=' || i != last {
                 return None;
             }
             continue;
@@ -417,6 +407,9 @@ pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
         let c = b64_val(chunk[2])?;
         out.push((b << 4) | (c >> 2));
         if chunk[3] == b'=' {
+            if i != last {
+                return None;
+            }
             continue;
         }
         let d = b64_val(chunk[3])?;
@@ -450,6 +443,8 @@ mod tests {
         assert_eq!(decode_base64("YQ=="), Some(b"a".to_vec()));
         assert_eq!(decode_base64("YWI="), Some(b"ab".to_vec()));
         assert_eq!(decode_base64("not!valid"), None);
+        assert_eq!(decode_base64("YQ==YQ=="), None);
+        assert_eq!(decode_base64("YWI=YWI="), None);
     }
 
     #[test]
@@ -480,6 +475,8 @@ mod tests {
         assert_eq!(normalize_category("Fx|EQ"), "EQ");
         assert_eq!(normalize_category("Fx|Restoration"), "Noise Reduction");
         assert_eq!(normalize_category("Fx|Reverb"), "Reverb");
+        assert_eq!(normalize_category("expander"), "Dynamics");
+        assert_eq!(normalize_category("frequency-shifter"), "Pitch");
         assert_eq!(normalize_category("Fx"), "Other");
     }
 

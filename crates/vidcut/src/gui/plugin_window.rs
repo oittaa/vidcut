@@ -178,11 +178,14 @@ enum UiEvent {
 fn run_ui_worker(
     info: PluginInfo,
     initial: AudioPlugin,
+    format: (u32, u16),
+    initial_native: Option<String>,
     cmd_rx: Receiver<UiCmd>,
     evt_tx: Sender<UiEvent>,
     ctx: egui::Context,
 ) {
-    let mut host = HostedPlugin::open_info(&info, &initial, 48_000, 2, UI_BLOCK);
+    let (sample_rate, channels) = format;
+    let mut host = HostedPlugin::open_info(&info, &initial, sample_rate, channels, UI_BLOCK);
     let displays = host
         .get_params()
         .into_iter()
@@ -198,9 +201,16 @@ fn run_ui_worker(
     {
         return;
     }
+    let mut native_open = false;
+    if let Some(title) = initial_native {
+        let res = host.open_editor(&title);
+        native_open = res.is_ok();
+        if evt_tx.send(UiEvent::NativeOpened(res)).is_err() {
+            return;
+        }
+    }
     ctx.request_repaint();
 
-    let mut native_open = false;
     let mut pending: Option<UiCmd> = None;
 
     loop {
@@ -226,8 +236,13 @@ fn run_ui_worker(
                     if !host.update(&latest) {
                         let was_native = native_open;
                         host.close_editor();
-                        let mut fresh =
-                            HostedPlugin::open_info(&info, &latest, 48_000, 2, UI_BLOCK);
+                        let mut fresh = HostedPlugin::open_info(
+                            &info,
+                            &latest,
+                            sample_rate,
+                            channels,
+                            UI_BLOCK,
+                        );
                         if was_native {
                             let title =
                                 format!("{} ({})", latest.display_name(), latest.format.label());
@@ -255,7 +270,8 @@ fn run_ui_worker(
                 UiCmd::Reset { spec, title } => {
                     let was_native = native_open;
                     host.close_editor();
-                    let mut fresh = HostedPlugin::open_info(&info, &spec, 48_000, 2, UI_BLOCK);
+                    let mut fresh =
+                        HostedPlugin::open_info(&info, &spec, sample_rate, channels, UI_BLOCK);
                     let displays = fresh
                         .get_params()
                         .into_iter()
@@ -376,11 +392,14 @@ pub struct PluginDialog {
     target: PluginTarget,
     spec: AudioPlugin,
     info: Option<PluginInfo>,
+    sample_rate: u32,
+    channels: u16,
     disabled: bool,
     started: bool,
     loading: bool,
     faulted: bool,
     has_editor: bool,
+    want_native: Option<bool>,
     cmd_tx: Option<Sender<UiCmd>>,
     evt_rx: Option<Receiver<UiEvent>>,
     displays: BTreeMap<u32, String>,
@@ -417,6 +436,9 @@ impl PluginDialog {
         spec: AudioPlugin,
         catalog: Option<&PluginCatalog>,
         prefs: &AudioPluginPrefs,
+        sample_rate: u32,
+        channels: u16,
+        native: Option<bool>,
     ) -> Self {
         let format_on = match spec.format {
             PluginFormat::Vst3 => prefs.vst3,
@@ -434,11 +456,14 @@ impl PluginDialog {
             target,
             spec,
             info,
+            sample_rate: sample_rate.max(8_000),
+            channels: channels.max(1),
             disabled,
             started: false,
             loading,
             faulted: disabled,
             has_editor: false,
+            want_native: native,
             cmd_tx: None,
             evt_rx: None,
             displays: BTreeMap::new(),
@@ -453,6 +478,27 @@ impl PluginDialog {
         }
     }
 
+    fn set_native(&mut self, native: bool) {
+        self.want_native = Some(native);
+        let Some(tx) = &self.cmd_tx else {
+            return;
+        };
+        self.native_error = None;
+        if native {
+            if !self.native_open {
+                let title = format!(
+                    "{} ({})",
+                    self.spec.display_name(),
+                    self.spec.format.label()
+                );
+                let _ = tx.send(UiCmd::OpenNative(title));
+            }
+        } else if self.native_open {
+            let _ = tx.send(UiCmd::CloseNative);
+            self.native_open = false;
+        }
+    }
+
     fn ensure_started(&mut self, ctx: &egui::Context) {
         if self.started || self.disabled {
             return;
@@ -464,11 +510,25 @@ impl PluginDialog {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (evt_tx, evt_rx) = mpsc::channel();
         let initial = self.spec.clone();
+        let rate = self.sample_rate;
+        let channels = self.channels;
+        let initial_native = (self.want_native == Some(true))
+            .then(|| format!("{} ({})", initial.display_name(), initial.format.label()));
         let repaint = ctx.clone();
         if crate::threads::spawn(
             "vidcut-plugin-ui",
             crate::threads::Work::Interactive,
-            move || run_ui_worker(info, initial, cmd_rx, evt_tx, repaint),
+            move || {
+                run_ui_worker(
+                    info,
+                    initial,
+                    (rate, channels),
+                    initial_native,
+                    cmd_rx,
+                    evt_tx,
+                    repaint,
+                )
+            },
         )
         .is_ok()
         {
@@ -521,7 +581,7 @@ impl PluginDialog {
                     }
                     Err(_) => {
                         self.native_open = false;
-                        self.native_error = Some("Native UI unavailable".into());
+                        self.native_error = Some("Native UI Unavailable".into());
                     }
                 },
                 UiEvent::NativePoll {
@@ -647,7 +707,12 @@ impl Workspace {
         self.plugins_ui.ensure_loaded(ctx);
     }
 
-    pub(super) fn open_clip_plugin(&mut self, clip: &str, index: usize) -> Result<(), String> {
+    pub(super) fn open_clip_plugin(
+        &mut self,
+        clip: &str,
+        index: usize,
+        native: Option<bool>,
+    ) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
         let c = p.clip(clip).ok_or_else(|| format!("no clip {clip}"))?;
         let plug = c
@@ -656,27 +721,68 @@ impl Workspace {
             .and_then(|a| a.plugins.get(index))
             .ok_or_else(|| format!("{clip} has no audio plugin {index}"))?
             .clone();
+        let target = PluginTarget::Clip {
+            clip: clip.to_string(),
+            index,
+        };
+        if let Some(d) = self.timeline.plugin.as_mut()
+            && d.target == target
+            && d.same_plugin(&plug)
+        {
+            if let Some(open) = native {
+                d.set_native(open);
+            }
+            return Ok(());
+        }
+        let rate = p.flat_settings().sample_rate.max(8_000);
+        let ch = p
+            .tracks
+            .iter()
+            .find(|t| t.clips.iter().any(|item| item.id == clip))
+            .map_or(2, |t| t.format.channels() as u16)
+            .max(1);
         self.timeline.plugin = Some(PluginDialog::open(
-            PluginTarget::Clip {
-                clip: clip.to_string(),
-                index,
-            },
+            target,
             plug,
             self.plugins_ui.catalog.as_ref(),
             &self.plugins_ui.prefs,
+            rate,
+            ch,
+            native,
         ));
         Ok(())
     }
 
-    pub(super) fn open_insert_plugin(&mut self, track: &str, n: usize, spec: AudioPlugin) {
+    pub(super) fn open_insert_plugin(
+        &mut self,
+        track: &str,
+        n: usize,
+        spec: AudioPlugin,
+        sample_rate: u32,
+        channels: u16,
+        native: Option<bool>,
+    ) {
+        let target = PluginTarget::Insert {
+            track: track.to_string(),
+            n,
+        };
+        if let Some(d) = self.timeline.plugin.as_mut()
+            && d.target == target
+            && d.same_plugin(&spec)
+        {
+            if let Some(open) = native {
+                d.set_native(open);
+            }
+            return;
+        }
         self.timeline.plugin = Some(PluginDialog::open(
-            PluginTarget::Insert {
-                track: track.to_string(),
-                n,
-            },
+            target,
             spec,
             self.plugins_ui.catalog.as_ref(),
             &self.plugins_ui.prefs,
+            sample_rate,
+            channels,
+            native,
         ));
     }
 
@@ -767,11 +873,11 @@ impl Workspace {
                 });
 
                 if d.disabled {
-                    ui.label(RichText::new("Plugin disabled").color(theme::colors().error));
+                    ui.label(RichText::new("Plugin Disabled").color(theme::colors().error));
                 } else if d.info.is_none() {
-                    ui.label(RichText::new("Plugin not found").color(theme::colors().error));
+                    ui.label(RichText::new("Plugin Not Found").color(theme::colors().error));
                 } else if d.faulted {
-                    ui.label(RichText::new("Plugin bypassed").color(theme::colors().error));
+                    ui.label(RichText::new("Plugin Bypassed").color(theme::colors().error));
                 } else if d.loading {
                     ui.label(dim("Loading..."));
                 }
@@ -803,7 +909,7 @@ impl Workspace {
                     .collect();
 
                 if visible.is_empty() {
-                    ui.label(dim("No parameters"));
+                    ui.label(dim("No Parameters"));
                 } else {
                     let mut live_edits: Vec<(u32, f64)> = Vec::new();
                     egui::ScrollArea::vertical()

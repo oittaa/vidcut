@@ -6834,7 +6834,9 @@ pub enum Request {
         #[serde(default)]
         all: bool,
     },
-    /// List the parameters of an audio plugin by catalog id or name.
+    /// List the parameters of an audio plugin by catalog id or name. VST3
+    /// parameter values use the normalized `0..1` range; Audio Units and CLAP
+    /// use each parameter's reported `min..max` range.
     #[serde(rename = "plugins.params")]
     PluginsParams {
         /// The plugin id or name from `plugins.list`.
@@ -6870,7 +6872,8 @@ pub enum Request {
         at: Option<usize>,
     },
     /// Change an audio plugin on a clip (`c3`, or `A1@15s`). `plugin` counts
-    /// from 0, in the order of the clip's audio plugins.
+    /// from 0, in the order of the clip's audio plugins. VST3 parameter values
+    /// use the normalized `0..1` range; Audio Units and CLAP use `min..max`.
     #[serde(rename = "plugins.set")]
     PluginsSet {
         clip: ClipRef,
@@ -7744,6 +7747,10 @@ pub enum Request {
         /// The number of the audio plugin on `clip`, from 0.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         plugin: Option<usize>,
+        /// Open (`true`) or close (`false`) the native plugin window when
+        /// showing a `plugin` or `insert` audio plugin window.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        native: Option<bool>,
     },
     /// Close a window `gui.show` opens. Answers what `gui.state` does.
     #[serde(rename = "gui.close")]
@@ -12820,7 +12827,8 @@ pub struct AudioPluginSet {
     /// Display name of the plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Parameter values to update, keyed by parameter id.
+    /// Parameter values to update, keyed by parameter id. VST3 uses
+    /// normalized `0..1` values; Audio Units and CLAP use `min..max`.
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
@@ -13702,6 +13710,7 @@ mod tests {
                 insert: None,
                 clip: None,
                 plugin: None,
+                native: None,
             }
         );
     }

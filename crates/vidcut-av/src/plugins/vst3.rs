@@ -993,7 +993,7 @@ unsafe extern "system" fn changes_add_data(
 pub(crate) struct PlugFrame {
     vtbl: *const IPlugFrameVtbl,
     refs: AtomicU32,
-    on_resize: Arc<dyn Fn(i32, i32)>,
+    on_resize: Arc<dyn Fn(i32, i32) -> (i32, i32)>,
 }
 
 #[cfg(windows)]
@@ -1008,7 +1008,7 @@ static FRAME_VTBL: IPlugFrameVtbl = IPlugFrameVtbl {
 
 #[cfg(windows)]
 impl PlugFrame {
-    pub(crate) fn create(on_resize: impl Fn(i32, i32) + 'static) -> *mut c_void {
+    pub(crate) fn create(on_resize: impl Fn(i32, i32) -> (i32, i32) + 'static) -> *mut c_void {
         Box::into_raw(Box::new(Self {
             vtbl: &FRAME_VTBL,
             refs: AtomicU32::new(1),
@@ -1077,12 +1077,17 @@ unsafe extern "system" fn frame_resize_view(
     };
     let w = (rect.right - rect.left).max(1);
     let h = (rect.bottom - rect.top).max(1);
-    on_resize(w, h);
+    let (cw, ch) = on_resize(w, h);
     if !view.is_null() {
         // SAFETY: `view` is an `IPlugView` pointer supplied by the plugin.
         unsafe {
             let vtbl = *(view as *const *const IPlugViewVtbl);
-            let mut r = rect;
+            let mut r = ViewRect {
+                left: 0,
+                top: 0,
+                right: cw,
+                bottom: ch,
+            };
             ((*vtbl).on_size)(view, &mut r);
         }
     }
@@ -1897,17 +1902,43 @@ impl Vst3Instance {
         let mut in_arr = speaker_arrangement(self.channels as u16);
         let mut out_arr = in_arr;
         // SAFETY: negotiating speaker arrangement; fallback to center speaker for mono if needed.
-        if unsafe {
+        let mut arr_ok = unsafe {
             ((*proc_vtbl).set_bus_arrangements)(self.processor, &mut in_arr, 1, &mut out_arr, 1)
-        } != K_RESULT_OK
-            && self.channels == 1
-        {
+        } == K_RESULT_OK;
+        if !arr_ok && self.channels == 1 {
             in_arr = 1 << 2;
             out_arr = in_arr;
             // SAFETY: retrying mono arrangement with center speaker flag.
-            let _ = unsafe {
+            arr_ok = unsafe {
                 ((*proc_vtbl).set_bus_arrangements)(self.processor, &mut in_arr, 1, &mut out_arr, 1)
+            } == K_RESULT_OK;
+        }
+        if !arr_ok {
+            let mut actual_in = 0u64;
+            let mut actual_out = 0u64;
+            // SAFETY: querying active bus arrangements after `setBusArrangements` refused.
+            let (in_ok, out_ok) = unsafe {
+                (
+                    ((*proc_vtbl).get_bus_arrangement)(self.processor, K_INPUT, 0, &mut actual_in)
+                        == K_RESULT_OK,
+                    ((*proc_vtbl).get_bus_arrangement)(
+                        self.processor,
+                        K_OUTPUT,
+                        0,
+                        &mut actual_out,
+                    ) == K_RESULT_OK,
+                )
             };
+            if !in_ok
+                || !out_ok
+                || actual_in.count_ones() as usize != self.channels
+                || actual_out.count_ones() as usize != self.channels
+            {
+                return Err(Error::Invalid(format!(
+                    "VST3 plugin does not support {} channel(s)",
+                    self.channels
+                )));
+            }
         }
         // SAFETY: querying audio input and output bus counts.
         let in_buses = unsafe { ((*comp_vtbl).get_bus_count)(self.component, K_AUDIO, K_INPUT) };

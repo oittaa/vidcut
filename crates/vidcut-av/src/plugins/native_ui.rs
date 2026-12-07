@@ -34,6 +34,8 @@ impl NativeEditor {
 mod win {
     use std::ffi::c_void;
     use std::ptr;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -52,6 +54,12 @@ mod win {
         s.encode_utf16().chain([0]).collect()
     }
 
+    struct WindowState {
+        view: Vst3View,
+        closing: AtomicBool,
+        in_frame_resize: Arc<AtomicBool>,
+    }
+
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
         msg: u32,
@@ -59,20 +67,25 @@ mod win {
         lparam: LPARAM,
     ) -> LRESULT {
         if msg == WM_CLOSE {
-            // SAFETY: destroying our own top-level plugin window on close.
-            unsafe { DestroyWindow(hwnd) };
+            // SAFETY: reading stored `WindowState` pointer from `GWLP_USERDATA`.
+            let state = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState };
+            if !state.is_null() {
+                // SAFETY: `state` lives until `Drop` clears `GWLP_USERDATA` and destroys `hwnd`.
+                unsafe { (*state).closing.store(true, Ordering::Release) };
+            }
             return 0;
         }
         if msg == WM_SIZE {
-            // SAFETY: reading stored `Vst3View` pointer from `GWLP_USERDATA`.
-            let view_ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Vst3View };
-            if !view_ptr.is_null() {
+            // SAFETY: reading stored `WindowState` pointer from `GWLP_USERDATA`.
+            let state = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState };
+            if !state.is_null() {
                 let w = (lparam & 0xFFFF) as i32;
                 let h = ((lparam >> 16) & 0xFFFF) as i32;
                 if w > 0 && h > 0 {
-                    // SAFETY: `view_ptr` lives until `WM_DESTROY` clears `GWLP_USERDATA`.
-                    unsafe {
-                        (*view_ptr).on_size(ViewRect {
+                    // SAFETY: `state` lives until `Drop` clears `GWLP_USERDATA` and destroys `hwnd`.
+                    let st = unsafe { &*state };
+                    if !st.in_frame_resize.load(Ordering::Acquire) {
+                        st.view.on_size(ViewRect {
                             left: 0,
                             top: 0,
                             right: w,
@@ -94,7 +107,7 @@ mod win {
 
     pub(super) struct WinEditor {
         hwnd: HWND,
-        view: Box<Vst3View>,
+        state: Box<WindowState>,
         frame: *mut c_void,
     }
 
@@ -155,20 +168,29 @@ mod win {
             if hwnd.is_null() {
                 return Err("failed to create plugin window".into());
             }
-            let view = Box::new(view);
+            let in_frame_resize = Arc::new(AtomicBool::new(false));
+            let resize_flag = Arc::clone(&in_frame_resize);
+            let state = Box::new(WindowState {
+                view,
+                closing: AtomicBool::new(false),
+                in_frame_resize,
+            });
             let frame_hwnd = hwnd as usize;
             let frame = PlugFrame::create(move |w, h| {
+                let cw = w.clamp(120, 2560);
+                let ch = h.clamp(80, 1600);
                 let hwnd = frame_hwnd as HWND;
                 // SAFETY: checking window validity before resizing from `IPlugFrame::resizeView`.
                 if unsafe { IsWindow(hwnd) } == 0 {
-                    return;
+                    return (cw, ch);
                 }
                 let mut r = RECT {
                     left: 0,
                     top: 0,
-                    right: w.clamp(120, 2560),
-                    bottom: h.clamp(80, 1600),
+                    right: cw,
+                    bottom: ch,
                 };
+                resize_flag.store(true, Ordering::Release);
                 // SAFETY: resizing our own live window from `IPlugFrame::resizeView`.
                 unsafe {
                     AdjustWindowRectEx(&mut r, style, 0, 0);
@@ -182,10 +204,12 @@ mod win {
                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
                     );
                 }
+                resize_flag.store(false, Ordering::Release);
+                (cw, ch)
             });
-            view.set_frame(frame);
-            if !view.attached(hwnd, c"HWND") {
-                view.set_frame(ptr::null_mut());
+            state.view.set_frame(frame);
+            if !state.view.attached(hwnd, c"HWND") {
+                state.view.set_frame(ptr::null_mut());
                 // SAFETY: destroying window and releasing `IPlugFrame` when `attached` fails.
                 unsafe {
                     DestroyWindow(hwnd);
@@ -193,16 +217,16 @@ mod win {
                 }
                 return Err("plugin view refused to attach to HWND".into());
             }
-            // SAFETY: storing boxed `Vst3View` pointer in window user data.
+            // SAFETY: storing boxed `WindowState` pointer in window user data.
             unsafe {
                 SetWindowLongPtrW(
                     hwnd,
                     GWLP_USERDATA,
-                    view.as_ref() as *const Vst3View as isize,
+                    state.as_ref() as *const WindowState as isize,
                 );
                 ShowWindow(hwnd, SW_SHOW);
             }
-            Ok(Self { hwnd, view, frame })
+            Ok(Self { hwnd, state, frame })
         }
 
         pub(super) fn pump(&mut self) -> bool {
@@ -213,15 +237,15 @@ mod win {
                     TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
-                IsWindow(self.hwnd) != 0
+                !self.state.closing.load(Ordering::Acquire) && IsWindow(self.hwnd) != 0
             }
         }
     }
 
     impl Drop for WinEditor {
         fn drop(&mut self) {
-            self.view.set_frame(ptr::null_mut());
-            self.view.removed();
+            self.state.view.set_frame(ptr::null_mut());
+            self.state.view.removed();
             // SAFETY: detaching user data, destroying the window, and releasing `IPlugFrame`.
             unsafe {
                 if IsWindow(self.hwnd) != 0 {

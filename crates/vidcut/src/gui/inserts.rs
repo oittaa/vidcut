@@ -241,7 +241,7 @@ impl Workspace {
             ));
         }
         if slot.small_button("Controls").clicked() {
-            let _ = self.open_insert(&t.id, n);
+            let _ = self.open_insert(&t.id, n, None);
         }
         let plugin_groups = self.plugins_ui.enabled_by_category();
         let r = slot.menu_button(RichText::new(ARROWS_LEFT_RIGHT).small(), |ui| {
@@ -290,7 +290,12 @@ impl Workspace {
         asked
     }
 
-    pub(super) fn open_insert(&mut self, track: &str, n: usize) -> Result<(), String> {
+    pub(super) fn open_insert(
+        &mut self,
+        track: &str,
+        n: usize,
+        native: Option<bool>,
+    ) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
         let t = p.track(track).ok_or_else(|| format!("no track {track}"))?;
         let i = n
@@ -302,10 +307,14 @@ impl Workspace {
             n,
             was: t.inserts.clone(),
         };
+        let rate = p.flat_settings().sample_rate.max(8_000);
+        let ch = (t.format.channels() as u16).max(1);
         match i {
             Insert::NoiseReduction(settings) => self.open_noise_with(applies, *settings),
             Insert::Reverb(settings) => self.open_reverb_with(applies, *settings),
-            Insert::Plugin(plug) => self.open_insert_plugin(track, n, plug.clone()),
+            Insert::Plugin(plug) => {
+                self.open_insert_plugin(track, n, plug.clone(), rate, ch, native)
+            }
         }
         Ok(())
     }

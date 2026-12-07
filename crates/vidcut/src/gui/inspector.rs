@@ -8025,7 +8025,7 @@ impl Workspace {
             self.send(method, params);
         }
         if let Some(idx) = open_plugin_idx {
-            let _ = self.open_clip_plugin(&first_id, idx);
+            let _ = self.open_clip_plugin(&first_id, idx, None);
         }
         if normalize {
             self.open_normalize(sounds.iter().map(|s| s.id.clone()).collect());
