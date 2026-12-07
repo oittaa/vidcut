@@ -143,10 +143,11 @@ The draw:
 - There, `fs_encode` writes the planes of the encoder ([export](export.md#timeline-colors)).
   - NVENC takes them through memory that Vulkan shares with CUDA (`Shared::out`).
   - VideoToolbox takes them in the IOSurfaces of its own frames (`Sink::Surface`).
-  - The other encoders take them from memory (`Sink::Memory`).
+  - The other encoders take them from memory (`Sink::Memory`). Exports and proxies queue readback on `vidcut-readback` (`Sink::QueuedMemory`, `screen::filled`).
 - The pictures of the AI upscalers and the frame interpolation can stay on the GPU for the viewer (`held::shared`). The viewer must be on the same GPU.
-  - The player copies each picture into memory that the viewer's device can use too (`shared::held_buffer`). It waits for the copy.
-  - The viewer's device draws from that memory (`shared::held_on`). Nothing comes down.
+  - The player copies each picture into a pooled buffer that the viewer's device can use too (`SHARED_POOL`, `shared::held_buffer`).
+  - The viewer waits for that copy before it draws or reads back (`Held::wait_ready`).
+  - The viewer's device draws from that memory and caches imported buffers (`shared::held_on`, `held_imports`). Nothing comes down.
   - On Linux and Windows, the viewer's device imports Vulkan memory. Vulkan on both devices must have the extension for external memory.
   - On macOS, the memory is a Metal buffer. The two wgpu devices are on one Metal device, thus the viewer's device uses the same buffer.
   - A held picture keeps the id of its `Gpu`. Only that `Gpu` draws from its buffer directly (`Held::on`, [gotchas](../gotchas.md#wgpu-and-egui)).

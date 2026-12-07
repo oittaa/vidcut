@@ -524,46 +524,64 @@ struct MemoryJob {
     planes: Vec<MemoryPlane>,
     into: frame::Video,
     serial: u64,
+    copies: Option<Arc<crate::copies::Copies>>,
 }
 
-struct MemoryReader {
-    tx: Option<std::sync::mpsc::Sender<MemoryJob>>,
+fn finish_memory_copy(
+    copies: Option<Arc<crate::copies::Copies>>,
+    mut into: frame::Video,
+    read: impl FnOnce(&mut frame::Video) -> Result<(Duration, Duration)>,
+) -> Result<(Duration, Duration)> {
+    let _counting = crate::copies::Guard::maybe(copies);
+    read(&mut into)
+}
+
+struct MemoryReader<J = MemoryJob> {
+    tx: Option<std::sync::mpsc::Sender<J>>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
-impl MemoryReader {
+impl MemoryReader<MemoryJob> {
     fn spawn() -> Option<Self> {
-        let (tx, rx) = std::sync::mpsc::channel::<MemoryJob>();
+        Self::spawn_with(|job: MemoryJob| {
+            let MemoryJob {
+                slot,
+                device,
+                submission,
+                planes,
+                into,
+                serial,
+                copies,
+            } = job;
+            let result = finish_memory_copy(copies, into, |into| {
+                copy_staging(&slot.buffer, &device, submission, &planes, into)
+            });
+            let mut state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.pending = None;
+            state.finished = serial;
+            match result {
+                Ok(spent) => {
+                    state.spent = spent;
+                    state.error = None;
+                }
+                Err(e) => {
+                    state.spent = Default::default();
+                    state.error = Some(e.to_string());
+                }
+            }
+            slot.done.notify_all();
+        })
+    }
+}
+
+impl<J: Send + 'static> MemoryReader<J> {
+    fn spawn_with(mut work: impl FnMut(J) + Send + 'static) -> Option<Self> {
+        let (tx, rx) = std::sync::mpsc::channel::<J>();
         let handle = std::thread::Builder::new()
             .name("vidcut-readback".into())
             .spawn(move || {
-                while let Ok(mut job) = rx.recv() {
-                    let result = copy_staging(
-                        &job.slot.buffer,
-                        &job.device,
-                        job.submission,
-                        &job.planes,
-                        &mut job.into,
-                    );
-                    drop(job.into);
-                    let mut state = job
-                        .slot
-                        .state
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner);
-                    state.pending = None;
-                    state.finished = job.serial;
-                    match result {
-                        Ok(spent) => {
-                            state.spent = spent;
-                            state.error = None;
-                        }
-                        Err(e) => {
-                            state.spent = Default::default();
-                            state.error = Some(e.to_string());
-                        }
-                    }
-                    job.slot.done.notify_all();
+                while let Ok(job) = rx.recv() {
+                    work(job);
                 }
             })
             .ok()?;
@@ -573,7 +591,7 @@ impl MemoryReader {
         })
     }
 
-    fn send(&self, job: MemoryJob) -> std::result::Result<(), MemoryJob> {
+    fn send(&self, job: J) -> std::result::Result<(), J> {
         match &self.tx {
             Some(tx) => tx.send(job).map_err(|e| e.0),
             None => Err(job),
@@ -581,7 +599,7 @@ impl MemoryReader {
     }
 }
 
-impl Drop for MemoryReader {
+impl<J> Drop for MemoryReader<J> {
     fn drop(&mut self) {
         self.tx = None;
         if let Some(handle) = self.handle.take() {
@@ -1171,6 +1189,7 @@ fn handed_memory(
         planes,
         into,
         serial,
+        copies: crate::copies::current(),
     };
     if let Err(mut job) = reader.send(job) {
         {
@@ -1407,5 +1426,38 @@ mod tests {
         assert_eq!(memory_slot_count(Target::QueuedMemory, 132_710_400), 2);
         assert_eq!(memory_slot_count(Target::Memory, 12_441_600), 1);
         assert_eq!(memory_slot_count(Target::Cuda, 12_441_600), 0);
+    }
+
+    #[test]
+    fn readback_worker_counts_down_copies_on_captured_scope() {
+        use std::sync::Arc;
+        use std::time::Duration;
+        use vidcut_core::editor::Copied;
+
+        crate::init();
+        let copies = Arc::new(crate::copies::Copies::default());
+        let captured = {
+            let _guard = crate::copies::Guard::set(copies.clone());
+            crate::copies::current()
+        };
+        let reader = super::MemoryReader::spawn_with(|(copies, frame)| {
+            let _ = super::finish_memory_copy(copies, frame, |into| {
+                crate::copies::down(into);
+                Ok((Duration::ZERO, Duration::ZERO))
+            });
+        })
+        .expect("readback worker");
+        let frame = crate::ffmpeg::frame::Video::new(Pixel::NV12, 16, 16);
+        assert!(reader.send((captured, frame)).is_ok());
+        drop(reader);
+        assert_eq!(
+            copies.counted(),
+            Copied {
+                down: 1,
+                down_bytes: 384,
+                up: 0,
+                up_bytes: 0,
+            }
+        );
     }
 }

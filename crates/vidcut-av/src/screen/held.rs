@@ -51,7 +51,7 @@ impl<T> PoolRing<T> {
     fn has_busy(&self, gpu: u64, size: u64) -> bool {
         self.entries
             .iter()
-            .any(|(_, s)| s.gpu == gpu && s.size == size)
+            .any(|(_, s)| s.gpu == gpu && s.size == size && s.busy.load(Ordering::Acquire))
     }
 
     fn put(&mut self, entry: PooledEntry<T>, max_bytes: usize) {
@@ -429,7 +429,7 @@ fn share(f: &frame::Video, held: &Held) -> Result<frame::Video> {
         return crate::export::video::frame_ref(f);
     }
     let size = held.buffer.size();
-    let slot = match take_shared(held.gpu, size, &held.device) {
+    let mut slot = match take_shared(held.gpu, size, &held.device) {
         Some(slot) => slot,
         None => {
             let (buffer, memory) =
@@ -446,15 +446,16 @@ fn share(f: &frame::Video, held: &Held) -> Result<frame::Video> {
             }
         }
     };
+    let busy = Arc::new(AtomicBool::new(true));
+    slot.busy = busy.clone();
     let mut encoder = held.device.create_command_encoder(&Default::default());
     encoder.copy_buffer_to_buffer(&held.buffer, 0, &slot.item.buffer, 0, size);
-    slot.busy.store(true, Ordering::Release);
     let done = held.queue.submit([encoder.finish()]);
-    let busy = slot.busy.clone();
+    let finished = busy.clone();
     held.queue
-        .on_submitted_work_done(move || busy.store(false, Ordering::Release));
+        .on_submitted_work_done(move || finished.store(false, Ordering::Release));
     let ready = Arc::new(CopyReady {
-        pending: Mutex::new(Some((held.device.clone(), done, slot.busy.clone()))),
+        pending: Mutex::new(Some((held.device.clone(), done, busy))),
     });
     let shared = Held {
         id: HELD_IDS.fetch_add(1, Ordering::Relaxed),
@@ -853,23 +854,55 @@ mod tests {
     }
 
     #[test]
-    fn pool_ring_enforces_byte_budget_and_prunes_stale_gpu() {
+    fn pool_ring_has_busy_ignores_free_entries() {
         use std::sync::Arc;
         use std::sync::atomic::AtomicBool;
-        let entry = |id, gpu, size, item| super::PooledEntry {
+        let mut ring = super::PoolRing::new();
+        ring.put(
+            super::PooledEntry {
+                id: 1,
+                gpu: 7,
+                size: 1024,
+                busy: Arc::new(AtomicBool::new(false)),
+                item: 10u32,
+            },
+            4096,
+        );
+        assert!(!ring.has_busy(7, 1024));
+    }
+
+    #[test]
+    fn pool_ring_enforces_byte_budget() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        let entry = |id, size, item| super::PooledEntry {
             id,
-            gpu,
+            gpu: 1,
             size,
             busy: Arc::new(AtomicBool::new(false)),
             item,
         };
         let mut ring = super::PoolRing::new();
-        ring.put(entry(1, 1, 1000, "a"), 1500);
-        ring.put(entry(2, 1, 1000, "b"), 1500);
+        ring.put(entry(1, 1000, "a"), 1500);
+        ring.put(entry(2, 1000, "b"), 1500);
         assert_eq!(ring.bytes, 1000);
         assert_eq!(ring.take_ready(1, 1000).map(|e| e.item), Some("b"));
-        ring.put(entry(3, 1, 500, "old"), 1500);
-        ring.put(entry(4, 2, 500, "new"), 1500);
+    }
+
+    #[test]
+    fn pool_ring_prunes_stale_gpu_entries() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        let entry = |id, gpu, item| super::PooledEntry {
+            id,
+            gpu,
+            size: 500,
+            busy: Arc::new(AtomicBool::new(false)),
+            item,
+        };
+        let mut ring = super::PoolRing::new();
+        ring.put(entry(1, 1, "old"), 1500);
+        ring.put(entry(2, 2, "new"), 1500);
         assert!(ring.take_ready(1, 500).is_none());
         assert_eq!(ring.take_ready(2, 500).map(|e| e.item), Some("new"));
     }

@@ -118,6 +118,7 @@ A clip skips each step that it does not use. The steps run in this order:
 
 - `VideoFrames` reads the clip and keeps its fields (`VideoReader::keep_fields`). It decodes on the GPU or the CPU (`route::plan`). A solid color skips the file.
 - `fs_convert` puts the picture into the timeline color space, at the size of the picture (`color::shader_colors`). In an SDR timeline, it tone-maps HDR.
+  - A plain unscaled 1:1 layer converts inline in the draw (`fs_inline`, `INLINE_CONVERT`) and skips the intermediate texture.
 - `fs_convert_lut` is `fs_convert` with the input LUT of the clip after the conversion ([the LUT files](#lut-files)).
 - `fs_bwdif` weaves an interlaced frame after that conversion ([gpu](gpu.md#deinterlacing-and-hdr)). It uses the frames before it, at it and after it (`Woven`).
 - `Source::ai_picture` enlarges the converted picture when Upscale uses an AI upscaler ([gpu](gpu.md#upscale)). An interlaced source is woven first.
