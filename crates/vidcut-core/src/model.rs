@@ -4060,6 +4060,95 @@ impl std::fmt::Debug for MotionPath {
     }
 }
 
+pub(crate) fn is_zero_pair(p: &[f64; 2]) -> bool {
+    *p == [0.0, 0.0]
+}
+
+fn middle_pair() -> [f64; 2] {
+    Picture::MIDDLE
+}
+
+fn is_middle_pair(p: &[f64; 2]) -> bool {
+    *p == Picture::MIDDLE
+}
+
+fn mask_size() -> [f64; 2] {
+    EffectMask::SIZE
+}
+
+fn is_mask_size(p: &[f64; 2]) -> bool {
+    *p == EffectMask::SIZE
+}
+
+fn mask_soft() -> f64 {
+    EffectMask::SOFT
+}
+
+fn is_mask_soft(s: &f64) -> bool {
+    *s == EffectMask::SOFT
+}
+
+/// A tracked motion path on a clip that a title, an overlay clip, an effect
+/// mask or a grade window follows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PathFollow {
+    /// Off, the follow stays and does nothing. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub on: bool,
+    /// The id of the clip whose tracker holds the path.
+    pub clip: String,
+    /// The name of the Tracker node in that clip's composition.
+    pub node: String,
+    /// The number of the pattern in the tracker, from 1.
+    pub pattern: u32,
+    /// Follow the center of the path across and down. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub position: bool,
+    /// Follow the change of size of the box of the path from `reference`.
+    /// Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scale: bool,
+    /// Follow the change of rotation of the box of the path from `reference`.
+    /// Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rotation: bool,
+    /// Move from the path's position on `reference` instead of pinning the
+    /// middle to the path. Usual: off on a clip, title or effect mask, on on a
+    /// grade window.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub relative: bool,
+    /// Shift from the followed position, `[x, y]` as fractions of the timeline
+    /// frame, Y down. Usual: `[0, 0]`.
+    #[serde(default, skip_serializing_if = "is_zero_pair")]
+    pub offset: [f64; 2],
+    /// Timeline frame where `scale`, `rotation` and `relative` position match
+    /// the follower's own values. Left out, the follower's first frame (or the
+    /// path's first frame on a timeline grade).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<i64>,
+}
+
+impl PathFollow {
+    pub fn new(clip: String, node: String, pattern: u32) -> Self {
+        Self {
+            on: true,
+            clip,
+            node,
+            pattern,
+            position: true,
+            scale: false,
+            rotation: false,
+            relative: false,
+            offset: [0.0, 0.0],
+            reference: None,
+        }
+    }
+
+    pub fn active(&self) -> bool {
+        self.on && (self.position || self.scale || self.rotation || self.offset != [0.0, 0.0])
+    }
+}
+
 /// The ways that `motion.track` goes from its first frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -5855,6 +5944,10 @@ pub struct Picture {
     /// out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_clip_grade: Option<Grade>,
+    /// A tracked motion path on another clip that this clip's picture or title
+    /// follows. Left out when it follows none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<PathFollow>,
 }
 
 /// The stabilization of a clip's picture.
@@ -6694,6 +6787,11 @@ pub struct GradeWindow {
     /// has none. Left out when the window has no track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<WindowTrack>,
+    /// A tracked motion path on a clip that this window follows. Only the
+    /// `windows` of a node have it, and a gradient has none. Left out when the
+    /// window follows no path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<PathFollow>,
     /// The keyframes of Frame mode, by frame. Each adds to the window
     /// values on its frame. Between two keyframes, the change blends
     /// linearly. Before the first and after the last, it holds. With `keys`,
@@ -6927,6 +7025,7 @@ impl GradeWindow {
             rotate: 0.0,
             opacity: 100.0,
             track: None,
+            follow: None,
             moves: Vec::new(),
             keys: Vec::new(),
             auto_key: false,
@@ -8031,6 +8130,97 @@ impl Corrector {
     }
 }
 
+/// The shape of an effect mask window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectMaskShape {
+    /// A closed polygon of 3 to 128 vertices.
+    #[default]
+    Polygon,
+    /// An ellipse sized by `size`.
+    Ellipse,
+    /// A rectangle sized by `size`.
+    Rectangle,
+}
+
+impl EffectMaskShape {
+    pub const ALL: [Self; 3] = [Self::Polygon, Self::Ellipse, Self::Rectangle];
+
+    pub fn is_polygon(&self) -> bool {
+        *self == Self::Polygon
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Polygon => "Polygon",
+            Self::Ellipse => "Ellipse",
+            Self::Rectangle => "Rectangle",
+        }
+    }
+}
+
+/// A mask window that limits where a clip effect applies, optionally following
+/// a tracked motion path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EffectMask {
+    /// Off, the mask stays on the effect and does nothing. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub on: bool,
+    /// `polygon`, `ellipse` or `rectangle`. Usual: `polygon`.
+    #[serde(default, skip_serializing_if = "EffectMaskShape::is_polygon")]
+    pub shape: EffectMaskShape,
+    /// Center of the mask in timeline fractions from top left, Y down.
+    /// Usual: `[0.5, 0.5]`.
+    #[serde(default = "middle_pair", skip_serializing_if = "is_middle_pair")]
+    pub center: [f64; 2],
+    /// Width and height of an `ellipse` or `rectangle` mask as fractions of
+    /// the timeline frame. Usual: `[0.25, 0.25]`.
+    #[serde(default = "mask_size", skip_serializing_if = "is_mask_size")]
+    pub size: [f64; 2],
+    /// Vertices of a `polygon` mask relative to `center`, in timeline frame
+    /// fractions, Y down (3 to 128 points).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f64; 2]>,
+    /// Counterclockwise rotation in degrees. Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub rotation: f64,
+    /// Softness of the mask edge as a fraction of frame width, from 0 to 0.5.
+    /// Usual: 0.02.
+    #[serde(default = "mask_soft", skip_serializing_if = "is_mask_soft")]
+    pub soft: f64,
+    /// Apply the effect outside the mask instead of inside. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invert: bool,
+    /// A tracked motion path on a clip that this mask follows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<PathFollow>,
+}
+
+impl EffectMask {
+    pub const SIZE: [f64; 2] = [0.25, 0.25];
+    pub const SOFT: f64 = 0.02;
+    pub const MOST_SOFT: f64 = 0.5;
+    pub const POLYGON_DEFAULT: [[f64; 2]; 4] =
+        [[-0.12, -0.12], [0.12, -0.12], [0.12, 0.12], [-0.12, 0.12]];
+
+    pub fn new(shape: EffectMaskShape) -> Self {
+        Self {
+            on: true,
+            shape,
+            center: Picture::MIDDLE,
+            size: Self::SIZE,
+            points: match shape {
+                EffectMaskShape::Polygon => Self::POLYGON_DEFAULT.to_vec(),
+                EffectMaskShape::Ellipse | EffectMaskShape::Rectangle => Vec::new(),
+            },
+            rotation: 0.0,
+            soft: Self::SOFT,
+            invert: false,
+            follow: None,
+        }
+    }
+}
+
 /// An effect on a clip's picture. It works on the picture as its transform
 /// and its crop put it in the frame, with the clear area around it, before
 /// its composite mode and its opacity.
@@ -8054,6 +8244,11 @@ pub struct Effect {
     /// mode and in its User mode. Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub render_cache: bool,
+    /// A mask window that limits where the effect applies, optionally
+    /// following a tracked motion path. Left out, the effect applies to the
+    /// whole picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<EffectMask>,
     /// The keyframes of its values, on source frames. A value with keyframes
     /// follows them, and its plain value returns when the last one goes.
     /// Left out when it has none.
@@ -11925,6 +12120,7 @@ impl EffectType {
             blend: None,
             use_alpha: true,
             render_cache: false,
+            mask: None,
             keys: Vec::new(),
         }
     }

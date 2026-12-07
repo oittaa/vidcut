@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -5,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::Media;
 use crate::request::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
 use crate::time::Rational;
+use crate::voices::Signature;
 
 pub const RATE: u32 = 16_000;
 const PAUSE: f64 = 1.0;
@@ -88,6 +90,8 @@ pub struct Speech {
     pub speakers: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speakers_by: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub signatures: BTreeMap<u32, Signature>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
 }

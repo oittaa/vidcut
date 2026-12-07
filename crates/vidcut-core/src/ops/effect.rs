@@ -242,6 +242,7 @@ fn applied(e: &Effect, change: &EffectChange) -> Result<Effect> {
     given(&mut left.blend, &mut next.blend);
     taken(&mut left.use_alpha, &mut next.use_alpha);
     taken(&mut left.render_cache, &mut next.render_cache);
+    left.mask = None;
     kind_applied(&mut next.kind, &mut left.values)?;
     if left != EffectChange::default() {
         return Err(Error::invalid(format!(
@@ -291,14 +292,29 @@ pub fn set(
     id: &str,
     n: usize,
     change: &EffectChange,
+    mask: Option<&Option<super::motion::EffectMaskPatch>>,
     at: Option<i64>,
 ) -> Result<()> {
-    if *change == EffectChange::default() {
+    if *change == EffectChange::default() && mask.is_none() {
         return Err(Error::usage("effects.set needs a value to change"));
     }
     let frame = at.map(|t| source_frame(p, id, t)).transpose()?;
+    let old_mask = effects_of(p, id, n)?[n].mask.clone();
+    let next_mask = match mask {
+        Some(None) => Some(None),
+        Some(Some(mp)) => Some(Some(super::motion::apply_mask(
+            p,
+            id,
+            old_mask.as_ref(),
+            mp,
+        )?)),
+        None => None,
+    };
     let e = &mut effects_of(p, id, n)?[n];
     let mut next = applied(e, change)?;
+    if let Some(m) = next_mask {
+        next.mask = m;
+    }
     let named = named_values(e, change)?;
     for value in e.keys.iter().map(|k| k.value).filter(|v| named.contains(v)) {
         let Some(frame) = frame else {

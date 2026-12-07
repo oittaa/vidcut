@@ -228,6 +228,10 @@ static BALANCES: Mutex<Lru<(bool, String), AutoResult, BALANCES_KEPT>> = Mutex::
 const PICKS_KEPT: usize = 64;
 type PickKey = (String, [u64; 2]);
 static PICKS: Mutex<Lru<PickKey, [f64; 3], PICKS_KEPT>> = Mutex::new(Lru::new());
+const VOICE_SIGS_KEPT: usize = 32;
+type VoiceSigs = std::collections::BTreeMap<u32, vidcut_core::voices::Signature>;
+static VOICE_SIGS: Mutex<Lru<String, VoiceSigs, VOICE_SIGS_KEPT>> = Mutex::new(Lru::new());
+pub(crate) static VOICES_LOCK: Mutex<()> = Mutex::new(());
 
 fn loud_key(plan: &RenderPlan) -> String {
     let bytes = serde_json::to_vec(&serde_json::json!({
@@ -1024,6 +1028,97 @@ impl Env for AvEnv {
             .collect::<Result<Vec<_>>>()?;
         lock().insert(key, kept.clone());
         Ok(kept)
+    }
+
+    fn known_voices(&self) -> Result<vidcut_core::voices::Library> {
+        let _guard = VOICES_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        vidcut_core::voices::read(&vidcut_core::voices::path())
+    }
+
+    fn save_known_voice(
+        &self,
+        voice: Option<&str>,
+        name: Option<&str>,
+        color: Option<String>,
+        sample: vidcut_core::voices::VoiceSample,
+        model: &str,
+        dry_run: bool,
+    ) -> Result<(vidcut_core::voices::KnownVoice, bool, PathBuf)> {
+        let _guard = VOICES_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let path = vidcut_core::voices::path();
+        let mut lib = vidcut_core::voices::read(&path)?;
+        let (saved, created) = lib.enroll(voice, name, color, sample, model)?;
+        if !dry_run {
+            vidcut_core::voices::write(&path, &lib)?;
+        }
+        Ok((saved, created, path))
+    }
+
+    fn voice_signatures(
+        &self,
+        media: &Media,
+        stream: u32,
+        plan: &RenderPlan,
+        speech: &Speech,
+        download: bool,
+    ) -> Result<std::collections::BTreeMap<u32, vidcut_core::voices::Signature>> {
+        if !speech.signatures.is_empty()
+            && speech
+                .signatures
+                .values()
+                .all(|s| s.model == vidcut_core::voices::MODEL)
+        {
+            return Ok(speech.signatures.clone());
+        }
+        let spans = vidcut_core::voices::speaker_spans(&speech.said);
+        if spans.is_empty() {
+            return Ok(Default::default());
+        }
+        let sha = &vidcut_core::catalog::WESPEAKER_ONNX.sha256[..8];
+        let digest =
+            vidcut_core::fingerprint::digest(&serde_json::to_vec(&spans).unwrap_or_default());
+        let tag = format!("voices-{stream}-{sha}-{}", &digest[..16]);
+        let key = analysis_file(media, &tag);
+        let mem_key = format!("{}-{tag}", key.1.name);
+        if let Some(cached) = VOICE_SIGS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&mem_key)
+            .cloned()
+        {
+            return Ok(cached);
+        }
+        if let Some(cached) = on_disk(&key, |raw| serde_json::from_slice::<VoiceSigs>(raw).ok()) {
+            VOICE_SIGS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(mem_key, cached.clone());
+            return Ok(cached);
+        }
+        let extracted =
+            vidcut_av::voices::extract_from_plan(&paths::models_dir(), plan, speech, download)
+                .map_err(av_error)?;
+        if let Ok(raw) = serde_json::to_vec(&extracted) {
+            let _ = disk_cache::write(&key.0, &key.1.stamp(&raw));
+        }
+        VOICE_SIGS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(mem_key, extracted.clone());
+        Ok(extracted)
+    }
+
+    fn voice_span_signature(
+        &self,
+        _media: &Media,
+        _stream: u32,
+        plan: &RenderPlan,
+        start: f64,
+        end: f64,
+        download: bool,
+    ) -> Result<vidcut_core::voices::Signature> {
+        vidcut_av::voices::extract_span_from_plan(&paths::models_dir(), plan, start, end, download)
+            .map_err(av_error)
     }
 
     fn fillers(&self, language: &str) -> Option<Vec<String>> {

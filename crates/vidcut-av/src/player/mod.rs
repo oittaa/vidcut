@@ -1113,7 +1113,7 @@ impl Player {
         let timeline_grade = lock(&self.shared.grading)
             .clone()
             .or_else(|| plan.plan.timeline_grade.clone())
-            .map(|g| match g.is_keyed() {
+            .map(|g| match g.is_keyed() || g.is_tracked() {
                 true => g.at(pos as f64).into_owned(),
                 false => g,
             });
@@ -1192,10 +1192,11 @@ impl Player {
         let picture = self.shared.store.get(&plan.id(pos))?;
         let placing = lock(&self.shared.placing).clone();
         let (titles, _) = self.shared.subtitles.shown(&plan, pos);
-        let timeline_grade = (plan.plan.timeline_grade.clone()).map(|g| match g.is_keyed() {
-            true => g.at(pos as f64).into_owned(),
-            false => g,
-        });
+        let timeline_grade =
+            (plan.plan.timeline_grade.clone()).map(|g| match g.is_keyed() || g.is_tracked() {
+                true => g.at(pos as f64).into_owned(),
+                false => g,
+            });
         Some(Shown {
             frame: pos,
             picture,

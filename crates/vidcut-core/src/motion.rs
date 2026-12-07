@@ -1,20 +1,350 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::sync::Arc;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 use crate::analysis::{Detections, Found, Look, Tracked};
-use crate::model::{FindValues, MotionPath, PathBend, PathSample, Subject};
+use crate::model::{
+    EffectMask, EffectMaskShape, FindValues, MotionPath, PathBend, PathFollow, PathSample, Picture,
+    Subject,
+};
 
 pub const SAMPLES_KEPT: usize = 1_000_000;
 pub const BENDS_KEPT: usize = 10_000;
 pub const TRACKS_KEPT: usize = 10_000;
 pub const REACH: f64 = 10.0;
 pub const TURN: f64 = 100_000.0;
+pub const FOLLOW_SCALE_LEAST: f64 = 1e-4;
+pub const FOLLOW_SCALE_MOST: f64 = 1e4;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Area {
     pub center: [f64; 2],
     pub size: [f64; 2],
     pub rotation: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FollowPose {
+    pub center: [f64; 2],
+    pub size: [f64; 2],
+    pub rotation: f64,
+}
+
+fn on() -> bool {
+    true
+}
+
+fn is_on(v: &bool) -> bool {
+    *v
+}
+
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+pub struct FollowedPath {
+    pub first: i64,
+    pub reference: FollowPose,
+    pub poses: Arc<Vec<Option<FollowPose>>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hold: bool,
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub position: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scale: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rotation: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub relative: bool,
+    #[serde(default, skip_serializing_if = "crate::model::is_zero_pair")]
+    pub offset: [f64; 2],
+}
+
+impl PartialEq for FollowedPath {
+    fn eq(&self, other: &Self) -> bool {
+        self.first == other.first
+            && self.reference == other.reference
+            && self.hold == other.hold
+            && self.position == other.position
+            && self.scale == other.scale
+            && self.rotation == other.rotation
+            && self.relative == other.relative
+            && self.offset == other.offset
+            && (Arc::ptr_eq(&self.poses, &other.poses) || self.poses == other.poses)
+    }
+}
+
+impl std::fmt::Debug for FollowedPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FollowedPath")
+            .field("first", &self.first)
+            .field("poses", &self.poses.len())
+            .field("hold", &self.hold)
+            .field("position", &self.position)
+            .field("scale", &self.scale)
+            .field("rotation", &self.rotation)
+            .field("relative", &self.relative)
+            .field("offset", &self.offset)
+            .finish()
+    }
+}
+
+impl FollowedPath {
+    pub fn at(&self, frame: i64) -> Option<FollowPose> {
+        let len = self.poses.len();
+        if len == 0 {
+            return None;
+        }
+        let i = frame - self.first;
+        if i >= 0 && (i as usize) < len && self.poses[i as usize].is_some() {
+            return self.poses[i as usize];
+        }
+        if !self.hold {
+            return None;
+        }
+        let clamped = i.clamp(0, len as i64 - 1) as usize;
+        if let Some(p) = self.poses[clamped] {
+            return Some(p);
+        }
+        let before = self.poses[..clamped].iter().rposition(Option::is_some);
+        let after = (self.poses[clamped..].iter().position(Option::is_some)).map(|d| clamped + d);
+        match (before, after) {
+            (Some(b), Some(a)) => {
+                let pick = if clamped - b <= a - clamped { b } else { a };
+                self.poses[pick]
+            }
+            (Some(b), None) => self.poses[b],
+            (None, Some(a)) => self.poses[a],
+            (None, None) => None,
+        }
+    }
+
+    pub fn scale_at(&self, frame: i64) -> f64 {
+        let Some(pose) = self.at(frame) else {
+            return 1.0;
+        };
+        self.scale_of(pose)
+    }
+
+    pub fn scale_of(&self, pose: FollowPose) -> f64 {
+        if !self.scale {
+            return 1.0;
+        }
+        let area = |s: [f64; 2]| (s[0].max(0.0) * s[1].max(0.0)).sqrt();
+        let (r0, r1) = (area(self.reference.size), area(pose.size));
+        if r0 > 1e-9 && r1 > 1e-9 {
+            return (r1 / r0).clamp(FOLLOW_SCALE_LEAST, FOLLOW_SCALE_MOST);
+        }
+        let (h0, h1) = (
+            self.reference.size[0].hypot(self.reference.size[1]),
+            pose.size[0].hypot(pose.size[1]),
+        );
+        if h0 > 1e-9 && h1 > 1e-9 {
+            (h1 / h0).clamp(FOLLOW_SCALE_LEAST, FOLLOW_SCALE_MOST)
+        } else {
+            1.0
+        }
+    }
+
+    pub fn rotation_at(&self, frame: i64) -> f64 {
+        let Some(pose) = self.at(frame) else {
+            return 0.0;
+        };
+        self.rotation_of(pose)
+    }
+
+    pub fn rotation_of(&self, pose: FollowPose) -> f64 {
+        match self.rotation {
+            true => pose.rotation - self.reference.rotation,
+            false => 0.0,
+        }
+    }
+
+    pub fn params(
+        &self,
+        frame: i64,
+        (w, h): (f64, f64),
+        pinned_from: [f64; 2],
+    ) -> Option<([f64; 2], [f64; 2], f64, f64)> {
+        let pose = self.at(frame)?;
+        let from = match self.relative {
+            true => [self.reference.center[0] * w, self.reference.center[1] * h],
+            false => pinned_from,
+        };
+        let base = match self.position {
+            true => [pose.center[0] * w, pose.center[1] * h],
+            false => from,
+        };
+        let to = [base[0] + self.offset[0] * w, base[1] + self.offset[1] * h];
+        Some((from, to, self.scale_of(pose), self.rotation_of(pose)))
+    }
+
+    pub fn forward_from(
+        &self,
+        frame: i64,
+        (w, h): (f64, f64),
+        pinned_from: [f64; 2],
+    ) -> Option<[f64; 9]> {
+        let (from, to, s, deg) = self.params(frame, (w, h), pinned_from)?;
+        let (sin, cos) = deg.to_radians().sin_cos();
+        let (a, b) = (s * cos, s * sin);
+        let (c, d) = (-s * sin, s * cos);
+        let e = to[0] - a * from[0] - b * from[1];
+        let f = to[1] - c * from[0] - d * from[1];
+        Some([a, b, e, c, d, f, 0.0, 0.0, 1.0])
+    }
+
+    pub fn back_matrix(&self, frame: i64, (w, h): (f64, f64)) -> Option<[f64; 8]> {
+        let (from, to, s, deg) = self.params(frame, (w, h), [w / 2.0, h / 2.0])?;
+        let (sin, cos) = deg.to_radians().sin_cos();
+        let (a, b) = (cos / s, -sin / s);
+        let (c, d) = (sin / s, cos / s);
+        let e = from[0] - a * to[0] - b * to[1];
+        let f = from[1] - c * to[0] - d * to[1];
+        Some([a, b, e, c, d, f, 0.0, 0.0])
+    }
+
+    pub fn held(&self, frame: i64) -> Self {
+        Self {
+            first: frame,
+            poses: Arc::new(vec![self.at(frame)]),
+            ..self.clone()
+        }
+    }
+
+    pub fn hash_at(&self, frame: i64, hasher: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        self.position.hash(hasher);
+        self.scale.hash(hasher);
+        self.rotation.hash(hasher);
+        self.relative.hash(hasher);
+        for v in self.offset {
+            v.to_bits().hash(hasher);
+        }
+        if let Some(pose) = self.at(frame) {
+            true.hash(hasher);
+            for v in pose
+                .center
+                .into_iter()
+                .chain(pose.size)
+                .chain([pose.rotation])
+                .chain(self.reference.center)
+                .chain(self.reference.size)
+                .chain([self.reference.rotation])
+            {
+                v.to_bits().hash(hasher);
+            }
+        } else {
+            false.hash(hasher);
+        }
+    }
+
+    pub fn stamp(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        self.first.hash(&mut h);
+        self.hold.hash(&mut h);
+        self.position.hash(&mut h);
+        self.scale.hash(&mut h);
+        self.rotation.hash(&mut h);
+        self.relative.hash(&mut h);
+        for v in self.offset {
+            v.to_bits().hash(&mut h);
+        }
+        for v in self
+            .reference
+            .center
+            .into_iter()
+            .chain(self.reference.size)
+            .chain([self.reference.rotation])
+        {
+            v.to_bits().hash(&mut h);
+        }
+        self.poses.len().hash(&mut h);
+        for p in self.poses.iter() {
+            p.is_some().hash(&mut h);
+            if let Some(p) = p {
+                for v in p.center.into_iter().chain(p.size).chain([p.rotation]) {
+                    v.to_bits().hash(&mut h);
+                }
+            }
+        }
+        h.finish()
+    }
+}
+
+pub fn follow_problem(f: &PathFollow) -> Option<String> {
+    if f.clip.trim().is_empty() {
+        return Some("follow needs a clip id".into());
+    }
+    if f.node.trim().is_empty() {
+        return Some("follow needs a tracker node name".into());
+    }
+    if f.pattern == 0 {
+        return Some("follow pattern counts from 1".into());
+    }
+    if f.offset
+        .iter()
+        .any(|v| !v.is_finite() || v.abs() > Picture::REACH)
+    {
+        return Some(format!(
+            "follow offset is two fractions from -{} to {}",
+            Picture::REACH,
+            Picture::REACH
+        ));
+    }
+    None
+}
+
+pub fn mask_problem(m: &EffectMask) -> Option<String> {
+    let reach = Picture::REACH;
+    if m.center
+        .iter()
+        .any(|v| !v.is_finite() || v.abs() > reach + 0.5)
+    {
+        return Some(format!(
+            "a mask's center is two fractions from -{} to {}",
+            reach + 0.5,
+            reach + 0.5
+        ));
+    }
+    if m.size
+        .iter()
+        .any(|v| !v.is_finite() || *v < 0.0 || *v > REACH)
+    {
+        return Some(format!("a mask's size is two fractions from 0 to {REACH}"));
+    }
+    if !m.rotation.is_finite() || m.rotation.abs() > TURN {
+        return Some(format!(
+            "a mask's rotation is from -{TURN} to {TURN} degrees"
+        ));
+    }
+    if !m.soft.is_finite() || m.soft < 0.0 || m.soft > EffectMask::MOST_SOFT {
+        return Some(format!(
+            "a mask's soft is from 0 to {}",
+            EffectMask::MOST_SOFT
+        ));
+    }
+    if m.shape == EffectMaskShape::Polygon {
+        let lo = crate::ops::grade_windows::POLYGON_LEAST;
+        let hi = crate::ops::grade_windows::POLYGON_MOST;
+        if !(lo..=hi).contains(&m.points.len()) {
+            return Some(format!("a polygon mask takes {lo} to {hi} points"));
+        }
+    }
+    if m.points
+        .iter()
+        .flatten()
+        .any(|v| !v.is_finite() || v.abs() > REACH)
+    {
+        return Some(format!(
+            "each point of a mask is two fractions from -{REACH} to {REACH}"
+        ));
+    }
+    if let Some(f) = &m.follow {
+        return follow_problem(f);
+    }
+    None
 }
 
 pub fn followed(

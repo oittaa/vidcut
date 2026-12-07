@@ -111,6 +111,8 @@ fn execute(cli: &Cli, envelope: Envelope) -> Result<Response> {
             | "subtitles.transcribe"
             | "analyze.words"
             | "media.transcribe"
+            | "speakers.match"
+            | "voices.save"
             | "subtitles.retime"
             | "subtitles.time_words"
     ) {

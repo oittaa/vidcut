@@ -4708,7 +4708,8 @@ impl Live {
             }
             Request::SubtitlesTranscribe { .. }
             | Request::AnalyzeWords { .. }
-            | Request::MediaTranscribe { .. } => {
+            | Request::MediaTranscribe { .. }
+            | Request::SpeakersMatch { .. } => {
                 let Some(open) = &self.project else {
                     return Step::Now(Err(no_project()));
                 };
@@ -4725,9 +4726,24 @@ impl Live {
                 let (title, kind) = match &envelope.request {
                     Request::AnalyzeWords { .. } => ("Words in the speech", "words"),
                     Request::MediaTranscribe { .. } => ("Transcribe Audio", "transcript"),
+                    Request::SpeakersMatch { .. } => ("Match Speakers", "voices"),
                     _ => ("Create Subtitles from Audio", "subtitles"),
                 };
                 Step::Encode(plain(hear), Box::new(envelope), title.into(), kind)
+            }
+            Request::VoicesSave { .. } => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
+                Step::Task(
+                    Work::Job,
+                    Box::new(move |_| {
+                        let env = AvEnv::for_project(&path);
+                        vidcut_core::Editor::new(project, Default::default())
+                            .apply(envelope, &env, None)
+                    }),
+                )
             }
             Request::SubtitlesRetime { .. } | Request::SubtitlesTimeWords { .. } => {
                 let Some(open) = &self.project else {
@@ -7379,6 +7395,8 @@ fn runs_long(r: &Request) -> bool {
         | Request::SubtitlesTranscribe { .. }
         | Request::AnalyzeWords { .. }
         | Request::MediaTranscribe { .. }
+        | Request::SpeakersMatch { .. }
+        | Request::VoicesSave { .. }
         | Request::SubtitlesRetime { .. }
         | Request::SubtitlesTimeWords { .. }
         | Request::ClipNormalize { .. }

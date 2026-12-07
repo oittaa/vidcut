@@ -179,6 +179,7 @@ fn kept_speech(f: &mut Fixture) {
         sound_db: None,
         speakers: None,
         speakers_by: None,
+        signatures: Default::default(),
         notes: Vec::new(),
     };
     f.env
