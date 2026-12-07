@@ -81,8 +81,13 @@
   - A drag to another strip takes the effect off its own strip.
   - Paste puts the copied effects in the place of the effects of the track. The track keeps its name.
   - A render of In to Out starts with the reverb of the sound before In, at the level of a render of the whole timeline.
-  - vidcut: an insert takes Noise Reduction or the Reverb, with the controls of the clip effect.
+  - vidcut: an insert takes Noise Reduction, the Reverb, or an audio plugin (VST3, Audio Unit on macOS, or CLAP).
   - vidcut: `insert.add`, `insert.set`, `insert.remove` and `insert.move` change the inserts of a track. Each change is one undo step.
+  - vidcut: `plugins.list`, `plugins.params` and `plugins.rescan` inspect installed audio plugins. `plugins.add`, `plugins.set`, `plugins.reset`, `plugins.remove` and `plugins.move` change clip audio plugins.
+  - vidcut: clip audio plugins run after the clip equalizer and compressor, before clip gain and pan.
+  - vidcut: Preferences > Audio Plugins manages plugin formats, scan folders, enabled status, categories and rescanning.
+  - vidcut: plugin scanning and audio processing run in isolated worker processes. A crashing or missing plugin bypasses with a warning.
+  - vidcut: Controls on a plugin opens the floating plugin window with parameters, Reset, On/Off and native Plugin UI when supported.
   - vidcut: `track.set` sets `effects_in`, and `inserts` in the place of all the inserts of the track. `track.list` gives both.
   - vidcut: the Effects row of a Mixer strip has the In button, a slot for each insert and a "+" menu.
     - A slot shows the name of its effect. The name is orange while the effect is heard, and gray and italic while it is not.

@@ -1034,6 +1034,9 @@ fn export_with(
                 if let Some(r) = &au.reverb {
                     meta["reverb"] = json!(r);
                 }
+                if !au.plugins.is_empty() {
+                    meta["audio_plugins"] = json!(au.plugins);
+                }
                 if let Some(v) = au.voice_isolation {
                     meta["voice_isolation"] = json!(v);
                 }
@@ -1749,6 +1752,7 @@ pub struct ImportedClip {
     pub compressor: Option<crate::model::ClipCompressor>,
     pub noise_reduction: Option<crate::model::NoiseReduction>,
     pub reverb: Option<crate::model::Reverb>,
+    pub audio_plugins: Vec<crate::model::AudioPlugin>,
     pub voice_isolation: Option<crate::model::VoiceIsolation>,
     pub fade_in: Option<crate::model::SoundFade>,
     pub fade_out: Option<crate::model::SoundFade>,
@@ -1858,6 +1862,7 @@ impl ImportedClip {
             compressor: None,
             noise_reduction: None,
             reverb: None,
+            audio_plugins: Vec::new(),
             voice_isolation: None,
             fade_in: None,
             fade_out: None,
@@ -2860,6 +2865,14 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                     compressor: serde_json::from_value(meta["compressor"].clone()).ok(),
                     noise_reduction: serde_json::from_value(meta["noise_reduction"].clone()).ok(),
                     reverb: serde_json::from_value(meta["reverb"].clone()).ok(),
+                    audio_plugins: serde_json::from_value::<Vec<crate::model::AudioPlugin>>(
+                        meta["audio_plugins"].clone(),
+                    )
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|p| crate::plugins::problem(p).is_none())
+                    .take(crate::ops::plugins::CLIP_PLUGINS_MOST)
+                    .collect(),
                     voice_isolation: serde_json::from_value(meta["voice_isolation"].clone()).ok(),
                     fade_in: effects::sound_fade(item, true),
                     fade_out: effects::sound_fade(item, false),
@@ -3240,6 +3253,12 @@ pub fn unheard_noise_reduction(p: &Project, span: Option<(i64, i64)>) -> Option<
 pub fn unheard_reverb(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     kept_in_metadata(p, span, "The Reverb", |au| {
         au.reverb.is_some_and(|r| r.heard())
+    })
+}
+
+pub fn unheard_audio_plugins(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
+    kept_in_metadata(p, span, "The audio plugins", |au| {
+        au.plugins.iter().any(crate::model::AudioPlugin::heard)
     })
 }
 

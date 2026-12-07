@@ -649,12 +649,14 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - At its start, Reduce Background is already at its full depth.
   - Why: the `Leveler` holds the sound that it read ahead, and the lanes go back to the sample of the plan.
 - A strip has the `inserts` of its track that are heard, while `Track::effects_in` is on.
-  - `Mixed` keeps an `Inserted` for each one, with its `Denoiser` or its `Reverberator`.
+  - `Mixed` keeps an `Inserted` for each one, with its `Denoiser`, `Reverberator` or `HostedPlugin`.
   - `Feed::inserted` runs them in their order. Each one gets the sound of the inserts before it.
   - A `Denoiser` reads ahead through the inserts before it, as the `Leveler` reads ahead through `Feed::gather`.
-  - A `Reverberator` runs in place on each block.
+  - A `Reverberator` or `HostedPlugin` runs in place on each block.
+  - Clip audio plugins (`AudioPiece::Source`) run in `Lane::mix_into` after the clip `Filter` and `Dynamics`, before clip gain and pan.
+  - Each `HostedPlugin` runs VST3, AU or CLAP processing in a child process (`run_host_worker`). A missing, disabled or crashed plugin passes dry audio and reports via `AudioMix::unheard`.
   - They run on across clip edges and gaps. So a Reverb keeps its tail after a clip.
-  - A new plan starts each `Denoiser` again (`Mixed::restart_look_ahead`). A seek starts each insert again (`Mixed::clear`).
+  - A new plan starts each `Denoiser` again (`Mixed::restart_look_ahead`) and updates unchanged `HostedPlugin` instances in place. A seek resets each insert (`Mixed::clear`).
   - A strip of more than `MOST_CHANNELS` channels gets no `Reverberator`. `unheard_reverbs` gives the media of its lanes for the note of the export.
   - So the effects of a strip act on the whole track, also between its clips.
 - An export of a range starts the sound of the plan before the range (`render::flatten_led`). `RenderPlan::lead` gives the frames before it.

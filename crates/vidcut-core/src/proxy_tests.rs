@@ -36,7 +36,7 @@ fn use_proxies_does_not_change_the_export_plan() {
         other => panic!("video piece {other:?}"),
     }
     match &plan.audio[0][0] {
-        AudioPiece::Source { path, .. } => assert_eq!(path, &PathBuf::from("/media/1.mp4")),
+        AudioPiece::Source { path, .. } => assert_eq!(&**path, &PathBuf::from("/media/1.mp4")),
         other => panic!("audio piece {other:?}"),
     }
 }
@@ -132,7 +132,7 @@ fn use_proxies_replaces_video_even_when_project_use_proxies_is_off() {
         other => panic!("video piece {other:?}"),
     }
     match &plan.audio[0][0] {
-        AudioPiece::Source { path, .. } => assert_eq!(path, &PathBuf::from("/media/1.mp4")),
+        AudioPiece::Source { path, .. } => assert_eq!(&**path, &PathBuf::from("/media/1.mp4")),
         other => panic!("audio piece {other:?}"),
     }
 }

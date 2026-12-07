@@ -42,6 +42,7 @@ const CARD_HEIGHT: f32 = 68.0;
 pub enum EffectsTab {
     #[default]
     Video,
+    Audio,
     Generators,
 }
 
@@ -168,6 +169,28 @@ fn paint(painter: &Painter, rect: Rect, kind: EffectType) {
     }
 }
 
+fn paint_audio_plugin(painter: &Painter, rect: Rect, badge: &str) {
+    let colors = theme::colors();
+    painter.rect_filled(rect, 0.0, colors.track);
+    let bars = [0.35f32, 0.72, 0.52, 0.88, 0.44, 0.68, 0.30];
+    let step = rect.width() / (bars.len() as f32 + 3.0);
+    let base_x = rect.left() + step * 1.5;
+    let mid_y = rect.center().y;
+    for (i, &h) in bars.iter().enumerate() {
+        let x = base_x + i as f32 * step;
+        let half = rect.height() * 0.34 * h;
+        let bar = Rect::from_center_size(egui::pos2(x, mid_y), vec2(step * 0.48, half * 2.0));
+        painter.rect_filled(bar, 1.5, colors.accent);
+    }
+    painter.text(
+        rect.right_top() + vec2(-5.0, 4.0),
+        egui::Align2::RIGHT_TOP,
+        badge,
+        egui::FontId::proportional(9.5),
+        colors.text_dim,
+    );
+}
+
 fn paint_adjustment(painter: &Painter, rect: Rect) {
     let colors = theme::colors();
     painter.rect_filled(rect, 0.0, colors.track);
@@ -240,6 +263,22 @@ impl Workspace {
             .collect()
     }
 
+    pub(super) fn audio_selection(&self) -> Vec<String> {
+        let Some(p) = self.project() else {
+            return Vec::new();
+        };
+        self.snap
+            .selection
+            .clips
+            .iter()
+            .filter(|id| {
+                p.find_clip(id)
+                    .is_some_and(|(ti, ci)| p.tracks[ti].clips[ci].audio.is_some())
+            })
+            .cloned()
+            .collect()
+    }
+
     pub(super) fn effects_panel(&mut self, ui: &mut egui::Ui) {
         if self.project_shared().is_none() {
             ui.label(dim("Open a project to add effects"));
@@ -248,6 +287,7 @@ impl Workspace {
         ui.horizontal(|ui| {
             for (tab, label) in [
                 (EffectsTab::Video, "Video"),
+                (EffectsTab::Audio, "Audio"),
                 (EffectsTab::Generators, "Generators"),
             ] {
                 if ui
@@ -258,11 +298,84 @@ impl Workspace {
                 }
             }
         });
+        if self.effects_tab == EffectsTab::Audio {
+            self.audio_plugin_cards(ui, false);
+            return;
+        }
         if self.effects_tab == EffectsTab::Generators {
             self.generators_panel(ui);
             return;
         }
         self.effect_cards(ui, false, (true, true));
+    }
+
+    pub(super) fn audio_plugin_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
+        let groups = self.plugins_ui.enabled_by_category();
+        let selected = self.audio_selection();
+        let cell = vec2(
+            CARD_WIDTH,
+            CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
+        );
+        let mut grabbed = None;
+        let mut doubled = None;
+        let mut added = None;
+        cards_area(ui, flat, |ui| {
+            if self.plugins_ui.scanning.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(dim("Scanning Audio Plugins"));
+                });
+                return;
+            }
+            if groups.is_empty() {
+                ui.label(dim("No Audio Plugins"));
+                return;
+            }
+            for (category, plugins) in &groups {
+                ui.label(RichText::new(category).strong());
+                ui.horizontal_wrapped(|ui| {
+                    for info in plugins {
+                        let resp = card_frame(ui, cell, &info.name, |painter, rect| {
+                            paint_audio_plugin(painter, rect, info.format.label());
+                        });
+                        if resp.drag_started()
+                            && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                        {
+                            grabbed =
+                                Some((info.format, info.id.clone(), info.name.clone(), press));
+                        }
+                        if resp.double_clicked() {
+                            doubled = Some((info.format, info.id.clone()));
+                        }
+                        resp.context_menu(|ui| {
+                            let item = egui::Button::new("Add to Selected Clips");
+                            if ui.add_enabled(!selected.is_empty(), item).clicked() {
+                                added = Some((info.format, info.id.clone()));
+                                ui.close();
+                            }
+                        });
+                    }
+                });
+                ui.add_space(6.0);
+            }
+        });
+        if let Some((format, id, label, press)) = grabbed {
+            self.start_audio_plugin_drag(format, id, label, press);
+        }
+        if let Some((format, id)) = doubled
+            && let Some(first) = selected.first()
+        {
+            self.send(
+                "plugins.add",
+                json!({ "clips": [first], "plugin": id, "format": format }),
+            );
+        }
+        if let Some((format, id)) = added.filter(|_| !selected.is_empty()) {
+            self.send(
+                "plugins.add",
+                json!({ "clips": selected, "plugin": id, "format": format }),
+            );
+        }
     }
 
     pub(super) fn effect_cards(

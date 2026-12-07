@@ -44,6 +44,7 @@ pub mod ops;
 pub mod otio;
 pub mod past;
 pub mod place;
+pub mod plugins;
 pub mod preferences;
 pub mod preview;
 pub mod reframe;

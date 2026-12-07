@@ -35,6 +35,7 @@ pub mod models;
 pub(crate) mod npy;
 pub mod parts;
 pub mod player;
+pub mod plugins;
 pub mod pool;
 pub mod probe;
 pub mod progress;

@@ -6,7 +6,8 @@ use vidcut_core::dynamics::Dynamics;
 use vidcut_core::equalizer::Filter;
 use vidcut_core::leveler::Leveler;
 use vidcut_core::model::{
-    ClipCompressor, ElasticWave, Equalizer, Insert, TrackDynamics, TrackEqualizer, TrackFormat,
+    AudioPlugin, ClipCompressor, ElasticWave, Equalizer, Insert, TrackDynamics, TrackEqualizer,
+    TrackFormat,
 };
 use vidcut_core::render::{
     AudioPiece, BusMix, Dip, Ducking, Fade, Heard, PanLaw, RenderPlan, SidechainMix, Strip,
@@ -17,8 +18,11 @@ use crate::denoise::Denoiser;
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, codec, ffi, format, frame, media};
 use crate::isolate::Isolator;
+use crate::plugins::HostedPlugin;
 use crate::reverb::Reverberator;
 use crate::stretch::Stretch;
+
+const PLUGIN_MAX_BLOCK: usize = 4096;
 
 pub(crate) fn sample_format(n: i32) -> Option<ffi::AVSampleFormat> {
     let min = ffi::AVSampleFormat::AV_SAMPLE_FMT_NONE as i32;
@@ -1083,6 +1087,8 @@ struct Lane {
     dynamics: Option<(ClipCompressor, Dynamics)>,
     denoiser: Option<Denoiser>,
     reverb: Option<Reverberator>,
+    plugins: Vec<(AudioPlugin, HostedPlugin)>,
+    plugin_format: (u32, u16),
     unheard: Option<String>,
     dip: Option<Arc<Dip>>,
     at: i64,
@@ -1110,10 +1116,50 @@ impl Lane {
             dynamics: None,
             denoiser: None,
             reverb: None,
+            plugins: Vec::new(),
+            plugin_format: (0, 0),
             unheard: None,
             dip: None,
             at: 0,
         }
+    }
+
+    fn sync_plugins(&mut self, specs: &[AudioPlugin], rate: u32, channels: u16, reset: bool) {
+        if specs.is_empty() {
+            self.plugins.clear();
+            self.plugin_format = (0, 0);
+            return;
+        }
+        let same_shape = self.plugin_format == (rate, channels)
+            && self.plugins.len() == specs.len()
+            && self
+                .plugins
+                .iter()
+                .zip(specs)
+                .all(|((_, host), next)| host.can_update(next));
+        if same_shape {
+            for ((old_spec, host), next) in self.plugins.iter_mut().zip(specs) {
+                if old_spec != next {
+                    if !host.update(next) {
+                        *host = HostedPlugin::open(next, rate, channels, PLUGIN_MAX_BLOCK);
+                    }
+                    *old_spec = next.clone();
+                } else if reset {
+                    host.reset();
+                }
+            }
+            return;
+        }
+        self.plugins = specs
+            .iter()
+            .map(|spec| {
+                (
+                    spec.clone(),
+                    HostedPlugin::open(spec, rate, channels, PLUGIN_MAX_BLOCK),
+                )
+            })
+            .collect();
+        self.plugin_format = (rate, channels);
     }
 
     fn start_piece(
@@ -1165,7 +1211,7 @@ impl Lane {
                     ..
                 } if *samples > 0 => {
                     let heard = heard.as_deref().cloned().unwrap_or_default();
-                    Some((i, path.clone(), *stream, heard, *origin, *source_sample))
+                    Some((i, (**path).clone(), *stream, heard, *origin, *source_sample))
                 }
                 _ => None,
             });
@@ -1233,6 +1279,7 @@ impl Lane {
                 compressor,
                 noise_reduction,
                 reverb,
+                plugins,
                 opens: first,
                 elastic_wave,
                 ..
@@ -1254,7 +1301,8 @@ impl Lane {
                         && (self.isolator.is_some()
                             || self.leveler.is_some()
                             || self.denoiser.is_some()
-                            || self.reverb.is_some())
+                            || self.reverb.is_some()
+                            || !self.plugins.is_empty())
                         && *speed > 0.0
                         && before.is_some_and(|b| {
                             plays_on(b, &piece)
@@ -1262,6 +1310,7 @@ impl Lane {
                                 && leveler_of(b) == leveler.as_deref().copied()
                                 && noise_of(b) == noise_reduction.as_deref().copied()
                                 && reverb_of(b) == reverb.as_deref().copied()
+                                && plugins_of(b) == plugins.as_ref()
                         });
                 if take > 0 && self.pos == 0 && continues {
                     if let Some(paced) = self.paced.as_mut().filter(|_| !ramps) {
@@ -1271,6 +1320,7 @@ impl Lane {
                         self.reverb = reverb
                             .as_deref()
                             .and_then(|r| Reverberator::new(*r, rate, channels));
+                        self.sync_plugins(plugins, rate, channels, true);
                     }
                 } else if take > 0 && (self.pos == 0 || !self.started) {
                     self.paced = None;
@@ -1343,6 +1393,7 @@ impl Lane {
                     self.reverb = reverb
                         .as_deref()
                         .and_then(|r| Reverberator::new(*r, rate, channels));
+                    self.sync_plugins(plugins, rate, channels, true);
                     self.started = true;
                 }
                 if opens && !keeps_level {
@@ -1352,6 +1403,9 @@ impl Lane {
                 }
                 if opens && !rings_on {
                     self.filter = equalizer.as_deref().map(|e| Filter::new(e, rate, channels));
+                }
+                if opens {
+                    self.sync_plugins(plugins, rate, channels, false);
                 }
                 self.scratch.clear();
                 let source = self.source.as_mut().expect("open");
@@ -1385,6 +1439,12 @@ impl Lane {
                 }
                 if let Some((_, dynamics)) = self.dynamics.as_mut() {
                     dynamics.run(&mut self.scratch[..take * ch]);
+                }
+                for (_, plugin) in &mut self.plugins {
+                    plugin.process(&mut self.scratch[..take * ch]);
+                    if let Some(msg) = plugin.take_warning() {
+                        self.unheard.get_or_insert(msg);
+                    }
                 }
                 let trim = if self.bused { 1.0 } else { self.trim };
                 let gain = if *silent && self.trim == 1.0 {
@@ -1493,6 +1553,13 @@ fn reverb_of(piece: &AudioPiece) -> Option<vidcut_core::model::Reverb> {
     match piece {
         AudioPiece::Source { reverb, .. } => reverb.as_deref().copied(),
         AudioPiece::Silence { .. } => None,
+    }
+}
+
+fn plugins_of(piece: &AudioPiece) -> &[AudioPlugin] {
+    match piece {
+        AudioPiece::Source { plugins, .. } => plugins,
+        AudioPiece::Silence { .. } => &[],
     }
 }
 
@@ -1639,6 +1706,7 @@ impl Sent {
 enum Fx {
     Denoise(Box<Denoiser>),
     Reverb(Box<Reverberator>),
+    Plugin(Box<HostedPlugin>),
 }
 
 struct Inserted {
@@ -1650,13 +1718,19 @@ struct Inserted {
 
 impl Inserted {
     fn new(settings: Insert, rate: u32, channels: u16) -> Self {
-        let run = match settings {
+        let run = match &settings {
             Insert::NoiseReduction(n) => {
-                Some(Fx::Denoise(Box::new(Denoiser::new(n, rate, channels))))
+                Some(Fx::Denoise(Box::new(Denoiser::new(*n, rate, channels))))
             }
             Insert::Reverb(r) => {
-                Reverberator::new(r, rate, channels).map(|r| Fx::Reverb(Box::new(r)))
+                Reverberator::new(*r, rate, channels).map(|r| Fx::Reverb(Box::new(r)))
             }
+            Insert::Plugin(p) => Some(Fx::Plugin(Box::new(HostedPlugin::open(
+                p,
+                rate,
+                channels,
+                PLUGIN_MAX_BLOCK,
+            )))),
         };
         Self {
             settings,
@@ -1667,7 +1741,34 @@ impl Inserted {
     }
 
     fn restart(&mut self) {
-        *self = Self::new(self.settings, self.rate, self.channels);
+        if let Some(Fx::Plugin(p)) = self.run.as_mut() {
+            p.reset();
+            return;
+        }
+        *self = Self::new(self.settings.clone(), self.rate, self.channels);
+    }
+
+    fn can_update(&self, next: &Insert) -> bool {
+        if self.settings == *next {
+            return true;
+        }
+        match (&self.run, next) {
+            (Some(Fx::Plugin(p)), Insert::Plugin(next_p)) => p.can_update(next_p),
+            _ => false,
+        }
+    }
+
+    fn update(&mut self, next: &Insert) {
+        if self.settings == *next {
+            return;
+        }
+        if let (Some(Fx::Plugin(p)), Insert::Plugin(next_p)) = (self.run.as_mut(), next)
+            && p.update(next_p)
+        {
+            self.settings = next.clone();
+            return;
+        }
+        *self = Self::new(next.clone(), self.rate, self.channels);
     }
 
     fn reads_ahead(&self) -> bool {
@@ -1717,7 +1818,7 @@ impl Mixed {
             top: 0,
             leveler: bus.leveler.map(|l| Leveler::track(l, rate, channels)),
             inserts: (bus.inserts.iter())
-                .map(|&i| Inserted::new(i, rate, channels))
+                .map(|i| Inserted::new(i.clone(), rate, channels))
                 .collect(),
             dynamics: bus.dynamics.clone().map(|d| {
                 let run = Dynamics::track(&d, rate, channels);
@@ -1783,11 +1884,12 @@ impl Mixed {
             && self.lanes == bus.lanes
             && self.into == bus.into
             && self.leveler.as_ref().map(Leveler::settings) == bus.leveler
+            && self.inserts.len() == bus.inserts.len()
             && self
                 .inserts
                 .iter()
-                .map(|i| i.settings)
-                .eq(bus.inserts.iter().copied())
+                .zip(&bus.inserts)
+                .all(|(old, new)| old.can_update(new))
             && self.dynamics.as_ref().map(|d| &d.0) == bus.dynamics.as_ref()
             && self.key.as_ref().map(|k| &k.0) == bus.key.as_ref()
             && self.filter.as_ref().map(Filter::settings) == bus.equalizer.as_ref()
@@ -1996,6 +2098,13 @@ impl Feed<'_> {
                 let mut part = Vec::new();
                 self.inserted(b, rest, n, &mut part)?;
                 r.run(&mut part);
+                out.extend(part);
+                Ok(())
+            }
+            Some(Fx::Plugin(p)) => {
+                let mut part = Vec::new();
+                self.inserted(b, rest, n, &mut part)?;
+                p.process(&mut part);
                 out.extend(part);
                 Ok(())
             }
@@ -2226,6 +2335,9 @@ impl AudioMix {
                 |(b, &mask)| match old.iter().position(|m| m.same(b, mask)) {
                     Some(i) => {
                         let mut kept = old.swap_remove(i);
+                        for (ins, next) in kept.inserts.iter_mut().zip(&b.inserts) {
+                            ins.update(next);
+                        }
                         kept.gain = decibels(b.gain_db);
                         kept.pan = b.pan;
                         kept.law = b.law;
@@ -2358,21 +2470,46 @@ impl AudioMix {
     }
 
     pub fn unheard(&mut self) -> Option<String> {
-        self.lanes.iter_mut().find_map(|l| l.unheard.take())
+        if let Some(msg) = self.lanes.iter_mut().find_map(|l| l.unheard.take()) {
+            return Some(msg);
+        }
+        for s in &mut self.strips {
+            for ins in &mut s.inserts {
+                if let Some(Fx::Plugin(p)) = ins.run.as_mut()
+                    && let Some(msg) = p.take_warning()
+                {
+                    return Some(msg);
+                }
+            }
+        }
+        None
     }
 
     pub fn replan(&mut self, plan: &RenderPlan, sample: i64) {
         let lanes = &plan.audio;
         let declick = self.declick;
         let at = self.lanes.first().map(|l| l.at);
-        let mut old: Vec<Option<SourceAudio>> =
-            self.lanes.iter_mut().map(|l| l.source.take()).collect();
+        let mut old: Vec<_> = self
+            .lanes
+            .iter_mut()
+            .map(|l| {
+                (
+                    l.source.take(),
+                    std::mem::take(&mut l.plugins),
+                    l.plugin_format,
+                )
+            })
+            .collect();
         self.lanes = lanes
             .iter()
             .enumerate()
             .map(|(i, l)| {
                 let mut lane = Lane::new(l, declick);
-                lane.source = old.get_mut(i).and_then(Option::take);
+                if let Some((src, plugins, fmt)) = old.get_mut(i) {
+                    lane.source = src.take();
+                    lane.plugins = std::mem::take(plugins);
+                    lane.plugin_format = *fmt;
+                }
                 lane
             })
             .collect();
@@ -2865,5 +3002,64 @@ mod tests {
             sample_format(ffi::AVSampleFormat::AV_SAMPLE_FMT_FLT as i32),
             Some(ffi::AVSampleFormat::AV_SAMPLE_FMT_FLT)
         );
+    }
+
+    #[test]
+    fn missing_clip_and_insert_plugins_bypass_dry_and_report_unheard() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("tone.wav");
+        wav(&src, 2, 0.25);
+        let missing = vidcut_core::model::AudioPlugin::new(
+            vidcut_core::model::PluginFormat::Clap,
+            "missing.plugin.id",
+            "Missing FX",
+        );
+        let clip_piece: AudioPiece = serde_json::from_value(serde_json::json!({
+            "kind": "source",
+            "media": "m",
+            "path": src,
+            "stream": 0,
+            "origin": 0.0,
+            "source_sample": 0,
+            "samples": 512,
+            "gain_db": 0.0,
+            "plugins": [missing],
+        }))
+        .unwrap();
+        let strip = Strip {
+            lanes: vec![0],
+            into: None,
+            leveler: None,
+            inserts: vec![vidcut_core::model::Insert::Plugin(
+                vidcut_core::model::AudioPlugin::new(
+                    vidcut_core::model::PluginFormat::Clap,
+                    "missing.insert.id",
+                    "Missing Insert",
+                ),
+            )],
+            dynamics: None,
+            key: None,
+            equalizer: None,
+            pan: 0.0,
+            law: PanLaw::Stereo,
+            gain_db: 0.0,
+            format: Some(TrackFormat::Stereo),
+            outputs: vec![],
+            sends: vec![],
+            muted: false,
+            fader: None,
+            pan_curve: None,
+            mute: None,
+        };
+        let mut dry = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0);
+        let dry_out = dry.read(512).unwrap();
+        let mut mix = AudioMix::new(&[vec![clip_piece]], RATE, 2, 0).bused(&[strip]);
+        let wet_out = mix.read(512).unwrap();
+        assert_eq!(wet_out, dry_out);
+        let w1 = mix.unheard().unwrap();
+        let w2 = mix.unheard().unwrap();
+        assert!(w1.contains("Missing FX"));
+        assert!(w2.contains("Missing Insert"));
+        assert_eq!(mix.unheard(), None);
     }
 }

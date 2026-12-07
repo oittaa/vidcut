@@ -46,6 +46,9 @@ The values in the Priority column:
 | `vidcut-import-dialog`, `vidcut-import-drop` | `Workspace::import_media`, `Workspace::import_dropped` | UI helpers | interactive |
 | `vidcut-project-dialog` | `Workspace::pick_project` | a UI helper | interactive |
 | `vidcut-audio-devices` | `Workspace::open_preferences` | a UI helper | interactive |
+| `vidcut-plugin-scan` | `PluginsUi::start_scan` | scans audio plugin folders in background | interactive |
+| `vidcut-plugin-rx`, `vidcut-plugin-out`, `vidcut-plugin-err` | `run_host_worker`, `scan_isolated` | reads host RPC messages and scan child pipes | inherited |
+| `vidcut-schema` | `protocol_schema` | builds the JSON schema once on an 8 MiB stack | inherited |
 | `vidcut-show-in-folder`, `vidcut-open-file` | `file_manager::show`, `file_manager::open` | UI helpers | interactive |
 | `vidcut-quit`, `vidcut-exit-watch` | `Port::quit`, `threads::end_within` | quit fallback, exit watchdog | interactive |
 | `vidcut-viewer-close`, `vidcut-two-up-close`, `vidcut-frees-imports` | `threads::closing` | drop players, Vulkan imports | interactive |

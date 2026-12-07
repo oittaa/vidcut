@@ -3181,15 +3181,137 @@ fn is_zero(v: &f64) -> bool {
     *v == 0.0
 }
 
+/// The format of an installed audio plugin.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginFormat {
+    /// VST3 plugin (Windows, Linux, macOS).
+    Vst3,
+    /// Audio Unit plugin (macOS).
+    Au,
+    /// CLAP plugin (Linux, Windows, macOS).
+    Clap,
+}
+
+impl PluginFormat {
+    pub const ALL: [Self; 3] = [Self::Vst3, Self::Au, Self::Clap];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Vst3 => "VST3",
+            Self::Au => "AU",
+            Self::Clap => "CLAP",
+        }
+    }
+}
+
+pub mod u32_map {
+    use std::collections::BTreeMap;
+
+    use serde::de::{Deserializer, Error, MapAccess, Visitor};
+    use serde::ser::{SerializeMap, Serializer};
+
+    pub fn serialize<S>(map: &BTreeMap<u32, f64>, s: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut m = s.serialize_map(Some(map.len()))?;
+        for (k, v) in map {
+            m.serialize_entry(&k.to_string(), v)?;
+        }
+        m.end()
+    }
+
+    pub fn deserialize<'de, D>(d: D) -> Result<BTreeMap<u32, f64>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = BTreeMap<u32, f64>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a map of parameter ids to numbers")
+            }
+
+            fn visit_map<A>(self, mut access: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut out = BTreeMap::new();
+                while let Some((k, v)) = access.next_entry::<String, f64>()? {
+                    let id = k
+                        .parse::<u32>()
+                        .map_err(|_| A::Error::custom(format!("invalid parameter id {k:?}")))?;
+                    out.insert(id, v);
+                }
+                Ok(out)
+            }
+        }
+        d.deserialize_map(V)
+    }
+}
+
+/// An audio plugin on a clip or a track insert.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AudioPlugin {
+    /// Plugin format: `vst3`, `au` or `clap`.
+    pub format: PluginFormat,
+    /// Stable plugin identifier from the plugin catalog.
+    pub id: String,
+    /// Display name of the plugin.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Switch of the plugin. Off keeps its parameters and state.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub on: bool,
+    /// Parameter values keyed by the plugin's parameter id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "u32_map")]
+    #[schemars(with = "BTreeMap<u32, f64>")]
+    pub params: BTreeMap<u32, f64>,
+    /// Opaque base64-encoded binary state saved by the plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+}
+
+impl AudioPlugin {
+    pub fn new(format: PluginFormat, id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            format,
+            id: id.into(),
+            name: name.into(),
+            on: true,
+            params: BTreeMap::new(),
+            state: None,
+        }
+    }
+
+    pub fn display_name(&self) -> &str {
+        if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
+    }
+
+    pub fn heard(&self) -> bool {
+        self.on && !self.id.is_empty()
+    }
+}
+
 /// The effect on an insert of the Mixer strip of an audio track, with its
 /// settings. Its own switch turns it on and off.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "effect", rename_all = "snake_case")]
 pub enum Insert {
     /// Noise Reduction.
     NoiseReduction(NoiseReduction),
     /// The Reverb. It runs on a track of 1 or 2 channels.
     Reverb(Reverb),
+    /// An installed audio plugin (VST3, Audio Unit or CLAP).
+    Plugin(AudioPlugin),
 }
 
 /// An effect that an insert can hold.
@@ -3200,6 +3322,8 @@ pub enum InsertEffect {
     NoiseReduction,
     /// The Reverb.
     Reverb,
+    /// An installed audio plugin.
+    Plugin,
 }
 
 impl Insert {
@@ -3207,6 +3331,7 @@ impl Insert {
         match effect {
             InsertEffect::NoiseReduction => Self::NoiseReduction(crate::noise_reduction::first()),
             InsertEffect::Reverb => Self::Reverb(crate::reverb::first()),
+            InsertEffect::Plugin => Self::Plugin(AudioPlugin::new(PluginFormat::Vst3, "", "")),
         }
     }
 
@@ -3214,6 +3339,15 @@ impl Insert {
         match self {
             Self::NoiseReduction(_) => InsertEffect::NoiseReduction,
             Self::Reverb(_) => InsertEffect::Reverb,
+            Self::Plugin(_) => InsertEffect::Plugin,
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        match self {
+            Self::NoiseReduction(_) => "Noise Reduction",
+            Self::Reverb(_) => "Reverb",
+            Self::Plugin(p) => p.display_name(),
         }
     }
 
@@ -3221,6 +3355,7 @@ impl Insert {
         match self {
             Self::NoiseReduction(n) => n.on,
             Self::Reverb(r) => r.on,
+            Self::Plugin(p) => p.on,
         }
     }
 
@@ -3228,6 +3363,7 @@ impl Insert {
         match &mut self {
             Self::NoiseReduction(n) => n.on = on,
             Self::Reverb(r) => r.on = on,
+            Self::Plugin(p) => p.on = on,
         }
         self
     }
@@ -3236,6 +3372,7 @@ impl Insert {
         match self {
             Self::NoiseReduction(n) => n.heard(),
             Self::Reverb(r) => r.heard(),
+            Self::Plugin(p) => p.heard(),
         }
     }
 
@@ -3243,6 +3380,7 @@ impl Insert {
         match self {
             Self::NoiseReduction(n) => crate::noise_reduction::problem(n),
             Self::Reverb(r) => crate::reverb::problem(r),
+            Self::Plugin(p) => crate::plugins::problem(p),
         }
     }
 }
@@ -13219,6 +13357,9 @@ pub struct ClipAudio {
     /// The Reverb. Left out when the clip has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reverb: Option<Reverb>,
+    /// Installed audio plugins on the clip, run in order. Left out when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<AudioPlugin>,
     /// Effects on its sound, carried from another editor. The clip volume
     /// is `gain_db` and `gain_keys`, and the pan is `pan`, `pan_on` and
     /// `pan_keys`.
@@ -13661,6 +13802,7 @@ impl ClipAudio {
             compressor: None,
             noise_reduction: None,
             reverb: None,
+            plugins: Vec::new(),
             effects: None,
             voice_isolation: None,
             fade_in: None,

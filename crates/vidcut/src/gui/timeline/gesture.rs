@@ -150,6 +150,11 @@ pub enum Gesture {
         kind: EffectType,
         label: &'static str,
     },
+    AudioPlugin {
+        format: vidcut_core::model::PluginFormat,
+        id: String,
+        label: String,
+    },
     Look {
         name: String,
     },
@@ -546,6 +551,7 @@ impl Drag {
             }
             Gesture::Transition { kind, .. } => transition_preview(ctx, pos, kind),
             Gesture::Effect { kind, .. } => effect_preview(ctx, pos, *kind),
+            Gesture::AudioPlugin { format, id, .. } => audio_plugin_preview(ctx, pos, *format, id),
             Gesture::Look { name } => look_preview(ctx, pos, name),
             Gesture::Trim {
                 clip,
@@ -1107,6 +1113,40 @@ fn effect_preview(ctx: &Ctx, pos: Pos2, kind: EffectType) -> Preview {
     };
     Preview {
         request: request("effects.add", json!({ "clips": [c.id], "kind": kind })),
+        ghost: Some((c.start, c.end())),
+        row: Some(row.track.clone()),
+        ..Preview::default()
+    }
+}
+
+fn audio_plugin_preview(
+    ctx: &Ctx,
+    pos: Pos2,
+    format: vidcut_core::model::PluginFormat,
+    id: &str,
+) -> Preview {
+    let Some(row) = ctx
+        .rows
+        .at(pos.y)
+        .filter(|r| r.track.starts_with('A') && ctx.rows.area.contains(pos))
+    else {
+        return Preview::default();
+    };
+    let Some(track) = ctx.project.track(&row.track).filter(|t| !t.locked) else {
+        return Preview::default();
+    };
+    let Some(c) = track
+        .clip_at(ctx.scale.under(pos.x))
+        .map(|i| &track.clips[i])
+        .filter(|c| c.audio.is_some())
+    else {
+        return Preview::default();
+    };
+    Preview {
+        request: request(
+            "plugins.add",
+            json!({ "clips": [c.id], "plugin": id, "format": format }),
+        ),
         ghost: Some((c.start, c.end())),
         row: Some(row.track.clone()),
         ..Preview::default()

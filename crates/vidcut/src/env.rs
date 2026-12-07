@@ -964,6 +964,11 @@ impl Env for AvEnv {
         Ok(kept)
     }
 
+    fn audio_plugins(&self) -> vidcut_core::plugins::PluginCatalog {
+        let _ = crate::preferences::load();
+        vidcut_av::plugins::catalog()
+    }
+
     fn remove_transcript(&self, media: &Media, stream: u32, key: &str) -> Result<()> {
         let origin = paths::media_origin(media);
         let file = transcript_file(&origin, stream, key);
