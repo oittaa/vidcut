@@ -4465,6 +4465,37 @@ pub enum Request {
         #[serde(default)]
         tool: Option<PictureTool>,
     },
+    /// The Camera Raw settings of a RAW clip (`c3`, or `V1@15s`), or the
+    /// clip at the playhead: its format, probed camera metadata, clip
+    /// overrides, resolved effective settings and sidecar path.
+    #[serde(rename = "raw.get")]
+    RawGet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+    },
+    /// Change the Camera Raw settings of RAW clips: decode quality, decode
+    /// mode (`project`, `camera_metadata`, `clip` or `format_default`) and
+    /// format-specific development parameters.
+    #[serde(rename = "raw.set")]
+    RawSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clips: Option<OneOrMany<ClipRef>>,
+        #[serde(flatten)]
+        raw: Box<crate::camera_raw::ClipCameraRaw>,
+    },
+    /// Reset the Camera Raw settings of RAW clips back to Project defaults.
+    #[serde(rename = "raw.reset")]
+    RawReset {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clips: Option<OneOrMany<ClipRef>>,
+    },
+    /// Save or reload the `.sidecar` file beside a Blackmagic RAW clip.
+    #[serde(rename = "raw.sidecar")]
+    RawSidecar {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        action: SidecarAction,
+    },
     /// The grade of a clip (`c3`, or `V2@15s`), or with `timeline` the
     /// timeline grade: its nodes, with every value of each corrector, usual
     /// ones too, their keyframes, and the node whose picture goes out.
@@ -8613,6 +8644,18 @@ pub enum GradePalette {
     MagicMask,
     /// The Input Sizing of the clip.
     Sizing,
+    /// The Camera Raw palette of a RAW clip.
+    CameraRaw,
+}
+
+/// Sidecar file operation for a Blackmagic RAW clip (`raw.sidecar`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SidecarAction {
+    /// Write the clip's current resolved settings to `<clip>.sidecar`.
+    Save,
+    /// Reload settings from `<clip>.sidecar` into the clip's metadata defaults.
+    Reload,
 }
 
 /// The Custom curve that the Curves palette shows, and its link.
@@ -11119,6 +11162,9 @@ pub struct ProjectSet {
     /// language, `null` goes back to them.
     #[serde(default)]
     pub fillers: Option<std::collections::BTreeMap<String, Option<Vec<String>>>>,
+    /// Project Camera Raw settings for CinemaDNG and Blackmagic RAW.
+    #[serde(default)]
+    pub camera_raw: Option<Box<crate::camera_raw::ProjectCameraRaw>>,
 }
 
 /// A change to an effect: each value given replaces its own. Every value of
@@ -13549,6 +13595,7 @@ impl Request {
                     | Self::TitlesList { .. }
                     | Self::GeneratorsList { .. }
                     | Self::PictureGet { .. }
+                    | Self::RawGet { .. }
                     | Self::GradeGet { .. }
                     | Self::MotionList { .. }
                     | Self::SubtitlesExport { .. }

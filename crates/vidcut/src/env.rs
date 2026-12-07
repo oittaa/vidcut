@@ -1481,6 +1481,7 @@ fn convert(info: &vidcut_av::probe::MediaInfo) -> Result<MediaInfo> {
                 hdr10plus: v.hdr.hdr10plus,
                 alpha: v.alpha,
                 dolby_vision: v.hdr.dolby_vision,
+                raw: v.raw.clone(),
             })
         }
         None => None,
@@ -1624,6 +1625,7 @@ mod tests {
             hdr10plus: false,
             alpha: false,
             dolby_vision: None,
+            raw: None,
         };
         let tc = start_timecode(Some("00:00:00;00"), None, Some(&video), &[]);
         let want = StartTimecode {

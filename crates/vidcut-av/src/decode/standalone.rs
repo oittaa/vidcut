@@ -34,14 +34,23 @@ fn stands_alone(source: &Input, params: &codec::Parameters) -> bool {
 pub(super) struct Kind {
     params: codec::Parameters,
     time_base: ffmpeg::Rational,
+    raw: Option<super::RawInput>,
 }
 
 // SAFETY: only read once made.
 unsafe impl Sync for Kind {}
 
 impl Kind {
-    fn new(params: codec::Parameters, time_base: ffmpeg::Rational) -> Self {
-        Self { params, time_base }
+    fn new(
+        params: codec::Parameters,
+        time_base: ffmpeg::Rational,
+        raw: Option<super::RawInput>,
+    ) -> Self {
+        Self {
+            params,
+            time_base,
+            raw,
+        }
     }
 
     fn same(&self, other: &Kind) -> bool {
@@ -72,6 +81,7 @@ impl Kind {
             };
             let ratio = |r: ffi::AVRational| (r.num, r.den);
             self.time_base == other.time_base
+                && self.raw == other.raw
                 && a.codec_type == b.codec_type
                 && a.codec_id == b.codec_id
                 && a.codec_tag == b.codec_tag
@@ -108,7 +118,9 @@ impl Kind {
         unsafe { (*ctx.as_mut_ptr()).pkt_timebase = self.time_base.into() };
         crate::buffers::own(&mut ctx);
         ctx.set_threading(one_thread());
-        let decoder = VideoDecoder::open(ctx, None).map(VideoDecoder::whole_frames);
+        let decoder =
+            VideoDecoder::open_with_raw(ctx, None, self.raw.as_ref().map(|r| r.0.clone()))
+                .map(VideoDecoder::whole_frames);
         crate::parts::decoder_opened(decoder, self.params.id(), "video")
     }
 
@@ -295,7 +307,11 @@ impl Standalone {
     ) -> Option<Self> {
         let params = stream.parameters();
         (reading == Reading::Stream && stands_alone(source, &params)).then(|| Self {
-            kind: Arc::new(Kind::new(params.clone(), stream.time_base())),
+            kind: Arc::new(Kind::new(
+                params.clone(),
+                stream.time_base(),
+                source.raw_input(),
+            )),
             frames: Ordered::new(on_pool),
             own: None,
             times: Times::new(),
@@ -355,7 +371,7 @@ fn fill(r: &mut VideoReader) -> Result<()> {
             None => loop {
                 crate::cancel::stop()?;
                 let mut packet = ffmpeg::Packet::empty();
-                match packet.read(&mut r.input) {
+                match packet.read(r.input.as_mut().expect("ffmpeg input")) {
                     Ok(()) if packet.stream() == r.stream => break Some(packet),
                     Ok(()) => continue,
                     Err(ffmpeg::Error::Eof) => break None,

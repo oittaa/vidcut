@@ -144,6 +144,10 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("picture.clear", &["clips"]),
     ("picture.stabilize", &["clip"]),
     ("picture.reframe", &["clips"]),
+    ("raw.get", &["clip"]),
+    ("raw.set", &["clips"]),
+    ("raw.reset", &["clips"]),
+    ("raw.sidecar", &["action", "clip"]),
     ("grade.get", &["clip"]),
     ("grade.set", &["clips"]),
     ("grade.clear", &["clips"]),
@@ -494,6 +498,10 @@ const GROUPS: &[(&str, &str)] = &[
     (
         "proxy",
         "Playback proxies: smaller copies the preview plays",
+    ),
+    (
+        "raw",
+        "Camera Raw: CinemaDNG and Blackmagic RAW decode settings and sidecar files",
     ),
     (
         "render",

@@ -215,6 +215,7 @@ fn sound_of(c: &Clip, track: Option<&SoundTrack>) -> Clip {
         effects: None,
         retime: ClipRetime::Project,
         render_cache: ClipCache::Auto,
+        camera_raw: None,
         ..c.clone()
     }
 }

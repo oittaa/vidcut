@@ -43,6 +43,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - [Magic Mask](magic-mask.md): §8.29
 - [Adjustment clips and grades](color-grades.md): §8.24, §8.26, §8.31, §8.32, §8.33, §8.36
 - [Stabilization, Smart Reframe and Input Sizing](framing.md): §8.27, §8.30, §8.35
+- [Camera Raw](camera-raw.md): §8.39
 - [Audio](audio.md): §9
 - [Audio page, buses and VCAs](audio-page.md): §9.1–9.6
 - [Export](export.md): §10
@@ -78,6 +79,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - compositions of nodes on the Effects page: Blur, the six effects, and Ellipse, Rectangle and Polygon masks (§8.19)
 - the input LUT of a media item and of the project, and the output LUT, from a `.cube`, `.vlt` or CLF file ([§13](order-of-operations.md#the-lut-tables))
 - the Video Monitor LUT, the Color Viewer LUT and the Scopes LUT ([§13](order-of-operations.md#the-lut-tables))
+- Camera Raw decoding and settings for CinemaDNG and Blackmagic RAW ([§8.39](camera-raw.md#839-camera-raw-ch-7-pp-165177-ch-130-pp-31353140))
 - Quick Export (§10) and the Export page (§10.1)
 - the Audio page: the rows of the audio tracks, their headers, the meters and the Mixer (§9.1)
 

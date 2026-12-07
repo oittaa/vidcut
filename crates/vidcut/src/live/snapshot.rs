@@ -745,6 +745,7 @@ mod tests {
             angle: None,
             versions: None,
             takes: None,
+            camera_raw: None,
         }
     }
 

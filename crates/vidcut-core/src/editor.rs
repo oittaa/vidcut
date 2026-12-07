@@ -7178,6 +7178,24 @@ fn edited(
             }
             json!({ "clips": done })
         }
+        Request::RawSet { clips, raw } => {
+            let ids = raw_targets(p, clips.as_ref(), playhead)?;
+            for id in &ids {
+                raw_set_clip(p, id, raw)?;
+            }
+            Value::Null
+        }
+        Request::RawReset { clips } => {
+            let ids = raw_targets(p, clips.as_ref(), playhead)?;
+            for id in &ids {
+                raw_reset_clip(p, id)?;
+            }
+            Value::Null
+        }
+        Request::RawSidecar { clip, action } => {
+            let id = raw_target(p, clip.as_ref(), playhead)?;
+            raw_sidecar(p, &id, *action, env, dry_run)?
+        }
         Request::GradeSet {
             clips,
             timeline,
@@ -7223,6 +7241,17 @@ fn edited(
                     if let ops::grade::GradeOf::Clip(id, _) = one {
                         ops::input_sizing::reset(p, id, at)?;
                     }
+                }
+                return Ok(Value::Null);
+            }
+            if *palette == Some(crate::request::GradePalette::CameraRaw) {
+                let others = *timeline || *keep_nodes || *all_layers || *auto_color;
+                if others || layer.is_some() || group.is_some() || node.is_some() {
+                    return Err(Error::usage("the `camera_raw` palette takes only `clips`"));
+                }
+                let ids = raw_targets(p, clips.as_ref(), playhead)?;
+                for id in &ids {
+                    raw_reset_clip(p, id)?;
                 }
                 return Ok(Value::Null);
             }
@@ -10308,6 +10337,7 @@ fn place_imported(
                 angle: c.compound.as_ref().and_then(|ic| ic.angle),
                 versions: c.versions.clone(),
                 takes: c.takes.clone().filter(|_| keep_ids),
+                camera_raw: None,
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -10472,6 +10502,7 @@ fn place_imported(
             angle: None,
             versions,
             takes: c.takes.clone().filter(|_| keep_ids),
+            camera_raw: None,
         };
         put_imported(p, &track_of(&c.track), c.layer, clip);
         placed.insert(track_of(&c.track));
@@ -13880,7 +13911,170 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
     if let Some(fillers) = &set.fillers {
         crate::preferences::set_fillers(&mut p.settings.fillers, fillers)?;
     }
+    if let Some(raw) = &set.camera_raw {
+        raw.validate()?;
+        p.settings.camera_raw = (**raw).clone();
+    }
     Ok(())
+}
+
+fn raw_target(p: &Project, clip: Option<&ClipRef>, playhead: Option<i64>) -> Result<String> {
+    match clip {
+        Some(r) => resolve_clip(p, r, playhead),
+        None => {
+            let t = playhead.ok_or_else(|| Error::usage("give `clip`: there is no playhead"))?;
+            ops::gallery::graded_clip(p, t)
+        }
+    }
+}
+
+fn raw_targets(
+    p: &Project,
+    clips: Option<&OneOrMany<ClipRef>>,
+    playhead: Option<i64>,
+) -> Result<Vec<String>> {
+    match clips {
+        Some(refs) => resolve_clips(p, &refs.to_vec(), playhead),
+        None => Ok(vec![raw_target(p, None, playhead)?]),
+    }
+}
+
+fn clip_raw_media<'a>(
+    p: &'a Project,
+    id: &str,
+) -> Result<(&'a Clip, &'a Media, &'a crate::camera_raw::RawInfo)> {
+    let clip = p
+        .clip(id)
+        .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    if !clip.video || clip.media.is_empty() {
+        return Err(Error::invalid(format!(
+            "clip {id} is not a Camera Raw clip"
+        )));
+    }
+    let media = p
+        .media(&clip.media)
+        .ok_or_else(|| Error::not_found(format!("no media {}", clip.media)))?;
+    let info = media
+        .info
+        .video
+        .as_ref()
+        .and_then(|v| v.raw.as_ref())
+        .ok_or_else(|| Error::invalid(format!("clip {id} is not a Camera Raw clip")))?;
+    Ok((clip, media, info))
+}
+
+fn raw_get_clip(p: &Project, id: &str) -> Result<Value> {
+    let (clip, media, info) = clip_raw_media(p, id)?;
+    let resolved = crate::camera_raw::ResolvedCameraRaw::resolve(
+        &p.settings.camera_raw,
+        clip.camera_raw.as_ref(),
+        info,
+        false,
+    );
+    let sidecar_path = (info.format == crate::camera_raw::RawFormat::BlackmagicRaw)
+        .then(|| crate::camera_raw::sidecar_path(&media.path));
+    Ok(json!({
+        "clip": clip.id,
+        "media": media.id,
+        "format": info.format,
+        "info": info,
+        "raw": clip.camera_raw,
+        "resolved": resolved,
+        "project": p.settings.camera_raw,
+        "sidecar_path": sidecar_path,
+    }))
+}
+
+fn raw_set_clip(p: &mut Project, id: &str, raw: &crate::camera_raw::ClipCameraRaw) -> Result<()> {
+    let format = clip_raw_media(p, id)?.2.format;
+    raw.validate(format)?;
+    let (ti, ci) = p
+        .find_clip(id)
+        .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    p.tracks[ti].clips[ci].camera_raw = (!raw.is_default()).then(|| raw.clone());
+    Ok(())
+}
+
+fn raw_reset_clip(p: &mut Project, id: &str) -> Result<()> {
+    let _ = clip_raw_media(p, id)?;
+    let (ti, ci) = p
+        .find_clip(id)
+        .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    p.tracks[ti].clips[ci].camera_raw = None;
+    Ok(())
+}
+
+fn raw_sidecar(
+    p: &mut Project,
+    id: &str,
+    action: crate::request::SidecarAction,
+    env: &dyn Env,
+    dry_run: bool,
+) -> Result<Value> {
+    let (media_id, media_path, resolved_braw, base_braw) = {
+        let (clip, media, info) = clip_raw_media(p, id)?;
+        if info.format != crate::camera_raw::RawFormat::BlackmagicRaw {
+            return Err(Error::invalid(
+                "sidecar files apply only to Blackmagic RAW clips",
+            ));
+        }
+        let resolved = crate::camera_raw::ResolvedCameraRaw::resolve(
+            &p.settings.camera_raw,
+            clip.camera_raw.as_ref(),
+            info,
+            false,
+        );
+        let crate::camera_raw::ResolvedRawParams::BlackmagicRaw(braw) = resolved.params else {
+            return Err(Error::invalid(
+                "sidecar files apply only to Blackmagic RAW clips",
+            ));
+        };
+        (
+            media.id.clone(),
+            media.path.clone(),
+            braw,
+            info.default_braw(),
+        )
+    };
+    let path = crate::camera_raw::sidecar_path(&media_path);
+    match action {
+        crate::request::SidecarAction::Save => {
+            let bytes = crate::camera_raw::format_braw_sidecar(&resolved_braw)?;
+            if !dry_run {
+                env.write_file(&path, &bytes)?;
+            }
+            if let Some(m) = p.media.iter_mut().find(|m| m.id == media_id)
+                && let Some(raw) = m.info.video.as_mut().and_then(|v| v.raw.as_mut())
+            {
+                raw.sidecar = true;
+                raw.braw_default = Some(resolved_braw.clone());
+                raw.exposure = resolved_braw.exposure;
+                raw.color_temp = resolved_braw.color_temp;
+                raw.tint = resolved_braw.tint;
+                if let Some(iso) = resolved_braw.iso {
+                    raw.iso = Some(iso);
+                }
+            }
+            Ok(json!({ "path": path, "action": "save" }))
+        }
+        crate::request::SidecarAction::Reload => {
+            let bytes = env.read_file(&path)?;
+            let parsed = crate::camera_raw::parse_braw_sidecar(&bytes, &base_braw)?;
+            if let Some(m) = p.media.iter_mut().find(|m| m.id == media_id)
+                && let Some(raw) = m.info.video.as_mut().and_then(|v| v.raw.as_mut())
+            {
+                raw.sidecar = true;
+                raw.braw_default = Some(parsed.clone());
+                raw.exposure = parsed.exposure;
+                raw.color_temp = parsed.color_temp;
+                raw.tint = parsed.tint;
+                if let Some(iso) = parsed.iso {
+                    raw.iso = Some(iso);
+                }
+            }
+            Ok(json!({ "path": path, "action": "reload", "settings": parsed }))
+        }
+    }
 }
 
 fn proxy_longest(width: Option<u32>, default: u32) -> Result<u32> {
@@ -14311,6 +14505,10 @@ pub fn query(
             let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             json!({ "settings": ops::grade_windows::copy(p, &of, (*node, *window), at)? })
+        }
+        Request::RawGet { clip } => {
+            let id = raw_target(p, clip.as_ref(), playhead)?;
+            raw_get_clip(p, &id)?
         }
         Request::GradeGet {
             clip,

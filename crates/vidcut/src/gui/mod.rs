@@ -6,6 +6,7 @@ mod bar;
 mod batch_fades;
 mod bus_format;
 mod cache_manager;
+mod camera_raw;
 mod cells;
 mod clip_filter;
 mod clip_info;

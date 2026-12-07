@@ -40,6 +40,7 @@ pub fn media_info(secs: f64, fps: Rational, audio: bool) -> MediaInfo {
             hdr10plus: false,
             alpha: false,
             dolby_vision: None,
+            raw: None,
         }),
         audio: if audio {
             vec![AudioInfo {

@@ -344,6 +344,7 @@ pub(crate) fn block_clip(
         angle: None,
         versions: None,
         takes: None,
+        camera_raw: None,
     }
 }
 
@@ -449,6 +450,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         angle: None,
         versions: None,
         takes: None,
+        camera_raw: None,
     };
     grade_versions::for_new_clip(p, &mut c);
     Ok(c)

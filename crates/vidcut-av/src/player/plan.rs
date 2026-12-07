@@ -339,8 +339,13 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
             placed,
             made: shape,
             input_lut,
+            camera_raw,
             ..
         } => {
+            let raw = camera_raw
+                .as_ref()
+                .and_then(|r| serde_json::to_string(r).ok())
+                .map_or(String::new(), |s| format!("|raw:{s}"));
             let lut = input_lut.as_deref().map_or(String::new(), |lut| {
                 format!("|{}", vidcut_core::cube::stamp(lut))
             });
@@ -387,7 +392,7 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
                 String::new()
             };
             format!(
-                "{}|{:x}|{image:?}|{}|{}|{alpha_mode:?}{made}{lut}",
+                "{}|{:x}|{image:?}|{}|{}|{alpha_mode:?}{made}{lut}{raw}",
                 path.display(),
                 origin.to_bits(),
                 plan.fps,
@@ -560,6 +565,7 @@ mod tests {
             excluded: false,
             made: None,
             input_lut: None,
+            camera_raw: None,
         }
     }
 

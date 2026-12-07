@@ -1970,6 +1970,7 @@ mod tests {
             angle: None,
             versions: None,
             takes: None,
+            camera_raw: None,
         };
         let picture = Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0));
         let s = shape_of(&p, &c, Picture::default(), picture, 0).expect("shown");

@@ -2212,6 +2212,7 @@ mod tests {
                     hdr10plus: false,
                     alpha: false,
                     dolby_vision: None,
+                    raw: None,
                 }),
                 audio: vec![AudioInfo {
                     index: 0,
@@ -2281,6 +2282,7 @@ mod tests {
             angle: None,
             versions: None,
             takes: None,
+            camera_raw: None,
         }
     }
 
