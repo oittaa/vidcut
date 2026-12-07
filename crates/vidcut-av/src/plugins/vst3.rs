@@ -1,4 +1,6 @@
-use std::ffi::{CStr, c_char, c_void};
+#[cfg(any(windows, target_os = "macos"))]
+use std::ffi::CStr;
+use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -87,6 +89,7 @@ const IID_ICOMPONENT_HANDLER: Tuid = iid(0x93A0_BEA3, 0x0BD0_45DB, 0x8E89_0B0C, 
 const IID_IBSTREAM: Tuid = iid(0xC3BF_6EA2, 0x3099_4EF5, 0x9B6B_F990, 0x1EE3_3E9B);
 const IID_IPARAMETER_CHANGES: Tuid = iid(0xA477_9663, 0x0BB6_4A56, 0xB443_84A8, 0x466F_EB9D);
 const IID_IPARAM_VALUE_QUEUE: Tuid = iid(0x0126_3A18, 0xED07_4F6F, 0x98C9_D356, 0x4686_F9FD);
+#[cfg(windows)]
 const IID_IPLUG_FRAME: Tuid = iid(0x367F_AF01, 0xAFA9_4693, 0x8D4D_A2A0, 0xED08_82A3);
 
 const K_AUDIO: i32 = 0;
@@ -382,6 +385,7 @@ struct IParamValueQueueVtbl {
     add_point: unsafe extern "system" fn(*mut c_void, i32, f64, *mut i32) -> TResult,
 }
 
+#[cfg(windows)]
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ViewRect {
@@ -391,6 +395,7 @@ pub(crate) struct ViewRect {
     pub(crate) bottom: i32,
 }
 
+#[cfg(windows)]
 #[repr(C)]
 pub(crate) struct IPlugViewVtbl {
     base: FUnknownVtbl,
@@ -411,6 +416,7 @@ pub(crate) struct IPlugViewVtbl {
         unsafe extern "system" fn(*mut c_void, *mut ViewRect) -> TResult,
 }
 
+#[cfg(windows)]
 #[repr(C)]
 struct IPlugFrameVtbl {
     base: FUnknownVtbl,
@@ -982,6 +988,7 @@ unsafe extern "system" fn changes_add_data(
     c.queues[at].as_mut() as *mut ParamQueue as *mut c_void
 }
 
+#[cfg(windows)]
 #[repr(C)]
 pub(crate) struct PlugFrame {
     vtbl: *const IPlugFrameVtbl,
@@ -989,6 +996,7 @@ pub(crate) struct PlugFrame {
     on_resize: Box<dyn FnMut(i32, i32)>,
 }
 
+#[cfg(windows)]
 static FRAME_VTBL: IPlugFrameVtbl = IPlugFrameVtbl {
     base: FUnknownVtbl {
         query_interface: frame_qi,
@@ -998,6 +1006,7 @@ static FRAME_VTBL: IPlugFrameVtbl = IPlugFrameVtbl {
     resize_view: frame_resize_view,
 };
 
+#[cfg(windows)]
 impl PlugFrame {
     pub(crate) fn create(on_resize: impl FnMut(i32, i32) + 'static) -> *mut c_void {
         Box::into_raw(Box::new(Self {
@@ -1008,6 +1017,7 @@ impl PlugFrame {
     }
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn frame_qi(
     this: *mut c_void,
     iid_ptr: *const Tuid,
@@ -1032,12 +1042,14 @@ unsafe extern "system" fn frame_qi(
     }
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn frame_add_ref(this: *mut c_void) -> u32 {
     // SAFETY: `this` is a live `PlugFrame`.
     let f = unsafe { &*(this as *const PlugFrame) };
     f.refs.fetch_add(1, Ordering::Relaxed) + 1
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn frame_release(this: *mut c_void) -> u32 {
     // SAFETY: `this` is a live `PlugFrame`.
     let f = unsafe { &*(this as *const PlugFrame) };
@@ -1049,6 +1061,7 @@ unsafe extern "system" fn frame_release(this: *mut c_void) -> u32 {
     prev.saturating_sub(1)
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn frame_resize_view(
     this: *mut c_void,
     view: *mut c_void,
@@ -1600,6 +1613,7 @@ pub(crate) struct Vst3View {
     pub(crate) ptr: *mut c_void,
 }
 
+#[cfg(windows)]
 impl Vst3View {
     pub(crate) fn is_platform_supported(&self, platform: &CStr) -> bool {
         // SAFETY: `self.ptr` is a live `IPlugView`.

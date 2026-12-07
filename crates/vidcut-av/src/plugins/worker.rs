@@ -449,8 +449,6 @@ pub fn run_host_worker() -> Result<()> {
             break;
         }
     }
-    drop(editor);
-    drop(plugin);
     Ok(())
 }
 

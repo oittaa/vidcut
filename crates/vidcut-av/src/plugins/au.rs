@@ -1,6 +1,8 @@
 use vidcut_core::plugins::{PluginInfo, PluginParamInfo};
 
-use crate::error::{Error, Result};
+#[cfg(not(target_os = "macos"))]
+use crate::error::Error;
+use crate::error::Result;
 
 #[cfg(target_os = "macos")]
 mod mac {
