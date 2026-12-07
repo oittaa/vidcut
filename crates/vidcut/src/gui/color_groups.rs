@@ -240,39 +240,20 @@ impl Workspace {
         let Some(n) = &mut self.color_groups.naming else {
             return;
         };
-        let (mut open, mut ok) = (true, false);
-        let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        dialog::window(ctx, "Group Name", &mut open, |ui| {
-            let mut enter = false;
-            dialog::form(ui, "group-name-form", |ui| {
-                dialog::row(ui, "Name", |ui| {
-                    let output = egui::TextEdit::singleline(&mut n.text)
-                        .desired_width(260.0)
-                        .show(ui);
-                    let edit = output.response;
-                    if n.focus {
-                        edit.request_focus();
-                        let mut state = output.state;
-                        let all = egui::text::CCursorRange::two(
-                            egui::text::CCursor::new(0),
-                            egui::text::CCursor::new(n.text.chars().count()),
-                        );
-                        state.cursor.set_char_range(Some(all));
-                        state.store(ui.ctx(), edit.id);
-                        n.focus = false;
-                    }
-                    enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                });
-            });
-            let named = !n.text.trim().is_empty();
-            dialog::footer(ui, |ui| {
-                ok = dialog::main_button(ui, "OK", named) || (enter && named);
-                cancel |= ui.button("Cancel").clicked();
-            });
-        });
-        if !(ok || cancel || !open) {
+        let Some(ok) = dialog::name_window(
+            ctx,
+            dialog::NamePrompt {
+                title: "Group Name",
+                form_id: "group-name-form",
+                ok: "OK",
+                empty_why: None,
+            },
+            &mut n.text,
+            &mut n.focus,
+            |_, _| {},
+        ) else {
             return;
-        }
+        };
         let Some(n) = self.color_groups.naming.take() else {
             return;
         };

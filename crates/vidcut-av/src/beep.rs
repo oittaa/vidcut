@@ -22,7 +22,8 @@ pub fn sample_at(rate: u32, n: u64) -> f32 {
     }
 }
 
-pub fn onsets(mono: &[f32], threshold: f32, min_gap: usize) -> Vec<usize> {
+#[cfg(test)]
+fn onsets(mono: &[f32], threshold: f32, min_gap: usize) -> Vec<usize> {
     let mut found = Vec::new();
     let mut quiet = min_gap;
     for (i, &s) in mono.iter().enumerate() {

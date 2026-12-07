@@ -253,25 +253,6 @@ fn raw_tag(s: &str) -> Option<Raw<'_>> {
     })
 }
 
-fn attribute(rest: &str, key: &str) -> Option<String> {
-    let lower = rest.to_ascii_lowercase();
-    let wanted = format!("{key}=");
-    let mut from = 0;
-    let at = loop {
-        let i = from + lower[from..].find(&wanted)?;
-        if i == 0 || lower[..i].ends_with(char::is_whitespace) {
-            break i + wanted.len();
-        }
-        from = i + wanted.len();
-    };
-    let v = &rest[at..];
-    let value = match v.chars().next()? {
-        q @ ('"' | '\'') => v[1..].split(q).next()?,
-        _ => v.split(char::is_whitespace).next()?,
-    };
-    Some(value.to_string())
-}
-
 fn ass_place(block: &str) -> Option<Place> {
     let at = block.find("\\an")?;
     match block[at + 3..].chars().next()? {
@@ -326,7 +307,7 @@ pub fn markup(
                 ("u", false) => Some(Token::Open(Tag::U)),
                 ("u", true) => Some(Token::Close(Tag::U)),
                 ("font", false) if dialect == Dialect::Srt => {
-                    let c = attribute(tag.rest, "color").and_then(|v| color(&v));
+                    let c = crate::rich::attribute(tag.rest, "color").and_then(|v| color(&v));
                     fonts.push(c.is_some());
                     c.map(|c| Token::Open(Tag::Color(c)))
                 }
@@ -473,7 +454,7 @@ pub fn tokens(text: &str) -> Vec<Token> {
                 ("b", true) => Some(Token::Close(Tag::B)),
                 ("u", false) => Some(Token::Open(Tag::U)),
                 ("u", true) => Some(Token::Close(Tag::U)),
-                ("font", false) => attribute(tag.rest, "color")
+                ("font", false) => crate::rich::attribute(tag.rest, "color")
                     .and_then(|v| color(&v))
                     .map(|c| Token::Open(Tag::Color(c))),
                 ("font", true) => Some(Token::Close(Tag::Color(String::new()))),

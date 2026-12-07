@@ -760,7 +760,7 @@ fn least_span(param: KeyParam) -> f64 {
     }
 }
 
-fn shown_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
+fn value_affine(param: KeyParam, y: bool, f: &Frame) -> (f64, f64) {
     let ([w, h], [cw, ch]) = (f.frame, f.crop);
     match param {
         KeyParam::Position
@@ -769,18 +769,18 @@ fn shown_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
         | KeyParam::LowerPosition
             if y =>
         {
-            (0.5 - v) * h
+            (0.5, -h)
         }
-        KeyParam::PositionY => (0.5 - v) * h,
+        KeyParam::PositionY => (0.5, -h),
         KeyParam::Position
         | KeyParam::PositionX
         | KeyParam::TextPosition
         | KeyParam::UpperPosition
-        | KeyParam::LowerPosition => (v - 0.5) * w,
-        KeyParam::Anchor if y => (0.5 - v) * ch,
-        KeyParam::Anchor => (v - 0.5) * cw,
-        KeyParam::ShadowOffset | KeyParam::BackgroundCenter if y => 0.0 - v * h,
-        KeyParam::ShadowOffset | KeyParam::BackgroundCenter => v * w,
+        | KeyParam::LowerPosition => (0.5, w),
+        KeyParam::Anchor if y => (0.5, -ch),
+        KeyParam::Anchor => (0.5, cw),
+        KeyParam::ShadowOffset | KeyParam::BackgroundCenter if y => (0.0, -h),
+        KeyParam::ShadowOffset | KeyParam::BackgroundCenter => (0.0, w),
         KeyParam::Zoom
         | KeyParam::ZoomX
         | KeyParam::ZoomY
@@ -791,9 +791,9 @@ fn shown_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
         | KeyParam::Speed
         | KeyParam::ShadowOpacity
         | KeyParam::BackgroundOpacity
-        | KeyParam::TextSize => v * 100.0,
-        KeyParam::CropLeft | KeyParam::CropRight => v * cw,
-        KeyParam::CropTop | KeyParam::CropBottom => v * ch,
+        | KeyParam::TextSize => (0.0, 100.0),
+        KeyParam::CropLeft | KeyParam::CropRight => (0.0, cw),
+        KeyParam::CropTop | KeyParam::CropBottom => (0.0, ch),
         KeyParam::Volume
         | KeyParam::Pan
         | KeyParam::Rotation
@@ -813,65 +813,18 @@ fn shown_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
         | KeyParam::TextTracking
         | KeyParam::TextLineSpacing
         | KeyParam::TextOutlineSize
-        | KeyParam::Effect(_) => v,
+        | KeyParam::Effect(_) => (0.0, 1.0),
     }
 }
 
+fn shown_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
+    let (off, scale) = value_affine(param, y, f);
+    (v - off) * scale + 0.0
+}
+
 fn stored_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
-    let ([w, h], [cw, ch]) = (f.frame, f.crop);
-    match param {
-        KeyParam::Position
-        | KeyParam::TextPosition
-        | KeyParam::UpperPosition
-        | KeyParam::LowerPosition
-            if y =>
-        {
-            0.5 - v / h
-        }
-        KeyParam::PositionY => 0.5 - v / h,
-        KeyParam::Position
-        | KeyParam::PositionX
-        | KeyParam::TextPosition
-        | KeyParam::UpperPosition
-        | KeyParam::LowerPosition => v / w + 0.5,
-        KeyParam::Anchor if y => 0.5 - v / ch,
-        KeyParam::Anchor => v / cw + 0.5,
-        KeyParam::ShadowOffset | KeyParam::BackgroundCenter if y => 0.0 - v / h,
-        KeyParam::ShadowOffset | KeyParam::BackgroundCenter => v / w,
-        KeyParam::Zoom
-        | KeyParam::ZoomX
-        | KeyParam::ZoomY
-        | KeyParam::TextZoom
-        | KeyParam::UpperZoom
-        | KeyParam::LowerZoom
-        | KeyParam::Opacity
-        | KeyParam::Speed
-        | KeyParam::ShadowOpacity
-        | KeyParam::BackgroundOpacity
-        | KeyParam::TextSize => v / 100.0,
-        KeyParam::CropLeft | KeyParam::CropRight => v / cw,
-        KeyParam::CropTop | KeyParam::CropBottom => v / ch,
-        KeyParam::Volume
-        | KeyParam::Pan
-        | KeyParam::Rotation
-        | KeyParam::TextRotation
-        | KeyParam::UpperRotation
-        | KeyParam::LowerRotation
-        | KeyParam::Pitch
-        | KeyParam::Yaw
-        | KeyParam::CropSoftness
-        | KeyParam::CenterX
-        | KeyParam::CenterY
-        | KeyParam::ShadowBlur
-        | KeyParam::BackgroundOutlineWidth
-        | KeyParam::BackgroundWidth
-        | KeyParam::BackgroundHeight
-        | KeyParam::BackgroundCornerRadius
-        | KeyParam::TextTracking
-        | KeyParam::TextLineSpacing
-        | KeyParam::TextOutlineSize
-        | KeyParam::Effect(_) => v,
-    }
+    let (off, scale) = value_affine(param, y, f);
+    v / scale + off + 0.0
 }
 
 fn unit(param: KeyParam) -> &'static str {
@@ -5696,5 +5649,35 @@ mod tests {
             move_body("c1", KeyParam::Volume, &[2, 5], 3),
             json!({"clips":["c1"],"param":"volume","frames":[2,5],"by":3})
         );
+    }
+
+    #[test]
+    fn shown_and_stored_values_are_exact_inverses() {
+        let frame = Frame {
+            frame: [1920.0, 1080.0],
+            mapped: [1920.0, 1080.0],
+            crop: [1280.0, 720.0],
+        };
+        let cases = [
+            (KeyParam::Position, false, 0.75, 480.0),
+            (KeyParam::Position, true, 0.25, 270.0),
+            (KeyParam::PositionY, false, 0.25, 270.0),
+            (KeyParam::Anchor, false, 0.75, 320.0),
+            (KeyParam::Anchor, true, 0.25, 180.0),
+            (KeyParam::ShadowOffset, false, 0.1, 192.0),
+            (KeyParam::ShadowOffset, true, 0.1, -108.0),
+            (KeyParam::Zoom, false, 1.5, 150.0),
+            (KeyParam::CropLeft, false, 0.25, 320.0),
+            (KeyParam::CropTop, false, 0.25, 180.0),
+            (KeyParam::Rotation, false, 45.0, 45.0),
+        ];
+        for (param, y, stored, expected_shown) in cases {
+            let shown = shown_value(param, stored, y, &frame);
+            assert!((shown - expected_shown).abs() < 1e-9);
+            let back = stored_value(param, shown, y, &frame);
+            assert!((back - stored).abs() < 1e-9);
+        }
+        assert!(shown_value(KeyParam::ShadowOffset, 0.0, true, &frame).is_sign_positive());
+        assert!(stored_value(KeyParam::ShadowOffset, 0.0, true, &frame).is_sign_positive());
     }
 }

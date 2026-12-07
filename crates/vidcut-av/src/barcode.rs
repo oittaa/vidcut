@@ -38,7 +38,8 @@ pub fn read(luma: &[u8], width: usize, height: usize, stride: usize) -> Option<u
     read_with(width, height, |x, y| luma[y * stride + x])
 }
 
-pub fn read_packed(
+#[cfg(test)]
+fn read_packed(
     data: &[u8],
     width: usize,
     height: usize,
