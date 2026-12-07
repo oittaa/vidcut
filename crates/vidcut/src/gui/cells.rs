@@ -81,8 +81,15 @@ impl Cells {
         );
     }
 
-    pub fn show(&mut self, i: usize, p: &Project, piece: &VideoPiece, speed: f64) -> Option<Shown> {
-        let (plan, frame) = plan(p, piece)?;
+    pub fn show(
+        &mut self,
+        i: usize,
+        p: &Project,
+        colors: vidcut_core::model::TimelineSpace,
+        piece: &VideoPiece,
+        speed: f64,
+    ) -> Option<Shown> {
+        let (plan, frame) = plan(p, colors, piece)?;
         self.show_plan(i, plan, frame, speed)
     }
 
@@ -155,7 +162,11 @@ impl Drop for Cells {
     }
 }
 
-fn plan(p: &Project, piece: &VideoPiece) -> Option<(RenderPlan, i64)> {
+fn plan(
+    p: &Project,
+    colors: vidcut_core::model::TimelineSpace,
+    piece: &VideoPiece,
+) -> Option<(RenderPlan, i64)> {
     let s = &p.settings;
     let (mut plan, frame) = match piece {
         VideoPiece::Source {
@@ -191,7 +202,7 @@ fn plan(p: &Project, piece: &VideoPiece) -> Option<(RenderPlan, i64)> {
                 range: (0, 1),
                 lead: 0,
                 name: "still".into(),
-                colors: vidcut_core::render::timeline_colors(p),
+                colors,
             },
             0,
         ),
