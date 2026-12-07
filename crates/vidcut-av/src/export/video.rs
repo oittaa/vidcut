@@ -1056,6 +1056,7 @@ fn in_memory(frame: &frame::Video) -> Result<frame::Video> {
 
 type Around<'a> = (Option<&'a frame::Video>, Option<&'a frame::Video>);
 
+#[cfg(feature = "dev-tools")]
 pub(crate) fn rgb_picture(
     drawn: &mut Option<Single>,
     frame: &frame::Video,

@@ -109,6 +109,40 @@ fn guarded_out_as(
     guarded_as(gpu, (n, h, w, c), (base, stride, at), &data, half)
 }
 
+fn read_view(gpu: &Gpu, v: &View, len: usize) -> Result<Vec<f32>> {
+    if v.half {
+        let raw = gpu.read(&v.buf, 0, (len * 2) as u64)?;
+        Ok(from_halves(&raw))
+    } else {
+        let raw = gpu.read(&v.buf, 0, (len * 4) as u64)?;
+        Ok(compute::floats(&raw))
+    }
+}
+
+fn run_ops(gpu: &Gpu, basic: &Kernels, f: impl FnOnce(&mut Ops<'_, '_>)) -> Result<()> {
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        let mut ops = Ops {
+            gpu,
+            k: basic,
+            pass: &mut pass,
+        };
+        f(&mut ops);
+    }
+    gpu.flush();
+    gpu.queue.submit([enc.finish()]);
+    gpu.wait()
+}
+
+fn res_of(mode: u8, view: &View) -> Res<'_> {
+    match mode {
+        1 => Res::Before(view),
+        2 => Res::After(view),
+        _ => Res::None,
+    }
+}
+
 fn check_guarded(
     gpu: &Gpu,
     g: &Guarded,
@@ -117,13 +151,7 @@ fn check_guarded(
     label: &str,
 ) -> Result<()> {
     let v = &g.view;
-    let got: Vec<f32> = if v.half {
-        let raw = gpu.read(&v.buf, 0, (g.total * 2) as u64)?;
-        from_halves(&raw)
-    } else {
-        let raw = gpu.read(&v.buf, 0, (g.total * 4) as u64)?;
-        compute::floats(&raw)
-    };
+    let got = read_view(gpu, v, g.total)?;
     let rows = (v.n * v.h * v.w) as usize;
     let mut is_active = vec![false; g.total];
     let mut max_abs = 0.0f64;
@@ -197,27 +225,6 @@ fn act64(v: f64, act: Act, pa: f64) -> f64 {
     }
 }
 
-fn cpu_conv(
-    (n, h, w, cin): (usize, usize, usize, usize),
-    cout: usize,
-    (kh, kw, pad): (usize, usize, usize),
-    src: &[f32],
-    weights: &[f32],
-    bias: &[f32],
-    (res, res_mode, act): (Option<&[f32]>, u8, Act),
-) -> Vec<f64> {
-    cpu_conv_2d(
-        (n, h, w, cin),
-        cout,
-        (kh, kw, 1, pad as isize, 1),
-        src,
-        weights,
-        bias,
-        None,
-        (res, res_mode, act),
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 fn cpu_conv_2d(
     (n, ih, iw, cin): (usize, usize, usize, usize),
@@ -278,60 +285,245 @@ fn cpu_conv_2d(
     out
 }
 
+fn cpu_norm(
+    data: &[f32],
+    gamma: &[f32],
+    beta: &[f32],
+    (rows, c): (usize, usize),
+    eps: f64,
+) -> Vec<f64> {
+    let mut exp = vec![0.0; rows * c];
+    for r in 0..rows {
+        let row = &data[r * c..(r + 1) * c];
+        let mean = row.iter().map(|&v| f64::from(v)).sum::<f64>() / c as f64;
+        let var = row
+            .iter()
+            .map(|&v| {
+                let d = f64::from(v) - mean;
+                d * d
+            })
+            .sum::<f64>()
+            / c as f64;
+        let inv = 1.0 / (var + eps).sqrt();
+        for ch in 0..c {
+            exp[r * c + ch] =
+                (f64::from(row[ch]) - mean) * inv * f64::from(gamma[ch]) + f64::from(beta[ch]);
+        }
+    }
+    exp
+}
+
+fn cpu_pool(
+    (n, h, w, c): (usize, usize, usize, usize),
+    (k, stride, pad): (usize, usize, isize),
+    data: &[f32],
+) -> Vec<f64> {
+    let oh = ((h as isize + 2 * pad - k as isize) / stride as isize + 1) as usize;
+    let ow = ((w as isize + 2 * pad - k as isize) / stride as isize + 1) as usize;
+    let mut exp = vec![f64::NEG_INFINITY; n * oh * ow * c];
+    for b in 0..n {
+        for y in 0..oh {
+            for x in 0..ow {
+                for ch in 0..c {
+                    let mut best = f64::NEG_INFINITY;
+                    for ky in 0..k {
+                        let yy = (y * stride + ky) as isize - pad;
+                        if yy < 0 || yy >= h as isize {
+                            continue;
+                        }
+                        for kx in 0..k {
+                            let xx = (x * stride + kx) as isize - pad;
+                            if xx < 0 || xx >= w as isize {
+                                continue;
+                            }
+                            let v = data[((b * h + yy as usize) * w + xx as usize) * c + ch];
+                            best = best.max(f64::from(v));
+                        }
+                    }
+                    exp[((b * oh + y) * ow + x) * c + ch] = best;
+                }
+            }
+        }
+    }
+    exp
+}
+
+fn cpu_warp(
+    (h, w, band_h, oy, c): (usize, usize, usize, usize, usize),
+    src: &[f32],
+    flow: &[f32],
+    flip: bool,
+) -> Vec<f64> {
+    let mut exp = vec![0.0; band_h * w * c];
+    for y in 0..band_h {
+        for x in 0..w {
+            let fx = flow[(y * w + x) * 2];
+            let fy = flow[(y * w + x) * 2 + 1];
+            let gx =
+                -1.0 + 2.0 * x as f64 / (w - 1) as f64 + f64::from(fx) / ((w - 1) as f64 / 2.0);
+            let gy = -1.0
+                + 2.0 * (y + oy) as f64 / (h - 1) as f64
+                + f64::from(fy) / ((h - 1) as f64 / 2.0);
+            let sx = ((gx + 1.0) / 2.0 * (w - 1) as f64).clamp(0.0, (w - 1) as f64);
+            let sy = ((gy + 1.0) / 2.0 * (h - 1) as f64).clamp(0.0, (h - 1) as f64);
+            let x0 = sx.floor() as isize;
+            let y0 = sy.floor() as isize;
+            let lx = sx - x0 as f64;
+            let ly = sy - y0 as f64;
+            for ch in 0..c {
+                let mut v = 0.0;
+                for j in 0..4usize {
+                    let xx = x0 + (j % 2) as isize;
+                    let yy = y0 + (j / 2) as isize;
+                    let wt = if j % 2 == 1 { lx } else { 1.0 - lx }
+                        * if j / 2 == 1 { ly } else { 1.0 - ly };
+                    if xx >= 0 && yy >= 0 && xx < w as isize && yy < h as isize {
+                        let (rx, ry) = if flip {
+                            (w - 1 - xx as usize, h - 1 - yy as usize)
+                        } else {
+                            (xx as usize, yy as usize)
+                        };
+                        v += wt * f64::from(src[(ry * w + rx) * c + ch]);
+                    }
+                }
+                exp[(y * w + x) * c + ch] = v;
+            }
+        }
+    }
+    exp
+}
+
+fn pixel_shuffle_2x2(
+    (h, w, cout): (usize, usize, usize),
+    raw: &[f64],
+    res: Option<(&[f32], u8, Act)>,
+) -> Vec<f64> {
+    let (oh, ow, out_c) = (h * 2, w * 2, cout / 4);
+    let mut exp = vec![0.0; oh * ow * out_c];
+    for y in 0..h {
+        for x in 0..w {
+            for co in 0..cout {
+                let fy = y * 2 + (co % 4) / 2;
+                let fx = x * 2 + (co % 2);
+                let fc = co / 4;
+                let idx = (fy * ow + fx) * out_c + fc;
+                let mut v = raw[(y * w + x) * cout + co];
+                if let Some((res_data, res_mode, act)) = res {
+                    if res_mode == 1 {
+                        v += f64::from(res_data[idx]);
+                    }
+                    v = act64(v, act, 0.0);
+                    if res_mode == 2 {
+                        v += f64::from(res_data[idx]);
+                    }
+                }
+                exp[idx] = v;
+            }
+        }
+    }
+    exp
+}
+
+struct ConvSpec<'a> {
+    n: u32,
+    h: u32,
+    w: u32,
+    shape: Shape,
+    src_layout: (u32, u32, u32),
+    dst_layout: (u32, u32, u32),
+    in_half: bool,
+    out_half: bool,
+    weight_half: bool,
+    res_mode: u8,
+    act: Act,
+    ranges: (f32, f32, f32, f32),
+    tol: (f64, f64),
+    label: &'a str,
+}
+
+fn check_conv_2d(gpu: &Gpu, basic: &Kernels, rng: &mut Rng, spec: ConvSpec<'_>) -> Result<()> {
+    let s = spec.shape;
+    let (cin, cout, (kh, kw), stride, pad, dil) = (s.cin, s.cout, s.k, s.stride, s.pad, s.dil);
+    let oh = ((spec.h as i32 + 2 * pad.0 - (dil * (kh - 1)) as i32 - 1) / stride as i32 + 1) as u32;
+    let ow = ((spec.w as i32 + 2 * pad.1 - (dil * (kw - 1)) as i32 - 1) / stride as i32 + 1) as u32;
+    let (r_src, r_wt, r_bias, r_res) = spec.ranges;
+    let src_data = rng.vec((spec.n * spec.h * spec.w * cin) as usize, -r_src, r_src);
+    let wt_data = rng.vec((cout * cin * kh * kw) as usize, -r_wt, r_wt);
+    let bias_data = rng.vec(cout as usize, -r_bias, r_bias);
+    let alpha_data = (spec.act == Act::Prelu).then(|| rng.vec(cout as usize, 0.05, 0.35));
+    let res_data = rng.vec((spec.n * oh * ow * cout) as usize, -r_res, r_res);
+    let c = if spec.weight_half {
+        conv_f16(
+            gpu,
+            s,
+            &wt_data,
+            Some(&bias_data),
+            spec.act,
+            alpha_data.as_deref(),
+        )
+    } else {
+        conv(
+            gpu,
+            s,
+            &wt_data,
+            Some(&bias_data),
+            spec.act,
+            alpha_data.as_deref(),
+        )
+    };
+    let src_g = guarded_as(
+        gpu,
+        (spec.n, spec.h, spec.w, cin),
+        spec.src_layout,
+        &src_data,
+        spec.in_half,
+    );
+    let dst_g = guarded_out_as(gpu, (spec.n, oh, ow, cout), spec.dst_layout, spec.out_half);
+    let res_g = guarded_as(
+        gpu,
+        (spec.n, oh, ow, cout),
+        spec.dst_layout,
+        &res_data,
+        spec.out_half,
+    );
+    let res = res_of(spec.res_mode, &res_g.view);
+    run_ops(gpu, basic, |ops| {
+        ops.conv(&c, &src_g.view, &dst_g.view, res);
+    })?;
+    let exp = cpu_conv_2d(
+        (
+            spec.n as usize,
+            spec.h as usize,
+            spec.w as usize,
+            cin as usize,
+        ),
+        cout as usize,
+        (
+            kh as usize,
+            kw as usize,
+            stride as usize,
+            pad.0 as isize,
+            dil as usize,
+        ),
+        &src_data,
+        &wt_data,
+        &bias_data,
+        alpha_data.as_deref(),
+        (Some(&res_data), spec.res_mode, spec.act),
+    );
+    check_guarded(gpu, &dst_g, &exp, spec.tol, spec.label)
+}
+
 fn check_conv_case(
     gpu: &Gpu,
     basic: &Kernels,
     rng: &mut Rng,
     (m, cin, cout, kh, pad): (u32, u32, u32, u32, i32),
-    layout: ((u32, u32, u32), (u32, u32, u32)),
-    (res_mode, act, label): (u8, Act, &str),
+    (src_layout, dst_layout): ((u32, u32, u32), (u32, u32, u32)),
+    (res_mode, act, weight_half, label): (u8, Act, bool, &str),
 ) -> Result<()> {
     let (h, w) = if kh == 1 { (1, m) } else { (m, m) };
-    let pixels = (h * w) as usize;
-    let src_data = rng.vec(pixels * cin as usize, -1.5, 1.5);
-    let wt_data = rng.vec((cout * cin * kh * kh) as usize, -0.4, 0.4);
-    let bias_data = rng.vec(cout as usize, -0.5, 0.5);
-    let res_data = rng.vec(pixels * cout as usize, -0.8, 0.8);
-    let c = conv_f16(
-        gpu,
-        Shape::square(cin, cout, kh, 1, pad),
-        &wt_data,
-        Some(&bias_data),
-        act,
-        None,
-    );
-    let (s_lay, d_lay) = layout;
-    let src_g = guarded(gpu, (1, h, w, cin), s_lay, &src_data);
-    let dst_g = guarded_out(gpu, (1, h, w, cout), d_lay);
-    let res_g = guarded(gpu, (1, h, w, cout), d_lay, &res_data);
-    let res = match res_mode {
-        1 => Res::Before(&res_g.view),
-        2 => Res::After(&res_g.view),
-        _ => Res::None,
-    };
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
-        ops.conv(&c, &src_g.view, &dst_g.view, res);
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
-    let exp = cpu_conv(
-        (1, h as usize, w as usize, cin as usize),
-        cout as usize,
-        (kh as usize, kh as usize, pad as usize),
-        &src_data,
-        &wt_data,
-        &bias_data,
-        (Some(&res_data), res_mode, act),
-    );
-    let tol = if gpu.f16() {
+    let tol = if weight_half && gpu.f16() {
         if kh > 1 {
             (1.5e-2, 1.5e-2)
         } else {
@@ -340,63 +532,27 @@ fn check_conv_case(
     } else {
         (5e-4, 5e-4)
     };
-    check_guarded(gpu, &dst_g, &exp, tol, label)
-}
-
-fn check_conv_f32_case(
-    gpu: &Gpu,
-    basic: &Kernels,
-    rng: &mut Rng,
-    (m, cin, cout, kh, pad): (u32, u32, u32, u32, i32),
-    layout: ((u32, u32, u32), (u32, u32, u32)),
-    (res_mode, act, label): (u8, Act, &str),
-) -> Result<()> {
-    let (h, w) = if kh == 1 { (1, m) } else { (m, m) };
-    let pixels = (h * w) as usize;
-    let src_data = rng.vec(pixels * cin as usize, -1.5, 1.5);
-    let wt_data = rng.vec((cout * cin * kh * kh) as usize, -0.4, 0.4);
-    let bias_data = rng.vec(cout as usize, -0.5, 0.5);
-    let res_data = rng.vec(pixels * cout as usize, -0.8, 0.8);
-    let c = conv(
+    check_conv_2d(
         gpu,
-        Shape::square(cin, cout, kh, 1, pad),
-        &wt_data,
-        Some(&bias_data),
-        act,
-        None,
-    );
-    let (s_lay, d_lay) = layout;
-    let src_g = guarded(gpu, (1, h, w, cin), s_lay, &src_data);
-    let dst_g = guarded_out(gpu, (1, h, w, cout), d_lay);
-    let res_g = guarded(gpu, (1, h, w, cout), d_lay, &res_data);
-    let res = match res_mode {
-        1 => Res::Before(&res_g.view),
-        2 => Res::After(&res_g.view),
-        _ => Res::None,
-    };
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
-        ops.conv(&c, &src_g.view, &dst_g.view, res);
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
-    let exp = cpu_conv(
-        (1, h as usize, w as usize, cin as usize),
-        cout as usize,
-        (kh as usize, kh as usize, pad as usize),
-        &src_data,
-        &wt_data,
-        &bias_data,
-        (Some(&res_data), res_mode, act),
-    );
-    check_guarded(gpu, &dst_g, &exp, (5e-4, 5e-4), label)
+        basic,
+        rng,
+        ConvSpec {
+            n: 1,
+            h,
+            w,
+            shape: Shape::square(cin, cout, kh, 1, pad),
+            src_layout,
+            dst_layout,
+            in_half: false,
+            out_half: false,
+            weight_half,
+            res_mode,
+            act,
+            ranges: (1.5, 0.4, 0.5, 0.8),
+            tol,
+            label,
+        },
+    )
 }
 
 fn check_norm_case(
@@ -415,37 +571,16 @@ fn check_norm_case(
     let dst_g = guarded_out(gpu, (1, 1, rows, c), (GUARD as u32, c + 4, 0));
     let gb = gpu.upload(&bytes(&gamma));
     let bb = gpu.upload(&bytes(&beta));
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
+    run_ops(gpu, basic, |ops| {
         ops.norm(&gb, &bb, eps, &src_g.view, &dst_g.view);
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
-    let mut exp = vec![0.0; (rows * c) as usize];
-    for r in 0..rows as usize {
-        let row = &data[r * c as usize..(r + 1) * c as usize];
-        let mean = row.iter().map(|&v| f64::from(v)).sum::<f64>() / f64::from(c);
-        let var = row
-            .iter()
-            .map(|&v| {
-                let d = f64::from(v) - mean;
-                d * d
-            })
-            .sum::<f64>()
-            / f64::from(c);
-        let inv = 1.0 / (var + f64::from(eps)).sqrt();
-        for ch in 0..c as usize {
-            exp[r * c as usize + ch] =
-                (f64::from(row[ch]) - mean) * inv * f64::from(gamma[ch]) + f64::from(beta[ch]);
-        }
-    }
+    })?;
+    let exp = cpu_norm(
+        &data,
+        &gamma,
+        &beta,
+        (rows as usize, c as usize),
+        f64::from(eps),
+    );
     check_guarded(
         gpu,
         &dst_g,
@@ -561,14 +696,7 @@ fn check_attend_case(
     };
     let o_g = guarded_out(gpu, (1, 1, batches * lq, total_c), (base, stride, 0));
     let gemm = use_gemm.then(|| mk::Gemm::new(gpu, d, lk, lq.min(1024), false));
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
+    run_ops(gpu, basic, |ops| {
         if let Some(g) = &gemm {
             let head = |v: &View, len: u32, h: u32| View {
                 n: 1,
@@ -580,7 +708,7 @@ fn check_attend_case(
             };
             for h in 0..heads {
                 mk::attend_gemm(
-                    &mut ops,
+                    ops,
                     own,
                     g,
                     (
@@ -601,7 +729,7 @@ fn check_attend_case(
             };
             let rows = |view, each| mk::Rows { view, each };
             mk::attend(
-                &mut ops,
+                ops,
                 own,
                 &h,
                 rows(&q_g.view, lq * total_c),
@@ -609,10 +737,7 @@ fn check_attend_case(
                 rows(&o_g.view, lq * total_c),
             );
         }
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
+    })?;
     let exp = cpu_attend(
         (
             batches as usize,
@@ -651,36 +776,6 @@ fn cpu_rope(data: &mut [f32], turns: &[f32], rows: usize, d: usize) {
     }
 }
 
-fn check_attend_half_case(
-    gpu: &Gpu,
-    basic: &Kernels,
-    own: &mk::Kernels,
-    rng: &mut Rng,
-    (lq, lk, spatial, d): (u32, u32, u32, u32),
-) -> Result<()> {
-    check_attend_half_with(gpu, basic, own, rng, (lq, lk, spatial, d), false, false)
-}
-
-fn check_attend_half_split_case(
-    gpu: &Gpu,
-    basic: &Kernels,
-    own: &mk::Kernels,
-    rng: &mut Rng,
-    (lq, lk, spatial, d): (u32, u32, u32, u32),
-) -> Result<()> {
-    check_attend_half_with(gpu, basic, own, rng, (lq, lk, spatial, d), true, false)
-}
-
-fn check_attend_half_gemm_case(
-    gpu: &Gpu,
-    basic: &Kernels,
-    own: &mk::Kernels,
-    rng: &mut Rng,
-    (lq, lk, spatial, d): (u32, u32, u32, u32),
-) -> Result<()> {
-    check_attend_half_with(gpu, basic, own, rng, (lq, lk, spatial, d), false, true)
-}
-
 fn check_attend_half_with(
     gpu: &Gpu,
     basic: &Kernels,
@@ -715,25 +810,13 @@ fn check_attend_half_with(
     gpu.queue.write_buffer(&turns_buf, 0, &bytes(&turns));
     let split = use_split.then(|| mk::FlashSplit::new(gpu, lq, d, 5));
     let gemm = use_gemm.then(|| mk::Gemm::new(gpu, d, lk, lq.min(1024), true));
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
+    run_ops(gpu, basic, |ops| {
         if spatial > 0 {
-            mk::rope(&mut ops, own, &turns_buf, &q_g.view, lq);
-            mk::rope(&mut ops, own, &turns_buf, &k_g.view, spatial);
+            mk::rope(ops, own, &turns_buf, &q_g.view, lq);
+            mk::rope(ops, own, &turns_buf, &k_g.view, spatial);
         }
         if let Some(g) = &gemm {
-            mk::attend_gemm(
-                &mut ops,
-                own,
-                g,
-                (&q_g.view, &k_g.view, &v_g.view, &o_g.view),
-            );
+            mk::attend_gemm(ops, own, g, (&q_g.view, &k_g.view, &v_g.view, &o_g.view));
         } else {
             let h = mk::Heads {
                 batches: 1,
@@ -748,7 +831,7 @@ fn check_attend_half_with(
             };
             match &split {
                 Some(split) => mk::attend_split(
-                    &mut ops,
+                    ops,
                     own,
                     &h,
                     rows(&q_g.view, lq),
@@ -757,7 +840,7 @@ fn check_attend_half_with(
                     split,
                 ),
                 None => mk::attend(
-                    &mut ops,
+                    ops,
                     own,
                     &h,
                     rows(&q_g.view, lq),
@@ -766,10 +849,7 @@ fn check_attend_half_with(
                 ),
             }
         }
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
+    })?;
     let mut q_rot = q_data;
     let mut k_rot = k_data;
     if spatial > 0 {
@@ -806,27 +886,10 @@ fn check_scale_stride(gpu: &Gpu, basic: &Kernels, own: &mk::Kernels, rng: &mut R
     let out_bytes = (h * out_w * 3 * 4) as usize;
     let out3 = gpu.buffer(out_bytes);
     let out4 = gpu.buffer(out_bytes);
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
-        mk::scale_across(
-            &mut ops,
-            own,
-            &axis,
-            (w, h, out_w, 3),
-            (&src3, &out3),
-            false,
-        );
-        mk::scale_across(&mut ops, own, &axis, (w, h, out_w, 4), (&src4, &out4), true);
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
+    run_ops(gpu, basic, |ops| {
+        mk::scale_across(ops, own, &axis, (w, h, out_w, 3), (&src3, &out3), false);
+        mk::scale_across(ops, own, &axis, (w, h, out_w, 4), (&src4, &out4), true);
+    })?;
     let a = gpu.read(&out3, 0, out_bytes as u64)?;
     let b = gpu.read(&out4, 0, out_bytes as u64)?;
     if a != b {
@@ -858,96 +921,29 @@ fn check_conv_f16_case(
     case: Conv2dCase<'_>,
 ) -> Result<()> {
     let f16 = gpu.f16();
-    let in_half = f16 && case.in_half;
-    let out_half = f16 && case.out_half;
-    let s = &case.shape;
-    let (kh, kw) = s.k;
-    let oh = ((case.h as i32 + 2 * s.pad.0 - (s.dil * (kh - 1)) as i32 - 1) / s.stride as i32 + 1)
-        as u32;
-    let ow = ((case.w as i32 + 2 * s.pad.1 - (s.dil * (kw - 1)) as i32 - 1) / s.stride as i32 + 1)
-        as u32;
-    let src_data = rng.vec((case.n * case.h * case.w * s.cin) as usize, -1.2, 1.2);
-    let wt_data = rng.vec((s.cout * s.cin * kh * kw) as usize, -0.3, 0.3);
-    let bias_data = rng.vec(s.cout as usize, -0.4, 0.4);
-    let alpha_data = (case.act == Act::Prelu).then(|| rng.vec(s.cout as usize, 0.05, 0.35));
-    let res_data = rng.vec((case.n * oh * ow * s.cout) as usize, -0.6, 0.6);
-    let conv = conv_f16(
-        gpu,
-        Shape {
-            cin: s.cin,
-            cout: s.cout,
-            k: s.k,
-            stride: s.stride,
-            pad: s.pad,
-            dil: s.dil,
-        },
-        &wt_data,
-        Some(&bias_data),
-        case.act,
-        alpha_data.as_deref(),
-    );
     let g = GUARD as u32;
-    let src_g = guarded_as(
+    let cin = case.shape.cin;
+    check_conv_2d(
         gpu,
-        (case.n, case.h, case.w, s.cin),
-        (g, s.cin, 0),
-        &src_data,
-        in_half,
-    );
-    let dst_g = guarded_out_as(
-        gpu,
-        (case.n, oh, ow, s.cout),
-        (g, case.dst_stride, case.dst_at),
-        out_half,
-    );
-    let res_g = guarded_as(
-        gpu,
-        (case.n, oh, ow, s.cout),
-        (g, case.dst_stride, case.dst_at),
-        &res_data,
-        out_half,
-    );
-    let res = match case.res_mode {
-        1 => Res::Before(&res_g.view),
-        2 => Res::After(&res_g.view),
-        _ => Res::None,
-    };
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
-        ops.conv(&conv, &src_g.view, &dst_g.view, res);
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
-    let exp = cpu_conv_2d(
-        (
-            case.n as usize,
-            case.h as usize,
-            case.w as usize,
-            s.cin as usize,
-        ),
-        s.cout as usize,
-        (
-            kh as usize,
-            kw as usize,
-            s.stride as usize,
-            s.pad.0 as isize,
-            s.dil as usize,
-        ),
-        &src_data,
-        &wt_data,
-        &bias_data,
-        alpha_data.as_deref(),
-        (Some(&res_data), case.res_mode, case.act),
-    );
-    let tol = if f16 { (2.5e-2, 1.5e-2) } else { (5e-4, 5e-4) };
-    check_guarded(gpu, &dst_g, &exp, tol, case.label)
+        basic,
+        rng,
+        ConvSpec {
+            n: case.n,
+            h: case.h,
+            w: case.w,
+            shape: case.shape,
+            src_layout: (g, cin, 0),
+            dst_layout: (g, case.dst_stride, case.dst_at),
+            in_half: f16 && case.in_half,
+            out_half: f16 && case.out_half,
+            weight_half: true,
+            res_mode: case.res_mode,
+            act: case.act,
+            ranges: (1.2, 0.3, 0.4, 0.6),
+            tol: if f16 { (2.5e-2, 1.5e-2) } else { (5e-4, 5e-4) },
+            label: case.label,
+        },
+    )
 }
 
 fn cpu_deconv(
@@ -1024,19 +1020,9 @@ fn check_deconv_f16_case(
     let g = GUARD as u32;
     let src_g = guarded_as(gpu, (1, h, w, cin), (g, cin, 0), &src_data, half);
     let dst_g = guarded_out_as(gpu, (1, h * 2, w * 2, cout), (g, dst_stride, 0), half);
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
+    run_ops(gpu, basic, |ops| {
         ops.deconv(&dec, &src_g.view, &dst_g.view, 1);
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
+    })?;
     let exp = cpu_deconv(
         (1, h as usize, w as usize, cin as usize),
         cout as usize,
@@ -1069,19 +1055,9 @@ fn check_deconv_shuffled_f16_case(
     let (oh, ow) = (h * 4, w * 4);
     let src_g = guarded_as(gpu, (1, h, w, cin), (g, cin, 0), &src_data, in_half);
     let dst_g = guarded_out_as(gpu, (1, oh, ow, out_c), (g, out_c, 0), out_half);
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
+    run_ops(gpu, basic, |ops| {
         ops.deconv(&dec, &src_g.view, &dst_g.view, 2);
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
+    })?;
     let raw = cpu_deconv(
         (1, h as usize, w as usize, cin as usize),
         cout as usize,
@@ -1091,19 +1067,11 @@ fn check_deconv_shuffled_f16_case(
         Act::None,
         None,
     );
-    let mut exp = vec![0.0; (oh * ow * out_c) as usize];
-    let (dh, dw) = ((h * 2) as usize, (w * 2) as usize);
-    for oy in 0..dh {
-        for ox in 0..dw {
-            for co in 0..cout as usize {
-                let fy = oy * 2 + (co % 4) / 2;
-                let fx = ox * 2 + (co % 2);
-                let fc = co / 4;
-                exp[(fy * ow as usize + fx) * out_c as usize + fc] =
-                    raw[(oy * dw + ox) * cout as usize + co];
-            }
-        }
-    }
+    let exp = pixel_shuffle_2x2(
+        ((h * 2) as usize, (w * 2) as usize, cout as usize),
+        &raw,
+        None,
+    );
     let tol = if in_half {
         (2.5e-2, 1.5e-2)
     } else {
@@ -1138,24 +1106,10 @@ fn check_conv_shuffled_case(
     let src_g = guarded_as(gpu, (1, h, w, cin), (g, cin, 0), &src_data, half);
     let dst_g = guarded_out_as(gpu, (1, oh, ow, out_c), (g, out_c, 0), half);
     let res_g = guarded_as(gpu, (1, oh, ow, out_c), (g, out_c, 0), &res_data, half);
-    let res = match res_mode {
-        1 => Res::Before(&res_g.view),
-        2 => Res::After(&res_g.view),
-        _ => Res::None,
-    };
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
+    let res = res_of(res_mode, &res_g.view);
+    run_ops(gpu, basic, |ops| {
         ops.conv_shuffled(&conv, &src_g.view, &dst_g.view, res, 2);
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
+    })?;
     let raw = cpu_conv_2d(
         (1, h as usize, w as usize, cin as usize),
         cout as usize,
@@ -1166,26 +1120,11 @@ fn check_conv_shuffled_case(
         None,
         (None, 0, Act::None),
     );
-    let mut exp = vec![0.0; (oh * ow * out_c) as usize];
-    for y in 0..h as usize {
-        for x in 0..w as usize {
-            for co in 0..cout as usize {
-                let fy = y * 2 + (co % 4) / 2;
-                let fx = x * 2 + (co % 2);
-                let fc = co / 4;
-                let idx = (fy * ow as usize + fx) * out_c as usize + fc;
-                let mut v = raw[(y * w as usize + x) * cout as usize + co];
-                if res_mode == 1 {
-                    v += f64::from(res_data[idx]);
-                }
-                v = act64(v, act, 0.0);
-                if res_mode == 2 {
-                    v += f64::from(res_data[idx]);
-                }
-                exp[idx] = v;
-            }
-        }
-    }
+    let exp = pixel_shuffle_2x2(
+        (h as usize, w as usize, cout as usize),
+        &raw,
+        Some((&res_data, res_mode, act)),
+    );
     let tol = if gpu.f16() {
         (2.5e-2, 1.5e-2)
     } else {
@@ -1195,39 +1134,39 @@ fn check_conv_shuffled_case(
 }
 
 fn cpu_resize(
-    (ih, iw, oh, ow, c): (usize, usize, usize, usize, usize),
+    (n, ih, iw, oh, ow, c): (usize, usize, usize, usize, usize, usize),
     src: &[f32],
     (scy, scx): (f64, f64),
     (mul, mulc): (f64, usize),
     nearest: bool,
 ) -> Vec<f64> {
-    let mut out = vec![0.0; oh * ow * c];
-    for y in 0..oh {
-        for x in 0..ow {
-            for ch in 0..c {
-                let mut v = if nearest {
-                    let ny = ((y as f64 * scy) as usize).min(ih - 1);
-                    let nx = ((x as f64 * scx) as usize).min(iw - 1);
-                    f64::from(src[(ny * iw + nx) * c + ch])
-                } else {
-                    let fy = ((y as f64 + 0.5) * scy - 0.5).max(0.0);
-                    let fx = ((x as f64 + 0.5) * scx - 0.5).max(0.0);
-                    let y0 = (fy.floor() as usize).min(ih - 1);
-                    let x0 = (fx.floor() as usize).min(iw - 1);
-                    let y1 = (y0 + 1).min(ih - 1);
-                    let x1 = (x0 + 1).min(iw - 1);
-                    let ly = fy - y0 as f64;
-                    let lx = fx - x0 as f64;
-                    let a = f64::from(src[(y0 * iw + x0) * c + ch]);
-                    let b = f64::from(src[(y0 * iw + x1) * c + ch]);
-                    let cc = f64::from(src[(y1 * iw + x0) * c + ch]);
-                    let d = f64::from(src[(y1 * iw + x1) * c + ch]);
-                    (1.0 - ly) * ((1.0 - lx) * a + lx * b) + ly * ((1.0 - lx) * cc + lx * d)
-                };
-                if ch < mulc {
-                    v *= mul;
+    let mut out = vec![0.0; n * oh * ow * c];
+    for b in 0..n {
+        for y in 0..oh {
+            for x in 0..ow {
+                for ch in 0..c {
+                    let mut v = if nearest {
+                        let ny = ((y as f64 * scy) as usize).min(ih - 1);
+                        let nx = ((x as f64 * scx) as usize).min(iw - 1);
+                        f64::from(src[((b * ih + ny) * iw + nx) * c + ch])
+                    } else {
+                        let fy = ((y as f64 + 0.5) * scy - 0.5).max(0.0);
+                        let fx = ((x as f64 + 0.5) * scx - 0.5).max(0.0);
+                        let y0 = (fy.floor() as usize).min(ih - 1);
+                        let x0 = (fx.floor() as usize).min(iw - 1);
+                        let y1 = (y0 + 1).min(ih - 1);
+                        let x1 = (x0 + 1).min(iw - 1);
+                        let ly = fy - y0 as f64;
+                        let lx = fx - x0 as f64;
+                        let at = |yy, xx| f64::from(src[((b * ih + yy) * iw + xx) * c + ch]);
+                        (1.0 - ly) * ((1.0 - lx) * at(y0, x0) + lx * at(y0, x1))
+                            + ly * ((1.0 - lx) * at(y1, x0) + lx * at(y1, x1))
+                    };
+                    if ch < mulc {
+                        v *= mul;
+                    }
+                    out[((b * oh + y) * ow + x) * c + ch] = v;
                 }
-                out[(y * ow + x) * c + ch] = v;
             }
         }
     }
@@ -1250,6 +1189,7 @@ fn check_resize_cases(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
         let mul = if nearest { 1.0 } else { 0.5 };
         let exp = cpu_resize(
             (
+                1,
                 ih as usize,
                 iw as usize,
                 oh as usize,
@@ -1264,23 +1204,13 @@ fn check_resize_cases(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
         for (in_h, out_h) in [(false, false), (false, half), (half, false), (half, half)] {
             let src_g = guarded_as(gpu, (1, ih, iw, c), (g, c, 0), &src_data, in_h);
             let dst_g = guarded_out_as(gpu, (1, oh, ow, c), (g, dst_stride, dst_at), out_h);
-            let mut enc = gpu.device.create_command_encoder(&Default::default());
-            {
-                let mut pass = enc.begin_compute_pass(&Default::default());
-                let mut ops = Ops {
-                    gpu,
-                    k: basic,
-                    pass: &mut pass,
-                };
+            run_ops(gpu, basic, |ops| {
                 if nearest {
                     ops.nearest(&src_g.view, &dst_g.view);
                 } else {
                     ops.resize(&src_g.view, &dst_g.view, (scy, scx), mul, mulc);
                 }
-            }
-            gpu.flush();
-            gpu.queue.submit([enc.finish()]);
-            gpu.wait()?;
+            })?;
             let tol = if in_h || out_h {
                 (4e-3, 4e-3)
             } else {
@@ -1314,19 +1244,9 @@ fn check_dwconv_case(
     let dst_g = guarded_out_as(gpu, (1, h, w, c), (g, c, 0), half);
     let wb = gpu.upload(&bytes(&wt_data));
     let bb = gpu.upload(&bytes(&bias_data));
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
+    run_ops(gpu, basic, |ops| {
         ops.dwconv(&wb, &bb, 3, Act::Gelu, &src_g.view, &dst_g.view);
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
+    })?;
     let mut exp = vec![0.0; (h * w * c) as usize];
     for y in 0..h as usize {
         for x in 0..w as usize {
@@ -1364,19 +1284,9 @@ fn check_half_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
     for (in_h, out_h) in [(false, false), (false, half), (half, false), (half, half)] {
         let src_g = guarded_as(gpu, (2, h, w, c), (g, c, 0), &src_data, in_h);
         let dst_g = guarded_out_as(gpu, (2, h, w, c), (g, c, 0), out_h);
-        let mut enc = gpu.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_compute_pass(&Default::default());
-            let mut ops = Ops {
-                gpu,
-                k: basic,
-                pass: &mut pass,
-            };
+        run_ops(gpu, basic, |ops| {
             ops.copy(&src_g.view, &dst_g.view, 0.75, -0.1, Act::None);
-        }
-        gpu.flush();
-        gpu.queue.submit([enc.finish()]);
-        gpu.wait()?;
+        })?;
         let exp: Vec<f64> = src_data
             .iter()
             .map(|&v| f64::from(v) * 0.75 - 0.1)
@@ -1391,19 +1301,9 @@ fn check_half_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
     let raw_data = rng.vec((2 * h * w * 3) as usize, -0.8, 2.4);
     let raw_g = guarded(gpu, (2, h, w, 3), (g, 3, 0), &raw_data);
     let turned_g = guarded_out(gpu, (2, h, w, 3), (g, 3, 0));
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
+    run_ops(gpu, basic, |ops| {
         ops.copy_turned(&raw_g.view, &turned_g.view, true, true);
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
+    })?;
     let mut turned_exp = vec![0.0; (2 * h * w * 3) as usize];
     for b in 0..2usize {
         for y in 0..h as usize {
@@ -1426,52 +1326,15 @@ fn check_half_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
     let hdr_src = rng.vec((h * w * 3) as usize, -0.6, 3.4);
     let hdr_g = guarded(gpu, (1, h, w, 3), (g, 3, 0), &hdr_src);
     let warp_out = guarded_out(gpu, (1, band_h, w, 3), (g, 3, 0));
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
+    run_ops(gpu, basic, |ops| {
         ops.warp_at_turned(&hdr_g.view, &flow_g.view, &warp_out.view, oy, true);
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
-    let mut warp_exp = vec![0.0; (band_h * w * 3) as usize];
-    for y in 0..band_h as usize {
-        for x in 0..w as usize {
-            let fx = flow_data[(y * w as usize + x) * 2];
-            let fy = flow_data[(y * w as usize + x) * 2 + 1];
-            let gx =
-                -1.0 + 2.0 * x as f64 / (w - 1) as f64 + f64::from(fx) / ((w - 1) as f64 / 2.0);
-            let gy = -1.0
-                + 2.0 * (y + oy as usize) as f64 / (h - 1) as f64
-                + f64::from(fy) / ((h - 1) as f64 / 2.0);
-            let sx = ((gx + 1.0) / 2.0 * (w - 1) as f64).clamp(0.0, (w - 1) as f64);
-            let sy = ((gy + 1.0) / 2.0 * (h - 1) as f64).clamp(0.0, (h - 1) as f64);
-            let x0 = sx.floor() as isize;
-            let y0 = sy.floor() as isize;
-            let lx = sx - x0 as f64;
-            let ly = sy - y0 as f64;
-            for ch in 0..3usize {
-                let mut v = 0.0;
-                for j in 0..4usize {
-                    let xx = x0 + (j % 2) as isize;
-                    let yy = y0 + (j / 2) as isize;
-                    let wt = if j % 2 == 1 { lx } else { 1.0 - lx }
-                        * if j / 2 == 1 { ly } else { 1.0 - ly };
-                    if xx >= 0 && yy >= 0 && xx < w as isize && yy < h as isize {
-                        let rx = w as usize - 1 - xx as usize;
-                        let ry = h as usize - 1 - yy as usize;
-                        v += wt * f64::from(hdr_src[(ry * w as usize + rx) * 3 + ch]);
-                    }
-                }
-                warp_exp[(y * w as usize + x) * 3 + ch] = v;
-            }
-        }
-    }
+    })?;
+    let warp_exp = cpu_warp(
+        (h as usize, w as usize, band_h as usize, oy as usize, 3),
+        &hdr_src,
+        &flow_data,
+        true,
+    );
     check_guarded(
         gpu,
         &warp_out,
@@ -1484,56 +1347,22 @@ fn check_half_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
     let feat_g = guarded_as(gpu, (1, h, w, feat_c), (g, feat_c, 0), &feat_src, half);
     let warp_a = guarded_out_as(gpu, (1, band_h, w, feat_c), (g, feat_c + 8, 4), half);
     let warp_u = guarded_out_as(gpu, (1, band_h, w, feat_c), (g, 48, 17), half);
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
+    run_ops(gpu, basic, |ops| {
         ops.warp_at(&feat_g.view, &flow_g.view, &warp_a.view, oy);
         ops.warp_at(&feat_g.view, &flow_g.view, &warp_u.view, oy);
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
-    let mut feat_exp = vec![0.0; (band_h * w * feat_c) as usize];
-    for y in 0..band_h as usize {
-        for x in 0..w as usize {
-            let fx = flow_data[(y * w as usize + x) * 2];
-            let fy = flow_data[(y * w as usize + x) * 2 + 1];
-            let gx =
-                -1.0 + 2.0 * x as f64 / (w - 1) as f64 + f64::from(fx) / ((w - 1) as f64 / 2.0);
-            let gy = -1.0
-                + 2.0 * (y + oy as usize) as f64 / (h - 1) as f64
-                + f64::from(fy) / ((h - 1) as f64 / 2.0);
-            let sx = ((gx + 1.0) / 2.0 * (w - 1) as f64).clamp(0.0, (w - 1) as f64);
-            let sy = ((gy + 1.0) / 2.0 * (h - 1) as f64).clamp(0.0, (h - 1) as f64);
-            let x0 = sx.floor() as isize;
-            let y0 = sy.floor() as isize;
-            let lx = sx - x0 as f64;
-            let ly = sy - y0 as f64;
-            for ch in 0..feat_c as usize {
-                let mut v = 0.0;
-                for j in 0..4usize {
-                    let xx = x0 + (j % 2) as isize;
-                    let yy = y0 + (j / 2) as isize;
-                    let wt = if j % 2 == 1 { lx } else { 1.0 - lx }
-                        * if j / 2 == 1 { ly } else { 1.0 - ly };
-                    if xx >= 0 && yy >= 0 && xx < w as isize && yy < h as isize {
-                        v += wt
-                            * f64::from(
-                                feat_src[(yy as usize * w as usize + xx as usize)
-                                    * feat_c as usize
-                                    + ch],
-                            );
-                    }
-                }
-                feat_exp[(y * w as usize + x) * feat_c as usize + ch] = v;
-            }
-        }
-    }
+    })?;
+    let feat_exp = cpu_warp(
+        (
+            h as usize,
+            w as usize,
+            band_h as usize,
+            oy as usize,
+            feat_c as usize,
+        ),
+        &feat_src,
+        &flow_data,
+        false,
+    );
     let wtol = if half { (4e-3, 4e-3) } else { (2e-4, 2e-4) };
     check_guarded(gpu, &warp_a, &feat_exp, wtol, "warp4 aligned")?;
     check_guarded(gpu, &warp_u, &feat_exp, wtol, "warp4 unaligned dst")?;
@@ -1553,21 +1382,14 @@ fn check_half_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
         let psrc = guarded_as(gpu, (1, 4, 4, 16), (g, 16, 0), &pool_in, true);
         let pdst = guarded_out_as(gpu, (1, 2, 2, 16), (g, 16, 0), true);
         let near_dst = guarded_out_as(gpu, (1, 4, 4, 16), (g, 16, 0), true);
-        let norm_in = rng.vec((6 * 256) as usize, -2.0, 2.0);
+        let norm_in = rng.vec(6 * 256, -2.0, 2.0);
         let gamma = rng.vec(256, 0.5, 1.5);
         let beta = rng.vec(256, -0.5, 0.5);
         let nsrc = guarded_as(gpu, (1, 1, 6, 256), (g, 260, 0), &norm_in, true);
         let ndst = guarded_out_as(gpu, (1, 1, 6, 256), (g, 260, 0), true);
         let gb = gpu.upload(&bytes(&gamma));
         let bb = gpu.upload(&bytes(&beta));
-        let mut enc = gpu.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_compute_pass(&Default::default());
-            let mut ops = Ops {
-                gpu,
-                k: basic,
-                pass: &mut pass,
-            };
+        run_ops(gpu, basic, |ops| {
             ops.fill(&fill_g.view, 0.25);
             ops.combine(&a_g.view, &b_g.view, &comb_g.view, 1.0, -1.0);
             ops.add(&b_g.view, &add_g.view);
@@ -1575,10 +1397,7 @@ fn check_half_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
             ops.pool(&psrc.view, &pdst.view, 2, 2, 0);
             ops.nearest(&pdst.view, &near_dst.view);
             ops.norm(&gb, &bb, 1e-6, &nsrc.view, &ndst.view);
-        }
-        gpu.flush();
-        gpu.queue.submit([enc.finish()]);
-        gpu.wait()?;
+        })?;
         check_guarded(
             gpu,
             &fill_g,
@@ -1604,22 +1423,7 @@ fn check_half_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
             .map(|(&a, &b)| f64::from(a) + f64::from(b))
             .collect();
         check_guarded(gpu, &add_ua, &add_u_exp, (3e-3, 3e-3), "add scalar f16")?;
-        let mut pool_exp = vec![0.0; 2 * 2 * 16];
-        for y in 0..2usize {
-            for x in 0..2usize {
-                for ch in 0..16usize {
-                    let mut m = f64::NEG_INFINITY;
-                    for dy in 0..2usize {
-                        for dx in 0..2usize {
-                            m = m.max(f64::from(
-                                pool_in[((y * 2 + dy) * 4 + (x * 2 + dx)) * 16 + ch],
-                            ));
-                        }
-                    }
-                    pool_exp[(y * 2 + x) * 16 + ch] = m;
-                }
-            }
-        }
+        let pool_exp = cpu_pool((1, 4, 4, 16), (2, 2, 0), &pool_in);
         check_guarded(gpu, &pdst, &pool_exp, (3e-3, 3e-3), "pool4 f16")?;
         let mut near_exp = vec![0.0; 4 * 4 * 16];
         for y in 0..4usize {
@@ -1631,21 +1435,7 @@ fn check_half_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
         }
         check_guarded(gpu, &near_dst, &near_exp, (3e-3, 3e-3), "nearest f16")?;
         check_deconv2_res_half(gpu, basic, rng)?;
-        let mut norm_exp = vec![0.0; 6 * 256];
-        for r in 0..6usize {
-            let row = &norm_in[r * 256..(r + 1) * 256];
-            let mean = row.iter().map(|&v| f64::from(v)).sum::<f64>() / 256.0;
-            let var = row
-                .iter()
-                .map(|&v| (f64::from(v) - mean).powi(2))
-                .sum::<f64>()
-                / 256.0;
-            let inv = 1.0 / (var + 1e-6).sqrt();
-            for ch in 0..256usize {
-                norm_exp[r * 256 + ch] =
-                    (f64::from(row[ch]) - mean) * inv * f64::from(gamma[ch]) + f64::from(beta[ch]);
-            }
-        }
+        let norm_exp = cpu_norm(&norm_in, &gamma, &beta, (6, 256), 1e-6);
         check_guarded(gpu, &ndst, &norm_exp, (6e-3, 6e-3), "norm f16 c=256")?;
         check_ema_window_attend_half(gpu, basic, rng)?;
     }
@@ -1667,47 +1457,14 @@ fn check_analysis_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
             let data = rng.vec((2 * h * w * c) as usize, -2.5, 2.5);
             let src = guarded_as(gpu, (2, h, w, c), (g, c, 0), &data, half);
             let dst = guarded_out_as(gpu, (2, oh, ow, c), (g, stride_dst, at_dst), half);
-            let mut enc = gpu.device.create_command_encoder(&Default::default());
-            {
-                let mut pass = enc.begin_compute_pass(&Default::default());
-                let mut ops = Ops {
-                    gpu,
-                    k: basic,
-                    pass: &mut pass,
-                };
+            run_ops(gpu, basic, |ops| {
                 ops.pool(&src.view, &dst.view, k, stride, pad);
-            }
-            gpu.flush();
-            gpu.queue.submit([enc.finish()]);
-            gpu.wait()?;
-            let mut exp = vec![f64::NEG_INFINITY; (2 * oh * ow * c) as usize];
-            for b in 0..2usize {
-                for y in 0..oh as usize {
-                    for x in 0..ow as usize {
-                        for ch in 0..c as usize {
-                            let mut best = f64::NEG_INFINITY;
-                            for ky in 0..k as usize {
-                                let yy = (y * stride as usize + ky) as isize - pad as isize;
-                                if yy < 0 || yy >= h as isize {
-                                    continue;
-                                }
-                                for kx in 0..k as usize {
-                                    let xx = (x * stride as usize + kx) as isize - pad as isize;
-                                    if xx < 0 || xx >= w as isize {
-                                        continue;
-                                    }
-                                    let v = data[((b * h as usize + yy as usize) * w as usize
-                                        + xx as usize)
-                                        * c as usize
-                                        + ch];
-                                    best = best.max(f64::from(v));
-                                }
-                            }
-                            exp[((b * oh as usize + y) * ow as usize + x) * c as usize + ch] = best;
-                        }
-                    }
-                }
-            }
+            })?;
+            let exp = cpu_pool(
+                (2, h as usize, w as usize, c as usize),
+                (k as usize, stride as usize, pad as isize),
+                &data,
+            );
             check_guarded(
                 gpu,
                 &dst,
@@ -1730,62 +1487,27 @@ fn check_analysis_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
             let dst = guarded_out_as(gpu, (2, dh, dw, c), (g, dst_stride, dst_at), half);
             let scy = sh as f32 / dh as f32;
             let scx = sw as f32 / dw as f32;
-            let mut enc = gpu.device.create_command_encoder(&Default::default());
-            {
-                let mut pass = enc.begin_compute_pass(&Default::default());
-                let mut ops = Ops {
-                    gpu,
-                    k: basic,
-                    pass: &mut pass,
-                };
+            run_ops(gpu, basic, |ops| {
                 if nearest {
                     ops.nearest(&src.view, &dst.view);
                 } else {
                     ops.resize(&src.view, &dst.view, (scy, scx), mul, mulc);
                 }
-            }
-            gpu.flush();
-            gpu.queue.submit([enc.finish()]);
-            gpu.wait()?;
-            let mut exp = vec![0.0; (2 * dh * dw * c) as usize];
-            for b in 0..2usize {
-                for y in 0..dh as usize {
-                    for x in 0..dw as usize {
-                        for ch in 0..c as usize {
-                            let mut v = if nearest {
-                                let ny = ((y as f32 * scy) as usize).min(sh as usize - 1);
-                                let nx = ((x as f32 * scx) as usize).min(sw as usize - 1);
-                                f64::from(
-                                    data[((b * sh as usize + ny) * sw as usize + nx) * c as usize
-                                        + ch],
-                                )
-                            } else {
-                                let fy = ((y as f32 + 0.5) * scy - 0.5).max(0.0);
-                                let fx = ((x as f32 + 0.5) * scx - 0.5).max(0.0);
-                                let y0 = (fy.floor() as usize).min(sh as usize - 1);
-                                let x0 = (fx.floor() as usize).min(sw as usize - 1);
-                                let y1 = (y0 + 1).min(sh as usize - 1);
-                                let x1 = (x0 + 1).min(sw as usize - 1);
-                                let ly = f64::from(fy - y0 as f32);
-                                let lx = f64::from(fx - x0 as f32);
-                                let at = |yy, xx| {
-                                    f64::from(
-                                        data[((b * sh as usize + yy) * sw as usize + xx)
-                                            * c as usize
-                                            + ch],
-                                    )
-                                };
-                                (1.0 - ly) * ((1.0 - lx) * at(y0, x0) + lx * at(y0, x1))
-                                    + ly * ((1.0 - lx) * at(y1, x0) + lx * at(y1, x1))
-                            };
-                            if (ch as u32) < mulc {
-                                v *= f64::from(mul);
-                            }
-                            exp[((b * dh as usize + y) * dw as usize + x) * c as usize + ch] = v;
-                        }
-                    }
-                }
-            }
+            })?;
+            let exp = cpu_resize(
+                (
+                    2,
+                    sh as usize,
+                    sw as usize,
+                    dh as usize,
+                    dw as usize,
+                    c as usize,
+                ),
+                &data,
+                (f64::from(scy), f64::from(scx)),
+                (f64::from(mul), mulc as usize),
+                nearest,
+            );
             check_guarded(
                 gpu,
                 &dst,
@@ -1801,19 +1523,9 @@ fn check_analysis_ops(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
             let b_data = rng.vec((2 * h * w * c) as usize, -1.5, 1.5);
             let a = guarded_as(gpu, (2, h, w, c), (g, stride, at), &a_data, half);
             let b = guarded_as(gpu, (2, h, w, c), (g, stride, at), &b_data, half);
-            let mut enc = gpu.device.create_command_encoder(&Default::default());
-            {
-                let mut pass = enc.begin_compute_pass(&Default::default());
-                let mut ops = Ops {
-                    gpu,
-                    k: basic,
-                    pass: &mut pass,
-                };
+            run_ops(gpu, basic, |ops| {
                 ops.add(&a.view, &b.view);
-            }
-            gpu.flush();
-            gpu.queue.submit([enc.finish()]);
-            gpu.wait()?;
+            })?;
             let exp: Vec<f64> = a_data
                 .iter()
                 .zip(&b_data)
@@ -1915,24 +1627,10 @@ fn check_wino_f16(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<()> {
         let tiles = ops::WINO as u32 * n * h.div_ceil(4) * w.div_ceil(4);
         let v = tensor_half(gpu, 1, 1, 1, tiles * cin);
         let m = tensor(gpu, 1, 1, 1, tiles * cout);
-        let res = match res_mode {
-            1 => Res::Before(&res_g.view),
-            2 => Res::After(&res_g.view),
-            _ => Res::None,
-        };
-        let mut enc = gpu.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_compute_pass(&Default::default());
-            let mut o = Ops {
-                gpu,
-                k: basic,
-                pass: &mut pass,
-            };
+        let res = res_of(res_mode, &res_g.view);
+        run_ops(gpu, basic, |o| {
             o.layer(&l, &src.view, &dst.view, res, (&v, &m));
-        }
-        gpu.flush();
-        gpu.queue.submit([enc.finish()]);
-        gpu.wait()?;
+        })?;
         let exp = cpu_conv_2d(
             (n as usize, h as usize, w as usize, cin as usize),
             cout as usize,
@@ -1969,36 +1667,20 @@ fn check_ema_window_attend_half(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Re
         let ce = guarded_out_as(gpu, (1, 1, tokens, cm), (0, cm, 0), half);
         let xo = guarded_out_as(gpu, (1, 1, tokens, c), (0, c, 0), half);
         let cr = guarded_out_as(gpu, (1, 1, tokens, cm), (0, cm, 0), half);
-        let mut enc = gpu.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_compute_pass(&Default::default());
-            let mut ops = Ops {
-                gpu,
-                k: basic,
-                pass: &mut pass,
-            };
+        run_ops(gpu, basic, |ops| {
             ops.windows(&grid, &x.view, &win.view);
             ops.unwindows(&grid, &win.view, &back.view);
             ops.cor(&grid, (10, 12), 2, &cwb, &cbb, &ce.view);
             ops.attend(
                 &grid, heads, &q.view, &kv.view, &ce.view, &xo.view, &cr.view,
             );
-        }
-        gpu.flush();
-        gpu.queue.submit([enc.finish()]);
-        gpu.wait()?;
-        let read_vec = |g: &Guarded| -> Result<Vec<f32>> {
-            let n = (g.view.n * g.view.h * g.view.w * g.view.c) as usize;
-            if g.view.half {
-                let raw = gpu.read(&g.view.buf, 0, (n * 2) as u64)?;
-                Ok(from_halves(&raw))
-            } else {
-                Ok(compute::floats(&gpu.read(
-                    &g.view.buf,
-                    0,
-                    (n * 4) as u64,
-                )?))
-            }
+        })?;
+        let read_vec = |g: &Guarded| {
+            read_view(
+                gpu,
+                &g.view,
+                (g.view.n * g.view.h * g.view.w * g.view.c) as usize,
+            )
         };
         Ok((read_vec(&back)?, read_vec(&xo)?, read_vec(&cr)?))
     };
@@ -2049,19 +1731,9 @@ fn check_deconv2_res_half(gpu: &Gpu, basic: &Kernels, rng: &mut Rng) -> Result<(
     let src_g = guarded_as(gpu, (1, h, w, cin), (g, cin, 0), &src_data, true);
     let res_g = guarded_as(gpu, (1, h * 2, w * 2, cout), (g, cout, 0), &res_data, true);
     let dst_g = guarded_out_as(gpu, (1, h * 2, w * 2, cout), (g, cout, 0), true);
-    let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        let mut ops = Ops {
-            gpu,
-            k: basic,
-            pass: &mut pass,
-        };
+    run_ops(gpu, basic, |ops| {
         ops.deconv_res(&dec, &src_g.view, &dst_g.view, Res::Before(&res_g.view));
-    }
-    gpu.flush();
-    gpu.queue.submit([enc.finish()]);
-    gpu.wait()?;
+    })?;
     let mut exp = vec![0.0; (h * 2 * w * 2 * cout) as usize];
     for iy in 0..h as usize {
         for ix in 0..w as usize {
@@ -2104,9 +1776,9 @@ pub fn run_all() -> Result<()> {
         (256, 576, 1152, 1, 0),
         (17, 64, 64, 3, 1),
     ];
+    let g = GUARD as u32;
     for (i, &shape) in conv_shapes.iter().enumerate() {
         let (m, cin, cout, kh, pad) = shape;
-        let g = GUARD as u32;
         let layouts = [
             ((g, cin, 0), (g, cout, 0)),
             ((g, cin + 8, 4), (g, cout + 8, 4)),
@@ -2128,6 +1800,7 @@ pub fn run_all() -> Result<()> {
                 (
                     res_mode,
                     act,
+                    true,
                     &format!(
                         "conv m={m} k={cin} n={cout} kh={kh} layout={li} res={res_mode} act={act:?}"
                     ),
@@ -2135,30 +1808,25 @@ pub fn run_all() -> Result<()> {
             )?;
         }
     }
-    check_conv_case(
-        &gpu,
-        &basic,
-        &mut rng,
-        (19, 12, 12, 1, 0),
-        ((GUARD as u32 + 2, 15, 1), (GUARD as u32 + 2, 15, 1)),
-        (1, Act::Gelu, "conv unaligned"),
-    )?;
-    check_conv_f32_case(
-        &gpu,
-        &basic,
-        &mut rng,
-        (64, 64, 64, 1, 0),
-        ((GUARD as u32, 64, 0), (GUARD as u32, 64, 0)),
-        (2, Act::Gelu, "conv4 f32"),
-    )?;
-    check_conv_f32_case(
-        &gpu,
-        &basic,
-        &mut rng,
-        (19, 12, 12, 1, 0),
-        ((GUARD as u32 + 2, 15, 1), (GUARD as u32 + 2, 15, 1)),
-        (1, Act::Gelu, "conv f32 unaligned"),
-    )?;
+    for (dims, layout, cfg) in [
+        (
+            (19, 12, 12, 1, 0),
+            ((g + 2, 15, 1), (g + 2, 15, 1)),
+            (1, Act::Gelu, true, "conv unaligned"),
+        ),
+        (
+            (64, 64, 64, 1, 0),
+            ((g, 64, 0), (g, 64, 0)),
+            (2, Act::Gelu, false, "conv4 f32"),
+        ),
+        (
+            (19, 12, 12, 1, 0),
+            ((g + 2, 15, 1), (g + 2, 15, 1)),
+            (1, Act::Gelu, false, "conv f32 unaligned"),
+        ),
+    ] {
+        check_conv_case(&gpu, &basic, &mut rng, dims, layout, cfg)?;
+    }
     println!(
         "kernel_check: conv passed ({} shapes + unaligned + f32)",
         conv_shapes.len()
@@ -2179,118 +1847,42 @@ pub fn run_all() -> Result<()> {
     }
     println!("kernel_check: norm passed ({} channels)", norm_cs.len());
 
-    check_attend_case(
-        &gpu,
-        &basic,
-        &own,
-        &mut rng,
-        (4, 16, 64, 2, 16),
-        false,
-        false,
-    )?;
-    check_attend_case(
-        &gpu,
-        &basic,
-        &own,
-        &mut rng,
-        (2, 64, 256, 2, 72),
-        false,
-        false,
-    )?;
-    check_attend_case(
-        &gpu,
-        &basic,
-        &own,
-        &mut rng,
-        (2, 64, 196, 1, 96),
-        false,
-        false,
-    )?;
-    check_attend_case(
-        &gpu,
-        &basic,
-        &own,
-        &mut rng,
-        (1, 40, 64, 2, 64),
-        false,
-        false,
-    )?;
-    check_attend_case(
-        &gpu,
-        &basic,
-        &own,
-        &mut rng,
-        (1, 67, 131, 2, 72),
-        false,
-        false,
-    )?;
-    check_attend_case(
-        &gpu,
-        &basic,
-        &own,
-        &mut rng,
-        (1, 67, 260, 2, 64),
-        false,
-        false,
-    )?;
-    check_attend_case(
-        &gpu,
-        &basic,
-        &own,
-        &mut rng,
-        (2, 64, 196, 2, 96),
-        false,
-        false,
-    )?;
-    if mk::flash_fits(&gpu, 256) || mk::attend_fits_gpu(&gpu, 256, 128) {
-        check_attend_case(
-            &gpu,
-            &basic,
-            &own,
-            &mut rng,
-            (1, 128, 300, 1, 256),
-            false,
-            false,
-        )?;
+    let attend_cases = [
+        ((4, 16, 64, 2, 16), false, false, false),
+        ((2, 64, 256, 2, 72), false, false, false),
+        ((2, 64, 196, 1, 96), false, false, false),
+        ((1, 40, 64, 2, 64), false, false, false),
+        ((1, 67, 131, 2, 72), false, false, false),
+        ((1, 67, 260, 2, 64), false, false, false),
+        ((2, 64, 196, 2, 96), false, false, false),
+        ((1, 128, 300, 1, 256), false, false, true),
+        ((1, 128, 128, 2, 72), true, false, false),
+        ((1, 128, 300, 1, 256), true, false, false),
+        ((1, 128, 300, 1, 256), true, true, false),
+    ];
+    for (dims, use_gemm, packed, check_fit) in attend_cases {
+        if check_fit && !mk::flash_fits(&gpu, dims.4) && !mk::attend_fits_gpu(&gpu, dims.4, dims.1)
+        {
+            continue;
+        }
+        check_attend_case(&gpu, &basic, &own, &mut rng, dims, use_gemm, packed)?;
     }
-    check_attend_case(
-        &gpu,
-        &basic,
-        &own,
-        &mut rng,
-        (1, 128, 128, 2, 72),
-        true,
-        false,
-    )?;
-    check_attend_case(
-        &gpu,
-        &basic,
-        &own,
-        &mut rng,
-        (1, 128, 300, 1, 256),
-        true,
-        false,
-    )?;
-    check_attend_case(
-        &gpu,
-        &basic,
-        &own,
-        &mut rng,
-        (1, 128, 300, 1, 256),
-        true,
-        true,
-    )?;
-    check_attend_half_case(&gpu, &basic, &own, &mut rng, (16, 64, 0, 16))?;
-    check_attend_half_case(&gpu, &basic, &own, &mut rng, (64, 64, 0, 56))?;
-    check_attend_half_case(&gpu, &basic, &own, &mut rng, (67, 260, 200, 64))?;
-    check_attend_half_case(&gpu, &basic, &own, &mut rng, (64, 196, 0, 72))?;
-    check_attend_half_case(&gpu, &basic, &own, &mut rng, (64, 196, 0, 96))?;
-    check_attend_half_case(&gpu, &basic, &own, &mut rng, (128, 300, 256, 256))?;
-    check_attend_half_case(&gpu, &basic, &own, &mut rng, (67, 300, 256, 256))?;
-    check_attend_half_case(&gpu, &basic, &own, &mut rng, (35, 149, 128, 256))?;
-    check_attend_half_split_case(&gpu, &basic, &own, &mut rng, (67, 5000, 4096, 256))?;
-    check_attend_half_split_case(&gpu, &basic, &own, &mut rng, (67, 11000, 4096, 256))?;
-    check_attend_half_gemm_case(&gpu, &basic, &own, &mut rng, (64, 192, 128, 256))?;
+    let attend_half_cases = [
+        ((16, 64, 0, 16), false, false),
+        ((64, 64, 0, 56), false, false),
+        ((67, 260, 200, 64), false, false),
+        ((64, 196, 0, 72), false, false),
+        ((64, 196, 0, 96), false, false),
+        ((128, 300, 256, 256), false, false),
+        ((67, 300, 256, 256), false, false),
+        ((35, 149, 128, 256), false, false),
+        ((67, 5000, 4096, 256), true, false),
+        ((67, 11000, 4096, 256), true, false),
+        ((64, 192, 128, 256), false, true),
+    ];
+    for (dims, use_split, use_gemm) in attend_half_cases {
+        check_attend_half_with(&gpu, &basic, &own, &mut rng, dims, use_split, use_gemm)?;
+    }
     check_scale_stride(&gpu, &basic, &own, &mut rng)?;
     println!("kernel_check: attend + scale passed (windowed + gemm + half + stride)");
 
@@ -2540,84 +2132,48 @@ pub fn run_all() -> Result<()> {
     for case in conv_f16_cases {
         check_conv_f16_case(&gpu, &basic, &mut rng, case)?;
     }
-    check_deconv_f16_case(
-        &gpu,
-        &basic,
-        &mut rng,
-        (9, 11, 64, 32, 64),
-        "deconv_f16 narrow",
-    )?;
-    check_deconv_f16_case(
-        &gpu,
-        &basic,
-        &mut rng,
-        (7, 9, 128, 128, 256),
-        "deconv_f16 wide slice",
-    )?;
-    check_deconv_shuffled_f16_case(
-        &gpu,
-        &basic,
-        &mut rng,
-        (9, 11, 64, 52),
-        false,
-        "deconv_f16 shuffled 64->52 f32",
-    )?;
-    check_deconv_shuffled_f16_case(
-        &gpu,
-        &basic,
-        &mut rng,
-        (7, 9, 32, 52),
-        false,
-        "deconv_f16 shuffled 32->52 f32",
-    )?;
-    check_deconv_shuffled_f16_case(
-        &gpu,
-        &basic,
-        &mut rng,
-        (7, 9, 32, 20),
-        false,
-        "deconv_f16 shuffled 32->20 f32",
-    )?;
-    check_deconv_shuffled_f16_case(
-        &gpu,
-        &basic,
-        &mut rng,
-        (7, 9, 32, 52),
-        true,
-        "deconv_f16 shuffled 32->52 f16",
-    )?;
-    check_conv_shuffled_case(
-        &gpu,
-        &basic,
-        &mut rng,
-        (9, 11, 256, 64, 1, 0),
-        (false, 2, Act::None, "conv_shuffled 1x1 res after f32"),
-    )?;
-    check_conv_shuffled_case(
-        &gpu,
-        &basic,
-        &mut rng,
-        (11, 13, 64, 32, 1, 0),
-        (false, 1, Act::Gelu, "conv_shuffled 1x1 res before f32"),
-    )?;
-    check_conv_shuffled_case(
-        &gpu,
-        &basic,
-        &mut rng,
-        (11, 13, 64, 32, 1, 0),
-        (true, 1, Act::Gelu, "conv_shuffled 1x1 res before f16"),
-    )?;
-    check_conv_shuffled_case(
-        &gpu,
-        &basic,
-        &mut rng,
-        (11, 13, 16, 4, 3, 1),
-        (true, 0, Act::None, "conv_shuffled 3x3 bk16 f16"),
-    )?;
+    for (dims, label) in [
+        ((9, 11, 64, 32, 64), "deconv_f16 narrow"),
+        ((7, 9, 128, 128, 256), "deconv_f16 wide slice"),
+    ] {
+        check_deconv_f16_case(&gpu, &basic, &mut rng, dims, label)?;
+    }
+    for (dims, out_half, label) in [
+        ((9, 11, 64, 52), false, "deconv_f16 shuffled 64->52 f32"),
+        ((7, 9, 32, 52), false, "deconv_f16 shuffled 32->52 f32"),
+        ((7, 9, 32, 20), false, "deconv_f16 shuffled 32->20 f32"),
+        ((7, 9, 32, 52), true, "deconv_f16 shuffled 32->52 f16"),
+    ] {
+        check_deconv_shuffled_f16_case(&gpu, &basic, &mut rng, dims, out_half, label)?;
+    }
+    for (dims, cfg) in [
+        (
+            (9, 11, 256, 64, 1, 0),
+            (false, 2, Act::None, "conv_shuffled 1x1 res after f32"),
+        ),
+        (
+            (11, 13, 64, 32, 1, 0),
+            (false, 1, Act::Gelu, "conv_shuffled 1x1 res before f32"),
+        ),
+        (
+            (11, 13, 64, 32, 1, 0),
+            (true, 1, Act::Gelu, "conv_shuffled 1x1 res before f16"),
+        ),
+        (
+            (11, 13, 16, 4, 3, 1),
+            (true, 0, Act::None, "conv_shuffled 3x3 bk16 f16"),
+        ),
+    ] {
+        check_conv_shuffled_case(&gpu, &basic, &mut rng, dims, cfg)?;
+    }
     check_resize_cases(&gpu, &basic, &mut rng)?;
-    check_dwconv_case(&gpu, &basic, &mut rng, (11, 13, 32, false), "dwconv4 f32")?;
-    check_dwconv_case(&gpu, &basic, &mut rng, (11, 13, 32, true), "dwconv4 f16")?;
-    check_dwconv_case(&gpu, &basic, &mut rng, (11, 13, 6, true), "dwconv f16")?;
+    for (dims, label) in [
+        ((11, 13, 32, false), "dwconv4 f32"),
+        ((11, 13, 32, true), "dwconv4 f16"),
+        ((11, 13, 6, true), "dwconv f16"),
+    ] {
+        check_dwconv_case(&gpu, &basic, &mut rng, dims, label)?;
+    }
     check_half_ops(&gpu, &basic, &mut rng)?;
     check_analysis_ops(&gpu, &basic, &mut rng)?;
     println!("kernel_check: f16 + 2d coop + deconv + dwconv + ops passed");

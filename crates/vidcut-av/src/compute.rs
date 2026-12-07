@@ -4,6 +4,7 @@ use crate::error::{Error, Result};
 
 mod gpu;
 pub(crate) mod ops;
+#[cfg(feature = "dev-tools")]
 pub(crate) mod verify;
 
 pub(crate) use gpu::{Gpu, coop_disabled, floats, ref_math};

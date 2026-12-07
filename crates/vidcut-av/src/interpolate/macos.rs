@@ -1,5 +1,7 @@
+#[cfg(feature = "dev-tools")]
 use std::ops::Range;
 use std::path::PathBuf;
+#[cfg(feature = "dev-tools")]
 use std::time::Duration;
 
 use crate::error::Result;
@@ -7,6 +9,7 @@ use crate::screen::held::Held;
 
 type Key = (PathBuf, u64, i64, i64);
 
+#[cfg(feature = "dev-tools")]
 type Region = (Range<u32>, Range<u32>);
 
 const NEEDS: &str = "the frame rate conversion of macOS isn't on this Mac";
@@ -23,10 +26,12 @@ pub(super) fn between(key: &Key, (a, b): (&Held, &Held), size: (u32, u32), t: f6
     imp::between(key, (a, b), size, t)
 }
 
+#[cfg(feature = "dev-tools")]
 pub(super) fn flow(region: Region) -> Result<(String, [[f32; 2]; 2])> {
     imp::flow(region)
 }
 
+#[cfg(feature = "dev-tools")]
 pub(super) fn flow_spent() -> Duration {
     imp::flow_spent()
 }
@@ -37,9 +42,12 @@ pub(super) fn release() {
 
 #[cfg(not(target_os = "macos"))]
 mod imp {
+    #[cfg(feature = "dev-tools")]
     use std::time::Duration;
 
-    use super::{Key, NEEDS, Region};
+    #[cfg(feature = "dev-tools")]
+    use super::Region;
+    use super::{Key, NEEDS};
     use crate::error::{Error, Result};
     use crate::screen::held::Held;
 
@@ -60,10 +68,12 @@ mod imp {
         Err(Error::Invalid(NEEDS.into()))
     }
 
+    #[cfg(feature = "dev-tools")]
     pub(super) fn flow(_region: Region) -> Result<(String, [[f32; 2]; 2])> {
         Err(Error::Invalid(NEEDS.into()))
     }
 
+    #[cfg(feature = "dev-tools")]
     pub(super) fn flow_spent() -> Duration {
         Duration::ZERO
     }
@@ -82,12 +92,15 @@ mod imp {
     use objc2_core_foundation::CFRetained;
     use objc2_core_media::CMTime;
     use objc2_core_video::{
-        CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
-        CVPixelBufferGetHeight, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
-        CVPixelBufferLockFlags, CVPixelBufferPool, CVPixelBufferUnlockBaseAddress,
-        kCVPixelBufferHeightKey, kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey,
-        kCVPixelFormatType_64RGBAHalf, kCVPixelFormatType_TwoComponent16Half,
-        kCVPixelFormatType_TwoComponent32Float, kCVReturnSuccess,
+        CVPixelBuffer, CVPixelBufferPool, kCVPixelBufferHeightKey,
+        kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey, kCVPixelFormatType_64RGBAHalf,
+        kCVPixelFormatType_TwoComponent16Half, kCVPixelFormatType_TwoComponent32Float,
+    };
+    #[cfg(feature = "dev-tools")]
+    use objc2_core_video::{
+        CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
+        CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
+        CVPixelBufferUnlockBaseAddress, kCVReturnSuccess,
     };
     use objc2_foundation::{NSArray, NSDictionary, NSMutableDictionary, NSNumber, NSString};
     use objc2_metal::MTLPixelFormat;
@@ -100,7 +113,9 @@ mod imp {
         VTOpticalFlowParametersSubmissionMode as FlowMode,
     };
 
-    use super::{Key, NEEDS, Region};
+    #[cfg(feature = "dev-tools")]
+    use super::Region;
+    use super::{Key, NEEDS};
     use crate::color::Matrix;
     use crate::error::{Error, Result};
     use crate::frame_processor::{
@@ -339,6 +354,7 @@ mod imp {
         gpu: crate::compute::Gpu,
         halves: Option<Halves>,
         size: (u32, u32),
+        #[cfg(feature = "dev-tools")]
         flow_spent: Duration,
     }
 
@@ -417,6 +433,7 @@ mod imp {
                 gpu,
                 halves,
                 size,
+                #[cfg(feature = "dev-tools")]
                 flow_spent: Duration::ZERO,
             })
         }
@@ -456,7 +473,10 @@ mod imp {
                 let started = Instant::now();
                 let flow = self.flow.run((&source, &next), mode)?;
                 flowed = started.elapsed();
-                self.flow_spent += flowed;
+                #[cfg(feature = "dev-tools")]
+                {
+                    self.flow_spent += flowed;
+                }
                 self.pair = Some(Pair {
                     key: key.clone(),
                     source,
@@ -574,6 +594,7 @@ mod imp {
         );
     }
 
+    #[cfg(feature = "dev-tools")]
     fn mean(
         flow: &CVPixelBuffer,
         (w, h): (u32, u32),
@@ -645,6 +666,7 @@ mod imp {
         slot.as_mut().expect("a session").between(key, (a, b), t)
     }
 
+    #[cfg(feature = "dev-tools")]
     pub(super) fn flow(region: Region) -> Result<(String, [[f32; 2]; 2])> {
         let slot = session();
         let (s, pair) = slot
@@ -669,6 +691,7 @@ mod imp {
         ))
     }
 
+    #[cfg(feature = "dev-tools")]
     pub(super) fn flow_spent() -> Duration {
         session().as_ref().map_or(Duration::ZERO, |s| s.flow_spent)
     }

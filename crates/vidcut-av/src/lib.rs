@@ -23,6 +23,7 @@ pub mod fixture;
 pub(crate) mod frame_processor;
 pub mod gpus;
 pub mod hdr;
+#[cfg(feature = "dev-tools")]
 pub mod hdr_check;
 pub mod hw;
 pub mod interpolate;
@@ -64,6 +65,7 @@ pub(crate) mod weights;
 
 pub use error::{Error, Result};
 
+#[cfg(feature = "dev-tools")]
 #[doc(hidden)]
 pub fn verify_kernels() -> Result<()> {
     compute::verify::run_all()
