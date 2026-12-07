@@ -36,6 +36,7 @@ pub(super) struct VoicesUi {
     voices: Vec<VoiceEntry>,
     loading: Option<Ask>,
     saving: Option<Ask>,
+    after_save: Option<Value>,
     save: Option<SaveDialog>,
     rename: Option<RenameDialog>,
     error: Option<String>,
@@ -124,6 +125,9 @@ impl Workspace {
         {
             match answer {
                 Ok(_) => {
+                    if let Some(params) = self.voices.after_save.take() {
+                        self.send("speakers.set", params);
+                    }
                     self.voices.error = None;
                     self.voices.save = None;
                     self.voices.rename = None;
@@ -133,7 +137,10 @@ impl Workspace {
                     );
                     self.voices.refresh(&self.live, ctx);
                 }
-                Err(e) => self.voices.error = Some(e.message),
+                Err(e) => {
+                    self.voices.after_save = None;
+                    self.voices.error = Some(e.message);
+                }
             }
             self.voices.saving = None;
         }
@@ -169,7 +176,8 @@ impl Workspace {
                             ui.horizontal(|ui| {
                                 color_dot(ui, v.color.as_deref());
                                 ui.label(RichText::new(&v.name).strong());
-                                ui.label(dim(format!("{} samples, {:.1} s", v.samples, v.secs)));
+                                let unit = if v.samples == 1 { "sample" } else { "samples" };
+                                ui.label(dim(format!("{} {unit}, {:.1} s", v.samples, v.secs)));
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -309,16 +317,17 @@ impl Workspace {
             });
             if let Some(id) = &d.existing {
                 params["voice"] = json!(id);
+                self.voices.after_save = None;
             } else {
                 let trimmed = d.name.trim();
                 params["name"] = json!(trimmed);
+                let mut set_params = json!({ "person": d.person, "name": trimmed });
                 if !d.color.trim().is_empty() {
-                    params["color"] = json!(d.color.trim());
+                    let color = d.color.trim();
+                    params["color"] = json!(color);
+                    set_params["color"] = json!(color);
                 }
-                self.send(
-                    "speakers.set",
-                    json!({ "person": d.person, "name": trimmed }),
-                );
+                self.voices.after_save = Some(set_params);
             }
             self.voices.saving = Some(Ask::send(&self.live, ctx, "voices.save", params));
             self.voices.save = Some(d);

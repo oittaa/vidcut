@@ -2536,9 +2536,13 @@ fn clip_speech(
             known: true,
             clips: true,
             replace: false,
-            download: false,
+            download: asked.download,
         };
-        let _ = match_project_voices(p, sp, env, &opts);
+        if let Err(e) = match_project_voices(p, sp, env, &opts) {
+            speech
+                .warnings
+                .push(format!("voice matching skipped: {}", e.message));
+        }
     }
     let resolved_speakers = speakers_out.as_deref().unwrap_or(&p.speakers);
     let mut media = Vec::new();
@@ -8342,7 +8346,13 @@ fn edited(
                                     ) {
                                         let spk = signed[r].0 as usize;
                                         let kv = known[c].0;
-                                        let person = crate::voices::known_person(&kv.id);
+                                        let person = p
+                                            .speakers
+                                            .names
+                                            .iter()
+                                            .find(|(_, n)| n.eq_ignore_ascii_case(&kv.name))
+                                            .map(|(k, _)| k.clone())
+                                            .unwrap_or_else(|| crate::voices::known_person(&kv.id));
                                         p.speakers
                                             .names
                                             .entry(person.clone())
@@ -8353,7 +8363,9 @@ fn edited(
                                                 .entry(person.clone())
                                                 .or_insert_with(|| color.clone());
                                         }
-                                        if let Some(slot) = names.get_mut(spk - 1) {
+                                        if let Some(slot) =
+                                            spk.checked_sub(1).and_then(|i| names.get_mut(i))
+                                        {
                                             *slot = person;
                                         }
                                     }
@@ -15945,7 +15957,8 @@ fn run_media_transcribe(
         }
         out.push(v);
     }
-    let mut answer = json!({ "media": out, "warnings": warnings, "notes": notes });
+    let mut matched_known = None;
+    let mut matched_clips = None;
     if asked.speakers
         && let Some(sp) = speakers_out
     {
@@ -15957,12 +15970,22 @@ fn run_media_transcribe(
             known: true,
             clips: true,
             replace: false,
-            download: false,
+            download: asked.download,
         };
-        if let Ok((report, _)) = match_project_voices(p, sp, env, &opts) {
-            answer["matched_known"] = json!(report.known);
-            answer["matched_clips"] = json!(report.matched);
+        match match_project_voices(p, sp, env, &opts) {
+            Ok((report, _)) => {
+                matched_known = Some(report.known);
+                matched_clips = Some(report.matched);
+            }
+            Err(e) => warnings.push(format!("voice matching skipped: {}", e.message)),
         }
+    }
+    let mut answer = json!({ "media": out, "warnings": warnings, "notes": notes });
+    if let Some(known) = matched_known {
+        answer["matched_known"] = json!(known);
+    }
+    if let Some(clips) = matched_clips {
+        answer["matched_clips"] = json!(clips);
     }
     Ok(answer)
 }

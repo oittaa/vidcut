@@ -588,6 +588,16 @@ pub fn match_speakers(
         if !is_target(media) {
             continue;
         }
+        let mut prev_person: BTreeMap<String, String> = BTreeMap::new();
+        for cv in list {
+            let key = speakers::voice(media, *stream, cv.speaker);
+            let prior = project_speakers
+                .links
+                .get(&key)
+                .cloned()
+                .unwrap_or_else(|| speakers::heard_person(&cv.run, cv.speaker));
+            prev_person.insert(key, prior);
+        }
         if config.replace {
             for cv in list {
                 let key = speakers::voice(media, *stream, cv.speaker);
@@ -633,8 +643,14 @@ pub fn match_speakers(
                     let cv = pending[r];
                     let (kv, _, ref person) = candidates[c];
                     let voice_key = speakers::voice(media, *stream, cv.speaker);
-                    let old_person = speakers::heard_person(&cv.run, cv.speaker);
-                    project_speakers.links.insert(voice_key, person.clone());
+                    let old_person = prev_person
+                        .get(&voice_key)
+                        .cloned()
+                        .unwrap_or_else(|| speakers::heard_person(&cv.run, cv.speaker));
+                    let native = speakers::heard_person(&cv.run, cv.speaker);
+                    if native != *person {
+                        project_speakers.links.insert(voice_key, person.clone());
+                    }
                     project_speakers
                         .names
                         .entry(person.clone())
@@ -693,7 +709,18 @@ pub fn match_speakers(
                     let cv = pending[r];
                     let (ref person, _) = candidates[c];
                     let voice_key = speakers::voice(media, *stream, cv.speaker);
-                    let old_person = speakers::heard_person(&cv.run, cv.speaker);
+                    let old_person = prev_person
+                        .get(&voice_key)
+                        .cloned()
+                        .unwrap_or_else(|| speakers::heard_person(&cv.run, cv.speaker));
+                    let native = speakers::heard_person(&cv.run, cv.speaker);
+                    if native == *person {
+                        taken.insert(person.clone());
+                        if old_person != *person {
+                            report.relinked.push((old_person, person.clone()));
+                        }
+                        continue;
+                    }
                     project_speakers.links.insert(voice_key, person.clone());
                     taken.insert(person.clone());
                     if old_person != *person {
@@ -883,5 +910,65 @@ mod tests {
         let removed = back.remove("alice smith").unwrap();
         assert_eq!(removed.id, "v1");
         assert!(back.voices.is_empty());
+    }
+
+    #[test]
+    fn match_speakers_replace_relinks_from_prior_link_and_skips_same_run_self_link() {
+        let mut lib = Library::default();
+        lib.enroll(
+            None,
+            Some("Alice"),
+            None,
+            VoiceSample {
+                secs: 4.0,
+                vector: vec![1.0, 0.0, 0.0, 0.0],
+                source: None,
+            },
+            MODEL,
+        )
+        .unwrap();
+        let clips = vec![
+            ClipVoice {
+                media: "m1".into(),
+                stream: 0,
+                speaker: 1,
+                run: "shared".into(),
+                signature: sig([1.0, 0.0, 0.0, 0.0], 4.0),
+            },
+            ClipVoice {
+                media: "m1".into(),
+                stream: 0,
+                speaker: 2,
+                run: "shared".into(),
+                signature: sig([0.0, 1.0, 0.0, 0.0], 4.0),
+            },
+            ClipVoice {
+                media: "m2".into(),
+                stream: 0,
+                speaker: 2,
+                run: "shared".into(),
+                signature: sig([0.0, 1.0, 0.0, 0.0], 4.0),
+            },
+        ];
+        let mut sp = Speakers::default();
+        sp.links.insert("m1/0/1".into(), "old_person".into());
+        let report = match_speakers(
+            &mut sp,
+            &clips,
+            None,
+            &lib,
+            MatchConfig {
+                replace: true,
+                ..MatchConfig::default()
+            },
+        );
+        assert_eq!(report.known.len(), 1);
+        assert_eq!(report.known[0].old_person, "old_person");
+        assert_eq!(
+            report.relinked,
+            vec![("old_person".to_string(), "voice:v1".to_string())]
+        );
+        assert!(report.matched.is_empty());
+        assert!(!sp.links.contains_key("m2/0/2"));
     }
 }

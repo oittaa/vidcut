@@ -221,27 +221,10 @@ impl Model {
     }
 
     fn embed_chunks(&self, pcm: &[f32], spans: &[(f64, f64)]) -> Result<Option<Signature>> {
-        let mut ordered: Vec<(f64, f64)> = spans.iter().copied().filter(|&(a, b)| b > a).collect();
-        ordered.sort_by(|a, b| (b.1 - b.0).total_cmp(&(a.1 - a.0)));
-        let mut picked = Vec::new();
-        let mut total_secs = 0.0;
-        for (a, b) in ordered {
-            let len = b - a;
-            if total_secs + len > MAX_SPEECH_SECS && total_secs >= MIN_SPEECH_SECS {
-                let take = MAX_SPEECH_SECS - total_secs;
-                if take >= MIN_SPEECH_SECS {
-                    picked.push((a, a + take));
-                    total_secs += take;
-                }
-                break;
-            }
-            picked.push((a, b));
-            total_secs += len;
-        }
+        let (picked, total_secs) = select_spans(spans);
         if total_secs < MIN_SPEECH_SECS {
             return Ok(None);
         }
-        picked.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         let mut windows: Vec<(f64, Vec<f32>)> = Vec::new();
         let mut short_buf: Vec<f32> = Vec::new();
@@ -312,6 +295,28 @@ impl Model {
             vector,
         }))
     }
+}
+
+fn select_spans(spans: &[(f64, f64)]) -> (Vec<(f64, f64)>, f64) {
+    let mut ordered: Vec<(f64, f64)> = spans.iter().copied().filter(|&(a, b)| b > a).collect();
+    ordered.sort_by(|a, b| (b.1 - b.0).total_cmp(&(a.1 - a.0)));
+    let mut picked = Vec::new();
+    let mut total_secs = 0.0;
+    for (a, b) in ordered {
+        let remaining = MAX_SPEECH_SECS - total_secs;
+        if remaining <= 0.0 {
+            break;
+        }
+        let raw = b - a;
+        let len = raw.min(remaining);
+        if total_secs >= MIN_SPEECH_SECS && len < MIN_SPEECH_SECS && raw > remaining {
+            break;
+        }
+        picked.push((a, a + len));
+        total_secs += len;
+    }
+    picked.sort_by(|a, b| a.0.total_cmp(&b.0));
+    (picked, total_secs.min(MAX_SPEECH_SECS))
 }
 
 fn fit_chunk(seg: &[f32]) -> Vec<f32> {
@@ -435,5 +440,12 @@ mod tests {
         let got = fit_chunk(&[1.0, 2.0, 3.0]);
         assert_eq!(got.len(), CHUNK_SAMPLES);
         assert_eq!(&got[..6], &[1.0, 2.0, 3.0, 1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn select_spans_caps_a_single_long_span_at_max_speech_secs() {
+        let (picked, total) = select_spans(&[(5.0, 125.0)]);
+        assert_eq!(picked, vec![(5.0, 5.0 + MAX_SPEECH_SECS)]);
+        assert_eq!(total, MAX_SPEECH_SECS);
     }
 }
