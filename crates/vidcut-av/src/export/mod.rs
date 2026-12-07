@@ -403,7 +403,8 @@ pub fn output_light(
         move |mut ready: Inbox<video::Ready>| {
             crate::light::made_level(|give| {
                 while let Some(item) = ready.recv()? {
-                    let (f, _) = painter.draw(item)?;
+                    let (mut f, _) = painter.draw(item)?;
+                    crate::screen::filled(&mut f)?;
                     if !give(f) {
                         return Ok(false);
                     }
@@ -929,7 +930,8 @@ fn first_run(
         worker::AHEAD,
         move |mut pictures: Inbox<(i64, frame::Video)>| {
             let mut p = ffmpeg::Packet::empty();
-            while let Some((j, f)) = pictures.recv()? {
+            while let Some((j, mut f)) = pictures.recv()? {
+                crate::screen::filled(&mut f)?;
                 crate::copies::to_encoder(&f, kind);
                 encoder
                     .send_frame(&f)
@@ -1040,7 +1042,10 @@ impl Feed {
             .then(|| crate::hdr::hdr10plus_t35(&f))
             .flatten();
         let mut f = match &self.vaapi {
-            Some(hw) if !crate::hw::on_gpu(&f) => hw.upload(&f)?,
+            Some(hw) if !crate::hw::on_gpu(&f) => {
+                crate::screen::filled(&mut f)?;
+                hw.upload(&f)?
+            }
             _ => f,
         };
         if !self.metadata.is_empty() {

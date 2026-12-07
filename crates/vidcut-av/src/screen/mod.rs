@@ -85,7 +85,10 @@ pub struct Gpu {
     sharpen: OnceLock<sharpen::Pipes>,
     picture_ring: Mutex<blur::UniformRing>,
     picture_binds: Mutex<Lru<PictureBindKey, wgpu::BindGroup, PICTURE_BINDS_KEPT>>,
+    held_imports: Mutex<Lru<u64, HeldImport, HELD_IMPORTS_KEPT>>,
 }
+
+type HeldImport = (std::sync::Weak<shared::HeldMemory>, wgpu::Buffer);
 
 type PictureBindKey = (wgpu::Buffer, wgpu::TextureView, wgpu::TextureView);
 
@@ -173,7 +176,9 @@ pub fn gpu_pictures(device: &wgpu::Device) -> crate::hw::GpuPictures {
 
 struct Drawing {
     pipeline: wgpu::RenderPipeline,
+    inline: wgpu::RenderPipeline,
     blended: wgpu::RenderPipeline,
+    inline_blended: wgpu::RenderPipeline,
     placed: wgpu::RenderPipeline,
     mode: wgpu::RenderPipeline,
 }
@@ -458,11 +463,15 @@ const ALPHA: u32 = 16;
 
 const PRE_RESAMPLED: u32 = 32;
 
+const INLINE_CONVERT: u32 = 64;
+
 const PICTURE_RING_BYTES: usize = 256 << 10;
 
 const PICTURE_BINDS_KEPT: usize = 64;
 
 const SLOT_BINDS_KEPT: usize = 8;
+
+const HELD_IMPORTS_KEPT: usize = 32;
 
 const ALPHA_OF_16: u32 = 2;
 
@@ -584,6 +593,7 @@ impl Gpu {
         let picture_pipe =
             |layout, entry, blend, format| made("vidcut picture", layout, entry, blend, format);
         let pipeline_in = |blend, format| picture_pipe(&pipeline_layout, "fs", blend, format);
+        let inline_in = |blend, format| picture_pipe(&pipeline_layout, "fs_inline", blend, format);
         let over = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::Constant,
             dst_factor: wgpu::BlendFactor::OneMinusConstant,
@@ -600,7 +610,15 @@ impl Gpu {
         };
         let drawing = |format| Drawing {
             pipeline: pipeline_in(None, format),
+            inline: inline_in(None, format),
             blended: pipeline_in(
+                Some(wgpu::BlendState {
+                    color: over,
+                    alpha: over,
+                }),
+                format,
+            ),
+            inline_blended: inline_in(
                 Some(wgpu::BlendState {
                     color: over,
                     alpha: over,
@@ -745,6 +763,7 @@ impl Gpu {
                 PICTURE_RING_BYTES,
             )),
             picture_binds: Mutex::new(Lru::default()),
+            held_imports: Mutex::new(Lru::default()),
         }
     }
 
@@ -1129,10 +1148,18 @@ fn transfer_of(colors: TimelineSpace) -> f64 {
     }
 }
 
+pub(super) struct PendingDraw {
+    pub(super) encoder: wgpu::CommandEncoder,
+    acquired: Vec<wgpu::CommandBuffer>,
+    released: Vec<wgpu::CommandBuffer>,
+    layers: usize,
+}
+
 #[derive(Default)]
 pub struct Screen {
     target: Option<Target>,
     wide: Option<Wide>,
+    pending: Option<PendingDraw>,
     drawn_colors: TimelineSpace,
     moves: Vec<Moves>,
     below: Option<Below>,
@@ -1931,6 +1958,7 @@ struct Slot {
     imports: u64,
     last_shared: bool,
     held_shared: bool,
+    held_lent: bool,
     written: Option<Arc<Picture>>,
     rgb: Option<wgpu::Buffer>,
     rgb_matte: Option<wgpu::Buffer>,
@@ -2119,10 +2147,62 @@ impl Screen {
         gpu: &Gpu,
         picture: Option<&Arc<Picture>>,
         titles: &[TitleOver],
-        (given, kernels, colors): Layers<'_>,
+        layers: Layers<'_>,
         width: u32,
         height: u32,
     ) -> Drawn {
+        self.draw_inner(gpu, picture, titles, layers, (width, height), false)
+    }
+
+    pub(crate) fn draw_pending(
+        &mut self,
+        gpu: &Gpu,
+        picture: Option<&Arc<Picture>>,
+        titles: &[TitleOver],
+        layers: Layers<'_>,
+        width: u32,
+        height: u32,
+    ) -> Drawn {
+        self.draw_inner(gpu, picture, titles, layers, (width, height), true)
+    }
+
+    pub(crate) fn flush_pending(&mut self, gpu: &Gpu) {
+        if let Some(pending) = self.pending.take() {
+            self.submit_pending(gpu, pending);
+        }
+    }
+
+    pub(super) fn submit_pending(
+        &mut self,
+        gpu: &Gpu,
+        pending: PendingDraw,
+    ) -> wgpu::SubmissionIndex {
+        let submission = gpu.submit(
+            pending
+                .acquired
+                .into_iter()
+                .chain([pending.encoder.finish()])
+                .chain(pending.released),
+        );
+        self.blurred.submitted();
+        self.shots.submitted();
+        let count = pending.layers.min(self.slots.len());
+        for slot in &mut self.slots[..count] {
+            slot.submitted(gpu);
+        }
+        submission
+    }
+
+    fn draw_inner(
+        &mut self,
+        gpu: &Gpu,
+        picture: Option<&Arc<Picture>>,
+        titles: &[TitleOver],
+        (given, kernels, colors): Layers<'_>,
+        (width, height): (u32, u32),
+        defer: bool,
+    ) -> Drawn {
+        self.flush_pending(gpu);
         let titles = numbered(titles);
         let titles = titles.as_slice();
         let max = gpu.device.limits().max_texture_dimension_2d;
@@ -2179,7 +2259,7 @@ impl Screen {
             && vidcut_core::place::whole_frame(placed, sized)
         {
             let layers = (given, kernels, colors);
-            return self.draw_whole(gpu, picture, titles, layers, (size, in_frame), drawn);
+            return self.draw_whole(gpu, picture, titles, layers, (size, in_frame), drawn, defer);
         }
         if !colored
             && !self.exported
@@ -2248,6 +2328,11 @@ impl Screen {
         };
         let exported = self.exported;
         let alpha = self.alpha;
+        let wanted = self.shots.takes().cloned();
+        let shot_clip = wanted.as_ref().and_then(|w| match &w.of {
+            ShotsOf::Clip(id) => Some(id.as_str()),
+            ShotsOf::Timeline => None,
+        });
         let clock = std::time::Instant::now();
         self.blurred.sized(gpu, size, self.frame.unwrap_or(size), n);
         let blurred = &mut self.blurred;
@@ -2315,7 +2400,14 @@ impl Screen {
                     false => OVER_ALL,
                 };
                 let how = (open.as_ref().or(placing.as_ref()), kernel, colors, adds);
-                let bind = slot.prepare(gpu, picture, size, how, &mut encoder);
+                let needs_shot = shot_clip.is_some_and(|id| {
+                    placed
+                        .get(i)
+                        .and_then(|c| c.first())
+                        .is_some_and(|p| p.clip == id)
+                });
+                let allow_inline = !blurs && !needs_shot;
+                let bind = slot.prepare(gpu, picture, size, how, allow_inline, &mut encoder);
                 if blurs {
                     blurred.mattes(gpu, i, picture.mattes(), &mut encoder);
                 }
@@ -2434,11 +2526,6 @@ impl Screen {
         {
             self.adj = Some(blur::Texture::new(gpu, size));
         }
-        let wanted = self.shots.takes();
-        let shot_clip = wanted.as_ref().and_then(|w| match &w.of {
-            ShotsOf::Clip(id) => Some(id.as_str()),
-            ShotsOf::Timeline => None,
-        });
         let wants_adj_shot = shot_clip.is_some_and(|id| {
             adj.iter().enumerate().any(|(i, &is)| {
                 is && placed
@@ -2628,6 +2715,7 @@ impl Screen {
                             unreachable!("adjustment layer handled above");
                         };
                         let mode = item_modes[idx];
+                        let inline = self.slots[li].converted.is_none();
                         match level {
                             _ if mode != 0 => {
                                 let below = self.below.as_ref().expect("made for a composite mode");
@@ -2635,9 +2723,14 @@ impl Screen {
                                 pass.set_bind_group(1, &below.bind, &[]);
                             }
                             _ if *placed => pass.set_pipeline(&drawing.placed),
+                            None if inline => pass.set_pipeline(&drawing.inline),
                             None => pass.set_pipeline(&drawing.pipeline),
                             Some(l) => {
-                                pass.set_pipeline(&drawing.blended);
+                                pass.set_pipeline(if inline {
+                                    &drawing.inline_blended
+                                } else {
+                                    &drawing.blended
+                                });
                                 pass.set_blend_constant(level_of(*l));
                             }
                         }
@@ -2704,18 +2797,8 @@ impl Screen {
             .iter_mut()
             .flat_map(Slot::take_released)
             .collect();
-        gpu.submit(
-            acquired
-                .into_iter()
-                .chain([encoder.finish()])
-                .chain(released),
-        );
-        self.blurred.submitted();
-        self.shots.submitted();
-        for slot in &mut self.slots[..layers.len()] {
-            slot.submitted(gpu);
-        }
-        let keep = layers.len().max(1);
+        let layer_count = layers.len();
+        let keep = layer_count.max(1);
         self.imports_before += self
             .slots
             .iter()
@@ -2724,9 +2807,21 @@ impl Screen {
             .sum::<u64>();
         self.slots.truncate(keep);
         self.remember(picture, titles, (given, kernels, colors));
+        let pending = PendingDraw {
+            encoder,
+            acquired,
+            released,
+            layers: layer_count,
+        };
+        if defer {
+            self.pending = Some(pending);
+        } else {
+            self.submit_pending(gpu, pending);
+        }
         drawn
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_whole(
         &mut self,
         gpu: &Gpu,
@@ -2735,6 +2830,7 @@ impl Screen {
         (given, kernels, colors): Layers<'_>,
         (size, whole): ((u32, u32), (u32, u32)),
         drawn: Drawn,
+        defer: bool,
     ) -> Drawn {
         let exported = self.exported;
         let alpha = self.alpha;
@@ -2806,10 +2902,18 @@ impl Screen {
         }
         self.after_timeline(gpu, &mut encoder);
         self.paint_scopes_in(gpu, size, colors, &mut encoder);
-        gpu.submit([encoder.finish()]);
-        self.blurred.submitted();
-        self.shots.submitted();
         self.remember(picture, titles, (given, kernels, colors));
+        let pending = PendingDraw {
+            encoder,
+            acquired: Vec::new(),
+            released: Vec::new(),
+            layers: 0,
+        };
+        if defer {
+            self.pending = Some(pending);
+        } else {
+            self.submit_pending(gpu, pending);
+        }
         drawn
     }
 
@@ -3070,9 +3174,10 @@ impl Slot {
         picture: &Arc<Picture>,
         size: (u32, u32),
         how: (Option<&(Placing, f64)>, u32, TimelineSpace, f64),
+        allow_inline: bool,
         encoder: &mut wgpu::CommandEncoder,
     ) -> PictureBind {
-        self.prepare_with(gpu, picture, size, how, encoder, true)
+        self.prepare_with(gpu, picture, size, how, encoder, (true, allow_inline))
     }
 
     fn converted_view(
@@ -3084,7 +3189,7 @@ impl Slot {
     ) -> wgpu::TextureView {
         let size = (picture.width(), picture.height());
         let how = (None, 0, timeline, OVER_ALL);
-        self.prepare_with(gpu, picture, size, how, encoder, false);
+        self.prepare_with(gpu, picture, size, how, encoder, (false, false));
         self.converted.as_ref().expect("prepared").view.clone()
     }
 
@@ -3095,7 +3200,7 @@ impl Slot {
         size: (u32, u32),
         how: (Option<&(Placing, f64)>, u32, TimelineSpace, f64),
         encoder: &mut wgpu::CommandEncoder,
-        weave: bool,
+        (weave, allow_inline): (bool, bool),
     ) -> PictureBind {
         self.filled = None;
         self.upload(gpu, picture, encoder);
@@ -3164,8 +3269,22 @@ impl Slot {
         } else {
             None
         };
+        let inline_convert = allow_inline
+            && weave
+            && halvings == 0
+            && picture.woven().is_none()
+            && plan.is_plain()
+            && picture.lut().is_none()
+            && resample_spec.is_none()
+            && !matches!(picture.sampling(), Sampling::Placed { .. })
+            && plain_one_to_one(
+                how.0.map(|(p, _)| &p.level),
+                picture.placement(size.0, size.1),
+                upright,
+            );
         let (bind_kernel, origin) = match resample_spec {
             Some(ref spec) => (how.1 | PRE_RESAMPLED, spec.origin),
+            None if inline_convert => (how.1 | INLINE_CONVERT, [0, 0]),
             None => (how.1, [0, 0]),
         };
         let bytes = params_of(
@@ -3210,7 +3329,16 @@ impl Slot {
             picture.height().max(1),
             halvings + 1,
         );
-        if self.converted.as_ref().is_none_or(|c| c.key != wanted) {
+        if inline_convert {
+            if self.converted.take().is_some() {
+                self.binds.clear();
+            }
+            self.converted_from = None;
+            if self.resampled_key.is_some() {
+                self.resampled_key = None;
+                self.resampler.clear();
+            }
+        } else if self.converted.as_ref().is_none_or(|c| c.key != wanted) {
             let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("vidcut converted"),
                 size: wgpu::Extent3d {
@@ -3302,6 +3430,9 @@ impl Slot {
             };
             PictureBind { group, offset: 0 }
         };
+        if inline_convert {
+            return bound(&params_buf, &gpu.blank);
+        }
         let converted_hit = self.converted_from.as_ref().is_some_and(|(p, t, c)| {
             std::ptr::eq(p.as_ptr(), Arc::as_ptr(picture)) && *t == how.2 && c == plan
         });
@@ -3520,8 +3651,12 @@ impl Slot {
             self.unshared = false;
             self.unimported.clear();
         }
+        self.held_lent = false;
         self.make_planes(gpu, picture);
         self.write_matte(gpu, picture, encoder);
+        if self.held_lent {
+            self.imported = Some(Arc::clone(picture));
+        }
         let written = self.written.take();
         if picture.gpu().is_some() && written.as_ref().is_some_and(|w| Arc::ptr_eq(w, picture)) {
             self.written = written;
@@ -3535,6 +3670,9 @@ impl Slot {
             None => {
                 if !written.is_some_and(|w| same_data(&w, picture)) {
                     self.write_planes(gpu, picture, encoder);
+                }
+                if self.held_lent {
+                    self.imported = Some(Arc::clone(picture));
                 }
                 self.written = Some(Arc::clone(picture));
                 return;
@@ -4194,6 +4332,9 @@ impl Slot {
         if !matte {
             self.held_shared = lent;
         }
+        if lent {
+            self.held_lent = true;
+        }
         let depth = held::Depth::of(frame);
         let planes = self.planes.as_ref().expect("made for it");
         let plane = if matte { &planes.a } else { &planes.y };
@@ -4209,13 +4350,55 @@ fn rgb_source(
     let found = held::of(frame);
     let lent = match found {
         Some(h) if h.on(gpu) => Some(h.buffer().clone()),
-        Some(h) => match h.imported_on(&gpu.device) {
-            Some(Ok(buffer)) => Some(buffer),
-            Some(Err(e)) => {
-                held::stop_sharing(&e);
-                None
-            }
-            None => None,
+        Some(h) => match h.share_key() {
+            Some((id, weak)) => match h.wait_ready() {
+                Ok(()) => {
+                    let cached = gpu
+                        .held_imports
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .get(&id)
+                        .map(|(_, buffer)| buffer.clone());
+                    match cached {
+                        Some(buffer) => Some(buffer),
+                        None => match h.imported_on(&gpu.device) {
+                            Some(Ok(buffer)) => {
+                                let mut cache = gpu
+                                    .held_imports
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner);
+                                let dead: Vec<u64> = cache
+                                    .iter()
+                                    .filter(|(_, (w, _))| w.strong_count() == 0)
+                                    .map(|(&k, _)| k)
+                                    .collect();
+                                for k in dead {
+                                    cache.remove(&k);
+                                }
+                                cache.insert(id, (weak, buffer.clone()));
+                                Some(buffer)
+                            }
+                            Some(Err(e)) => {
+                                held::stop_sharing(&e);
+                                None
+                            }
+                            None => None,
+                        },
+                    }
+                }
+                Err(e) => {
+                    held::stop_sharing(&e);
+                    None
+                }
+            },
+            None => match h.imported_on(&gpu.device) {
+                Some(Ok(buffer)) => Some(buffer),
+                Some(Err(e)) => {
+                    held::stop_sharing(&e);
+                    None
+                }
+                None => None,
+            },
         },
         None => None,
     };
@@ -4849,6 +5032,36 @@ const COMPOSED_MODE: usize = 54 * 4;
 const LETTERING: usize = 4 * 16;
 const KEEP_ALL: [f64; 4] = [-1e6, -1e6, 1e6, 1e6];
 
+fn plain_one_to_one(placing: Option<&Level>, place: [f64; 4], upright: (u32, u32)) -> bool {
+    if upright.0 == 0 || upright.1 == 0 {
+        return false;
+    }
+    let (uw, uh) = (f64::from(upright.0), f64::from(upright.1));
+    match placing {
+        Some(l) => {
+            let [a, b, e, c, d, f, g, h] = l.back;
+            if b.abs() > 1e-12 || c.abs() > 1e-12 || g.abs() > 1e-12 || h.abs() > 1e-12 {
+                return false;
+            }
+            let sx = a.abs() * uw;
+            let sy = d.abs() * uh;
+            if (sx - 1.0).abs() > 1e-6 || (sy - 1.0).abs() > 1e-6 {
+                return false;
+            }
+            let tx = (a * 0.5 + e) * uw - 0.5;
+            let ty = (d * 0.5 + f) * uh - 0.5;
+            (tx - tx.round()).abs() <= 1e-4 && (ty - ty.round()).abs() <= 1e-4
+        }
+        None => {
+            let [px, py, pw, ph] = place;
+            (pw - uw).abs() <= 1e-4
+                && (ph - uh).abs() <= 1e-4
+                && (px - px.round()).abs() <= 1e-4
+                && (py - py.round()).abs() <= 1e-4
+        }
+    }
+}
+
 fn halvings(
     picture: &Picture,
     size: (u32, u32),
@@ -4993,7 +5206,7 @@ fn sixteen(layout: Layout) -> bool {
 fn same_data(a: &Picture, b: &Picture) -> bool {
     let (a, b) = (a.frame(), b.frame());
     match (held::of(a), held::of(b)) {
-        (Some(x), Some(y)) => x.buffer() == y.buffer(),
+        (Some(x), Some(y)) => x.same(y),
         (None, None) => {
             a.format() == b.format()
                 && (a.width(), a.height()) == (b.width(), b.height())
@@ -5334,5 +5547,66 @@ mod tests {
     fn mask_run_ignores_unpaired_foreground() {
         let fg = super::CompositeMode::Foreground.code();
         assert_eq!(super::mask_run(&[fg], 0), None);
+    }
+
+    #[test]
+    fn plain_one_to_one_accepts_integer_aligned_unscaled_rects() {
+        assert!(super::plain_one_to_one(
+            None,
+            [0.0, 0.0, 1920.0, 1080.0],
+            (1920, 1080)
+        ));
+        assert!(super::plain_one_to_one(
+            None,
+            [960.0, 540.0, 1920.0, 1080.0],
+            (1920, 1080)
+        ));
+        assert!(!super::plain_one_to_one(
+            None,
+            [0.5, 0.0, 1920.0, 1080.0],
+            (1920, 1080)
+        ));
+        assert!(!super::plain_one_to_one(
+            None,
+            [0.0, 0.0, 960.0, 540.0],
+            (1920, 1080)
+        ));
+    }
+
+    #[test]
+    fn plain_one_to_one_rejects_scaled_shifted_or_rotated_levels() {
+        let identity = super::Level::centered((1920, 1080), (1920, 1080));
+        assert!(super::plain_one_to_one(
+            Some(&identity),
+            [0.0; 4],
+            (1920, 1080)
+        ));
+        let mut flipped = identity;
+        flipped.back = [-1.0 / 1920.0, 0.0, 1.0, 0.0, 1.0 / 1080.0, 0.0, 0.0, 0.0];
+        assert!(super::plain_one_to_one(
+            Some(&flipped),
+            [0.0; 4],
+            (1920, 1080)
+        ));
+        let mut shifted = identity;
+        shifted.back[2] = -0.5 / 1920.0;
+        assert!(!super::plain_one_to_one(
+            Some(&shifted),
+            [0.0; 4],
+            (1920, 1080)
+        ));
+        let mut rotated = identity;
+        rotated.back[1] = 0.001;
+        assert!(!super::plain_one_to_one(
+            Some(&rotated),
+            [0.0; 4],
+            (1920, 1080)
+        ));
+        let scaled = super::Level::centered((3840, 2160), (1920, 1080));
+        assert!(!super::plain_one_to_one(
+            Some(&scaled),
+            [0.0; 4],
+            (3840, 2160)
+        ));
     }
 }
