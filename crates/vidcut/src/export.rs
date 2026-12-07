@@ -488,6 +488,7 @@ fn default_preset(output: &Path) -> &'static str {
 }
 
 pub struct Output {
+    pub clip: Option<String>,
     pub plan: RenderPlan,
     pub range: (i64, i64),
     pub path: PathBuf,
@@ -1242,6 +1243,7 @@ pub fn prepare(
                 let mut numbering = settings.numbering(record, drop);
                 numbering.first = settings.first_number(count);
                 outputs.push(Output {
+                    clip: Some(id.clone()),
                     path,
                     numbering,
                     plan,
@@ -1262,6 +1264,7 @@ pub fn prepare(
         offline = p.offline_in(p.tracks.iter().flat_map(|t| &t.clips).filter(heard));
         let plan = render::flatten_led(&proj, a, b)?;
         outputs.push(Output {
+            clip: None,
             range: plan.range,
             plan,
             path: params.output.clone(),
@@ -2133,15 +2136,38 @@ pub fn needs_gpu_info(prepared: &Prepared) -> bool {
         .any(|v| v.encoder != EncoderChoice::Cpu)
 }
 
+pub fn completed_clips(prepared: &Prepared, done_outputs: usize) -> Vec<String> {
+    let mut pending: HashMap<&str, usize> = HashMap::new();
+    for o in &prepared.outputs {
+        if let Some(id) = o.clip.as_deref() {
+            *pending.entry(id).or_default() += 1;
+        }
+    }
+    let mut out = Vec::new();
+    for o in prepared.outputs.iter().take(done_outputs) {
+        if let Some(id) = o.clip.as_deref()
+            && let Some(left) = pending.get_mut(id)
+        {
+            *left = left.saturating_sub(1);
+            if *left == 0 {
+                out.push(id.to_string());
+            }
+        }
+    }
+    out
+}
+
 pub fn run(
     prepared: &Prepared,
     available: &Availability,
     decoder: Option<&vidcut_av::hw::GpuDecoder>,
     cancel: &AtomicBool,
+    completed: &mut Vec<String>,
     progress: &mut dyn FnMut(usize, &Path, Progress),
 ) -> Result<Vec<Report>> {
     check(prepared, available)?;
     let mut reports = Vec::new();
+    let mut done = 0usize;
     for (i, o) in prepared.outputs.iter().enumerate() {
         let paths = std::iter::once(&o.path).chain(o.more.iter().map(|m| &m.path));
         for dir in paths.filter_map(|p| p.parent().filter(|d| !d.as_os_str().is_empty())) {
@@ -2157,7 +2183,7 @@ pub fn run(
                 numbering: m.numbering,
             })
             .collect();
-        let made = engine::run_decoding_on(
+        let made = match engine::run_decoding_on(
             &o.plan,
             &o.settings,
             &o.path,
@@ -2168,14 +2194,18 @@ pub fn run(
             &o.subtitles,
             cancel,
             &mut |pr| progress(i, &o.written(), pr),
-        )
-        .map_err(|e| {
-            if engine::is_cancelled(&e) {
-                Error::new(ErrorCode::Cancelled, "export cancelled")
-            } else {
-                av_error(&e, ErrorCode::Export, format!("{}: ", o.path.display()))
+        ) {
+            Ok(made) => made,
+            Err(e) => {
+                *completed = completed_clips(prepared, done);
+                return Err(if engine::is_cancelled(&e) {
+                    Error::new(ErrorCode::Cancelled, "export cancelled")
+                } else {
+                    av_error(&e, ErrorCode::Export, format!("{}: ", o.path.display()))
+                });
             }
-        })?;
+        };
+        done += 1;
         let chosen = std::iter::once((&o.color, &o.metadata))
             .chain(o.more.iter().map(|m| (&m.color, &m.metadata)));
         for (report, (color, metadata)) in made.into_iter().zip(chosen) {
@@ -2186,6 +2216,7 @@ pub fn run(
             });
         }
     }
+    *completed = completed_clips(prepared, done);
     Ok(reports)
 }
 
@@ -2551,6 +2582,34 @@ mod tests {
                 hlg: 0,
                 deep: 0,
             }
+        );
+    }
+
+    #[test]
+    fn completed_clips_marks_only_finished_per_clip_outputs_and_not_single_clip() {
+        let dir = TempDir::new("completed-clips");
+        let mut p = proxy_project(false, false, false);
+        let mut c2 = p.tracks[0].clips[0].clone();
+        c2.id = "c2".into();
+        c2.start = 24;
+        p.tracks[0].clips.push(c2);
+        let single = prepare(
+            &p,
+            &export_params(&dir.0.join("out.mov"), &[], false),
+            None,
+            &dir.0,
+        )
+        .unwrap();
+        assert_eq!(
+            completed_clips(&single, single.outputs.len()),
+            Vec::<String>::new()
+        );
+        let per = prepare(&p, &export_params(&dir.0, &[], true), None, &dir.0).unwrap();
+        assert_eq!(completed_clips(&per, 0), Vec::<String>::new());
+        assert_eq!(completed_clips(&per, 1), vec!["c1".to_string()]);
+        assert_eq!(
+            completed_clips(&per, 2),
+            vec!["c1".to_string(), "c2".to_string()]
         );
     }
 }

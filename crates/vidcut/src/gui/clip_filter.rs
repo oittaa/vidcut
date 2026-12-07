@@ -1,15 +1,28 @@
-use eframe::egui::{self, Color32, CornerRadius};
-use vidcut_core::model::ClipFilter;
-use vidcut_core::ops;
+use eframe::egui::{self, Color32, CornerRadius, RichText};
+use vidcut_core::model::{Clip, ClipFilter, Project};
+use vidcut_core::ops::{self, clip_filter::MODIFIED_HOURS};
 
 use super::theme;
 use super::timeline::paint;
 
-pub(super) fn menu(ui: &mut egui::Ui, now: &ClipFilter) -> Option<ClipFilter> {
+pub(super) struct Context<'a> {
+    pub(super) project: &'a Project,
+    pub(super) selected: Vec<String>,
+    pub(super) current: Option<&'a Clip>,
+    pub(super) open_bin: Option<&'a str>,
+}
+
+pub(super) fn menu(ui: &mut egui::Ui, now: &ClipFilter, ctx: &Context<'_>) -> Option<ClipFilter> {
     let mut picked = None;
     let p = &mut picked;
     item(ui, now, ClipFilter::All, "All Clips", p);
-    absent(ui, "Selected Clips");
+    let sel_on = matches!(now, ClipFilter::Selected { .. });
+    if ui.radio(sel_on, "Selected Clips").clicked() {
+        *p = Some(ClipFilter::Selected {
+            clips: ctx.selected.clone(),
+        });
+        ui.close();
+    }
     ui.separator();
     item(ui, now, ClipFilter::Graded, "Graded Clips", p);
     item(
@@ -20,8 +33,16 @@ pub(super) fn menu(ui: &mut egui::Ui, now: &ClipFilter) -> Option<ClipFilter> {
         p,
     );
     item(ui, now, ClipFilter::Ungraded, "Ungraded Clips", p);
-    absent_menu(ui, "Modified Clips");
-    absent(ui, "Unrendered Clips");
+    ui.menu_button("Modified Clips", |ui| {
+        for hours in MODIFIED_HOURS {
+            let label = match hours {
+                1 => "Last 1 Hour".to_string(),
+                n => format!("Last {n} Hours"),
+            };
+            item(ui, now, ClipFilter::Modified { hours }, &label, p);
+        }
+    });
+    item(ui, now, ClipFilter::Unrendered, "Unrendered Clips", p);
     ui.separator();
     let clip: Vec<_> = (ops::CLIP_COLORS.iter())
         .map(|(name, [r, g, b])| (*name, Color32::from_rgb(*r, *g, *b)))
@@ -29,38 +50,71 @@ pub(super) fn menu(ui: &mut egui::Ui, now: &ClipFilter) -> Option<ClipFilter> {
     ui.menu_button("Clip Color", |ui| {
         let none = (ClipFilter::NoClipColor, "No Clip Color");
         let of = |color| ClipFilter::ClipColor { color };
-        colors(ui, now, p, (none, "Any Clip Color"), &clip, of);
+        colors(ui, now, p, (none, "Any Clip Color"), &clip, false, of);
     });
-    absent_menu(ui, "Flagged Clips");
     let marker: Vec<_> = (ops::MARKER_COLORS.iter())
         .map(|name| (*name, paint::marker_color(name)))
         .collect();
+    ui.menu_button("Flagged Clips", |ui| {
+        let none = (ClipFilter::NoFlag, "No Flag");
+        let of = |color| ClipFilter::Flagged { color };
+        colors(ui, now, p, (none, "Any Flag"), &marker, true, of);
+    });
     ui.menu_button("Marked Clips", |ui| {
         let none = (ClipFilter::NoMarker, "No Marker");
         let of = |color| ClipFilter::Marked { color };
-        colors(ui, now, p, (none, "Any Marker"), &marker, of);
+        colors(ui, now, p, (none, "Any Marker"), &marker, false, of);
     });
     absent_menu(ui, "Node Color");
     ui.separator();
-    for name in ["Keywords", "People", "Stereoscopic", "Grouped"] {
+    for name in ["Keywords", "People", "Stereoscopic"] {
         absent_menu(ui, name);
     }
-    for name in ["Tracked", "HDR Graded", "Magic Mask", "Noise Reduction"] {
-        absent(ui, name);
-    }
+    ui.menu_button("Grouped", |ui| {
+        for g in &ctx.project.color_groups {
+            item(
+                ui,
+                now,
+                ClipFilter::Grouped {
+                    group: g.id.clone(),
+                },
+                &g.name,
+                p,
+            );
+        }
+    });
+    item(ui, now, ClipFilter::Tracked, "Tracked", p);
+    absent(ui, "HDR Graded");
+    item(ui, now, ClipFilter::MagicMask, "Magic Mask", p);
+    absent(ui, "Noise Reduction");
     item(ui, now, ClipFilter::Effects, "Video Effects", p);
     item(ui, now, ClipFilter::OtherRate, "Different Frame Rate", p);
     ui.separator();
     item(ui, now, ClipFilter::Sizing, "Edit Sizing", p);
     item(ui, now, ClipFilter::InputSizing, "Input Sizing", p);
-    for name in [
-        "Common Media Pool Source",
-        "Clips in Bin",
-        "Matte Nodes",
-        "Mattes Available",
-    ] {
-        absent(ui, name);
-    }
+    let common = ops::clip_filter::source_of(ctx.current);
+    let common_on = matches!(now, ClipFilter::CommonSource { .. });
+    ui.add_enabled_ui(common.is_some(), |ui| {
+        if ui.radio(common_on, "Common Media Pool Source").clicked()
+            && let Some(f) = common
+        {
+            *p = Some(f);
+            ui.close();
+        }
+    });
+    let bin_on = matches!(now, ClipFilter::Bin { .. });
+    ui.add_enabled_ui(ctx.open_bin.is_some(), |ui| {
+        if ui.radio(bin_on, "Clips in Bin").clicked()
+            && let Some(bin) = ctx.open_bin
+        {
+            *p = Some(ClipFilter::Bin {
+                bin: bin.to_string(),
+            });
+            ui.close();
+        }
+    });
+    item(ui, now, ClipFilter::MatteNodes, "Matte Nodes", p);
+    item(ui, now, ClipFilter::MattesAvailable, "Mattes Available", p);
     ui.separator();
     absent(ui, "Create Smart Filter…");
     picked
@@ -99,6 +153,7 @@ fn colors(
     picked: &mut Option<ClipFilter>,
     ((none, no), any): ((ClipFilter, &str), &str),
     list: &[(&str, Color32)],
+    flag: bool,
     of: impl Fn(Option<String>) -> ClipFilter,
 ) {
     item(ui, now, none, no, picked);
@@ -108,10 +163,17 @@ fn colors(
         let on = *now == f;
         let clicked = ui
             .horizontal(|ui| {
-                let size = egui::vec2(12.0, 12.0);
-                let (swatch, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                ui.painter()
-                    .rect_filled(swatch, CornerRadius::same(2), *color);
+                if flag {
+                    let glyph = RichText::new(egui_phosphor::regular::FLAG)
+                        .size(13.0)
+                        .color(*color);
+                    ui.label(glyph);
+                } else {
+                    let size = egui::vec2(12.0, 12.0);
+                    let (swatch, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(swatch, CornerRadius::same(2), *color);
+                }
                 let title = theme::color_title(name);
                 ui.add(egui::Button::selectable(on, title)).clicked()
             })

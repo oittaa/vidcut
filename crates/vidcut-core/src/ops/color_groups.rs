@@ -178,6 +178,12 @@ pub fn remove(p: &mut Project, group: &str) -> Result<()> {
     left(&mut p.tracks, group);
     for t in p.timelines.iter_mut() {
         left(&mut t.tracks, group);
+        if matches!(&t.clip_filter, crate::model::ClipFilter::Grouped { group: g } if g == group) {
+            t.clip_filter = crate::model::ClipFilter::All;
+            if t.render == crate::model::RenderRange::Filtered {
+                t.render = crate::model::RenderRange::InOut;
+            }
+        }
     }
     for k in p.compounds.iter_mut() {
         left(&mut k.tracks, group);

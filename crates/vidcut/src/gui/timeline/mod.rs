@@ -2105,8 +2105,15 @@ impl Workspace {
                 }
                 T::Filter => {
                     let mut to = None;
+                    let ctx = crate::gui::clip_filter::Context {
+                        project: p,
+                        selected: ws.selected_strip_clips(p),
+                        current: ws.current_strip_clip(p),
+                        open_bin: (ws.left == crate::gui::title_browser::LeftTab::Pool)
+                            .then_some(ws.snap.pool.bin.as_str()),
+                    };
                     let r = ui.menu_button(icon::CLIP_FILTER, |ui| {
-                        to = crate::gui::clip_filter::menu(ui, &filter);
+                        to = crate::gui::clip_filter::menu(ui, &filter, &ctx);
                     });
                     if let Some(f) = to {
                         ws.send("timeline.set", json!({ "clip_filter": f }));
@@ -6991,6 +6998,8 @@ mod tests {
             versions: None,
             takes: None,
             camera_raw: None,
+            rendered: false,
+            grade_modified: None,
         }
     }
 

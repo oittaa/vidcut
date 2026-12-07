@@ -746,6 +746,8 @@ mod tests {
             versions: None,
             takes: None,
             camera_raw: None,
+            rendered: false,
+            grade_modified: None,
         }
     }
 

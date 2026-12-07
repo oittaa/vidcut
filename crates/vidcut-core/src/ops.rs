@@ -346,6 +346,8 @@ pub(crate) fn block_clip(
         versions: None,
         takes: None,
         camera_raw: None,
+        rendered: false,
+        grade_modified: None,
     }
 }
 
@@ -452,6 +454,8 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         versions: None,
         takes: None,
         camera_raw: None,
+        rendered: false,
+        grade_modified: None,
     };
     grade_versions::for_new_clip(p, &mut c);
     Ok(c)
@@ -3754,7 +3758,7 @@ fn check_color(color: &str) -> Result<()> {
     }
 }
 
-fn check_flag(color: &str) -> Result<()> {
+pub(super) fn check_flag(color: &str) -> Result<()> {
     match MARKER_COLORS.contains(&color) {
         true => Ok(()),
         false => Err(Error::invalid(format!(
@@ -4595,6 +4599,7 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
         let mut clip = c;
         clip.id = p.alloc_clip_id();
         clip.start = start;
+        clip.rendered = false;
         links.clip(&mut clip);
         if (clip.color_group.as_deref()).is_some_and(|g| p.color_group(g).is_none()) {
             clip.color_group = None;
@@ -4682,6 +4687,14 @@ pub fn remove_bin(p: &mut Project, path: &str) -> Result<()> {
             k.bin.clear();
         }
     }
+    for t in p.timelines.iter_mut() {
+        if matches!(&t.clip_filter, crate::model::ClipFilter::Bin { bin } if within(bin, path)) {
+            t.clip_filter = crate::model::ClipFilter::All;
+            if t.render == crate::model::RenderRange::Filtered {
+                t.render = crate::model::RenderRange::InOut;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -4722,6 +4735,11 @@ pub fn rename_bin(p: &mut Project, path: &str, to: &str) -> Result<()> {
     for t in &mut p.timelines {
         if within(&t.bin, path) {
             t.bin = rebase(&t.bin);
+        }
+        if let crate::model::ClipFilter::Bin { bin } = &mut t.clip_filter
+            && within(bin, path)
+        {
+            *bin = rebase(bin);
         }
     }
     add_bin(p, to)?;

@@ -18,8 +18,7 @@
 - Reset of the Dialogue Leveler section.
 - The keyframe tracks inside a corrector track.
 - On the Export page: Estimated File Size, the Data burn-in of an additional output, and render preset import and export.
-- The timeline filters for flags, node colors, keywords, people, stereo clips and groups.
-- The timeline filters for HDR grades, Magic Mask, noise reduction, bins, mattes and Smart Filters.
+- The timeline filters for node colors, keywords, people, stereo clips, HDR grades, noise reduction and Smart Filters.
 - In the Thumbnail timeline: a frame picked by a drag and Update All Thumbnails.
 - Codec names with the profile and the level, like "H.264 High L4.0".
 - In the render queue: Show All Projects, Review Before Upload, Reveal in Media Storage and Refresh.

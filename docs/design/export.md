@@ -743,13 +743,15 @@ Voice Isolation:
     - Why: a move of the playhead then needs no request. The former clip leaves the selection and the new clip comes in, as measured.
   - `pick` gives the `thumbnails` of a click. A plain click gives an empty list and seeks the timeline player when the playhead is not in the clip.
   - `top_at` gives the clip of the top track at a frame. A plain click on a clip under another clip keeps that clip in `thumbnails`. Why: the outline stays on the top clip.
-  - `Strip` keeps the list of clips for one project snapshot. Why: the digests and the pieces are made once for each change of the project, not for each frame.
+  - `Strip` keeps the list of clips for one project snapshot and the next expiry time (`ops::clip_filter::next_expiry`) for Modified Clips. Why: the digests and the pieces are made once for each change of the project, not for each frame.
   - `ops::clip_filter::prior` finds the clip one or two places before the clip at the playhead, with `ops::clip_filter::top_at`. Why: `grade.apply` with `prior` needs the order of the strip in the core.
   - `ExportUi::strip_focus` is on after a press in the strip and off after a press in another place. `Workspace::strip_grades` then gives the clip at the playhead and the clips that take a grade.
     - Why: Ctrl+C and Ctrl+V copy the whole grade when the strip has the focus, and one node when it does not.
   - The Color page draws the same Thumbnail timeline. `Timeline.clip_filter` holds the filter of each timeline (`ClipFilter`).
-  - `ops::clip_filter::admits` decides if a clip meets the filter. The strip numbers the clips that meet it, from 1, as measured.
-  - `gui::clip_filter::menu` draws the filters. It greys the filters that wait for data or for a measurement.
+  - `ops::clip_filter::admits_at` decides if a clip meets the filter at a timestamp. The strip numbers the clips that meet it, from 1, as measured.
+  - `gui::clip_filter::menu` draws the filters. It greys the filters for features that vidcut does not have, and greys Clips in Bin while the Media Pool is closed.
+  - `ops::clip_filter::after_edit` compares grades after each edit in `Editor::apply`. When a clip's grade or active color group grade changes, it clears `Clip.rendered` and updates `Clip.grade_modified`.
+  - `export::completed_clips` collects the clips whose Individual Clips outputs finished before completion or cancellation. `render.ended` passes them to `ops::clip_filter::mark_rendered`.
   - Graded and Ungraded use `Grade::is_active`, as the render does. Why: a node or a value that changes nothing does not grade a clip, as measured.
   - `ops::clip_filter::strip` gives the clips of the strip in their order. On the Export page, the strip uses the filter only with Individual Clips.
   - With a filter, `render_range_menu` has In/Out Range and All Filtered Clips. A pick of All Filtered Clips also sets Individual Clips.
@@ -776,7 +778,7 @@ The render queue:
 - Each change of the queue is an undo step. `mutate` sends each request of `Request::in_queue` to `ops::render::change`, as it sends other edits to their ops.
   - `render.ended` is not a step. `Editor::recorded` changes the project and its `rev`, and it adds no step. Why: a render is not an edit of the user. A step for it would clear the redo list, and Ctrl+Z after a render would take back only a status.
   - An undo step changes only the fields of its edit. Thus an undo of a timeline edit keeps the queue, and an undo of a queue step keeps the status of the other jobs.
-  - When another program changes the project file, `Store::load` copies the status of each job into the last saved project. Thus the statuses are not in the step of that change.
+  - When another program changes the project file, `Store::load` copies the status of each job and `Clip.rendered` into the last saved project (`ops::clip_filter::copy_rendered`). Thus render statuses are not in the step of that change.
   - `apply` refuses these requests in a batch. Why: `Live` and the headless session check the files of `render.add` and `render.update` before the core gets them.
 
 Cancel:
