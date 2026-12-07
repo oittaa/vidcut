@@ -2254,6 +2254,7 @@ fn job_method(j: &JobInfo) -> Option<&'static str> {
         "subtitles" => Some("subtitles.transcribe"),
         "words" => Some("analyze.words"),
         "transcript" => Some("media.transcribe"),
+        "voices" => Some("speakers.match"),
         "retime" => Some("subtitles.retime"),
         "word_times" => Some("subtitles.time_words"),
         "sync" => Some("multicam.create"),

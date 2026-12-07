@@ -1,0 +1,392 @@
+use eframe::egui::{self, Color32, RichText, Vec2};
+use serde_json::{Value, json};
+use vidcut_av::models;
+
+use super::dialog;
+use super::export::Ask;
+use super::workspace::{Workspace, dim};
+
+#[derive(Debug, Clone)]
+struct VoiceEntry {
+    id: String,
+    name: String,
+    color: Option<String>,
+    samples: u64,
+    secs: f64,
+}
+
+#[derive(Debug, Clone)]
+struct SaveDialog {
+    person: String,
+    name: String,
+    color: String,
+    existing: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct RenameDialog {
+    id: String,
+    name: String,
+    color: String,
+}
+
+#[derive(Default)]
+pub(super) struct VoicesUi {
+    pub(super) open: bool,
+    voices: Vec<VoiceEntry>,
+    loading: Option<Ask>,
+    saving: Option<Ask>,
+    save: Option<SaveDialog>,
+    rename: Option<RenameDialog>,
+    error: Option<String>,
+    need_download: bool,
+}
+
+impl VoicesUi {
+    pub(super) fn open_list(&mut self, live: &crate::live::Handle, ctx: &egui::Context) {
+        self.open = true;
+        self.error = None;
+        self.need_download =
+            !models::present(&crate::paths::models_dir(), &vidcut_av::voices::WESPEAKER);
+        self.refresh(live, ctx);
+    }
+
+    pub(super) fn open_save(
+        &mut self,
+        live: &crate::live::Handle,
+        ctx: &egui::Context,
+        person: String,
+        name: String,
+        color: Option<String>,
+    ) {
+        self.error = None;
+        self.need_download =
+            !models::present(&crate::paths::models_dir(), &vidcut_av::voices::WESPEAKER);
+        self.save = Some(SaveDialog {
+            person,
+            name,
+            color: color.unwrap_or_default(),
+            existing: None,
+        });
+        self.refresh(live, ctx);
+    }
+
+    fn refresh(&mut self, live: &crate::live::Handle, ctx: &egui::Context) {
+        self.loading = Some(Ask::send(live, ctx, "voices.list", json!({})));
+    }
+}
+
+fn parse_voices(value: &Value) -> Vec<VoiceEntry> {
+    value["voices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            Some(VoiceEntry {
+                id: v["id"].as_str()?.to_string(),
+                name: v["name"].as_str()?.to_string(),
+                color: v["color"].as_str().map(String::from),
+                samples: v["samples"].as_u64().unwrap_or(0),
+                secs: v["secs"].as_f64().unwrap_or(0.0),
+            })
+        })
+        .collect()
+}
+
+fn color_dot(ui: &mut egui::Ui, hex: Option<&str>) {
+    let rgb = hex
+        .and_then(vidcut_core::subtitles::rgb)
+        .unwrap_or([120, 120, 120]);
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(10.0), egui::Sense::hover());
+    ui.painter().circle_filled(
+        rect.center(),
+        4.5,
+        Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+    );
+}
+
+impl Workspace {
+    pub(super) fn voices_window(&mut self, ctx: &egui::Context) {
+        if let Some(ask) = &self.voices.loading
+            && let Some(answer) = ask.take()
+        {
+            match answer {
+                Ok(r) => {
+                    self.voices.voices = parse_voices(&r.result);
+                    self.voices.error = None;
+                }
+                Err(e) => self.voices.error = Some(e.message),
+            }
+            self.voices.loading = None;
+        }
+        if let Some(ask) = &self.voices.saving
+            && let Some(answer) = ask.take()
+        {
+            match answer {
+                Ok(_) => {
+                    self.voices.error = None;
+                    self.voices.save = None;
+                    self.voices.rename = None;
+                    self.voices.need_download = !models::present(
+                        &crate::paths::models_dir(),
+                        &vidcut_av::voices::WESPEAKER,
+                    );
+                    self.voices.refresh(&self.live, ctx);
+                }
+                Err(e) => self.voices.error = Some(e.message),
+            }
+            self.voices.saving = None;
+        }
+
+        self.voices_list_window(ctx);
+        self.voices_save_window(ctx);
+        self.voices_rename_window(ctx);
+    }
+
+    fn voices_list_window(&mut self, ctx: &egui::Context) {
+        if !self.voices.open {
+            return;
+        }
+        let mut open = self.voices.open;
+        let has_project = self.snap.project.is_some();
+        let busy = self.voices.saving.is_some();
+        let need_dl = self.voices.need_download;
+        let voices = self.voices.voices.clone();
+        let mut remove_id: Option<String> = None;
+        let mut start_rename: Option<VoiceEntry> = None;
+        let mut do_match = false;
+        let mut do_reset = false;
+        let mut do_refresh = false;
+
+        dialog::window_of(ctx, "Known Voices", &mut open, 440.0, |ui| {
+            if voices.is_empty() {
+                dialog::note(ui, "No known voices saved yet");
+            } else {
+                egui::ScrollArea::vertical()
+                    .max_height(240.0)
+                    .show(ui, |ui| {
+                        for v in &voices {
+                            ui.horizontal(|ui| {
+                                color_dot(ui, v.color.as_deref());
+                                ui.label(RichText::new(&v.name).strong());
+                                ui.label(dim(format!("{} samples, {:.1} s", v.samples, v.secs)));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add_enabled(!busy, egui::Button::new("Remove"))
+                                            .clicked()
+                                        {
+                                            remove_id = Some(v.id.clone());
+                                        }
+                                        if ui
+                                            .add_enabled(!busy, egui::Button::new("Rename"))
+                                            .clicked()
+                                        {
+                                            start_rename = Some(v.clone());
+                                        }
+                                    },
+                                );
+                            });
+                        }
+                    });
+            }
+            if need_dl {
+                dialog::note(ui, "Downloads WeSpeaker voice model (29 MB)");
+            }
+            if let Some(error) = &self.voices.error {
+                dialog::warn(ui, error.clone());
+            }
+            dialog::footer(ui, |ui| {
+                if dialog::main_button(ui, "Match Speakers", has_project && !busy) {
+                    do_match = true;
+                }
+                if ui
+                    .add_enabled(has_project && !busy, egui::Button::new("Reset Speakers"))
+                    .clicked()
+                {
+                    do_reset = true;
+                }
+                if ui.button("Refresh").clicked() {
+                    do_refresh = true;
+                }
+            });
+        });
+
+        self.voices.open = open;
+        if let Some(id) = remove_id {
+            self.voices.saving = Some(Ask::send(
+                &self.live,
+                ctx,
+                "voices.remove",
+                json!({ "voice": id }),
+            ));
+        }
+        if let Some(v) = start_rename {
+            self.voices.rename = Some(RenameDialog {
+                id: v.id,
+                name: v.name,
+                color: v.color.unwrap_or_default(),
+            });
+        }
+        if do_match {
+            self.send("speakers.match", json!({ "download": true }));
+            self.export.show_jobs = true;
+        }
+        if do_reset {
+            self.send("speakers.reset", json!({}));
+        }
+        if do_refresh {
+            self.voices.refresh(&self.live, ctx);
+        }
+    }
+
+    fn voices_save_window(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.voices.save.take() else {
+            return;
+        };
+        let mut open = true;
+        let busy = self.voices.saving.is_some();
+        let need_dl = self.voices.need_download;
+        let existing = self.voices.voices.clone();
+        let mut submit = false;
+        let mut cancel = false;
+
+        dialog::window(ctx, "Save Known Voice", &mut open, |ui| {
+            dialog::form(ui, "voices-save-form", |ui| {
+                dialog::row(ui, "Voice", |ui| {
+                    let chosen = match &d.existing {
+                        None => "New Voice".to_string(),
+                        Some(id) => existing
+                            .iter()
+                            .find(|v| &v.id == id)
+                            .map_or_else(|| id.clone(), |v| v.name.clone()),
+                    };
+                    egui::ComboBox::from_id_salt("voices-save-target")
+                        .selected_text(chosen)
+                        .width(240.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut d.existing, None, "New Voice");
+                            for v in &existing {
+                                ui.selectable_value(&mut d.existing, Some(v.id.clone()), &v.name);
+                            }
+                        });
+                });
+                if d.existing.is_none() {
+                    dialog::row(ui, "Name", |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(240.0));
+                    });
+                    dialog::row(ui, "Color", |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut d.color)
+                                .hint_text("#rrggbb")
+                                .desired_width(140.0),
+                        );
+                    });
+                }
+            });
+            if need_dl {
+                dialog::note(ui, "Downloads WeSpeaker voice model (29 MB)");
+            }
+            if let Some(error) = &self.voices.error {
+                dialog::warn(ui, error.clone());
+            }
+            let ready = !busy && (d.existing.is_some() || !d.name.trim().is_empty());
+            dialog::footer(ui, |ui| {
+                if dialog::main_button(ui, "Save", ready) {
+                    submit = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+
+        if submit {
+            let mut params = json!({
+                "person": d.person,
+                "download": true,
+            });
+            if let Some(id) = &d.existing {
+                params["voice"] = json!(id);
+            } else {
+                let trimmed = d.name.trim();
+                params["name"] = json!(trimmed);
+                if !d.color.trim().is_empty() {
+                    params["color"] = json!(d.color.trim());
+                }
+                self.send(
+                    "speakers.set",
+                    json!({ "person": d.person, "name": trimmed }),
+                );
+            }
+            self.voices.saving = Some(Ask::send(&self.live, ctx, "voices.save", params));
+            self.voices.save = Some(d);
+        } else if open && !cancel {
+            self.voices.save = Some(d);
+        } else {
+            self.voices.error = None;
+        }
+    }
+
+    fn voices_rename_window(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.voices.rename.take() else {
+            return;
+        };
+        let mut open = true;
+        let busy = self.voices.saving.is_some();
+        let mut submit = false;
+        let mut cancel = false;
+
+        dialog::window(ctx, "Rename Known Voice", &mut open, |ui| {
+            dialog::form(ui, "voices-rename-form", |ui| {
+                dialog::row(ui, "Name", |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(240.0));
+                });
+                dialog::row(ui, "Color", |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut d.color)
+                            .hint_text("#rrggbb")
+                            .desired_width(140.0),
+                    );
+                    if ui
+                        .add_enabled(!d.color.is_empty(), egui::Button::new("Clear"))
+                        .clicked()
+                    {
+                        d.color.clear();
+                    }
+                });
+            });
+            if let Some(error) = &self.voices.error {
+                dialog::warn(ui, error.clone());
+            }
+            let ready = !busy && !d.name.trim().is_empty();
+            dialog::footer(ui, |ui| {
+                if dialog::main_button(ui, "Save", ready) {
+                    submit = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+
+        if submit {
+            self.voices.saving = Some(Ask::send(
+                &self.live,
+                ctx,
+                "voices.rename",
+                json!({
+                    "voice": d.id,
+                    "name": d.name.trim(),
+                    "color": d.color.trim(),
+                }),
+            ));
+            self.voices.rename = Some(d);
+        } else if open && !cancel {
+            self.voices.rename = Some(d);
+        } else {
+            self.voices.error = None;
+        }
+    }
+}

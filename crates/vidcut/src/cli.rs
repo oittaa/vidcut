@@ -127,6 +127,9 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("subtitles.match_speaker", &["cue"]),
     ("speakers.set", &["person"]),
     ("speakers.join", &["person"]),
+    ("speakers.match", &["media"]),
+    ("voices.rename", &["voice", "name"]),
+    ("voices.remove", &["voice"]),
     ("subtitles.import", &["path"]),
     ("subtitles.export", &["out"]),
     ("titles.list", &["track"]),
@@ -499,7 +502,11 @@ const GROUPS: &[(&str, &str)] = &[
     ("services", "The paid speech services' keys: xAI and Google"),
     (
         "speakers",
-        "Who speaks: names, colors, files' speakers joined, words reassigned",
+        "Who speaks: names, colors, voice matching, joined speakers, words reassigned, reset",
+    ),
+    (
+        "voices",
+        "Known Voices: saved voice signatures recognized across projects",
     ),
     ("speed", "Speed: sections of a clip at their own speeds"),
     ("storyboard", "Storyboards: a labeled picture of every shot"),
