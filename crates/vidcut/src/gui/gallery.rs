@@ -608,15 +608,10 @@ impl Workspace {
     ) {
         let colors = theme::colors();
         if let Some(r) = (self.gallery.renaming.as_mut()).filter(|r| r.album == a.id) {
-            let edit = egui::TextEdit::singleline(&mut r.text).desired_width(ALBUMS_WIDTH);
-            let field = ui.add(edit);
-            if r.fresh {
-                field.request_focus();
-                r.fresh = false;
-            }
-            if field.lost_focus() {
-                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                *act = Some(match enter {
+            if let Some(commit) =
+                super::dialog::focused_line(ui, &mut r.text, &mut r.fresh, ALBUMS_WIDTH)
+            {
+                *act = Some(match commit {
                     true => Act::Rename(a.id.clone(), r.text.clone()),
                     false => Act::StopRename,
                 });
@@ -1778,24 +1773,8 @@ fn album_context_menu(
 }
 
 fn label_field(ui: &mut egui::Ui, l: &mut Labeling, act: &mut Option<Act>) {
-    let output = egui::TextEdit::singleline(&mut l.text)
-        .desired_width(PICTURE.x)
-        .show(ui);
-    let field = output.response;
-    if l.fresh {
-        field.request_focus();
-        let mut state = output.state;
-        let all = egui::text::CCursorRange::two(
-            egui::text::CCursor::new(0),
-            egui::text::CCursor::new(l.text.chars().count()),
-        );
-        state.cursor.set_char_range(Some(all));
-        state.store(ui.ctx(), field.id);
-        l.fresh = false;
-    }
-    if field.lost_focus() {
-        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-        *act = Some(match enter {
+    if let Some(commit) = super::dialog::focused_line(ui, &mut l.text, &mut l.fresh, PICTURE.x) {
+        *act = Some(match commit {
             true => Act::Label(l.still.clone(), l.text.clone()),
             false => Act::StopLabel,
         });

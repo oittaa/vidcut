@@ -554,8 +554,8 @@ fn extent_of(
         grid: pixels_of(p, media, frame),
     };
     let mixed = p.clip_compound(c).and_then(|_| {
-        let plan = vidcut_core::render::flatten(p, at, at + 1).ok()?;
-        let piece = plan.video.first()?;
+        let video = vidcut_core::render::video_span(p, at, at + 1).ok()?;
+        let piece = video.first()?;
         let chains: Vec<(&[Placed], Extent)> = piece
             .layers()
             .into_iter()

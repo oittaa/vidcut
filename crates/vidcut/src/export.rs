@@ -2290,7 +2290,7 @@ pub fn frame(
                     p.end()
                 )));
             }
-            let plan = render::flatten(p, t, t + 1)?;
+            let plan = render::flatten_video(p, t, t + 1)?;
             (
                 plan.video[0].clone(),
                 (p.width(), p.height()),

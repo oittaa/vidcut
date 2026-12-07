@@ -931,36 +931,6 @@ impl Workspace {
         }
     }
 
-    pub fn set_dialogs(&mut self, dialogs: Arc<dyn super::export::Dialogs>) {
-        self.dialogs = dialogs;
-    }
-
-    pub fn timeline_layout(&self) -> Option<super::timeline::Layout> {
-        self.timeline.layout.clone()
-    }
-
-    pub fn timeline_tiles(&self) -> (usize, usize) {
-        self.tiles
-            .as_ref()
-            .map_or((0, 0), super::tiles::Tiles::usage)
-    }
-
-    pub fn timeline_tiles_pending(&self) -> usize {
-        self.tiles.as_ref().map_or(0, super::tiles::Tiles::pending)
-    }
-
-    pub fn selected_edit(&self) -> Option<i64> {
-        self.timeline.edit.map(|e| e.at)
-    }
-
-    pub fn timeline_options_mut(&mut self) -> &mut super::timeline::Options {
-        &mut self.timeline.options
-    }
-
-    pub fn two_up(&self) -> Option<&TwoUp> {
-        self.two_up.as_ref()
-    }
-
     pub fn two_up_stats(&self) -> crate::live::stats::TwoUpStats {
         use crate::live::stats::{TwoUpCell, TwoUpShown, TwoUpStats};
         let counts = self.cells.as_ref().map(|s| s.counts()).unwrap_or_default();

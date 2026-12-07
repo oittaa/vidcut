@@ -267,6 +267,37 @@ pub struct Gains {
 }
 
 impl Preview {
+    pub fn has_moved(&self) -> bool {
+        !self.trims.is_empty()
+            || self.elastic.is_some()
+            || self.marks.is_some()
+            || self.source_marks.is_some()
+            || self.marker.is_some()
+            || self.gains.is_some()
+            || self.fades.is_some()
+    }
+
+    pub fn same_move(&self, other: &Self) -> bool {
+        if !self.trims.is_empty() || !other.trims.is_empty() {
+            return self.trims == other.trims
+                && self.alone == other.alone
+                && self.ripple == other.ripple;
+        }
+        if self.elastic.is_some() || other.elastic.is_some() {
+            return self.elastic == other.elastic;
+        }
+        let same_gains = match (&self.gains, &other.gains) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.clips == b.clips && a.keys == b.keys,
+            _ => false,
+        };
+        self.marks == other.marks
+            && self.source_marks == other.source_marks
+            && self.marker == other.marker
+            && same_gains
+            && self.fades == other.fades
+    }
+
     pub fn moved(&self, p: &Project) -> Option<Project> {
         if !self.trims.is_empty() {
             return applied(p, &self.trims, self.alone, self.ripple).ok();

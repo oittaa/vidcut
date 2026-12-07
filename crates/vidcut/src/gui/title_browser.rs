@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use eframe::egui::{
     self, Align, Color32, ColorImage, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
@@ -251,22 +252,31 @@ impl Browser {
 #[derive(Default)]
 pub struct Thumbs {
     drawn_for: (u32, u32),
+    project: Option<Arc<Project>>,
     kept: Lru<Title, TextureHandle, KEPT>,
-    shown: HashMap<String, TextureId>,
+    shown: Arc<HashMap<String, TextureId>>,
 }
 
 impl Thumbs {
-    pub fn prepare(&mut self, ctx: &egui::Context, p: &Project) -> &HashMap<String, TextureId> {
-        self.shown.clear();
+    pub fn prepare(
+        &mut self,
+        ctx: &egui::Context,
+        p: &Arc<Project>,
+    ) -> Arc<HashMap<String, TextureId>> {
         let h = THUMB_HEIGHT;
         let w = ((f64::from(h) * f64::from(p.width()) / f64::from(p.height().max(1))).round()
             as u32)
             .max(1);
         let drawn_for = (w, p.height());
+        if self.drawn_for == drawn_for && self.project.as_ref().is_some_and(|q| Arc::ptr_eq(q, p)) {
+            return self.shown.clone();
+        }
         if self.drawn_for != drawn_for {
             self.drawn_for = drawn_for;
             self.kept.clear();
         }
+        let shown = Arc::make_mut(&mut self.shown);
+        shown.clear();
         for c in p.tracks.iter().flat_map(|t| &t.clips) {
             let Some(t) = &c.title else {
                 continue;
@@ -291,9 +301,10 @@ impl Thumbs {
                     id
                 }
             };
-            self.shown.insert(c.id.clone(), id);
+            shown.insert(c.id.clone(), id);
         }
-        &self.shown
+        self.project = Some(p.clone());
+        self.shown.clone()
     }
 }
 
@@ -448,5 +459,71 @@ impl Workspace {
             Some(_) => {}
             None => self.end_title_hover(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vidcut_core::model::Settings;
+
+    use super::*;
+
+    #[test]
+    fn thumbs_prepare_reuses_shown_arc_for_unchanged_project() {
+        let ctx = egui::Context::default();
+        let p = Arc::new(Project::new(Settings::default()));
+        let mut thumbs = Thumbs::default();
+        let first = thumbs.prepare(&ctx, &p);
+        let second = thumbs.prepare(&ctx, &p);
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(second.is_empty());
+    }
+
+    #[test]
+    fn thumbs_prepare_refreshes_when_project_arc_changes() {
+        let ctx = egui::Context::default();
+        let p1 = Arc::new(Project::new(Settings::default()));
+        let mut raw = Project::new(Settings::default());
+        raw.tracks[0].clips.push(vidcut_core::model::Clip {
+            id: "t1".into(),
+            media: String::new(),
+            start: 0,
+            duration: 50,
+            source_in: 0,
+            phase: 0.0,
+            video: true,
+            audio: None,
+            enabled: true,
+            name: None,
+            effects: None,
+            generator: None,
+            title: Some(templates(&[])[0].title.clone()),
+            adjustment: false,
+            picture: None,
+            compound: None,
+            speed: None,
+            retime: vidcut_core::model::ClipRetime::Project,
+            color: None,
+            render_cache: vidcut_core::model::ClipCache::Auto,
+            link: None,
+            linked_at: None,
+            color_group: None,
+            angle: None,
+            versions: None,
+            takes: None,
+            camera_raw: None,
+            rendered: false,
+            grade_modified: None,
+        });
+        let p2 = Arc::new(raw);
+        let mut thumbs = Thumbs::default();
+        let first = thumbs.prepare(&ctx, &p1);
+        assert!(first.is_empty());
+        drop(first);
+        let second = thumbs.prepare(&ctx, &p2);
+        assert_eq!(second.len(), 1);
+        assert!(second.contains_key("t1"));
+        let third = thumbs.prepare(&ctx, &p2);
+        assert!(Arc::ptr_eq(&second, &third));
     }
 }

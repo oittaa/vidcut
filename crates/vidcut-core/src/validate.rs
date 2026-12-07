@@ -983,18 +983,6 @@ pub fn everywhere(p: &Project) -> Vec<String> {
     v
 }
 
-pub fn v1_gapless(p: &Project) -> bool {
-    let Some(t) = p.track("V1") else { return true };
-    let mut at = 0;
-    for c in &t.clips {
-        if c.start != at {
-            return false;
-        }
-        at = c.end();
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;

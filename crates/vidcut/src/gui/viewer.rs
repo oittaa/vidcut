@@ -1009,6 +1009,7 @@ impl Workspace {
         let ppp = ui.ctx().pixels_per_point();
         let gpu_pictures = self.screens.as_ref().map(|s| s.gpu_pictures());
         let ctx = ui.ctx().clone();
+        let colors = self.timeline_colors();
         let players = self
             .cells
             .get_or_insert_with(|| super::cells::Cells::new(ctx, gpu_pictures.unwrap_or_default()));
@@ -1028,7 +1029,7 @@ impl Workspace {
             };
             let pixels = [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32);
             let texture = piece
-                .and_then(|piece| players.show(i, p, &piece, speed))
+                .and_then(|piece| players.show(i, p, colors, &piece, speed))
                 .zip(self.screens.as_mut())
                 .and_then(|(g, s)| s.draw(i, (&g.picture, &[]), pixels));
             if let Some(texture) = texture {
@@ -1264,7 +1265,9 @@ impl Workspace {
             p.width() as f32 / p.height().max(1) as f32,
         );
         painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
-        let Ok(plan) = vidcut_core::render::flatten(p, at, at + 1) else {
+        let Ok(plan) =
+            vidcut_core::render::flatten_video_in_colors(p, at, at + 1, self.timeline_colors())
+        else {
             return;
         };
         let pixels = [picture.width(), picture.height()]
@@ -1313,6 +1316,7 @@ impl Workspace {
         };
         let gpu_pictures = self.screens.as_ref().map(|s| s.gpu_pictures());
         let ctx = ui.ctx().clone();
+        let colors = self.timeline_colors();
         let players = self
             .cells
             .get_or_insert_with(|| super::cells::Cells::new(ctx, gpu_pictures.unwrap_or_default()));
@@ -1341,7 +1345,7 @@ impl Workspace {
             let piece = vidcut_core::render::clip_frame(p, &c.id, frame).ok();
             if let Some(piece) = piece {
                 let size = [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32);
-                let got = players.show(i, p, &piece, speed);
+                let got = players.show(i, p, colors, &piece, speed);
                 let texture = got
                     .as_ref()
                     .zip(self.screens.as_mut())
