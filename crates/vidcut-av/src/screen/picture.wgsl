@@ -735,26 +735,30 @@ fn through_cdl(c: vec3<f32>, op: LutOp) -> vec3<f32> {
 }
 
 fn through_log_ch(x: f32, style: u32, a: vec4<f32>, b: vec4<f32>) -> f32 {
+    var out = 0.0;
     switch style {
         case 0u: {
-            return a.x * log2(max(a.z * x + a.w, LUT_MIN_POS)) + a.y;
+            out = a.x * log2(max(a.z * x + a.w, LUT_MIN_POS)) + a.y;
         }
         case 1u: {
-            return (exp2((x - a.y) / a.x) - a.w) / a.z;
+            out = (exp2((x - a.y) / a.x) - a.w) / a.z;
         }
         case 2u: {
             if x <= b.x {
-                return b.y * x + b.z;
+                out = b.y * x + b.z;
+            } else {
+                out = a.x * log2(max(a.z * x + a.w, LUT_MIN_POS)) + a.y;
             }
-            return a.x * log2(max(a.z * x + a.w, LUT_MIN_POS)) + a.y;
         }
         default: {
             if x <= b.x {
-                return (x - b.z) / b.y;
+                out = (x - b.z) / b.y;
+            } else {
+                out = (exp2((x - a.y) / a.x) - a.w) / a.z;
             }
-            return (exp2((x - a.y) / a.x) - a.w) / a.z;
         }
     }
+    return out;
 }
 
 fn through_log(c: vec3<f32>, op: LutOp) -> vec3<f32> {
@@ -799,41 +803,43 @@ fn mon_curve_rev(y: f32, g: f32, k: f32) -> f32 {
 }
 
 fn through_exp_ch(x: f32, style: u32, g: f32, k: f32) -> f32 {
+    var out = 0.0;
     switch style {
         case 0u: {
-            return lut_pos_pow(x, g);
+            out = lut_pos_pow(x, g);
         }
         case 1u: {
             if x > 0.0 {
-                return pow(x, g);
+                out = pow(x, g);
+            } else if x < 0.0 {
+                out = -pow(-x, g);
             }
-            if x < 0.0 {
-                return -pow(-x, g);
-            }
-            return 0.0;
         }
         case 2u: {
-            return lut_pass_pow(x, g);
+            out = lut_pass_pow(x, g);
         }
         case 3u: {
-            return mon_curve_fwd(x, g, k);
+            out = mon_curve_fwd(x, g, k);
         }
         case 4u: {
-            return mon_curve_rev(x, g, k);
+            out = mon_curve_rev(x, g, k);
         }
         case 5u: {
             if x < 0.0 {
-                return -mon_curve_fwd(-x, g, k);
+                out = -mon_curve_fwd(-x, g, k);
+            } else {
+                out = mon_curve_fwd(x, g, k);
             }
-            return mon_curve_fwd(x, g, k);
         }
         default: {
             if x < 0.0 {
-                return -mon_curve_rev(-x, g, k);
+                out = -mon_curve_rev(-x, g, k);
+            } else {
+                out = mon_curve_rev(x, g, k);
             }
-            return mon_curve_rev(x, g, k);
         }
     }
+    return out;
 }
 
 fn through_exponent(c: vec3<f32>, op: LutOp) -> vec3<f32> {
@@ -1369,16 +1375,14 @@ struct Motion {
 @group(0) @binding(12) var outgoing: texture_2d<f32>;
 @group(0) @binding(13) var incoming: texture_2d<f32>;
 
-fn outgoing_at(q: vec2<f32>) -> vec4<f32> {
-    let size = vec2<f32>(textureDimensions(outgoing));
+fn outgoing_at(q: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
     if any(q < vec2<f32>(0.0)) || any(q >= size) {
         return vec4<f32>(0.0);
     }
     return textureLoad(outgoing, vec2<i32>(q), 0);
 }
 
-fn incoming_at(q: vec2<f32>) -> vec4<f32> {
-    let size = vec2<f32>(textureDimensions(incoming));
+fn incoming_at(q: vec2<f32>, size: vec2<f32>) -> vec4<f32> {
     if any(q < vec2<f32>(0.0)) || any(q >= size) {
         return vec4<f32>(0.0);
     }
@@ -1423,7 +1427,7 @@ fn band_color() -> vec4<f32> {
     return vec4<f32>(band, 1.0);
 }
 
-fn wiped(q: vec2<f32>) -> vec4<f32> {
+fn wiped(q: vec2<f32>, out_size: vec2<f32>, in_size: vec2<f32>) -> vec4<f32> {
     let s = dot(q + vec2<f32>(0.5), motion.wipe.xy) - motion.wipe.z;
     let b = motion.blur.w;
     if motion.flags.y == 1u {
@@ -1431,26 +1435,26 @@ fn wiped(q: vec2<f32>) -> vec4<f32> {
         if b > 0.0 {
             m = clamp(0.5 - s / b, 0.0, 1.0);
         }
-        return incoming_at(q) * m + outgoing_at(q) * (1.0 - m);
+        return incoming_at(q, in_size) * m + outgoing_at(q, out_size) * (1.0 - m);
     }
     if s < -0.5 * b {
-        return incoming_at(q);
+        return incoming_at(q, in_size);
     }
     if s < 0.5 * b {
         return band_color();
     }
-    return outgoing_at(q);
+    return outgoing_at(q, out_size);
 }
 
-fn tap(q: vec2<f32>) -> Tap {
+fn tap(q: vec2<f32>, out_size: vec2<f32>, in_size: vec2<f32>) -> Tap {
     var t: Tap;
     if motion.wipe.w > 0.5 {
-        t.color = wiped(q);
+        t.color = wiped(q, out_size, in_size);
         t.cover = 1.0;
         return t;
     }
     if motion.flags.w == 1u {
-        t.color = outgoing_at(q);
+        t.color = outgoing_at(q, out_size);
         t.cover = 0.0;
         return t;
     }
@@ -1460,11 +1464,11 @@ fn tap(q: vec2<f32>) -> Tap {
     var upper: vec4<f32>;
     var lower: vec4<f32>;
     if upper_in {
-        upper = incoming_at(u);
-        lower = outgoing_at(l);
+        upper = incoming_at(u, in_size);
+        lower = outgoing_at(l, out_size);
     } else {
-        upper = outgoing_at(u);
-        lower = incoming_at(l);
+        upper = outgoing_at(u, out_size);
+        lower = incoming_at(l, in_size);
     }
     let c = q + vec2<f32>(0.5);
     let whole = vec4<f32>(ceil(motion.picture.xy), floor(motion.picture.zw));
@@ -1489,19 +1493,20 @@ fn fs_motion(in: Out) -> @location(0) vec4<f32> {
 }
 
 fn moved(q: vec2<f32>) -> vec4<f32> {
-    let here = tap(q);
+    let out_size = vec2<f32>(textureDimensions(outgoing));
+    let in_size = vec2<f32>(textureDimensions(incoming));
+    let here = tap(q, out_size, in_size);
     let len = motion.blur.z;
     if len < 0.5 {
         return here.color;
     }
-    let size = vec2<f32>(textureDimensions(outgoing));
     let n = u32(clamp(ceil(len) + 1.0, 2.0, 512.0));
     var sum = vec4<f32>(0.0);
     var cover = 0.0;
     for (var i = 0u; i < n; i++) {
         let s = len * f32(i) / f32(n - 1u);
-        let at = clamp(floor(q + vec2<f32>(0.5) - motion.blur.xy * s), vec2<f32>(0.0), size - vec2<f32>(1.0));
-        let t = tap(at);
+        let at = clamp(floor(q + vec2<f32>(0.5) - motion.blur.xy * s), vec2<f32>(0.0), out_size - vec2<f32>(1.0));
+        let t = tap(at, out_size, in_size);
         sum += t.color;
         cover += t.cover;
     }
@@ -3841,16 +3846,13 @@ fn fs_grade_mix(in: Out) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.position.xy);
     let under = textureLoad(blur_start, px, 0);
     let top = textureLoad(blur_source, px, 0);
-    let channel = u32(grade_mixing.how.y + 0.5);
+    let channel = min(u32(grade_mixing.how.y + 0.5), 3u);
+    let lane = vec4<u32>(0u, 1u, 2u, 3u) == vec4<u32>(channel);
     if grade_mixing.how.x > 4.5 {
-        var out = under;
-        out[channel] = 0.0;
-        return out;
+        return select(under, vec4<f32>(0.0), lane);
     }
     if grade_mixing.how.x > 3.5 {
-        var out = under;
-        out[channel] = top[channel];
-        return out;
+        return select(under, top, lane);
     }
     if grade_mixing.how.x > 2.5 {
         return vec4<f32>(vec3<f32>(under[channel]), under.a);
@@ -4067,13 +4069,15 @@ fn window_one(b: u32, q: vec2<f32>) -> f32 {
     let u = x * c - y * s;
     let v = x * s + y * c;
     let p = vec4<f32>(window_cell(b, 7u), window_cell(b, 8u), window_cell(b, 9u), window_cell(b, 10u));
+    var out = 0.0;
     switch kind {
         case 0u: {
             let d = length(vec2<f32>(u * p.z, v * p.w));
             if p.y <= 0.0 {
-                return select(0.0, 1.0, d <= p.x);
+                out = select(0.0, 1.0, d <= p.x);
+            } else {
+                out = smoothstep(0.0, 1.0, (p.x + p.y - d) / (2.0 * p.y));
             }
-            return smoothstep(0.0, 1.0, (p.x + p.y - d) / (2.0 * p.y));
         }
         case 1u: {
             let first = u32(window_cell(b, 11u));
@@ -4092,26 +4096,27 @@ fn window_one(b: u32, q: vec2<f32>) -> f32 {
                 j = select(window_join(j, o), o, sides == 0u);
                 sides++;
             }
-            if sides == 0u {
-                return 0.0;
+            if sides != 0u {
+                out = smoothstep(0.0, 1.0, 1.0 - j);
             }
-            return smoothstep(0.0, 1.0, 1.0 - j);
         }
         case 2u: {
             let d = max(window_polygon(q, u32(p.z), u32(p.w)), -window_cell(b, 11u));
             let wide = max(select(p.y, p.x, d >= 0.0), 0.25);
-            return smoothstep(0.0, 1.0, 0.5 + d / (2.0 * wide));
+            out = smoothstep(0.0, 1.0, 0.5 + d / (2.0 * wide));
         }
         case 4u: {
-            return window_curve(b, q);
+            out = window_curve(b, q);
         }
         default: {
             if p.x <= 0.0 {
-                return select(0.0, 1.0, v >= 0.0);
+                out = select(0.0, 1.0, v >= 0.0);
+            } else {
+                out = smoothstep(0.0, 1.0, (p.x + v) / p.x);
             }
-            return smoothstep(0.0, 1.0, (p.x + v) / p.x);
         }
     }
+    return out;
 }
 
 fn window_at(in: Out) -> vec3<f32> {
@@ -4131,7 +4136,9 @@ fn fs_window_curves(in: Out) -> @location(0) vec4<f32> {
     let start = u32(window_keying.map1.w);
     for (var i = 0u; i < count; i++) {
         let b = start + i * WINDOW_CELLS;
-        out[i] = window_curve(b, window_moved(b, q));
+        let v = window_curve(b, window_moved(b, q));
+        let lane = vec4<u32>(0u, 1u, 2u, 3u) == vec4<u32>(min(i, 3u));
+        out = select(out, vec4<f32>(v), lane);
     }
     return out;
 }

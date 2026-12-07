@@ -5628,8 +5628,8 @@ mod tests {
     }
 
     #[test]
-    fn has_alpha_output_detects_grade_with_alpha_output() {
-        use vidcut_core::model::{AlphaOutput, Grade, GradeTool};
+    fn has_alpha_output_is_false_without_alpha_output() {
+        use vidcut_core::model::{Grade, GradeTool};
         use vidcut_core::place::Working;
 
         let mut plain = Grade::usual([16.0, 16.0]);
@@ -5639,9 +5639,16 @@ mod tests {
         let back = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
         let w_plain = Working::graded(&plain, back).expect("plain grade");
         assert!(!super::has_alpha_output(&[w_plain]));
+    }
+
+    #[test]
+    fn has_alpha_output_is_true_with_alpha_output() {
+        use vidcut_core::model::{AlphaOutput, Grade};
+        use vidcut_core::place::Working;
 
         let mut with_alpha = Grade::usual([16.0, 16.0]);
         with_alpha.alpha = Some(AlphaOutput { link: None });
+        let back = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
         let w_alpha = Working::graded(&with_alpha, back).expect("alpha grade");
         assert!(super::has_alpha_output(&[w_alpha]));
     }
@@ -5907,9 +5914,9 @@ mod tests {
     }
 
     #[test]
-    fn alpha_output_grades_zero_alpha_rgb_and_keeps_crop_black() {
+    fn alpha_output_grades_zero_alpha_rgb() {
         use crate::ffmpeg::format::Pixel;
-        use vidcut_core::model::{AlphaMode, AlphaOutput, Crop, Grade, GradeTool, TimelineSpace};
+        use vidcut_core::model::{AlphaMode, AlphaOutput, Grade, GradeTool, TimelineSpace};
 
         let Ok(on) = super::offscreen() else {
             return;
@@ -5927,6 +5934,48 @@ mod tests {
         if let GradeTool::Corrector(c) = &mut grade.nodes[0].tool {
             c.gain = [0.5, 0.5, 0.5, 0.5];
         }
+        grade.alpha = Some(AlphaOutput { link: None });
+        let placed = [vec![placed_with_grade(Some(grade))]];
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            16,
+            16,
+        );
+        let out = screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded");
+        assert_rgba(read_rgba(&out, 4, 8), [0.4, 0.2, 0.1, 1.0]);
+    }
+
+    #[test]
+    fn alpha_output_keeps_cropped_region_black() {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{AlphaMode, AlphaOutput, Crop, Grade, TimelineSpace};
+
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let pic = Arc::new(
+            crate::player::Picture::new(
+                exr_split([0.8, 0.4, 0.2, 0.0], [0.8, 0.4, 0.2, 1.0]),
+                0,
+                None,
+                None,
+            )
+            .with_alpha_mode(AlphaMode::Straight),
+        );
+        let mut grade = Grade::usual([16.0, 16.0]);
         grade.alpha = Some(AlphaOutput { link: None });
         let mut placed_item = placed_with_grade(Some(grade));
         placed_item.picture.crop = Crop {
@@ -5953,7 +6002,6 @@ mod tests {
                 super::Sink::Memory,
             )
             .expect("encoded");
-        assert_rgba(read_rgba(&out, 4, 8), [0.4, 0.2, 0.1, 1.0]);
         assert_rgba(read_rgba(&out, 12, 8), [0.0, 0.0, 0.0, 1.0]);
     }
 
