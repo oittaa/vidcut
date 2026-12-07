@@ -598,7 +598,8 @@ pub(super) fn effect_frame(p: &Project, c: &Clip, shown: Picture, at: i64) -> On
         pre_clip_grade: None,
         ..shown
     };
-    let placed = Placed::at(c, bare, run, at);
+    let mut placed = Placed::at(c, bare, run, at);
+    vidcut_core::render::attach_follows(p, c, &mut placed);
     let worked = placed.for_effects();
     let one = std::slice::from_ref(&*worked);
     Placing::over(one, (w, h), (fit, pixels), extent).on
@@ -615,8 +616,13 @@ fn shape_of(p: &Project, c: &Clip, shown: Picture, picture: Rect, at: i64) -> Op
     let pixels = pixels_of(p, &c.media, (w, h));
     let extent = extent_of(p, c, (at, shown.scaling), (w, h));
     let placing = |placed: &[Placed]| Placing::over(placed, (w, h), (fit, pixels), extent);
-    let level_of = |x: Picture| placing(&[Placed::at(c, x, run, at)]).level;
-    let placed = [Placed::at(c, shown.clone(), run, at)];
+    let make = |x: Picture| {
+        let mut one = Placed::at(c, x, run, at);
+        vidcut_core::render::attach_follows(p, c, &mut one);
+        one
+    };
+    let level_of = |x: Picture| placing(&[make(x)]).level;
+    let placed = [make(shown.clone())];
     let middle = placed[0]
         .zoomed()
         .map_or(Picture::MIDDLE, |b| flipped(&shown, b.center));
@@ -1333,7 +1339,8 @@ impl Workspace {
                 let picture = c.picture.as_deref().cloned().unwrap_or_default();
                 let fit = mapped_content(&p, c, picture.scaling, (w, h));
                 let pixels = pixels_of(&p, &c.media, (w, h));
-                let placed = Placed::at(c, picture, run, at);
+                let mut placed = Placed::at(c, picture, run, at);
+                vidcut_core::render::attach_follows(&p, c, &mut placed);
                 let worked = placed.for_effects();
                 let level = Placing::new(std::slice::from_ref(&*worked), (w, h), fit, pixels).level;
                 window_back(&level.back, fit, (w, h))
@@ -1836,6 +1843,23 @@ pub(super) fn changed(clip: &str, a: &Picture, b: &Picture) -> Option<Value> {
     }
     if a.scaling != b.scaling {
         params["scaling"] = json!(b.scaling);
+    }
+    if a.follow != b.follow {
+        params["follow"] = match b.follow.as_ref() {
+            Some(f) => json!({
+                "on": f.on,
+                "clip": f.clip,
+                "node": f.node,
+                "pattern": f.pattern,
+                "position": f.position,
+                "scale": f.scale,
+                "rotation": f.rotation,
+                "relative": f.relative,
+                "offset": f.offset,
+                "reference": f.reference,
+            }),
+            None => Value::Null,
+        };
     }
     for (key, x, y) in [
         ("crop_left", a.crop.left, b.crop.left),

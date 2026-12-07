@@ -293,6 +293,18 @@ flowchart TD
 - In a GUI, `Live::measuring` measures first (`editor::track_looks`). Headless, `work_first` measures on `vidcut-subjects`.
 - The model file is `catalog::VITTRACK_ONNX`. `tracking::get_ready` fetches it when the request has `download`.
 
+### Following paths
+
+- A `PathFollow` binds a clip picture (`Picture.follow`), a clip effect mask (`Effect.mask`), or a color window (`GradeWindow.follow`) to a `Tracker` pattern.
+- `render::resolve_follow` projects each sample of the source `MotionPath` through the source clip's placement (`Placing`) into timeline poses (`FollowedPath`, `FollowPose`).
+  - `render::attach_follows` resolves follows into `Placed.follow`, `Placed.effect_follows`, and clip grades during plan building.
+  - `render::resolve_grade_follows` resolves `GradeWindow.follow` into `WindowTrack` matrices and maps clip windows through `place::window_back`.
+  - `render::window_follow_matrix` computes the same matrix for one frame in the viewer (`window_overlay`).
+- `place::level` chains `Placed::follow_back` ahead of the clip transform. Thus titles, clips, generators, and compound clips follow paths through one path.
+- `Shaping::of_effect_mask` turns `EffectMask` and its `FollowedPath` into a `Shaping` on `Working.masks`. Outside a `motion.find` span, it emits no figures.
+- `ops::motion::apply_follow` refuses self-follows and loops on `Picture.follow`. `ops::motion::tracker_renamed`, `ops::motion::tracker_removed`, and `ops::motion::pattern_removed` keep references valid.
+- `ops::motion::remap_follows` updates `PathFollow.clip` for imported OpenTimelineIO timelines.
+
 ## Stabilization
 
 - `picture.stabilize` measures the motion of the camera, and the core decides the correction ([spec](../spec/framing.md#827-stabilization-pp-295-737738-769-923924-12091210-35023503)).

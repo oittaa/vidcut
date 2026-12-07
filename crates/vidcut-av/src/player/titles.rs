@@ -203,6 +203,8 @@ pub(crate) fn placed(origin: [i32; 2], made: (u32, u32), size: (u32, u32), m: Mo
         adjustment: false,
         overlay: None,
         mattes: Vec::new(),
+        follow: None,
+        effect_follows: Vec::new(),
     }
 }
 

@@ -2957,7 +2957,11 @@ impl Workspace {
             .filter(|e| e.of == *of && e.node == n && e.index < windows.len() && !locked)
             .map(|e| (e.index, e.text));
         let copied = self.snap.window_clipboard;
-        let acts = grade_windows::window_palette(ui, shown, (&mut editing, locked), copied);
+        let paths = self
+            .project()
+            .map(vidcut_core::ops::motion::available_paths)
+            .unwrap_or_default();
+        let acts = grade_windows::window_palette(ui, shown, (&mut editing, locked), copied, &paths);
         self.effects_page.window_name = editing.map(|(index, text)| WindowName {
             of: of.clone(),
             node: n,
@@ -3071,6 +3075,24 @@ impl Workspace {
                     grade: next,
                     sent: None,
                 });
+            }
+            WindowAct::Follow(i, f) => {
+                let val = match f {
+                    Some(f) => json!({
+                        "on": f.on,
+                        "clip": f.clip,
+                        "node": f.node,
+                        "pattern": f.pattern,
+                        "position": f.position,
+                        "scale": f.scale,
+                        "rotation": f.rotation,
+                        "relative": f.relative,
+                        "offset": f.offset,
+                        "reference": f.reference,
+                    }),
+                    None => Value::Null,
+                };
+                send(self, "grade.window.set", set(i, "follow", val));
             }
         }
     }

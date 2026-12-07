@@ -44,5 +44,6 @@ fn main() {
     if var("CARGO_CFG_TARGET_OS") == "windows" && var("CARGO_CFG_TARGET_ENV") == "msvc" {
         println!("cargo:rustc-link-arg=/DELAYLOAD:vulkan-1.dll");
         println!("cargo:rustc-link-arg=/IGNORE:4199");
+        println!("cargo:rustc-link-arg=/STACK:8388608");
     }
 }

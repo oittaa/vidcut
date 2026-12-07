@@ -6,16 +6,17 @@ use crate::keyframes::PictureValue;
 use crate::model::{
     ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter, Border,
     CellShape, CircleShape, ColorSpaceTransform, ColorType, CompositeMode, Composition, Connect,
-    DaySky, Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain,
-    FilterMethod, Glow, GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat, GradientStop,
-    GradientType, InputSizing, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient,
-    MappingType, Mask, MaskChannel, Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node,
-    NoiseColoring, NumberOutput, PaintMode, Pattern, Picture, PivotType, Plasma, PlasmaOperation,
-    PointOutput, ReferenceTime, Scaling, ShadingElement, Sharpen, Sizing, SortBy, TextPlus, Tool,
-    Tracker, TrackerMerge, TrackerOperation, TransformGamutMapping, TransformToneMapping,
-    VideoInfo, Vignette, VignetteMode, VignetteShape, WindowMethod,
+    DaySky, Effect, EffectKind, EffectMask, EffectMaskShape, EffectType, EffectValue, FastNoise,
+    FillMethod, FilmGrain, FilterMethod, Glow, GlowAlpha, GlowFraming, GlowOutput, Grade,
+    GradientRepeat, GradientStop, GradientType, InputSizing, InterpolationSpace, JoinStyle,
+    Mandelbrot, MandelbrotGradient, MappingType, Mask, MaskChannel, Media, Merge, MergeEdges,
+    MergeOperator, MosaicBlur, Node, NoiseColoring, NumberOutput, PaintMode, Pattern, Picture,
+    PivotType, Plasma, PlasmaOperation, PointOutput, ReferenceTime, Scaling, ShadingElement,
+    Sharpen, Sizing, SortBy, TextPlus, Tool, Tracker, TrackerMerge, TrackerOperation,
+    TransformGamutMapping, TransformToneMapping, VideoInfo, Vignette, VignetteMode, VignetteShape,
+    WindowMethod,
 };
-use crate::motion::Area;
+use crate::motion::{Area, FollowedPath};
 use crate::render::{Moving, Placed};
 use crate::request::NodeInput;
 
@@ -390,6 +391,73 @@ impl Shaping {
                 Tool::Rectangle(_) => m.join(),
                 _ => JoinStyle::Rounded,
             },
+        }
+    }
+
+    pub fn of_effect_mask(
+        m: &EffectMask,
+        follow: Option<&FollowedPath>,
+        frame: i64,
+        (w, h): (f64, f64),
+    ) -> Self {
+        let soft = (m.soft > 0.0).then_some(Softening::Gaussian(Mask::SOFT_GAUSSIAN * m.soft * w));
+        let base_center = [m.center[0] * w, m.center[1] * h];
+        let base_turn = m.rotation.to_radians();
+        let (from, to, scale, turn_delta) = match follow {
+            Some(fp) => match fp.params(frame, (w, h), [w / 2.0, h / 2.0]) {
+                Some((from, to, s, deg)) => (from, to, s, deg.to_radians()),
+                None => {
+                    return Self {
+                        figures: Vec::new(),
+                        border: 0.0,
+                        solid: true,
+                        level: 1.0,
+                        invert: m.invert,
+                        soft,
+                        beyond: false,
+                        paint: PaintMode::Merge,
+                        join: JoinStyle::Rounded,
+                    };
+                }
+            },
+            None => (base_center, base_center, 1.0, 0.0),
+        };
+        let moved = |[x, y]: [f64; 2]| {
+            let [dx, dy] = turned([x - from[0], y - from[1]], turn_delta);
+            [to[0] + scale * dx, to[1] + scale * dy]
+        };
+        let middle = moved(base_center);
+        let turn = base_turn + turn_delta;
+        let outline = match m.shape {
+            EffectMaskShape::Ellipse => Outline::Ellipse {
+                half: [0.5 * m.size[0] * w * scale, 0.5 * m.size[1] * h * scale],
+                turn,
+            },
+            EffectMaskShape::Rectangle => Outline::Rectangle {
+                half: [0.5 * m.size[0] * w * scale, 0.5 * m.size[1] * h * scale],
+                turn,
+                corner: 0.0,
+            },
+            EffectMaskShape::Polygon => Outline::Polygon {
+                points: (m.points.iter())
+                    .map(|[px, py]| {
+                        let [rx, ry] = turned([px * w, py * h], base_turn);
+                        moved([base_center[0] + rx, base_center[1] + ry])
+                    })
+                    .collect(),
+                winding: false,
+            },
+        };
+        Self {
+            figures: vec![Figure { outline, middle }],
+            border: 0.0,
+            solid: true,
+            level: 1.0,
+            invert: m.invert,
+            soft,
+            beyond: false,
+            paint: PaintMode::Merge,
+            join: JoinStyle::Rounded,
         }
     }
 
@@ -2942,6 +3010,10 @@ fn level(placed: &Placed, frame: (f64, f64), fitted: [f64; 4], extent: Extent) -
         Some(s) => chain(&sized_back(&s.values, frame), &back),
         None => back,
     };
+    let back = match placed.follow_back(frame) {
+        Some(f) => chain(&f, &back),
+        None => back,
+    };
     let steadied = placed.steadied();
     Level {
         back: steadied.map_or(back, |s| chain(&back, &s)),
@@ -3195,10 +3267,11 @@ impl Placing {
         let unzoomed = p
             .zoomed()
             .map_or(Picture::MIDDLE, |b| flipped(&p.picture, b.center));
+        let (fs, ft) = p.follow_scale_turn();
         let on = OnFrame {
-            size: [fitted[2] * zx.abs(), fitted[3] * zy.abs()],
+            size: [fitted[2] * zx.abs() * fs, fitted[3] * zy.abs() * fs],
             middle: ahead(&own.back, unzoomed),
-            turn: p.picture.turn_at(p.source as f64),
+            turn: p.picture.turn_at(p.source as f64) + ft,
             frame: p.frame,
             held: 0,
             fit: fitted,
@@ -3210,10 +3283,24 @@ impl Placing {
             |g: Option<&Grade>| g.and_then(|g| Working::graded(&g.at(p.source as f64), windows));
         let mut effects: Vec<Working> = graded(p.picture.pre_clip_grade.as_ref())
             .into_iter()
-            .chain(p.picture.effects.iter().filter_map(|e| {
+            .chain(p.picture.effects.iter().enumerate().filter_map(|(i, e)| {
                 let held =
                     (e.freeze_key(p.source)).map_or(0, |k| (p.frame - (p.source - k)).max(0));
-                Working::of(&e.sampled(p.source as f64), &OnFrame { held, ..on })
+                let mut w = Working::of(&e.sampled(p.source as f64), &OnFrame { held, ..on })?;
+                if let Some(mask) = e.mask.as_ref().filter(|m| m.on) {
+                    let fp = mask
+                        .follow
+                        .as_ref()
+                        .filter(|f| f.active())
+                        .and_then(|_| p.effect_follow(i));
+                    w.masks.shapes.push(Shaping::of_effect_mask(
+                        mask,
+                        fp,
+                        p.timeline_frame(),
+                        frame,
+                    ));
+                }
+                Some(w)
             }))
             .collect();
         effects.extend(match p.overlay {
@@ -3371,7 +3458,7 @@ impl Member<'_> {
 }
 
 fn kept(placed: &Placed, frame: (f64, f64), fitted: [f64; 4], extent: Extent) -> Option<Extent> {
-    let still = placed.moving.is_none() && placed.zoomed().is_none();
+    let still = placed.moving.is_none() && placed.zoomed().is_none() && placed.follow.is_none();
     (still && level(placed, frame, fitted, extent).keeps(fitted, extent)).then_some(extent)
 }
 
@@ -3841,6 +3928,8 @@ mod tests {
             adjustment: false,
             overlay: None,
             mattes: Vec::new(),
+            follow: None,
+            effect_follows: Vec::new(),
         };
         let frame = (1920.0, 1080.0);
         let level = Placing::whole(&[placed], frame).level;
@@ -3881,6 +3970,8 @@ mod tests {
             adjustment: false,
             overlay: None,
             mattes: Vec::new(),
+            follow: None,
+            effect_follows: Vec::new(),
         };
         let placing = Placing::whole(&[placed], (1920.0, 1080.0));
         let Work::Blur(b) = &placing.effects[0].work else {
@@ -3910,6 +4001,8 @@ mod tests {
             adjustment: false,
             overlay: None,
             mattes: Vec::new(),
+            follow: None,
+            effect_follows: Vec::new(),
         };
         let placing = Placing::whole(&[placed], (1080.0, 1920.0));
         let Work::Blur(b) = &placing.effects[0].work else {
@@ -3969,6 +4062,8 @@ mod tests {
             adjustment: false,
             overlay: None,
             mattes: Vec::new(),
+            follow: None,
+            effect_follows: Vec::new(),
         };
         assert_eq!(detail(&[placed]), 0.4);
     }
@@ -3993,6 +4088,8 @@ mod tests {
             adjustment: false,
             overlay: None,
             mattes: Vec::new(),
+            follow: None,
+            effect_follows: Vec::new(),
         };
         Placing::whole(&[placed], (1280.0, 720.0)).level
     }

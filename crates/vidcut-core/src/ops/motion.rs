@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -6,13 +7,51 @@ use crate::composition::Frames;
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, Connect, EffectValue, FindValues, MotionPath, NumberOutput, PathBend, PathCenter,
-    PathSample, Pattern, PatternKind, PointOutput, Project, Subject, Tracker,
+    Clip, Connect, EffectMask, EffectMaskShape, EffectValue, FindValues, Grade, MotionPath,
+    NumberOutput, PathBend, PathCenter, PathFollow, PathSample, Pattern, PatternKind, PointOutput,
+    Project, Subject, Track, Tracker,
 };
 use crate::motion::{self, Area};
 use crate::render::FileClock;
 
 use super::locate;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PathFollowPatch {
+    pub on: Option<bool>,
+    pub clip: Option<String>,
+    pub node: Option<String>,
+    pub pattern: Option<u32>,
+    pub position: Option<bool>,
+    pub scale: Option<bool>,
+    pub rotation: Option<bool>,
+    pub relative: Option<bool>,
+    pub offset: Option<[f64; 2]>,
+    pub reference: Option<Option<i64>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EffectMaskPatch {
+    pub on: Option<bool>,
+    pub shape: Option<EffectMaskShape>,
+    pub center: Option<[f64; 2]>,
+    pub size: Option<[f64; 2]>,
+    pub points: Option<Vec<[f64; 2]>>,
+    pub rotation: Option<f64>,
+    pub soft: Option<f64>,
+    pub invert: Option<bool>,
+    pub follow: Option<Option<PathFollowPatch>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathOption {
+    pub clip: String,
+    pub clip_name: String,
+    pub node: String,
+    pub pattern: u32,
+    pub pattern_name: String,
+    pub has_path: bool,
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PathChange<'a> {
@@ -682,6 +721,299 @@ pub fn found(
     Ok(json!({ "clip": id, "node": tracker, "patterns": patterns }))
 }
 
+fn first_tracker(c: &Clip) -> Option<String> {
+    trackers(c).next().map(|(name, _)| name.to_string())
+}
+
+fn follow_cycle(p: &Project, start: &str, target: &str) -> bool {
+    let mut seen = HashSet::from([start]);
+    let mut cur = target;
+    loop {
+        if !seen.insert(cur) {
+            return true;
+        }
+        let Some(next) = p
+            .clip(cur)
+            .and_then(|c| c.picture.as_ref())
+            .and_then(|pic| pic.follow.as_ref())
+            .map(|f| f.clip.as_str())
+        else {
+            return false;
+        };
+        cur = next;
+    }
+}
+
+pub fn apply_follow(
+    p: &Project,
+    old: Option<&PathFollow>,
+    patch: &PathFollowPatch,
+    default_clip: Option<&str>,
+    default_relative: bool,
+    disallow_self: Option<&str>,
+) -> Result<PathFollow> {
+    let clip = patch
+        .clip
+        .clone()
+        .or_else(|| old.map(|f| f.clip.clone()))
+        .or_else(|| default_clip.map(str::to_string))
+        .ok_or_else(|| {
+            Error::usage("follow needs `clip`: the clip whose tracker holds the path")
+        })?;
+    let source = p
+        .clip(&clip)
+        .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?;
+    let same_clip = old.is_some_and(|f| f.clip == clip);
+    let node = patch
+        .node
+        .clone()
+        .or_else(|| same_clip.then(|| old.expect("checked").node.clone()))
+        .or_else(|| first_tracker(source))
+        .ok_or_else(|| {
+            Error::invalid(format!(
+                "{clip} has no tracker node: add a Tracker to its composition first"
+            ))
+        })?;
+    let same_node = same_clip && old.is_some_and(|f| f.node == node);
+    let pattern = patch
+        .pattern
+        .or_else(|| same_node.then(|| old.expect("checked").pattern))
+        .unwrap_or(1);
+    let base = old.cloned().unwrap_or_else(|| PathFollow {
+        relative: default_relative,
+        ..PathFollow::new(clip.clone(), node.clone(), pattern)
+    });
+    let next = PathFollow {
+        on: patch.on.unwrap_or(base.on),
+        clip,
+        node,
+        pattern,
+        position: patch.position.unwrap_or(base.position),
+        scale: patch.scale.unwrap_or(base.scale),
+        rotation: patch.rotation.unwrap_or(base.rotation),
+        relative: patch.relative.unwrap_or(base.relative),
+        offset: patch.offset.unwrap_or(base.offset),
+        reference: match patch.reference {
+            Some(r) => r,
+            None => base.reference,
+        },
+    };
+    if let Some(why) = motion::follow_problem(&next) {
+        return Err(Error::invalid(why));
+    }
+    pattern_of(source, &next.node, next.pattern)?;
+    if let Some(own) = disallow_self {
+        if next.clip == own {
+            return Err(Error::invalid(format!(
+                "{own} cannot follow its own motion path: follow another clip, or use an effect mask or grade window"
+            )));
+        }
+        if follow_cycle(p, own, &next.clip) {
+            return Err(Error::invalid(format!(
+                "following {} from {own} makes a cycle",
+                next.clip
+            )));
+        }
+    }
+    Ok(next)
+}
+
+pub fn apply_mask(
+    p: &Project,
+    clip_id: &str,
+    old: Option<&EffectMask>,
+    patch: &EffectMaskPatch,
+) -> Result<EffectMask> {
+    let shape = patch
+        .shape
+        .or_else(|| old.map(|m| m.shape))
+        .unwrap_or(EffectMaskShape::Polygon);
+    let mut next = old.cloned().unwrap_or_else(|| EffectMask::new(shape));
+    if next.shape != shape {
+        next.shape = shape;
+        if shape == EffectMaskShape::Polygon && next.points.is_empty() && patch.points.is_none() {
+            next.points = EffectMask::POLYGON_DEFAULT.to_vec();
+        }
+    }
+    if let Some(on) = patch.on {
+        next.on = on;
+    }
+    if let Some(center) = patch.center {
+        next.center = center;
+    }
+    if let Some(size) = patch.size {
+        next.size = size;
+    }
+    if let Some(points) = &patch.points {
+        next.points = points.clone();
+    }
+    if let Some(rotation) = patch.rotation {
+        next.rotation = rotation;
+    }
+    if let Some(soft) = patch.soft {
+        next.soft = soft;
+    }
+    if let Some(invert) = patch.invert {
+        next.invert = invert;
+    }
+    if let Some(follow) = &patch.follow {
+        next.follow = match follow {
+            None => None,
+            Some(fp) => Some(apply_follow(
+                p,
+                next.follow.as_ref(),
+                fp,
+                Some(clip_id),
+                false,
+                None,
+            )?),
+        };
+    }
+    if let Some(why) = motion::mask_problem(&next) {
+        return Err(Error::invalid(why));
+    }
+    Ok(next)
+}
+
+pub fn available_paths(p: &Project) -> Vec<PathOption> {
+    let mut out = Vec::new();
+    for track in &p.tracks {
+        for c in &track.clips {
+            for (node, t) in trackers(c) {
+                for (i, pat) in t.patterns.iter().enumerate() {
+                    out.push(PathOption {
+                        clip: c.id.clone(),
+                        clip_name: p.clip_name(c).unwrap_or_else(|| c.id.clone()),
+                        node: node.to_string(),
+                        pattern: i as u32 + 1,
+                        pattern_name: pat.name.clone(),
+                        has_path: pat.path.is_some(),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+fn each_grade_follow_mut(g: &mut Grade, f: &mut impl FnMut(&mut Option<PathFollow>)) {
+    for d in g.every_node_mut() {
+        for w in &mut d.windows {
+            f(&mut w.follow);
+        }
+    }
+}
+
+fn each_tracks_follow_mut(tracks: &mut [Track], f: &mut impl FnMut(&mut Option<PathFollow>)) {
+    for track in tracks {
+        for c in &mut track.clips {
+            if let Some(pic) = c.picture.as_mut() {
+                f(&mut pic.follow);
+                for e in &mut pic.effects {
+                    if let Some(m) = e.mask.as_mut() {
+                        f(&mut m.follow);
+                    }
+                }
+                if let Some(g) = pic.grade.as_mut() {
+                    each_grade_follow_mut(g, f);
+                }
+            }
+        }
+    }
+}
+
+fn each_follow_mut(p: &mut Project, mut f: impl FnMut(&mut Option<PathFollow>)) {
+    each_tracks_follow_mut(&mut p.tracks, &mut f);
+    for t in &mut p.timelines {
+        each_tracks_follow_mut(&mut t.tracks, &mut f);
+        if let Some(g) = t.grade.as_mut() {
+            each_grade_follow_mut(g, &mut f);
+        }
+    }
+    for k in &mut p.compounds {
+        each_tracks_follow_mut(&mut k.tracks, &mut f);
+    }
+    for k in &mut p.nested {
+        each_tracks_follow_mut(&mut k.tracks, &mut f);
+    }
+}
+
+pub fn tracker_renamed(p: &mut Project, clip_id: &str, old: &str, next: &str) {
+    each_follow_mut(p, |slot| {
+        if let Some(k) = slot.as_mut().filter(|k| k.clip == clip_id && k.node == old) {
+            k.node = next.to_string();
+        }
+    });
+}
+
+pub fn tracker_removed(p: &mut Project, clip_id: &str, node: &str) {
+    each_follow_mut(p, |slot| {
+        if slot
+            .as_ref()
+            .is_some_and(|k| k.clip == clip_id && k.node == node)
+        {
+            *slot = None;
+        }
+    });
+}
+
+pub fn pattern_removed(p: &mut Project, clip_id: &str, node: &str, gone: u32) {
+    each_follow_mut(p, |slot| {
+        let Some(k) = slot
+            .as_mut()
+            .filter(|k| k.clip == clip_id && k.node == node)
+        else {
+            return;
+        };
+        match k.pattern.cmp(&gone) {
+            std::cmp::Ordering::Equal => *slot = None,
+            std::cmp::Ordering::Greater => k.pattern -= 1,
+            std::cmp::Ordering::Less => {}
+        }
+    });
+}
+
+pub fn remap_follows(
+    p: &mut Project,
+    clips: &[String],
+    timeline_grade: bool,
+    map: &HashMap<String, String>,
+) {
+    if map.is_empty() {
+        return;
+    }
+    let mut remap = |slot: &mut Option<PathFollow>| {
+        if let Some(k) = slot.as_mut()
+            && let Some(next) = map.get(&k.clip)
+        {
+            k.clip = next.clone();
+        }
+    };
+    let set: HashSet<&str> = clips.iter().map(String::as_str).collect();
+    for track in &mut p.tracks {
+        for c in track
+            .clips
+            .iter_mut()
+            .filter(|c| set.contains(c.id.as_str()))
+        {
+            if let Some(pic) = c.picture.as_mut() {
+                remap(&mut pic.follow);
+                for e in &mut pic.effects {
+                    if let Some(m) = e.mask.as_mut() {
+                        remap(&mut m.follow);
+                    }
+                }
+                if let Some(g) = pic.grade.as_mut() {
+                    each_grade_follow_mut(g, &mut remap);
+                }
+            }
+        }
+    }
+    if timeline_grade && let Some(g) = p.timeline_mut().and_then(|t| t.grade.as_mut()) {
+        each_grade_follow_mut(g, &mut remap);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -749,6 +1081,416 @@ mod tests {
         assert_eq!(
             (frames, path.tracks, center.map(|v| (v * 1e7).round() / 1e7)),
             (vec![3, 5], vec![[3, 5]], [0.2064955, 0.71459])
+        );
+    }
+
+    fn tracked_fixture() -> (crate::test_support::Fixture, String) {
+        let mut f = crate::test_support::Fixture::new(&[(4.0, false), (4.0, false)]);
+        let c1 = f.append("m1", 0, 50);
+        f.ok(serde_json::json!({"method": "comp.add", "params": {"clip": c1, "tool": "tracker"}}));
+        f.ok(serde_json::json!({
+            "method": "motion.set",
+            "params": {
+                "clip": c1,
+                "node": "Tracker1",
+                "pattern": 1,
+                "samples": [
+                    {"frame": 0, "center": [0.2, 0.3], "size": [0.1, 0.1], "rotation": 0.0},
+                    {"frame": 10, "center": [0.7, 0.6], "size": [0.2, 0.2], "rotation": 30.0}
+                ]
+            }
+        }));
+        (f, c1)
+    }
+
+    fn r3(v: f64) -> f64 {
+        (v * 1000.0).round() / 1000.0
+    }
+
+    #[test]
+    fn title_follows_tracked_path_with_offset_scale_and_rotation() {
+        let (mut f, c1) = tracked_fixture();
+        f.ok(serde_json::json!({"method": "track.add", "params": {"kind": "video"}}));
+        let title = f.ok(serde_json::json!({
+            "method": "titles.add",
+            "params": {"text": "Tag", "track": "V2", "at": "0f", "duration": "20f"}
+        }));
+        let c2 = title.result["clip"].as_str().unwrap().to_string();
+        f.ok(serde_json::json!({
+            "method": "picture.set",
+            "params": {
+                "clips": c2,
+                "follow": {
+                    "clip": c1,
+                    "node": "Tracker1",
+                    "pattern": 1,
+                    "scale": true,
+                    "rotation": true,
+                    "offset": [0.0, -0.1]
+                }
+            }
+        }));
+        let p = f.editor.project();
+        let clip = p.clip(&c2).unwrap();
+        let mut placed = crate::render::Placed::at(
+            clip,
+            clip.picture.as_deref().cloned().unwrap_or_default(),
+            crate::render::Run {
+                at: 0,
+                of: clip.duration,
+                held: false,
+            },
+            0,
+        );
+        crate::render::attach_follows(p, clip, &mut placed);
+        let at = |k: i64| {
+            let one = placed.after(k);
+            let pl = crate::place::Placing::new(
+                &[one],
+                (1920.0, 1080.0),
+                [0.0, 0.0, 1920.0, 1080.0],
+                (1920.0, 1080.0),
+            );
+            let c = crate::place::ahead(&pl.level.back, [0.5, 0.5]);
+            let r = crate::place::ahead(&pl.level.back, [0.6, 0.5]);
+            let vx = [r[0] - c[0], r[1] - c[1]];
+            (
+                [r3(c[0] / 1920.0), r3(c[1] / 1080.0)],
+                r3(vx[0].hypot(vx[1]) / 192.0),
+                r3((-vx[1]).atan2(vx[0]).to_degrees()),
+            )
+        };
+        assert_eq!(at(0), ([0.2, 0.2], 1.0, 0.0));
+        assert_eq!(at(10), ([0.7, 0.5], 2.0, 30.0));
+    }
+
+    #[test]
+    fn overlay_follows_zoomed_source_path_in_relative_mode() {
+        let (mut f, c1) = tracked_fixture();
+        f.ok(serde_json::json!({
+            "method": "picture.set",
+            "params": {"clips": c1, "zoom": 2.0, "position": [0.6, 0.5]}
+        }));
+        f.ok(serde_json::json!({"method": "track.add", "params": {"kind": "video"}}));
+        let c2 = f.append_on("m2", "V2", 0, 20);
+        f.ok(serde_json::json!({
+            "method": "picture.set",
+            "params": {
+                "clips": c2,
+                "follow": {"clip": c1, "relative": true, "reference": 0}
+            }
+        }));
+        let p = f.editor.project();
+        let clip = p.clip(&c2).unwrap();
+        let mut placed = crate::render::Placed::at(
+            clip,
+            clip.picture.as_deref().cloned().unwrap_or_default(),
+            crate::render::Run {
+                at: 0,
+                of: clip.duration,
+                held: false,
+            },
+            0,
+        );
+        crate::render::attach_follows(p, clip, &mut placed);
+        let center = |k: i64| {
+            let one = placed.after(k);
+            let pl = crate::place::Placing::new(
+                &[one],
+                (1920.0, 1080.0),
+                [0.0, 0.0, 1920.0, 1080.0],
+                (1920.0, 1080.0),
+            );
+            let c = crate::place::ahead(&pl.level.back, [0.5, 0.5]);
+            [r3(c[0] / 1920.0), r3(c[1] / 1080.0)]
+        };
+        assert_eq!((center(0), center(10)), ([0.5, 0.5], [1.5, 1.1]));
+    }
+
+    #[test]
+    fn effect_polygon_mask_follows_path_and_hides_outside_find_span() {
+        let mut f = crate::test_support::Fixture::new(&[(4.0, false)]);
+        let c1 = f.append("m1", 0, 30);
+        f.ok(serde_json::json!({"method": "comp.add", "params": {"clip": c1, "tool": "tracker"}}));
+        let mut p = f.editor.project().clone();
+        let pat = super::pattern_mut(super::clip_of(&mut p, &c1).unwrap(), "Tracker1", 1).unwrap();
+        pat.path = Some(MotionPath {
+            subject: None,
+            tracked: false,
+            samples: Arc::new(vec![sample(5, [0.3, 0.4]), sample(15, [0.8, 0.7])]),
+            tracks: Vec::new(),
+            bends: Vec::new(),
+        });
+        f.editor = crate::editor::Editor::new(p, crate::editor::History::default());
+        f.ok(serde_json::json!({"method": "effects.add", "params": {"clips": c1, "kind": "gaussian_blur"}}));
+        f.ok(serde_json::json!({
+            "method": "effects.set",
+            "params": {
+                "clip": c1,
+                "effect": 0,
+                "mask": {
+                    "shape": "polygon",
+                    "points": [[-0.1, -0.1], [0.1, -0.1], [0.0, 0.1]],
+                    "follow": {"clip": c1, "node": "Tracker1", "pattern": 1}
+                }
+            }
+        }));
+        let p = f.editor.project();
+        let clip = p.clip(&c1).unwrap();
+        let mut placed = crate::render::Placed::at(
+            clip,
+            clip.picture.as_deref().cloned().unwrap_or_default(),
+            crate::render::Run {
+                at: 0,
+                of: clip.duration,
+                held: false,
+            },
+            0,
+        );
+        crate::render::attach_follows(p, clip, &mut placed);
+        let mask_middle = |k: i64| {
+            let one = placed.after(k);
+            let pl = crate::place::Placing::new(
+                &[one],
+                (1000.0, 1000.0),
+                [0.0, 0.0, 1000.0, 1000.0],
+                (1000.0, 1000.0),
+            );
+            pl.effects[0].masks.shapes[0]
+                .figures
+                .first()
+                .map(|fig| [r3(fig.middle[0]), r3(fig.middle[1])])
+        };
+        assert_eq!(
+            (mask_middle(2), mask_middle(5), mask_middle(15)),
+            (None, Some([300.0, 400.0]), Some([800.0, 700.0]))
+        );
+    }
+
+    #[test]
+    fn grade_window_follows_zoomed_clip_and_timeline_grade() {
+        let (mut f, c1) = tracked_fixture();
+        f.ok(serde_json::json!({
+            "method": "picture.set",
+            "params": {"clips": c1, "zoom": 2.0}
+        }));
+        f.ok(serde_json::json!({
+            "method": "grade.window.set",
+            "params": {
+                "clip": c1,
+                "node": 1,
+                "window": 2,
+                "on": true,
+                "follow": {"clip": c1, "node": "Tracker1", "pattern": 1, "relative": false}
+            }
+        }));
+        f.ok(serde_json::json!({
+            "method": "grade.window.set",
+            "params": {
+                "timeline": true,
+                "node": 1,
+                "window": 1,
+                "on": true,
+                "follow": {"clip": c1, "node": "Tracker1", "pattern": 1}
+            }
+        }));
+        let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+        let tg = plan.timeline_grade.as_ref().unwrap();
+        let tw = &tg.node(1).unwrap().windows[1];
+        let track = tw.track.as_ref().unwrap();
+        let frame = [1920.0, 1080.0];
+        let tl_center = |k: i64| {
+            let m = crate::window_key::on_pixels(&track.at(k).unwrap(), frame);
+            let mid = crate::window_key::shaped(tw, frame).middle;
+            let [x, y] = [
+                m[0] * mid[0] + m[1] * mid[1] + m[2],
+                m[3] * mid[0] + m[4] * mid[1] + m[5],
+            ];
+            [r3(x / 1920.0), r3(y / 1080.0)]
+        };
+        assert_eq!((tl_center(0), tl_center(10)), ([0.5, 0.5], [1.5, 1.1]));
+        let p = f.editor.project();
+        let c = p.clip(&c1).unwrap();
+        let cw = &c
+            .picture
+            .as_ref()
+            .unwrap()
+            .grade
+            .as_ref()
+            .unwrap()
+            .node(1)
+            .unwrap()
+            .windows[2];
+        let m10 = crate::render::window_follow_matrix(p, Some(c), cw, 10).unwrap();
+        let mp = crate::window_key::on_pixels(&m10, frame);
+        let mid = crate::window_key::shaped(cw, frame).middle;
+        let in_win = [
+            mp[0] * mid[0] + mp[1] * mid[1] + mp[2],
+            mp[3] * mid[0] + mp[4] * mid[1] + mp[5],
+        ];
+        assert_eq!([r3(in_win[0] / 1920.0), r3(in_win[1] / 1080.0)], [0.7, 0.6]);
+    }
+
+    #[test]
+    fn follow_validation_refuses_self_cycles_and_gradient_windows() {
+        let (mut f, c1) = tracked_fixture();
+        f.ok(serde_json::json!({"method": "track.add", "params": {"kind": "video"}}));
+        let c2 = f.append_on("m2", "V2", 0, 20);
+        f.ok(serde_json::json!({"method": "comp.add", "params": {"clip": c2, "tool": "tracker"}}));
+        let e1 = f.err(serde_json::json!({
+            "method": "picture.set",
+            "params": {"clips": c1, "follow": {"clip": c1}}
+        }));
+        assert_eq!(
+            e1.message,
+            "c1 cannot follow its own motion path: follow another clip, or use an effect mask or grade window"
+        );
+        f.ok(serde_json::json!({
+            "method": "picture.set",
+            "params": {"clips": c2, "follow": {"clip": c1}}
+        }));
+        let e2 = f.err(serde_json::json!({
+            "method": "picture.set",
+            "params": {"clips": c1, "follow": {"clip": c2}}
+        }));
+        assert_eq!(e2.message, "following c2 from c1 makes a cycle");
+        let e3 = f.err(serde_json::json!({
+            "method": "grade.window.set",
+            "params": {"clip": c1, "node": 1, "window": 4, "follow": {"clip": c1}}
+        }));
+        assert_eq!(e3.message, "a gradient window takes no track");
+    }
+
+    #[test]
+    fn tracker_rename_pattern_delete_and_undo_update_follows() {
+        let (mut f, c1) = tracked_fixture();
+        f.ok(serde_json::json!({
+            "method": "comp.set",
+            "params": {"clip": c1, "node": "Tracker1", "add_pattern": true}
+        }));
+        f.ok(serde_json::json!({"method": "track.add", "params": {"kind": "video"}}));
+        let c2 = f.append_on("m2", "V2", 0, 20);
+        f.ok(serde_json::json!({
+            "method": "picture.set",
+            "params": {"clips": c2, "follow": {"clip": c1, "node": "Tracker1", "pattern": 2}}
+        }));
+        f.ok(serde_json::json!({
+            "method": "comp.rename",
+            "params": {"clip": c1, "node": "Tracker1", "to": "FaceTrack"}
+        }));
+        let after_rename = f
+            .editor
+            .project()
+            .clip(&c2)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .follow
+            .clone()
+            .unwrap();
+        assert_eq!(
+            (after_rename.node.as_str(), after_rename.pattern),
+            ("FaceTrack", 2)
+        );
+        f.ok(serde_json::json!({
+            "method": "comp.set",
+            "params": {"clip": c1, "node": "FaceTrack", "pattern": 1, "remove_pattern": true}
+        }));
+        let after_del = f
+            .editor
+            .project()
+            .clip(&c2)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .follow
+            .clone()
+            .unwrap();
+        assert_eq!(
+            (after_del.node.as_str(), after_del.pattern),
+            ("FaceTrack", 1)
+        );
+        f.ok(serde_json::json!({"method": "history.undo", "params": {}}));
+        let after_undo = f
+            .editor
+            .project()
+            .clip(&c2)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .follow
+            .clone()
+            .unwrap();
+        assert_eq!(
+            (after_undo.node.as_str(), after_undo.pattern),
+            ("FaceTrack", 2)
+        );
+    }
+
+    #[test]
+    fn otio_round_trip_preserves_and_remaps_follows_and_masks() {
+        let (mut f, c1) = tracked_fixture();
+        f.ok(serde_json::json!({"method": "effects.add", "params": {"clips": c1, "kind": "gaussian_blur"}}));
+        f.ok(serde_json::json!({
+            "method": "effects.set",
+            "params": {
+                "clip": c1,
+                "effect": 0,
+                "mask": {"shape": "polygon", "follow": {"clip": c1, "node": "Tracker1", "pattern": 1}}
+            }
+        }));
+        f.ok(serde_json::json!({"method": "track.add", "params": {"kind": "video"}}));
+        let title = f.ok(serde_json::json!({
+            "method": "titles.add",
+            "params": {"text": "Hi", "track": "V2", "at": "0f", "duration": "20f"}
+        }));
+        let c2 = title.result["clip"].as_str().unwrap().to_string();
+        f.ok(serde_json::json!({
+            "method": "picture.set",
+            "params": {"clips": c2, "follow": {"clip": c1, "offset": [0.05, -0.05]}}
+        }));
+        let otio = crate::otio::export(
+            f.editor.project(),
+            "Tracked",
+            None,
+            crate::otio::Locations::Absolute,
+        )
+        .unwrap();
+        let mut f2 = crate::test_support::Fixture::new(&[(4.0, false)]);
+        let dummy = f2.append("m1", 0, 10);
+        assert_eq!(dummy, "c1");
+        let dir = std::env::temp_dir().join(format!("vidcut-follow-otio-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tl.otio");
+        std::fs::write(&path, serde_json::to_string(&otio).unwrap()).unwrap();
+        f2.ok(serde_json::json!({
+            "method": "timeline.import",
+            "params": {"path": path, "name": "Imported"}
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p2 = f2.editor.project();
+        let v1_id = p2.track("V1").unwrap().clips[0].id.clone();
+        let v2_clip = &p2.track("V2").unwrap().clips[0];
+        let v1_clip = &p2.track("V1").unwrap().clips[0];
+        assert_ne!(v1_id, "c1");
+        let pic_follow = v2_clip.picture.as_ref().unwrap().follow.as_ref().unwrap();
+        let mask_follow = v1_clip.picture.as_ref().unwrap().effects[0]
+            .mask
+            .as_ref()
+            .unwrap()
+            .follow
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            (
+                pic_follow.clip.as_str(),
+                pic_follow.offset,
+                mask_follow.clip.as_str()
+            ),
+            (v1_id.as_str(), [0.05, -0.05], v1_id.as_str())
         );
     }
 }
