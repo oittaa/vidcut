@@ -468,6 +468,7 @@ pub(crate) enum Msg {
     JobDone {
         id: String,
         result: Result<Response>,
+        rendered_clips: Vec<String>,
     },
     Audition(Option<Audition>),
     Skip(Option<Vec<ClipSpans>>),
@@ -1333,7 +1334,11 @@ impl Live {
                 .rx
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             {
-                Ok(Msg::JobDone { id, result }) => self.job_done(id, result),
+                Ok(Msg::JobDone {
+                    id,
+                    result,
+                    rendered_clips,
+                }) => self.job_done(id, result, rendered_clips),
                 Ok(Msg::Measured {
                     job,
                     encode: Some(id),
@@ -1479,7 +1484,7 @@ impl Live {
                 };
                 let ended = encode.is_some();
                 if let Some(id) = &encode {
-                    self.job_ended(id, &result);
+                    self.job_ended(id, &result, Vec::new());
                 }
                 let after = (encode.as_ref())
                     .and_then(|id| self.after_tracks.iter().position(|a| a.0 == *id))
@@ -1728,7 +1733,11 @@ impl Live {
                     self.dirty = true;
                 }
             }
-            Msg::JobDone { id, result } => self.job_done(id, result),
+            Msg::JobDone {
+                id,
+                result,
+                rendered_clips,
+            } => self.job_done(id, result, rendered_clips),
             Msg::Shutdown => return false,
         }
         self.dirty |= changed;
@@ -2841,6 +2850,7 @@ impl Live {
                     })));
                 }
             };
+            let mut rendered_clips = Vec::new();
             let result = crate::session::export_media(
                 &project,
                 &project_path,
@@ -2849,6 +2859,7 @@ impl Live {
                     cancel: &cancel,
                     progress: &mut report,
                 },
+                &mut rendered_clips,
                 &mut |outputs| {
                     let _ = tx.send(Msg::JobPlanned {
                         id: id.clone(),
@@ -2861,7 +2872,11 @@ impl Live {
                     Ok(())
                 },
             );
-            let _ = tx.send(Msg::JobDone { id, result });
+            let _ = tx.send(Msg::JobDone {
+                id,
+                result,
+                rendered_clips,
+            });
         });
     }
 
@@ -3038,14 +3053,14 @@ impl Live {
         }
     }
 
-    fn job_done(&mut self, id: String, result: Result<Response>) {
-        self.job_ended(&id, &result);
+    fn job_done(&mut self, id: String, result: Result<Response>, rendered_clips: Vec<String>) {
+        self.job_ended(&id, &result, rendered_clips);
         if let Some((job, _)) = self.job_replies.remove(&id) {
             self.finish(job, result);
         }
     }
 
-    fn job_ended(&mut self, id: &str, result: &Result<Response>) {
+    fn job_ended(&mut self, id: &str, result: &Result<Response>, rendered_clips: Vec<String>) {
         self.job_cancels.remove(id);
         self.gates.remove(id);
         if let Some(next) = self.turns.ended(id) {
@@ -3075,6 +3090,7 @@ impl Live {
         let queued = (j.render.clone()).map(|job| Request::RenderEnded {
             job,
             status: crate::queue::status(result, j.clock.elapsed().as_secs_f64()),
+            rendered_clips,
         });
         let told =
             j.origin == (Origin::Gui { drag: false }).name() || j.origin == Origin::Session.name();

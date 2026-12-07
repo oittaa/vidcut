@@ -343,7 +343,13 @@
     - Edit Sizing, Input Sizing, Common Media Pool Source, Clips in Bin, Matte Nodes, Mattes Available.
     - Create Smart Filter.
   - Clip Color has No Clip Color, Any Clip Color and the 16 clip colors. Marked Clips has No Marker, Any Marker and the 16 marker colors.
+  - Flagged Clips has No Flag, Any Flag and the 16 flag colors (p. 3115).
   - Modified Clips has Last 1 Hour, Last 2 Hours, Last 3 Hours, Last 6 Hours and Last 24 Hours.
+  - Grouped lists the color groups of the project (p. 3115). It opens empty when the project has no color groups.
+  - Magic Mask shows clips with a Magic Mask in their grade (p. 590).
+  - Clips in Bin shows clips whose pool item lies in the open bin of the Media Pool. It is greyed when the Media Pool is closed.
+  - Matte Nodes shows clips with a Matte node in the Node Editor (pp. 3115, 591).
+  - Mattes Available shows clips with an attached clip matte (pp. 3115, 591, 3422).
   - A clip with an added node that changes nothing is ungraded. So is a clip whose Lift was changed and then reset.
   - Edit Sizing finds the clips with changed Edit Sizing. These are the sizing controls of the Inspector (pp. 3115, 3498).
   - With a filter on, the Render menu has In/Out Range and All Filtered Clips. It has no Entire Timeline.
@@ -546,11 +552,19 @@
   - `clip_filter` of `timeline.set` sets the filter of a timeline. A pick of a filter is an undo step.
   - The Thumbnail timeline of both pages shows only the clips that meet the filter. It numbers them from 1.
   - With a filter on, a red line is under Clips.
-  - vidcut has Graded, Ungraded, Clips with Composition, Clip Color, Marked Clips, Video Effects, Different Frame Rate, Edit Sizing and Input Sizing.
+  - vidcut has Selected Clips, Graded, Ungraded, Clips with Composition, Modified Clips and Unrendered Clips.
+  - It also has Clip Color, Flagged Clips, Marked Clips, Grouped, Tracked, Magic Mask, Video Effects and Different Frame Rate.
+  - It also has Edit Sizing, Input Sizing, Common Media Pool Source, Clips in Bin, Matte Nodes and Mattes Available.
   - A graded clip has a grade that changes its picture, or a grade with keyframes. A clip with a composition has a node other than MediaIn and MediaOut.
-  - Marked Clips looks at the markers of the media in the part that the clip shows. Edit Sizing looks at the transform and the crop.
-  - The other filters are greyed. Those of features that vidcut does not have are in [gaps](../todo/gaps.md).
-  - Selected Clips, Modified Clips, Unrendered Clips, Tracked and Common Media Pool Source are greyed ([todo](../todo/clip-filter.md)).
+  - Marked Clips looks at the markers of the media in the part that the clip shows. Flagged Clips looks at the flags of the media.
+  - Edit Sizing looks at the transform and the crop. Selected Clips snapshots the clips selected in the strip at the pick.
+  - Common Media Pool Source keeps the media or compound clip of the current clip at the pick.
+  - Clips in Bin matches the open bin of the Media Pool, and greys out when the Media Pool is closed.
+  - Deleting a color group or a bin clears any timeline filter that names it.
+  - Tracked checks window tracks and stabilization, and leaves out composition Tracker nodes.
+  - Magic Mask and Matte Nodes check the active node stack layers of the clip grade. Mattes Available checks the clip mattes of the media.
+  - Individual Clips render jobs mark their completed clips rendered, and a grade edit clears that flag and updates the modification time.
+  - The other filters are greyed ([gaps](../todo/gaps.md)).
   - Individual clips renders each clip with a frame in the range, on each track. Each file holds the whole clip.
   - The other parts of the page are in [gaps](../todo/gaps.md).
 

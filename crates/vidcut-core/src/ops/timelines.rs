@@ -211,12 +211,16 @@ fn fresh_ids(p: &mut Project, t: &mut crate::model::Timeline) {
     for c in t.tracks.iter_mut().flat_map(|t| &mut t.clips) {
         let id = p.alloc_clip_id();
         clips.insert(std::mem::replace(&mut c.id, id.clone()), id);
+        c.rendered = false;
     }
     let renamed = |id: &mut String| {
         if let Some(new) = clips.get(id) {
             id.clone_from(new);
         }
     };
+    if let crate::model::ClipFilter::Selected { clips: picked } = &mut t.clip_filter {
+        picked.iter_mut().for_each(renamed);
+    }
     for track in &mut t.tracks {
         for x in &mut track.transitions {
             x.id = p.alloc_transition_id();
@@ -259,7 +263,7 @@ pub fn delete(p: &mut Project, timelines: &[String]) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-pub fn set(p: &mut Project, s: &TimelineSet) -> Result<()> {
+pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()> {
     let id = chosen(p, s.timeline.as_deref())?;
     let t = p.whole_timeline(&id).expect("found");
     let before = t.own.unwrap_or_else(|| TimelineSettings::of(&p.settings));
@@ -279,9 +283,16 @@ pub fn set(p: &mut Project, s: &TimelineSet) -> Result<()> {
             "the frame rate and drop-frame of a timeline change only while it has no clips",
         ));
     }
-    if let Some(f) = &s.clip_filter {
-        super::clip_filter::check(f)?;
-    }
+    let resolved = match &s.clip_filter {
+        Some(f) => {
+            let mut q = super::render::top(p);
+            q.open_timeline(&id)?;
+            let r = super::clip_filter::resolve(&q, f, playhead);
+            super::clip_filter::check(&q, &r)?;
+            Some(r)
+        }
+        None => None,
+    };
     if let Some(m) = &s.monitor {
         let buses = t
             .buses
@@ -293,7 +304,7 @@ pub fn set(p: &mut Project, s: &TimelineSet) -> Result<()> {
     }
     let span = match s.render {
         Some(RenderRange::Filtered) => {
-            let filter = s.clip_filter.as_ref().unwrap_or(&t.clip_filter);
+            let filter = resolved.as_ref().unwrap_or(&t.clip_filter);
             let mut q = super::render::top(p);
             q.open_timeline(&id)?;
             Some(super::clip_filter::span(&q, filter)?)
@@ -323,8 +334,8 @@ pub fn set(p: &mut Project, s: &TimelineSet) -> Result<()> {
             audio: None,
         };
     }
-    if let Some(f) = &s.clip_filter {
-        t.clip_filter = f.clone();
+    if let Some(f) = resolved {
+        t.clip_filter = f;
     }
     if let Some(m) = &s.monitor {
         t.monitor = (m != crate::model::FIRST_BUS).then(|| m.clone());

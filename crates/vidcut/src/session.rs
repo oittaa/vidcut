@@ -534,17 +534,20 @@ fn render_queue(
             break;
         }
         let clock = std::time::Instant::now();
+        let mut rendered_clips = Vec::new();
         let result = export_media(
             &picked.project,
             store.path(),
             &picked.params,
             hooks,
+            &mut rendered_clips,
             &mut |_| Ok(()),
         );
         let status = crate::queue::status(&result, clock.elapsed().as_secs_f64());
         let ended = Envelope::new(Request::RenderEnded {
             job: picked.job.clone(),
             status: status.clone(),
+            rendered_clips,
         });
         store.transact(|editor| editor.apply(ended, &env, None))?;
         rendered.push(json!({ "job": picked.job, "status": status }));
@@ -657,7 +660,9 @@ pub fn render(
             answer(export::timeline(project, &name, params, None, None)?)
         }
         Request::ExportStart(params) if export::timeline_format(&params.output).is_some() => {
-            export_media(project, path, params, hooks, &mut |_| Ok(()))?
+            export_media(project, path, params, hooks, &mut Vec::new(), &mut |_| {
+                Ok(())
+            })?
         }
         Request::ExportPlan(params) => {
             let mut prepared =
@@ -684,7 +689,9 @@ pub fn render(
             answer(plan)
         }
         Request::ExportStart(params) => {
-            export_media(project, path, params, hooks, &mut |_| Ok(()))?
+            export_media(project, path, params, hooks, &mut Vec::new(), &mut |_| {
+                Ok(())
+            })?
         }
         Request::FrameRender {
             at,
@@ -780,6 +787,7 @@ pub fn export_media(
     path: &Path,
     params: &vidcut_core::request::ExportParams,
     hooks: &mut Hooks<'_>,
+    rendered_clips: &mut Vec<String>,
     started: &mut dyn FnMut(Vec<crate::live::JobOutput>) -> Result<()>,
 ) -> Result<Response> {
     if export::timeline_format(&params.output).is_some() {
@@ -918,6 +926,7 @@ pub fn export_media(
             &available,
             decoder.as_ref(),
             hooks.cancel,
+            rendered_clips,
             &mut |i, path, pr| (hooks.progress)(i, count, path, pr),
         )?
     };

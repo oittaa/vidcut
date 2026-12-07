@@ -23,6 +23,7 @@ const COMPOUND: &str = "Compound Clip";
 pub(super) struct Strip {
     project: Arc<Project>,
     filtered: bool,
+    expires: Option<u64>,
     thumbs: Vec<Thumb>,
 }
 
@@ -58,11 +59,12 @@ pub(super) fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
     vidcut_core::ops::index::source_timecode(p, c, frame)
 }
 
-fn thumbs(p: &Project, filtered: bool) -> Vec<Thumb> {
+fn thumbs(p: &Project, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {
     let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| filtered && !f.is_all());
-    let clips = clip_filter::strip(p, filter);
+    let clips = clip_filter::strip_at(p, filter, now);
+    let expires = filter.and_then(|f| clip_filter::next_expiry(p, f, now));
     let settings = serde_json::to_vec(&p.settings).unwrap_or_default();
-    (clips.into_iter().enumerate())
+    let list = (clips.into_iter().enumerate())
         .map(|(i, (t, c))| {
             let media = p.media(&c.media);
             let timecode = source_timecode(p, c, c.source_in);
@@ -87,7 +89,8 @@ fn thumbs(p: &Project, filtered: bool) -> Vec<Thumb> {
                 remote: remote_in_use(c),
             }
         })
-        .collect()
+        .collect();
+    (list, expires)
 }
 
 impl Workspace {
@@ -97,13 +100,24 @@ impl Workspace {
         };
         let export = self.effects_page.page == vidcut_core::request::Page::Export;
         let filtered = !export || self.export.render.as_ref().is_some_and(|d| d.per_clip);
+        let now = crate::when::now_ms();
         let strip = match self.export.strip.take() {
-            Some(s) if Arc::ptr_eq(&s.project, &project) && s.filtered == filtered => s,
-            _ => Strip {
-                thumbs: thumbs(&project, filtered),
-                filtered,
-                project,
-            },
+            Some(s)
+                if Arc::ptr_eq(&s.project, &project)
+                    && s.filtered == filtered
+                    && s.expires.is_none_or(|at| now < at) =>
+            {
+                s
+            }
+            _ => {
+                let (thumbs, expires) = thumbs(&project, filtered, now);
+                Strip {
+                    thumbs,
+                    filtered,
+                    expires,
+                    project,
+                }
+            }
         };
         let (p, list) = (&*strip.project, &strip.thumbs);
         let at = self.snap.timeline.position;
@@ -349,6 +363,27 @@ impl Workspace {
         };
         let current = top_at(&s.thumbs, self.snap.timeline.position);
         targets(&s.thumbs, &self.snap.selection.thumbnails, current, "")
+    }
+
+    pub(super) fn selected_strip_clips(&self, p: &Project) -> Vec<String> {
+        let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
+        let clips = clip_filter::strip(p, filter);
+        let current = clip_filter::top_at(&clips, self.snap.timeline.position);
+        let selected = &self.snap.selection.thumbnails;
+        (clips.iter().enumerate())
+            .filter(|(i, (_, c))| current == Some(*i) || selected.contains(&c.id))
+            .map(|(_, (_, c))| c.id.clone())
+            .collect()
+    }
+
+    pub(super) fn current_strip_clip<'a>(&self, p: &'a Project) -> Option<&'a Clip> {
+        let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
+        let clips = clip_filter::strip(p, filter);
+        if let Some(i) = clip_filter::top_at(&clips, self.snap.timeline.position) {
+            return Some(clips[i].1);
+        }
+        let all = clip_filter::strip(p, None);
+        clip_filter::top_at(&all, self.snap.timeline.position).map(|i| all[i].1)
     }
 
     pub(super) fn strip_grades(&self) -> Option<(String, Vec<String>)> {

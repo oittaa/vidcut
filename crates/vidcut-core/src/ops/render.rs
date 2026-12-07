@@ -137,9 +137,16 @@ pub fn clear_status(p: &mut Project, jobs: Option<&[String]>) -> Result<()> {
     Ok(())
 }
 
-pub fn ended(p: &mut Project, job: &str, status: RenderStatus) -> Result<()> {
+pub fn ended(
+    p: &mut Project,
+    job: &str,
+    status: RenderStatus,
+    rendered_clips: &[String],
+) -> Result<()> {
     let i = find(p, job)?;
+    let timeline = p.queue[i].timeline.clone();
     p.queue[i].status = Some(status);
+    super::clip_filter::mark_rendered(p, &timeline, rendered_clips);
     Ok(())
 }
 
@@ -164,8 +171,12 @@ pub fn change(p: &mut Project, request: &Request) -> Result<Value> {
             clear_status(p, jobs.as_ref().map(|j| j.to_vec()).as_deref())?;
             Value::Null
         }
-        Request::RenderEnded { job, status } => {
-            ended(p, job, status.clone())?;
+        Request::RenderEnded {
+            job,
+            status,
+            rendered_clips,
+        } => {
+            ended(p, job, status.clone(), rendered_clips)?;
             Value::Null
         }
         other => {

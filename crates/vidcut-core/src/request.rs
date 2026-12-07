@@ -6706,6 +6706,10 @@ pub enum Request {
     RenderEnded {
         job: String,
         status: crate::model::RenderStatus,
+        /// Clips rendered by an Individual Clips job, by id. Marked
+        /// rendered on the job's timeline. Left out when none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rendered_clips: Vec<String>,
     },
     /// Render one frame as PNG: the timeline at `at`, with `media` that
     /// media's frame at `at` (source time), or with `generator` the frame of

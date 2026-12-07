@@ -314,6 +314,12 @@ pub enum ClipFilter {
     /// Every clip.
     #[default]
     All,
+    /// The clips that were selected in the Thumbnail timeline when the
+    /// filter was picked.
+    Selected {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        clips: Vec<String>,
+    },
     /// The clips with a grade that changes their picture, or a grade with
     /// keyframes.
     Graded,
@@ -322,11 +328,25 @@ pub enum ClipFilter {
     /// The clips with a composition that has more nodes than its MediaIn
     /// and its MediaOut.
     Composition,
+    /// The clips whose grade changed within the last `hours` hours (1, 2,
+    /// 3, 6 or 24).
+    Modified { hours: u32 },
+    /// The clips not rendered by an Individual Clips export since their
+    /// last grade change.
+    Unrendered,
     /// The clips with no clip color. A clip with no color of its own shows
     /// the color of its media.
     NoClipColor,
     /// The clips with this clip color. Left out: any clip color.
     ClipColor {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+    },
+    /// The clips whose media has no flag.
+    NoFlag,
+    /// The clips whose media has a flag of this color. Left out: a flag of
+    /// any color.
+    Flagged {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         color: Option<String>,
     },
@@ -338,6 +358,13 @@ pub enum ClipFilter {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         color: Option<String>,
     },
+    /// The clips in this color group (`cg<N>`).
+    Grouped { group: String },
+    /// The clips with a tracked window or stabilization, excluding
+    /// composition Tracker nodes.
+    Tracked,
+    /// The clips with a Magic Mask in their grade.
+    MagicMask,
     /// The clips with effects on their picture.
     Effects,
     /// The clips whose media has a frame rate that is not the frame rate
@@ -347,6 +374,25 @@ pub enum ClipFilter {
     Sizing,
     /// The clips with a changed Input Sizing, on a keyframe or not.
     InputSizing,
+    /// The clips sharing this media (`m<N>`) or compound clip (`k<N>` /
+    /// `t<N>`). When both are left out in `timeline.set`, uses the current
+    /// clip at the playhead.
+    CommonSource {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        media: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compound: Option<String>,
+    },
+    /// The clips whose pool item lies directly in this bin path. Empty: the
+    /// top-level Master bin.
+    Bin {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        bin: String,
+    },
+    /// The clips with a Matte node in their grade.
+    MatteNodes,
+    /// The clips whose media has an attached clip matte.
+    MattesAvailable,
 }
 
 impl ClipFilter {
@@ -3800,6 +3846,14 @@ pub struct Clip {
     /// out on a clip that is not a take selector.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takes: Option<Takes>,
+    /// Rendered by an Individual Clips export since its last grade change.
+    /// Left out while unrendered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rendered: bool,
+    /// When its grade last changed, in milliseconds since 1970 UTC. Left
+    /// out before its first grade change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade_modified: Option<u64>,
 }
 
 /// The takes of a take selector. The clip shows the take in use, with the
@@ -14680,6 +14734,8 @@ impl Cue {
             angle: None,
             versions: None,
             takes: None,
+            rendered: false,
+            grade_modified: None,
         }
     }
 

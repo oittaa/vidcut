@@ -874,6 +874,7 @@ impl Store {
                 job.status.clone_from(&now.status);
             }
         }
+        crate::ops::clip_filter::copy_rendered(&project, &mut last);
         let mut editor = Editor::on_db(
             last,
             self.history_db(),
@@ -2823,6 +2824,8 @@ mod tests {
             angle: None,
             versions: None,
             takes: None,
+            rendered: false,
+            grade_modified: None,
         }
     }
 

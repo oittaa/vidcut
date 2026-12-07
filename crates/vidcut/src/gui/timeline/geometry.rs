@@ -1305,6 +1305,8 @@ mod tests {
             angle: None,
             versions: None,
             takes: None,
+            rendered: false,
+            grade_modified: None,
         }
     }
 

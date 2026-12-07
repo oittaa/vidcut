@@ -84,6 +84,8 @@ mod animated_subtitles_tests;
 #[cfg(test)]
 mod buses_tests;
 #[cfg(test)]
+mod clip_filter_tests;
+#[cfg(test)]
 mod color_groups_tests;
 #[cfg(test)]
 mod cue_speakers_tests;
