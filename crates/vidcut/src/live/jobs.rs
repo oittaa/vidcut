@@ -83,6 +83,8 @@ pub struct JobDetails {
     pub downloading: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speech: Option<SpeechNote>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<String>,
     pub gpu_frames: i64,
     pub gpu_decoded: i64,
     pub copied: Copied,
@@ -118,6 +120,11 @@ impl JobDetails {
             },
             Note::Downloading { name } => self.downloading = Some(name),
             Note::Speech(s) => self.speech = Some(s),
+            Note::Plugin { message } => {
+                if !self.plugins.contains(&message) {
+                    self.plugins.push(message);
+                }
+            }
         }
     }
 

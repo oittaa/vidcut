@@ -43,6 +43,8 @@ pub(super) struct PreferencesUi {
     choosing_folder: Option<(Folder, Picked)>,
     adding_lut_folder: Option<Picked>,
     lut_folder: Option<PathBuf>,
+    adding_plugin_folder: Option<Picked>,
+    plugin_folder: Option<PathBuf>,
     braw_sdk: String,
     confirm_reset: bool,
     reset_saved: bool,
@@ -104,19 +106,25 @@ enum Page {
     Gpu,
     Memory,
     Sound,
+    AudioPlugins,
     Cache,
     Proxies,
     Services,
     Fillers,
 }
 
-const PAGES: [(Page, &str, &str); 10] = [
+const PAGES: [(Page, &str, &str); 11] = [
     (Page::General, icon::GEAR_SIX, "General"),
     (Page::Editing, icon::SCISSORS, "Editing"),
     (Page::Color, icon::PALETTE, "Color"),
     (Page::Gpu, icon::GRAPHICS_CARD, "GPU"),
     (Page::Memory, icon::MEMORY, "Memory"),
     (Page::Sound, icon::SPEAKER_HIGH, "Sound"),
+    (
+        Page::AudioPlugins,
+        icon::SLIDERS_HORIZONTAL,
+        "Audio Plugins",
+    ),
     (Page::Cache, icon::DATABASE, "Cache"),
     (Page::Proxies, icon::FILM_STRIP, "Proxies"),
     (Page::Services, icon::CLOUD, "Services"),
@@ -606,6 +614,7 @@ impl Workspace {
                     ) {
                         tiles.set_prefs(&t);
                     }
+                    self.plugins_ui.reload_prefs();
                     ui_state.larger_w = n(&p["proxies"]["larger_than"][0]);
                     ui_state.larger_h = n(&p["proxies"]["larger_than"][1]);
                     ui_state.mbps = n(&p["proxies"]["above_mbps"]);
@@ -657,6 +666,19 @@ impl Workspace {
                 patch = Some(json!({ "luts": { "folders": folders } }));
             }
         }
+        if let Some(picked) = ui_state
+            .adding_plugin_folder
+            .as_ref()
+            .and_then(Picked::take)
+        {
+            ui_state.adding_plugin_folder = None;
+            let mut folders = plugin_folders(ui_state.state.as_ref().unwrap_or(&Value::Null));
+            if let Some(path) = picked.filter(|p| !folders.contains(p)) {
+                folders.push(path);
+                patch = Some(json!({ "audio_plugins": { "folders": folders } }));
+            }
+        }
+        let plugins_ui = &mut self.plugins_ui;
         if let Some(listed) = ui_state.listing.as_ref().and_then(|r| r.try_recv().ok()) {
             ui_state.audio_outputs = Some(listed);
             ui_state.listing = None;
@@ -733,6 +755,10 @@ impl Workspace {
                                     }
                                     Page::Memory => memory(ui, &state, busy, ui_state, &mut patch),
                                     Page::Sound => sound(ui, &state, busy, ui_state, &mut patch),
+                                    Page::AudioPlugins => audio_plugins(
+                                        ui, &state, busy, ui_state, plugins_ui, &dialogs,
+                                        &mut patch,
+                                    ),
                                     Page::Cache => cache(ui, &state, busy, ui_state, &mut patch),
                                     Page::Services => {
                                         services(ui, &state, busy, ui_state, &mut patch)
@@ -1434,6 +1460,247 @@ fn memory(
             });
         },
     );
+}
+
+fn plugin_folders(state: &Value) -> Vec<PathBuf> {
+    state["preferences"]["audio_plugins"]["folders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(PathBuf::from))
+        .collect()
+}
+
+fn plugin_disabled(state: &Value) -> Vec<String> {
+    state["preferences"]["audio_plugins"]["disabled"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect()
+}
+
+fn plugin_categories(state: &Value) -> std::collections::BTreeMap<String, String> {
+    state["preferences"]["audio_plugins"]["categories"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+        .collect()
+}
+
+fn audio_plugins(
+    ui: &mut egui::Ui,
+    state: &Value,
+    busy: bool,
+    ui_state: &mut PreferencesUi,
+    plugins_ui: &mut super::plugin_window::PluginsUi,
+    dialogs: &std::sync::Arc<dyn super::export::Dialogs>,
+    patch: &mut Option<Value>,
+) {
+    let ap = &state["preferences"]["audio_plugins"];
+    let vst3 = ap["vst3"].as_bool().unwrap_or(true);
+    let au = ap["au"].as_bool().unwrap_or(true);
+    let clap = ap["clap"].as_bool().unwrap_or(true);
+    let folders = plugin_folders(state);
+    let disabled = plugin_disabled(state);
+    let categories = plugin_categories(state);
+
+    page(ui, "Audio Plugins", "VST3, Audio Units and CLAP", |ui| {
+        grid(ui, "preferences-audio-plugins", |ui| {
+            label(ui, "Formats");
+            ui.horizontal(|ui| {
+                let mut v = vst3;
+                if ui
+                    .add_enabled(!busy, egui::Checkbox::new(&mut v, "VST3"))
+                    .changed()
+                {
+                    *patch = Some(json!({ "audio_plugins": { "vst3": v } }));
+                }
+                if cfg!(target_os = "macos") {
+                    let mut a = au;
+                    if ui
+                        .add_enabled(!busy, egui::Checkbox::new(&mut a, "Audio Units"))
+                        .changed()
+                    {
+                        *patch = Some(json!({ "audio_plugins": { "au": a } }));
+                    }
+                }
+                let mut c = clap;
+                if ui
+                    .add_enabled(!busy, egui::Checkbox::new(&mut c, "CLAP"))
+                    .changed()
+                {
+                    *patch = Some(json!({ "audio_plugins": { "clap": c } }));
+                }
+            });
+            ui.end_row();
+            dialog::tall_row(ui, "Plugin Folders", |ui| {
+                for folder in &folders {
+                    let on = ui_state.plugin_folder.as_ref() == Some(folder);
+                    let text = folder.display().to_string();
+                    if ui
+                        .add(egui::Button::selectable(on, text.clone()).truncate())
+                        .on_hover_text(text)
+                        .clicked()
+                    {
+                        ui_state.plugin_folder = (!on).then(|| folder.clone());
+                    }
+                }
+                ui.horizontal(|ui| {
+                    let add = !busy && ui_state.adding_plugin_folder.is_none();
+                    if ui.add_enabled(add, egui::Button::new("Add…")).clicked() {
+                        let dialogs = dialogs.clone();
+                        ui_state.adding_plugin_folder = Some(Picked::ask(ui.ctx(), move || {
+                            dialogs.pick_folder("Add Plugin Folder", &PathBuf::new())
+                        }));
+                    }
+                    let chosen = ui_state
+                        .plugin_folder
+                        .clone()
+                        .filter(|f| folders.contains(f));
+                    let remove = !busy && chosen.is_some();
+                    if ui
+                        .add_enabled(remove, egui::Button::new("Remove"))
+                        .clicked()
+                    {
+                        let rest: Vec<&PathBuf> = folders
+                            .iter()
+                            .filter(|f| Some(*f) != chosen.as_ref())
+                            .collect();
+                        *patch = Some(json!({ "audio_plugins": { "folders": rest } }));
+                        ui_state.plugin_folder = None;
+                    }
+                });
+            });
+        });
+
+        ui.horizontal(|ui| {
+            let scanning = plugins_ui.scanning.is_some();
+            if ui
+                .add_enabled(!scanning, egui::Button::new("Rescan"))
+                .clicked()
+            {
+                plugins_ui.start_scan(ui.ctx(), false);
+            }
+            let has_failed = plugins_ui
+                .catalog
+                .as_ref()
+                .is_some_and(|c| !c.failed.is_empty());
+            if has_failed
+                && ui
+                    .add_enabled(!scanning, egui::Button::new("Retry Failed"))
+                    .clicked()
+            {
+                plugins_ui.start_scan(ui.ctx(), true);
+            }
+            if scanning {
+                ui.spinner();
+            }
+            let all_ids: Vec<String> = plugins_ui
+                .catalog
+                .as_ref()
+                .map(|c| c.plugins.iter().map(|p| p.id.clone()).collect())
+                .unwrap_or_default();
+            if ui
+                .add_enabled(
+                    !busy && !all_ids.is_empty(),
+                    egui::Button::new("Enable All"),
+                )
+                .clicked()
+            {
+                *patch = Some(json!({ "audio_plugins": { "disabled": [] } }));
+            }
+            if ui
+                .add_enabled(
+                    !busy && !all_ids.is_empty(),
+                    egui::Button::new("Disable All"),
+                )
+                .clicked()
+            {
+                *patch = Some(json!({ "audio_plugins": { "disabled": all_ids } }));
+            }
+        });
+
+        ui.label(RichText::new("Available Plugins").strong());
+        let Some(cat) = plugins_ui.catalog.clone() else {
+            ui.label(dim("Scanning Audio Plugins"));
+            return;
+        };
+        if cat.plugins.is_empty() && cat.failed.is_empty() {
+            ui.label(dim("No Audio Plugins"));
+            return;
+        }
+        egui::Grid::new("audio-plugins-table")
+            .num_columns(5)
+            .striped(true)
+            .spacing([8.0, 4.0])
+            .show(ui, |ui| {
+                ui.label(dim(""));
+                ui.label(dim("Name"));
+                ui.label(dim("Type"));
+                ui.label(dim("Status"));
+                ui.label(dim("Category"));
+                ui.end_row();
+                for info in &cat.plugins {
+                    let is_disabled = disabled.iter().any(|d| d.eq_ignore_ascii_case(&info.id));
+                    let format_on = match info.format {
+                        vidcut_core::model::PluginFormat::Vst3 => vst3,
+                        vidcut_core::model::PluginFormat::Au => au,
+                        vidcut_core::model::PluginFormat::Clap => clap,
+                    };
+                    let mut enabled = !is_disabled;
+                    if ui
+                        .add_enabled(!busy && format_on, egui::Checkbox::new(&mut enabled, ""))
+                        .changed()
+                    {
+                        let mut next = disabled.clone();
+                        next.retain(|d| !d.eq_ignore_ascii_case(&info.id));
+                        if !enabled {
+                            next.push(info.id.clone());
+                        }
+                        *patch = Some(json!({ "audio_plugins": { "disabled": next } }));
+                    }
+                    ui.add(egui::Label::new(&info.name).truncate())
+                        .on_hover_text(info.path.display().to_string());
+                    ui.label(info.format.label());
+                    let status = if !format_on || is_disabled {
+                        dim("Disabled")
+                    } else {
+                        RichText::new("Loaded")
+                    };
+                    ui.label(status);
+                    let current_cat = info.effective_category(&categories);
+                    egui::ComboBox::from_id_salt(("plugin-cat", &info.id))
+                        .width(110.0)
+                        .selected_text(current_cat)
+                        .show_ui(ui, |ui| {
+                            for cat_name in vidcut_core::plugins::CATEGORIES {
+                                if ui
+                                    .selectable_label(current_cat == cat_name, cat_name)
+                                    .clicked()
+                                {
+                                    let mut next = categories.clone();
+                                    next.insert(info.id.clone(), cat_name.to_string());
+                                    *patch =
+                                        Some(json!({ "audio_plugins": { "categories": next } }));
+                                }
+                            }
+                        });
+                    ui.end_row();
+                }
+                for f in &cat.failed {
+                    ui.label("");
+                    ui.add(egui::Label::new(&f.name).truncate())
+                        .on_hover_text(f.path.display().to_string());
+                    ui.label(f.format.label());
+                    ui.label(RichText::new("Failed").color(theme::colors().error))
+                        .on_hover_text(&f.error);
+                    ui.label(dim("—"));
+                    ui.end_row();
+                }
+            });
+    });
 }
 
 fn sound(

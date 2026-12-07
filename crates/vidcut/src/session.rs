@@ -220,6 +220,37 @@ pub fn run_with(
             let folders = crate::preferences::load()?.luts.folders;
             answer(json!(vidcut_core::luts::LutList::read(&folders)))
         }
+        Request::PluginsList { format, all } => {
+            let prefs = crate::preferences::load()?;
+            let cat = vidcut_av::plugins::catalog();
+            answer(describe_plugins(&cat, &prefs.audio_plugins, *format, *all))
+        }
+        Request::PluginsParams { plugin, format } => {
+            let prefs = crate::preferences::load()?;
+            let cat = vidcut_av::plugins::catalog();
+            let Some(info) = cat.find_by_query(plugin, *format) else {
+                return Err(Error::not_found(format!("no audio plugin {plugin}")));
+            };
+            let category = info.effective_category(&prefs.audio_plugins.categories);
+            let status = cat.status(&info.id, &prefs.audio_plugins.disabled);
+            answer(json!({
+                "id": info.id,
+                "name": info.name,
+                "vendor": info.vendor,
+                "format": info.format,
+                "category": category,
+                "status": status,
+                "path": info.path,
+                "has_editor": info.has_editor,
+                "params": info.parameters,
+            }))
+        }
+        Request::PluginsRescan { clear_failed } => {
+            let prefs = crate::preferences::load()?;
+            let cfg = crate::preferences::audio_plugin_scan_config(&prefs);
+            let cat = vidcut_av::plugins::refresh_catalog(&cfg, *clear_failed);
+            answer(describe_plugins(&cat, &prefs.audio_plugins, None, true))
+        }
         Request::LooksSave {
             name,
             subtitles,
@@ -1058,6 +1089,71 @@ fn answer(result: Value) -> Response {
         via: String::new(),
         warnings: Vec::new(),
     }
+}
+
+fn describe_plugins(
+    cat: &vidcut_core::plugins::PluginCatalog,
+    prefs: &vidcut_core::preferences::AudioPluginPrefs,
+    format: Option<vidcut_core::model::PluginFormat>,
+    all: bool,
+) -> Value {
+    let format_enabled = |f: vidcut_core::model::PluginFormat| match f {
+        vidcut_core::model::PluginFormat::Vst3 => prefs.vst3,
+        vidcut_core::model::PluginFormat::Au => prefs.au,
+        vidcut_core::model::PluginFormat::Clap => prefs.clap,
+    };
+    let plugins: Vec<Value> = cat
+        .plugins
+        .iter()
+        .filter(|p| format.is_none_or(|f| p.format == f))
+        .filter(|p| {
+            all || (format_enabled(p.format)
+                && !prefs.disabled.iter().any(|d| d.eq_ignore_ascii_case(&p.id)))
+        })
+        .map(|p| {
+            let status = if !format_enabled(p.format) {
+                vidcut_core::plugins::PluginStatus::Disabled
+            } else {
+                cat.status(&p.id, &prefs.disabled)
+            };
+            let category = p.effective_category(&prefs.categories);
+            json!({
+                "id": p.id,
+                "name": p.name,
+                "vendor": p.vendor,
+                "format": p.format,
+                "category": category,
+                "status": status,
+                "path": p.path,
+                "has_editor": p.has_editor,
+                "param_count": p.parameters.len(),
+            })
+        })
+        .collect();
+    let failed: Vec<Value> = cat
+        .failed
+        .iter()
+        .filter(|f| format.is_none_or(|fmt| f.format == fmt))
+        .map(|f| {
+            json!({
+                "name": f.name,
+                "format": f.format,
+                "path": f.path,
+                "error": f.error,
+                "status": vidcut_core::plugins::PluginStatus::Failed,
+            })
+        })
+        .collect();
+    json!({
+        "plugins": plugins,
+        "failed": failed,
+        "folders": prefs.folders,
+        "default_paths": {
+            "vst3": vidcut_core::plugins::default_paths(vidcut_core::model::PluginFormat::Vst3),
+            "clap": vidcut_core::plugins::default_paths(vidcut_core::model::PluginFormat::Clap),
+        },
+        "categories": vidcut_core::plugins::CATEGORIES,
+    })
 }
 
 pub fn schema(method: Option<&str>) -> Result<Value> {

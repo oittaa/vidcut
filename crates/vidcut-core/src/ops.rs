@@ -34,6 +34,7 @@ pub mod nested;
 pub mod normalize;
 pub mod parts;
 pub mod picture;
+pub mod plugins;
 pub mod position_lock;
 pub mod recording;
 pub mod render;

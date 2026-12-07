@@ -936,6 +936,74 @@ pub fn print(method: &str, r: &Response, json: bool) {
                 println!("no GPU decoder here");
             }
         }
+        "plugins.list" | "plugins.rescan" => {
+            let rows: Vec<[String; 5]> = r.result["plugins"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|p| {
+                    let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
+                    [
+                        text("name"),
+                        text("format").to_ascii_uppercase(),
+                        text("category"),
+                        text("status"),
+                        text("id"),
+                    ]
+                })
+                .collect();
+            let width = |c: usize| rows.iter().map(|r| r[c].len()).max().unwrap_or(0);
+            let (w0, w1, w2, w3) = (width(0), width(1), width(2), width(3));
+            for [name, format, category, status, id] in &rows {
+                println!("{name:<w0$}  {format:<w1$}  {category:<w2$}  {status:<w3$}  {id}");
+            }
+            if rows.is_empty() {
+                println!("no audio plugins found");
+            }
+            if let Some(failed) = r.result["failed"].as_array()
+                && !failed.is_empty()
+            {
+                println!("failed ({}):", failed.len());
+                for f in failed {
+                    println!(
+                        "  {} ({}): {}",
+                        f["name"].as_str().unwrap_or_default(),
+                        f["format"].as_str().unwrap_or_default(),
+                        f["error"].as_str().unwrap_or_default()
+                    );
+                }
+            }
+        }
+        "plugins.params" => {
+            let name = r.result["name"].as_str().unwrap_or_default();
+            let fmt = r.result["format"]
+                .as_str()
+                .unwrap_or_default()
+                .to_ascii_uppercase();
+            println!("{name} ({fmt})");
+            let rows: Vec<[String; 5]> = r.result["params"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|p| {
+                    let id = p["id"].as_u64().map_or_else(String::new, |v| v.to_string());
+                    let pname = p["name"].as_str().unwrap_or_default().to_string();
+                    let units = p["units"].as_str().unwrap_or_default().to_string();
+                    let def = p["default"].as_f64().map_or_else(String::new, number);
+                    let range = format!(
+                        "{}..{}",
+                        p["min"].as_f64().map_or_else(String::new, number),
+                        p["max"].as_f64().map_or_else(String::new, number)
+                    );
+                    [id, pname, range, def, units]
+                })
+                .collect();
+            let width = |c: usize| rows.iter().map(|r| r[c].len()).max().unwrap_or(0);
+            let (w0, w1, w2, w3) = (width(0), width(1), width(2), width(3));
+            for [id, pname, range, def, units] in &rows {
+                println!("  {id:>w0$}  {pname:<w1$}  {range:<w2$}  default {def:<w3$}  {units}");
+            }
+        }
         "encoders.list" => {
             let rows: Vec<[String; 4]> = r.result["encoders"]
                 .as_array()

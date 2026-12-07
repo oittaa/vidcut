@@ -28,6 +28,7 @@ pub struct Preferences {
     pub editing: Editing,
     pub color: ColorPrefs,
     pub luts: LutPrefs,
+    pub audio_plugins: AudioPluginPrefs,
     pub camera_raw: CameraRawPrefs,
     /// The key set that the keys in force come from (`keys.sets`). It is
     /// left out while vidcut's own keys are the set. `keys.use` and
@@ -1007,6 +1008,38 @@ pub struct LutPrefs {
     pub folders: Vec<PathBuf>,
 }
 
+/// Audio plugin hosting preferences: enabled formats, extra scan folders,
+/// disabled plugin ids and category overrides.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct AudioPluginPrefs {
+    /// Scan and load VST3 audio plugins. Default on.
+    pub vst3: bool,
+    /// Scan and load macOS Audio Unit plugins. Default on.
+    pub au: bool,
+    /// Scan and load CLAP audio plugins. Default on.
+    pub clap: bool,
+    /// Extra folders to scan for audio plugins, each an absolute path.
+    pub folders: Vec<PathBuf>,
+    /// Plugin ids disabled by the user in Preferences.
+    pub disabled: Vec<String>,
+    /// Category overrides keyed by plugin id.
+    pub categories: BTreeMap<String, String>,
+}
+
+impl Default for AudioPluginPrefs {
+    fn default() -> Self {
+        Self {
+            vst3: true,
+            au: true,
+            clap: true,
+            folders: Vec::new(),
+            disabled: Vec::new(),
+            categories: BTreeMap::new(),
+        }
+    }
+}
+
 /// Camera Raw decoding paths on this computer.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -1187,7 +1220,32 @@ pub struct PreferencesPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub luts: Option<LutPrefsPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_plugins: Option<AudioPluginPrefsPatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_raw: Option<CameraRawPrefsPatch>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudioPluginPrefsPatch {
+    /// Enable or disable VST3 audio plugins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vst3: Option<bool>,
+    /// Enable or disable macOS Audio Unit plugins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub au: Option<bool>,
+    /// Enable or disable CLAP audio plugins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clap: Option<bool>,
+    /// Extra scan folders, each an absolute path. Replaces the previous list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folders: Option<Vec<PathBuf>>,
+    /// Disabled plugin ids. Replaces the previous list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<Vec<String>>,
+    /// Category overrides keyed by plugin id. Replaces the previous map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1483,6 +1541,20 @@ impl Preferences {
         if let Some(folders) = patch.luts.as_ref().and_then(|l| l.folders.as_ref()) {
             p.luts.folders = folders.clone();
         }
+        if let Some(ap) = &patch.audio_plugins {
+            p.audio_plugins.vst3 = ap.vst3.unwrap_or(p.audio_plugins.vst3);
+            p.audio_plugins.au = ap.au.unwrap_or(p.audio_plugins.au);
+            p.audio_plugins.clap = ap.clap.unwrap_or(p.audio_plugins.clap);
+            if let Some(folders) = &ap.folders {
+                p.audio_plugins.folders = folders.clone();
+            }
+            if let Some(disabled) = &ap.disabled {
+                p.audio_plugins.disabled = disabled.clone();
+            }
+            if let Some(categories) = &ap.categories {
+                p.audio_plugins.categories = categories.clone();
+            }
+        }
         if let Some(sdk) = patch.camera_raw.as_ref().and_then(|c| c.braw_sdk.as_ref()) {
             p.camera_raw.braw_sdk = sdk.clone();
         }
@@ -1570,6 +1642,20 @@ impl Preferences {
             if self.luts.folders[..i].contains(folder) {
                 return Err(Error::usage(format!(
                     "luts.folders: {} is in the list twice",
+                    folder.display()
+                )));
+            }
+        }
+        for (i, folder) in self.audio_plugins.folders.iter().enumerate() {
+            if !folder.is_absolute() {
+                return Err(Error::usage(format!(
+                    "audio_plugins.folders: {} must be an absolute path",
+                    folder.display()
+                )));
+            }
+            if self.audio_plugins.folders[..i].contains(folder) {
+                return Err(Error::usage(format!(
+                    "audio_plugins.folders: {} is in the list twice",
                     folder.display()
                 )));
             }
@@ -1816,5 +1902,42 @@ mod tests {
         let o = g.overlay(wide()).unwrap();
         assert!(o.crop);
         assert!(o.extents.is_none());
+    }
+
+    #[test]
+    fn audio_plugin_prefs_patch_and_validate() {
+        let folder = if cfg!(windows) {
+            PathBuf::from(r"C:\vst3")
+        } else {
+            PathBuf::from("/opt/vst3")
+        };
+        let patch = PreferencesPatch {
+            audio_plugins: Some(AudioPluginPrefsPatch {
+                vst3: Some(true),
+                au: Some(false),
+                clap: Some(true),
+                folders: Some(vec![folder.clone()]),
+                disabled: Some(vec!["ID1".into()]),
+                categories: Some(BTreeMap::from([("ID1".into(), "Dynamics".into())])),
+            }),
+            ..PreferencesPatch::default()
+        };
+        let p = Preferences::default().patched(&patch).unwrap();
+        assert!(p.audio_plugins.vst3);
+        assert!(!p.audio_plugins.au);
+        assert_eq!(p.audio_plugins.folders, vec![folder]);
+        assert_eq!(p.audio_plugins.disabled, vec!["ID1"]);
+        assert_eq!(
+            p.audio_plugins.categories.get("ID1").map(String::as_str),
+            Some("Dynamics")
+        );
+        let bad = PreferencesPatch {
+            audio_plugins: Some(AudioPluginPrefsPatch {
+                folders: Some(vec![PathBuf::from("~/vst3")]),
+                ..AudioPluginPrefsPatch::default()
+            }),
+            ..PreferencesPatch::default()
+        };
+        assert!(Preferences::default().patched(&bad).is_err());
     }
 }

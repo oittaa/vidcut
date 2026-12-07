@@ -649,17 +649,21 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - At its start, Reduce Background is already at its full depth.
   - Why: the `Leveler` holds the sound that it read ahead, and the lanes go back to the sample of the plan.
 - A strip has the `inserts` of its track that are heard, while `Track::effects_in` is on.
-  - `Mixed` keeps an `Inserted` for each one, with its `Denoiser` or its `Reverberator`.
+  - `Mixed` keeps an `Inserted` for each one, with its `Denoiser`, `Reverberator` or `HostedPlugin`.
   - `Feed::inserted` runs them in their order. Each one gets the sound of the inserts before it.
   - A `Denoiser` reads ahead through the inserts before it, as the `Leveler` reads ahead through `Feed::gather`.
-  - A `Reverberator` runs in place on each block.
+  - A `Reverberator` runs in place on each block. A `HostedPlugin` reads ahead by its `latency_samples` (`HostedPlugin::read`).
+  - Clip audio plugins (`AudioPiece::Source`) run in `Lane::mix_into` via `run_clip_plugins` after `Filter` and `Dynamics`, before clip gain and pan.
+  - Each `HostedPlugin` runs VST3, AU or CLAP processing in a child process (`run_host_worker`).
+  - `worker_exe` locates `VIDCUT_PLUGIN_WORKER` or `vidcut` next to the executable, and falls back to `LocalPlugin` in process when absent.
+  - A missing, disabled or crashed plugin passes dry audio and reports via `AudioMix::unheard`.
   - They run on across clip edges and gaps. So a Reverb keeps its tail after a clip.
-  - A new plan starts each `Denoiser` again (`Mixed::restart_look_ahead`). A seek starts each insert again (`Mixed::clear`).
+  - A new plan restarts each look-ahead insert (`Mixed::restart_look_ahead`) and updates unchanged `HostedPlugin` instances in place. A seek resets each insert (`Mixed::clear`).
   - A strip of more than `MOST_CHANNELS` channels gets no `Reverberator`. `unheard_reverbs` gives the media of its lanes for the note of the export.
   - So the effects of a strip act on the whole track, also between its clips.
 - An export of a range starts the sound of the plan before the range (`render::flatten_led`). `RenderPlan::lead` gives the frames before it.
   - The lead is the longest `ops::inserts::memory_secs` of the heard inserts, and the range start at most.
-  - `memory_secs` is the time that a Reverb takes to fall by `FORGOTTEN_DB`, or that the noise measure of a `Denoiser` takes to rise by it.
+  - `memory_secs` is the time for a Reverb or `Denoiser` to settle by `FORGOTTEN_DB`, or `PLUGIN_MEMORY_SECS` for an enabled `Insert::Plugin`.
   - The lanes, the strips and the ducking cover the lead. The picture does not.
   - `AudioMix::skip_lead` mixes the lead and drops it. The export and `tracks_loudness` call it.
   - So the inserts at the range start hold the sound before it, as in an export of the whole timeline.

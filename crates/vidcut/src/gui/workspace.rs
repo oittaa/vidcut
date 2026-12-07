@@ -158,6 +158,7 @@ pub struct Workspace {
     pub(super) history: super::history::HistoryUi,
     pub(super) project_ui: super::project::ProjectUi,
     pub(super) luts: super::luts::Luts,
+    pub(super) plugins_ui: super::plugin_window::PluginsUi,
     pub(super) timelines_ui: super::timelines::TimelinesUi,
     pub(super) import: super::import::ImportUi,
     pub(super) relink: super::relink::RelinkUi,
@@ -338,6 +339,7 @@ impl Workspace {
             history: super::history::HistoryUi::default(),
             project_ui: Default::default(),
             luts: Default::default(),
+            plugins_ui: Default::default(),
             timelines_ui: Default::default(),
             import: Default::default(),
             relink: Default::default(),
@@ -461,6 +463,7 @@ impl Workspace {
             | GuiPanel::Pan
             | GuiPanel::DialogueLeveler
             | GuiPanel::Insert
+            | GuiPanel::Plugin
             | GuiPanel::Meters
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
@@ -540,7 +543,10 @@ impl Workspace {
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
-                live::GuiChange::Insert(track, n) => self.open_insert(&track, n)?,
+                live::GuiChange::Insert(track, n, native) => self.open_insert(&track, n, native)?,
+                live::GuiChange::Plugin(clip, index, native) => {
+                    self.open_clip_plugin(&clip, index, native)?
+                }
                 live::GuiChange::Close(panel) => self.close_panel(panel),
                 live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
                 live::GuiChange::Automation(tracks, pencil) => {
@@ -714,6 +720,7 @@ impl Workspace {
             GuiPanel::Pan => self.close_track_pan(),
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
             GuiPanel::Insert => self.close_insert(),
+            GuiPanel::Plugin => self.close_plugin(),
             GuiPanel::KeyframeWindow => self.edit_page.key_window = false,
             GuiPanel::Meters
             | GuiPanel::SourceViewer
@@ -820,6 +827,7 @@ impl Workspace {
             (GuiPanel::Pan, self.track_pan_open()),
             (GuiPanel::DialogueLeveler, self.track_leveler_open()),
             (GuiPanel::Insert, self.insert_open()),
+            (GuiPanel::Plugin, self.plugin_open()),
             (GuiPanel::Meters, audio.is_some_and(|a| a.meters)),
             (GuiPanel::SourceViewer, edit.is_some_and(|e| e.source)),
             (
@@ -3136,6 +3144,7 @@ impl Workspace {
         self.help_window(&ctx);
         self.history_frame(&ctx);
         self.luts_frame();
+        self.plugins_frame(&ctx);
         self.project_windows(&ctx);
         self.timeline_windows(&ctx);
         self.import_window(&ctx);

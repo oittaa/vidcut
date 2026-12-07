@@ -81,6 +81,9 @@ pub enum Note {
         name: String,
     },
     Speech(SpeechNote),
+    Plugin {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -2010,6 +2013,9 @@ fn encode(
             let until = plan.fps.frame_to_sample(j + 1, plan.sample_rate);
             let clock = Instant::now();
             let samples = mix.read_tracks((until - produced) as usize)?;
+            while let Some(message) = mix.unheard() {
+                crate::progress::note(Note::Plugin { message });
+            }
             *sound += clock.elapsed();
             produced = until;
             let clock = Instant::now();

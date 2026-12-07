@@ -1,11 +1,26 @@
 use eframe::egui;
 use serde_json::json;
-use vidcut_core::model::EffectType;
+use vidcut_core::model::{EffectType, PluginFormat};
+use vidcut_core::plugins::PluginInfo;
 use vidcut_core::request::Page;
 
 use super::dialog;
 use super::effect_browser::GROUPS;
 use super::workspace::Workspace;
+
+#[derive(Clone)]
+enum SearchHit {
+    Video(String, EffectType),
+    Audio(String, PluginFormat, String),
+}
+
+impl SearchHit {
+    fn label(&self) -> &str {
+        match self {
+            Self::Video(label, _) | Self::Audio(label, _, _) => label,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct EffectsSearch {
@@ -15,19 +30,39 @@ pub(super) struct EffectsSearch {
     focus: bool,
 }
 
-fn found(text: &str) -> Vec<(&'static str, EffectType)> {
+fn found(text: &str, video: bool, plugins: &[PluginInfo]) -> Vec<SearchHit> {
     let text = text.trim().to_lowercase();
-    let mut found: Vec<(bool, (&'static str, EffectType))> = GROUPS
-        .iter()
-        .flat_map(|(group, cards)| cards.iter().map(move |card| (*group, *card)))
-        .filter_map(|(group, (label, kind))| {
-            let name = label.to_lowercase();
-            let hit = name.contains(&text) || group.to_lowercase().contains(&text);
-            hit.then_some((!name.starts_with(&text), (label, kind)))
-        })
-        .collect();
-    found.sort_by_key(|(later, _)| *later);
-    found.into_iter().map(|(_, card)| card).collect()
+    let mut hits: Vec<(bool, SearchHit)> = Vec::new();
+    if video {
+        for (group, cards) in GROUPS {
+            for (label, kind) in cards {
+                let name = label.to_lowercase();
+                if name.contains(&text) || group.to_lowercase().contains(&text) {
+                    hits.push((
+                        !name.starts_with(&text),
+                        SearchHit::Video((*label).to_string(), *kind),
+                    ));
+                }
+            }
+        }
+    }
+    for info in plugins {
+        let name = info.name.to_lowercase();
+        let cat = info.category.to_lowercase();
+        let fmt = info.format.label().to_lowercase();
+        if name.contains(&text) || cat.contains(&text) || fmt.contains(&text) {
+            hits.push((
+                !name.starts_with(&text),
+                SearchHit::Audio(
+                    format!("{} ({})", info.name, info.format.label()),
+                    info.format,
+                    info.id.clone(),
+                ),
+            ));
+        }
+    }
+    hits.sort_by_key(|(later, _)| *later);
+    hits.into_iter().map(|(_, hit)| hit).collect()
 }
 
 impl Workspace {
@@ -63,9 +98,15 @@ impl Workspace {
             return;
         }
         let clips = self.effects_search_clips();
+        let audio_clips = self.audio_selection();
+        let plugins = if audio_clips.is_empty() {
+            Vec::new()
+        } else {
+            self.plugins_ui.enabled_plugins()
+        };
         let s = &mut self.effects_search;
         let mut open = true;
-        let mut add = None;
+        let mut add: Option<SearchHit> = None;
         let mut changed = false;
         let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let (up, down, enter) = ctx.input(|i| {
@@ -101,10 +142,7 @@ impl Workspace {
                     }
                 });
             });
-            let found = match clips.is_empty() {
-                true => Vec::new(),
-                false => found(&s.text),
-            };
+            let found = found(&s.text, !clips.is_empty(), &plugins);
             let last = found.len().saturating_sub(1);
             if down {
                 s.at = (s.at + 1).min(last);
@@ -125,32 +163,40 @@ impl Workspace {
                     if found.is_empty() {
                         ui.label("No Results Found");
                     }
-                    for (k, (label, kind)) in found.iter().enumerate() {
-                        let row = ui.selectable_label(k == s.at, *label);
+                    for (k, hit) in found.iter().enumerate() {
+                        let row = ui.selectable_label(k == s.at, hit.label());
                         if k == s.at && (up || down || changed) {
                             row.scroll_to_me(None);
                         }
                         if row.clicked() {
                             s.at = k;
-                            add = Some(*kind);
+                            add = Some(hit.clone());
                         }
                     }
                 });
-            let picked = found.get(s.at).map(|(_, kind)| *kind);
+            let picked = found.get(s.at).cloned();
             dialog::footer(ui, |ui| {
                 let ready = picked.is_some();
-                if dialog::main_button(ui, "Add", ready) || enter {
-                    add = add.or(picked);
+                if (dialog::main_button(ui, "Add", ready) || enter) && add.is_none() {
+                    add = picked;
                 }
                 cancel |= ui.button("Cancel").clicked();
             });
         });
-        let add = add.filter(|_| !clips.is_empty());
         if add.is_some() || cancel || !open {
             self.effects_search.open = false;
         }
-        if let Some(kind) = add {
-            self.send("effects.add", json!({ "clips": clips, "kind": kind }));
+        match add {
+            Some(SearchHit::Video(_, kind)) if !clips.is_empty() => {
+                self.send("effects.add", json!({ "clips": clips, "kind": kind }));
+            }
+            Some(SearchHit::Audio(_, format, id)) if !audio_clips.is_empty() => {
+                self.send(
+                    "plugins.add",
+                    json!({ "clips": audio_clips, "plugin": id, "format": format }),
+                );
+            }
+            _ => {}
         }
     }
 }

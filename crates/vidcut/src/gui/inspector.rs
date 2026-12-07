@@ -8220,6 +8220,79 @@ impl Workspace {
             });
             ui.end_row();
         });
+        let first_id = sounds[0].id.clone();
+        let clip_plugins: Vec<vidcut_core::model::AudioPlugin> = p
+            .clip(&first_id)
+            .and_then(|c| c.audio.as_ref())
+            .map(|a| a.plugins.clone())
+            .unwrap_or_default();
+        let plugin_groups = self.plugins_ui.enabled_by_category();
+        let mut plugin_req: Option<(&'static str, Value)> = None;
+        let mut open_plugin_idx: Option<usize> = None;
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Audio Plugins").strong());
+            ui.menu_button("Add…", |ui| {
+                super::plugin_window::plugin_category_menu(ui, &plugin_groups, |info| {
+                    let ids: Vec<&str> = sounds.iter().map(|s| s.id.as_str()).collect();
+                    plugin_req = Some((
+                        "plugins.add",
+                        json!({ "clips": ids, "plugin": info.id, "format": info.format }),
+                    ));
+                });
+            });
+        });
+        let total_plugins = clip_plugins.len();
+        for (idx, plug) in clip_plugins.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let mut on = plug.on;
+                if ui.checkbox(&mut on, "").clicked() {
+                    plugin_req = Some((
+                        "plugins.set",
+                        json!({ "clip": first_id, "plugin": idx, "on": on }),
+                    ));
+                }
+                ui.add(egui::Label::new(plug.display_name()).truncate());
+                if ui.small_button("Controls").clicked() {
+                    open_plugin_idx = Some(idx);
+                }
+                if idx > 0 && ui.small_button(ARROW_UP).on_hover_text("Move Up").clicked() {
+                    plugin_req = Some((
+                        "plugins.move",
+                        json!({ "clip": first_id, "plugin": idx, "to": idx - 1 }),
+                    ));
+                }
+                if idx + 1 < total_plugins
+                    && ui
+                        .small_button(ARROW_DOWN)
+                        .on_hover_text("Move Down")
+                        .clicked()
+                {
+                    plugin_req = Some((
+                        "plugins.move",
+                        json!({ "clip": first_id, "plugin": idx, "to": idx + 1 }),
+                    ));
+                }
+                if ui
+                    .small_button(ARROW_COUNTER_CLOCKWISE)
+                    .on_hover_text("Reset")
+                    .clicked()
+                {
+                    plugin_req =
+                        Some(("plugins.reset", json!({ "clip": first_id, "plugin": idx })));
+                }
+                if ui.small_button(TRASH).on_hover_text("Delete").clicked() {
+                    plugin_req =
+                        Some(("plugins.remove", json!({ "clip": first_id, "plugin": idx })));
+                }
+            });
+        }
+        if let Some((method, params)) = plugin_req {
+            self.send(method, params);
+        }
+        if let Some(idx) = open_plugin_idx {
+            let _ = self.open_clip_plugin(&first_id, idx, None);
+        }
         if normalize {
             self.open_normalize(sounds.iter().map(|s| s.id.clone()).collect());
         }

@@ -12,9 +12,10 @@ pub enum Bin {
     Effects,
     OpenFx,
     Filters,
+    AudioFx,
 }
 
-const BINS: [(Bin, &str, bool); 7] = [
+const BINS: [(Bin, &str, bool); 8] = [
     (Bin::Toolbox, "Toolbox", false),
     (Bin::VideoTransitions, "Video Transitions", true),
     (Bin::Titles, "Titles", true),
@@ -22,6 +23,7 @@ const BINS: [(Bin, &str, bool); 7] = [
     (Bin::Effects, "Effects", true),
     (Bin::OpenFx, "OpenFX", false),
     (Bin::Filters, "Filters", true),
+    (Bin::AudioFx, "Audio FX", false),
 ];
 
 const BIN_LIST_WIDTH: f32 = 140.0;
@@ -41,6 +43,7 @@ impl Bin {
             Bin::Titles => &[Bin::Titles],
             Bin::Generators => &[Bin::Generators],
             Bin::Effects => &[Bin::Effects],
+            Bin::AudioFx => &[Bin::AudioFx],
         }
     }
 }
@@ -135,6 +138,7 @@ impl Workspace {
             Bin::Generators => self.generators_cards(ui, flat),
             Bin::Effects => self.effect_cards(ui, flat, (true, false)),
             Bin::Filters => self.effect_cards(ui, flat, (false, true)),
+            Bin::AudioFx => self.audio_plugin_cards(ui, flat),
             Bin::Toolbox | Bin::OpenFx => {}
         }
     }

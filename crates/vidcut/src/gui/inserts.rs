@@ -103,6 +103,7 @@ pub(super) fn title(e: InsertEffect) -> &'static str {
     match e {
         InsertEffect::NoiseReduction => "Noise Reduction",
         InsertEffect::Reverb => "Reverb",
+        InsertEffect::Plugin => "Audio Plugin",
     }
 }
 
@@ -160,6 +161,7 @@ impl Workspace {
             }
         }
         if t.inserts.len() < INSERTS_MOST {
+            let plugin_groups = self.plugins_ui.enabled_by_category();
             let r = ui
                 .menu_button(PLUS, |ui| {
                     for e in EFFECTS {
@@ -171,6 +173,18 @@ impl Workspace {
                             ui.close();
                         }
                     }
+                    ui.separator();
+                    super::plugin_window::plugin_category_menu(ui, &plugin_groups, |info| {
+                        asked = Some((
+                            "insert.add",
+                            json!({
+                                "track": t.id,
+                                "effect": InsertEffect::Plugin,
+                                "plugin": info.id,
+                                "format": info.format,
+                            }),
+                        ));
+                    });
                 })
                 .response
                 .on_hover_text("Add Effect");
@@ -204,7 +218,7 @@ impl Workspace {
         let effect = i.effect();
         let menu = (self.mixer.menu.as_ref()).is_some_and(|(id, k)| *id == t.id && *k == n);
         if carrying || !(menu || slot.rect_contains_pointer(rect)) {
-            let text = RichText::new(title(effect)).small();
+            let text = RichText::new(i.label()).small();
             slot.add(
                 egui::Label::new(match t.effects_in && i.heard() && takes(t, effect) {
                     true => text.color(ON),
@@ -227,8 +241,9 @@ impl Workspace {
             ));
         }
         if slot.small_button("Controls").clicked() {
-            let _ = self.open_insert(&t.id, n);
+            let _ = self.open_insert(&t.id, n, None);
         }
+        let plugin_groups = self.plugins_ui.enabled_by_category();
         let r = slot.menu_button(RichText::new(ARROWS_LEFT_RIGHT).small(), |ui| {
             for e in EFFECTS.into_iter().filter(|&e| e != effect) {
                 if ui
@@ -242,6 +257,22 @@ impl Workspace {
                     ui.close();
                 }
             }
+            ui.separator();
+            super::plugin_window::plugin_category_menu(ui, &plugin_groups, |info| {
+                asked = Some((
+                    "insert.set",
+                    json!({
+                        "track": t.id,
+                        "insert": n,
+                        "effect": InsertEffect::Plugin,
+                        "plugin": {
+                            "id": info.id,
+                            "format": info.format,
+                            "name": info.name,
+                        },
+                    }),
+                ));
+            });
         });
         r.response.on_hover_text("Replace");
         match r.inner.is_some() {
@@ -259,7 +290,12 @@ impl Workspace {
         asked
     }
 
-    pub(super) fn open_insert(&mut self, track: &str, n: usize) -> Result<(), String> {
+    pub(super) fn open_insert(
+        &mut self,
+        track: &str,
+        n: usize,
+        native: Option<bool>,
+    ) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
         let t = p.track(track).ok_or_else(|| format!("no track {track}"))?;
         let i = n
@@ -271,9 +307,14 @@ impl Workspace {
             n,
             was: t.inserts.clone(),
         };
-        match *i {
-            Insert::NoiseReduction(settings) => self.open_noise_with(applies, settings),
-            Insert::Reverb(settings) => self.open_reverb_with(applies, settings),
+        let rate = p.flat_settings().sample_rate.max(8_000);
+        let ch = (t.format.channels() as u16).max(1);
+        match i {
+            Insert::NoiseReduction(settings) => self.open_noise_with(applies, *settings),
+            Insert::Reverb(settings) => self.open_reverb_with(applies, *settings),
+            Insert::Plugin(plug) => {
+                self.open_insert_plugin(track, n, plug.clone(), rate, ch, native)
+            }
         }
         Ok(())
     }
@@ -285,11 +326,15 @@ impl Workspace {
         if self.timeline.noise.as_ref().is_some_and(|d| d.on_insert()) {
             self.timeline.noise = None;
         }
+        if self.timeline.plugin.as_ref().is_some_and(|d| d.on_insert()) {
+            self.timeline.plugin = None;
+        }
     }
 
     pub(super) fn insert_open(&self) -> bool {
         self.timeline.reverb.as_ref().is_some_and(|d| d.on_insert())
             || self.timeline.noise.as_ref().is_some_and(|d| d.on_insert())
+            || self.timeline.plugin.as_ref().is_some_and(|d| d.on_insert())
     }
 
     pub(super) fn strip_menu(&mut self, ui: &mut egui::Ui, t: &Track) {

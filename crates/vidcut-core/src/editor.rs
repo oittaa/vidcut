@@ -368,6 +368,10 @@ pub trait Env {
         Ok(Vec::new())
     }
 
+    fn audio_plugins(&self) -> crate::plugins::PluginCatalog {
+        crate::plugins::PluginCatalog::default()
+    }
+
     fn remove_transcript(&self, media: &Media, stream: u32, key: &str) -> Result<()> {
         let _ = (media, stream, key);
         Err(Error::usage("transcripts are kept by the vidcut program"))
@@ -6663,8 +6667,24 @@ fn edited(
             ops::buses::remove_send(p, track, bus)?;
             Value::Null
         }
-        Request::InsertAdd { track, effect, at } => {
-            ops::inserts::add(p, track, *effect, *at)?;
+        Request::InsertAdd {
+            track,
+            effect,
+            plugin,
+            format,
+            name,
+            at,
+        } => {
+            if *effect == crate::model::InsertEffect::Plugin {
+                let query = plugin
+                    .as_deref()
+                    .ok_or_else(|| Error::usage("give `plugin` with `effect: plugin`"))?;
+                let catalog = env.audio_plugins();
+                let resolved = ops::plugins::resolve(&catalog, query, *format, name.as_deref())?;
+                ops::inserts::add_plugin(p, track, resolved, *at)?;
+            } else {
+                ops::inserts::add(p, track, *effect, *at)?;
+            }
             Value::Null
         }
         Request::InsertSet {
@@ -6674,14 +6694,21 @@ fn edited(
             effect,
             noise_reduction,
             reverb,
+            plugin,
         } => {
             let change = ops::inserts::InsertChange {
                 on: *on,
                 effect: *effect,
                 noise_reduction: noise_reduction.clone(),
                 reverb: reverb.clone(),
+                plugin: plugin.as_deref().cloned(),
             };
-            ops::inserts::set(p, track, *insert, &change)?;
+            let catalog = if *effect == Some(crate::model::InsertEffect::Plugin) {
+                env.audio_plugins()
+            } else {
+                crate::plugins::PluginCatalog::default()
+            };
+            ops::inserts::set(p, track, *insert, &change, &catalog)?;
             Value::Null
         }
         Request::InsertRemove { track, insert } => {
@@ -8300,6 +8327,42 @@ fn edited(
         Request::EffectsMove { clip, effect, to } => {
             let id = resolve_clip(p, clip, playhead)?;
             ops::effect::shift(p, &id, *effect, *to)?;
+            Value::Null
+        }
+        Request::PluginsAdd {
+            clips,
+            plugin,
+            format,
+            name,
+            at,
+        } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            let catalog = env.audio_plugins();
+            let resolved = ops::plugins::resolve(&catalog, plugin, *format, name.as_deref())?;
+            ops::plugins::add(p, &ids, &resolved, *at)?
+        }
+        Request::PluginsSet {
+            clip,
+            plugin,
+            change,
+        } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::plugins::set(p, &id, *plugin, change)?;
+            Value::Null
+        }
+        Request::PluginsReset { clip, plugin } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::plugins::reset(p, &id, *plugin)?;
+            Value::Null
+        }
+        Request::PluginsRemove { clip, plugin } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::plugins::remove(p, &id, *plugin)?;
+            Value::Null
+        }
+        Request::PluginsMove { clip, plugin, to } => {
+            let id = resolve_clip(p, clip, playhead)?;
+            ops::plugins::shift(p, &id, *plugin, *to)?;
             Value::Null
         }
         Request::CompAdd { clip, tool, after } => {
@@ -10441,6 +10504,12 @@ fn place_imported(
                 .noise_reduction
                 .filter(|n| crate::noise_reduction::problem(n).is_none()),
             reverb: c.reverb.filter(|r| crate::reverb::problem(r).is_none()),
+            plugins: c
+                .audio_plugins
+                .iter()
+                .filter(|x| crate::plugins::problem(x).is_none())
+                .cloned()
+                .collect(),
             effects: carry(&c.audio_effects, c.source_in),
             voice_isolation: c
                 .voice_isolation
@@ -15122,6 +15191,9 @@ pub fn query(
         | Request::LooksSave { .. }
         | Request::LooksDelete { .. }
         | Request::LutsList {}
+        | Request::PluginsList { .. }
+        | Request::PluginsParams { .. }
+        | Request::PluginsRescan { .. }
         | Request::EncodersList { .. }
         | Request::DecodersList {}
         | Request::ViewerGuides { .. }

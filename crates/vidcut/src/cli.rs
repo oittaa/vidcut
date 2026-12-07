@@ -243,6 +243,12 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("effects.reset", &["clip", "effect"]),
     ("effects.remove", &["clip", "effect"]),
     ("effects.move", &["clip", "effect", "to"]),
+    ("plugins.params", &["plugin"]),
+    ("plugins.add", &["clips", "plugin"]),
+    ("plugins.set", &["clip", "plugin"]),
+    ("plugins.reset", &["clip", "plugin"]),
+    ("plugins.remove", &["clip", "plugin"]),
+    ("plugins.move", &["clip", "plugin", "to"]),
     ("motion.add", &["clip", "node"]),
     ("motion.set", &["clip", "node"]),
     ("motion.remove", &["clip", "node"]),
@@ -459,6 +465,10 @@ const GROUPS: &[(&str, &str)] = &[
         "luts",
         "LUTs: the .cube, .vlt, .clf and .xml files in vidcut's LUT folder and in the folders of the preferences",
     ),
+    (
+        "plugins",
+        "Audio plugins (VST3, Audio Units, CLAP): scan, list parameters, and apply to audio clips",
+    ),
     ("markers", "Timeline markers"),
     ("marks", "Timeline In and Out marks"),
     ("multicam", "Angles of one moment, lined up"),
@@ -548,7 +558,7 @@ const GROUPS: &[(&str, &str)] = &[
     ),
     (
         "insert",
-        "Effect inserts: Noise Reduction and Reverb on the Mixer strip of an audio track",
+        "Effect inserts: Noise Reduction, Reverb and audio plugins on the Mixer strip of an audio track",
     ),
     (
         "vca",
@@ -710,11 +720,24 @@ const EXAMPLES: &[(&str, &str)] = &[
         "insert.add",
         "vidcut insert add A1 reverb\n  \
          vidcut insert add A1 noise_reduction --at 1\n  \
+         vidcut insert add A1 plugin --plugin LoudMax\n  \
          vidcut insert set A1 2 --reverb '{\"dry_wet\":40}'\n  \
+         vidcut insert set A1 3 --plugin '{\"params\":{\"0\":0.75}}'\n  \
          vidcut insert set A1 1 --on false\n  \
          vidcut insert move A1 2 --to-track A2 --copy\n  \
          vidcut insert remove A1 1\n  \
          vidcut track set A1 --effects-in false",
+    ),
+    (
+        "plugins.list",
+        "vidcut plugins list\n  \
+         vidcut plugins list --format vst3 --all\n  \
+         vidcut plugins params LoudMax\n  \
+         vidcut plugins rescan --clear-failed\n  \
+         vidcut plugins add c1 LoudMax\n  \
+         vidcut plugins set c1 0 --params '{\"0\":0.75}'\n  \
+         vidcut plugins reset c1 0\n  \
+         vidcut plugins remove c1 0",
     ),
     (
         "automation.add",

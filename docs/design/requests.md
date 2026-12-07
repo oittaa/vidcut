@@ -28,7 +28,7 @@ flowchart TD
 
 - `Request` has one variant for each method. It is serialized as `method` and `params`.
 - Its JSON schema (`request::protocol_schema`) generates the CLI commands (`cli::command`) and the MCP tools (`mcp::tools`). Thus each door uses the same names.
-- On Windows MSVC, build.rs requests an 8 MiB main stack so debug builds run `request::protocol_schema` without overflowing.
+  - `request::protocol_schema` runs on `vidcut-schema` with an 8 MiB stack, and `crates/vidcut/build.rs` sets an 8 MiB main stack on Windows MSVC.
 - An `Envelope` adds the two options of each request: `if_rev` (fail with `ErrorCode::Conflict` unless the project is at that revision) and `dry_run`.
   - `Envelope::from_json` takes these options from the request object, else from `params`.
 - Each answer is a `Response`: the revision after the request, the ids that changed (`Changes`), the result, `dry_run`, `warnings`, and where the request ran (`via`).

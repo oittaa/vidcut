@@ -2050,7 +2050,7 @@ impl Heard {
 pub enum AudioPiece {
     Source {
         media: Box<str>,
-        path: PathBuf,
+        path: Box<PathBuf>,
         /// Which of the media's audio streams.
         stream: u32,
         /// The channels of the stream that its track plays. Left out, all of
@@ -2123,6 +2123,12 @@ pub enum AudioPiece {
         /// Its clip's Reverb, left out when it changes nothing.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reverb: Option<Box<crate::model::Reverb>>,
+        /// Its clip's audio plugins that are on, in order.
+        #[serde(
+            default,
+            skip_serializing_if = "<[crate::model::AudioPlugin]>::is_empty"
+        )]
+        plugins: Box<[crate::model::AudioPlugin]>,
     },
     Silence {
         samples: i64,
@@ -3172,6 +3178,7 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
                 compressor,
                 noise_reduction,
                 reverb,
+                plugins,
                 ..
             }),
             AudioPiece::Source {
@@ -3193,6 +3200,7 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
                 compressor: c2,
                 noise_reduction: nr2,
                 reverb: rv2,
+                plugins: pl2,
                 opens: o2,
                 ..
             },
@@ -3207,7 +3215,8 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
             && compressor == c2
             && noise_reduction == nr2
             && reverb == rv2
-            && !(*o2 && rv2.is_some())
+            && plugins == pl2
+            && !(*o2 && (rv2.is_some() || !pl2.is_empty()))
             && keyed
                 .as_ref()
                 .map(|k| (&k.keys, k.per_frame, k.at + *samples as f64))
@@ -5534,7 +5543,7 @@ fn strip_for(
             .filter(|_| crate::leveler::fits(t.format)),
         inserts: (t.inserts.iter())
             .filter(|i| t.effects_in && i.heard())
-            .copied()
+            .cloned()
             .collect(),
         dynamics: t
             .dynamics
@@ -5609,7 +5618,7 @@ fn source_audio(
     });
     AudioPiece::Source {
         media: c.media.as_str().into(),
-        path,
+        path: Box::new(path),
         stream: audio.stream,
         heard,
         origin,
@@ -5652,6 +5661,12 @@ fn source_audio(
             .reverb
             .filter(crate::model::Reverb::heard)
             .map(Box::new),
+        plugins: audio
+            .plugins
+            .iter()
+            .filter(|x| x.heard())
+            .cloned()
+            .collect(),
     }
 }
 
@@ -6203,7 +6218,7 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
         elastic_wave: crate::model::ElasticWave::Off,
         opens: true,
         media: m.id.as_str().into(),
-        path,
+        path: Box::new(path),
         stream: 0,
         heard: None,
         origin,
@@ -6222,6 +6237,7 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
         compressor: None,
         noise_reduction: None,
         reverb: None,
+        plugins: Box::default(),
     }
 }
 

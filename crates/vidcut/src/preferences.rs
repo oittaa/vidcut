@@ -16,9 +16,20 @@ pub fn path() -> PathBuf {
     paths::config_dir().join("preferences.toml")
 }
 
+pub fn audio_plugin_scan_config(p: &Preferences) -> vidcut_av::plugins::ScanConfig {
+    vidcut_av::plugins::ScanConfig {
+        vst3: p.audio_plugins.vst3,
+        au: p.audio_plugins.au,
+        clap: p.audio_plugins.clap,
+        paths: p.audio_plugins.folders.clone(),
+        disabled: p.audio_plugins.disabled.clone(),
+    }
+}
+
 pub fn load() -> Result<Preferences> {
     let p = read()?;
     vidcut_av::gpus::choose(&p.gpu.device);
+    vidcut_av::plugins::set_config(audio_plugin_scan_config(&p));
     vidcut_av::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
     Ok(p)
 }
@@ -182,6 +193,7 @@ pub fn player_budget() -> vidcut_av::player::Budget {
 pub fn get() -> Result<Value> {
     let (p, ignored) = read_noting()?;
     vidcut_av::gpus::choose(&p.gpu.device);
+    vidcut_av::plugins::set_config(audio_plugin_scan_config(&p));
     vidcut_av::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
     let mut v = describe(&p);
     v["ignored"] = json!(ignored);
@@ -496,6 +508,7 @@ fn write(p: &Preferences) -> Result<()> {
         .and_then(|()| vidcut_core::temp::write(&path, text.as_bytes()))
         .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
     vidcut_av::gpus::choose(&p.gpu.device);
+    vidcut_av::plugins::set_config(audio_plugin_scan_config(p));
     vidcut_av::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
     if !p.thumbnails.disk_cache {
         thumbcache::clear()

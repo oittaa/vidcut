@@ -60,6 +60,7 @@ mod noise;
 mod normalize;
 mod onscreen;
 mod placing;
+mod plugin_window;
 mod pool;
 mod preferences;
 mod project;

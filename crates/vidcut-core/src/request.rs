@@ -2658,6 +2658,17 @@ pub enum Request {
         track: String,
         /// The effect.
         effect: crate::model::InsertEffect,
+        /// The catalog id or name of an audio plugin when `effect` is
+        /// `plugin`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plugin: Option<String>,
+        /// The format of the audio plugin (`vst3`, `au` or `clap`) to
+        /// disambiguate or add an uninstalled plugin by id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::PluginFormat>,
+        /// Optional display name when adding an uninstalled plugin by id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         /// The number of the new insert, from 1. The inserts from there on
         /// move down by one. Left out, after the last.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2686,6 +2697,10 @@ pub enum Request {
         /// own. A track of more than 2 channels takes no Reverb.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reverb: Option<ReverbSet>,
+        /// The settings of an audio plugin insert: each field given
+        /// replaces its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plugin: Option<Box<AudioPluginSet>>,
     },
     /// Remove an insert of an audio track. The inserts after it move up by
     /// one.
@@ -6966,6 +6981,78 @@ pub enum Request {
         #[serde(default)]
         kind: Option<LookKind>,
     },
+    /// List installed audio plugins from the plugin catalog, together with
+    /// failed plugins from scanning.
+    #[serde(rename = "plugins.list")]
+    PluginsList {
+        /// Filter to one format (`vst3`, `au` or `clap`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::PluginFormat>,
+        /// Include disabled plugins and plugins whose format is turned off.
+        #[serde(default)]
+        all: bool,
+    },
+    /// List the parameters of an audio plugin by catalog id or name. VST3
+    /// parameter values use the normalized `0..1` range; Audio Units and CLAP
+    /// use each parameter's reported `min..max` range.
+    #[serde(rename = "plugins.params")]
+    PluginsParams {
+        /// The plugin id or name from `plugins.list`.
+        plugin: String,
+        /// Optional format (`vst3`, `au` or `clap`) when names collide.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::PluginFormat>,
+    },
+    /// Rescan configured audio plugin folders and refresh the catalog cache.
+    #[serde(rename = "plugins.rescan")]
+    PluginsRescan {
+        /// Retry plugins that previously failed or crashed during scanning.
+        #[serde(default)]
+        clear_failed: bool,
+    },
+    /// Add an audio plugin to one or more audio clips. Returns each clip
+    /// with the place of its new plugin, counted from 0.
+    #[serde(rename = "plugins.add")]
+    PluginsAdd {
+        /// One or more audio clips (`c3`, or `A1@15s`).
+        clips: OneOrMany<ClipRef>,
+        /// The catalog id or name of the audio plugin.
+        plugin: String,
+        /// Optional format (`vst3`, `au` or `clap`) to disambiguate or add
+        /// an uninstalled plugin by id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::PluginFormat>,
+        /// Optional display name when adding an uninstalled plugin by id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Place to insert at, counted from 0. Left out, after the last.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<usize>,
+    },
+    /// Change an audio plugin on a clip (`c3`, or `A1@15s`). `plugin` counts
+    /// from 0, in the order of the clip's audio plugins. VST3 parameter values
+    /// use the normalized `0..1` range; Audio Units and CLAP use `min..max`.
+    #[serde(rename = "plugins.set")]
+    PluginsSet {
+        clip: ClipRef,
+        plugin: usize,
+        #[serde(flatten)]
+        change: Box<AudioPluginSet>,
+    },
+    /// Reset an audio plugin on a clip to its default parameters and clear
+    /// its saved state. `plugin` counts from 0.
+    #[serde(rename = "plugins.reset")]
+    PluginsReset { clip: ClipRef, plugin: usize },
+    /// Remove an audio plugin from a clip. `plugin` counts from 0.
+    #[serde(rename = "plugins.remove")]
+    PluginsRemove { clip: ClipRef, plugin: usize },
+    /// Move an audio plugin on a clip to place `to`. Both count from 0.
+    #[serde(rename = "plugins.move")]
+    PluginsMove {
+        clip: ClipRef,
+        plugin: usize,
+        to: usize,
+    },
     /// The LUTs that the menus list, read again now: the `.cube`, `.vlt`,
     /// `.clf` and `.xml` files in vidcut's LUT folder (`folder`, `LUT` in the
     /// folder of the preferences) and in the folders of `luts.folders` in the
@@ -7812,6 +7899,16 @@ pub enum Request {
         /// The number of the insert of the `insert` window, from 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         insert: Option<usize>,
+        /// The clip of the `plugin` window (`c3`, or `A1@15s`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The number of the audio plugin on `clip`, from 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plugin: Option<usize>,
+        /// Open (`true`) or close (`false`) the native plugin window when
+        /// showing a `plugin` or `insert` audio plugin window.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        native: Option<bool>,
     },
     /// Close a window `gui.show` opens. Answers what `gui.state` does.
     #[serde(rename = "gui.close")]
@@ -10390,6 +10487,9 @@ pub enum GuiPanel {
     /// The window of an insert of a track with sound: the controls of its
     /// effect.
     Insert,
+    /// The window of an audio plugin on a clip: its switch, reset,
+    /// parameters and native plugin window button.
+    Plugin,
     /// The meter panel at the top of the Audio page: a meter for each audio
     /// track and for the mix, and the viewer.
     Meters,
@@ -13068,6 +13168,42 @@ pub struct ReverbSet {
     pub late_db: Option<f64>,
 }
 
+/// A change to an audio plugin on a clip or a track insert.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AudioPluginSet {
+    /// Switch of the plugin. Off keeps its parameters and state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+    /// Catalog id or name of the plugin when replacing an insert with
+    /// `effect: plugin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Format (`vst3`, `au` or `clap`) when replacing an insert by id
+    /// without a catalog match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<crate::model::PluginFormat>,
+    /// Display name of the plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Parameter values to update, keyed by parameter id. VST3 uses
+    /// normalized `0..1` values; Audio Units and CLAP use `min..max`.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::model::u32_map"
+    )]
+    #[schemars(with = "BTreeMap<u32, f64>")]
+    pub params: BTreeMap<u32, f64>,
+    /// Reset parameters and clear saved binary state before applying other
+    /// fields.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reset: bool,
+    /// Base64-encoded binary plugin state. An empty string clears saved
+    /// state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+}
+
 /// A change to a clip's equalizer: each field given replaces its own, and
 /// the rest stay as they are. A new one is flat, and on unless `on` is
 /// false. Band 1 is a `hi_pass` at 97 Hz and band 6 a `lo_pass` at
@@ -13288,13 +13424,14 @@ pub fn protocol_schema() -> &'static serde_json::Value {
     static SCHEMA: OnceLock<serde_json::Value> = OnceLock::new();
     SCHEMA.get_or_init(|| {
         std::thread::Builder::new()
+            .name("vidcut-schema".into())
             .stack_size(8 * 1024 * 1024)
             .spawn(|| {
                 serde_json::to_value(schemars::schema_for!(Request)).expect("protocol schema")
             })
             .expect("schema thread")
             .join()
-            .expect("protocol schema")
+            .expect("schema thread join")
     })
 }
 
@@ -13524,6 +13661,9 @@ impl Request {
                 | Self::LooksSave { .. }
                 | Self::LooksDelete { .. }
                 | Self::LutsList {}
+                | Self::PluginsList { .. }
+                | Self::PluginsParams { .. }
+                | Self::PluginsRescan { .. }
                 | Self::EncodersList { .. }
                 | Self::DecodersList {}
                 | Self::ModelsList {}
@@ -13644,6 +13784,9 @@ impl Request {
                     | Self::LooksSave { .. }
                     | Self::LooksDelete { .. }
                     | Self::LutsList {}
+                    | Self::PluginsList { .. }
+                    | Self::PluginsParams { .. }
+                    | Self::PluginsRescan { .. }
                     | Self::EncodersList { .. }
                     | Self::DecodersList {}
                     | Self::PreferencesGet {}
@@ -13936,6 +14079,9 @@ mod tests {
                 panel: GuiPanel::Keyframes,
                 track: None,
                 insert: None,
+                clip: None,
+                plugin: None,
+                native: None,
             }
         );
     }

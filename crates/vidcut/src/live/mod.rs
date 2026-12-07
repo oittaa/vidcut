@@ -109,7 +109,8 @@ pub enum GuiChange {
     Dynamics(String),
     Pan(String),
     Leveler(String),
-    Insert(String, usize),
+    Insert(String, usize, Option<bool>),
+    Plugin(String, usize, Option<bool>),
     Close(GuiPanel),
     ViewerOverlay(Option<bool>),
     Automation(
@@ -4233,10 +4234,28 @@ impl Live {
                 panel: GuiPanel::Insert,
                 track,
                 insert,
+                native,
+                ..
             } => match (track, insert) {
-                (Some(t), Some(n)) => self.gui_change(vec![GuiChange::Insert(t, n)], |s| json!(s)),
+                (Some(t), Some(n)) => {
+                    self.gui_change(vec![GuiChange::Insert(t, n, native)], |s| json!(s))
+                }
                 _ => Step::Now(Err(Error::usage(
                     "give the track and the number of the insert",
+                ))),
+            },
+            Request::GuiShow {
+                panel: GuiPanel::Plugin,
+                clip,
+                plugin,
+                native,
+                ..
+            } => match (clip, plugin) {
+                (Some(c), Some(n)) => {
+                    self.gui_change(vec![GuiChange::Plugin(c, n, native)], |s| json!(s))
+                }
+                _ => Step::Now(Err(Error::usage(
+                    "give the clip and the number of the audio plugin",
                 ))),
             },
             Request::GuiShow { panel, .. } => {

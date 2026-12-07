@@ -1,14 +1,18 @@
 use crate::error::{Error, Result};
-use crate::model::{Insert, InsertEffect, Project, Track, TrackKind};
-use crate::request::{NoiseReductionSet, ReverbSet};
+use crate::model::{AudioPlugin, Insert, InsertEffect, Project, Track, TrackKind};
+use crate::plugins::PluginCatalog;
+use crate::request::{AudioPluginSet, NoiseReductionSet, ReverbSet};
 
 pub const INSERTS_MOST: usize = 6;
 pub const FORGOTTEN_DB: f64 = 120.0;
+pub const PLUGIN_MEMORY_SECS: f64 = 2.0;
 
 pub fn memory_secs(i: &Insert) -> f64 {
     match i {
         Insert::NoiseReduction(n) => crate::noise_reduction::memory_secs(n, FORGOTTEN_DB),
         Insert::Reverb(r) => crate::reverb::memory_secs(r, FORGOTTEN_DB),
+        Insert::Plugin(p) if p.on => PLUGIN_MEMORY_SECS,
+        Insert::Plugin(_) => 0.0,
     }
 }
 
@@ -18,6 +22,7 @@ pub struct InsertChange {
     pub effect: Option<InsertEffect>,
     pub noise_reduction: Option<NoiseReductionSet>,
     pub reverb: Option<ReverbSet>,
+    pub plugin: Option<AudioPluginSet>,
 }
 
 fn sound_track<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Track> {
@@ -100,6 +105,9 @@ pub fn problem(t: &Track) -> Option<String> {
 }
 
 pub fn add(p: &mut Project, track: &str, effect: InsertEffect, at: Option<usize>) -> Result<()> {
+    if effect == InsertEffect::Plugin {
+        return Err(Error::usage("give `plugin` with `effect: plugin`"));
+    }
     let t = sound_track(p, track)?;
     room(t)?;
     let k = slot(t, at)?;
@@ -109,41 +117,112 @@ pub fn add(p: &mut Project, track: &str, effect: InsertEffect, at: Option<usize>
     Ok(())
 }
 
-pub fn set(p: &mut Project, track: &str, n: usize, change: &InsertChange) -> Result<()> {
+pub fn add_plugin(
+    p: &mut Project,
+    track: &str,
+    plugin: AudioPlugin,
+    at: Option<usize>,
+) -> Result<()> {
+    if let Some(why) = crate::plugins::problem(&plugin) {
+        return Err(Error::invalid(why));
+    }
+    let t = sound_track(p, track)?;
+    room(t)?;
+    let k = slot(t, at)?;
+    let insert = Insert::Plugin(plugin);
+    fits(t, t.format, &insert)?;
+    t.inserts.insert(k, insert);
+    Ok(())
+}
+
+pub fn set(
+    p: &mut Project,
+    track: &str,
+    n: usize,
+    change: &InsertChange,
+    catalog: &PluginCatalog,
+) -> Result<()> {
+    let given = usize::from(change.noise_reduction.is_some())
+        + usize::from(change.reverb.is_some())
+        + usize::from(change.plugin.is_some());
+    if given > 1 {
+        return Err(Error::usage(
+            "give only one of noise_reduction, reverb or plugin",
+        ));
+    }
     let t = sound_track(p, track)?;
     let k = place(t, n)?;
-    let start = match change.effect {
-        Some(e) => Insert::first(e),
-        None => t.inserts[k],
-    };
-    let mut next = match (start, &change.noise_reduction, &change.reverb) {
-        (_, Some(_), Some(_)) => {
-            return Err(Error::usage("give noise_reduction or reverb, not both"));
+    let mut next = match change.effect {
+        Some(InsertEffect::Plugin) => {
+            let ps = change
+                .plugin
+                .as_ref()
+                .ok_or_else(|| Error::usage("give `plugin` when replacing with a plugin"))?;
+            let id = ps
+                .id
+                .as_deref()
+                .ok_or_else(|| Error::usage("give `plugin.id` when replacing with a plugin"))?;
+            let mut plugin = super::plugins::resolve(catalog, id, ps.format, ps.name.as_deref())?;
+            super::plugins::patch(&mut plugin, ps)?;
+            Insert::Plugin(plugin)
         }
-        (Insert::NoiseReduction(old), Some(set), None) => {
-            Insert::NoiseReduction(crate::noise_reduction::patched(Some(old), set)?)
+        Some(e) => {
+            let start = Insert::first(e);
+            apply_settings(start, track, n, change)?
         }
-        (Insert::Reverb(old), None, Some(set)) => {
-            Insert::Reverb(crate::reverb::patched(Some(old), set)?)
-        }
-        (Insert::Reverb(_), Some(_), None) => {
-            return Err(Error::invalid(format!(
-                "insert {n} of {track} is a Reverb: it takes no noise_reduction"
-            )));
-        }
-        (Insert::NoiseReduction(_), None, Some(_)) => {
-            return Err(Error::invalid(format!(
-                "insert {n} of {track} is Noise Reduction: it takes no reverb"
-            )));
-        }
-        (i, None, None) => i,
+        None => apply_settings(t.inserts[k].clone(), track, n, change)?,
     };
     if let Some(on) = change.on {
         next = next.switched(on);
     }
+    if let Some(why) = next.problem() {
+        return Err(Error::invalid(why));
+    }
     fits(t, t.format, &next)?;
     t.inserts[k] = next;
     Ok(())
+}
+
+fn apply_settings(start: Insert, track: &str, n: usize, change: &InsertChange) -> Result<Insert> {
+    match (
+        start,
+        &change.noise_reduction,
+        &change.reverb,
+        &change.plugin,
+    ) {
+        (Insert::NoiseReduction(old), Some(set), None, None) => Ok(Insert::NoiseReduction(
+            crate::noise_reduction::patched(Some(old), set)?,
+        )),
+        (Insert::Reverb(old), None, Some(set), None) => {
+            Ok(Insert::Reverb(crate::reverb::patched(Some(old), set)?))
+        }
+        (Insert::Plugin(mut old), None, None, Some(set)) => {
+            super::plugins::patch(&mut old, set)?;
+            Ok(Insert::Plugin(old))
+        }
+        (Insert::NoiseReduction(_), None, Some(_), None) => Err(Error::invalid(format!(
+            "insert {n} of {track} is Noise Reduction: it takes no reverb"
+        ))),
+        (Insert::NoiseReduction(_), None, None, Some(_)) => Err(Error::invalid(format!(
+            "insert {n} of {track} is Noise Reduction: it takes no plugin settings"
+        ))),
+        (Insert::Reverb(_), Some(_), None, None) => Err(Error::invalid(format!(
+            "insert {n} of {track} is a Reverb: it takes no noise_reduction"
+        ))),
+        (Insert::Reverb(_), None, None, Some(_)) => Err(Error::invalid(format!(
+            "insert {n} of {track} is a Reverb: it takes no plugin settings"
+        ))),
+        (Insert::Plugin(_), Some(_), None, None) => Err(Error::invalid(format!(
+            "insert {n} of {track} is an audio plugin: it takes no noise_reduction"
+        ))),
+        (Insert::Plugin(_), None, Some(_), None) => Err(Error::invalid(format!(
+            "insert {n} of {track} is an audio plugin: it takes no reverb"
+        ))),
+        (i, None, None, None) => Ok(i),
+        _ => Err(Error::usage(
+            "give only one of noise_reduction, reverb or plugin",
+        )),
+    }
 }
 
 pub fn remove(p: &mut Project, track: &str, n: usize) -> Result<()> {
@@ -162,7 +241,7 @@ pub fn moved(
 ) -> Result<()> {
     let from = sound_track(p, track)?;
     let k = place(from, n)?;
-    let insert = from.inserts[k];
+    let insert = from.inserts[k].clone();
     let dest = to_track.unwrap_or(track);
     if dest == track {
         match copy {
@@ -187,4 +266,23 @@ pub fn moved(
         sound_track(p, track)?.inserts.remove(k);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::model::{AudioPlugin, Insert, PluginFormat};
+
+    use super::memory_secs;
+
+    #[test]
+    fn enabled_plugin_insert_requests_tail_preroll_and_bypassed_does_not() {
+        let mut plug = AudioPlugin::new(
+            PluginFormat::Vst3,
+            "00000000000000000000000000000001",
+            "Rev",
+        );
+        assert_eq!(memory_secs(&Insert::Plugin(plug.clone())), 2.0);
+        plug.on = false;
+        assert_eq!(memory_secs(&Insert::Plugin(plug)), 0.0);
+    }
 }
