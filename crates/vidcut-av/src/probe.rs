@@ -51,6 +51,7 @@ pub struct VideoStreamInfo {
     pub still: bool,
     pub alpha: bool,
     pub hdr: crate::hdr::Metadata,
+    pub raw: Option<vidcut_core::camera_raw::RawInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -241,6 +242,50 @@ pub fn pixel_chroma(name: &str) -> Option<String> {
 }
 
 pub fn details(path: &Path) -> Result<vidcut_core::model::MediaDetails> {
+    if crate::decode::braw::is_braw_path(path) {
+        let (info, _) = crate::decode::braw::probe_braw(path)?;
+        let mut streams = Vec::new();
+        let mut tags = std::collections::BTreeMap::new();
+        if let Some(v) = info.video {
+            if let Some(raw) = v.raw {
+                if let Some(cam) = raw.camera {
+                    tags.insert("camera".into(), cam);
+                }
+                if let Some(cs) = raw.color_space {
+                    tags.insert("color_space".into(), cs);
+                }
+                if let Some(g) = raw.gamma {
+                    tags.insert("gamma".into(), g);
+                }
+            }
+            streams.push(vidcut_core::model::StreamDetails {
+                index: 0,
+                kind: "video".into(),
+                codec: "braw".into(),
+                codec_name: "Blackmagic RAW".into(),
+                pix_fmt: Some(v.pix_fmt),
+                bits: Some(32),
+                ..Default::default()
+            });
+        }
+        for a in info.audio {
+            streams.push(vidcut_core::model::StreamDetails {
+                index: a.index,
+                kind: "audio".into(),
+                codec: a.codec,
+                codec_name: "PCM".into(),
+                sample_rate: Some(a.sample_rate),
+                channels: Some(a.channels),
+                ..Default::default()
+            });
+        }
+        return Ok(vidcut_core::model::MediaDetails {
+            format: "Blackmagic RAW".into(),
+            bit_rate: None,
+            tags,
+            streams,
+        });
+    }
     use ffmpeg::ffi;
     let input = Input::file(path).open()?;
     // SAFETY: an open input's context.
@@ -342,6 +387,7 @@ pub fn probe_sequence(
         pattern: pattern.to_path_buf(),
         first,
         rate: exact,
+        raw: None,
     };
     let rate = ratio(ffmpeg_rate(exact));
     let mut info = probe_input(&source, None)?;
@@ -391,8 +437,98 @@ fn sequence_frames(info: &MediaInfo, rate: (i32, i32)) -> Option<u64> {
         .filter(|n| *n >= 1)
 }
 
+fn first_sequence_file(pattern: &Path, first: u64) -> Option<PathBuf> {
+    let s = pattern.to_string_lossy();
+    let pct = s.find('%')?;
+    let rest = &s[pct + 1..];
+    let d_pos = rest.find('d')?;
+    let width: usize = rest[..d_pos].trim_start_matches('0').parse().unwrap_or(0);
+    let num = if width > 0 {
+        format!("{first:0width$}")
+    } else {
+        first.to_string()
+    };
+    let expanded = format!("{}{num}{}", &s[..pct], &rest[d_pos + 1..]);
+    Some(PathBuf::from(expanded))
+}
+
+fn probe_braw_media(path: &Path) -> Result<MediaInfo> {
+    let (info, timecode) = crate::decode::braw::probe_braw(path)?;
+    let video = info.video.map(|v| {
+        let rate = (v.fps.num() as i32, v.fps.den() as i32);
+        let frames = (v.duration * v.fps.as_f64()).round() as i64;
+        VideoStreamInfo {
+            index: 0,
+            codec: v.codec,
+            width: v.width,
+            height: v.height,
+            sar: (v.sar[0], v.sar[1]),
+            pix_fmt: v.pix_fmt,
+            time_base: (rate.1, rate.0),
+            avg_frame_rate: rate,
+            r_frame_rate: rate,
+            frames: (frames > 0).then_some(frames),
+            start_pts: Some(0),
+            duration_pts: (frames > 0).then_some(frames),
+            first_frame_time: Some(0.0),
+            duration_secs: Some(v.duration),
+            rotation: v.rotation,
+            top_field_first: None,
+            transfer: match v.hdr {
+                Some(vidcut_core::model::Hdr::Pq) => "smpte2084".into(),
+                Some(vidcut_core::model::Hdr::Hlg) => "arib-std-b67".into(),
+                None => "bt709".into(),
+            },
+            still: false,
+            alpha: false,
+            hdr: Default::default(),
+            raw: v.raw,
+        }
+    });
+    let audio = info
+        .audio
+        .into_iter()
+        .map(|a| AudioStreamInfo {
+            index: a.index as usize,
+            codec: a.codec,
+            sample_rate: a.sample_rate,
+            channels: a.channels,
+            time_base: (1, a.sample_rate as i32),
+            start_pts: Some(0),
+            start_secs: Some(0.0),
+            padding: 0,
+            first_secs: Some(0.0),
+            duration_secs: Some(a.duration),
+            tracks: a.tracks,
+        })
+        .collect();
+    Ok(MediaInfo {
+        path: path.to_path_buf(),
+        format: info.format,
+        duration: Some(info.duration),
+        start_time: Some(0.0),
+        video,
+        audio,
+        timecode,
+        time_reference: None,
+    })
+}
+
 fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Result<MediaInfo> {
     let path = source.path();
+    if matches!(source, Input::File { .. }) && crate::decode::braw::is_braw_path(path) {
+        return probe_braw_media(path);
+    }
+    let dng_file = match source {
+        Input::File { path, .. } if crate::decode::dng::is_dng_path(path) => Some(path.clone()),
+        Input::Sequence { pattern, first, .. } if crate::decode::dng::is_dng_path(pattern) => {
+            first_sequence_file(pattern, *first)
+        }
+        _ => None,
+    };
+    let dng_probed = dng_file
+        .as_deref()
+        .and_then(crate::decode::dng::probe_dng_file);
     let mut input = source.open_header()?;
     let stated: Vec<Ratio> = input.streams().map(|s| ratio(s.avg_frame_rate())).collect();
     crate::decode::find_stream_info(&mut input, path)?;
@@ -487,16 +623,22 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
                     Some(m) => (m, m),
                     None => (ratio(stream.avg_frame_rate()), ratio(stream.rate())),
                 };
+                let raw_info = dng_probed.as_ref().map(|(_, info)| info.clone());
+                let pix_name = if raw_info.is_some() {
+                    "rgbaf32le".to_string()
+                } else {
+                    pix_fmt
+                        .descriptor()
+                        .map(|d| d.name().to_string())
+                        .unwrap_or_default()
+                };
                 video = Some(VideoStreamInfo {
                     index: stream.index(),
                     codec,
                     width: raw.width as u32,
                     height: raw.height as u32,
                     sar: (raw.sample_aspect_ratio.num, raw.sample_aspect_ratio.den),
-                    pix_fmt: pix_fmt
-                        .descriptor()
-                        .map(|d| d.name().to_string())
-                        .unwrap_or_default(),
+                    pix_fmt: pix_name,
                     time_base: ratio(stream.time_base()),
                     avg_frame_rate,
                     r_frame_rate,
@@ -509,11 +651,12 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
                     top_field_first,
                     transfer,
                     still,
-                    alpha: crate::export::normalize::has_alpha(pix_fmt),
+                    alpha: raw_info.is_none() && crate::export::normalize::has_alpha(pix_fmt),
                     hdr: crate::hdr::Metadata {
                         dolby_vision: crate::hdr::dolby_vision(&params),
                         ..first.map(|f| f.hdr).unwrap_or_default()
                     },
+                    raw: raw_info,
                 });
             }
             media::Type::Audio => {
@@ -556,6 +699,7 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
         )));
     }
     let (timecode, time_reference) = clock_tags(&input, best_video);
+    let timecode = timecode.or_else(|| dng_probed.and_then(|(m, _)| m.timecode));
     Ok(MediaInfo {
         path: path.to_path_buf(),
         format,

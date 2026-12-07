@@ -1191,6 +1191,9 @@ impl Words<'_> {
                 .collect();
             s.f.shown(format!("Filler Words ({language})"), old, list(words));
         }
+        if !p["camera_raw"].is_null() {
+            s.f.shown("Camera Raw", Vec::new(), Shown::of("updated"));
+        }
         s.f.text()
     }
 

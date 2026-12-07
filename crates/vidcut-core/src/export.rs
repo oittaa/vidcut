@@ -661,6 +661,19 @@ pub struct VideoSettings {
     /// with no grade. Left out: `off`.
     #[serde(default, skip_serializing_if = "FlatPass::is_off")]
     pub flat_pass: FlatPass,
+    /// Force debayer resolution to highest quality: Camera Raw clips decode
+    /// at Full Res. during export regardless of the project or clip decode
+    /// quality. Left out when on.
+    #[serde(default = "is_true", skip_serializing_if = "is_on")]
+    pub force_debayer_highest_quality: bool,
+}
+
+fn is_true() -> bool {
+    true
+}
+
+fn is_on(v: &bool) -> bool {
+    *v
 }
 
 impl VideoSettings {
@@ -693,6 +706,7 @@ impl VideoSettings {
             bypass_reencode: false,
             use_proxy_media: false,
             flat_pass: FlatPass::Off,
+            force_debayer_highest_quality: true,
         }
     }
 
@@ -1199,6 +1213,7 @@ fn video(codec: VideoCodec, quality: Option<u32>) -> VideoSettings {
         bypass_reencode: false,
         use_proxy_media: false,
         flat_pass: FlatPass::Off,
+        force_debayer_highest_quality: true,
     }
 }
 

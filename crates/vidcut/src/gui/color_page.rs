@@ -1727,6 +1727,7 @@ fn layer_dots(ui: &mut Ui, room: Rect, choice: &GradeChoice) -> Option<(GradeLev
 fn palette_bar(ui: &mut Ui, palette: GradePalette) -> Option<GradePalette> {
     let mut picked = None;
     for (p, text) in [
+        (GradePalette::CameraRaw, "Camera Raw"),
         (GradePalette::Primaries, "Primaries"),
         (GradePalette::Curves, "Curves"),
         (GradePalette::Qualifier, "Qualifier"),
@@ -2460,7 +2461,84 @@ impl Workspace {
         }
     }
 
+    fn camera_raw_palette(&mut self, ui: &mut Ui) {
+        let id = self.color_clip();
+        let shown = (self.project()).zip(id.as_deref()).and_then(|(p, id)| {
+            let c = p.clip(id)?;
+            let info = p
+                .media(&c.media)
+                .and_then(|m| m.info.video.as_ref())
+                .and_then(|v| v.raw.as_ref())?
+                .clone();
+            Some((p.settings.camera_raw.clone(), c.camera_raw.clone(), info))
+        });
+        let mut picked = None;
+        let mut reset = false;
+        let mut save_sidecar = false;
+        let mut reload_sidecar = false;
+        ui.horizontal(|ui| {
+            ui.strong("Camera Raw");
+            ui.separator();
+            picked = palette_bar(ui, GradePalette::CameraRaw);
+            ui.separator();
+            if let Some((_, clip_raw, info)) = &shown {
+                reset = ui
+                    .add_enabled(clip_raw.is_some(), egui::Button::new("Reset"))
+                    .clicked();
+                if info.format == vidcut_core::camera_raw::RawFormat::BlackmagicRaw {
+                    save_sidecar = ui.button("Update Sidecar").clicked();
+                    reload_sidecar = ui.button("Reload Sidecar").clicked();
+                }
+            }
+        });
+        if let Some(p) = picked {
+            self.send("gui.page", json!({"page": Page::Color, "palette": p}));
+        }
+        let Some(id) = id else {
+            ui.label("No Clip at the Playhead");
+            return;
+        };
+        let Some((project_raw, clip_raw, info)) = shown else {
+            ui.label("Not a Camera Raw Clip");
+            return;
+        };
+        if reset {
+            self.send("raw.reset", json!({ "clips": [id] }));
+            return;
+        }
+        if save_sidecar {
+            self.send("raw.sidecar", json!({ "clip": id, "action": "save" }));
+            return;
+        }
+        if reload_sidecar {
+            self.send("raw.sidecar", json!({ "clip": id, "action": "reload" }));
+            return;
+        }
+        let mut action = super::camera_raw::ClipRawAction::default();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            action = super::camera_raw::clip_controls(
+                ui,
+                "color-raw",
+                &project_raw,
+                clip_raw.as_ref(),
+                &info,
+                false,
+            );
+        });
+        if let Some(raw) = action.changed {
+            let mut params = serde_json::to_value(&raw).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = params.as_object_mut() {
+                obj.insert("clips".into(), json!([id]));
+            }
+            self.send("raw.set", params);
+        }
+    }
+
     fn palette(&mut self, ui: &mut Ui) -> bool {
+        if self.effects_page.palette == GradePalette::CameraRaw {
+            self.camera_raw_palette(ui);
+            return false;
+        }
         if self.effects_page.palette == GradePalette::Sizing {
             self.sizing_palette(ui);
             return false;
@@ -2705,7 +2783,7 @@ impl Workspace {
                 }
                 None
             }
-            GradePalette::Primaries | GradePalette::Sizing => {
+            GradePalette::Primaries | GradePalette::Sizing | GradePalette::CameraRaw => {
                 primaries_body(ui, (&g, mode), &mut changes)
             }
         };

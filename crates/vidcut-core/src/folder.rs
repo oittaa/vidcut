@@ -6,12 +6,12 @@ use crate::model::ImageSequence;
 
 pub const MEDIA_TYPES: &[&str] = &[
     "mp4", "mov", "mkv", "webm", "avi", "mxf", "m4v", "ts", "mts", "m2ts", "mpg", "mpeg", "vob",
-    "3gp", "dv", "wmv", "flv", "ogv", "gif", "wav", "aif", "aiff", "flac", "mp3", "m4a", "aac",
-    "ogg", "opus", "wma",
+    "3gp", "dv", "wmv", "flv", "ogv", "gif", "braw", "wav", "aif", "aiff", "flac", "mp3", "m4a",
+    "aac", "ogg", "opus", "wma",
 ];
 
 pub const IMAGE_TYPES: &[&str] = &[
-    "png", "jpg", "jpeg", "tif", "tiff", "exr", "dpx", "tga", "bmp", "webp",
+    "png", "jpg", "jpeg", "tif", "tiff", "exr", "dpx", "dng", "tga", "bmp", "webp",
 ];
 
 pub const SUBTITLE_TYPES: &[&str] = &["srt", "srtx", "vtt", "webvtt", "ttml", "dfxp", "xml"];
@@ -188,7 +188,10 @@ mod tests {
     #[test]
     fn media_is_known_by_its_extension_in_any_case() {
         assert!(is_media(Path::new("/shoot/A001.MOV")));
+        assert!(is_media(Path::new("/shoot/A001.BRAW")));
         assert!(is_media(Path::new("/shoot/frame_0001.exr")));
+        assert!(is_media(Path::new("/shoot/frame_0001.dng")));
+        assert!(is_image(Path::new("/shoot/frame_0001.DNG")));
         assert!(!is_media(Path::new("/shoot/notes.txt")));
         assert!(!is_media(Path::new("/shoot/README")));
     }

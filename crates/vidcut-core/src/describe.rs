@@ -618,6 +618,15 @@ pub fn describe_at(
         "grade.clear" if d.params["palette"] == "sizing" => {
             format!("Reset the Input Sizing of {}", d.clips("clips"))
         }
+        "grade.clear" if d.params["palette"] == "camera_raw" => {
+            format!("Reset Camera Raw of {}", d.clips("clips"))
+        }
+        "raw.set" => format!("Change Camera Raw of {}", d.clips("clips")),
+        "raw.reset" => format!("Reset Camera Raw of {}", d.clips("clips")),
+        "raw.sidecar" if d.params["action"] == "save" => {
+            format!("Update Sidecar of {}", d.clips("clip"))
+        }
+        "raw.sidecar" => format!("Reload Sidecar of {}", d.clips("clip")),
         "grade.set" => format!("Change the grade of {}", d.clips("clips")),
         "grade.clear" if d.flag("auto_color") => {
             format!("Reset the Auto Color of {}", d.clips("clips"))

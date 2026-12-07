@@ -873,6 +873,13 @@ pub struct Settings {
     /// grades, not local versions. Left out while it is off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remote_versions: bool,
+    /// Project Camera Raw settings for CinemaDNG and Blackmagic RAW. Left out
+    /// at their defaults.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::camera_raw::ProjectCameraRaw::is_default"
+    )]
+    pub camera_raw: crate::camera_raw::ProjectCameraRaw,
 }
 
 /// How an applied grade of a still gives its keyframes.
@@ -938,6 +945,7 @@ impl Default for Settings {
             preserve_nodes: 0,
             version_names: Vec::new(),
             remote_versions: false,
+            camera_raw: crate::camera_raw::ProjectCameraRaw::default(),
         }
     }
 }
@@ -2335,6 +2343,9 @@ pub struct VideoInfo {
     /// Dolby Vision on the frames.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dolby_vision: Option<DolbyVision>,
+    /// Camera Raw metadata discovered when probing a RAW clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw: Option<crate::camera_raw::RawInfo>,
 }
 
 /// The display HDR pictures were mastered on (SMPTE ST 2086): its color
@@ -3800,6 +3811,10 @@ pub struct Clip {
     /// out on a clip that is not a take selector.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takes: Option<Takes>,
+    /// Per-clip Camera Raw decode settings. Left out while it follows the
+    /// project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_raw: Option<crate::camera_raw::ClipCameraRaw>,
 }
 
 /// The takes of a take selector. The clip shows the take in use, with the
@@ -14680,6 +14695,7 @@ impl Cue {
             angle: None,
             versions: None,
             takes: None,
+            camera_raw: None,
         }
     }
 

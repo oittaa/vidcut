@@ -8409,6 +8409,7 @@ impl Workspace {
                 }
                 if tab == Tab::Video && !chosen.is_empty() {
                     let ids: Vec<String> = chosen.iter().map(|c| c.id.clone()).collect();
+                    self.camera_raw_section(ui, p, &ids);
                     self.stabilization_section(ui, p, &ids);
                 }
                 if tab == Tab::Audio && !sounds.is_empty() {
@@ -8422,5 +8423,49 @@ impl Workspace {
         }
         self.settle_tint(&chosen, ui.input(|i| i.pointer.any_down()));
         self.sync_picture_preview();
+    }
+
+    fn camera_raw_section(&mut self, ui: &mut egui::Ui, p: &Project, ids: &[String]) {
+        let Some(id) = ids.first() else {
+            return;
+        };
+        let Some(clip) = p.clip(id) else {
+            return;
+        };
+        let Some(info) = p
+            .media(&clip.media)
+            .and_then(|m| m.info.video.as_ref())
+            .and_then(|v| v.raw.as_ref())
+        else {
+            return;
+        };
+        let mut action = super::camera_raw::ClipRawAction::default();
+        egui::CollapsingHeader::new("Camera Raw")
+            .default_open(true)
+            .show(ui, |ui| {
+                action = super::camera_raw::clip_controls(
+                    ui,
+                    "inspector-raw",
+                    &p.settings.camera_raw,
+                    clip.camera_raw.as_ref(),
+                    info,
+                    true,
+                );
+            });
+        if action.reset {
+            self.send("raw.reset", json!({ "clips": ids }));
+        } else if let Some(raw) = action.changed {
+            let mut params = serde_json::to_value(&raw).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = params.as_object_mut() {
+                obj.insert("clips".into(), json!(ids));
+            }
+            self.send("raw.set", params);
+        }
+        if action.save_sidecar {
+            self.send("raw.sidecar", json!({ "clip": id, "action": "save" }));
+        }
+        if action.reload_sidecar {
+            self.send("raw.sidecar", json!({ "clip": id, "action": "reload" }));
+        }
     }
 }
