@@ -4550,10 +4550,6 @@ pub fn flatten(p: &Project, a: i64, b: i64) -> Result<RenderPlan> {
     flatten_lanes(p, a, b).map(|(plan, _)| plan)
 }
 
-pub fn flatten_in_colors(p: &Project, a: i64, b: i64, colors: TimelineSpace) -> Result<RenderPlan> {
-    flatten_lanes_in_colors(p, a, b, colors).map(|(plan, _)| plan)
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaneTrack {
     pub track: String,
@@ -7454,16 +7450,41 @@ mod tests {
     }
 
     #[test]
-    fn auto_colors_resolves_sdr_hdr_color_space_override_and_majority() {
+    fn auto_colors_returns_sdr_when_no_media_is_hdr() {
+        let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
+        f.append("m1", 0, 20);
+        f.append("m2", 0, 40);
+        assert_eq!(auto_colors(f.editor.project()), TimelineSpace::Sdr);
+    }
+
+    #[test]
+    fn auto_colors_returns_pq_for_majority_pq_media() {
         let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
         f.append("m1", 0, 20);
         f.append("m2", 0, 40);
         let mut p = f.editor.project().clone();
-        assert_eq!(auto_colors(&p), TimelineSpace::Sdr);
         p.media[1].info.video.as_mut().unwrap().hdr = Some(crate::model::Hdr::Pq);
         assert_eq!(auto_colors(&p), TimelineSpace::Pq);
+    }
+
+    #[test]
+    fn auto_colors_uses_bt709_override_over_pq_stream() {
+        let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
+        f.append("m1", 0, 20);
+        f.append("m2", 0, 40);
+        let mut p = f.editor.project().clone();
+        p.media[1].info.video.as_mut().unwrap().hdr = Some(crate::model::Hdr::Pq);
         p.media[1].color_space = ColorSpace::Bt709;
         assert_eq!(auto_colors(&p), TimelineSpace::Sdr);
+    }
+
+    #[test]
+    fn auto_colors_uses_hlg_override_over_pq_stream() {
+        let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
+        f.append("m1", 0, 20);
+        f.append("m2", 0, 40);
+        let mut p = f.editor.project().clone();
+        p.media[1].info.video.as_mut().unwrap().hdr = Some(crate::model::Hdr::Pq);
         p.media[1].color_space = ColorSpace::Hlg;
         assert_eq!(auto_colors(&p), TimelineSpace::Hlg);
     }
