@@ -907,6 +907,9 @@ fn fs_convert_lut(in: Out) -> @location(0) vec4<f32> {
     }
     let a = stored_opacity((px + 0.5) / stored_size() * p.upright.zw);
     if a <= 0.0 {
+        if (p.flags.w & 128u) != 0u {
+            return vec4<f32>(looked_up(c), 1.0);
+        }
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     return vec4<f32>(looked_up(c / a) * a, 1.0);
@@ -1021,6 +1024,13 @@ fn placed(px: vec2<f32>) -> vec4<f32> {
         return textureLoad(halved, vec2<i32>(px), 0) * p.placed.y;
     }
     let s = shown(px);
+    if (p.flags.w & 128u) != 0u {
+        var rgb = s.rgb;
+        if premultiplied() && file_alpha > 0.0 {
+            rgb /= file_alpha;
+        }
+        return vec4<f32>(rgb * placed_share, placed_share);
+    }
     return vec4<f32>(s.rgb * select(s.a, placed_share, premultiplied()), s.a);
 }
 
@@ -1198,7 +1208,14 @@ fn fs(in: Out) -> @location(0) vec4<f32> {
             if matte() {
                 return vec4<f32>(vec3<f32>(file_alpha), 1.0);
             }
-            return vec4<f32>(c * select(1.0, file_alpha, p.site.w > 0.5 && !premultiplied()), 1.0);
+            return vec4<f32>(
+                c * select(
+                    1.0,
+                    file_alpha,
+                    p.site.w > 0.5 && !premultiplied() && (p.flags.w & 128u) == 0u,
+                ),
+                1.0,
+            );
         }
         return placed(px);
     }
