@@ -363,7 +363,13 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
                             .effects
                             .iter_mut()
                             .for_each(|e| e.render_cache = false);
-                        (picture, p.mapped)
+                        let follow = p.follow.as_ref().map(|f| f.stamp());
+                        let effect_follows: Vec<(usize, u64)> = p
+                            .effect_follows
+                            .iter()
+                            .map(|(i, f)| (*i, f.stamp()))
+                            .collect();
+                        (picture, p.mapped, follow, effect_follows)
                     })
                     .collect()
             };
@@ -552,6 +558,8 @@ mod tests {
                 adjustment: false,
                 overlay: None,
                 mattes: Vec::new(),
+                follow: None,
+                effect_follows: Vec::new(),
             }],
             cache: Default::default(),
             excluded: false,

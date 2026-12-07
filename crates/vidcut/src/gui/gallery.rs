@@ -1,33 +1,46 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use eframe::egui::{self, ColorImage, Rect, RichText, Sense, TextureOptions, pos2, vec2};
+use eframe::egui::{
+    self, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Pos2, Rect, Response,
+    RichText, Sense, Stroke, TextureOptions, pos2, vec2,
+};
 use serde_json::{Value, json};
 use vidcut_av::thumbs::Image;
 use vidcut_core::lru::Lru;
-use vidcut_core::model::{ApplyKeys, Project, Settings};
-use vidcut_core::ops::gallery::numbered;
+use vidcut_core::model::{
+    Album, AlbumKind, AlbumSort, ApplyKeys, Grade, GradeLink, PowerGrades, Project, Settings,
+    SortOrder, SplitScreenMode, Still, WipeParams, WipeStyle, sorted_albums,
+};
+use vidcut_core::ops::gallery::{is_powergrade_album, numbered_in};
 use vidcut_core::ops::grade::{GradeOf, PRESERVED_NODES};
-use vidcut_core::request::GradeLevel;
+use vidcut_core::render::RenderPlan;
+use vidcut_core::request::{GradeLevel, Page};
 
 use super::dialog;
 use super::theme;
+use super::viewer::grid_pictures;
 use super::workspace::{Workspace, dim};
 use crate::threads::Work;
 
 pub(super) const STILLS_KEPT: usize = 96;
+const SPLIT_CELLS_KEPT: usize = 4;
 const PICTURE: egui::Vec2 = vec2(112.0, 63.0);
 const SLOT: egui::Vec2 = vec2(56.0, 32.0);
 const CELL_GAP: f32 = 8.0;
 const SLOT_GAP: f32 = 4.0;
-const ALBUMS_WIDTH: f32 = 120.0;
+const ALBUMS_WIDTH: f32 = 132.0;
 
-type Loaded = (PathBuf, Option<Image>);
+type Loaded = ((PathBuf, u32), Option<Image>);
 
 type Texture = (egui::TextureId, egui::Vec2);
 
 #[derive(Clone)]
 struct Dragged(Vec<String>);
+
+#[derive(Clone, Copy)]
+struct DraggedMemory(char);
 
 struct Renaming {
     album: String,
@@ -41,17 +54,64 @@ struct Labeling {
     fresh: bool,
 }
 
+#[derive(Clone)]
+pub(super) struct PreviewSnapshot {
+    pub(super) level: GradeLevel,
+    pub(super) clip: Option<String>,
+    pub(super) grade: Grade,
+}
+
+#[derive(Clone, Copy)]
+enum BoxGrab {
+    Move(Pos2, [f64; 4]),
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SplitKey {
+    rev: u64,
+    mode: SplitScreenMode,
+    frame: i64,
+    active_clip: Option<String>,
+    active_node: u32,
+    open_album: Option<String>,
+    selected_clips: Vec<String>,
+    selected_stills: Vec<String>,
+}
+
+struct SplitEntry {
+    project: Arc<Project>,
+    powergrades: Arc<PowerGrades>,
+    cells: Arc<Vec<SplitCell>>,
+}
+
 pub(super) struct Gallery {
-    kept: Lru<PathBuf, Option<egui::TextureHandle>, STILLS_KEPT>,
-    loading: Option<PathBuf>,
+    kept: Lru<(PathBuf, u32), Option<egui::TextureHandle>, STILLS_KEPT>,
+    split_cells: Lru<SplitKey, SplitEntry, SPLIT_CELLS_KEPT>,
+    loading: Option<(PathBuf, u32)>,
     sender: Sender<Loaded>,
     results: Receiver<Loaded>,
     album: Option<String>,
     pub(super) albums: bool,
     pub(super) memories: bool,
+    pub(super) album_sort: AlbumSort,
+    pub(super) album_sort_order: SortOrder,
+    pub(super) preview_memory: Option<PreviewSnapshot>,
+    pub(super) wipe_on: bool,
+    pub(super) wipe_still: Option<String>,
+    pub(super) wipe: WipeParams,
+    box_grab: Option<BoxGrab>,
+    pub(super) split_screen_on: bool,
+    pub(super) split_screen_mode: SplitScreenMode,
+    pub(super) split_screen_outline: bool,
     renaming: Option<Renaming>,
     labeling: Option<Labeling>,
     removing: Option<String>,
+    pending_album: Option<crate::live::Answer>,
+    pending_move: Option<crate::live::Answer>,
 }
 
 impl Default for Gallery {
@@ -59,47 +119,67 @@ impl Default for Gallery {
         let (sender, results) = channel();
         Self {
             kept: Lru::default(),
+            split_cells: Lru::default(),
             loading: None,
             sender,
             results,
             album: None,
             albums: false,
             memories: false,
+            album_sort: AlbumSort::DateCreated,
+            album_sort_order: SortOrder::Ascending,
+            preview_memory: None,
+            wipe_on: false,
+            wipe_still: None,
+            wipe: WipeParams::default(),
+            box_grab: None,
+            split_screen_on: false,
+            split_screen_mode: SplitScreenMode::SelectedClips,
+            split_screen_outline: true,
             renaming: None,
             labeling: None,
             removing: None,
+            pending_album: None,
+            pending_move: None,
         }
     }
 }
 
 impl Gallery {
-    fn take_loaded(&mut self, ctx: &egui::Context) {
-        while let Ok((path, image)) = self.results.try_recv() {
+    pub(super) fn take_loaded(&mut self, ctx: &egui::Context) {
+        while let Ok((key, image)) = self.results.try_recv() {
             let texture = image.map(|i| {
                 let size = [i.width as usize, i.height as usize];
                 let picture = ColorImage::from_rgba_unmultiplied(size, &i.rgba);
                 ctx.load_texture("gallery-still", picture, TextureOptions::LINEAR)
             });
-            if self.loading.as_ref() == Some(&path) {
+            if self.loading.as_ref() == Some(&key) {
                 self.loading = None;
             }
-            self.kept.insert(path, texture);
+            self.kept.insert(key, texture);
         }
     }
 
-    fn texture(&mut self, ctx: &egui::Context, path: &Path, height: u32) -> Option<Texture> {
-        if self.kept.contains(path) {
-            let t = self.kept.get(path)?.as_ref()?;
+    pub(super) fn texture(
+        &mut self,
+        ctx: &egui::Context,
+        path: &Path,
+        height: u32,
+    ) -> Option<Texture> {
+        let bucket = height.clamp(32, 1080);
+        let key = (path.to_path_buf(), bucket);
+        if self.kept.contains(&key) {
+            let t = self.kept.get(&key)?.as_ref()?;
             return Some((t.id(), t.resolution_vec2()));
         }
         if self.loading.is_some() {
             return None;
         }
-        self.loading = Some(path.to_path_buf());
+        self.loading = Some(key.clone());
         let (path, sender, ctx) = (path.to_path_buf(), self.sender.clone(), ctx.clone());
         let started = crate::threads::spawn("vidcut-still", Work::Job, move || {
-            let image = vidcut_av::export::still::exr_rgba(&path, height).ok();
-            let _ = sender.send((path, image));
+            let image = vidcut_av::export::still::exr_rgba(&path, bucket).ok();
+            let _ = sender.send(((path, bucket), image));
             ctx.request_repaint();
         });
         if started.is_err() {
@@ -113,17 +193,22 @@ enum Act {
     Pick(String, bool),
     Apply(String),
     Append(String),
+    WipeStill(String),
     Delete(Vec<String>),
     Move(Vec<String>, String),
     Albums(bool),
     Open(String),
-    AddAlbum,
+    AddAlbum(AlbumKind),
     StartRename(String, String),
     Rename(String, String),
     StopRename,
     Remove(String),
+    Sort(AlbumSort),
+    SortOrder(SortOrder),
     Memories(bool),
+    PreviewMemory,
     ToMemory(String, char),
+    MemoryToStill(char, String),
     ApplyMemory(char),
     ClearMemory(char),
     StartLabel(String, String),
@@ -131,11 +216,94 @@ enum Act {
     StopLabel,
 }
 
+#[derive(Default)]
+pub(super) struct WipeSet {
+    pub on: Option<bool>,
+    pub still: Option<String>,
+    pub style: Option<WipeStyle>,
+    pub invert: Option<bool>,
+    pub position: Option<f64>,
+    pub angle: Option<f64>,
+    pub box_rect: Option<[f64; 4]>,
+}
+
 impl Workspace {
     pub(super) fn shown_album(&self) -> Option<String> {
         let p = self.project()?;
-        let kept = (self.gallery.album.as_deref()).and_then(|id| p.album(id));
-        kept.or(p.albums.first()).map(|a| a.id.clone())
+        let pg = &self.snap.powergrades;
+        let kept = self
+            .gallery
+            .album
+            .as_deref()
+            .and_then(|id| p.album(id).or_else(|| pg.album(id)).map(|a| a.id.clone()));
+        kept.or_else(|| p.albums.first().map(|a| a.id.clone()))
+    }
+
+    pub(super) fn find_still(&self, id: &str) -> Option<(Still, PathBuf)> {
+        if let Some(p) = self.project()
+            && let Some(s) = p.still(id)
+        {
+            return Some((s.clone(), self.snap.still_dir.join(&s.picture)));
+        }
+        if let Some(s) = self.snap.powergrades.still(id) {
+            return Some((s.clone(), self.snap.powergrades_dir.join(&s.picture)));
+        }
+        None
+    }
+
+    fn open_album_stills(&self) -> Vec<(Still, PathBuf)> {
+        let Some(album) = self.shown_album() else {
+            return Vec::new();
+        };
+        if is_powergrade_album(&album) {
+            self.snap
+                .powergrades
+                .stills
+                .iter()
+                .filter(|s| s.album == album)
+                .map(|s| (s.clone(), self.snap.powergrades_dir.join(&s.picture)))
+                .collect()
+        } else {
+            self.project()
+                .map(|p| {
+                    p.stills
+                        .iter()
+                        .filter(|s| s.album == album)
+                        .map(|s| (s.clone(), self.snap.still_dir.join(&s.picture)))
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+    }
+
+    pub(super) fn active_wipe_still_id(&self) -> Option<String> {
+        if let Some(id) = self.gallery.wipe_still.as_deref()
+            && self.find_still(id).is_some()
+        {
+            return Some(id.to_string());
+        }
+        if let Some(id) = self
+            .snap
+            .selection
+            .stills
+            .first()
+            .filter(|id| self.find_still(id).is_some())
+        {
+            return Some(id.clone());
+        }
+        self.open_album_stills().first().map(|(s, _)| s.id.clone())
+    }
+
+    pub(super) fn wipe_target(&self) -> Option<(PathBuf, WipeParams)> {
+        if self.effects_page.page != Page::Color
+            || !self.gallery.wipe_on
+            || self.gallery.split_screen_on
+        {
+            return None;
+        }
+        let id = self.active_wipe_still_id()?;
+        let (_, path) = self.find_still(&id)?;
+        Some((path, self.gallery.wipe))
     }
 
     pub(super) fn set_gallery(
@@ -143,9 +311,13 @@ impl Workspace {
         album: Option<String>,
         albums: Option<bool>,
         memories: Option<bool>,
+        album_sort: Option<AlbumSort>,
+        album_sort_order: Option<SortOrder>,
+        preview_memory: Option<bool>,
     ) -> Result<(), String> {
         if let Some(id) = album {
-            let known = self.project().is_some_and(|p| p.album(&id).is_some());
+            let known = self.project().is_some_and(|p| p.album(&id).is_some())
+                || self.snap.powergrades.album(&id).is_some();
             if !known {
                 return Err(format!("No album {id}"));
             }
@@ -153,10 +325,232 @@ impl Workspace {
         }
         self.gallery.albums = albums.unwrap_or(self.gallery.albums);
         self.gallery.memories = memories.unwrap_or(self.gallery.memories);
+        self.gallery.album_sort = album_sort.unwrap_or(self.gallery.album_sort);
+        self.gallery.album_sort_order = album_sort_order.unwrap_or(self.gallery.album_sort_order);
+        if let Some(on) = preview_memory {
+            self.set_preview_memory(on);
+        }
         Ok(())
     }
 
+    pub(super) fn set_wipe(&mut self, set: WipeSet) -> Result<(), String> {
+        if let Some(id) = set.still {
+            if id.is_empty() {
+                self.gallery.wipe_still = None;
+            } else if self.find_still(&id).is_some() {
+                self.gallery.wipe_still = Some(id);
+            } else {
+                return Err(format!("No still {id}"));
+            }
+        }
+        if let Some(style) = set.style {
+            self.gallery.wipe.style = style;
+        }
+        if let Some(invert) = set.invert {
+            self.gallery.wipe.invert = invert;
+        }
+        if let Some(position) = set.position {
+            self.gallery.wipe.position = position.clamp(0.0, 1.0);
+        }
+        if let Some(angle) = set.angle {
+            self.gallery.wipe.angle = angle.clamp(-180.0, 180.0);
+        }
+        if let Some(rect) = set.box_rect {
+            let [x0, y0, x1, y1] = rect.map(|v| v.clamp(0.0, 1.0));
+            self.gallery.wipe.box_rect = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
+        }
+        if let Some(on) = set.on {
+            self.gallery.wipe_on = on;
+            if on {
+                self.gallery.split_screen_on = false;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_split_screen(
+        &mut self,
+        on: Option<bool>,
+        mode: Option<SplitScreenMode>,
+        outline: Option<bool>,
+    ) {
+        if let Some(mode) = mode {
+            self.gallery.split_screen_mode = mode;
+        }
+        if let Some(outline) = outline {
+            self.gallery.split_screen_outline = outline;
+        }
+        if let Some(on) = on {
+            self.gallery.split_screen_on = on;
+            if on {
+                self.gallery.wipe_on = false;
+            }
+        }
+    }
+
+    pub(super) fn toggle_wipe(&mut self) {
+        let on = !self.gallery.wipe_on;
+        let _ = self.set_wipe(WipeSet {
+            on: Some(on),
+            ..Default::default()
+        });
+    }
+
+    pub(super) fn invert_wipe(&mut self) {
+        self.gallery.wipe.invert = !self.gallery.wipe.invert;
+    }
+
+    pub(super) fn toggle_split_screen(&mut self) {
+        let on = !self.gallery.split_screen_on;
+        self.set_split_screen(Some(on), None, None);
+    }
+
+    pub(super) fn step_wipe_still(&mut self, delta: isize) {
+        let list = self.open_album_stills();
+        if list.is_empty() {
+            return;
+        }
+        let cur = self
+            .active_wipe_still_id()
+            .and_then(|id| list.iter().position(|(s, _)| s.id == id))
+            .unwrap_or(0);
+        let len = list.len() as isize;
+        let next = (cur as isize + delta).rem_euclid(len) as usize;
+        self.gallery.wipe_still = Some(list[next].0.id.clone());
+        self.gallery.wipe_on = true;
+        self.gallery.split_screen_on = false;
+    }
+
+    pub(super) fn toggle_preview_memory(&mut self) {
+        let on = self.gallery.preview_memory.is_none();
+        self.set_preview_memory(on);
+    }
+
+    pub(super) fn set_preview_memory(&mut self, on: bool) {
+        match on {
+            true => {
+                if self.gallery.preview_memory.is_some() {
+                    return;
+                }
+                let Some(p) = self.project() else {
+                    return;
+                };
+                let level = self.shown_level();
+                let size = p.frame_size();
+                let (clip, grade) = match level {
+                    GradeLevel::Timeline => (
+                        None,
+                        p.timeline_grade()
+                            .cloned()
+                            .unwrap_or_else(|| Grade::usual(size)),
+                    ),
+                    _ => {
+                        let Some(clip) = self.color_clip() else {
+                            return;
+                        };
+                        let g = match level.group() {
+                            Some(side) => vidcut_core::ops::color_groups::of_clip(p, &clip)
+                                .ok()
+                                .and_then(|cg| cg.grade(side).cloned())
+                                .unwrap_or_else(|| Grade::usual(size)),
+                            None => vidcut_core::ops::grade::whole(p, &clip)
+                                .ok()
+                                .flatten()
+                                .unwrap_or_else(|| Grade::usual(size)),
+                        };
+                        (Some(clip), g)
+                    }
+                };
+                self.gallery.preview_memory = Some(PreviewSnapshot { level, clip, grade });
+            }
+            false => {
+                let Some(snap) = self.gallery.preview_memory.take() else {
+                    return;
+                };
+                let mut params = json!({
+                    "grade": snap.grade,
+                    "level": snap.level,
+                    "exact": true,
+                });
+                if let Some(clip) = snap.clip {
+                    params["clips"] = json!([clip]);
+                }
+                self.send("grade.apply", params);
+            }
+        }
+    }
+
+    fn take_gallery_replies(&mut self) {
+        if let Some(done) = self
+            .gallery
+            .pending_album
+            .as_ref()
+            .and_then(crate::live::Answer::take)
+        {
+            self.gallery.pending_album = None;
+            if let Ok(r) = done
+                && let Some(id) = r.result["album"].as_str()
+            {
+                self.gallery.album = Some(id.to_string());
+            }
+        }
+        if let Some(done) = self
+            .gallery
+            .pending_move
+            .as_ref()
+            .and_then(crate::live::Answer::take)
+        {
+            self.gallery.pending_move = None;
+            if let Ok(r) = done
+                && let Some(map) = r.result["moved"].as_object()
+            {
+                if let Some(cur) = self.gallery.wipe_still.as_deref()
+                    && let Some(next) = map.get(cur).and_then(Value::as_str)
+                {
+                    self.gallery.wipe_still = Some(next.to_string());
+                }
+                let mut changed = false;
+                let next_sel: Vec<String> = self
+                    .snap
+                    .selection
+                    .stills
+                    .iter()
+                    .map(|id| match map.get(id).and_then(Value::as_str) {
+                        Some(new_id) => {
+                            changed = true;
+                            new_id.to_string()
+                        }
+                        None => id.clone(),
+                    })
+                    .collect();
+                if changed {
+                    self.send("selection.set", json!({ "stills": next_sel }));
+                }
+            }
+        }
+    }
+
+    pub(super) fn keep_preview_memory_if_moved(&mut self) {
+        let Some(snap) = &self.gallery.preview_memory else {
+            return;
+        };
+        let level = self.shown_level();
+        let clip = match level {
+            GradeLevel::Timeline => None,
+            _ => self.color_clip(),
+        };
+        if snap.level != level || snap.clip != clip {
+            self.gallery.preview_memory = None;
+        }
+    }
+
+    pub(super) fn clear_preview_memory(&mut self) {
+        self.gallery.preview_memory = None;
+    }
+
     pub(super) fn gallery_panel(&mut self, ui: &mut egui::Ui) {
+        self.keep_preview_memory_if_moved();
+        self.take_gallery_replies();
         let mut act = None;
         ui.horizontal(|ui| {
             let on = self.gallery.albums;
@@ -168,6 +562,11 @@ impl Workspace {
             let bank = egui::Button::selectable(on, egui_phosphor::regular::SQUARES_FOUR);
             if ui.add(bank).on_hover_text("Memories").clicked() {
                 act = Some(Act::Memories(!on));
+            }
+            let previewing = self.gallery.preview_memory.is_some();
+            let prev = egui::Button::selectable(previewing, egui_phosphor::regular::EYE);
+            if ui.add(prev).on_hover_text("Preview Memory").clicked() {
+                act = Some(Act::PreviewMemory);
             }
             ui.label(RichText::new("Gallery").strong());
         });
@@ -200,6 +599,56 @@ impl Workspace {
         self.gallery_act(act);
     }
 
+    fn album_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        a: &Album,
+        shown: Option<&str>,
+        act: &mut Option<Act>,
+    ) {
+        let colors = theme::colors();
+        if let Some(r) = (self.gallery.renaming.as_mut()).filter(|r| r.album == a.id) {
+            let edit = egui::TextEdit::singleline(&mut r.text).desired_width(ALBUMS_WIDTH);
+            let field = ui.add(edit);
+            if r.fresh {
+                field.request_focus();
+                r.fresh = false;
+            }
+            if field.lost_focus() {
+                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                *act = Some(match enter {
+                    true => Act::Rename(a.id.clone(), r.text.clone()),
+                    false => Act::StopRename,
+                });
+            }
+            return;
+        }
+        let on = shown == Some(a.id.as_str());
+        let item = egui::Button::selectable(on, a.name.as_str()).truncate();
+        let r = ui.add_sized([ALBUMS_WIDTH, ui.spacing().interact_size.y], item);
+        let hovering = r.dnd_hover_payload::<Dragged>().is_some()
+            || r.dnd_hover_payload::<DraggedMemory>().is_some();
+        if hovering {
+            let stroke = Stroke::new(2.0, colors.accent);
+            ui.painter()
+                .rect_stroke(r.rect, 2.0, stroke, egui::StrokeKind::Inside);
+        }
+        if let Some(moved) = r.dnd_release_payload::<Dragged>() {
+            *act = Some(Act::Move(moved.0.clone(), a.id.clone()));
+        } else if let Some(mem) = r.dnd_release_payload::<DraggedMemory>() {
+            *act = Some(Act::MemoryToStill(mem.0, a.id.clone()));
+        } else if r.double_clicked() {
+            *act = Some(Act::StartRename(a.id.clone(), a.name.clone()));
+        } else if (r.clicked() || r.secondary_clicked()) && !on {
+            *act = Some(Act::Open(a.id.clone()));
+        }
+        let sort = self.gallery.album_sort;
+        let order = self.gallery.album_sort_order;
+        r.context_menu(|ui| {
+            album_context_menu(ui, Some(&a.id), (sort, order), act);
+        });
+    }
+
     fn album_list(
         &mut self,
         ui: &mut egui::Ui,
@@ -207,59 +656,30 @@ impl Workspace {
         shown: Option<&str>,
         act: &mut Option<Act>,
     ) {
-        let colors = theme::colors();
+        let sort = self.gallery.album_sort;
+        let order = self.gallery.album_sort_order;
+        let still_albums: Vec<Album> = sorted_albums(&p.albums, sort, order)
+            .into_iter()
+            .cloned()
+            .collect();
+        let pg_albums: Vec<Album> = sorted_albums(&self.snap.powergrades.albums, sort, order)
+            .into_iter()
+            .cloned()
+            .collect();
         ui.vertical(|ui| {
             ui.set_width(ALBUMS_WIDTH);
-            for a in &p.albums {
-                if let Some(r) = (self.gallery.renaming.as_mut()).filter(|r| r.album == a.id) {
-                    let edit = egui::TextEdit::singleline(&mut r.text).desired_width(ALBUMS_WIDTH);
-                    let field = ui.add(edit);
-                    if r.fresh {
-                        field.request_focus();
-                        r.fresh = false;
-                    }
-                    if field.lost_focus() {
-                        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        *act = Some(match enter {
-                            true => Act::Rename(a.id.clone(), r.text.clone()),
-                            false => Act::StopRename,
-                        });
-                    }
-                    continue;
-                }
-                let on = shown == Some(a.id.as_str());
-                let item = egui::Button::selectable(on, a.name.as_str()).truncate();
-                let r = ui.add_sized([ALBUMS_WIDTH, ui.spacing().interact_size.y], item);
-                if r.dnd_hover_payload::<Dragged>().is_some() {
-                    let stroke = egui::Stroke::new(2.0, colors.accent);
-                    let painter = ui.painter();
-                    painter.rect_stroke(r.rect, 2.0, stroke, egui::StrokeKind::Inside);
-                }
-                if let Some(moved) = r.dnd_release_payload::<Dragged>() {
-                    *act = Some(Act::Move(moved.0.clone(), a.id.clone()));
-                } else if r.double_clicked() {
-                    *act = Some(Act::StartRename(a.id.clone(), a.name.clone()));
-                } else if (r.clicked() || r.secondary_clicked()) && !on {
-                    *act = Some(Act::Open(a.id.clone()));
-                }
-                r.context_menu(|ui| {
-                    if ui.button("Add Still Album").clicked() {
-                        *act = Some(Act::AddAlbum);
-                        ui.close();
-                    }
-                    if ui.button("Remove Current Album").clicked() {
-                        *act = Some(Act::Remove(a.id.clone()));
-                        ui.close();
-                    }
-                });
+            for a in &still_albums {
+                self.album_row(ui, a, shown, act);
+            }
+            ui.separator();
+            ui.label(dim("PowerGrades").small());
+            for a in &pg_albums {
+                self.album_row(ui, a, shown, act);
             }
             let rest = ui.available_size().max(vec2(ALBUMS_WIDTH, 24.0));
             let below = ui.allocate_response(rest, Sense::click());
             below.context_menu(|ui| {
-                if ui.button("Add Still Album").clicked() {
-                    *act = Some(Act::AddAlbum);
-                    ui.close();
-                }
+                album_context_menu(ui, None, (sort, order), act);
             });
         });
     }
@@ -269,13 +689,21 @@ impl Workspace {
         let height = (PICTURE.y * ui.ctx().pixels_per_point()).round().max(1.0) as u32;
         let colors = theme::colors();
         let font = egui::TextStyle::Small.resolve(ui.style());
+        let open_album = self.shown_album();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(SLOT_GAP, SLOT_GAP);
             for slot in 'A'..='Z' {
                 let memory = p.memory(slot);
-                let (rect, r) = ui.allocate_exact_size(SLOT, Sense::click());
+                let sense = match memory.is_some() {
+                    true => Sense::click_and_drag(),
+                    false => Sense::click(),
+                };
+                let (rect, r) = ui.allocate_exact_size(SLOT, sense);
+                if memory.is_some() {
+                    r.dnd_set_drag_payload(DraggedMemory(slot));
+                }
                 let painter = ui.painter_at(rect);
-                painter.rect_filled(rect, 2.0, egui::Color32::BLACK);
+                painter.rect_filled(rect, 2.0, Color32::BLACK);
                 if let Some(m) = memory
                     && ui.is_rect_visible(rect)
                     && let Some((texture, size)) =
@@ -284,19 +712,13 @@ impl Workspace {
                 {
                     let shown = Rect::from_center_size(rect.center(), fit(size, SLOT));
                     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                    painter.image(texture, shown, uv, egui::Color32::WHITE);
+                    painter.image(texture, shown, uv, Color32::WHITE);
                 }
                 let corner = rect.left_top() + vec2(3.0, 1.0);
                 let letter = slot.to_string();
-                painter.text(
-                    corner,
-                    egui::Align2::LEFT_TOP,
-                    letter,
-                    font.clone(),
-                    colors.text,
-                );
+                painter.text(corner, Align2::LEFT_TOP, letter, font.clone(), colors.text);
                 if r.dnd_hover_payload::<Dragged>().is_some() {
-                    let stroke = egui::Stroke::new(2.0, colors.accent);
+                    let stroke = Stroke::new(2.0, colors.accent);
                     painter.rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
                 }
                 if let Some(dropped) = r.dnd_release_payload::<Dragged>()
@@ -315,6 +737,12 @@ impl Workspace {
                         *act = Some(Act::ApplyMemory(slot));
                         ui.close();
                     }
+                    if let Some(album) = open_album.as_deref()
+                        && ui.button("Copy to Gallery").clicked()
+                    {
+                        *act = Some(Act::MemoryToStill(slot, album.to_string()));
+                        ui.close();
+                    }
                     if ui.button("Clear").clicked() {
                         *act = Some(Act::ClearMemory(slot));
                         ui.close();
@@ -331,18 +759,53 @@ impl Workspace {
         shown: Option<&str>,
         act: &mut Option<Act>,
     ) {
-        let stills = shown.map(|album| numbered(p, album)).unwrap_or_default();
+        let is_pg = shown.is_some_and(is_powergrade_album);
+        let dir = match is_pg {
+            true => self.snap.powergrades_dir.clone(),
+            false => self.snap.still_dir.clone(),
+        };
+        let stills: Vec<(Still, String)> = match (shown, is_pg) {
+            (Some(album), true) => numbered_in(&self.snap.powergrades.stills, album)
+                .into_iter()
+                .map(|(s, n)| (s.clone(), n))
+                .collect(),
+            (Some(album), false) => numbered_in(&p.stills, album)
+                .into_iter()
+                .map(|(s, n)| (s.clone(), n))
+                .collect(),
+            (None, _) => Vec::new(),
+        };
+        let colors = theme::colors();
+        let drop_rect = ui.available_rect_before_wrap();
+        let drop_zone = ui.interact(
+            drop_rect,
+            ui.make_persistent_id("gallery-still-drop"),
+            Sense::hover(),
+        );
+        if drop_zone.dnd_hover_payload::<DraggedMemory>().is_some() {
+            let stroke = Stroke::new(2.0, colors.accent);
+            ui.painter()
+                .rect_stroke(drop_rect, 2.0, stroke, egui::StrokeKind::Inside);
+        }
+        if let Some(mem) = drop_zone.dnd_release_payload::<DraggedMemory>()
+            && let Some(album) = shown
+        {
+            *act = Some(Act::MemoryToStill(mem.0, album.to_string()));
+        }
         if stills.is_empty() {
             ui.label(dim("No Stills"));
             return;
         }
-        let dir = self.snap.still_dir.clone();
         let selected: Vec<String> = (self.snap.selection.stills.iter())
             .filter(|id| stills.iter().any(|(s, _)| s.id == **id))
             .cloned()
             .collect();
+        let wipe_id = self
+            .gallery
+            .wipe_on
+            .then(|| self.active_wipe_still_id())
+            .flatten();
         let height = (PICTURE.y * ui.ctx().pixels_per_point()).round().max(1.0) as u32;
-        let colors = theme::colors();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -350,6 +813,7 @@ impl Workspace {
                     ui.spacing_mut().item_spacing = vec2(CELL_GAP, CELL_GAP);
                     for (s, number) in &stills {
                         let chosen = selected.contains(&s.id);
+                        let wiping = wipe_id.as_deref() == Some(s.id.as_str());
                         let cell = ui.vertical(|ui| {
                             ui.set_width(PICTURE.x);
                             let sense = Sense::click_and_drag();
@@ -364,32 +828,44 @@ impl Workspace {
                                 let shown =
                                     Rect::from_center_size(rect.center(), fit(size, PICTURE));
                                 let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                                painter.image(texture, shown, uv, egui::Color32::WHITE);
+                                painter.image(texture, shown, uv, Color32::WHITE);
                             }
-                            if chosen {
-                                let stroke = egui::Stroke::new(2.0, colors.accent);
+                            if wiping {
+                                let stroke = Stroke::new(2.0, Color32::WHITE);
+                                painter.rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
+                            } else if chosen {
+                                let stroke = Stroke::new(2.0, colors.accent);
                                 painter.rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
                             }
-                            ui.add(egui::Label::new(dim(number.as_str()).small()).truncate());
+                            let id_resp = ui.add(
+                                egui::Label::new(dim(number.as_str()).small())
+                                    .truncate()
+                                    .sense(Sense::click()),
+                            );
                             let labeling =
                                 (self.gallery.labeling.as_mut()).filter(|l| l.still == s.id);
+                            let mut label_dbl = false;
                             match labeling {
                                 Some(l) => label_field(ui, l, act),
                                 None if s.label.is_empty() => {}
                                 None => {
-                                    let label = egui::Label::new(s.label.as_str()).truncate();
-                                    ui.add(label);
+                                    let label = egui::Label::new(s.label.as_str())
+                                        .truncate()
+                                        .sense(Sense::click());
+                                    label_dbl = ui.add(label).double_clicked();
                                 }
                             }
-                            picture
+                            (picture, id_resp.double_clicked() || label_dbl)
                         });
-                        let picture = cell.inner;
+                        let (picture, under_dbl) = cell.inner;
                         let mine = match chosen {
                             true => selected.clone(),
                             false => vec![s.id.clone()],
                         };
                         picture.dnd_set_drag_payload(Dragged(mine.clone()));
-                        if picture.clicked() {
+                        if picture.double_clicked() || under_dbl {
+                            *act = Some(Act::WipeStill(s.id.clone()));
+                        } else if picture.clicked() {
                             let toggle = ui.input(|i| i.modifiers.command);
                             *act = Some(Act::Pick(s.id.clone(), toggle));
                         }
@@ -406,6 +882,14 @@ impl Workspace {
                             }
                             if ui.button("Append Node Graph").clicked() {
                                 *act = Some(Act::Append(s.id.clone()));
+                                ui.close();
+                            }
+                            let wipe_label = match wiping {
+                                true => "Stop Wipe",
+                                false => "Display Wipe",
+                            };
+                            if ui.button(wipe_label).clicked() {
+                                *act = Some(Act::WipeStill(s.id.clone()));
                                 ui.close();
                             }
                             if ui.button("Delete Selected").clicked() {
@@ -426,12 +910,14 @@ impl Workspace {
         let Some(id) = self.gallery.removing.take() else {
             return;
         };
-        let Some(album) = p.album(&id) else {
+        let album = p.album(&id).or_else(|| self.snap.powergrades.album(&id));
+        let Some(album) = album else {
             return;
         };
+        let name = album.name.clone();
         let (mut open, mut delete, mut cancel) = (true, false, false);
         dialog::window(ctx, "Remove Album", &mut open, |ui| {
-            ui.label(format!("Delete {} and its stills?", album.name));
+            ui.label(format!("Delete {name} and its stills?"));
             dialog::footer(ui, |ui| {
                 delete = dialog::main_button(ui, "Delete", true);
                 cancel = ui.button("Cancel").clicked();
@@ -464,18 +950,30 @@ impl Workspace {
                 self.send("gallery.apply", json!({ "still": id, "grade": grade }));
             }
             Some(Act::Append(id)) => self.append_still(&id),
+            Some(Act::WipeStill(id)) => {
+                let same = self.gallery.wipe_on
+                    && self.active_wipe_still_id().as_deref() == Some(id.as_str());
+                let _ = self.set_wipe(WipeSet {
+                    on: Some(!same),
+                    still: Some(id),
+                    ..Default::default()
+                });
+            }
             Some(Act::Delete(stills)) => self.send("gallery.remove", json!({ "stills": stills })),
             Some(Act::Move(stills, album)) => {
-                self.send("gallery.move", json!({ "stills": stills, "album": album }));
+                self.gallery.pending_move =
+                    Some(self.live.request_answered(
+                        "gallery.move",
+                        json!({ "stills": stills, "album": album }),
+                    ));
             }
             Some(Act::Albums(on)) => self.send("gui.gallery", json!({ "albums": on })),
             Some(Act::Open(album)) => self.send("gui.gallery", json!({ "album": album })),
-            Some(Act::AddAlbum) => {
-                let Some(next) = self.project().map(|p| format!("a{}", p.next_id.album)) else {
-                    return;
-                };
-                self.send("gallery.album.add", json!({}));
-                self.gallery.album = Some(next);
+            Some(Act::AddAlbum(kind)) => {
+                self.gallery.pending_album = Some(
+                    self.live
+                        .request_answered("gallery.album.add", json!({ "kind": kind })),
+                );
             }
             Some(Act::StartRename(album, text)) => {
                 self.gallery.renaming = Some(Renaming {
@@ -493,11 +991,22 @@ impl Workspace {
             }
             Some(Act::StopRename) => self.gallery.renaming = None,
             Some(Act::Remove(album)) => self.gallery.removing = Some(album),
+            Some(Act::Sort(sort)) => self.send("gui.gallery", json!({ "album_sort": sort })),
+            Some(Act::SortOrder(order)) => {
+                self.send("gui.gallery", json!({ "album_sort_order": order }))
+            }
             Some(Act::Memories(on)) => self.send("gui.gallery", json!({ "memories": on })),
+            Some(Act::PreviewMemory) => self.toggle_preview_memory(),
             Some(Act::ToMemory(still, slot)) => {
                 self.send(
                     "gallery.memory.copy",
                     json!({ "still": still, "memory": slot }),
+                );
+            }
+            Some(Act::MemoryToStill(slot, album)) => {
+                self.send(
+                    "gallery.memory.to_still",
+                    json!({ "memory": slot, "album": album }),
                 );
             }
             Some(Act::ApplyMemory(slot)) => {
@@ -536,6 +1045,9 @@ impl Workspace {
     }
 
     pub(super) fn load_memory(&self, slot: char) {
+        if self.project().is_none_or(|p| p.memory(slot).is_none()) {
+            return;
+        }
         let grade = self.shown_level();
         let mut params = json!({ "memory": slot, "grade": grade });
         if matches!(grade, GradeLevel::Clip) {
@@ -569,6 +1081,700 @@ impl Workspace {
         }
         self.send("gallery.grab", params);
     }
+
+    pub(super) fn wipe_controls(&mut self, ui: &egui::Ui, resp: &Response, picture: Rect) -> bool {
+        if self.effects_page.page != Page::Color
+            || !self.gallery.wipe_on
+            || self.gallery.split_screen_on
+            || self.active_wipe_still_id().is_none()
+        {
+            self.gallery.box_grab = None;
+            return false;
+        }
+        let painter = ui.painter_at(picture);
+        let line_stroke = Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 210));
+        let w = &self.gallery.wipe;
+        let to_pos = |u: f64, v: f64| {
+            pos2(
+                picture.left() + u as f32 * picture.width(),
+                picture.top() + v as f32 * picture.height(),
+            )
+        };
+        match w.style {
+            WipeStyle::Horizontal => {
+                let x = picture.left() + w.position as f32 * picture.width();
+                painter.line_segment(
+                    [pos2(x, picture.top()), pos2(x, picture.bottom())],
+                    line_stroke,
+                );
+            }
+            WipeStyle::Vertical => {
+                let y = picture.top() + w.position as f32 * picture.height();
+                painter.line_segment(
+                    [pos2(picture.left(), y), pos2(picture.right(), y)],
+                    line_stroke,
+                );
+            }
+            WipeStyle::Diagonal => {
+                let c = to_pos(w.position, 0.5);
+                let rad = w.angle.to_radians() as f32;
+                let dir = vec2(-rad.sin(), rad.cos());
+                let span = picture.width().hypot(picture.height());
+                painter.line_segment([c - dir * span, c + dir * span], line_stroke);
+                painter.circle_stroke(c, 5.0, line_stroke);
+            }
+            WipeStyle::Box => {
+                let [x0, y0, x1, y1] = w.box_rect;
+                let rect = Rect::from_min_max(to_pos(x0, y0), to_pos(x1, y1));
+                painter.rect_stroke(rect, 0.0, line_stroke, egui::StrokeKind::Inside);
+            }
+            _ => {}
+        }
+        let hover = ui.input(|i| i.pointer.hover_pos());
+        if hover.is_some_and(|p| picture.contains(p)) {
+            let icon = match w.style {
+                WipeStyle::Horizontal | WipeStyle::Checkerboard | WipeStyle::Mix => {
+                    CursorIcon::ResizeHorizontal
+                }
+                WipeStyle::Vertical | WipeStyle::VenetianBlind => CursorIcon::ResizeVertical,
+                WipeStyle::Diagonal | WipeStyle::Box => CursorIcon::Move,
+                WipeStyle::Alpha | WipeStyle::Difference => CursorIcon::Default,
+            };
+            ui.ctx().set_cursor_icon(icon);
+        }
+        if !resp.dragged_by(egui::PointerButton::Primary) {
+            self.gallery.box_grab = None;
+            return false;
+        }
+        let Some(pos) = resp.interact_pointer_pos() else {
+            return false;
+        };
+        let u = f64::from(((pos.x - picture.left()) / picture.width().max(1.0)).clamp(0.0, 1.0));
+        let v = f64::from(((pos.y - picture.top()) / picture.height().max(1.0)).clamp(0.0, 1.0));
+        match self.gallery.wipe.style {
+            WipeStyle::Horizontal | WipeStyle::Mix | WipeStyle::Checkerboard => {
+                self.gallery.wipe.position = u;
+            }
+            WipeStyle::Vertical | WipeStyle::VenetianBlind => {
+                self.gallery.wipe.position = v;
+            }
+            WipeStyle::Diagonal => {
+                let alt = ui.input(|i| i.modifiers.alt);
+                if alt {
+                    let c = to_pos(self.gallery.wipe.position, 0.5);
+                    let d = pos - c;
+                    if d.length() > 4.0 {
+                        let deg = f64::from(d.y.atan2(d.x).to_degrees());
+                        self.gallery.wipe.angle = deg.clamp(-180.0, 180.0);
+                    }
+                } else {
+                    self.gallery.wipe.position = u;
+                }
+            }
+            WipeStyle::Box => {
+                let grab = *self.gallery.box_grab.get_or_insert_with(|| {
+                    let r = self.gallery.wipe.box_rect;
+                    let rect = Rect::from_min_max(to_pos(r[0], r[1]), to_pos(r[2], r[3]));
+                    let tol = 10.0;
+                    if (pos.x - rect.left()).abs() < tol {
+                        BoxGrab::Left
+                    } else if (pos.x - rect.right()).abs() < tol {
+                        BoxGrab::Right
+                    } else if (pos.y - rect.top()).abs() < tol {
+                        BoxGrab::Top
+                    } else if (pos.y - rect.bottom()).abs() < tol {
+                        BoxGrab::Bottom
+                    } else {
+                        BoxGrab::Move(pos, r)
+                    }
+                });
+                let r = &mut self.gallery.wipe.box_rect;
+                match grab {
+                    BoxGrab::Left => r[0] = u.min(r[2] - 0.05).clamp(0.0, 1.0),
+                    BoxGrab::Right => r[2] = u.max(r[0] + 0.05).clamp(0.0, 1.0),
+                    BoxGrab::Top => r[1] = v.min(r[3] - 0.05).clamp(0.0, 1.0),
+                    BoxGrab::Bottom => r[3] = v.max(r[1] + 0.05).clamp(0.0, 1.0),
+                    BoxGrab::Move(start, orig) => {
+                        let du = f64::from((pos.x - start.x) / picture.width().max(1.0));
+                        let dv = f64::from((pos.y - start.y) / picture.height().max(1.0));
+                        let w = orig[2] - orig[0];
+                        let h = orig[3] - orig[1];
+                        let x0 = (orig[0] + du).clamp(0.0, (1.0 - w).max(0.0));
+                        let y0 = (orig[1] + dv).clamp(0.0, (1.0 - h).max(0.0));
+                        *r = [x0, y0, x0 + w, y0 + h];
+                    }
+                }
+            }
+            WipeStyle::Alpha | WipeStyle::Difference => {}
+        }
+        true
+    }
+
+    pub(super) fn split_screen_view(&mut self, ui: &mut egui::Ui, area: Rect) {
+        let Some(p) = self.shown_project() else {
+            return;
+        };
+        ui.allocate_rect(area, Sense::hover());
+        ui.painter_at(area)
+            .rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
+        self.gallery.take_loaded(ui.ctx());
+        let mode = self.gallery.split_screen_mode;
+        let frame = self.snap.timeline.position;
+        let active_clip = self.color_clip();
+        let active_node = self.effects_page.grade_nodes.last().copied().unwrap_or(1);
+        let key = SplitKey {
+            rev: p.rev,
+            mode,
+            frame,
+            active_clip: active_clip.clone(),
+            active_node,
+            open_album: self.shown_album(),
+            selected_clips: self.snap.selection.clips.clone(),
+            selected_stills: self.snap.selection.stills.clone(),
+        };
+        let cells = match self.gallery.split_cells.get(&key) {
+            Some(hit)
+                if Arc::ptr_eq(&hit.project, &p)
+                    && Arc::ptr_eq(&hit.powergrades, &self.snap.powergrades) =>
+            {
+                Arc::clone(&hit.cells)
+            }
+            _ => {
+                let built = Arc::new(self.split_cells(&p, mode, frame, active_clip.as_deref()));
+                self.gallery.split_cells.insert(
+                    key,
+                    SplitEntry {
+                        project: Arc::clone(&p),
+                        powergrades: Arc::clone(&self.snap.powergrades),
+                        cells: Arc::clone(&built),
+                    },
+                );
+                built
+            }
+        };
+        if cells.is_empty() {
+            ui.painter_at(area).text(
+                area.center(),
+                Align2::CENTER_CENTER,
+                "No Split Screen Items",
+                FontId::proportional(14.0),
+                theme::colors().text_dim,
+            );
+            return;
+        }
+        let shape = match mode {
+            SplitScreenMode::HighlightModes => Some((2, 2)),
+            SplitScreenMode::NeighborClips => Some((cells.len(), 1)),
+            _ => None,
+        };
+        let pictures = grid_pictures(area, &p, cells.len(), shape);
+        let ppp = ui.ctx().pixels_per_point();
+        let gpu_pictures = self.screens.as_ref().map(|s| s.gpu_pictures());
+        let ctx = ui.ctx().clone();
+        let plan_count = cells
+            .iter()
+            .filter(|c| matches!(c.source, SplitSource::Plan(..)))
+            .count();
+        let players = self
+            .cells
+            .get_or_insert_with(|| super::cells::Cells::new(ctx, gpu_pictures.unwrap_or_default()));
+        players.keep(plan_count);
+        let mut plan_idx = 0usize;
+        let mut clicked = None;
+        let mut double_clicked = None;
+        for (i, (cell, picture)) in cells.iter().zip(pictures.iter().copied()).enumerate() {
+            let painter = ui.painter_at(picture);
+            painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
+            let pixels =
+                [picture.width(), picture.height()].map(|x| (x * ppp).round().max(2.0) as u32);
+            let texture = match &cell.source {
+                SplitSource::Plan(plan, overlay) => {
+                    let slot = plan_idx;
+                    plan_idx += 1;
+                    players
+                        .show_plan(slot, (**plan).clone(), 0, 0.0)
+                        .zip(self.screens.as_mut())
+                        .and_then(|(g, s)| {
+                            let ov = overlay.as_ref().map(|(c, n)| (c.as_str(), *n));
+                            s.draw_shown(slot, &g, ov, pixels)
+                        })
+                }
+                SplitSource::Still(path) => self
+                    .gallery
+                    .texture(ui.ctx(), path, pixels[1])
+                    .map(|(tex, _)| tex),
+            };
+            if let Some(tex) = texture {
+                painter.image(
+                    tex,
+                    picture,
+                    Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+            if cell.active && self.gallery.split_screen_outline {
+                painter.rect_stroke(
+                    picture,
+                    CornerRadius::ZERO,
+                    Stroke::new(2.0, theme::colors().accent),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            let pill = Rect::from_min_size(
+                pos2(picture.left() + 6.0, picture.bottom() - 22.0),
+                vec2((picture.width() - 12.0).min(180.0), 18.0),
+            );
+            painter.rect_filled(pill, 2.0, Color32::from_black_alpha(170));
+            painter.text(
+                pill.left_center() + vec2(5.0, 0.0),
+                Align2::LEFT_CENTER,
+                &cell.label,
+                FontId::proportional(11.0),
+                Color32::WHITE,
+            );
+            let r = ui.interact(
+                picture,
+                ui.scope_id().with(("split-cell", i)),
+                Sense::click(),
+            );
+            if r.double_clicked() {
+                double_clicked = Some(cell.action.clone());
+            } else if r.clicked() {
+                clicked = Some(cell.action.clone());
+            }
+        }
+        if let Some(act) = double_clicked {
+            self.run_split_action(act, true);
+        } else if let Some(act) = clicked {
+            self.run_split_action(act, false);
+        }
+        ui.add_space(4.0);
+        self.clip_edge_hint(ui);
+        self.transport(ui, crate::live::PlayerId::Timeline, None);
+    }
+
+    fn split_cells(
+        &self,
+        p: &Project,
+        mode: SplitScreenMode,
+        frame: i64,
+        active_clip: Option<&str>,
+    ) -> Vec<SplitCell> {
+        let single_plan = |q: &Project, at: i64| -> Option<RenderPlan> {
+            let mut plan = vidcut_core::render::flatten(q, at, at + 1).ok()?;
+            plan.audio.clear();
+            plan.strips.clear();
+            Some(plan)
+        };
+        let clip_label = |c: &vidcut_core::model::Clip| -> String {
+            c.name
+                .clone()
+                .or_else(|| p.media(&c.media).map(|m| m.name.clone()))
+                .unwrap_or_else(|| c.id.clone())
+        };
+        match mode {
+            SplitScreenMode::SelectedClips => {
+                let mut ids: Vec<String> = self
+                    .snap
+                    .selection
+                    .clips
+                    .iter()
+                    .filter(|id| p.clip(id).is_some())
+                    .take(16)
+                    .cloned()
+                    .collect();
+                if ids.len() < 2 {
+                    ids = p
+                        .tracks
+                        .iter()
+                        .filter(|t| {
+                            t.kind == vidcut_core::model::TrackKind::Video && t.video_enabled
+                        })
+                        .flat_map(|t| t.clips.iter())
+                        .filter(|c| c.enabled && vidcut_core::ops::picture::takes_effects(c))
+                        .take(16)
+                        .map(|c| c.id.clone())
+                        .collect();
+                }
+                ids.into_iter()
+                    .filter_map(|id| {
+                        let c = p.clip(&id)?;
+                        let at = if active_clip == Some(id.as_str()) {
+                            frame.clamp(c.start, (c.end() - 1).max(c.start))
+                        } else {
+                            c.start + (c.duration / 2).max(0)
+                        };
+                        let plan = single_plan(p, at)?;
+                        Some(SplitCell {
+                            label: clip_label(c),
+                            active: active_clip == Some(id.as_str()),
+                            source: SplitSource::Plan(Box::new(plan), None),
+                            action: SplitAction::Seek(at),
+                        })
+                    })
+                    .collect()
+            }
+            SplitScreenMode::NeighborClips => {
+                let Some(cur) = active_clip else {
+                    return Vec::new();
+                };
+                let all: Vec<&vidcut_core::model::Clip> = p
+                    .tracks
+                    .iter()
+                    .filter(|t| t.kind == vidcut_core::model::TrackKind::Video && t.video_enabled)
+                    .flat_map(|t| t.clips.iter())
+                    .filter(|c| c.enabled && vidcut_core::ops::picture::takes_effects(c))
+                    .collect();
+                let Some(pos) = all.iter().position(|c| c.id == cur) else {
+                    return Vec::new();
+                };
+                let pick = [
+                    pos.checked_sub(1),
+                    Some(pos),
+                    (pos + 1 < all.len()).then_some(pos + 1),
+                ];
+                pick.into_iter()
+                    .flatten()
+                    .filter_map(|idx| {
+                        let c = all[idx];
+                        let at = if idx == pos {
+                            frame
+                        } else {
+                            c.start + (c.duration / 2).max(0)
+                        };
+                        let plan = single_plan(p, at)?;
+                        Some(SplitCell {
+                            label: clip_label(c),
+                            active: idx == pos,
+                            source: SplitSource::Plan(Box::new(plan), None),
+                            action: SplitAction::Seek(at),
+                        })
+                    })
+                    .collect()
+            }
+            SplitScreenMode::CurrentGroup => {
+                let Some(cur) = active_clip else {
+                    return Vec::new();
+                };
+                let Some(group) = p.clip(cur).and_then(|c| c.color_group.as_deref()) else {
+                    return Vec::new();
+                };
+                p.tracks
+                    .iter()
+                    .filter(|t| t.kind == vidcut_core::model::TrackKind::Video && t.video_enabled)
+                    .flat_map(|t| t.clips.iter())
+                    .filter(|c| c.enabled && c.color_group.as_deref() == Some(group))
+                    .take(16)
+                    .filter_map(|c| {
+                        let at = if c.id == cur {
+                            frame
+                        } else {
+                            c.start + (c.duration / 2).max(0)
+                        };
+                        let plan = single_plan(p, at)?;
+                        Some(SplitCell {
+                            label: clip_label(c),
+                            active: c.id == cur,
+                            source: SplitSource::Plan(Box::new(plan), None),
+                            action: SplitAction::Seek(at),
+                        })
+                    })
+                    .collect()
+            }
+            SplitScreenMode::Versions | SplitScreenMode::VersionsAndOriginal => {
+                let Some(cur) = active_clip else {
+                    return Vec::new();
+                };
+                let mut out = Vec::new();
+                if mode == SplitScreenMode::VersionsAndOriginal {
+                    let mut orig = p.clone();
+                    let _ = vidcut_core::ops::grade::put_whole(
+                        &mut orig,
+                        cur,
+                        Grade::usual(p.frame_size()),
+                    );
+                    if let Some(plan) = single_plan(&orig, frame) {
+                        out.push(SplitCell {
+                            label: "Original".into(),
+                            active: false,
+                            source: SplitSource::Plan(Box::new(plan), None),
+                            action: SplitAction::None,
+                        });
+                    }
+                }
+                let clip_ref = p.clip(cur);
+                let (active_ver, names): (usize, Vec<String>) =
+                    match clip_ref.and_then(|c| c.versions.as_ref()) {
+                        Some(v) => {
+                            let list = match v.remote {
+                                true => clip_ref
+                                    .and_then(|c| p.media(&c.media))
+                                    .map(|m| m.remote_versions.as_slice())
+                                    .unwrap_or(&[]),
+                                false => v.local.as_slice(),
+                            };
+                            let names = match list.is_empty() {
+                                true => vec!["Version 1".into()],
+                                false => list.iter().map(|x| x.name.clone()).collect(),
+                            };
+                            (v.current, names)
+                        }
+                        None => (1, vec!["Version 1".into()]),
+                    };
+                let cap = if mode == SplitScreenMode::VersionsAndOriginal {
+                    15
+                } else {
+                    16
+                };
+                for (i, name) in names.into_iter().take(cap).enumerate() {
+                    let vnum = i + 1;
+                    let mut q = p.clone();
+                    let _ = vidcut_core::ops::grade_versions::load(
+                        &mut q,
+                        &[cur.to_string()],
+                        vnum,
+                        None,
+                    );
+                    if let Some(plan) = single_plan(&q, frame) {
+                        out.push(SplitCell {
+                            label: name,
+                            active: vnum == active_ver,
+                            source: SplitSource::Plan(Box::new(plan), None),
+                            action: SplitAction::LoadVersion(cur.to_string(), vnum),
+                        });
+                    }
+                }
+                out
+            }
+            SplitScreenMode::SelectedStillImages => {
+                let mut out = Vec::new();
+                if let Some(plan) = single_plan(p, frame) {
+                    out.push(SplitCell {
+                        label: "Current Clip".into(),
+                        active: true,
+                        source: SplitSource::Plan(Box::new(plan), None),
+                        action: SplitAction::None,
+                    });
+                }
+                let picked: Vec<(Still, PathBuf)> = if !self.snap.selection.stills.is_empty() {
+                    self.snap
+                        .selection
+                        .stills
+                        .iter()
+                        .filter_map(|id| self.find_still(id))
+                        .take(15)
+                        .collect()
+                } else {
+                    self.open_album_stills().into_iter().take(15).collect()
+                };
+                for (s, path) in picked {
+                    let name = match s.label.is_empty() {
+                        true => s.id.clone(),
+                        false => s.label.clone(),
+                    };
+                    out.push(SplitCell {
+                        label: name,
+                        active: false,
+                        source: SplitSource::Still(path),
+                        action: SplitAction::ApplyStill(s.id),
+                    });
+                }
+                out
+            }
+            SplitScreenMode::SelectedStillGrades | SplitScreenMode::SelectedAlbum => {
+                let Some(cur) = active_clip else {
+                    return Vec::new();
+                };
+                let stills: Vec<Still> = match mode {
+                    SplitScreenMode::SelectedStillGrades
+                        if !self.snap.selection.stills.is_empty() =>
+                    {
+                        self.snap
+                            .selection
+                            .stills
+                            .iter()
+                            .filter_map(|id| self.find_still(id).map(|(s, _)| s))
+                            .take(16)
+                            .collect()
+                    }
+                    _ => self
+                        .open_album_stills()
+                        .into_iter()
+                        .map(|(s, _)| s)
+                        .take(16)
+                        .collect(),
+                };
+                let mut out = Vec::new();
+                for s in stills {
+                    let mut q = p.clone();
+                    let _ = vidcut_core::ops::gallery::apply(
+                        &mut q,
+                        &self.snap.powergrades,
+                        &s.id,
+                        (GradeLevel::Clip, &[cur.to_string()]),
+                        (ApplyKeys::None, None),
+                    );
+                    if let Some(plan) = single_plan(&q, frame) {
+                        let name = match s.label.is_empty() {
+                            true => s.id.clone(),
+                            false => s.label.clone(),
+                        };
+                        out.push(SplitCell {
+                            label: name,
+                            active: false,
+                            source: SplitSource::Plan(Box::new(plan), None),
+                            action: SplitAction::ApplyStill(s.id),
+                        });
+                    }
+                }
+                out
+            }
+            SplitScreenMode::HighlightModes => {
+                let mut out = Vec::new();
+                if let Some(plan) = single_plan(p, frame) {
+                    out.push(SplitCell {
+                        label: "Graded".into(),
+                        active: true,
+                        source: SplitSource::Plan(Box::new(plan), None),
+                        action: SplitAction::None,
+                    });
+                }
+                let node = self.effects_page.grade_nodes.last().copied().unwrap_or(1);
+                if let Some(cur) = active_clip {
+                    if let Some(plan) = single_plan(p, frame) {
+                        out.push(SplitCell {
+                            label: "Highlight".into(),
+                            active: false,
+                            source: SplitSource::Plan(
+                                Box::new(plan),
+                                Some((cur.to_string(), node)),
+                            ),
+                            action: SplitAction::None,
+                        });
+                    }
+                    let mut matte = p.clone();
+                    if let Ok(Some(mut g)) = vidcut_core::ops::grade::whole(&matte, cur) {
+                        g.output = Some(GradeLink::key(node));
+                        let _ = vidcut_core::ops::grade::put_whole(&mut matte, cur, g);
+                    }
+                    if let Some(plan) = single_plan(&matte, frame) {
+                        out.push(SplitCell {
+                            label: "B/W Matte".into(),
+                            active: false,
+                            source: SplitSource::Plan(Box::new(plan), None),
+                            action: SplitAction::None,
+                        });
+                    }
+                    let mut orig = p.clone();
+                    let _ = vidcut_core::ops::grade::put_whole(
+                        &mut orig,
+                        cur,
+                        Grade::usual(p.frame_size()),
+                    );
+                    if let Some(plan) = single_plan(&orig, frame) {
+                        out.push(SplitCell {
+                            label: "Original".into(),
+                            active: false,
+                            source: SplitSource::Plan(Box::new(plan), None),
+                            action: SplitAction::None,
+                        });
+                    }
+                }
+                out
+            }
+        }
+    }
+
+    fn run_split_action(&mut self, action: SplitAction, double: bool) {
+        match action {
+            SplitAction::None => {}
+            SplitAction::Seek(at) => {
+                self.send("player.seek", json!({ "at": at }));
+            }
+            SplitAction::LoadVersion(clip, version) if double => {
+                self.send(
+                    "grade.version.load",
+                    json!({ "clips": [clip], "version": version }),
+                );
+            }
+            SplitAction::ApplyStill(still) if double => {
+                let grade = self.shown_level();
+                self.send("gallery.apply", json!({ "still": still, "grade": grade }));
+            }
+            SplitAction::LoadVersion(..) | SplitAction::ApplyStill(_) => {}
+        }
+    }
+}
+
+enum SplitSource {
+    Plan(Box<RenderPlan>, Option<(String, u32)>),
+    Still(PathBuf),
+}
+
+#[derive(Clone)]
+enum SplitAction {
+    None,
+    Seek(i64),
+    LoadVersion(String, usize),
+    ApplyStill(String),
+}
+
+struct SplitCell {
+    label: String,
+    active: bool,
+    source: SplitSource,
+    action: SplitAction,
+}
+
+fn album_context_menu(
+    ui: &mut egui::Ui,
+    album: Option<&str>,
+    (sort, order): (AlbumSort, SortOrder),
+    act: &mut Option<Act>,
+) {
+    if ui.button("Add Still Album").clicked() {
+        *act = Some(Act::AddAlbum(AlbumKind::Still));
+        ui.close();
+    }
+    if ui.button("Add PowerGrade Album").clicked() {
+        *act = Some(Act::AddAlbum(AlbumKind::Powergrade));
+        ui.close();
+    }
+    if let Some(id) = album
+        && ui.button("Remove Current Album").clicked()
+    {
+        *act = Some(Act::Remove(id.to_string()));
+        ui.close();
+    }
+    ui.separator();
+    ui.menu_button("Sort By", |ui| {
+        if ui
+            .radio(sort == AlbumSort::DateCreated, "Date Created")
+            .clicked()
+        {
+            *act = Some(Act::Sort(AlbumSort::DateCreated));
+            ui.close();
+        }
+        if ui.radio(sort == AlbumSort::Name, "Name").clicked() {
+            *act = Some(Act::Sort(AlbumSort::Name));
+            ui.close();
+        }
+        ui.separator();
+        if ui
+            .radio(order == SortOrder::Ascending, "Ascending")
+            .clicked()
+        {
+            *act = Some(Act::SortOrder(SortOrder::Ascending));
+            ui.close();
+        }
+        if ui
+            .radio(order == SortOrder::Descending, "Descending")
+            .clicked()
+        {
+            *act = Some(Act::SortOrder(SortOrder::Descending));
+            ui.close();
+        }
+    });
 }
 
 fn label_field(ui: &mut egui::Ui, l: &mut Labeling, act: &mut Option<Act>) {

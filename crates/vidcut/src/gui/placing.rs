@@ -598,7 +598,9 @@ pub(super) fn effect_frame(p: &Project, c: &Clip, shown: Picture, at: i64) -> On
         pre_clip_grade: None,
         ..shown
     };
-    let placed = Placed::at(c, bare, run, at);
+    let follow = vidcut_core::render::follow_for(p, c, bare.follow.as_ref(), at);
+    let mut placed = Placed::at(c, bare, run, at);
+    placed.follow = follow;
     let worked = placed.for_effects();
     let one = std::slice::from_ref(&*worked);
     Placing::over(one, (w, h), (fit, pixels), extent).on
@@ -615,8 +617,14 @@ fn shape_of(p: &Project, c: &Clip, shown: Picture, picture: Rect, at: i64) -> Op
     let pixels = pixels_of(p, &c.media, (w, h));
     let extent = extent_of(p, c, (at, shown.scaling), (w, h));
     let placing = |placed: &[Placed]| Placing::over(placed, (w, h), (fit, pixels), extent);
-    let level_of = |x: Picture| placing(&[Placed::at(c, x, run, at)]).level;
-    let placed = [Placed::at(c, shown.clone(), run, at)];
+    let follow = vidcut_core::render::follow_for(p, c, shown.follow.as_ref(), at);
+    let make = |x: Picture| {
+        let mut one = Placed::at(c, x, run, at);
+        one.follow = follow.clone();
+        one
+    };
+    let level_of = |x: Picture| placing(&[make(x)]).level;
+    let placed = [make(shown.clone())];
     let middle = placed[0]
         .zoomed()
         .map_or(Picture::MIDDLE, |b| flipped(&shown, b.center));
@@ -778,6 +786,14 @@ pub(super) fn topmost_by(p: &Project, at: i64, keep: fn(&Clip) -> bool) -> Optio
         .map(|c| c.id.clone())
 }
 
+fn grade_has_follow(g: &vidcut_core::model::Grade) -> bool {
+    g.every_node().any(|d| {
+        d.windows
+            .iter()
+            .any(|w| w.follow.as_ref().is_some_and(|f| f.active()))
+    })
+}
+
 impl Workspace {
     fn grab_wanted(&self) -> Option<(String, Picture, Picture)> {
         let g = &self.timeline.picture_grab;
@@ -863,7 +879,45 @@ impl Workspace {
         }
         self.settle_effect_landing();
         self.settle_inspector();
-        let shown = self.picture_wanted();
+        let mut shown = self.picture_wanted();
+        if !shown.is_empty()
+            && let Some(p) = self.project()
+        {
+            let at = self.snap.timeline.position;
+            for (id, pic) in &mut shown {
+                let needs = pic.grade.as_ref().is_some_and(grade_has_follow)
+                    || pic.pre_clip_grade.as_ref().is_some_and(grade_has_follow);
+                if !needs {
+                    continue;
+                }
+                let Some(c) = p.clip(id) else {
+                    continue;
+                };
+                let mut preview_c = c.clone();
+                preview_c.picture = Some(pic.clone().into());
+                let cf = vidcut_core::render::follow_for(p, &preview_c, pic.follow.as_ref(), at);
+                let key_first = preview_c.content_at(at);
+                let target = Some((&preview_c, cf.as_ref()));
+                if let Some(g) = pic.grade.as_mut() {
+                    vidcut_core::render::resolve_grade_follows(
+                        p,
+                        g,
+                        (at, at + 1),
+                        key_first,
+                        target,
+                    );
+                }
+                if let Some(g) = pic.pre_clip_grade.as_mut() {
+                    vidcut_core::render::resolve_grade_follows(
+                        p,
+                        g,
+                        (at, at + 1),
+                        key_first,
+                        target,
+                    );
+                }
+            }
+        }
         let g = &mut self.timeline.picture_grab;
         if shown != g.sent {
             self.live.preview_pictures(shown.clone());
@@ -873,7 +927,13 @@ impl Workspace {
     }
 
     pub(super) fn sync_grade_preview(&mut self) {
-        let grade = self.timeline_grade_wanted();
+        let mut grade = self.timeline_grade_wanted();
+        if let Some(gr) = grade.as_mut().filter(|gr| grade_has_follow(gr))
+            && let Some(p) = self.project()
+        {
+            let at = self.snap.timeline.position;
+            vidcut_core::render::resolve_grade_follows(p, gr, (at, at + 1), at, None);
+        }
         let g = &mut self.timeline.picture_grab;
         if grade != g.graded {
             self.live.preview_grade(grade.clone());
@@ -1333,7 +1393,9 @@ impl Workspace {
                 let picture = c.picture.as_deref().cloned().unwrap_or_default();
                 let fit = mapped_content(&p, c, picture.scaling, (w, h));
                 let pixels = pixels_of(&p, &c.media, (w, h));
-                let placed = Placed::at(c, picture, run, at);
+                let follow = vidcut_core::render::follow_for(&p, c, picture.follow.as_ref(), at);
+                let mut placed = Placed::at(c, picture, run, at);
+                placed.follow = follow;
                 let worked = placed.for_effects();
                 let level = Placing::new(std::slice::from_ref(&*worked), (w, h), fit, pixels).level;
                 window_back(&level.back, fit, (w, h))
@@ -1793,6 +1855,21 @@ fn paint_boxes(painter: &egui::Painter, s: &Shown) {
     }
 }
 
+pub(super) fn follow_json(f: &vidcut_core::model::PathFollow) -> Value {
+    json!({
+        "on": f.on,
+        "clip": f.clip,
+        "node": f.node,
+        "pattern": f.pattern,
+        "position": f.position,
+        "scale": f.scale,
+        "rotation": f.rotation,
+        "relative": f.relative,
+        "offset": f.offset,
+        "reference": f.reference,
+    })
+}
+
 pub(super) fn changed(clip: &str, a: &Picture, b: &Picture) -> Option<Value> {
     let mut params = json!({ "clips": clip });
     if a.dynamic_zoom != b.dynamic_zoom {
@@ -1836,6 +1913,9 @@ pub(super) fn changed(clip: &str, a: &Picture, b: &Picture) -> Option<Value> {
     }
     if a.scaling != b.scaling {
         params["scaling"] = json!(b.scaling);
+    }
+    if a.follow != b.follow {
+        params["follow"] = b.follow.as_ref().map_or(Value::Null, follow_json);
     }
     for (key, x, y) in [
         ("crop_left", a.crop.left, b.crop.left),

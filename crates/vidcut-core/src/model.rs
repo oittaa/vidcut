@@ -358,9 +358,337 @@ impl ClipFilter {
 /// A still album of the Gallery: a named set of stills.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Album {
-    /// `a<N>`, never reused.
+    /// `a<N>` for a project still album or `p<N>` for a PowerGrade album,
+    /// never reused.
     pub id: String,
     pub name: String,
+}
+
+/// Whether a Gallery album belongs to the project or is shared across
+/// projects as a PowerGrade album.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AlbumKind {
+    /// A still album of the project.
+    #[default]
+    Still,
+    /// A PowerGrade album shared across projects.
+    Powergrade,
+}
+
+/// How the Albums list of the Gallery sorts albums.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AlbumSort {
+    /// In the order in which the albums were made.
+    #[default]
+    DateCreated,
+    /// By name.
+    Name,
+}
+
+/// The direction of a sort.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SortOrder {
+    #[default]
+    Ascending,
+    Descending,
+}
+
+/// The PowerGrade albums and stills shared across projects.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PowerGrades {
+    /// The PowerGrade albums, in the order they were made. There is one
+    /// or more.
+    pub albums: Vec<Album>,
+    /// The PowerGrade stills, the oldest first. Left out while there are
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stills: Vec<Still>,
+    pub next_album: u64,
+    pub next_still: u64,
+}
+
+impl Default for PowerGrades {
+    fn default() -> Self {
+        Self {
+            albums: vec![Album {
+                id: "p1".into(),
+                name: "PowerGrade 1".into(),
+            }],
+            stills: Vec::new(),
+            next_album: 2,
+            next_still: 1,
+        }
+    }
+}
+
+impl PowerGrades {
+    pub fn album(&self, id: &str) -> Option<&Album> {
+        self.albums.iter().find(|a| a.id == id)
+    }
+
+    pub fn still(&self, id: &str) -> Option<&Still> {
+        self.stills.iter().find(|s| s.id == id)
+    }
+
+    pub fn alloc_album_id(&mut self) -> String {
+        let id = format!("p{}", self.next_album);
+        self.next_album += 1;
+        id
+    }
+
+    pub fn alloc_still_id(&mut self) -> String {
+        let id = format!("pg{}", self.next_still);
+        self.next_still += 1;
+        id
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PowerGradesDelta {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub albums: Vec<(String, Option<Album>, Option<Album>)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stills: Vec<(String, Option<Still>, Option<Still>)>,
+}
+
+impl PowerGradesDelta {
+    pub fn between(before: &PowerGrades, after: &PowerGrades) -> Option<Self> {
+        let mut albums = Vec::new();
+        for a in &before.albums {
+            match after.album(&a.id) {
+                Some(b) if b == a => {}
+                other => albums.push((a.id.clone(), Some(a.clone()), other.cloned())),
+            }
+        }
+        for b in &after.albums {
+            if before.album(&b.id).is_none() {
+                albums.push((b.id.clone(), None, Some(b.clone())));
+            }
+        }
+        let mut stills = Vec::new();
+        for s in &before.stills {
+            match after.still(&s.id) {
+                Some(t) if t == s => {}
+                other => stills.push((s.id.clone(), Some(s.clone()), other.cloned())),
+            }
+        }
+        for t in &after.stills {
+            if before.still(&t.id).is_none() {
+                stills.push((t.id.clone(), None, Some(t.clone())));
+            }
+        }
+        if albums.is_empty() && stills.is_empty() {
+            None
+        } else {
+            Some(Self { albums, stills })
+        }
+    }
+
+    pub fn apply(&self, pg: &mut PowerGrades, forward: bool) {
+        let advance = |next: &mut u64, id: &str, prefix: &str| {
+            if let Some(n) = id.strip_prefix(prefix).and_then(|s| s.parse::<u64>().ok()) {
+                *next = (*next).max(n + 1);
+            }
+        };
+        for (id, before, after) in &self.albums {
+            let target = if forward { after } else { before };
+            match target {
+                Some(a) => {
+                    advance(&mut pg.next_album, &a.id, "p");
+                    if let Some(cur) = pg.albums.iter_mut().find(|x| x.id == *id) {
+                        *cur = a.clone();
+                    } else {
+                        pg.albums.push(a.clone());
+                    }
+                }
+                None => {
+                    if pg.albums.len() > 1 {
+                        pg.albums.retain(|x| x.id != *id);
+                    }
+                }
+            }
+        }
+        for (id, before, after) in &self.stills {
+            let target = if forward { after } else { before };
+            match target {
+                Some(s) => {
+                    advance(&mut pg.next_still, &s.id, "pg");
+                    if let Some(cur) = pg.stills.iter_mut().find(|x| x.id == *id) {
+                        *cur = s.clone();
+                    } else {
+                        pg.stills.push(s.clone());
+                    }
+                }
+                None => pg.stills.retain(|x| x.id != *id),
+            }
+        }
+    }
+}
+
+pub fn sorted_albums(albums: &[Album], sort: AlbumSort, order: SortOrder) -> Vec<&Album> {
+    let mut list: Vec<(usize, &Album)> = albums.iter().enumerate().collect();
+    if sort == AlbumSort::Name {
+        list.sort_by(|(ia, a), (ib, b)| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| ia.cmp(ib))
+        });
+    }
+    if order == SortOrder::Descending {
+        list.reverse();
+    }
+    list.into_iter().map(|(_, a)| a).collect()
+}
+
+/// How an Image Wipe splits or blends the viewer between the clip and a
+/// still.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WipeStyle {
+    /// A vertical split moved left and right.
+    #[default]
+    Horizontal,
+    /// A horizontal split moved up and down.
+    Vertical,
+    /// An angled split that moves and turns.
+    Diagonal,
+    /// A mix between the clip and the still.
+    Mix,
+    /// The clip over the still by the clip alpha.
+    Alpha,
+    /// The difference between the clip and the still.
+    Difference,
+    /// A crop box showing the still inside the clip.
+    Box,
+    /// Horizontal bands of the still and the clip.
+    VenetianBlind,
+    /// Alternating checks of the still and the clip.
+    Checkerboard,
+}
+
+impl WipeStyle {
+    pub const ALL: [Self; 9] = [
+        Self::Horizontal,
+        Self::Vertical,
+        Self::Diagonal,
+        Self::Mix,
+        Self::Alpha,
+        Self::Difference,
+        Self::Box,
+        Self::VenetianBlind,
+        Self::Checkerboard,
+    ];
+
+    pub fn code(self) -> u32 {
+        match self {
+            Self::Horizontal => 0,
+            Self::Vertical => 1,
+            Self::Diagonal => 2,
+            Self::Mix => 3,
+            Self::Alpha => 4,
+            Self::Difference => 5,
+            Self::Box => 6,
+            Self::VenetianBlind => 7,
+            Self::Checkerboard => 8,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Horizontal => "Horizontal",
+            Self::Vertical => "Vertical",
+            Self::Diagonal => "Diagonal",
+            Self::Mix => "Mix",
+            Self::Alpha => "Alpha",
+            Self::Difference => "Difference",
+            Self::Box => "Box",
+            Self::VenetianBlind => "Venetian Blind",
+            Self::Checkerboard => "Checkerboard",
+        }
+    }
+}
+
+/// The settings of a Gallery Image Wipe in the Color viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WipeParams {
+    pub style: WipeStyle,
+    /// Swap the two sides of the wipe.
+    pub invert: bool,
+    /// The split, mix or strip position, from 0 to 1.
+    pub position: f64,
+    /// The angle of a `diagonal` wipe in degrees, from -180 to 180.
+    pub angle: f64,
+    /// The `[x0, y0, x1, y1]` crop box of a `box` wipe, from 0 to 1.
+    pub box_rect: [f64; 4],
+}
+
+impl Default for WipeParams {
+    fn default() -> Self {
+        Self {
+            style: WipeStyle::Horizontal,
+            invert: false,
+            position: 0.5,
+            angle: 45.0,
+            box_rect: [0.25, 0.25, 0.75, 0.75],
+        }
+    }
+}
+
+/// What the Color viewer shows in Split Screen mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SplitScreenMode {
+    /// Up to 16 selected clips side by side.
+    #[default]
+    SelectedClips,
+    /// The grade versions of the active clip.
+    Versions,
+    /// The ungraded original and the grade versions of the active clip.
+    VersionsAndOriginal,
+    /// The active clip and the pictures of the selected stills.
+    SelectedStillImages,
+    /// The active clip with the grade of each selected still.
+    SelectedStillGrades,
+    /// The active clip with the grade of each still in the open album.
+    SelectedAlbum,
+    /// The previous, active and next clips on the track.
+    NeighborClips,
+    /// The clips in the color group of the active clip.
+    CurrentGroup,
+    /// Four views of the active clip and node highlight.
+    HighlightModes,
+}
+
+impl SplitScreenMode {
+    pub const ALL: [Self; 9] = [
+        Self::SelectedClips,
+        Self::Versions,
+        Self::VersionsAndOriginal,
+        Self::SelectedStillImages,
+        Self::SelectedStillGrades,
+        Self::SelectedAlbum,
+        Self::NeighborClips,
+        Self::CurrentGroup,
+        Self::HighlightModes,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SelectedClips => "Selected Clips",
+            Self::Versions => "Versions",
+            Self::VersionsAndOriginal => "Versions and Original",
+            Self::SelectedStillImages => "Selected Still Images",
+            Self::SelectedStillGrades => "Selected Still Grades",
+            Self::SelectedAlbum => "Selected Album",
+            Self::NeighborClips => "Neighbor Clips",
+            Self::CurrentGroup => "Current Group",
+            Self::HighlightModes => "Highlight Modes",
+        }
+    }
 }
 
 /// A color group of the Color page: clips that share a Pre-Clip and a
@@ -4021,6 +4349,95 @@ impl std::fmt::Debug for MotionPath {
     }
 }
 
+pub(crate) fn is_zero_pair(p: &[f64; 2]) -> bool {
+    *p == [0.0, 0.0]
+}
+
+fn middle_pair() -> [f64; 2] {
+    Picture::MIDDLE
+}
+
+fn is_middle_pair(p: &[f64; 2]) -> bool {
+    *p == Picture::MIDDLE
+}
+
+fn mask_size() -> [f64; 2] {
+    EffectMask::SIZE
+}
+
+fn is_mask_size(p: &[f64; 2]) -> bool {
+    *p == EffectMask::SIZE
+}
+
+fn mask_soft() -> f64 {
+    EffectMask::SOFT
+}
+
+fn is_mask_soft(s: &f64) -> bool {
+    *s == EffectMask::SOFT
+}
+
+/// A tracked motion path on a clip that a title, an overlay clip, an effect
+/// mask or a grade window follows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PathFollow {
+    /// Off, the follow stays and does nothing. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub on: bool,
+    /// The id of the clip whose tracker holds the path.
+    pub clip: String,
+    /// The name of the Tracker node in that clip's composition.
+    pub node: String,
+    /// The number of the pattern in the tracker, from 1.
+    pub pattern: u32,
+    /// Follow the center of the path across and down. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub position: bool,
+    /// Follow the change of size of the box of the path from `reference`.
+    /// Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scale: bool,
+    /// Follow the change of rotation of the box of the path from `reference`.
+    /// Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rotation: bool,
+    /// Move from the path's position on `reference` instead of pinning the
+    /// middle to the path. Usual: off on a clip, title or effect mask, on on a
+    /// grade window.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub relative: bool,
+    /// Shift from the followed position, `[x, y]` as fractions of the timeline
+    /// frame, Y down. Usual: `[0, 0]`.
+    #[serde(default, skip_serializing_if = "is_zero_pair")]
+    pub offset: [f64; 2],
+    /// Timeline frame where `scale`, `rotation` and `relative` position match
+    /// the follower's own values. Left out, the follower's first frame (or the
+    /// path's first frame on a timeline grade).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<i64>,
+}
+
+impl PathFollow {
+    pub fn new(clip: String, node: String, pattern: u32) -> Self {
+        Self {
+            on: true,
+            clip,
+            node,
+            pattern,
+            position: true,
+            scale: false,
+            rotation: false,
+            relative: false,
+            offset: [0.0, 0.0],
+            reference: None,
+        }
+    }
+
+    pub fn active(&self) -> bool {
+        self.on && (self.position || self.scale || self.rotation || self.offset != [0.0, 0.0])
+    }
+}
+
 /// The ways that `motion.track` goes from its first frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -5816,6 +6233,10 @@ pub struct Picture {
     /// out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_clip_grade: Option<Grade>,
+    /// A tracked motion path on another clip that this clip's picture or title
+    /// follows. Left out when it follows none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<PathFollow>,
 }
 
 /// The stabilization of a clip's picture.
@@ -6655,6 +7076,11 @@ pub struct GradeWindow {
     /// has none. Left out when the window has no track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<WindowTrack>,
+    /// A tracked motion path on a clip that this window follows. Only the
+    /// `windows` of a node have it, and a gradient has none. Left out when the
+    /// window follows no path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<PathFollow>,
     /// The keyframes of Frame mode, by frame. Each adds to the window
     /// values on its frame. Between two keyframes, the change blends
     /// linearly. Before the first and after the last, it holds. With `keys`,
@@ -6888,6 +7314,7 @@ impl GradeWindow {
             rotate: 0.0,
             opacity: 100.0,
             track: None,
+            follow: None,
             moves: Vec::new(),
             keys: Vec::new(),
             auto_key: false,
@@ -7204,6 +7631,10 @@ pub const QUALIFIER_SYM_SPAN: f64 = 20.0;
 pub const QUALIFIER_RGB_PICK: [f64; 2] = [2.0, 1.0];
 pub const QUALIFIER_LUM_PICK: [f64; 2] = [5.0, 2.5];
 
+pub const MAX_QUALIFIER_STROKES: usize = 64;
+pub const MAX_STROKE_SAMPLES: usize = 32;
+pub const MAX_STROKE_POINTS: usize = 128;
+
 /// What a qualifier reads from the picture.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -7216,19 +7647,123 @@ pub enum QualifierMode {
     Rgb,
     /// The luminance alone: `hsl` with the hue and the saturation off.
     Lum,
+    /// A 3D color-volume key built from positive and negative strokes.
+    #[serde(rename = "3d")]
+    ThreeD,
+}
+
+/// The color space of the 3D qualifier.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Qualifier3dSpace {
+    #[default]
+    Yuv,
+    Hsl,
+    Hsp,
+    Lab,
+}
+
+impl Qualifier3dSpace {
+    pub const ALL: [Self; 4] = [Self::Yuv, Self::Hsl, Self::Hsp, Self::Lab];
+
+    pub fn code(self) -> u32 {
+        match self {
+            Self::Yuv => 0,
+            Self::Hsl => 1,
+            Self::Hsp => 2,
+            Self::Lab => 3,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Yuv => "YUV",
+            Self::Hsl => "HSL",
+            Self::Hsp => "HSP",
+            Self::Lab => "LAB",
+        }
+    }
+}
+
+/// The falloff preset of the 3D qualifier.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Qualifier3dMode {
+    Soft,
+    #[default]
+    Flat,
+    Tight,
+    Luma,
+}
+
+impl Qualifier3dMode {
+    pub const ALL: [Self; 4] = [Self::Soft, Self::Flat, Self::Tight, Self::Luma];
+
+    pub fn code(self) -> u32 {
+        match self {
+            Self::Soft => 0,
+            Self::Flat => 1,
+            Self::Tight => 2,
+            Self::Luma => 3,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Soft => "Soft",
+            Self::Flat => "Flat",
+            Self::Tight => "Tight",
+            Self::Luma => "Luma",
+        }
+    }
+}
+
+/// How the qualifier picker changes the selection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QualifierPickOp {
+    /// Replace the selection with the sampled pixel or drag stroke.
+    #[default]
+    Pick,
+    /// Add Color Range: widen the inner range, or add a positive 3D stroke.
+    Add,
+    /// Subtract Color Range: narrow the range, or add a negative 3D stroke.
+    Subtract,
+    /// Add Softness: widen the outer soft edge around the sampled values.
+    AddSoft,
+    /// Subtract Softness: narrow the outer soft edge around the sampled
+    /// values.
+    SubtractSoft,
+}
+
+/// One sampled stroke of the 3D qualifier.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct QualifierStroke {
+    /// On: add these colors to the key. Off: subtract them from the key.
+    pub add: bool,
+    /// Whether this stroke contributes to the 3D key.
+    pub enabled: bool,
+    /// Normalized `[x, y]` viewer points along the stroke, from 0 to 1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f64; 2]>,
+    /// Sampled float RGB colors along the stroke.
+    pub samples: Vec<[f64; 3]>,
+    /// The average float RGB color of the stroke.
+    pub average: [f64; 3],
 }
 
 /// The qualifier of a corrector: a key from the colors of the picture that
 /// comes into the corrector. In `hsl`, the hue is the angle of the Rec. 601
 /// chroma, the saturation 0.4115 times its length, and the luminance 0.5
 /// plus a quarter of the Rec. 601 luma. In `rgb`, each channel is 0.5 plus
-/// a quarter of its value. The values of the ranges are from 0 to 100. In
-/// `hsl` and `lum`, the key is the product of the parts that are on. In
-/// `rgb`, it is the smallest key of the channels that are on. It is 1 with
-/// no part on. Each soft edge falls as a smoothstep. With a window on, in
-/// Matte the key is where the qualifier and the windows both are, and with
-/// `mask` where either is.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// a quarter of its value. In `3d`, positive and negative strokes define a
+/// 3D color volume in `space_3d`. The values of the ranges are from 0 to
+/// 100. In `hsl` and `lum`, the key is the product of the parts that are
+/// on. In `rgb`, it is the smallest key of the channels that are on. It is
+/// 1 with no part on. Each soft edge falls as a smoothstep. With a window
+/// on, in Matte the key is where the qualifier and the windows both are,
+/// and with `mask` where either is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Qualifier {
     /// What the qualifier reads. Usual: `hsl`.
     pub mode: QualifierMode,
@@ -7315,6 +7850,35 @@ pub struct Qualifier {
     /// The key of the qualifier adds to the key of the windows. Off, it is
     /// Matte. Usual: off.
     pub mask: bool,
+    /// The color space of `3d`. Usual: `yuv`.
+    pub space_3d: Qualifier3dSpace,
+    /// The falloff preset of `3d`. Usual: `flat`.
+    pub mode_3d: Qualifier3dMode,
+    /// The spill suppression of `3d`, from 0 to 1. Usual: 0.
+    pub despill: f64,
+    /// The chroma tolerance of `3d`, from -160 to 160. Usual: 0.
+    pub chroma_tolerance: f64,
+    /// The chroma softness of `3d`, from 0 to 100. Usual: 25.
+    pub chroma_softness: f64,
+    /// Scale the chroma softness of `3d` with stroke spread. Usual: on.
+    pub adaptive_softness: bool,
+    /// Horizontal chroma shift of `3d`, from -2 to 2. Usual: 0.
+    pub chroma_x: f64,
+    /// Vertical chroma shift of `3d`, from -2 to 2. Usual: 0.
+    pub chroma_y: f64,
+    /// Chroma rotation of `3d` in degrees, from -360 to 360. Usual: 0.
+    pub chroma_angle: f64,
+    /// Low luma offset of `3d`, from -1 to 1. Usual: 0.
+    pub luma_low_3d: f64,
+    /// High luma offset of `3d`, from -1 to 1. Usual: 0.
+    pub luma_high_3d: f64,
+    /// Low luma softness of `3d`, from 0 to 100. Usual: 20.
+    pub luma_low_soft_3d: f64,
+    /// High luma softness of `3d`, from 0 to 100. Usual: 20.
+    pub luma_high_soft_3d: f64,
+    /// The sampled strokes of `3d`. Left out when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strokes: Vec<QualifierStroke>,
 }
 
 impl Default for Qualifier {
@@ -7356,6 +7920,20 @@ impl Default for Qualifier {
             offset: 0.0,
             key_invert: false,
             mask: false,
+            space_3d: Qualifier3dSpace::Yuv,
+            mode_3d: Qualifier3dMode::Flat,
+            despill: 0.0,
+            chroma_tolerance: 0.0,
+            chroma_softness: 25.0,
+            adaptive_softness: true,
+            chroma_x: 0.0,
+            chroma_y: 0.0,
+            chroma_angle: 0.0,
+            luma_low_3d: 0.0,
+            luma_high_3d: 0.0,
+            luma_low_soft_3d: 20.0,
+            luma_high_soft_3d: 20.0,
+            strokes: Vec::new(),
         }
     }
 }
@@ -7380,7 +7958,7 @@ impl Qualifier {
             offset: usual.offset,
             key_invert: usual.key_invert,
             mask: usual.mask,
-            ..*self
+            ..self.clone()
         } == usual
     }
 
@@ -7389,6 +7967,7 @@ impl Qualifier {
             QualifierMode::Hsl => [self.hue, self.sat, self.lum],
             QualifierMode::Lum => [false, false, self.lum],
             QualifierMode::Rgb => [self.red, self.green, self.blue],
+            QualifierMode::ThreeD => [true, true, true],
         }
     }
 
@@ -7401,41 +7980,209 @@ impl Qualifier {
     }
 
     pub fn picked(self, rgb: [f64; 3]) -> Option<Self> {
-        let range = |v: f64, [half, soft]: [f64; 2]| {
+        self.picked_many(QualifierPickOp::Pick, Vec::new(), &[rgb])
+    }
+
+    pub fn picked_many(
+        mut self,
+        op: QualifierPickOp,
+        points: Vec<[f64; 2]>,
+        colors: &[[f64; 3]],
+    ) -> Option<Self> {
+        if colors.is_empty() {
+            return Some(self);
+        }
+        let span = |vals: &[f64]| {
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            for &v in vals {
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+            (lo, hi)
+        };
+        let adjust_range = |cur: [f64; 4], (lo, hi): (f64, f64), [half, soft]: [f64; 2]| {
             let at = |e: f64| e.clamp(0.0, 100.0);
-            [at(v - half), at(v + half), soft, soft]
+            let untouched = cur[0] == 0.0 && cur[1] == 100.0 && cur[2] == 0.0 && cur[3] == 0.0;
+            match op {
+                QualifierPickOp::Pick => [at(lo - half), at(hi + half), soft, soft],
+                QualifierPickOp::Add => {
+                    if untouched {
+                        [at(lo - half), at(hi + half), soft, soft]
+                    } else {
+                        [
+                            cur[0].min(at(lo - half)),
+                            cur[1].max(at(hi + half)),
+                            cur[2].max(soft),
+                            cur[3].max(soft),
+                        ]
+                    }
+                }
+                QualifierPickOp::Subtract => {
+                    let mid = 0.5 * (cur[0] + cur[1]);
+                    let smid = 0.5 * (lo + hi);
+                    if smid <= mid {
+                        let next = at(hi + soft);
+                        [cur[0].max(next).min(cur[1]), cur[1], cur[2], cur[3]]
+                    } else {
+                        let next = at(lo - soft);
+                        [cur[0], cur[1].min(next).max(cur[0]), cur[2], cur[3]]
+                    }
+                }
+                QualifierPickOp::AddSoft => {
+                    let mut low_s = cur[2];
+                    let mut high_s = cur[3];
+                    if lo < cur[0] {
+                        low_s = low_s.max((2.0 * (cur[0] - lo)).clamp(0.0, 100.0));
+                    }
+                    if hi > cur[1] {
+                        high_s = high_s.max((2.0 * (hi - cur[1])).clamp(0.0, 100.0));
+                    }
+                    if lo >= cur[0] && hi <= cur[1] {
+                        low_s = (low_s + soft).min(100.0);
+                        high_s = (high_s + soft).min(100.0);
+                    }
+                    [cur[0], cur[1], low_s, high_s]
+                }
+                QualifierPickOp::SubtractSoft => {
+                    let mut low_s = cur[2];
+                    let mut high_s = cur[3];
+                    if lo < cur[0] {
+                        low_s = low_s.min((2.0 * (cur[0] - hi).max(0.0)).clamp(0.0, 100.0));
+                    }
+                    if hi > cur[1] {
+                        high_s = high_s.min((2.0 * (lo - cur[1]).max(0.0)).clamp(0.0, 100.0));
+                    }
+                    if lo >= cur[0] && hi <= cur[1] {
+                        low_s = (low_s - soft).max(0.0);
+                        high_s = (high_s - soft).max(0.0);
+                    }
+                    [cur[0], cur[1], low_s, high_s]
+                }
+            }
         };
         match self.mode {
             QualifierMode::Hsl => None,
             QualifierMode::Lum => {
                 let [r, g, b] = QUALIFIER_LUMA;
-                let y = r * rgb[0] + g * rgb[1] + b * rgb[2];
-                let [low, high, low_soft, high_soft] = range(Self::place(y), QUALIFIER_LUM_PICK);
-                Some(Self {
-                    lum_low: low,
-                    lum_high: high,
-                    lum_low_soft: low_soft,
-                    lum_high_soft: high_soft,
-                    ..self
-                })
+                let vals: Vec<f64> = colors
+                    .iter()
+                    .map(|c| Self::place(r * c[0] + g * c[1] + b * c[2]))
+                    .collect();
+                let cur = [
+                    self.lum_low,
+                    self.lum_high,
+                    self.lum_low_soft,
+                    self.lum_high_soft,
+                ];
+                let [low, high, low_soft, high_soft] =
+                    adjust_range(cur, span(&vals), QUALIFIER_LUM_PICK);
+                self.lum_low = low;
+                self.lum_high = high;
+                self.lum_low_soft = low_soft;
+                self.lum_high_soft = high_soft;
+                Some(self)
             }
             QualifierMode::Rgb => {
-                let [red, green, blue] = rgb.map(|v| range(Self::place(v), QUALIFIER_RGB_PICK));
-                Some(Self {
-                    red_low: red[0],
-                    red_high: red[1],
-                    red_low_soft: red[2],
-                    red_high_soft: red[3],
-                    green_low: green[0],
-                    green_high: green[1],
-                    green_low_soft: green[2],
-                    green_high_soft: green[3],
-                    blue_low: blue[0],
-                    blue_high: blue[1],
-                    blue_low_soft: blue[2],
-                    blue_high_soft: blue[3],
-                    ..self
-                })
+                let cur = [
+                    [
+                        self.red_low,
+                        self.red_high,
+                        self.red_low_soft,
+                        self.red_high_soft,
+                    ],
+                    [
+                        self.green_low,
+                        self.green_high,
+                        self.green_low_soft,
+                        self.green_high_soft,
+                    ],
+                    [
+                        self.blue_low,
+                        self.blue_high,
+                        self.blue_low_soft,
+                        self.blue_high_soft,
+                    ],
+                ];
+                let spans: [(f64, f64); 3] = std::array::from_fn(|ch| {
+                    let vals: Vec<f64> = colors.iter().map(|c| Self::place(c[ch])).collect();
+                    span(&vals)
+                });
+                let next = if op == QualifierPickOp::Subtract {
+                    let mut best_ch = 0usize;
+                    let mut best_dist = -1.0f64;
+                    for ch in 0..3 {
+                        let mid = 0.5 * (cur[ch][0] + cur[ch][1]);
+                        let smid = 0.5 * (spans[ch].0 + spans[ch].1);
+                        let dist = (smid - mid).abs();
+                        if dist > best_dist {
+                            best_dist = dist;
+                            best_ch = ch;
+                        }
+                    }
+                    let mut out = cur;
+                    out[best_ch] = adjust_range(cur[best_ch], spans[best_ch], QUALIFIER_RGB_PICK);
+                    out
+                } else {
+                    std::array::from_fn(|ch| adjust_range(cur[ch], spans[ch], QUALIFIER_RGB_PICK))
+                };
+                [
+                    self.red_low,
+                    self.red_high,
+                    self.red_low_soft,
+                    self.red_high_soft,
+                ] = next[0];
+                [
+                    self.green_low,
+                    self.green_high,
+                    self.green_low_soft,
+                    self.green_high_soft,
+                ] = next[1];
+                [
+                    self.blue_low,
+                    self.blue_high,
+                    self.blue_low_soft,
+                    self.blue_high_soft,
+                ] = next[2];
+                Some(self)
+            }
+            QualifierMode::ThreeD => {
+                match op {
+                    QualifierPickOp::AddSoft => {
+                        self.chroma_softness = (self.chroma_softness + 5.0).min(100.0);
+                        return Some(self);
+                    }
+                    QualifierPickOp::SubtractSoft => {
+                        self.chroma_softness = (self.chroma_softness - 5.0).max(0.0);
+                        return Some(self);
+                    }
+                    QualifierPickOp::Pick => {
+                        self.strokes.clear();
+                    }
+                    QualifierPickOp::Add | QualifierPickOp::Subtract => {}
+                }
+                let samples = downsample_colors(colors, MAX_STROKE_SAMPLES);
+                let mut sum = [0.0; 3];
+                for c in colors {
+                    for k in 0..3 {
+                        sum[k] += c[k];
+                    }
+                }
+                let n = colors.len().max(1) as f64;
+                let average = sum.map(|v| v / n);
+                let pts = downsample_points(&points, MAX_STROKE_POINTS);
+                let stroke = QualifierStroke {
+                    add: op != QualifierPickOp::Subtract,
+                    enabled: true,
+                    points: pts,
+                    samples,
+                    average,
+                };
+                if self.strokes.len() >= MAX_QUALIFIER_STROKES {
+                    self.strokes.remove(0);
+                }
+                self.strokes.push(stroke);
+                Some(self)
             }
         }
     }
@@ -7521,6 +8268,192 @@ impl Qualifier {
             ),
         ]
     }
+
+    pub fn pack_three_d_strokes(&self) -> (u32, Vec<f32>) {
+        let mut data = Vec::new();
+        let mut count = 0u32;
+        let base_r = match self.mode_3d {
+            Qualifier3dMode::Soft => 0.095,
+            Qualifier3dMode::Flat => 0.060,
+            Qualifier3dMode::Tight => 0.032,
+            Qualifier3dMode::Luma => 0.0,
+        };
+        let luma_pad = match self.mode_3d {
+            Qualifier3dMode::Soft => 0.12,
+            Qualifier3dMode::Flat => 0.08,
+            Qualifier3dMode::Tight => 0.04,
+            Qualifier3dMode::Luma => 0.05,
+        };
+        let tol = 2.0_f64.powf((self.chroma_tolerance / 50.0).clamp(-3.2, 3.2));
+        let core_r = (base_r * tol).max(0.002);
+        let soft_base = (self.chroma_softness / 100.0) * 0.18;
+        let lsoft = (self.luma_low_soft_3d / 100.0) * 0.4;
+        let hsoft = (self.luma_high_soft_3d / 100.0) * 0.4;
+        let rad = self.chroma_angle.to_radians();
+        let (sin_a, cos_a) = rad.sin_cos();
+        for s in self.strokes.iter().filter(|s| s.enabled) {
+            let src: &[[f64; 3]] = match s.samples.is_empty() {
+                true => std::slice::from_ref(&s.average),
+                false => &s.samples,
+            };
+            let pts: Vec<[f64; 3]> = src
+                .iter()
+                .take(MAX_STROKE_SAMPLES)
+                .map(|&c| three_d_coords(c, self.space_3d))
+                .collect();
+            let n = pts.len().max(1) as f64;
+            let (mut min_l, mut max_l) = (f64::INFINITY, f64::NEG_INFINITY);
+            let (mut mean_x, mut mean_y) = (0.0, 0.0);
+            for &[l, x, y] in &pts {
+                min_l = min_l.min(l);
+                max_l = max_l.max(l);
+                mean_x += x;
+                mean_y += y;
+            }
+            mean_x /= n;
+            mean_y /= n;
+            let spread = pts
+                .iter()
+                .map(|&[_, x, y]| (x - mean_x).hypot(y - mean_y))
+                .sum::<f64>()
+                / n;
+            let adaptive = self.adaptive_softness
+                && matches!(self.mode_3d, Qualifier3dMode::Soft | Qualifier3dMode::Flat);
+            let soft_w = match adaptive {
+                true => soft_base * (0.75 + 2.5 * spread).clamp(0.75, 2.5),
+                false => soft_base,
+            };
+            let lo = min_l - luma_pad + self.luma_low_3d;
+            let hi = max_l + luma_pad + self.luma_high_3d;
+            data.push(if s.add { 1.0 } else { -1.0 });
+            data.push(pts.len() as f32);
+            data.push(core_r as f32);
+            data.push(soft_w as f32);
+            data.push(lo as f32);
+            data.push(hi as f32);
+            data.push(lsoft as f32);
+            data.push(hsoft as f32);
+            for &[_, x, y] in &pts {
+                let dx = x - mean_x;
+                let dy = y - mean_y;
+                let rx = mean_x + dx * cos_a - dy * sin_a + self.chroma_x;
+                let ry = mean_y + dx * sin_a + dy * cos_a + self.chroma_y;
+                data.push(rx as f32);
+                data.push(ry as f32);
+            }
+            count += 1;
+        }
+        (count, data)
+    }
+
+    pub fn despill_chroma(&self) -> Option<[f64; 3]> {
+        if self.mode != QualifierMode::ThreeD || self.despill <= 0.0 {
+            return None;
+        }
+        let mut sum = [0.0; 3];
+        let mut count = 0usize;
+        for s in self.strokes.iter().filter(|s| s.enabled && s.add) {
+            for k in 0..3 {
+                sum[k] += s.average[k];
+            }
+            count += 1;
+        }
+        if count == 0 {
+            return None;
+        }
+        Some(sum.map(|v| v / count as f64))
+    }
+}
+
+pub fn three_d_coords(rgb: [f64; 3], space: Qualifier3dSpace) -> [f64; 3] {
+    let [r, g, b] = rgb;
+    match space {
+        Qualifier3dSpace::Yuv => {
+            let [wr, wg, wb] = QUALIFIER_LUMA;
+            let [cr_d, cb_d] = QUALIFIER_CHROMA;
+            let y = wr * r + wg * g + wb * b;
+            let u = (b - y) / cb_d;
+            let v = (r - y) / cr_d;
+            [y, u, v]
+        }
+        Qualifier3dSpace::Hsl => {
+            let mx = r.max(g).max(b);
+            let mn = r.min(g).min(b);
+            let l = 0.5 * (mx + mn);
+            let d = mx - mn;
+            let sat = if d <= 1e-6 {
+                0.0
+            } else {
+                (d / (1.0 - (2.0 * l - 1.0).abs()).max(1e-4)).clamp(0.0, 1.0)
+            };
+            let h = rgb_hue_rad(r, g, b, mx, d);
+            [l, 0.5 * sat * h.cos(), 0.5 * sat * h.sin()]
+        }
+        Qualifier3dSpace::Hsp => {
+            let [wr, wg, wb] = QUALIFIER_LUMA;
+            let p2 = wr * r * r.abs() + wg * g * g.abs() + wb * b * b.abs();
+            let p = p2.signum() * p2.abs().sqrt();
+            let mx = r.max(g).max(b);
+            let mn = r.min(g).min(b);
+            let d = mx - mn;
+            let sat = if mx.abs() <= 1e-6 {
+                0.0
+            } else {
+                (d / mx.abs()).clamp(0.0, 1.0)
+            };
+            let h = rgb_hue_rad(r, g, b, mx, d);
+            [p, 0.5 * sat * h.cos(), 0.5 * sat * h.sin()]
+        }
+        Qualifier3dSpace::Lab => {
+            let lin = |v: f64| v.signum() * v.abs().powf(2.2);
+            let (lr, lg, lb) = (lin(r), lin(g), lin(b));
+            let x = (0.4124564 * lr + 0.3575761 * lg + 0.1804375 * lb) / 0.95047;
+            let y = 0.2126729 * lr + 0.7151522 * lg + 0.0721750 * lb;
+            let z = (0.0193339 * lr + 0.1191920 * lg + 0.9503041 * lb) / 1.08883;
+            let f = |t: f64| {
+                if t > 0.008856 {
+                    t.cbrt()
+                } else {
+                    7.787 * t + 16.0 / 116.0
+                }
+            };
+            let (fx, fy, fz) = (f(x), f(y), f(z));
+            let l = (116.0 * fy - 16.0) / 100.0;
+            let a = (5.0 * (fx - fy)) / 1.28;
+            let b_c = (2.0 * (fy - fz)) / 1.28;
+            [l, a, b_c]
+        }
+    }
+}
+
+fn rgb_hue_rad(r: f64, g: f64, b: f64, mx: f64, d: f64) -> f64 {
+    if d <= 1e-6 {
+        return 0.0;
+    }
+    let h = if (mx - r).abs() <= 1e-9 {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if (mx - g).abs() <= 1e-9 {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    h * (std::f64::consts::PI / 3.0)
+}
+
+fn downsample_colors(colors: &[[f64; 3]], limit: usize) -> Vec<[f64; 3]> {
+    if colors.len() <= limit {
+        return colors.to_vec();
+    }
+    let last = colors.len() - 1;
+    (0..limit).map(|i| colors[i * last / (limit - 1)]).collect()
+}
+
+fn downsample_points(points: &[[f64; 2]], limit: usize) -> Vec<[f64; 2]> {
+    if points.len() <= limit {
+        return points.to_vec();
+    }
+    let last = points.len() - 1;
+    (0..limit).map(|i| points[i * last / (limit - 1)]).collect()
 }
 
 /// How an input of a key mixer takes its key. The key in is `gain` times
@@ -7992,6 +8925,97 @@ impl Corrector {
     }
 }
 
+/// The shape of an effect mask window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectMaskShape {
+    /// A closed polygon of 3 to 128 vertices.
+    #[default]
+    Polygon,
+    /// An ellipse sized by `size`.
+    Ellipse,
+    /// A rectangle sized by `size`.
+    Rectangle,
+}
+
+impl EffectMaskShape {
+    pub const ALL: [Self; 3] = [Self::Polygon, Self::Ellipse, Self::Rectangle];
+
+    pub fn is_polygon(&self) -> bool {
+        *self == Self::Polygon
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Polygon => "Polygon",
+            Self::Ellipse => "Ellipse",
+            Self::Rectangle => "Rectangle",
+        }
+    }
+}
+
+/// A mask window that limits where a clip effect applies, optionally following
+/// a tracked motion path.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EffectMask {
+    /// Off, the mask stays on the effect and does nothing. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub on: bool,
+    /// `polygon`, `ellipse` or `rectangle`. Usual: `polygon`.
+    #[serde(default, skip_serializing_if = "EffectMaskShape::is_polygon")]
+    pub shape: EffectMaskShape,
+    /// Center of the mask in timeline fractions from top left, Y down.
+    /// Usual: `[0.5, 0.5]`.
+    #[serde(default = "middle_pair", skip_serializing_if = "is_middle_pair")]
+    pub center: [f64; 2],
+    /// Width and height of an `ellipse` or `rectangle` mask as fractions of
+    /// the timeline frame. Usual: `[0.25, 0.25]`.
+    #[serde(default = "mask_size", skip_serializing_if = "is_mask_size")]
+    pub size: [f64; 2],
+    /// Vertices of a `polygon` mask relative to `center`, in timeline frame
+    /// fractions, Y down (3 to 128 points).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f64; 2]>,
+    /// Counterclockwise rotation in degrees. Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub rotation: f64,
+    /// Softness of the mask edge as a fraction of frame width, from 0 to 0.5.
+    /// Usual: 0.02.
+    #[serde(default = "mask_soft", skip_serializing_if = "is_mask_soft")]
+    pub soft: f64,
+    /// Apply the effect outside the mask instead of inside. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invert: bool,
+    /// A tracked motion path on a clip that this mask follows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow: Option<PathFollow>,
+}
+
+impl EffectMask {
+    pub const SIZE: [f64; 2] = [0.25, 0.25];
+    pub const SOFT: f64 = 0.02;
+    pub const MOST_SOFT: f64 = 0.5;
+    pub const POLYGON_DEFAULT: [[f64; 2]; 4] =
+        [[-0.12, -0.12], [0.12, -0.12], [0.12, 0.12], [-0.12, 0.12]];
+
+    pub fn new(shape: EffectMaskShape) -> Self {
+        Self {
+            on: true,
+            shape,
+            center: Picture::MIDDLE,
+            size: Self::SIZE,
+            points: match shape {
+                EffectMaskShape::Polygon => Self::POLYGON_DEFAULT.to_vec(),
+                EffectMaskShape::Ellipse | EffectMaskShape::Rectangle => Vec::new(),
+            },
+            rotation: 0.0,
+            soft: Self::SOFT,
+            invert: false,
+            follow: None,
+        }
+    }
+}
+
 /// An effect on a clip's picture. It works on the picture as its transform
 /// and its crop put it in the frame, with the clear area around it, before
 /// its composite mode and its opacity.
@@ -8015,6 +9039,11 @@ pub struct Effect {
     /// mode and in its User mode. Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub render_cache: bool,
+    /// A mask window that limits where the effect applies, optionally
+    /// following a tracked motion path. Left out, the effect applies to the
+    /// whole picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<EffectMask>,
     /// The keyframes of its values, on source frames. A value with keyframes
     /// follows them, and its plain value returns when the last one goes.
     /// Left out when it has none.
@@ -11886,6 +12915,7 @@ impl EffectType {
             blend: None,
             use_alpha: true,
             render_cache: false,
+            mask: None,
             keys: Vec::new(),
         }
     }

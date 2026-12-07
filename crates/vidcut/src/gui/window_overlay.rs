@@ -1081,10 +1081,17 @@ impl Workspace {
             self.effects_page.window_drawing = None;
         }
         let adding = !locked && (drawing || curve == Some(0));
+        let shared = self.project_shared();
+        let playhead = self.snap.timeline.position;
         let mut seen: Vec<Seen> = (windows.iter().enumerate())
             .filter(|(_, w)| w.on)
             .map(|(index, w)| {
-                let framing = base.tracked(w.track.as_ref().and_then(|t| t.at(keyed)));
+                let followed = shared.as_deref().and_then(|p| {
+                    let clip = of.clip().and_then(|id| p.clip(id));
+                    vidcut_core::render::window_follow_matrix(p, clip, w, playhead)
+                });
+                let framing =
+                    base.tracked(followed.or_else(|| w.track.as_ref().and_then(|t| t.at(keyed))));
                 let shaped = shaped(w, frame);
                 let gap = SOFT_GAP * framing.per_screen(shaped.middle);
                 let open = drawing && index == current;

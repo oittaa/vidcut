@@ -6,6 +6,7 @@ pub(super) struct CoopTile {
     pub(super) sg_n: u32,
     pub(super) tiles_m: u32,
     pub(super) tiles_n: u32,
+    pub(super) bk_tiles: u32,
     pub(super) sc_slots: u32,
 }
 
@@ -16,11 +17,12 @@ impl CoopTile {
             sg_n: 2,
             tiles_m: 2,
             tiles_n: 4,
+            bk_tiles: 2,
             sc_slots: 8,
         }
     }
 
-    pub(super) fn for_conv(tile: u32, cout: u32) -> (usize, Self) {
+    pub(super) fn for_conv(tile: u32, cout: u32, bk_tiles: u32) -> (usize, Self) {
         match (tile, cout) {
             (16, c) if c <= 32 => (
                 2,
@@ -29,6 +31,7 @@ impl CoopTile {
                     sg_n: 1,
                     tiles_m: 1,
                     tiles_n: 2,
+                    bk_tiles,
                     sc_slots: 8,
                 },
             ),
@@ -39,10 +42,17 @@ impl CoopTile {
                     sg_n: 2,
                     tiles_m: 2,
                     tiles_n: 2,
+                    bk_tiles,
                     sc_slots: 8,
                 },
             ),
-            _ => (0, Self::wide(tile)),
+            _ => (
+                0,
+                Self {
+                    bk_tiles,
+                    ..Self::wide(tile)
+                },
+            ),
         }
     }
 
@@ -55,6 +65,7 @@ impl CoopTile {
                     sg_n: 1,
                     tiles_m: 1,
                     tiles_n: 2,
+                    bk_tiles: 2,
                     sc_slots: 8,
                 },
             ),
@@ -65,6 +76,7 @@ impl CoopTile {
                     sg_n: 2,
                     tiles_m: 1,
                     tiles_n: 2,
+                    bk_tiles: 2,
                     sc_slots: 8,
                 },
             ),
@@ -81,7 +93,7 @@ impl CoopTile {
     }
 
     pub(super) fn bk(self) -> u32 {
-        2 * self.tile
+        self.bk_tiles * self.tile
     }
 
     pub(super) fn shared_bytes(self) -> u32 {
@@ -132,11 +144,12 @@ mod tests {
     fn coop16_narrow_selects_smaller_bn() {
         assert_eq!(
             (
-                CoopTile::for_conv(16, 32).1.bn(),
-                CoopTile::for_conv(16, 64).1.bn(),
-                CoopTile::for_conv(16, 128).1.bn(),
+                CoopTile::for_conv(16, 32, 2).1.bn(),
+                CoopTile::for_conv(16, 64, 2).1.bn(),
+                CoopTile::for_conv(16, 128, 2).1.bn(),
+                CoopTile::for_conv(16, 32, 1).1.bk(),
             ),
-            (32, 64, 128)
+            (32, 64, 128, 16)
         );
     }
 

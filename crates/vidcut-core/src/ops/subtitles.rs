@@ -127,7 +127,7 @@ pub(crate) fn checked_size(size: Option<f64>, what: &str, most: u32) -> Result<O
     }
 }
 
-pub(crate) fn checked_color(color: Option<&str>, what: &str) -> Result<Option<String>> {
+pub fn checked_color(color: Option<&str>, what: &str) -> Result<Option<String>> {
     color
         .map(|c| paint(c, &format!("a {what} color")))
         .transpose()

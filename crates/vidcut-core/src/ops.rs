@@ -200,6 +200,7 @@ fn split_at(p: &mut Project, ti: usize, t: i64) -> Option<String> {
             x.from = Some(new_id.clone());
         }
     }
+    motion::retarget_split(p, &left_id, &new_id, t);
     Some(new_id)
 }
 

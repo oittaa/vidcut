@@ -167,6 +167,13 @@ pub trait Env {
         ))
     }
 
+    fn picked_colors(&self, plan: &RenderPlan, places: &[[f64; 2]]) -> Result<Vec<[f64; 3]>> {
+        places
+            .iter()
+            .map(|&place| self.picked_color(plan, place))
+            .collect()
+    }
+
     fn still(&self, plan: &RenderPlan, dry_run: bool) -> Result<String> {
         let _ = (plan, dry_run);
         Err(Error::usage("stills are drawn by the vidcut program"))
@@ -175,6 +182,67 @@ pub trait Env {
     fn stills_dir(&self) -> PathBuf {
         self.proxy_dir()
             .with_file_name(crate::preferences::STILLS_FOLDER)
+    }
+
+    fn powergrades_dir(&self) -> PathBuf {
+        self.proxy_dir().with_file_name("powergrades")
+    }
+
+    fn load_powergrades(&self) -> Result<crate::model::PowerGrades> {
+        let path = self.powergrades_dir().join("library.json");
+        match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| Error::invalid(format!("{}: {e}", path.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok(crate::model::PowerGrades::default())
+            }
+            Err(e) => Err(Error::usage(format!("{}: {e}", path.display()))),
+        }
+    }
+
+    fn save_powergrades(&self, pg: &crate::model::PowerGrades) -> Result<()> {
+        let dir = self.powergrades_dir();
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
+        let path = dir.join("library.json");
+        let bytes = serde_json::to_vec_pretty(pg)
+            .map_err(|e| Error::internal(format!("saving PowerGrades: {e}")))?;
+        crate::temp::write(&path, &bytes)
+            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
+    }
+
+    fn apply_powergrades_deltas(
+        &self,
+        deltas: &[(crate::model::PowerGradesDelta, bool)],
+    ) -> Result<()> {
+        if deltas.is_empty() {
+            return Ok(());
+        }
+        let dir = self.powergrades_dir();
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
+        let path = dir.join("library.json");
+        let _guard = crate::temp::lock(&path)
+            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
+        let mut pg = self.load_powergrades()?;
+        for (delta, forward) in deltas {
+            delta.apply(&mut pg, *forward);
+        }
+        self.save_powergrades(&pg)
+    }
+
+    fn copy_still(&self, from_dir: &Path, to_dir: &Path, name: &str) -> Result<()> {
+        let src = from_dir.join(name);
+        let dst = to_dir.join(name);
+        if dst.is_file() || !src.is_file() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(to_dir)
+            .map_err(|e| Error::usage(format!("{}: {e}", to_dir.display())))?;
+        let bytes =
+            std::fs::read(&src).map_err(|e| Error::usage(format!("{}: {e}", src.display())))?;
+        crate::temp::write(&dst, &bytes)
+            .map_err(|e| Error::usage(format!("{}: {e}", dst.display())))
     }
 
     fn subject_masks(
@@ -327,6 +395,50 @@ pub trait Env {
             .collect()
     }
 
+    fn known_voices(&self) -> Result<crate::voices::Library> {
+        Ok(crate::voices::Library::default())
+    }
+
+    fn save_known_voice(
+        &self,
+        voice: Option<&str>,
+        name: Option<&str>,
+        color: Option<String>,
+        sample: crate::voices::VoiceSample,
+        model: &str,
+        dry_run: bool,
+    ) -> Result<(crate::voices::KnownVoice, bool, PathBuf)> {
+        let _ = (voice, name, color, sample, model, dry_run);
+        Err(Error::usage("known voices are kept by the vidcut program"))
+    }
+
+    fn voice_signatures(
+        &self,
+        media: &Media,
+        stream: u32,
+        plan: &RenderPlan,
+        speech: &Speech,
+        download: bool,
+    ) -> Result<std::collections::BTreeMap<u32, crate::voices::Signature>> {
+        let _ = (media, stream, plan, download);
+        Ok(speech.signatures.clone())
+    }
+
+    fn voice_span_signature(
+        &self,
+        media: &Media,
+        stream: u32,
+        plan: &RenderPlan,
+        start: f64,
+        end: f64,
+        download: bool,
+    ) -> Result<crate::voices::Signature> {
+        let _ = (media, stream, plan, start, end, download);
+        Err(Error::usage(
+            "voice signatures are measured by the vidcut program",
+        ))
+    }
+
     fn proxy_dir(&self) -> PathBuf;
 
     fn local_stamp(&self) -> String;
@@ -457,6 +569,8 @@ pub struct Entry {
     #[serde(flatten)]
     pub step: Step,
     pub change: Change,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub powergrades: Option<Box<crate::model::PowerGradesDelta>>,
 }
 
 impl Entry {
@@ -464,6 +578,7 @@ impl Entry {
         Self {
             step: Step::labeled(label),
             change,
+            powergrades: None,
         }
     }
 }
@@ -547,6 +662,9 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }
+
+type PgDeltaOp = (crate::model::PowerGradesDelta, bool);
+type Stepped = (Project, History, Vec<Step>, Vec<PgDeltaOp>);
 
 impl Editor {
     pub fn new(project: Project, mut history: History) -> Self {
@@ -904,28 +1022,41 @@ impl Editor {
             });
         }
         match request {
-            Request::HistoryUndo { steps } => return self.step_history(steps, true, dry_run),
-            Request::HistoryRedo { steps } => return self.step_history(steps, false, dry_run),
-            Request::HistoryGo { step } => return self.go_to(step, dry_run),
+            Request::HistoryUndo { steps } => return self.step_history(steps, true, dry_run, env),
+            Request::HistoryRedo { steps } => return self.step_history(steps, false, dry_run, env),
+            Request::HistoryGo { step } => return self.go_to(step, dry_run, env),
             Request::HistoryMark { step, name } => return self.mark(step, Some(name), dry_run),
             Request::HistoryUnmark { step } => return self.mark(step, None, dry_run),
-            Request::HistoryRestore { branch } => return self.restore(branch, dry_run),
-            Request::HistoryRevert { step } => return self.revert(step, client, dry_run),
+            Request::HistoryRestore { branch } => return self.restore(branch, dry_run, env),
+            Request::HistoryRevert { step } => return self.revert(step, client, dry_run, env),
             Request::RenderEnded { .. } => return self.recorded(&request, dry_run),
             _ => {}
         }
         let mut working = self.project.clone();
+        let before_pg = match uses_powergrades(&request) {
+            true => Some(env.load_powergrades()?),
+            false => None,
+        };
+        let mut working_pg = before_pg.clone().unwrap_or_default();
         let mut parts = Vec::new();
         let result = match &request {
             Request::Apply { commands, .. } => batch(
                 &mut working,
+                &mut working_pg,
                 commands,
                 env,
                 playhead,
                 dry_run,
                 Some(&mut parts),
             )?,
-            _ => mutate(&mut working, &request, env, playhead, dry_run)?,
+            _ => mutate(
+                &mut working,
+                &mut working_pg,
+                &request,
+                env,
+                playhead,
+                dry_run,
+            )?,
         };
         ops::linked::end_lone(&mut working);
         ops::shared::synced(&mut working);
@@ -973,16 +1104,21 @@ impl Editor {
                 problems.join("; ")
             )));
         }
-        self.commit(working, step, result, warnings, dry_run)
+        let pg_change = before_pg
+            .as_ref()
+            .and_then(|b| crate::model::PowerGradesDelta::between(b, &working_pg))
+            .map(|d| (env, d));
+        self.commit_with_pg(working, step, result, warnings, dry_run, pg_change)
     }
 
-    fn commit(
+    fn commit_with_pg(
         &mut self,
         mut working: Project,
         step: Step,
         result: Value,
         warnings: Vec<String>,
         dry_run: bool,
+        pg_change: Option<(&dyn Env, crate::model::PowerGradesDelta)>,
     ) -> Result<Response> {
         ops::position_lock::check(&self.project, &working)?;
         let changes = diff(&self.project, &working);
@@ -997,15 +1133,26 @@ impl Editor {
             });
         }
         let (clips, spans) = crate::steps::places(&self.project, &working);
-        let Some(change) = changed(&mut self.project, &mut working) else {
-            return Ok(Response {
-                rev: self.project.rev,
-                changes,
-                result,
-                dry_run: false,
-                via: String::new(),
-                warnings: Vec::new(),
-            });
+        let change = match (changed(&mut self.project, &mut working), &pg_change) {
+            (Some(c), _) => c,
+            (None, Some(_)) => Change::Fields(BTreeMap::new()),
+            (None, None) => {
+                return Ok(Response {
+                    rev: self.project.rev,
+                    changes,
+                    result,
+                    dry_run: false,
+                    via: String::new(),
+                    warnings: Vec::new(),
+                });
+            }
+        };
+        let powergrades = match pg_change {
+            Some((env, delta)) => {
+                env.apply_powergrades_deltas(&[(delta.clone(), true)])?;
+                Some(Box::new(delta))
+            }
+            None => None,
         };
         let now = now_ms();
         working.rev = self.project.rev + 1;
@@ -1020,6 +1167,7 @@ impl Editor {
                 ..step
             },
             change,
+            powergrades,
         });
         Ok(Response {
             rev: self.project.rev,
@@ -1092,7 +1240,7 @@ impl Editor {
         })
     }
 
-    fn restore(&mut self, id: u64, dry_run: bool) -> Result<Response> {
+    fn restore(&mut self, id: u64, dry_run: bool, env: &dyn Env) -> Result<Response> {
         if self.db.is_none() {
             return Err(Error::invalid(
                 "this project's undo history isn't saved yet, so it keeps no versions",
@@ -1106,19 +1254,25 @@ impl Editor {
         })?;
         let after = chain[0].0;
         let (u, _) = self.history_counts();
-        let (mut project, back) = match after.cmp(&u) {
-            std::cmp::Ordering::Less => (
-                self.stepped((u - after) as u32, true)?.0,
-                Some(Moved::Undo((u - after) as u32)),
-            ),
-            std::cmp::Ordering::Greater => (
-                self.stepped((after - u) as u32, false)?.0,
-                Some(Moved::Redo((after - u) as u32)),
-            ),
-            std::cmp::Ordering::Equal => (self.project.clone(), None),
+        let (mut project, back, mut pg_ops) = match after.cmp(&u) {
+            std::cmp::Ordering::Less => {
+                let (p, _, _, pg) = self.stepped((u - after) as u32, true)?;
+                (p, Some(Moved::Undo((u - after) as u32)), pg)
+            }
+            std::cmp::Ordering::Greater => {
+                let (p, _, _, pg) = self.stepped((after - u) as u32, false)?;
+                (p, Some(Moved::Redo((after - u) as u32)), pg)
+            }
+            std::cmp::Ordering::Equal => (self.project.clone(), None, Vec::new()),
         };
         let mut moved: Vec<Moved> = back.into_iter().collect();
-        let at = climb(&chain, &mut project, usize::MAX, &mut moved)?;
+        let at = climb_with_pg(
+            &chain,
+            &mut project,
+            usize::MAX,
+            &mut moved,
+            Some(&mut pg_ops),
+        )?;
         let labels: Vec<&str> = chain
             .iter()
             .flat_map(|(_, entries)| entries.iter().map(|e| e.step.label.as_str()))
@@ -1135,6 +1289,7 @@ impl Editor {
                 warnings: Vec::new(),
             });
         }
+        env.apply_powergrades_deltas(&pg_ops)?;
         let now = now_ms();
         project.rev = self.project.rev + 1;
         project.edited = Some(now);
@@ -1168,7 +1323,13 @@ impl Editor {
         db.chain(id)?.ok_or_else(missing)
     }
 
-    fn revert(&mut self, step: usize, client: Option<Client>, dry_run: bool) -> Result<Response> {
+    fn revert(
+        &mut self,
+        step: usize,
+        client: Option<Client>,
+        dry_run: bool,
+        env: &dyn Env,
+    ) -> Result<Response> {
         let (u, _) = self.history_counts();
         if u == 0 {
             return Err(Error::invalid("there are no steps to revert"));
@@ -1196,6 +1357,13 @@ impl Editor {
         };
         let mine = ours(&target.change);
         for (j, e) in later.iter().enumerate() {
+            if target.powergrades.is_some() && e.powergrades.is_some() {
+                return Err(Error::conflict(format!(
+                    "can't revert step {step}: step {} (\u{201c}{}\u{201d}) changed PowerGrades since",
+                    step + 1 + j,
+                    e.step.label,
+                )));
+            }
             if let Some(path) = crate::change::overlap(&mine, &ours(&e.change)) {
                 return Err(Error::conflict(format!(
                     "can't revert step {step}: step {} (\u{201c}{}\u{201d}) changed {} since",
@@ -1232,9 +1400,24 @@ impl Editor {
                 problems.join("; ")
             )));
         }
+        let pg_change = target.powergrades.as_ref().map(|pg| {
+            let inverted = crate::model::PowerGradesDelta {
+                albums: pg
+                    .albums
+                    .iter()
+                    .map(|(id, a, b)| (id.clone(), b.clone(), a.clone()))
+                    .collect(),
+                stills: pg
+                    .stills
+                    .iter()
+                    .map(|(id, a, b)| (id.clone(), b.clone(), a.clone()))
+                    .collect(),
+            };
+            (env, inverted)
+        });
         let label = format!("Revert \u{201c}{}\u{201d}", target.step.label);
         let result = json!({ "reverted": step, "label": target.step.label });
-        self.commit(
+        self.commit_with_pg(
             working,
             Step {
                 label,
@@ -1246,6 +1429,7 @@ impl Editor {
             result,
             warnings,
             dry_run,
+            pg_change,
         )
     }
 
@@ -1284,18 +1468,19 @@ impl Editor {
                 ..Step::default()
             },
             change,
+            powergrades: None,
         });
     }
 
-    fn go_to(&mut self, step: usize, dry_run: bool) -> Result<Response> {
+    fn go_to(&mut self, step: usize, dry_run: bool, env: &dyn Env) -> Result<Response> {
         let (u, r) = self.history_counts();
         match step {
             s if s > u + r => Err(Error::invalid(format!(
                 "no step {step}: the undo history has {}",
                 u + r
             ))),
-            s if s < u => self.step_history((u - s) as u32, true, dry_run),
-            s if s > u => self.step_history((s - u) as u32, false, dry_run),
+            s if s < u => self.step_history((u - s) as u32, true, dry_run, env),
+            s if s > u => self.step_history((s - u) as u32, false, dry_run, env),
             _ => Ok(Response {
                 rev: self.project.rev,
                 changes: Changes::default(),
@@ -1307,7 +1492,7 @@ impl Editor {
         }
     }
 
-    fn stepped(&self, steps: u32, undo: bool) -> Result<(Project, History, Vec<Step>)> {
+    fn stepped(&self, steps: u32, undo: bool) -> Result<Stepped> {
         let (u, r) = self.history_counts();
         let available = if undo { u } else { r };
         if available < steps as usize || steps == 0 {
@@ -1325,6 +1510,7 @@ impl Editor {
             Some(_) => self.history_view(steps as usize)?,
         };
         let mut moved = Vec::new();
+        let mut pg_ops = Vec::new();
         for _ in 0..steps {
             let (from, to) = if undo {
                 (&mut history.undo, &mut history.redo)
@@ -1335,6 +1521,9 @@ impl Editor {
             undo_step(&mut project, &entry.change, !undo).map_err(fits)?;
             #[cfg(debug_assertions)]
             entry.change.apply(&mut json, !undo).map_err(fits)?;
+            if let Some(pg) = &entry.powergrades {
+                pg_ops.push(((**pg).clone(), !undo));
+            }
             moved.push(entry.step.clone());
             to.push(entry);
         }
@@ -1343,7 +1532,7 @@ impl Editor {
             serde_json::from_value::<Project>(json).is_ok_and(|q| q == project),
             "the undo step makes another project as JSON"
         );
-        Ok((project, history, moved))
+        Ok((project, history, moved, pg_ops))
     }
 
     fn recorded(&mut self, request: &Request, dry_run: bool) -> Result<Response> {
@@ -1364,8 +1553,14 @@ impl Editor {
         })
     }
 
-    fn step_history(&mut self, steps: u32, undo: bool, dry_run: bool) -> Result<Response> {
-        let (mut project, history, moved) = self.stepped(steps, undo)?;
+    fn step_history(
+        &mut self,
+        steps: u32,
+        undo: bool,
+        dry_run: bool,
+        env: &dyn Env,
+    ) -> Result<Response> {
+        let (mut project, history, moved, pg_ops) = self.stepped(steps, undo)?;
         let changes = diff(&self.project, &project);
         let (u, _) = self.history_counts();
         let at = if undo {
@@ -1394,6 +1589,7 @@ impl Editor {
                 warnings: Vec::new(),
             });
         }
+        env.apply_powergrades_deltas(&pg_ops)?;
         project.rev = self.project.rev + 1;
         project.edited = Some(now_ms());
         self.project = project;
@@ -1722,6 +1918,16 @@ pub(crate) fn climb(
     last: usize,
     moved: &mut Vec<Moved>,
 ) -> Result<usize> {
+    climb_with_pg(chain, project, last, moved, None)
+}
+
+fn climb_with_pg(
+    chain: &[(usize, Vec<Entry>)],
+    project: &mut Project,
+    last: usize,
+    moved: &mut Vec<Moved>,
+    mut pg_ops: Option<&mut Vec<(crate::model::PowerGradesDelta, bool)>>,
+) -> Result<usize> {
     let fits = |e: String| Error::internal(format!("the undo history doesn't fit: {e}"));
     let mut at = chain.first().map_or(0, |c| c.0);
     let mut placed: &[Entry] = &[];
@@ -1729,6 +1935,9 @@ pub(crate) fn climb(
         if k > 0 {
             for e in placed[*inner..].iter().rev() {
                 undo_step(project, &e.change, false).map_err(fits)?;
+                if let (Some(pg), Some(dst)) = (&e.powergrades, pg_ops.as_deref_mut()) {
+                    dst.push(((**pg).clone(), false));
+                }
             }
             if placed.len() > *inner {
                 moved.push(Moved::Undo((placed.len() - inner) as u32));
@@ -1741,6 +1950,9 @@ pub(crate) fn climb(
         };
         for e in &entries[..take] {
             undo_step(project, &e.change, true).map_err(fits)?;
+            if let (Some(pg), Some(dst)) = (&e.powergrades, pg_ops.as_deref_mut()) {
+                dst.push(((**pg).clone(), true));
+            }
         }
         moved.extend(
             entries[..take]
@@ -2381,6 +2593,7 @@ fn clip_speech(
     heard: &[String],
     asked: &transcript::Asked,
     use_kept: Reuse,
+    mut speakers_out: Option<&mut crate::model::Speakers>,
 ) -> Result<(Speech, Vec<Value>, Vec<String>)> {
     let fps = p.fps();
     let mut speech = Speech {
@@ -2396,6 +2609,7 @@ fn clip_speech(
         sound_db: asked.level(),
         speakers: None,
         speakers_by: None,
+        signatures: Default::default(),
         notes: Vec::new(),
     };
     let mut clips = Vec::new();
@@ -2479,6 +2693,26 @@ fn clip_speech(
             kept[i] = Some(s);
         }
     }
+    if asked.speakers
+        && let Some(sp) = speakers_out.as_deref_mut()
+    {
+        let targets: std::collections::BTreeSet<String> =
+            files.iter().map(|(m, _)| m.id.clone()).collect();
+        let opts = MatchOptions {
+            target: Some(&targets),
+            threshold: crate::voices::MATCH_THRESHOLD,
+            known: true,
+            clips: true,
+            replace: false,
+            download: asked.download,
+        };
+        if let Err(e) = match_project_voices(p, sp, env, &opts) {
+            speech
+                .warnings
+                .push(format!("voice matching skipped: {}", e.message));
+        }
+    }
+    let resolved_speakers = speakers_out.as_deref().unwrap_or(&p.speakers);
     let mut media = Vec::new();
     let mut devices: Vec<String> = Vec::new();
     let mut models: Vec<String> = Vec::new();
@@ -2535,7 +2769,7 @@ fn clip_speech(
             let middle = (start + end) / 2;
             if (a..b).contains(&middle) {
                 let w = &timed[i];
-                let person = p.speakers.word(&m.id, stream, said.speakers.as_deref(), w);
+                let person = resolved_speakers.word(&m.id, stream, said.speakers.as_deref(), w);
                 placed.push(Placed {
                     track,
                     clip: c.id.clone(),
@@ -2891,6 +3125,62 @@ pub fn resolve_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<S
     p.clip(r)
         .map(|c| c.id.clone())
         .ok_or_else(|| Error::not_found(format!("no clip {r}")))
+}
+
+fn resolve_follow_set(
+    p: &Project,
+    s: &crate::request::PathFollowSet,
+    playhead: Option<i64>,
+) -> Result<ops::motion::PathFollowPatch> {
+    let clip = s
+        .clip
+        .as_ref()
+        .map(|c| resolve_clip(p, c, playhead))
+        .transpose()?;
+    let reference = s
+        .reference
+        .as_ref()
+        .map(|o| o.as_ref().map(|t| resolve(p, t, playhead)).transpose())
+        .transpose()?;
+    Ok(ops::motion::PathFollowPatch {
+        on: s.on,
+        clip,
+        node: s.node.clone(),
+        pattern: s.pattern,
+        position: s.position,
+        scale: s.scale,
+        rotation: s.rotation,
+        relative: s.relative,
+        offset: s.offset,
+        reference,
+    })
+}
+
+fn resolve_mask_set(
+    p: &Project,
+    m: &crate::request::EffectMaskSet,
+    playhead: Option<i64>,
+) -> Result<ops::motion::EffectMaskPatch> {
+    let follow = m
+        .follow
+        .as_ref()
+        .map(|o| {
+            o.as_deref()
+                .map(|s| resolve_follow_set(p, s, playhead))
+                .transpose()
+        })
+        .transpose()?;
+    Ok(ops::motion::EffectMaskPatch {
+        on: m.on,
+        shape: m.shape,
+        center: m.center,
+        size: m.size,
+        points: m.points.clone(),
+        rotation: m.rotation,
+        soft: m.soft,
+        invert: m.invert,
+        follow,
+    })
 }
 
 pub fn resolve_any_clip(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<String> {
@@ -3907,8 +4197,27 @@ fn need_timeline(p: &mut Project) -> Result<()> {
     Ok(())
 }
 
+fn uses_powergrades(request: &Request) -> bool {
+    match request {
+        Request::GalleryGrab { .. }
+        | Request::GalleryLabel { .. }
+        | Request::GalleryMemoryCopy { .. }
+        | Request::GalleryMemoryToStill { .. }
+        | Request::GalleryRemove { .. }
+        | Request::GalleryMove { .. }
+        | Request::GalleryAlbumAdd { .. }
+        | Request::GalleryAlbumRename { .. }
+        | Request::GalleryAlbumRemove { .. }
+        | Request::GalleryApply { .. }
+        | Request::GalleryAppend { .. } => true,
+        Request::Apply { commands, .. } => commands.iter().any(uses_powergrades),
+        _ => false,
+    }
+}
+
 fn batch(
     p: &mut Project,
+    pg: &mut crate::model::PowerGrades,
     commands: &[Request],
     env: &dyn Env,
     playhead: Option<i64>,
@@ -3940,8 +4249,8 @@ fn batch(
                 labels.push(label_of(cmd, p, playhead));
             }
             ops::grade_versions::stores_filled(p);
-            let r =
-                mutate(p, cmd, env, playhead, dry_run).and_then(|v| need_timeline(p).map(|()| v));
+            let r = mutate(p, pg, cmd, env, playhead, dry_run)
+                .and_then(|v| need_timeline(p).map(|()| v));
             ops::nested::ends_kept(p);
             ops::nested::synced(p);
             r
@@ -3959,24 +4268,31 @@ fn batch(
 }
 
 pub fn trimmed(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
-    let one = |q: &mut Project, r: &Request| match r {
+    let mut pg = match uses_powergrades(request) {
+        true => env.load_powergrades()?,
+        false => crate::model::PowerGrades::default(),
+    };
+    let one = |q: &mut Project, pg: &mut crate::model::PowerGrades, r: &Request| match r {
         Request::EditTrim { .. }
         | Request::EditRoll { .. }
         | Request::EditAudioRoll { .. }
         | Request::EditSlip { .. }
-        | Request::EditSlide { .. } => mutate(q, r, env, None, true).map(drop),
+        | Request::EditSlide { .. } => mutate(q, pg, r, env, None, true).map(drop),
         _ => Err(Error::usage(format!("{} is not a trim", r.method()))),
     };
     let mut q = p.clone();
     match request {
-        Request::Apply { commands, .. } => commands.iter().try_for_each(|r| one(&mut q, r))?,
-        r => one(&mut q, r)?,
+        Request::Apply { commands, .. } => {
+            commands.iter().try_for_each(|r| one(&mut q, &mut pg, r))?
+        }
+        r => one(&mut q, &mut pg, r)?,
     }
     Ok(q)
 }
 
 fn mutate(
     p: &mut Project,
+    pg: &mut crate::model::PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
@@ -3990,7 +4306,7 @@ fn mutate(
         true => None,
         false => ops::layers::swap_in(p, request)?,
     };
-    let out = edited(p, request, env, playhead, dry_run);
+    let out = edited(p, pg, request, env, playhead, dry_run);
     if let Some(s) = swapped {
         ops::layers::swap_out(p, s);
     }
@@ -4003,6 +4319,7 @@ fn mutate(
 
 fn edited(
     p: &mut Project,
+    pg: &mut crate::model::PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
@@ -6794,12 +7111,21 @@ fn edited(
             at,
             dynamic_zoom,
             stabilization,
+            follow,
         } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             let at = match at {
                 Some(t) => Some(resolve(p, t, playhead)?),
                 None => playhead,
             };
+            let follow = follow
+                .as_ref()
+                .map(|o| {
+                    o.as_deref()
+                        .map(|s| resolve_follow_set(p, s, playhead))
+                        .transpose()
+                })
+                .transpose()?;
             let change = ops::picture::PictureChange {
                 dynamic_zoom: *dynamic_zoom,
                 stabilization: *stabilization,
@@ -6828,6 +7154,7 @@ fn edited(
                 composite_mode: *composite_mode,
                 opacity: *opacity,
                 scaling: *scaling,
+                follow,
             };
             ops::picture::set(p, &ids, &change, at)?;
             Value::Null
@@ -6987,16 +7314,29 @@ fn edited(
             node,
             at,
             place,
+            places,
+            op,
         } => {
-            if !place.iter().all(|v| (0.0..=1.0).contains(v)) {
+            let mut pts = Vec::new();
+            if let Some(p0) = place {
+                pts.push(*p0);
+            }
+            pts.extend_from_slice(places);
+            if pts.is_empty() {
+                return Err(Error::usage("give `place` or `places`"));
+            }
+            if !pts
+                .iter()
+                .all(|pt| pt.iter().all(|v| (0.0..=1.0).contains(v)))
+            {
                 return Err(Error::usage("`place` is from 0 to 1 across and down"));
             }
             let of = grade_of(p, clip, (false, *layer, *group), playhead)?;
             let n = node.unwrap_or(1);
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             let plan = pick_plan(p, &of, n, at)?;
-            let color = env.picked_color(&plan, *place)?;
-            ops::grade::qualifier_pick(p, &of, (n, at), color)?;
+            let colors = env.picked_colors(&plan, &pts)?;
+            ops::grade::qualifier_pick(p, &of, (n, at), *op, pts, &colors)?;
             Value::Null
         }
         Request::GradeAdd {
@@ -7028,12 +7368,15 @@ fn edited(
             })?;
             need_timeline(p)?;
             ops::gallery::open_timeline(p)?;
-            let to = match (album, memory) {
+            let (to, to_pg) = match (album, memory) {
                 (Some(_), Some(_)) => {
                     return Err(Error::usage("give `album` or `memory`, not both"));
                 }
-                (_, Some(m)) => Holder::Memory(ops::gallery::memory_slot(*m)?),
-                (a, None) => Holder::Album(ops::gallery::album_of(p, a.as_deref())?),
+                (_, Some(m)) => (Holder::Memory(ops::gallery::memory_slot(*m)?), false),
+                (a, None) => {
+                    let (id, is_pg) = ops::gallery::album_of(p, pg, a.as_deref())?;
+                    (Holder::Album(id), is_pg)
+                }
             };
             let clip = ops::gallery::graded_clip(p, t)?;
             if grade.group().is_some() {
@@ -7041,15 +7384,31 @@ fn edited(
             }
             let plan = still_plan(p, t)?;
             let picture = env.still(&plan, dry_run)?;
-            ops::gallery::grab(p, (&clip, t, *grade), (to, picture))?
+            if to_pg && !dry_run {
+                env.copy_still(&env.stills_dir(), &env.powergrades_dir(), &picture)?;
+            }
+            ops::gallery::grab(p, pg, (&clip, t, *grade), (to, picture))?
         }
         Request::GalleryLabel { still, label } => {
-            ops::gallery::label(p, still, label)?;
+            ops::gallery::label(p, pg, still, label)?;
             Value::Null
         }
         Request::GalleryMemoryCopy { still, memory } => {
-            ops::gallery::copy_to_memory(p, still, *memory)?;
+            if let Some(pic) = ops::gallery::copy_to_memory(p, pg, still, *memory)?
+                && !dry_run
+            {
+                env.copy_still(&env.powergrades_dir(), &env.stills_dir(), &pic)?;
+            }
             Value::Null
+        }
+        Request::GalleryMemoryToStill { memory, album } => {
+            let (out, copy_pic) = ops::gallery::copy_from_memory(p, pg, *memory, album.as_deref())?;
+            if let Some(pic) = copy_pic
+                && !dry_run
+            {
+                env.copy_still(&env.stills_dir(), &env.powergrades_dir(), &pic)?;
+            }
+            out
         }
         Request::GalleryMemoryClear { memory } => {
             ops::gallery::clear_memory(p, *memory)?;
@@ -7080,18 +7439,27 @@ fn edited(
             Value::Null
         }
         Request::GalleryRemove { stills } => {
-            ops::gallery::remove(p, &stills.to_vec())?;
+            ops::gallery::remove(p, pg, &stills.to_vec())?;
             Value::Null
         }
         Request::GalleryMove { stills, album } => {
-            ops::gallery::move_stills(p, &stills.to_vec(), album)?;
-            Value::Null
+            let (copied, moved) = ops::gallery::move_stills(p, pg, &stills.to_vec(), album)?;
+            if !dry_run {
+                let (sd, pd) = (env.stills_dir(), env.powergrades_dir());
+                for (to_pg, pic) in copied {
+                    match to_pg {
+                        true => env.copy_still(&sd, &pd, &pic)?,
+                        false => env.copy_still(&pd, &sd, &pic)?,
+                    }
+                }
+            }
+            json!({ "moved": moved })
         }
-        Request::GalleryAlbumAdd { name } => {
-            json!({ "album": ops::gallery::add_album(p, name.as_deref())? })
+        Request::GalleryAlbumAdd { name, kind } => {
+            json!({ "album": ops::gallery::add_album(p, pg, *kind, name.as_deref())? })
         }
         Request::GalleryAlbumRename { album, name } => {
-            ops::gallery::rename_album(p, album, name)?;
+            ops::gallery::rename_album(p, pg, album, name)?;
             Value::Null
         }
         Request::ColorGroupAdd { clips, name } => {
@@ -7228,7 +7596,7 @@ fn edited(
             Value::Null
         }
         Request::GalleryAlbumRemove { album } => {
-            ops::gallery::remove_album(p, album)?;
+            ops::gallery::remove_album(p, pg, album)?;
             Value::Null
         }
         Request::GalleryApply {
@@ -7240,7 +7608,7 @@ fn edited(
         } => {
             let (keys, at) = gallery_keys(p, *keyframes, at.as_ref(), playhead)?;
             let ids = gallery_targets(p, clips.as_ref(), *grade, (at, playhead))?;
-            ops::gallery::apply(p, still, (*grade, &ids), (keys, at))?;
+            ops::gallery::apply(p, pg, still, (*grade, &ids), (keys, at))?;
             Value::Null
         }
         Request::GalleryAppend {
@@ -7277,7 +7645,7 @@ fn edited(
                 Some(side) => ops::color_groups::grades_of(p, &ids, side)?,
                 None => ids.into_iter().map(|id| GradeOf::Clip(id, layer)).collect(),
             };
-            ops::gallery::append(p, still, &to)?;
+            ops::gallery::append(p, pg, still, &to)?;
             Value::Null
         }
         Request::GradeRemove {
@@ -7413,8 +7781,53 @@ fn edited(
             prior,
             grade,
             clips,
+            level,
+            exact,
         } => {
             let at = || playhead.ok_or_else(|| Error::usage("give `clips`: there is no playhead"));
+            if *exact {
+                if from.is_some() || prior.is_some() {
+                    return Err(Error::usage(
+                        "give `grade` with `exact`, not `from` or `prior`",
+                    ));
+                }
+                let g = grade
+                    .as_ref()
+                    .ok_or_else(|| Error::usage("give `grade` with `exact`"))?;
+                match level {
+                    crate::request::GradeLevel::Timeline => {
+                        if clips.is_some() {
+                            return Err(Error::usage("give `clips` or `timeline`, not both"));
+                        }
+                        ops::grade::store(p, &ops::grade::GradeOf::Timeline, g)?;
+                        return Ok(json!({ "clips": [] }));
+                    }
+                    l if l.group().is_some() => {
+                        let side = l.group().expect("checked");
+                        let to = match clips {
+                            Some(refs) => resolve_clips(p, &refs.to_vec(), playhead)?,
+                            None => vec![ops::gallery::graded_clip(p, at()?)?],
+                        };
+                        for of in ops::color_groups::grades_of(p, &to, side)? {
+                            ops::grade::store(p, &of, g)?;
+                        }
+                        return Ok(json!({ "clips": to }));
+                    }
+                    _ => {
+                        let to = match clips {
+                            Some(refs) => resolve_clips(p, &refs.to_vec(), playhead)?,
+                            None => vec![ops::gallery::graded_clip(p, at()?)?],
+                        };
+                        for clip in &to {
+                            ops::grade::put_whole(p, clip, g.clone())?;
+                        }
+                        return Ok(json!({ "clips": to }));
+                    }
+                }
+            }
+            if *level != crate::request::GradeLevel::Clip {
+                return Err(Error::usage("`level` requires `exact`"));
+            }
             let (given, to) = match (prior, clips) {
                 (Some(_), Some(_)) => {
                     return Err(Error::usage("give `prior` or `clips`, not both"));
@@ -7658,11 +8071,20 @@ fn edited(
             inner,
             outer,
             auto_key,
+            follow,
             at,
             frame_mode,
         } => {
             let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
+            let follow = follow
+                .as_ref()
+                .map(|o| {
+                    o.as_deref()
+                        .map(|s| resolve_follow_set(p, s, playhead))
+                        .transpose()
+                })
+                .transpose()?;
             let change = ops::grade_windows::WindowChange {
                 on: *on,
                 name: name.clone(),
@@ -7681,6 +8103,7 @@ fn edited(
                 inner: inner.clone(),
                 outer: outer.clone(),
                 auto_key: *auto_key,
+                follow,
             };
             match frame_mode {
                 true => ops::grade_windows::set_frame(p, &of, (*node, *window), &change, at)?,
@@ -7842,7 +8265,16 @@ fn edited(
                 Some(t) => Some(resolve(p, t, playhead)?),
                 None => playhead,
             };
-            ops::effect::set(p, &id, *effect, change, at)?;
+            let mask = change
+                .mask
+                .as_ref()
+                .map(|o| {
+                    o.as_deref()
+                        .map(|m| resolve_mask_set(p, m, playhead))
+                        .transpose()
+                })
+                .transpose()?;
+            ops::effect::set(p, &id, *effect, change, mask.as_ref(), at)?;
             Value::Null
         }
         Request::EffectsKey {
@@ -8259,17 +8691,83 @@ fn edited(
             };
             let (speech, media, people) = match from {
                 HearFrom::Media | HearFrom::Transcript => {
-                    let (s, media, people) =
-                        clip_speech(p, env, (a, b), &heard, &asked, reuse(from))?;
+                    let mut sp = p.speakers.clone();
+                    let (s, media, people) = clip_speech(
+                        p,
+                        env,
+                        (a, b),
+                        &heard,
+                        &asked,
+                        reuse(from),
+                        asked.speakers.then_some(&mut sp),
+                    )?;
+                    if asked.speakers {
+                        p.speakers = sp;
+                    }
                     (Arc::new(s), json!(media), people)
                 }
                 HearFrom::Mix => {
                     upload_check(&asked, &[((b - a) as f64 / p.fps().as_f64(), 1)], "The mix")?;
                     let s = env.transcribe(&sound_plan(p, a, b, &heard)?, &asked)?;
                     let people = match &s.speakers {
-                        Some(run) => (1..=transcript::speaker_count(&s.said))
-                            .map(|n| crate::speakers::heard_person(run, n))
-                            .collect(),
+                        Some(run) => {
+                            let count = transcript::speaker_count(&s.said);
+                            let mut names: Vec<String> = (1..=count)
+                                .map(|n| crate::speakers::heard_person(run, n))
+                                .collect();
+                            if !s.signatures.is_empty()
+                                && let Ok(lib) = env.known_voices()
+                            {
+                                let known: Vec<_> = lib
+                                    .voices
+                                    .iter()
+                                    .filter_map(|kv| Some((kv, kv.centroid()?)))
+                                    .collect();
+                                let signed: Vec<(u32, &crate::voices::Signature)> =
+                                    s.signatures.iter().map(|(&n, sig)| (n, sig)).collect();
+                                if !known.is_empty() && !signed.is_empty() {
+                                    let mut scores = vec![vec![0.0f32; known.len()]; signed.len()];
+                                    for (r, (_, sig)) in signed.iter().enumerate() {
+                                        for (c, (kv, vec)) in known.iter().enumerate() {
+                                            if sig.model == kv.model {
+                                                scores[r][c] =
+                                                    crate::voices::cosine(&sig.vector, vec);
+                                            }
+                                        }
+                                    }
+                                    for (r, c, _) in crate::voices::best_assignment(
+                                        &scores,
+                                        crate::voices::MATCH_THRESHOLD,
+                                    ) {
+                                        let spk = signed[r].0 as usize;
+                                        let kv = known[c].0;
+                                        let person = p
+                                            .speakers
+                                            .names
+                                            .iter()
+                                            .find(|(_, n)| n.eq_ignore_ascii_case(&kv.name))
+                                            .map(|(k, _)| k.clone())
+                                            .unwrap_or_else(|| crate::voices::known_person(&kv.id));
+                                        p.speakers
+                                            .names
+                                            .entry(person.clone())
+                                            .or_insert_with(|| kv.name.clone());
+                                        if let Some(color) = &kv.color {
+                                            p.speakers
+                                                .colors
+                                                .entry(person.clone())
+                                                .or_insert_with(|| color.clone());
+                                        }
+                                        if let Some(slot) =
+                                            spk.checked_sub(1).and_then(|i| names.get_mut(i))
+                                        {
+                                            *slot = person;
+                                        }
+                                    }
+                                }
+                            }
+                            names
+                        }
                         None => Vec::new(),
                     };
                     (s, Value::Null, people)
@@ -8439,7 +8937,8 @@ fn edited(
             let from = hearing(*hear, &asked)?;
             let (speech, media) = match from {
                 HearFrom::Media | HearFrom::Transcript => {
-                    let (s, media, _) = clip_speech(p, env, (a, b), &heard, &asked, reuse(from))?;
+                    let (s, media, _) =
+                        clip_speech(p, env, (a, b), &heard, &asked, reuse(from), None)?;
                     (Arc::new(s), json!(media))
                 }
                 HearFrom::Mix => (
@@ -8628,7 +9127,7 @@ fn edited(
             fill_contents(p, &made, env, at, &mut seen, &mut warnings);
             json!({ "clips": made, "warnings": warnings })
         }
-        Request::Apply { commands, .. } => batch(p, commands, env, playhead, dry_run, None)?,
+        Request::Apply { commands, .. } => batch(p, pg, commands, env, playhead, dry_run, None)?,
         Request::SpeakersSet {
             person,
             name,
@@ -8742,6 +9241,103 @@ fn edited(
                 person: person.to_string(),
             });
             json!({ "media": media, "stream": stream, "start": start, "end": end, "person": person })
+        }
+        Request::SpeakersMatch {
+            media,
+            threshold,
+            known,
+            clips,
+            replace,
+            download,
+        } => {
+            let threshold = threshold.unwrap_or(crate::voices::MATCH_THRESHOLD);
+            if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
+                return Err(Error::usage("threshold: a number from 0 to 1"));
+            }
+            let target = match media {
+                Some(list) => {
+                    let mut set = std::collections::BTreeSet::new();
+                    for id in list.to_vec() {
+                        pool_item(p, &id)?;
+                        set.insert(id);
+                    }
+                    Some(set)
+                }
+                None => None,
+            };
+            let mut sp = p.speakers.clone();
+            let opts = MatchOptions {
+                target: target.as_ref(),
+                threshold,
+                known: *known,
+                clips: *clips,
+                replace: *replace,
+                download: *download,
+            };
+            let (report, signed) = match_project_voices(p, &mut sp, env, &opts)?;
+            p.speakers = sp;
+            let cues = relink_cues(p, &report.relinked);
+            json!({
+                "known": report.known,
+                "matched": report.matched,
+                "cues": cues,
+                "signed": signed,
+                "threshold": threshold,
+            })
+        }
+        Request::SpeakersReset {} => {
+            let names = p.speakers.names.len();
+            let links = p.speakers.links.len();
+            let assigned = p.speakers.assigned.len();
+            let colors = p.speakers.colors.len();
+            p.speakers = Default::default();
+            json!({
+                "names": names,
+                "links": links,
+                "assigned": assigned,
+                "colors": colors,
+            })
+        }
+        Request::MediaTranscribe {
+            media,
+            stream,
+            model,
+            model_file,
+            vad_file,
+            language,
+            download,
+            find,
+            sound_db,
+            again,
+            speakers,
+            speaker_model,
+            send,
+            xai,
+            google,
+        } => {
+            let mut sp = p.speakers.clone();
+            let ask = MediaTranscribeParams {
+                media,
+                stream: *stream,
+                again: *again,
+                asked: transcript::Asked {
+                    model: model.unwrap_or_default(),
+                    model_file: model_file.clone(),
+                    vad_file: vad_file.clone(),
+                    language: language.clone(),
+                    download: *download,
+                    find: *find,
+                    sound_db: *sound_db,
+                    speakers: *speakers,
+                    speaker_model: *speaker_model,
+                    send: *send,
+                    xai: xai.clone(),
+                    google: google.clone(),
+                },
+            };
+            let out = run_media_transcribe(p, Some(&mut sp), env, &ask)?;
+            p.speakers = sp;
+            out
         }
         queued if queued.in_queue() => ops::render::change(p, queued)?,
         other => {
@@ -9920,6 +10516,12 @@ fn place_imported(
         }
     }
     ops::linked::link_blocks(p, &clips);
+    let renamed_follows: HashMap<String, String> = t
+        .clips
+        .iter()
+        .filter_map(|c| Some((c.id.clone()?, made.get(&c.key)?.0.clone())))
+        .collect();
+    ops::motion::remap_follows(p, &clips, t.grade.is_some(), &renamed_follows);
     if !t.has_audio_tracks {
         let pictures: Vec<String> = clips
             .iter()
@@ -10993,12 +11595,16 @@ pub fn models_after(
     playhead: Option<i64>,
 ) -> Result<Models> {
     let mut working = p.clone();
+    let mut pg = match uses_powergrades(request) {
+        true => env.load_powergrades()?,
+        false => crate::model::PowerGrades::default(),
+    };
     match request {
         Request::Apply { commands, .. } => {
-            batch(&mut working, commands, env, playhead, true, None)?;
+            batch(&mut working, &mut pg, commands, env, playhead, true, None)?;
         }
         _ => {
-            mutate(&mut working, request, env, playhead, true)?;
+            mutate(&mut working, &mut pg, request, env, playhead, true)?;
         }
     }
     let (retimes, upscalers) = models_used(p);
@@ -11176,7 +11782,7 @@ fn pick_plan(p: &Project, of: &ops::grade::GradeOf, n: u32, at: Option<i64>) -> 
     node_input_plan(p, of, (n, at, reads), |c, q| {
         if q.mode == crate::model::QualifierMode::Hsl {
             return Err(Error::invalid(format!(
-                "node {n} has the HSL qualifier: the picker works in RGB and LUM"
+                "node {n} has the HSL qualifier: the picker works in RGB, LUM and 3D"
             )));
         }
         *c = crate::model::Corrector::default();
@@ -11230,7 +11836,7 @@ fn node_input_plan(
     if d.locked {
         return Err(ops::grade::locked(n));
     }
-    let q = d.qualifier;
+    let q = d.qualifier.clone();
     match &mut d.tool {
         crate::model::GradeTool::Corrector(c) => reset(c, &q)?,
         _ => return Err(Error::invalid(format!("node {n} is a mixer"))),
@@ -13915,8 +14521,14 @@ pub fn query(
             let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
             ops::grade::get(p, &of, at)?
         }
-        Request::GalleryGet {} => ops::gallery::get(p, &env.stills_dir()),
-        Request::GalleryAlbumList {} => ops::gallery::albums(p),
+        Request::GalleryGet {} => {
+            let pg = env.load_powergrades()?;
+            ops::gallery::get(p, &pg, &env.stills_dir(), &env.powergrades_dir())
+        }
+        Request::GalleryAlbumList {} => {
+            let pg = env.load_powergrades()?;
+            ops::gallery::albums(p, &pg)
+        }
         Request::ColorGroupGet {} => ops::color_groups::get(p),
         Request::GalleryMemoryList {} => ops::gallery::memories(p, &env.stills_dir()),
         Request::PictureGet { clip } => {
@@ -14048,104 +14660,26 @@ pub fn query(
             xai,
             google,
         } => {
-            let asked = transcript::Asked {
-                model: model.unwrap_or_default(),
-                model_file: model_file.clone(),
-                vad_file: vad_file.clone(),
-                language: language.clone(),
-                download: *download,
-                find: *find,
-                sound_db: *sound_db,
-                speakers: *speakers,
-                speaker_model: *speaker_model,
-                send: *send,
-                xai: xai.clone(),
-                google: google.clone(),
+            let ask = MediaTranscribeParams {
+                media,
+                stream: *stream,
+                again: *again,
+                asked: transcript::Asked {
+                    model: model.unwrap_or_default(),
+                    model_file: model_file.clone(),
+                    vad_file: vad_file.clone(),
+                    language: language.clone(),
+                    download: *download,
+                    find: *find,
+                    sound_db: *sound_db,
+                    speakers: *speakers,
+                    speaker_model: *speaker_model,
+                    send: *send,
+                    xai: xai.clone(),
+                    google: google.clone(),
+                },
             };
-            if model_file.is_none() && !asked.model.times_words() {
-                return Err(Error::invalid(format!(
-                    "{} doesn't time each word, and Transcribe Audio keeps only words \
-                     with their times: use parakeet-ultra",
-                    serde_json::to_value(asked.model)
-                        .ok()
-                        .and_then(|v| v.as_str().map(String::from))
-                        .unwrap_or_default()
-                )));
-            }
-            let mut out = Vec::new();
-            let mut warnings = Vec::new();
-            let mut files = Vec::new();
-            let mut notes: Vec<String> = Vec::new();
-            for id in media.to_vec() {
-                let m = p
-                    .pooled(&id)
-                    .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
-                match m.info.audio.len() {
-                    0 => return Err(Error::invalid(format!("{id} has no sound"))),
-                    n if *stream as usize >= n => {
-                        return Err(Error::invalid(format!(
-                            "{id} has {n} sound stream(s), counted from 0"
-                        )));
-                    }
-                    _ => {}
-                }
-                files.push(m);
-            }
-            let mut heard: Vec<Option<Arc<Speech>>> = files
-                .iter()
-                .map(|m| match *again {
-                    true => Ok(None),
-                    false => transcripts::made(env, m, *stream, &asked),
-                })
-                .collect::<Result<_>>()?;
-            if asked.model.paid() && asked.speakers && heard.iter().any(Option::is_none) {
-                heard.iter_mut().for_each(|h| *h = None);
-            }
-            let missing: Vec<usize> = (0..files.len()).filter(|&i| heard[i].is_none()).collect();
-            if !missing.is_empty() {
-                let channels = missing
-                    .iter()
-                    .map(|&i| {
-                        transcript::channels_of(asked.model, asked.xai.as_ref(), files[i], *stream)
-                            .map_err(Error::invalid)
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                let sent: Vec<(f64, u16)> = missing
-                    .iter()
-                    .zip(&channels)
-                    .map(|(&i, &c)| (sound_secs(files[i], *stream), c))
-                    .collect();
-                upload_check(&asked, &sent, &file_count(missing.len()))?;
-                let plans = missing
-                    .iter()
-                    .zip(&channels)
-                    .map(|(&i, &c)| media_sound_plan(p, files[i], *stream, c))
-                    .collect::<Result<Vec<_>>>()?;
-                let asking: Vec<_> = missing
-                    .iter()
-                    .zip(&plans)
-                    .map(|(&i, plan)| (files[i], *stream, plan))
-                    .collect();
-                for (&i, s) in missing.iter().zip(env.transcribe_files(&asking, &asked)?) {
-                    heard[i] = Some(s);
-                }
-            }
-            for (m, speech) in files.iter().zip(heard) {
-                let Some(speech) = speech else { continue };
-                let id = &m.id;
-                let mut v = transcript_json(*stream, &speech);
-                v["media"] = json!(id);
-                v["device"] = json!(speech.device);
-                v["warnings"] = json!(speech.warnings);
-                warnings.extend(speech.warnings.iter().map(|w| format!("{}: {w}", m.name)));
-                for n in &speech.notes {
-                    if !notes.contains(n) {
-                        notes.push(n.clone());
-                    }
-                }
-                out.push(v);
-            }
-            json!({ "media": out, "warnings": warnings, "notes": notes })
+            run_media_transcribe(p, None, env, &ask)?
         }
         Request::AnalyzeWords {
             media,
@@ -14591,14 +15125,180 @@ pub fn query(
         | Request::EncodersList { .. }
         | Request::DecodersList {}
         | Request::ViewerGuides { .. }
-        | Request::ViewerScopes { .. } => {
+        | Request::ViewerScopes { .. }
+        | Request::VoicesList {}
+        | Request::VoicesRename { .. }
+        | Request::VoicesRemove { .. } => {
             return Err(Error::internal(format!(
                 "{} is answered by the session, not the editor",
                 request.method()
             )));
         }
+        Request::VoicesSave {
+            person,
+            media,
+            stream,
+            speaker,
+            start,
+            end,
+            voice,
+            name,
+            color,
+            download,
+        } => {
+            let color_checked = match color.as_deref().map(str::trim) {
+                None => None,
+                Some("") => Some(String::new()),
+                Some(c) => {
+                    Some(ops::subtitles::checked_color(Some(c), "voice's")?.unwrap_or_default())
+                }
+            };
+            let (sample, fallback_name, fallback_color) = match (person, media) {
+                (Some(who), None) => {
+                    let key = p.speakers.key_for(who);
+                    if key.is_empty() {
+                        return Err(Error::usage("person: name a person from speakers.list"));
+                    }
+                    let mut sigs: Vec<(f64, Vec<f32>)> = Vec::new();
+                    let mut sources: Vec<String> = Vec::new();
+                    for m in &p.media {
+                        for a in &m.info.audio {
+                            let Some(chosen) = transcripts::read(env, m, a.index)? else {
+                                continue;
+                            };
+                            let speech = &chosen.speech;
+                            let Some(run) = &speech.speakers else {
+                                continue;
+                            };
+                            let mut matching = Vec::new();
+                            for n in 1..=transcript::speaker_count(&speech.said) {
+                                let v = crate::speakers::voice(&m.id, a.index, n);
+                                let resolved = p
+                                    .speakers
+                                    .links
+                                    .get(&v)
+                                    .cloned()
+                                    .unwrap_or_else(|| crate::speakers::heard_person(run, n));
+                                if resolved == key {
+                                    matching.push(n);
+                                }
+                            }
+                            if matching.is_empty() {
+                                continue;
+                            }
+                            let extracted =
+                                signatures_of_speech(p, env, m, a.index, speech, *download)?;
+                            for n in matching {
+                                if let Some(sig) = extracted.get(&n) {
+                                    sigs.push((sig.secs, sig.vector.clone()));
+                                    if !sources.contains(&m.name) {
+                                        sources.push(m.name.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let items: Vec<(f64, &[f32])> =
+                        sigs.iter().map(|(s, v)| (*s, v.as_slice())).collect();
+                    let Some(vector) = crate::voices::centroid(&items) else {
+                        return Err(Error::invalid(format!(
+                            "no clean speech found for {} to make a voice signature",
+                            p.speakers.name(&key)
+                        )));
+                    };
+                    let secs: f64 = sigs.iter().map(|(s, _)| *s).sum();
+                    (
+                        crate::voices::VoiceSample {
+                            secs,
+                            vector,
+                            source: (!sources.is_empty()).then(|| sources.join(", ")),
+                        },
+                        p.speakers.names.get(&key).cloned(),
+                        p.speakers.colors.get(&key).cloned(),
+                    )
+                }
+                (None, Some(id)) => {
+                    let m = pool_item(p, id)?;
+                    if *stream as usize >= m.info.audio.len() {
+                        return Err(Error::invalid(format!(
+                            "{id} has {} sound stream(s), counted from 0",
+                            m.info.audio.len()
+                        )));
+                    }
+                    let sample = match (speaker, start, end) {
+                        (Some(n), None, None) => {
+                            let chosen = transcripts::read(env, m, *stream)?.ok_or_else(|| {
+                                Error::invalid(format!(
+                                    "{id} has no transcript: transcribe it first"
+                                ))
+                            })?;
+                            let extracted = signatures_of_speech(
+                                p,
+                                env,
+                                m,
+                                *stream,
+                                &chosen.speech,
+                                *download,
+                            )?;
+                            let sig = extracted.get(n).ok_or_else(|| {
+                                Error::invalid(format!(
+                                    "no clean speech found for speaker {n} in {id}"
+                                ))
+                            })?;
+                            crate::voices::VoiceSample {
+                                secs: sig.secs,
+                                vector: sig.vector.clone(),
+                                source: Some(m.name.clone()),
+                            }
+                        }
+                        (None, Some(a), Some(b)) => {
+                            let plan = media_sound_plan(p, m, *stream, 1)?;
+                            let sig =
+                                env.voice_span_signature(m, *stream, &plan, *a, *b, *download)?;
+                            crate::voices::VoiceSample {
+                                secs: sig.secs,
+                                vector: sig.vector,
+                                source: Some(m.name.clone()),
+                            }
+                        }
+                        _ => {
+                            return Err(Error::usage(
+                                "with media, give either speaker or both start and end",
+                            ));
+                        }
+                    };
+                    (sample, None, None)
+                }
+                _ => {
+                    return Err(Error::usage(
+                        "give either person (from speakers.list) or media",
+                    ));
+                }
+            };
+            let chosen_name = name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .or(fallback_name);
+            let chosen_color = color_checked.or(fallback_color);
+            let (saved, created, path) = env.save_known_voice(
+                voice.as_deref(),
+                chosen_name.as_deref(),
+                chosen_color,
+                sample,
+                crate::voices::MODEL,
+                dry_run,
+            )?;
+            json!({
+                "voice": known_voice_json(&saved),
+                "created": created,
+                "path": path,
+            })
+        }
         Request::SpeakersList {} => {
-            let mut people: Vec<(String, Vec<Value>, usize, usize)> = Vec::new();
+            let mut people: Vec<(String, Vec<Value>, usize, usize, bool, f64)> = Vec::new();
+            let mut counted_sigs: HashSet<(String, String, u32, u32)> = HashSet::new();
             for m in &p.media {
                 for a in &m.info.audio {
                     let Some(chosen) = transcripts::read(env, m, a.index)? else {
@@ -14613,32 +15313,48 @@ pub fn query(
                         let at = (w.start + w.end) / 2.0;
                         let person = p.speakers.person(&m.id, a.index, run, n, at);
                         let voice = json!({ "media": m.id, "stream": a.index, "speaker": n });
-                        match people.iter_mut().find(|(k, _, _, _)| *k == person) {
-                            Some((_, voices, words, _)) => {
+                        let sig = speech.signatures.get(&n);
+                        let sig_key = (person.clone(), m.id.clone(), a.index, n);
+                        let add_secs = if sig.is_some() && counted_sigs.insert(sig_key) {
+                            sig.map_or(0.0, |s| s.secs)
+                        } else {
+                            0.0
+                        };
+                        match people.iter_mut().find(|(k, ..)| *k == person) {
+                            Some((_, voices, words, _, signed, secs)) => {
                                 *words += 1;
                                 if !voices.contains(&voice) {
                                     voices.push(voice);
                                 }
+                                if sig.is_some() {
+                                    *signed = true;
+                                    *secs += add_secs;
+                                }
                             }
-                            None => people.push((person, vec![voice], 1, 0)),
+                            None => {
+                                people.push((person, vec![voice], 1, 0, sig.is_some(), add_secs))
+                            }
                         }
                     }
                 }
             }
             for c in p.subtitles.iter().flat_map(|t| t.cues.iter()) {
                 let Some(person) = &c.speaker else { continue };
-                match people.iter_mut().find(|(k, _, _, _)| k == person) {
-                    Some((_, _, _, cues)) => *cues += 1,
-                    None => people.push((person.clone(), Vec::new(), 0, 1)),
+                match people.iter_mut().find(|(k, ..)| k == person) {
+                    Some((_, _, _, cues, _, _)) => *cues += 1,
+                    None => people.push((person.clone(), Vec::new(), 0, 1, false, 0.0)),
                 }
             }
             json!({
                 "people": people
                     .into_iter()
-                    .map(|(person, voices, words, cues)| json!({
+                    .map(|(person, voices, words, cues, signed, secs)| json!({
                         "person": person,
                         "name": p.speakers.name(&person),
                         "color": p.speakers.colors.get(&person),
+                        "known_voice": crate::voices::known_id(&person),
+                        "signed": signed,
+                        "speech_secs": (secs * 10.0).round() / 10.0,
                         "voices": voices,
                         "words": words,
                         "cues": cues,
@@ -15187,7 +15903,7 @@ fn time_from_kept(p: &mut Project, env: &dyn Env, id: &str) -> Result<()> {
         xai: None,
         google: None,
     };
-    let Ok((speech, _, _)) = clip_speech(p, env, (a, b), &heard, &asked, Reuse::Made) else {
+    let Ok((speech, _, _)) = clip_speech(p, env, (a, b), &heard, &asked, Reuse::Made, None) else {
         return Ok(());
     };
     if !speech.said.is_empty() {
@@ -15276,7 +15992,8 @@ fn retime_subtitles(p: &mut Project, env: &dyn Env, r: &Retime<'_>) -> Result<Va
         let from = hearing(r.hear, &asked)?;
         let (heard, media) = match from {
             HearFrom::Media | HearFrom::Transcript => {
-                let (s, media, _) = clip_speech(p, env, (0, p.end()), &heard, &asked, reuse(from))?;
+                let (s, media, _) =
+                    clip_speech(p, env, (0, p.end()), &heard, &asked, reuse(from), None)?;
                 (Arc::new(s), json!(media))
             }
             HearFrom::Mix => (
@@ -15721,6 +16438,255 @@ fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
         v["compound_path"] = json!(ops::compound::breadcrumbs(p));
     }
     v
+}
+
+struct MediaTranscribeParams<'a> {
+    media: &'a crate::request::OneOrMany<String>,
+    stream: u32,
+    again: bool,
+    asked: transcript::Asked,
+}
+
+fn run_media_transcribe(
+    p: &Project,
+    speakers_out: Option<&mut crate::model::Speakers>,
+    env: &dyn Env,
+    params: &MediaTranscribeParams<'_>,
+) -> Result<Value> {
+    let asked = &params.asked;
+    if asked.model_file.is_none() && !asked.model.times_words() {
+        return Err(Error::invalid(format!(
+            "{} doesn't time each word, and Transcribe Audio keeps only words \
+             with their times: use parakeet-ultra",
+            serde_json::to_value(asked.model)
+                .ok()
+                .and_then(|v| v.as_str().map(String::from))
+                .unwrap_or_default()
+        )));
+    }
+    let mut out = Vec::new();
+    let mut warnings = Vec::new();
+    let mut files = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    for id in params.media.to_vec() {
+        let m = p
+            .pooled(&id)
+            .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
+        match m.info.audio.len() {
+            0 => return Err(Error::invalid(format!("{id} has no sound"))),
+            n if params.stream as usize >= n => {
+                return Err(Error::invalid(format!(
+                    "{id} has {n} sound stream(s), counted from 0"
+                )));
+            }
+            _ => {}
+        }
+        files.push(m);
+    }
+    let mut heard: Vec<Option<Arc<Speech>>> = files
+        .iter()
+        .map(|m| match params.again {
+            true => Ok(None),
+            false => transcripts::made(env, m, params.stream, asked),
+        })
+        .collect::<Result<_>>()?;
+    if asked.model.paid() && asked.speakers && heard.iter().any(Option::is_none) {
+        heard.iter_mut().for_each(|h| *h = None);
+    }
+    let missing: Vec<usize> = (0..files.len()).filter(|&i| heard[i].is_none()).collect();
+    if !missing.is_empty() {
+        let channels = missing
+            .iter()
+            .map(|&i| {
+                transcript::channels_of(asked.model, asked.xai.as_ref(), files[i], params.stream)
+                    .map_err(Error::invalid)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let sent: Vec<(f64, u16)> = missing
+            .iter()
+            .zip(&channels)
+            .map(|(&i, &c)| (sound_secs(files[i], params.stream), c))
+            .collect();
+        upload_check(asked, &sent, &file_count(missing.len()))?;
+        let plans = missing
+            .iter()
+            .zip(&channels)
+            .map(|(&i, &c)| media_sound_plan(p, files[i], params.stream, c))
+            .collect::<Result<Vec<_>>>()?;
+        let asking: Vec<_> = missing
+            .iter()
+            .zip(&plans)
+            .map(|(&i, plan)| (files[i], params.stream, plan))
+            .collect();
+        for (&i, s) in missing.iter().zip(env.transcribe_files(&asking, asked)?) {
+            heard[i] = Some(s);
+        }
+    }
+    for (m, speech) in files.iter().zip(&heard) {
+        let Some(speech) = speech else { continue };
+        let id = &m.id;
+        let mut v = transcript_json(params.stream, speech);
+        v["media"] = json!(id);
+        v["device"] = json!(speech.device);
+        v["warnings"] = json!(speech.warnings);
+        warnings.extend(speech.warnings.iter().map(|w| format!("{}: {w}", m.name)));
+        for n in &speech.notes {
+            if !notes.contains(n) {
+                notes.push(n.clone());
+            }
+        }
+        out.push(v);
+    }
+    let mut matched_known = None;
+    let mut matched_clips = None;
+    if asked.speakers
+        && let Some(sp) = speakers_out
+    {
+        let targets: std::collections::BTreeSet<String> =
+            files.iter().map(|m| m.id.clone()).collect();
+        let opts = MatchOptions {
+            target: Some(&targets),
+            threshold: crate::voices::MATCH_THRESHOLD,
+            known: true,
+            clips: true,
+            replace: false,
+            download: asked.download,
+        };
+        match match_project_voices(p, sp, env, &opts) {
+            Ok((report, _)) => {
+                matched_known = Some(report.known);
+                matched_clips = Some(report.matched);
+            }
+            Err(e) => warnings.push(format!("voice matching skipped: {}", e.message)),
+        }
+    }
+    let mut answer = json!({ "media": out, "warnings": warnings, "notes": notes });
+    if let Some(known) = matched_known {
+        answer["matched_known"] = json!(known);
+    }
+    if let Some(clips) = matched_clips {
+        answer["matched_clips"] = json!(clips);
+    }
+    Ok(answer)
+}
+
+struct MatchOptions<'a> {
+    target: Option<&'a std::collections::BTreeSet<String>>,
+    threshold: f32,
+    known: bool,
+    clips: bool,
+    replace: bool,
+    download: bool,
+}
+
+fn signatures_of_speech(
+    p: &Project,
+    env: &dyn Env,
+    m: &Media,
+    stream: u32,
+    speech: &Speech,
+    download: bool,
+) -> Result<std::collections::BTreeMap<u32, crate::voices::Signature>> {
+    if !speech.signatures.is_empty()
+        && speech
+            .signatures
+            .values()
+            .all(|s| s.model == crate::voices::MODEL)
+    {
+        return Ok(speech.signatures.clone());
+    }
+    let plan = media_sound_plan(p, m, stream, 1)?;
+    env.voice_signatures(m, stream, &plan, speech, download)
+}
+
+fn match_project_voices(
+    p: &Project,
+    speakers: &mut crate::model::Speakers,
+    env: &dyn Env,
+    opts: &MatchOptions<'_>,
+) -> Result<(crate::voices::MatchReport, usize)> {
+    let mut clips: Vec<crate::voices::ClipVoice> = Vec::new();
+    for m in &p.media {
+        for a in &m.info.audio {
+            let Some(chosen) = transcripts::read(env, m, a.index)? else {
+                continue;
+            };
+            let speech = &chosen.speech;
+            let Some(run) = &speech.speakers else {
+                continue;
+            };
+            let need_compute = opts.target.is_none_or(|t| t.contains(&m.id)) || opts.clips;
+            let sigs = if !speech.signatures.is_empty()
+                && speech
+                    .signatures
+                    .values()
+                    .all(|s| s.model == crate::voices::MODEL)
+            {
+                speech.signatures.clone()
+            } else if need_compute {
+                let plan = media_sound_plan(p, m, a.index, 1)?;
+                env.voice_signatures(m, a.index, &plan, speech, opts.download)?
+            } else {
+                continue;
+            };
+            for (speaker, signature) in sigs {
+                clips.push(crate::voices::ClipVoice {
+                    media: m.id.clone(),
+                    stream: a.index,
+                    speaker,
+                    run: run.clone(),
+                    signature,
+                });
+            }
+        }
+    }
+    let signed = clips.len();
+    let library = if opts.known {
+        env.known_voices()?
+    } else {
+        Default::default()
+    };
+    let report = crate::voices::match_speakers(
+        speakers,
+        &clips,
+        opts.target,
+        &library,
+        crate::voices::MatchConfig {
+            threshold: opts.threshold,
+            known: opts.known,
+            clips: opts.clips,
+            replace: opts.replace,
+        },
+    );
+    Ok((report, signed))
+}
+
+fn relink_cues(p: &mut Project, relinked: &[(String, String)]) -> usize {
+    let mut cues = 0;
+    for (old_person, new_person) in relinked {
+        for t in p.subtitles.iter_mut().filter(|t| !t.locked) {
+            for c in t
+                .cues
+                .iter_mut()
+                .filter(|c| c.speaker.as_deref() == Some(old_person.as_str()))
+            {
+                c.speaker = Some(new_person.clone());
+                cues += 1;
+            }
+        }
+    }
+    cues
+}
+
+pub fn known_voice_json(v: &crate::voices::KnownVoice) -> Value {
+    json!({
+        "id": v.id,
+        "name": v.name,
+        "color": v.color,
+        "model": v.model,
+        "samples": v.samples.len(),
+        "secs": (v.total_secs() * 10.0).round() / 10.0,
+    })
 }
 
 pub fn rate(num: i64, den: i64) -> Rational {

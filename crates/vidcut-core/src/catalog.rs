@@ -937,13 +937,33 @@ pub static SAM21_LARGE: Model = Model {
     price: None,
 };
 
-pub static ALL: [&Model; 21] = [
+pub const WESPEAKER_ONNX: File = File {
+    name: "wespeaker/voxceleb_CAM++_LM.onnx",
+    title: "WeSpeaker CAM++ voice signatures",
+    url: "https://huggingface.co/Wespeaker/wespeaker-voxceleb-campplus-LM/resolve/c5e01c6fcffcce160861e7e79782828320192b5c/voxceleb_CAM++_LM.onnx",
+    bytes: 29_292_449,
+    sha256: "1068e4ac3a76bb9c769e6816ef30bf89363f6e966f1d938210cb8ed4038f8e93",
+};
+
+pub static WESPEAKER: Model = Model {
+    id: "wespeaker",
+    times: None,
+    title: "WeSpeaker CAM++",
+    files: &[WESPEAKER_ONNX],
+    service: None,
+    languages: &[],
+    limits: &[],
+    price: None,
+};
+
+pub static ALL: [&Model; 22] = [
     &PARAKEET_ULTRA,
     &QWEN3_ASR,
     &WHISPER_LARGE_V3,
     &SILERO_VAD,
     &SORTFORMER,
     &MOSS,
+    &WESPEAKER,
     &XAI,
     &GOOGLE,
     &DPDFNET,
