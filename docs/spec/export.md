@@ -558,7 +558,7 @@
   - A graded clip has a grade that changes its picture, or a grade with keyframes. A clip with a composition has a node other than MediaIn and MediaOut.
   - Marked Clips looks at the markers of the media in the part that the clip shows. Flagged Clips looks at the flags of the media.
   - Edit Sizing looks at the transform and the crop. Selected Clips snapshots the clips selected in the strip at the pick.
-  - Common Media Pool Source keeps the media or compound clip of the current clip at the pick.
+  - Common Media Pool Source keeps the source of the clip at the pick, and greys out when no clip is there.
   - Clips in Bin matches the open bin of the Media Pool, and greys out when the Media Pool is closed.
   - Deleting a color group or a bin clears any timeline filter that names it.
   - Tracked checks window tracks and stabilization, and leaves out composition Tracker nodes.

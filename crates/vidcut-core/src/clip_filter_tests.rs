@@ -599,3 +599,99 @@ fn mattes_available_filter_matches_only_clips_with_attached_clip_matte() {
         .collect();
     assert_eq!(shown, vec![c1]);
 }
+
+#[test]
+fn common_source_filter_rejects_missing_clip_at_playhead() {
+    let mut f = Fixture::new(&[(10.0, false)]);
+    let _c1 = f.append("m1", 0, 25);
+    let env = Envelope::from_json(json!({
+        "method": "timeline.set",
+        "params": { "clip_filter": { "kind": "common_source" } }
+    }))
+    .unwrap();
+    assert!(f.editor.apply(env.clone(), &f.env, None).is_err());
+    assert!(f.editor.apply(env, &f.env, Some(100)).is_err());
+    assert_eq!(clip_filter::source_of(None), None);
+}
+
+#[test]
+fn pre_clip_grade_edit_clears_rendered_and_updates_grade_modified() {
+    let mut f = Fixture::new(&[(10.0, false)]);
+    let c1 = f.append("m1", 0, 25);
+    let mut before = f.editor.project().clone();
+    let (ti, ci) = before.find_clip(&c1).unwrap();
+    before.tracks[ti].clips[ci].rendered = true;
+    let mut after = before.clone();
+    let mut g = Grade::usual(after.frame_size());
+    if let GradeTool::Corrector(c) = &mut g.nodes[0].tool {
+        c.lift = [0.1, 0.0, 0.0, 0.0];
+    }
+    after.tracks[ti].clips[ci].picture = Some(
+        Picture {
+            pre_clip_grade: Some(g),
+            ..Picture::default()
+        }
+        .into(),
+    );
+    clip_filter::after_edit(&before, &mut after, 9_000_000);
+    let c = after.clip(&c1).unwrap();
+    assert!(!c.rendered);
+    assert_eq!(c.grade_modified, Some(9_000_000));
+}
+
+#[test]
+fn pre_clip_grade_counts_for_tracked_magic_mask_and_matte_nodes() {
+    let mut f = Fixture::new(&[(10.0, false)]);
+    let c1 = f.append("m1", 0, 25);
+    let c2 = f.append("m1", 25, 50);
+    let c3 = f.append("m1", 50, 75);
+    let mut p = f.editor.project().clone();
+    let frame = p.frame_size();
+    let mut set_pre = |id: &str, g: Grade| {
+        let (ti, ci) = p.find_clip(id).unwrap();
+        p.tracks[ti].clips[ci].picture = Some(
+            Picture {
+                pre_clip_grade: Some(g),
+                ..Picture::default()
+            }
+            .into(),
+        );
+    };
+    let mut tracked = Grade::usual(frame);
+    tracked.nodes[0].windows[0].track = Some(WindowTrack {
+        first: 0,
+        matrices: Arc::new(vec![Some([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])]),
+    });
+    set_pre(&c1, tracked);
+    let mut masked = Grade::usual(frame);
+    masked.nodes[0].magic_mask = Some(MagicMask {
+        clicks: vec![MaskClick {
+            frame: 0,
+            at: [0.5, 0.5],
+            negative: false,
+            subject: 1,
+            on: true,
+        }],
+        ..MagicMask::default()
+    });
+    set_pre(&c2, masked);
+    let mut matted = Grade::usual(frame);
+    matted.nodes.push(GradeNode::mixer(
+        GradeTool::Matte(MatteNode {
+            media: "m1".into(),
+            lum: true,
+        }),
+        Vec::new(),
+        [0.0, 1.0],
+    ));
+    set_pre(&c3, matted);
+    let pick = |flt| -> Vec<String> {
+        clip_filter::strip(&p, Some(&flt))
+            .into_iter()
+            .map(|(_, c)| c.id.clone())
+            .collect()
+    };
+    assert_eq!(pick(ClipFilter::Tracked), vec![c1]);
+    assert_eq!(pick(ClipFilter::MagicMask), vec![c2]);
+    assert_eq!(pick(ClipFilter::MatteNodes), vec![c3]);
+}

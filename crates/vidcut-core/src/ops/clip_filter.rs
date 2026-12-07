@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, ClipFilter, Grade, GradeNode, GradeTool, PictureTool, Project, Tool, Track, TrackKind,
+    Clip, ClipFilter, Grade, GradeNode, GradeTool, Picture, PictureTool, Project, Tool, Track,
+    TrackKind,
 };
 
 pub const MODIFIED_HOURS: [u32; 5] = [1, 2, 3, 6, 24];
@@ -20,6 +21,10 @@ pub fn check(p: &Project, f: &ClipFilter) -> Result<()> {
         ClipFilter::Grouped { group } if p.color_group(group).is_none() => {
             Err(Error::not_found(format!("no color group {group}")))
         }
+        ClipFilter::CommonSource {
+            media: None,
+            compound: None,
+        } => Err(Error::invalid("no clip at the playhead for common source")),
         ClipFilter::CommonSource {
             media: Some(_),
             compound: Some(_),
@@ -52,34 +57,26 @@ pub fn resolve(p: &Project, f: &ClipFilter, playhead: Option<i64>) -> ClipFilter
         ) => {
             let clips = strip(p, None);
             let current = top_at(&clips, at).map(|i| clips[i].1);
-            source_of(current)
+            source_of(current).unwrap_or_else(|| f.clone())
         }
         _ => f.clone(),
     }
 }
 
-pub fn source_of(c: Option<&Clip>) -> ClipFilter {
-    let Some(c) = c else {
-        return ClipFilter::CommonSource {
-            media: None,
-            compound: None,
-        };
-    };
+pub fn source_of(c: Option<&Clip>) -> Option<ClipFilter> {
+    let c = c?;
     if let Some(cid) = &c.compound {
-        ClipFilter::CommonSource {
+        Some(ClipFilter::CommonSource {
             media: None,
             compound: Some(cid.clone()),
-        }
+        })
     } else if !c.media.is_empty() {
-        ClipFilter::CommonSource {
+        Some(ClipFilter::CommonSource {
             media: Some(c.media.clone()),
             compound: None,
-        }
+        })
     } else {
-        ClipFilter::CommonSource {
-            media: None,
-            compound: None,
-        }
+        None
     }
 }
 
@@ -152,9 +149,9 @@ pub fn admits(p: &Project, c: &Clip, f: &ClipFilter) -> bool {
 }
 
 pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
-    let picture = c.picture.as_ref();
+    let picture = c.picture.as_deref();
     let media = p.media(&c.media);
-    let graded = || (picture.and_then(|x| x.grade.as_ref())).is_some_and(|g| g.is_active());
+    let graded = || clip_grades(picture).any(|g| g.is_active());
     let flagged = |color: Option<&str>| {
         media.is_some_and(|m| match color {
             None => !m.flags.is_empty(),
@@ -175,7 +172,6 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
             .into_iter()
             .any(|tool| super::picture::cleared(x, tool) != *x)
     };
-    let grade = || picture.and_then(|x| x.grade.as_ref());
     match f {
         ClipFilter::All => true,
         ClipFilter::Selected { clips } => clips.iter().any(|id| id == &c.id),
@@ -205,7 +201,7 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
             let stabilized = picture
                 .and_then(|x| x.stabilization.as_ref())
                 .is_some_and(|s| s.made.is_some());
-            let windowed = grade().is_some_and(|g| {
+            let windowed = clip_grades(picture).any(|g| {
                 active_nodes(g).any(|d| {
                     d.windows
                         .iter()
@@ -214,7 +210,7 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
             });
             stabilized || windowed
         }
-        ClipFilter::MagicMask => grade().is_some_and(|g| {
+        ClipFilter::MagicMask => clip_grades(picture).any(|g| {
             active_nodes(g).any(|d| {
                 d.magic_mask.as_ref().is_some_and(|m| {
                     !m.clicks.is_empty() || !m.strokes.is_empty() || !m.maps.is_empty()
@@ -223,7 +219,7 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
         }),
         ClipFilter::Effects => picture.is_some_and(|x| !x.effects.is_empty()),
         ClipFilter::OtherRate => media.is_some_and(|m| m.rate(p.fps()) != p.fps()),
-        ClipFilter::Sizing => picture.is_some_and(|p| sizing(p)),
+        ClipFilter::Sizing => picture.is_some_and(sizing),
         ClipFilter::InputSizing => {
             (picture.and_then(|x| x.input_sizing.as_ref())).is_some_and(|s| s.changes())
         }
@@ -236,13 +232,18 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
             _ => false,
         },
         ClipFilter::Bin { bin } => clip_bin(p, c) == Some(bin.as_str()),
-        ClipFilter::MatteNodes => {
-            grade().is_some_and(|g| active_nodes(g).any(|d| matches!(d.tool, GradeTool::Matte(_))))
-        }
+        ClipFilter::MatteNodes => clip_grades(picture)
+            .any(|g| active_nodes(g).any(|d| matches!(d.tool, GradeTool::Matte(_)))),
         ClipFilter::MattesAvailable => {
             !c.media.is_empty() && p.clip_mattes(&c.media).next().is_some()
         }
     }
+}
+
+fn clip_grades(picture: Option<&Picture>) -> impl Iterator<Item = &Grade> {
+    picture
+        .into_iter()
+        .flat_map(|x| x.grade.iter().chain(x.pre_clip_grade.iter()))
 }
 
 fn active_nodes(g: &Grade) -> impl Iterator<Item = &GradeNode> {
@@ -346,20 +347,20 @@ pub fn copy_rendered(from: &Project, to: &mut Project) {
     }
 }
 
-fn record_grades<'a>(
-    tracks: &'a [Track],
-    out: &mut HashMap<&'a str, (Option<&'a Grade>, Option<&'a str>)>,
-) {
+type ClipGrade<'a> = (Option<&'a Grade>, Option<&'a Grade>, Option<&'a str>);
+
+fn record_grades<'a>(tracks: &'a [Track], out: &mut HashMap<&'a str, ClipGrade<'a>>) {
     for c in tracks.iter().flat_map(|t| t.clips.iter()) {
         let g = c.picture.as_ref().and_then(|x| x.grade.as_ref());
-        out.insert(c.id.as_str(), (g, c.color_group.as_deref()));
+        let pre = c.picture.as_ref().and_then(|x| x.pre_clip_grade.as_ref());
+        out.insert(c.id.as_str(), (g, pre, c.color_group.as_deref()));
     }
 }
 
 pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
     let before_open_tl = before.checked_out_timeline();
     let before_open_k = before.checked_out_compound();
-    let mut old_clips: HashMap<&str, (Option<&Grade>, Option<&str>)> = HashMap::new();
+    let mut old_clips: HashMap<&str, ClipGrade<'_>> = HashMap::new();
     record_grades(&before.tracks, &mut old_clips);
     for t in &before.timelines {
         if Some(t.id.as_str()) != before_open_tl {
@@ -392,17 +393,18 @@ pub fn after_edit(before: &Project, after: &mut Project, now_ms: u64) {
     };
     let apply = |tracks: &mut [Track]| {
         for c in tracks.iter_mut().flat_map(|t| t.clips.iter_mut()) {
-            let Some(&(old_g, old_group)) = old_clips.get(c.id.as_str()) else {
+            let Some(&(old_g, old_pre, old_group)) = old_clips.get(c.id.as_str()) else {
                 continue;
             };
             let new_g = c.picture.as_ref().and_then(|x| x.grade.as_ref());
+            let new_pre = c.picture.as_ref().and_then(|x| x.pre_clip_grade.as_ref());
             let new_group = c.color_group.as_deref();
             let switched = new_group != old_group
                 && (before_graded(old_group)
                     || new_group.is_some_and(|gid| after_graded_groups.contains(gid)));
             let group_changed =
                 switched || new_group.is_some_and(|gid| changed_groups.contains(gid));
-            if new_g != old_g || group_changed {
+            if new_g != old_g || new_pre != old_pre || group_changed {
                 c.rendered = false;
                 c.grade_modified = Some(now_ms);
             }

@@ -92,11 +92,16 @@ pub(super) fn menu(ui: &mut egui::Ui, now: &ClipFilter, ctx: &Context<'_>) -> Op
     ui.separator();
     item(ui, now, ClipFilter::Sizing, "Edit Sizing", p);
     item(ui, now, ClipFilter::InputSizing, "Input Sizing", p);
+    let common = ops::clip_filter::source_of(ctx.current);
     let common_on = matches!(now, ClipFilter::CommonSource { .. });
-    if ui.radio(common_on, "Common Media Pool Source").clicked() {
-        *p = Some(ops::clip_filter::source_of(ctx.current));
-        ui.close();
-    }
+    ui.add_enabled_ui(common.is_some(), |ui| {
+        if ui.radio(common_on, "Common Media Pool Source").clicked()
+            && let Some(f) = common
+        {
+            *p = Some(f);
+            ui.close();
+        }
+    });
     let bin_on = matches!(now, ClipFilter::Bin { .. });
     ui.add_enabled_ui(ctx.open_bin.is_some(), |ui| {
         if ui.radio(bin_on, "Clips in Bin").clicked()
