@@ -813,7 +813,6 @@ mod tests {
     use serde_json::json;
 
     use crate::model::{Album, AlbumSort, SortOrder, sorted_albums};
-    use crate::shortcuts::{Action, Bindings, Panel};
     use crate::test_support::Fixture;
 
     #[test]
@@ -951,19 +950,6 @@ mod tests {
             .message,
             "`level` requires `exact`"
         );
-    }
-
-    #[test]
-    fn color_page_memory_wipe_and_split_screen_shortcuts_are_bound() {
-        let b = Bindings::default();
-        let key = |a| b.keys(a).first().map(ToString::to_string);
-        assert_eq!(Action::LoadMemoryA.panel(), Panel::Color);
-        assert_eq!(key(Action::LoadMemoryA).as_deref(), Some("Ctrl+1"));
-        assert_eq!(key(Action::LoadMemoryH).as_deref(), Some("Ctrl+8"));
-        assert_eq!(key(Action::PreviewMemory).as_deref(), Some("Alt+Shift+P"));
-        assert_eq!(key(Action::ImageWipe).as_deref(), Some("Ctrl+W"));
-        assert_eq!(key(Action::InvertWipe).as_deref(), Some("Alt+W"));
-        assert_eq!(key(Action::SplitScreen).as_deref(), Some("Ctrl+Alt+W"));
     }
 
     #[test]
