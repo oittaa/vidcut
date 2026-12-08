@@ -22,6 +22,5 @@
 - The Key palette of a matte node: Offset, Loop, Freeze, Lock Matte and the transform.
 - A drag of a pool clip into the Node Editor makes a matte node of it.
 - A picture of the matte in the matte node.
-- Alpha Output: keep the colors where the alpha of the media is 0, as Resolve does.
 - A new timeline grade with no node, as Resolve has. vidcut starts it with one corrector.
 - Effects in a node of a grade. Effects Search on the Color page then puts its effect into the current node.

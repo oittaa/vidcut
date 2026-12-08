@@ -1395,6 +1395,10 @@ fn keys_only(p: &Pass) -> bool {
 }
 
 impl Graded {
+    pub fn has_alpha_output(&self) -> bool {
+        self.passes.iter().any(|p| matches!(p, Pass::Alpha { .. }))
+    }
+
     pub fn of(g: &Grade) -> Option<Self> {
         let made = Self::made(g, false)?;
         (!made.passes.iter().all(keys_only)).then_some(made)
@@ -1710,5 +1714,33 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn graded_without_alpha_output_reports_false() {
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        if let GradeTool::Corrector(c) = &mut g.nodes[0].tool {
+            c.gain = [1.2, 1.2, 1.2, 1.0];
+        }
+        assert!(!Graded::of(&g).unwrap().has_alpha_output());
+    }
+
+    #[test]
+    fn graded_with_alpha_output_on_layer_two_reports_true() {
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        let mut layer2 = Grade::usual([1920.0, 1080.0]);
+        layer2.alpha = Some(crate::model::AlphaOutput { link: None });
+        g.layers.push(layer2);
+        assert!(Graded::of(&g).unwrap().has_alpha_output());
+    }
+
+    #[test]
+    fn graded_keeps_layer_one_alpha_output_when_layer_two_has_none() {
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        g.alpha = Some(crate::model::AlphaOutput {
+            link: Some(GradeLink::key(1)),
+        });
+        g.layers.push(Grade::usual([1920.0, 1080.0]));
+        assert!(Graded::of(&g).unwrap().has_alpha_output());
     }
 }
