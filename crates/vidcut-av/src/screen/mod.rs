@@ -6958,44 +6958,54 @@ mod tests {
         item
     }
 
+    fn run_cst_gray(
+        gpu: &super::Gpu,
+        t: vidcut_core::model::ColorSpaceTransform,
+        vals: &[f32],
+    ) -> Vec<f32> {
+        let pixels: Vec<_> = vals.iter().map(|&v| [v, v, v, 1.0]).collect();
+        run_cst_gpu(
+            gpu,
+            &pixels,
+            vidcut_core::model::AlphaMode::Straight,
+            cst_effect_item(t, true),
+        )
+        .into_iter()
+        .map(|p| p[0])
+        .collect()
+    }
+
+    fn assert_close_slice(got: &[f32], want: &[f32], tag: &str) {
+        for (i, (&g, &w)) in got.iter().zip(want).enumerate() {
+            assert!((g - w).abs() < 1e-4, "{tag}[{i}] got={g} want={w}");
+        }
+    }
+
     #[test]
     #[ignore]
     fn gpu_cst_new_gammas_match_rec709a_cineon_redlogfilm_and_stops() {
-        use vidcut_core::model::{
-            AlphaMode, ColorSpaceTransform, TransformGamma as G, TransformToneMapping,
-        };
+        use vidcut_core::model::{ColorSpaceTransform, TransformGamma as G, TransformToneMapping};
 
         let _guard = offscreen_test_lock();
         let on = super::offscreen().expect("offscreen GPU");
         let run = |in_g, out_g, vals: &[f32]| -> Vec<f32> {
-            let pixels: Vec<_> = vals.iter().map(|&v| [v, v, v, 1.0]).collect();
-            let t = ColorSpaceTransform {
-                input_gamma: Some(in_g),
-                output_gamma: Some(out_g),
-                tone_mapping: Some(TransformToneMapping::None),
-                ..Default::default()
-            };
-            run_cst_gpu(
+            run_cst_gray(
                 &on.gpu,
-                &pixels,
-                AlphaMode::Straight,
-                cst_effect_item(t, true),
+                ColorSpaceTransform {
+                    input_gamma: Some(in_g),
+                    output_gamma: Some(out_g),
+                    tone_mapping: Some(TransformToneMapping::None),
+                    ..Default::default()
+                },
+                vals,
             )
-            .into_iter()
-            .map(|p| p[0])
-            .collect()
         };
-        let check = |got: &[f32], want: &[f32], tag: &str| {
-            for (i, (&g, &w)) in got.iter().zip(want).enumerate() {
-                assert!((g - w).abs() < 1e-4, "{tag}[{i}] got={g} want={w}");
-            }
-        };
-        check(
+        assert_close_slice(
             &run(G::Linear, G::Rec709A, &[0.18, 0.5, -0.25]),
             &[0.417_091, 0.702_250, -0.493_155],
             "709a_enc",
         );
-        check(
+        assert_close_slice(
             &run(G::Rec709A, G::Linear, &[0.5, -0.5]),
             &[0.256_850, -0.256_850],
             "709a_dec",
@@ -7003,22 +7013,22 @@ mod tests {
         let cin_enc = run(G::Linear, G::CineonFilmLog, &[-0.02, 0.0, 0.18, 1.0]);
         let rlf_enc = run(G::Linear, G::RedLogFilm, &[-0.02, 0.0, 0.18, 1.0]);
         assert_eq!(cin_enc, rlf_enc);
-        check(
+        assert_close_slice(
             &cin_enc,
             &[0.0, 0.092_864, 0.457_320, 0.669_599],
             "cineon_enc",
         );
-        check(
+        assert_close_slice(
             &run(G::CineonFilmLog, G::Linear, &[0.0, 0.5, 1.0]),
             &[-0.005_651, 0.256_005, 13.521_695],
             "cineon_dec",
         );
-        check(
+        assert_close_slice(
             &run(G::Linear, G::Stops18Gray, &[0.0, 0.18, 1.0, 100.0]),
             &[0.0, 0.5, 0.635_665, 1.0],
             "stops_enc",
         );
-        check(
+        assert_close_slice(
             &run(G::Stops18Gray, G::Linear, &[0.0, 0.5, 1.0]),
             &[0.000_324, 0.18, 100.0],
             "stops_dec",
@@ -7027,32 +7037,16 @@ mod tests {
 
     #[test]
     #[ignore]
-    fn gpu_cst_dci_decode_clip_and_both_ootf_parity() {
+    fn gpu_cst_dci_decode_and_clip() {
         use vidcut_core::model::{
-            AlphaMode, ColorSpaceTransform, TransformGamma as G, TransformToneMapping as TM,
+            ColorSpaceTransform, TransformGamma as G, TransformToneMapping as TM,
         };
 
         let _guard = offscreen_test_lock();
         let on = super::offscreen().expect("offscreen GPU");
-        let run = |t: ColorSpaceTransform, vals: &[f32]| -> Vec<f32> {
-            let pixels: Vec<_> = vals.iter().map(|&v| [v, v, v, 1.0]).collect();
-            run_cst_gpu(
+        assert_close_slice(
+            &run_cst_gray(
                 &on.gpu,
-                &pixels,
-                AlphaMode::Straight,
-                cst_effect_item(t, true),
-            )
-            .into_iter()
-            .map(|p| p[0])
-            .collect()
-        };
-        let check = |got: &[f32], want: &[f32], tag: &str| {
-            for (i, (&g, &w)) in got.iter().zip(want).enumerate() {
-                assert!((g - w).abs() < 1e-4, "{tag}[{i}] got={g} want={w}");
-            }
-        };
-        check(
-            &run(
                 ColorSpaceTransform {
                     input_gamma: Some(G::Dci),
                     output_gamma: Some(G::Linear),
@@ -7064,8 +7058,9 @@ mod tests {
             &[1.091_042],
             "dci_dec",
         );
-        check(
-            &run(
+        assert_close_slice(
+            &run_cst_gray(
+                &on.gpu,
                 ColorSpaceTransform {
                     input_gamma: Some(G::Dci),
                     output_gamma: Some(G::Linear),
@@ -7077,8 +7072,9 @@ mod tests {
             &[1.0],
             "dci_to_lin_clip",
         );
-        check(
-            &run(
+        assert_close_slice(
+            &run_cst_gray(
+                &on.gpu,
                 ColorSpaceTransform {
                     input_gamma: Some(G::Linear),
                     output_gamma: Some(G::Dci),
@@ -7091,8 +7087,9 @@ mod tests {
             "lin_to_dci_clip",
         );
         for fwd in [false, true] {
-            check(
-                &run(
+            assert_close_slice(
+                &run_cst_gray(
+                    &on.gpu,
                     ColorSpaceTransform {
                         input_gamma: Some(G::SonySLog3),
                         output_gamma: Some(G::Dci),
@@ -7108,8 +7105,9 @@ mod tests {
                 "slog3_to_dci_48",
             );
         }
-        check(
-            &run(
+        assert_close_slice(
+            &run_cst_gray(
+                &on.gpu,
                 ColorSpaceTransform {
                     input_gamma: Some(G::Dci),
                     output_gamma: Some(G::Rec2100St2084),
@@ -7121,6 +7119,17 @@ mod tests {
             &[0.416_144, 0.589_608, 0.700_262, 0.751_609, 0.751_609],
             "dci_to_pq_clip",
         );
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_cst_both_ootf_matches_forward_only() {
+        use vidcut_core::model::{
+            ColorSpaceTransform, TransformGamma as G, TransformToneMapping as TM,
+        };
+
+        let _guard = offscreen_test_lock();
+        let on = super::offscreen().expect("offscreen GPU");
         let fwd_only = ColorSpaceTransform {
             input_gamma: Some(G::Rec2100Hlg),
             output_gamma: Some(G::Rec2100St2084),
@@ -7133,7 +7142,10 @@ mod tests {
             inverse_ootf: Some(true),
             ..fwd_only.clone()
         };
-        assert_eq!(run(both, &[0.2, 0.5, 0.8]), run(fwd_only, &[0.2, 0.5, 0.8]));
+        assert_eq!(
+            run_cst_gray(&on.gpu, both, &[0.2, 0.5, 0.8]),
+            run_cst_gray(&on.gpu, fwd_only, &[0.2, 0.5, 0.8])
+        );
     }
 
     #[test]
