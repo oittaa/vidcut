@@ -84,6 +84,7 @@ pub struct FakeEnv {
     pub lens_distortions: HashMap<PathBuf, f64>,
     pub powergrades: std::sync::Mutex<crate::model::PowerGrades>,
     pub known_voices: std::sync::Mutex<crate::voices::Library>,
+    pub tags: HashMap<PathBuf, crate::model::MediaTags>,
     pub index_layouts: HashMap<String, crate::preferences::IndexColumnLayout>,
 }
 
@@ -223,6 +224,7 @@ impl Env for FakeEnv {
             sequence: None,
             fingerprint: self.fingerprints.get(path).cloned(),
             subtitles: None,
+            tags: self.tags.get(path).cloned().unwrap_or_default(),
         })
     }
 
@@ -246,6 +248,7 @@ impl Env for FakeEnv {
             sequence: Some(s.clone()),
             fingerprint: self.fingerprints.get(first).cloned(),
             subtitles: None,
+            tags: self.tags.get(path).cloned().unwrap_or_default(),
         })
     }
 

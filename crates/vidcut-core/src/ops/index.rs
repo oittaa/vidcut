@@ -252,7 +252,9 @@ pub fn clip_marker_instances<'a>(p: &'a Project, c: &'a Clip) -> Vec<(&'a Marker
         let src_frame = if t_a <= t_b { a } else { b };
         out.push((k, tl_at, tl_dur, src_frame));
     };
-    if let Some(m) = p.media(&c.media) {
+    if !p.open_compound().is_some_and(|k| k.multicam)
+        && let Some(m) = p.media(&c.media)
+    {
         let fps = p.fps();
         for k in &m.markers {
             let ((a, b), _) = p.on_rate(m, (k.at, k.at + k.duration.max(1)), fps);

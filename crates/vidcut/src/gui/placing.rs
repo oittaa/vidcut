@@ -1225,6 +1225,7 @@ impl Workspace {
         self.effects_overlay_button(ui, graded.is_some());
         self.reframe_tool_button(ui, clip.as_ref().map(|(id, _)| id.as_str()));
         let Some(tool) = self.timeline.picture_grab.tool else {
+            self.leave_transform_tools();
             if self.timeline.picture_grab.speed {
                 ui.separator();
                 self.speed_tools(ui, clip.as_ref().map(|(id, _)| id.as_str()));
@@ -1234,6 +1235,9 @@ impl Workspace {
             }
             return;
         };
+        if tool != PictureTool::Transform {
+            self.leave_transform_tools();
+        }
         ui.separator();
         let pic = clip.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
         let switch = match tool {
@@ -1259,6 +1263,7 @@ impl Workspace {
             }
         }
         if tool == PictureTool::Transform {
+            self.transform_tools(ui, clip.as_ref().map(|(id, _)| id.as_str()));
             use egui_phosphor::regular::{FLIP_HORIZONTAL, FLIP_VERTICAL};
             for (icon, label, key, on) in [
                 (
@@ -1987,6 +1992,7 @@ mod tests {
             camera_raw: None,
             rendered: false,
             grade_modified: None,
+            sound_channels: Vec::new(),
             markers: Vec::new(),
         };
         let picture = Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0));

@@ -1034,6 +1034,8 @@ struct Target {
 struct Wide {
     size: (u32, u32),
     colors: TimelineSpace,
+    alpha: bool,
+    params: wgpu::Buffer,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     bind: wgpu::BindGroup,
@@ -1097,10 +1099,22 @@ impl Wide {
         Self {
             size,
             colors: space,
+            alpha: false,
+            params,
             texture,
             view,
             bind,
         }
+    }
+
+    fn set_alpha(&mut self, gpu: &Gpu, alpha: bool) {
+        if self.alpha == alpha {
+            return;
+        }
+        self.alpha = alpha;
+        let flag = if alpha { 1.0f32 } else { 0.0f32 };
+        gpu.queue
+            .write_buffer(&self.params, 76, &flag.to_le_bytes());
     }
 }
 
@@ -1225,6 +1239,7 @@ pub struct Screen {
     looked_up: Option<lut::LookedUp>,
     scoping: bool,
     drawn_scoping: bool,
+    drawn_alpha: bool,
     draws: u64,
     plots: scope::Plots,
     scope_wanted: Vec<(Scope, (u32, u32))>,
@@ -2107,6 +2122,10 @@ impl Screen {
         Self::default()
     }
 
+    pub fn set_alpha(&mut self, alpha: bool) {
+        self.alpha = alpha;
+    }
+
     pub fn view(&self) -> Option<&wgpu::TextureView> {
         self.target.as_ref().map(|t| &t.view)
     }
@@ -2253,6 +2272,7 @@ impl Screen {
                 && self.drawn_timeline_grade == self.timeline_grade
                 && self.drawn_wipe == self.wipe
                 && self.drawn_scoping == self.scoping
+                && self.drawn_alpha == self.alpha
                 && !self.shots.stale();
             if same {
                 return Drawn::Same;
@@ -3014,7 +3034,13 @@ impl Screen {
         keep_canvas(&mut self.scoped, scoping, gpu, (size, colors));
     }
 
-    fn after_timeline(&self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) {
+    fn after_timeline(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(w) = self.wide.as_mut() {
+            w.set_alpha(gpu, self.alpha);
+        }
+        if let Some(d) = self.displayed.as_mut() {
+            d.set_alpha(gpu, self.alpha);
+        }
         let (Some(w), Some(target)) = (self.wide.as_ref(), self.target.as_ref()) else {
             return;
         };
@@ -3053,7 +3079,11 @@ impl Screen {
             }
             _ => &w.bind,
         };
-        let mut pass = begin(encoder, &target.view, Some(wgpu::Color::BLACK));
+        let clear = match self.alpha {
+            true => wgpu::Color::TRANSPARENT,
+            false => wgpu::Color::BLACK,
+        };
+        let mut pass = begin(encoder, &target.view, Some(clear));
         pass.set_pipeline(&gpu.screen);
         pass.set_bind_group(0, shown, &[]);
         pass.draw(0..3, 0..1);
@@ -3076,6 +3106,7 @@ impl Screen {
         self.drawn_timeline_grade = self.timeline_grade.clone();
         self.drawn_wipe = self.wipe.clone();
         self.drawn_scoping = self.scoping;
+        self.drawn_alpha = self.alpha;
         self.draws += 1;
     }
 }
@@ -6890,6 +6921,395 @@ mod tests {
                 want[1]
             );
         }
+    }
+
+    fn render_comp_frame(
+        gpu: &super::Gpu,
+        frame: crate::ffmpeg::frame::Video,
+        comp: vidcut_core::model::Composition,
+        width: u32,
+        height: u32,
+    ) -> crate::ffmpeg::frame::Video {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{AlphaMode, Picture, TimelineSpace};
+
+        let pic = Arc::new(
+            crate::player::Picture::new(frame, 0, None, None).with_alpha_mode(AlphaMode::Straight),
+        );
+        let mut placed = placed_with_grade(None);
+        placed.picture = Picture {
+            composition: Some(comp),
+            ..Picture::default()
+        };
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            gpu,
+            Some(&pic),
+            &[],
+            (&[vec![placed]], &[], TimelineSpace::Sdr),
+            width,
+            height,
+        );
+        screen
+            .encoded(
+                gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded")
+    }
+
+    fn x_ramp_frame(width: u32, height: u32) -> crate::ffmpeg::frame::Video {
+        use crate::ffmpeg::format::Pixel;
+        let mut f = crate::ffmpeg::frame::Video::new(Pixel::RGBAF32LE, width, height);
+        let stride = f.stride(0);
+        let data = f.data_mut(0);
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let px = [x as f32 / (width - 1) as f32, 1.0_f32, 0.0_f32, 1.0_f32];
+                let off = y * stride + x * 16;
+                for (i, v) in px.iter().enumerate() {
+                    data[off + i * 4..off + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        f
+    }
+
+    #[test]
+    #[ignore]
+    fn merge_two_and_three_edges_chains_match_composed_coordinates_on_gpu() {
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let chain_comp = |edges: &[&str]| -> vidcut_core::model::Composition {
+            let mut nodes = vec![
+                serde_json::json!({"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]}),
+                serde_json::json!({"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]}),
+            ];
+            let mut prev = "MediaIn1".to_string();
+            for (i, &e) in edges.iter().enumerate() {
+                let name = format!("Merge{}", i + 1);
+                nodes.push(serde_json::json!({
+                    "name": name,
+                    "tool": "merge",
+                    "place": [(i + 1) as f64, 0.0],
+                    "input": "Background1",
+                    "foreground": prev,
+                    "center": [0.5 - 100.0 / 512.0, 0.5],
+                    "edges": e,
+                    "filter_method": "nearest_neighbor"
+                }));
+                prev = name;
+            }
+            nodes.push(serde_json::json!({"name": "MediaOut1", "tool": "media_out", "place": [5.0, 0.0], "input": prev}));
+            serde_json::from_value(serde_json::json!({"nodes": nodes})).unwrap()
+        };
+        let check = |edges: &[&str], probes: &[(usize, Option<u32>)]| {
+            let out =
+                render_comp_frame(&on.gpu, x_ramp_frame(512, 256), chain_comp(edges), 512, 256);
+            for &(x, want) in probes {
+                let got = read_rgba(&out, x, 128);
+                match want {
+                    None => assert_rgba(got, [0.0, 0.0, 0.0, 0.0]),
+                    Some(src) => assert_rgba(got, [src as f32 / 511.0, 1.0, 0.0, 1.0]),
+                }
+            }
+        };
+        check(
+            &["canvas", "duplicate"],
+            &[(100, Some(300)), (311, Some(511)), (312, None), (450, None)],
+        );
+        check(
+            &["wrap", "duplicate"],
+            &[
+                (312, Some(0)),
+                (411, Some(99)),
+                (412, Some(99)),
+                (500, Some(99)),
+            ],
+        );
+        check(
+            &["duplicate", "mirror"],
+            &[(312, Some(511)), (450, Some(511))],
+        );
+        check(
+            &["mirror", "wrap"],
+            &[
+                (312, Some(511)),
+                (411, Some(412)),
+                (412, Some(100)),
+                (511, Some(199)),
+            ],
+        );
+        check(
+            &["canvas", "wrap", "duplicate"],
+            &[
+                (0, Some(300)),
+                (211, Some(511)),
+                (212, None),
+                (311, None),
+                (312, Some(100)),
+                (411, Some(199)),
+                (412, Some(199)),
+                (511, Some(199)),
+            ],
+        );
+    }
+
+    fn stripe_impulse_frame(
+        width: u32,
+        height: u32,
+        xs: [usize; 3],
+    ) -> crate::ffmpeg::frame::Video {
+        use crate::ffmpeg::format::Pixel;
+        let mut f = crate::ffmpeg::frame::Video::new(Pixel::RGBAF32LE, width, height);
+        let stride = f.stride(0);
+        let data = f.data_mut(0);
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let px = [
+                    if x == xs[0] { 1.0_f32 } else { 0.0 },
+                    if x == xs[1] { 1.0_f32 } else { 0.0 },
+                    if x == xs[2] { 1.0_f32 } else { 0.0 },
+                    1.0_f32,
+                ];
+                let off = y * stride + x * 16;
+                for (i, v) in px.iter().enumerate() {
+                    data[off + i * 4..off + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        f
+    }
+
+    #[test]
+    #[ignore]
+    fn merge_sinc_size_0_05_evaluates_full_160px_kernel_across_all_edges_on_gpu() {
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let cases: [(&str, [f32; 4]); 4] = [
+            ("canvas", [0.0019958, -0.0069761, 0.0, 1.0]),
+            ("wrap", [0.0020865, -0.0072933, 0.0020865, 1.0]),
+            ("duplicate", [0.0020865, -0.0527605, 0.0, 1.0]),
+            ("mirror", [0.0020865, -0.0149914, 0.0, 1.0]),
+        ];
+        for (edge, want) in cases {
+            let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+                "nodes": [
+                    {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                    {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                    {
+                        "name": "Merge1",
+                        "tool": "merge",
+                        "place": [1.0, 0.0],
+                        "input": "Background1",
+                        "foreground": "MediaIn1",
+                        "size": 0.05,
+                        "edges": edge,
+                        "filter_method": "sinc",
+                        "window_method": "hanning"
+                    },
+                    {"name": "MediaOut1", "tool": "media_out", "place": [2.0, 0.0], "input": "Merge1"}
+                ]
+            }))
+            .unwrap();
+            let src = stripe_impulse_frame(512, 256, [71, 0, 492]);
+            let out = render_comp_frame(&on.gpu, src, comp, 512, 256);
+            let got = read_rgba(&out, 244, 128);
+            for c in 0..4 {
+                assert!(
+                    (got[c] - want[c]).abs() < 2e-5,
+                    "{edge} ch {c}: got {} want {}",
+                    got[c],
+                    want[c]
+                );
+            }
+        }
+        let folded_comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                {
+                    "name": "Merge1",
+                    "tool": "merge",
+                    "place": [1.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "MediaIn1",
+                    "size": 0.05,
+                    "edges": "wrap",
+                    "filter_method": "sinc",
+                    "window_method": "hanning"
+                },
+                {
+                    "name": "Merge2",
+                    "tool": "merge",
+                    "place": [2.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "Merge1",
+                    "center": [0.5 - 100.0 / 512.0, 0.5],
+                    "edges": "duplicate"
+                },
+                {"name": "MediaOut1", "tool": "media_out", "place": [3.0, 0.0], "input": "Merge2"}
+            ]
+        }))
+        .unwrap();
+        let out = render_comp_frame(
+            &on.gpu,
+            stripe_impulse_frame(512, 256, [71, 0, 492]),
+            folded_comp,
+            512,
+            256,
+        );
+        let got = read_rgba(&out, 144, 128);
+        let want = [0.0020865, -0.0072933, 0.0020865, 1.0];
+        for c in 0..4 {
+            assert!(
+                (got[c] - want[c]).abs() < 2e-5,
+                "folded ch {c}: got {} want {}",
+                got[c],
+                want[c]
+            );
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn merge_sinc_size_0_05_non_separable_2d_path_evaluates_full_160px_kernel_on_gpu() {
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                {
+                    "name": "Merge1",
+                    "tool": "merge",
+                    "place": [1.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "MediaIn1",
+                    "size": 0.05,
+                    "angle": 15.0,
+                    "edges": "wrap",
+                    "filter_method": "sinc",
+                    "window_method": "hanning"
+                },
+                {
+                    "name": "Merge2",
+                    "tool": "merge",
+                    "place": [2.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "Merge1",
+                    "angle": -15.0,
+                    "edges": "wrap"
+                },
+                {"name": "MediaOut1", "tool": "media_out", "place": [3.0, 0.0], "input": "Merge2"}
+            ]
+        }))
+        .unwrap();
+        let out = render_comp_frame(
+            &on.gpu,
+            stripe_impulse_frame(128, 64, [79, 999, 116]),
+            comp,
+            128,
+            64,
+        );
+        let got = read_rgba(&out, 62, 32);
+        let want = [0.0020865, 0.0, 0.0020865, 1.0];
+        for c in 0..4 {
+            assert!(
+                (got[c] - want[c]).abs() < 2e-5,
+                "2d ch {c}: got {} want {}",
+                got[c],
+                want[c]
+            );
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn screen_viewer_alpha_keeps_clear_areas_and_opaque_clip() {
+        use vidcut_core::model::TimelineSpace;
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let (w, h) = (64, 36);
+        let pic = Arc::new(crate::player::Picture::new(uv_ramp(w, h), 0, None, None));
+        let mut item = placed_with_grade(None);
+        item.picture.zoom = Some([0.5, 0.5]);
+        let placed = [vec![item]];
+        let at = |img: &super::Image, x: u32, y: u32| -> [u8; 4] {
+            let i = ((y * img.width + x) * 4) as usize;
+            [
+                img.rgba[i],
+                img.rgba[i + 1],
+                img.rgba[i + 2],
+                img.rgba[i + 3],
+            ]
+        };
+
+        let mut screen = super::Screen::new();
+        screen.set_alpha(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let direct = screen.read(&on.gpu).expect("direct viewer read");
+        assert_eq!(at(&direct, 2, 2), [0, 0, 0, 0]);
+        assert_eq!(at(&direct, 32, 18)[3], 255);
+
+        screen.scoping(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let wide_sdr = screen.read(&on.gpu).expect("wide sdr viewer read");
+        assert_eq!(at(&wide_sdr, 2, 2), [0, 0, 0, 0]);
+        assert_eq!(at(&wide_sdr, 32, 18)[3], 255);
+
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Pq),
+            w,
+            h,
+        );
+        let wide_pq = screen.read(&on.gpu).expect("wide pq viewer read");
+        assert_eq!(at(&wide_pq, 2, 2), [0, 0, 0, 0]);
+        assert_eq!(at(&wide_pq, 32, 18)[3], 255);
+
+        screen.set_alpha(false);
+        screen.scoping(false);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let opaque = screen.read(&on.gpu).expect("opaque viewer read");
+        assert_eq!(at(&opaque, 2, 2), [0, 0, 0, 255]);
+        assert_eq!(at(&opaque, 32, 18)[3], 255);
     }
 
     #[test]

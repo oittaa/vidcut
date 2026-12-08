@@ -220,7 +220,7 @@ pub enum Request {
         full_extents: bool,
         /// Line up as `multicam.create` does: by sound, each channel of each
         /// sound stream of a file with each channel of the other file. The
-        /// loudest match counts; at about the same level, the larger shift.
+        /// loudest match counts; within 0.01 dB, the longer overlap wins.
         /// Without it, as `multicam.clip` does.
         #[serde(default)]
         group: bool,
@@ -277,6 +277,10 @@ pub enum Request {
         /// Into this bin (default: the top level).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bin: Option<String>,
+        /// How the audio tracks of the multicam clip map onto a timeline:
+        /// `source` (default), `reference`, `adaptive` or `all`.
+        #[serde(default)]
+        audio: crate::model::MulticamAudio,
     },
     /// Cut to an angle at a frame, as a click on an angle in the Multicam
     /// viewer does. Each part of a multicam clip at `at` on an unlocked track
@@ -10001,6 +10005,9 @@ patch_struct! {
         /// The flag colors that the Edit page timeline hides (View > Show
         /// Flags). An empty list shows all.
         hidden_flags: Vec<String>,
+        /// The color of the clear parts in the viewer: `black`, `checkerboard`,
+        /// `grey` or `alert_red`.
+        viewer_background: ViewerBackground,
         ;
         /// Heights of single tracks of the open timeline on the Edit page, 22
         /// to 300 points, by track id.
@@ -10047,6 +10054,21 @@ pub enum ClipView {
     Thumbnail,
     /// Only its color.
     None,
+}
+
+/// The color of the clear parts in the viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewerBackground {
+    /// Solid black.
+    #[default]
+    Black,
+    /// A grey checkerboard.
+    Checkerboard,
+    /// Mid-grey.
+    Grey,
+    /// Bright red.
+    AlertRed,
 }
 
 /// What Dynamic Trim does with selected clips.
@@ -13790,6 +13812,26 @@ mod tests {
             for wrapper in ["target", "change", "speech"] {
                 assert!(!known.contains(wrapper), "{method} leaked {wrapper}");
             }
+        }
+    }
+
+    #[test]
+    fn gui_timeline_viewer_background_round_trips_all_modes() {
+        for (wire, expected) in [
+            ("black", ViewerBackground::Black),
+            ("checkerboard", ViewerBackground::Checkerboard),
+            ("grey", ViewerBackground::Grey),
+            ("alert_red", ViewerBackground::AlertRed),
+        ] {
+            let params = serde_json::json!({ "viewer_background": wire });
+            let request = Request::from_parts("gui.timeline", Some(params.clone())).unwrap();
+            match &request {
+                Request::GuiTimeline(opts) => assert_eq!(opts.viewer_background, Some(expected)),
+                other => panic!("unexpected request: {other:?}"),
+            }
+            let out = serde_json::to_value(&request).unwrap();
+            assert_eq!(out["method"], "gui.timeline");
+            assert_eq!(out["params"]["viewer_background"], wire);
         }
     }
 }

@@ -679,7 +679,8 @@ impl Decoder {
             format::Pixel::YUV420P,
             vidcut_core::model::TimelineSpace::Sdr,
         )
-        .with_timeline(p.colors);
+        .with_timeline(p.colors)
+        .clear_gaps();
         if !self.hardware {
             crate::debug!(
                 "player",

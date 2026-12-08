@@ -280,6 +280,13 @@ pub struct TimelineState {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct TimelineViewState {
+    #[serde(flatten)]
+    pub base: TimelineState,
+    pub viewer_background: vidcut_core::request::ViewerBackground,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct GuiState {
     pub page: Page,
     pub grade: GradeLevel,
@@ -326,7 +333,7 @@ pub struct GuiState {
     pub edit: Option<EditPoint>,
     pub edits: Vec<EditPoint>,
     pub target: String,
-    pub timeline: TimelineState,
+    pub timeline: TimelineViewState,
     pub audio_zoom: f64,
     pub dual_screen: bool,
     pub full_screen_timeline: bool,
