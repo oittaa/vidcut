@@ -197,11 +197,14 @@ The plan:
 
 - `Container::image_sequence` is true for TIFF and OpenEXR.
 - A packet of FFmpeg's `tiff` encoder is one whole file.
+  - For deflate TIFF, FFmpeg writes raw strips (`compression_algo` `raw`) because FFmpeg ignores zlib levels ([gotchas](../gotchas.md#ffmpeg-encoding-and-muxing)).
+  - `tiff::Writer` compresses those strips with `flate2` at `compression_level` (or `TIFF_ZIP_LEVEL`) and writes a Deflate TIFF.
 - An OpenEXR does not use FFmpeg's encoder ([gotchas](../gotchas.md#ffmpeg-encoding-and-muxing)):
   - FFmpeg's `rawvideo` encoder gives the float planes of each frame. Thus the choice of encoder, the stream and the report stay as for other formats. The report names `rawvideo`.
   - `openexr::Writer` writes each file with the `exr` crate, in scan lines from the top down.
   - `openexr::chosen` gives the half or float samples and the compression from the profile.
-  - DWAA and DWAB take `compression_level`, or `DWA_LEVEL`. ZIP and ZIP1 have the fixed level 4 of the crate, which is Resolve's default.
+  - DWAA and DWAB take `compression_level`, or `DWA_LEVEL`.
+  - ZIP1 and ZIP16 use `openexr::zip_level` (`EXR_ZIP_LEVEL` for unset or 0) and write scanline chunks with `flate2` through `exr::block::write`.
   - A half sample is the nearest half float to the 32-bit value.
   - Each channel has `quantize_linearly` off, as OpenEXR's channels have by default.
 - `FrameFiles` writes the packets to a temporary folder beside the output, and `Writer::end` moves them to their names. Thus a cancelled export leaves no frames and keeps the old ones.
@@ -1697,7 +1700,8 @@ The composition of a picture ([spec §8.19](../spec/compositions.md#819-composit
   - A path gives the reference frame on frames of the file. `Composition::start` makes a Custom Time of the composition into a frame of the file.
 - A Merge with a foreground and a moving Tracker first give a `place::Chained`. It holds the background register, the foreground, the `Merging` and the registers that it reads.
   - `place::materialize` draws a `Chained` into a free register (`place::expand`).
-  - A node keeps its `Chained` when each node that takes its picture moves it, and Flatten Transform is off (`place::held_back`).
+  - A node keeps its `Chained` when each node that takes its picture moves it (`place::held_back`).
+  - With Flatten Transform on, `place::expand` draws the inner `Chained` onto the needed pixel box (`place::Bounds`, `Program::register_sizes`). Then the outer node reads that picture shifted into its texture.
   - Those inputs are the foreground of a Merge, the foreground of FG Over BG and FG Only, and the background of BG Over FG (`place::chain_input`).
   - The registers of a kept `Chained` stay held for each node that takes it.
   - At such an input, the node holds the `Chained` as its foreground (`place::Fore`). At another input, it draws it first (`place::plain`).

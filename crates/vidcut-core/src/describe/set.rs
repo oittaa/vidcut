@@ -681,6 +681,12 @@ impl Words<'_> {
         s.usual("crop_softness", "Crop Softness", &number, json!(0.0), |q| {
             json!(q.crop_softness)
         });
+        s.usual("distortion", "Distortion", &number, json!(0.0), |q| {
+            json!(q.distortion)
+        });
+        s.put("lens_correction_off", "Lens Correction Off", &raw, |q| {
+            json!(q.lens_correction_off)
+        });
         s.usual(
             "composite_mode",
             "Composite Mode",

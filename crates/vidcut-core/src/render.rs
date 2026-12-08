@@ -5904,7 +5904,7 @@ pub fn composition_size(p: &Project, c: &Clip) -> (u32, u32) {
 }
 
 pub fn composition_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
-    alone(p, clip, None)
+    alone(p, clip, None, true)
 }
 
 pub fn node_input(p: &Project, clip: &str, node: &str) -> Result<RenderPlan> {
@@ -5913,7 +5913,7 @@ pub fn node_input(p: &Project, clip: &str, node: &str) -> Result<RenderPlan> {
             "{node} of {clip} has no input: a track follows the picture that comes in"
         ))
     })?;
-    alone(p, clip, Some(&input))
+    alone(p, clip, Some(&input), true)
 }
 
 pub fn node_output(p: &Project, clip: &str, node: &str) -> Result<RenderPlan> {
@@ -5929,11 +5929,15 @@ pub fn node_output(p: &Project, clip: &str, node: &str) -> Result<RenderPlan> {
     let n = comp
         .node(node)
         .ok_or_else(|| Error::not_found(format!("{clip} has no node {node}")))?;
-    alone(p, clip, (n.tool != Tool::MediaOut).then_some(node))
+    alone(p, clip, (n.tool != Tool::MediaOut).then_some(node), true)
 }
 
 pub fn own_picture(p: &Project, clip: &str) -> Result<RenderPlan> {
-    alone(p, clip, None)
+    alone(p, clip, None, true)
+}
+
+pub fn lens_source(p: &Project, clip: &str) -> Result<RenderPlan> {
+    alone(p, clip, None, false)
 }
 
 fn node_of<'a>(p: &'a Project, clip: &str, node: &str) -> Result<&'a Node> {
@@ -5946,7 +5950,12 @@ fn node_of<'a>(p: &'a Project, clip: &str, node: &str) -> Result<&'a Node> {
         .ok_or_else(|| Error::not_found(format!("{clip} has no node {node}")))
 }
 
-fn alone(p: &Project, clip: &str, input: Option<&str>) -> Result<RenderPlan> {
+fn alone(
+    p: &Project,
+    clip: &str,
+    input: Option<&str>,
+    keep_composition: bool,
+) -> Result<RenderPlan> {
     let c = p
         .clip(clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
@@ -5988,9 +5997,9 @@ fn alone(p: &Project, clip: &str, input: Option<&str>) -> Result<RenderPlan> {
                 x.speed = None;
             }
             x.audio = None;
-            x.picture = x
-                .picture
-                .take()
+            x.picture = keep_composition
+                .then(|| x.picture.take())
+                .flatten()
                 .and_then(|p| p.into_inner().composition)
                 .map(|mut composition| {
                     if let Some(input) = &input {

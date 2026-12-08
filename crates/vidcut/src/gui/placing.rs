@@ -144,7 +144,10 @@ impl Overlay {
             Self::Tool(PictureTool::Crop) => Some(GuiPanel::Crop),
             Self::Tool(PictureTool::DynamicZoom) => Some(GuiPanel::DynamicZoom),
             Self::Tool(
-                PictureTool::Composite | PictureTool::Composition | PictureTool::Stabilization,
+                PictureTool::Composite
+                | PictureTool::Composition
+                | PictureTool::Stabilization
+                | PictureTool::LensCorrection,
             ) => None,
             Self::Speed => Some(GuiPanel::SpeedTool),
             Self::Color => Some(GuiPanel::ColorTool),
@@ -480,7 +483,10 @@ impl Shown {
                     .max_by(|a, b| a.of(&z).size.total_cmp(&b.of(&z).size))
                     .map(Hold::ZoomMove)
             }
-            PictureTool::Composite | PictureTool::Composition | PictureTool::Stabilization => None,
+            PictureTool::Composite
+            | PictureTool::Composition
+            | PictureTool::Stabilization
+            | PictureTool::LensCorrection => None,
         }
     }
 
@@ -1233,6 +1239,7 @@ impl Workspace {
         let switch = match tool {
             PictureTool::Transform => Some(("transform_off", pic.transform_off)),
             PictureTool::Crop => Some(("crop_off", pic.crop_off)),
+            PictureTool::LensCorrection => Some(("lens_correction_off", pic.lens_correction_off)),
             PictureTool::DynamicZoom
             | PictureTool::Composite
             | PictureTool::Composition
@@ -1794,7 +1801,10 @@ impl Workspace {
                 }
             }
             PictureTool::DynamicZoom => paint_boxes(&painter, s),
-            PictureTool::Composite | PictureTool::Composition | PictureTool::Stabilization => {}
+            PictureTool::Composite
+            | PictureTool::Composition
+            | PictureTool::Stabilization
+            | PictureTool::LensCorrection => {}
         }
         if let Some(h) = &self.timeline.picture_grab.held {
             let guide = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 140));
@@ -1908,6 +1918,9 @@ pub(super) fn changed(clip: &str, a: &Picture, b: &Picture) -> Option<Value> {
     if a.crop_off != b.crop_off {
         params["crop_off"] = json!(b.crop_off);
     }
+    if a.lens_correction_off != b.lens_correction_off {
+        params["lens_correction_off"] = json!(b.lens_correction_off);
+    }
     if a.mode() != b.mode() {
         params["composite_mode"] = json!(b.mode());
     }
@@ -1923,6 +1936,7 @@ pub(super) fn changed(clip: &str, a: &Picture, b: &Picture) -> Option<Value> {
         ("crop_top", a.crop.top, b.crop.top),
         ("crop_bottom", a.crop.bottom, b.crop.bottom),
         ("crop_softness", a.softness(), b.softness()),
+        ("distortion", a.distortion(), b.distortion()),
         ("opacity", a.opaque(), b.opaque()),
     ] {
         if x != y {
