@@ -9,7 +9,7 @@ use vidcut_core::model::{
     Appearance, Background, BorderLevel, BrushImage, ClipExtend, ColorType, CurvePoint,
     FitCharacters, GradientStop, ImageEdges, ImageSampling, ImageSource, InterpolationSpace,
     JoinStyle, MappingLevel, RotationOrder, ShadingElement, ShadingMapping, SortBy, TabAlignment,
-    TextLayout, TextPlus, TitlePart,
+    TextLayout, TextPlus, TimelineSpace, TitlePart,
 };
 
 use super::text_plus_image::{
@@ -67,6 +67,7 @@ enum LocalSource {
         frame: i64,
         extend: ClipExtend,
         stamp: Option<(u64, i64)>,
+        colors: TimelineSpace,
     },
 }
 
@@ -215,6 +216,7 @@ impl Lettering {
                                 frame: s.offset_frame(),
                                 extend: s.extend(),
                                 stamp: file_stamp(Path::new(file)),
+                                colors: s.timeline_colors,
                             },
                             imaged,
                         )),
@@ -1350,7 +1352,7 @@ fn local_tinted(
     shapes: &[Shape],
     (all, pad, size): ([u32; 4], f64, (f64, f64)),
     (stroke, outside): (Option<zeno::Stroke>, bool),
-    (pic, imaged, alpha): (&PictureBuffer, Imaged, f32),
+    (pic, imaged): (&PictureBuffer, Imaged),
 ) -> Vec<[f32; 4]> {
     let width = all[2] - all[0];
     let mut out = vec![[0.0_f32; 4]; (width * (all[3] - all[1])) as usize];
@@ -1373,10 +1375,9 @@ fn local_tinted(
             }
             let spot = [f64::from(e[0] + i) + 0.5, f64::from(e[1] + j) + 0.5];
             let c = sampled_local(pic, imaged, seen, spot);
-            let cover = a * alpha;
-            let src = c.map(|v| v * cover);
+            let src = c.map(|v| v * a);
             let d = &mut out[((e[1] - all[1] + j) * width + e[0] - all[0] + i) as usize];
-            *d = std::array::from_fn(|n| src[n] + d[n] * (1.0 - src[3]));
+            *d = std::array::from_fn(|n| src[n] + d[n] * (1.0 - a));
         }
     }
     out
@@ -1427,8 +1428,7 @@ fn unmasked_local_image(
             }
             let idx = ((e[1] - all[1] + j) * width + e[0] - all[0] + i) as usize;
             if valid[idx] {
-                let cover = a * alpha;
-                sharp_alpha[idx] = cover + sharp_alpha[idx] * (1.0 - cover);
+                sharp_alpha[idx] = a + sharp_alpha[idx] * (1.0 - a);
             }
         }
     }
@@ -1437,7 +1437,7 @@ fn unmasked_local_image(
     let blend = soft[3] as f32;
     let mut out = vec![[0.0_f32; 4]; len];
     for idx in 0..len {
-        let cover = blend * gain * blurred[idx] + (1.0 - blend) * sharp_alpha[idx];
+        let cover = (blend * gain * blurred[idx] + (1.0 - blend) * sharp_alpha[idx]) * alpha;
         if cover > 0.0 && valid[idx] {
             out[idx] = sharp_color[idx].map(|v| v * cover);
         }
@@ -1495,9 +1495,12 @@ fn layer_inked(
                 (pic, *image, alpha, look.soft, sigmas),
             )
         }
-        (None, None, Some((pic, image))) => {
-            local_tinted(shapes, (all, look.pad, (w, h)), style, (pic, *image, alpha))
-        }
+        (None, None, Some((pic, image))) => faded(local_tinted(
+            shapes,
+            (all, look.pad, (w, h)),
+            style,
+            (pic, *image),
+        )),
         (None, None, None) => cover()
             .into_iter()
             .map(|c| {
@@ -1786,10 +1789,26 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
     let boxed = key.arrangement == TextLayout::TextBox;
     let frame = [box_w * w, box_h * h];
     let room = (boxed && key.wrap).then_some(frame[0]);
+    if room.is_some() {
+        for own in &mut paragraphs {
+            let mut drop = 0.0;
+            for k in 0..own.len() {
+                if own[k].cell.tab {
+                    let gap = own
+                        .get(k + 1)
+                        .map_or(own[k].cell.advance, |next| next.cell.pen - own[k].cell.pen);
+                    drop += gap;
+                } else {
+                    own[k].cell.pen -= drop;
+                }
+            }
+            own.retain(|g| !g.cell.tab);
+        }
+    }
     let mut lines: Vec<(Option<f64>, Line)> = Vec::new();
     for (i, (shaped, &back)) in paragraphs.iter().zip(&backward).enumerate() {
         let start = starts.get(i).copied().unwrap_or(n);
-        if !key.tabs.is_empty() && shaped.iter().any(|g| g.cell.tab) {
+        if room.is_none() && !key.tabs.is_empty() && shaped.iter().any(|g| g.cell.tab) {
             let (shift, line) = laid_tabbed(
                 shaped,
                 back,
@@ -2050,7 +2069,8 @@ fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
                 frame,
                 extend,
                 stamp,
-            } => clip_picture(Path::new(file), *stamp, *frame, *extend),
+                colors,
+            } => clip_picture(Path::new(file), *stamp, *frame, *extend, *colors),
         }?;
         Some((pic, *imaged))
     });
@@ -2662,10 +2682,11 @@ mod tests {
         let key = super::Lettering::of(&t, &t.element(1), (128, 64));
         assert!(!key.imaged());
         let layer = super::inked(&[key], 3.0).unwrap().drawn().next().unwrap();
+        let want_red = 2.5_f32.powf(1.0 / 2.4);
         let hdr_red = layer
             .rgba
             .iter()
-            .filter(|p| p[0] > 2.0 && p[2] < 0.05 && p[3] > 0.8)
+            .filter(|p| (p[0] - want_red).abs() < 0.02 && p[2] < 0.05 && p[3] > 0.8)
             .count();
         let blue = layer
             .rgba
@@ -2693,5 +2714,114 @@ mod tests {
             .next()
             .unwrap();
         assert!(fallback.rgba.iter().any(|p| p[1] > 0.8 && p[0] < 0.05));
+    }
+
+    #[test]
+    fn local_tinted_overlapping_shapes_do_not_compound_translucent_alpha() {
+        use super::{Imaged, PictureBuffer, Turn, local_tinted};
+        use vidcut_core::model::{ImageEdges, ImageSampling, ShadingMapping};
+
+        let sq = vec![
+            zeno::Command::MoveTo(zeno::Vector::new(2.0, 2.0)),
+            zeno::Command::LineTo(zeno::Vector::new(18.0, 2.0)),
+            zeno::Command::LineTo(zeno::Vector::new(18.0, 18.0)),
+            zeno::Command::LineTo(zeno::Vector::new(2.0, 18.0)),
+            zeno::Command::Close,
+        ];
+        let seen: Turn = [
+            [1.0 / 20.0, 0.0, 0.0],
+            [0.0, 1.0 / 20.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ];
+        let pic = PictureBuffer {
+            width: 2,
+            height: 2,
+            pixels: vec![[0.4, 0.2, 0.0, 0.5]; 4],
+        };
+        let imaged = Imaged {
+            fit: ShadingMapping::StretchToFit,
+            edges: ImageEdges::Duplicate,
+            sampling: ImageSampling::None,
+            soft_fill: false,
+        };
+        let one = local_tinted(
+            &[(sq.clone(), Some(seen))],
+            ([0, 0, 20, 20], 0.0, (20.0, 20.0)),
+            (None, false),
+            (&pic, imaged),
+        );
+        let two = local_tinted(
+            &[(sq.clone(), Some(seen)), (sq, Some(seen))],
+            ([0, 0, 20, 20], 0.0, (20.0, 20.0)),
+            (None, false),
+            (&pic, imaged),
+        );
+        assert_eq!(two[10 * 20 + 10], [0.4, 0.2, 0.0, 0.5]);
+        assert_eq!(two, one);
+    }
+
+    #[test]
+    fn text_box_with_wrap_collapses_tabs_to_zero_width_and_wraps() {
+        use vidcut_core::model::{TabAlignment, TabStop, TextLayout, TextPlus};
+
+        let tabs = vec![TabStop {
+            position: 0.25,
+            alignment: TabAlignment::Left,
+        }];
+        let base = TextPlus {
+            size: Some(0.06),
+            layout_type: Some(TextLayout::TextBox),
+            width: Some(0.5),
+            height: Some(0.5),
+            wrap_to_box: Some(true),
+            tabs: tabs.clone(),
+            ..TextPlus::default()
+        };
+        let with_tab = super::text_plus_letters(&super::Arrangement::of(
+            &TextPlus {
+                text: "HH\tHH".into(),
+                ..base.clone()
+            },
+            (1000, 400),
+        ))
+        .unwrap();
+        let plain = super::text_plus_letters(&super::Arrangement::of(
+            &TextPlus {
+                text: "HHHH".into(),
+                ..base.clone()
+            },
+            (1000, 400),
+        ))
+        .unwrap();
+        assert_eq!(with_tab.letters.len(), 4);
+        assert!((with_tab.letters[2].x[0] - plain.letters[2].x[0]).abs() < 0.5);
+
+        let wrapped = super::text_plus_letters(&super::Arrangement::of(
+            &TextPlus {
+                text: "alpha\tbeta gamma\tdelta epsilon\tzeta".into(),
+                width: Some(0.22),
+                ..base.clone()
+            },
+            (1000, 400),
+        ))
+        .unwrap();
+        let ys: std::collections::BTreeSet<i32> = wrapped
+            .letters
+            .iter()
+            .map(|l| l.y[0].round() as i32)
+            .collect();
+        assert!(ys.len() >= 2);
+
+        let unwrapped = super::text_plus_letters(&super::Arrangement::of(
+            &TextPlus {
+                text: "A\tB".into(),
+                wrap_to_box: Some(false),
+                ..base
+            },
+            (1000, 400),
+        ))
+        .unwrap();
+        let b = unwrapped.letters.iter().find(|l| l.at == 2).unwrap();
+        assert!((b.x[0] - 750.0).abs() < 0.5);
     }
 }

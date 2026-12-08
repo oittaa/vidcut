@@ -1926,6 +1926,12 @@ impl ShadingElement {
         self.coloring() == ColorType::Image && self.source() == ImageSource::Tool
     }
 
+    pub fn uses_clip_image(&self) -> bool {
+        self.coloring() == ColorType::Image
+            && self.source() == ImageSource::Clip
+            && self.file().is_some()
+    }
+
     pub fn file(&self) -> Option<&str> {
         self.image_file.as_deref().filter(|s| !s.trim().is_empty())
     }
@@ -3279,6 +3285,9 @@ impl Composition {
                 !n.pass_through
                     && (f.seethe_rate.is_some_and(|r| r != 0.0)
                         || !n.keys_of(EffectValue::SeetheRate).is_empty())
+            }
+            Tool::TextPlus(t) => {
+                !n.pass_through && t.shading.iter().any(|s| s.on() && s.uses_clip_image())
             }
             _ => false,
         })

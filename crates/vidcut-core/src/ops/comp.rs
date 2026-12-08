@@ -747,11 +747,14 @@ fn shading_applied(s: &mut ShadingElement, left: &mut NodeChange) -> Result<()> 
         s.color = Some([r, g, b]);
     }
     given(&mut left.values.opacity, &mut s.opacity);
+    if let Some(path) = left.image_file.take() {
+        s.image_file = Some(path.to_string_lossy().into_owned());
+    }
     take_fields!(left => s;
         given: enabled, appearance, thickness, join_style, border_level, extend_horizontal,
                extend_vertical, round, softness_x, softness_y, softness_glow, softness_blend,
                color_type, mapping_level, mapping_angle, mapping_size, mapping_aspect,
-               shading_mapping, image_sampling, image_edges, image_source, image_file,
+               shading_mapping, image_sampling, image_edges, image_source,
                clip_offset, clip_extend, brush, priority;
         taken: outside_only, softness_on_fill, stops
     );
@@ -1794,5 +1797,61 @@ mod tests {
         assert_eq!(by(2).1.clip_offset, Some(17));
         assert!(by(2).0.is_empty());
         assert_eq!(by(3).1.coloring(), ColorType::Solid);
+    }
+
+    #[test]
+    fn text_plus_clip_image_moves_by_itself_and_tags_timeline_colors() {
+        use crate::model::{
+            ColorType, Composition, ImageSource, Node, ShadingElement, TextPlus, TimelineSpace,
+        };
+        use crate::render::{VideoPiece, flatten_video_in_colors};
+
+        let mut e1 = ShadingElement::new(1);
+        e1.color_type = Some(ColorType::Image);
+        e1.image_source = Some(ImageSource::Clip);
+        e1.image_file = Some("clip.mp4".into());
+        let mut text = Node::new(
+            "Text1",
+            Tool::TextPlus(Box::new(TextPlus {
+                text: "Hi".into(),
+                shading: vec![e1],
+                ..TextPlus::default()
+            })),
+            [1.0, 0.0],
+        );
+        let mut out = Node::new("MediaOut", Tool::MediaOut, [2.0, 0.0]);
+        out.input = Some("Text1".into());
+        let comp = Composition {
+            nodes: vec![text.clone(), out.clone()],
+            ..Composition::default()
+        };
+        assert!(comp.moves_by_itself());
+
+        text.pass_through = true;
+        assert!(
+            !Composition {
+                nodes: vec![text, out],
+                ..Composition::default()
+            }
+            .moves_by_itself()
+        );
+
+        let mut f = crate::test_support::Fixture::new(&[(5.0, true)]);
+        let id = f.append("m1", 0, 24);
+        let mut p = f.editor.project().clone();
+        let (ti, ci) = p.find_clip(&id).unwrap();
+        p.tracks[ti].clips[ci].picture = Some(crate::shared::Shared::new(crate::model::Picture {
+            composition: Some(comp),
+            ..crate::model::Picture::default()
+        }));
+        let plan = flatten_video_in_colors(&p, 0, 10, TimelineSpace::Pq).unwrap();
+        let VideoPiece::Source { placed, .. } = &plan.video[0] else {
+            panic!("expected source piece");
+        };
+        let comp = placed[0].picture.composition.as_ref().unwrap();
+        let Tool::TextPlus(t) = &comp.nodes[0].tool else {
+            panic!("expected text_plus");
+        };
+        assert_eq!(t.shading[0].timeline_colors, TimelineSpace::Pq);
     }
 }

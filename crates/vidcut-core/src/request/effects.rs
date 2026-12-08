@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -508,7 +510,7 @@ patch_struct! {
         image_source: ImageSource,
         /// File path of a `clip` image shading element. An empty path clears
         /// it.
-        image_file: String,
+        image_file: PathBuf,
         /// Frame offset added to the composition frame when reading a `clip`
         /// image shading element, from -1000000 to 1000000.
         clip_offset: i64,

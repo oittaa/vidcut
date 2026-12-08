@@ -39,7 +39,8 @@ The controls:
   - With all 8 stops set, a 9th or later tab character on the line clamps to the 8th stop.
   - With fewer than 8 stops set, an extra tab character advances by the default tab width.
   - With no tab stops set, a tab character advances by the default tab width.
-  - vidcut also applies tab stops inside a Text Box.
+  - In a Text Box with Wrap to Text Box on, tab characters collapse to zero width and lines wrap to the box.
+  - With Wrap to Text Box off, tab stops apply inside a Text Box.
 - The Layout tab has Type, Center, Center Z, Size, Perspective, Rotation and Angle X, Y and Z (p. 2387). A Text Box also has Wrap to Text Box, Clip to Text Box, Width and Height.
 - A Circle also has Width and Fit Characters.
 - A Path also has Position on Path (p. 2387).

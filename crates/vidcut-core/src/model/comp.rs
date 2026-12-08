@@ -1810,6 +1810,8 @@ pub struct ShadingElement {
     /// when it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<EffectKeys>,
+    #[serde(skip)]
+    pub timeline_colors: TimelineSpace,
 }
 
 /// How a `text_plus` lays out its lines.

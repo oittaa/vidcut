@@ -1343,6 +1343,7 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
             ..s.transform.plain()
         },
         priority: s.priority.filter(|v| *v != usual.usual_rank()),
+        timeline_colors: crate::model::TimelineSpace::Sdr,
         ..s.clone()
     })
 }

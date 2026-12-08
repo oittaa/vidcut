@@ -1086,6 +1086,7 @@ pub(super) fn shading_rows(
                 ImageSource::Tool => {}
                 ImageSource::Clip => {
                     clip_image_rows(ui, (slot, &n.name), &s, &mut own);
+                    ink_row(ui, slot, &s, &mut own);
                 }
                 ImageSource::Brush => {
                     let brushes = (
