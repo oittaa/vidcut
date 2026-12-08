@@ -451,6 +451,14 @@ pub struct ActiveDrag {
     pub preview: Preview,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowKey {
+    pub timeline: Option<String>,
+    pub compound_depth: usize,
+    pub at: i64,
+    pub clip: Option<String>,
+}
+
 #[derive(Debug)]
 pub struct TimelineView {
     pub options: Options,
@@ -537,7 +545,7 @@ pub struct TimelineView {
     pub project: Option<std::path::PathBuf>,
     pub takes: Option<takes::TakePanel>,
     pub stacked: stacked::StackedTimelines,
-    pub follow_at: Option<i64>,
+    pub follow_key: Option<FollowKey>,
 }
 
 impl Default for TimelineView {
@@ -627,7 +635,7 @@ impl Default for TimelineView {
             project: None,
             takes: None,
             stacked: stacked::StackedTimelines::default(),
-            follow_at: None,
+            follow_key: None,
         }
     }
 }
@@ -6965,7 +6973,7 @@ impl Workspace {
         o.preview_marks = set.preview_marks.unwrap_or(o.preview_marks);
         if let Some(follow) = set.selection_follows_playhead {
             if follow != o.selection_follows_playhead {
-                self.timeline.follow_at = None;
+                self.timeline.follow_key = None;
             }
             self.timeline.options.selection_follows_playhead = follow;
         }

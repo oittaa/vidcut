@@ -1631,7 +1631,7 @@ impl Live {
                 if self.post_roll_secs != prefs.editing.post_roll_secs {
                     self.post_roll_secs = prefs.editing.post_roll_secs;
                     if self.playback_post_roll {
-                        self.schedule_preview();
+                        self.refresh_timeline();
                     }
                     changed = true;
                 }
@@ -8331,6 +8331,18 @@ fn expand_clip_span(
     });
 }
 
+fn append_silence(lanes: &mut [Vec<render::AudioPiece>], samples: i64) {
+    if samples <= 0 {
+        return;
+    }
+    for lane in lanes {
+        match lane.last_mut() {
+            Some(render::AudioPiece::Silence { samples: tail }) => *tail += samples,
+            _ => lane.push(render::AudioPiece::Silence { samples }),
+        }
+    }
+}
+
 pub(crate) fn apply_post_roll(plan: &mut RenderPlan, enabled: bool, secs: f64) {
     if !enabled || !secs.is_finite() || secs <= 0.0 || plan.frames <= 0 {
         return;
@@ -8339,9 +8351,22 @@ pub(crate) fn apply_post_roll(plan: &mut RenderPlan, enabled: bool, secs: f64) {
     if extra <= 0 {
         return;
     }
+    let before = plan.samples();
     plan.frames += extra;
     plan.range.1 += extra;
     plan.video.push(render::VideoPiece::black(extra));
+    let silence = plan.samples() - before;
+    append_silence(&mut plan.audio, silence);
+    for strip in &mut plan.strips {
+        if let Some(key) = &mut strip.key {
+            append_silence(&mut key.audio, silence);
+        }
+    }
+    for bus in &mut plan.buses {
+        if let Some(key) = &mut bus.key {
+            append_silence(&mut key.audio, silence);
+        }
+    }
 }
 
 fn patch_preview_plan(
@@ -9448,17 +9473,33 @@ mod tests {
     }
 
     #[test]
-    fn apply_post_roll_appends_black_frames_only_when_enabled() {
+    fn apply_post_roll_appends_black_and_silence_only_when_enabled() {
         let p = preview_test_project();
         let (mut plan, _) = render::flatten_lanes(&p, 0, p.end()).unwrap();
+        let base_samples = plan.samples();
+        plan.audio.push(vec![render::AudioPiece::Silence {
+            samples: base_samples,
+        }]);
         assert_eq!(plan.frames, 180);
         let base_pieces = plan.video.len();
         apply_post_roll(&mut plan, false, 2.0);
         assert_eq!(plan.frames, 180);
         assert_eq!(plan.video.len(), base_pieces);
+        assert_eq!(
+            plan.audio[0],
+            vec![render::AudioPiece::Silence {
+                samples: base_samples
+            }]
+        );
         apply_post_roll(&mut plan, true, 2.0);
         assert_eq!(plan.frames, 240);
         assert_eq!(plan.range, (0, 240));
         assert_eq!(plan.video.last(), Some(&render::VideoPiece::black(60)));
+        assert_eq!(
+            plan.audio[0],
+            vec![render::AudioPiece::Silence {
+                samples: base_samples + 96_000
+            }]
+        );
     }
 }

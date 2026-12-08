@@ -1799,7 +1799,7 @@ impl Workspace {
                         .changed()
                     {
                         o.save();
-                        self.timeline.follow_at = None;
+                        self.timeline.follow_key = None;
                     }
                 }
                 if matches!(self.effects_page.page, Page::Edit | Page::Audio) {
@@ -3124,23 +3124,27 @@ impl Workspace {
             || self.timeline.drag.is_some()
             || self.active_tab_empty()
         {
-            self.timeline.follow_at = None;
+            self.timeline.follow_key = None;
             return;
         }
         let at = self.snap.timeline.position;
-        if self.timeline.follow_at == Some(at) {
-            return;
-        }
-        let Some(clips) = self.project().map(|p| {
-            vidcut_core::ops::beside::clip_at_playhead(p, at)
-                .into_iter()
-                .collect::<Vec<_>>()
+        let Some(key) = self.project().map(|p| super::timeline::FollowKey {
+            timeline: p.checked_out_timeline().map(str::to_owned),
+            compound_depth: p.compound_path.len(),
+            at,
+            clip: vidcut_core::ops::beside::clip_at_playhead(p, at),
         }) else {
-            self.timeline.follow_at = None;
+            self.timeline.follow_key = None;
             return;
         };
-        self.timeline.follow_at = Some(at);
-        if clips != self.snap.selection.clips {
+        let trimming = self.timeline.edit.is_some()
+            || !self.timeline.edits.is_empty()
+            || self.timeline.dynamic.is_some();
+        let (next, clips) = follow_selection(self.timeline.follow_key.as_ref(), key, trimming);
+        self.timeline.follow_key = next;
+        if let Some(clips) = clips
+            && clips != self.snap.selection.clips
+        {
             self.send("selection.set", json!({ "clips": clips, "cues": [] }));
         }
     }
@@ -3621,9 +3625,22 @@ pub(super) fn escape_cancels<T>(ctx: &egui::Context, modal: &egui::ModalResponse
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
 }
 
+fn follow_selection(
+    prev: Option<&super::timeline::FollowKey>,
+    key: super::timeline::FollowKey,
+    trimming: bool,
+) -> (Option<super::timeline::FollowKey>, Option<Vec<String>>) {
+    if trimming || prev == Some(&key) {
+        return (Some(key), None);
+    }
+    let clips = key.clip.iter().cloned().collect();
+    (Some(key), Some(clips))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{decoding, vidcut_command};
+    use super::super::timeline::FollowKey;
+    use super::{decoding, follow_selection, vidcut_command};
 
     #[test]
     fn a_command_for_a_project_with_a_space_quotes_both() {
@@ -3649,5 +3666,42 @@ mod tests {
             decoding("d3d11va").as_deref(),
             Some("decoding on the GPU (Direct3D 11)")
         );
+    }
+
+    #[test]
+    fn follow_selection_skips_while_trimming_and_holds_until_change() {
+        let key = |at, clip: Option<&str>| FollowKey {
+            timeline: Some("t1".into()),
+            compound_depth: 0,
+            at,
+            clip: clip.map(str::to_owned),
+        };
+        let k1 = key(10, Some("c1"));
+        let (held, clips) = follow_selection(None, k1.clone(), true);
+        assert_eq!(clips, None);
+        let (held, clips) = follow_selection(held.as_ref(), key(20, Some("c2")), true);
+        assert_eq!(clips, None);
+        let (held, clips) = follow_selection(held.as_ref(), key(20, Some("c2")), false);
+        assert_eq!(clips, None);
+        let (_, clips) = follow_selection(held.as_ref(), key(25, Some("c2")), false);
+        assert_eq!(clips, Some(vec!["c2".to_string()]));
+    }
+
+    #[test]
+    fn follow_selection_updates_on_timeline_switch_or_top_clip_change_at_same_frame() {
+        let key = |tl: &str, at, clip: Option<&str>| FollowKey {
+            timeline: Some(tl.into()),
+            compound_depth: 0,
+            at,
+            clip: clip.map(str::to_owned),
+        };
+        let (held, clips) = follow_selection(None, key("t1", 10, Some("c1")), false);
+        assert_eq!(clips, Some(vec!["c1".to_string()]));
+        let (held, clips) = follow_selection(held.as_ref(), key("t1", 10, Some("c1")), false);
+        assert_eq!(clips, None);
+        let (held, clips) = follow_selection(held.as_ref(), key("t1", 10, Some("c2")), false);
+        assert_eq!(clips, Some(vec!["c2".to_string()]));
+        let (_, clips) = follow_selection(held.as_ref(), key("t2", 10, Some("c2")), false);
+        assert_eq!(clips, Some(vec!["c2".to_string()]));
     }
 }

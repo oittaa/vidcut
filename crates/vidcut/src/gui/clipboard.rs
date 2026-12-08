@@ -46,8 +46,10 @@ impl Workspace {
                 "range": format!("{a}f..{b}f"),
                 "auto_select": true,
             });
-            if how == Clipping::RippleCut {
-                params["across"] = json!(true);
+            match how {
+                Clipping::Copy => {}
+                Clipping::Cut => params["lift"] = json!(true),
+                Clipping::RippleCut => params["across"] = json!(true),
             }
             self.send(method, params);
             return;

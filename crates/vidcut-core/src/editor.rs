@@ -6581,10 +6581,12 @@ fn edited(
                 let (a, b) = ctx(p, playhead).range(range)?;
                 let copied = ops::copy_range_on(p, a, b, *auto_select)?;
                 let compounds = ops::compound::copied_compounds(p, &copied);
-                let held = *across && ops::position_held(p);
-                ops::delete_range_on(p, a, b, *across, *auto_select)?;
+                let held = *across && !*lift && ops::position_held(p);
+                let ripple = *across && !*lift && !held;
+                ops::delete_range_on(p, a, b, ripple, *auto_select)?;
                 let mut out = copied_json(p, copied, compounds);
                 if *across
+                    && !*lift
                     && let Some(to) = deleted_playhead(playhead, &[(a, b)], held).get("playhead")
                 {
                     out["playhead"] = to.clone();
@@ -17561,5 +17563,58 @@ mod tests {
         let id = pasted.result["clips"][0].as_str().unwrap();
         let clip = f.editor.project().clip(id).unwrap();
         assert_eq!((clip.start, clip.duration), (10, 25));
+    }
+
+    #[test]
+    fn edit_cut_range_across_respects_position_lock_and_lift() {
+        use crate::Envelope;
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(10.0, false)]);
+        f.append("m1", 0, 60);
+        f.ok(json!({ "method": "project.set", "params": { "position_lock": true } }));
+        let req = Envelope::from_json(json!({
+            "method": "edit.cut",
+            "params": { "range": "10f..30f", "auto_select": true, "across": true }
+        }))
+        .unwrap();
+        let cut = f.editor.apply(req, &f.env, Some(50)).unwrap();
+        assert!(cut.result.get("playhead").is_none());
+        let v1: Vec<(i64, i64)> = f
+            .editor
+            .project()
+            .track("V1")
+            .unwrap()
+            .clips
+            .iter()
+            .map(|c| (c.start, c.end()))
+            .collect();
+        assert_eq!(v1, vec![(0, 10), (30, 60)]);
+
+        let mut f2 = Fixture::new(&[(10.0, false)]);
+        f2.append("m1", 0, 60);
+        let req = Envelope::from_json(json!({
+            "method": "edit.cut",
+            "params": {
+                "range": "10f..30f",
+                "auto_select": true,
+                "across": true,
+                "lift": true
+            }
+        }))
+        .unwrap();
+        let cut = f2.editor.apply(req, &f2.env, Some(50)).unwrap();
+        assert!(cut.result.get("playhead").is_none());
+        let v1: Vec<(i64, i64)> = f2
+            .editor
+            .project()
+            .track("V1")
+            .unwrap()
+            .clips
+            .iter()
+            .map(|c| (c.start, c.end()))
+            .collect();
+        assert_eq!(v1, vec![(0, 10), (30, 60)]);
     }
 }

@@ -722,12 +722,12 @@
   - Safe Edit (p. 732) holds an edge at the neighbor for 0.6 s. Continue to push to override it.
   - A drag on empty space scrubs in the upper timeline, and draws a marquee in the lower timeline.
 - **D20. Keyboard trimming.**
-  - With an edit selected (V, U or a click), `,` and `.` trim it by a frame, or with Shift by 5 frames.
+  - With an edit selected (V, U or a click), `,` and `.` trim it by a frame, or with Shift by `editing.fast_nudge_frames` (5 at first).
   - They trim the Out, the In or both.
   - They are the nudge keys of the Edit page (pp. 945, 1069–1070). There, Shift moves 5 frames at first. `editing.fast_nudge_frames` sets this length for the keys and Trim Editor buttons.
   - The keyboard trimming of the Cut page is Dynamic Trim (D32).
   - With an edit selected, on the Cut page and on the Edit page:
-    - `,` and `.` trim 1 frame. Shift+`.` and Trim > Nudge > Multiframe trim 5 frames.
+    - `,` and `.` trim 1 frame. Shift+`.` and Trim > Nudge > Multiframe trim `editing.fast_nudge_frames` frames (5 at first).
     - The playhead does not move.
     - A roll moves the edit and nothing else.
     - On the Edit page, two rolls selected with Ctrl+click trim together.
@@ -740,8 +740,8 @@
     - The nudge keys work differently with the Selection tool and the Trim tool (p. 1062).
     - vidcut: on the Edit page, `,` and `.` trim with no ripple with Selection and Blade. With the Trim tool, they ripple as a drag of the Trim tool does.
   - With a clip selected and no edit, on both pages:
-    - `,` moves the clip 1 frame earlier, and `.` 1 frame later. Shift+`.` moves it 5 frames.
-    - Trim > Nudge > Multiframe Left moves it 5 frames earlier.
+    - `,` moves the clip 1 frame earlier, and `.` 1 frame later. Shift+`.` moves it `editing.fast_nudge_frames` frames (5 at first).
+    - Trim > Nudge > Multiframe Left moves it `editing.fast_nudge_frames` frames earlier.
     - The clip writes over the clip that it moves into, and leaves a gap where it was. The other clips of its track do not move.
     - Its picture and its sound move together. The clip stays selected, and the playhead does not move.
     - A clip at the timeline start does not move earlier, and nothing shows. A clip at the end makes the timeline longer.
@@ -750,7 +750,7 @@
       - A clip whose first frame is over another Track 1 clip stays. This is the attach rule of [timeline.md](timeline.md).
     - On the Edit page, the clips of other tracks do not move.
     - The menu shows Shift+`,` for Multiframe Left, and the manual names Shift-Comma (p. 945).
-    - vidcut: Shift+`,` moves the clip 5 frames earlier.
+    - vidcut: Shift+`,` moves the clip `editing.fast_nudge_frames` frames earlier.
     - vidcut: on both pages, the keys send `edit.nudge`. The Cut page sends `attached`.
       - A clip of another track that moves with the clip takes its linked clips with it. It writes over what it moves into.
       - A clip linked to a Track 1 clip that does not move stays, also when it starts over the moved clip.
