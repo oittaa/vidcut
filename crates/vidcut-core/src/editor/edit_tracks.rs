@@ -1,0 +1,882 @@
+use serde_json::{Value, json};
+
+use crate::error::{Error, Result};
+use crate::model::{Project, Title, TrackKind};
+use crate::ops::{self};
+use crate::request::{AutomationClear, NewTrack, Request};
+
+use super::import::*;
+use super::resolve::*;
+use super::*;
+
+pub(super) fn try_edit(
+    p: &mut Project,
+    _pg: &mut crate::model::PowerGrades,
+    request: &Request,
+    env: &dyn Env,
+    playhead: Option<i64>,
+    dry_run: bool,
+) -> Option<Result<Value>> {
+    let mut matched = true;
+    let out = (|| -> Result<Value> {
+        Ok(match request {
+            Request::MarksSet {
+                part,
+                mark_in,
+                out,
+                duration,
+            } => {
+                let mut i = mark_in
+                    .as_ref()
+                    .map(|t| resolve(p, t, playhead))
+                    .transpose()?;
+                let mut o = out.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
+                if let Some(d) = duration {
+                    let c = ctx(p, playhead);
+                    (i, o) = mark_duration(d, &c, i.or(p.marks.mark_in), o, &p.marks)?;
+                }
+                if i.is_none() && o.is_none() {
+                    return Err(Error::usage("marks.set needs `in`, `out` or `duration`"));
+                }
+                ops::set_marks(p, *part, i.map(Some), o.map(Some))?;
+                marks_json(&p.marks)
+            }
+            Request::MarksClear { part } => {
+                ops::set_marks(p, *part, Some(None), Some(None))?;
+                Value::Null
+            }
+            Request::MarkersAdd {
+                media: Some(_),
+                clip: Some(_),
+                ..
+            } => return Err(Error::usage("give media or clip, not both")),
+            Request::MarkersAdd {
+                media: Some(media),
+                clip: None,
+                at,
+                name,
+                color,
+                note,
+                keywords,
+                duration,
+            } => {
+                let m = p
+                    .pooled(media)
+                    .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
+                let c = media_context(p, m, None);
+                let at = c.resolve(at)?;
+                let duration = duration.as_ref().map(|d| c.duration(d)).transpose()?;
+                let k = ops::NewMarker {
+                    kept: None,
+                    at,
+                    duration: duration.unwrap_or(1),
+                    name: name.clone(),
+                    color: color.clone(),
+                    note: note.clone(),
+                    keywords: keywords.clone(),
+                };
+                json!({ "marker": ops::add_source_marker(p, media, k)? })
+            }
+            Request::MarkersAdd {
+                media: None,
+                clip: Some(clip),
+                at,
+                name,
+                color,
+                note,
+                keywords,
+                duration,
+            } => {
+                let at = resolve(p, at, playhead)?;
+                let duration = duration.as_ref().map(|d| length(p, d)).transpose()?;
+                let k = ops::NewMarker {
+                    kept: None,
+                    at,
+                    duration: duration.unwrap_or(1),
+                    name: name.clone(),
+                    color: color.clone(),
+                    note: note.clone(),
+                    keywords: keywords.clone(),
+                };
+                json!({ "marker": ops::add_clip_marker(p, clip, k)? })
+            }
+            Request::MarkersAdd {
+                media: None,
+                clip: None,
+                at,
+                name,
+                color,
+                note,
+                keywords,
+                duration,
+            } => {
+                let at = resolve(p, at, playhead)?;
+                let duration = duration.as_ref().map(|d| length(p, d)).transpose()?;
+                let id = ops::add_marker(
+                    p,
+                    at,
+                    duration.unwrap_or(1),
+                    name.clone(),
+                    color.clone(),
+                    note.clone(),
+                    keywords.clone(),
+                )?;
+                json!({ "marker": id })
+            }
+            Request::MarkersMove { marker, to } => {
+                let on_source = p
+                    .media
+                    .iter()
+                    .find(|m| m.markers.iter().any(|k| &k.id == marker));
+                let on_clip = p
+                    .tracks
+                    .iter()
+                    .flat_map(|t| t.every_clip())
+                    .find(|c| c.markers.iter().any(|k| &k.id == marker));
+                let to = match (on_source, on_clip) {
+                    (Some(m), _) => media_context(p, m, None).resolve(to)?,
+                    (None, Some(c)) => {
+                        let tl = resolve(p, to, playhead)?;
+                        if tl < c.start || tl >= c.end() {
+                            return Err(Error::invalid(format!(
+                                "marker at frame {tl} is outside clip {} ({}..{})",
+                                c.id,
+                                c.start,
+                                c.end()
+                            )));
+                        }
+                        c.source_at(tl)
+                    }
+                    (None, None) => resolve(p, to, playhead)?,
+                };
+                ops::move_marker(p, marker, to)?;
+                Value::Null
+            }
+            Request::MarkersSet {
+                marker,
+                name,
+                color,
+                note,
+                keywords,
+                duration,
+            } => {
+                let on_source = p
+                    .media
+                    .iter()
+                    .find(|m| m.markers.iter().any(|k| &k.id == marker));
+                let duration = match (duration, on_source) {
+                    (Some(d), Some(m)) => Some(media_context(p, m, None).duration(d)?),
+                    (Some(d), None) => Some(length(p, d)?),
+                    (None, _) => None,
+                };
+                ops::set_marker(
+                    p,
+                    marker,
+                    name.clone(),
+                    color.clone(),
+                    note.clone(),
+                    keywords.clone(),
+                    duration,
+                )?;
+                Value::Null
+            }
+            Request::TrackSet {
+                track,
+                locked,
+                name,
+                shown,
+                destination,
+                language,
+                style,
+                look,
+                muted: None,
+                solo: None,
+                solo_safe: None,
+                exclusive: false,
+                volume_db: None,
+                voice_isolation: None,
+                voice_isolation_on: None,
+                dialogue_leveler: None,
+                duck: None,
+                dynamics: None,
+                equalizer: None,
+                pan: None,
+                pan_on: None,
+                format: None,
+                outputs: None,
+                effects_in: None,
+                effects_order: None,
+                trim_db: None,
+                polarity: None,
+                inserts: None,
+                automation_armed: None,
+                video_enabled: None,
+                render_cache: None,
+                sync_lock: None,
+                auto_select: None,
+                color: None,
+                position_lock: None,
+                monitor: None,
+                adc: None,
+                ..
+            } if track.starts_with('S') => {
+                let style = match (style, look) {
+                    (Some(_), Some(_)) => return Err(Error::usage("give style or look, not both")),
+                    (Some(s), None) => Some(ops::subtitles::checked_style(s)?),
+                    (None, Some(l)) => Some(crate::looks::subtitle_look(env, l)?.style),
+                    (None, None) => None,
+                };
+                let props = ops::subtitles::TrackProps {
+                    locked: *locked,
+                    name: name.as_ref().map(|n| (!n.is_empty()).then(|| n.clone())),
+                    shown: *shown,
+                    destination: *destination,
+                    language: language
+                        .as_ref()
+                        .map(|l| (!l.trim().is_empty()).then(|| l.trim().to_string())),
+                    style,
+                };
+                ops::subtitles::set_track(p, track, &props)?;
+                Value::Null
+            }
+            Request::TrackSet { track, .. } if track.starts_with('S') => {
+                return Err(Error::usage(
+                    "a subtitle track takes locked, name, shown, destination, language, style and look",
+                ));
+            }
+            Request::TrackSet { shown: Some(_), .. }
+            | Request::TrackSet {
+                destination: Some(_),
+                ..
+            }
+            | Request::TrackSet {
+                language: Some(_), ..
+            }
+            | Request::TrackSet { style: Some(_), .. }
+            | Request::TrackSet { look: Some(_), .. } => {
+                return Err(Error::usage(
+                    "shown, destination, language, style and look are a subtitle track's; a title \
+                 takes a look \
+                 with titles.set",
+                ));
+            }
+            Request::TrackSet {
+                track,
+                locked,
+                muted,
+                solo,
+                solo_safe,
+                exclusive,
+                volume_db,
+                voice_isolation,
+                voice_isolation_on,
+                dialogue_leveler,
+                duck,
+                dynamics,
+                equalizer,
+                pan,
+                pan_on,
+                format,
+                outputs,
+                effects_in,
+                effects_order,
+                trim_db,
+                polarity,
+                inserts,
+                automation_armed,
+                download,
+                video_enabled,
+                render_cache,
+                name,
+                sync_lock,
+                auto_select,
+                color,
+                position_lock,
+                monitor,
+                adc,
+                ..
+            } => {
+                let voice_isolation = voice_isolation.map(ops::checked_isolation).transpose()?;
+                if ops::isolation_runs(*voice_isolation_on, voice_isolation) && !dry_run {
+                    env.voice_isolation(*download)?;
+                }
+                let duck = match duck {
+                    Some(Some(set)) => {
+                        let d = crate::duck::patched(p, track, set)?;
+                        if d.on && !dry_run {
+                            crate::duck::measure(p, track, &d, env, *download)?;
+                        }
+                        Some(Some(d))
+                    }
+                    Some(None) => Some(None),
+                    None => None,
+                };
+                let props = ops::TrackProps {
+                    locked: *locked,
+                    muted: *muted,
+                    solo: *solo,
+                    solo_safe: *solo_safe,
+                    exclusive: *exclusive,
+                    volume_db: *volume_db,
+                    voice_isolation,
+                    voice_isolation_on: *voice_isolation_on,
+                    dialogue_leveler: dialogue_leveler.clone(),
+                    duck,
+                    dynamics: dynamics.clone(),
+                    equalizer: equalizer.clone(),
+                    pan: *pan,
+                    pan_on: *pan_on,
+                    format: *format,
+                    effects_in: *effects_in,
+                    effects_order: *effects_order,
+                    trim_db: *trim_db,
+                    polarity: *polarity,
+                    inserts: inserts.clone(),
+                    automation_armed: *automation_armed,
+                    video_enabled: *video_enabled,
+                    render_cache: *render_cache,
+                    name: name.as_ref().map(|n| (!n.is_empty()).then(|| n.clone())),
+                    sync_lock: *sync_lock,
+                    auto_select: *auto_select,
+                    color: color.as_ref().map(|c| (!c.is_empty()).then(|| c.clone())),
+                    position_lock: *position_lock,
+                    monitor: *monitor,
+                    adc: *adc,
+                };
+                if let Some(o) = outputs {
+                    ops::buses::set_outputs(p, track, o)?;
+                }
+                ops::set_track(p, track, &props)?;
+                Value::Null
+            }
+            Request::BusAdd {
+                format,
+                name,
+                color,
+            } => {
+                json!({ "bus": ops::buses::add(p, *format, name.as_deref(), color.as_deref())? })
+            }
+            Request::BusSet {
+                bus,
+                name,
+                format,
+                volume_db,
+                muted,
+                outputs,
+                pan,
+                effects_in,
+                effects_order,
+                inserts,
+                dynamics,
+                color,
+            } => {
+                let props = ops::buses::BusProps {
+                    name: name.clone(),
+                    format: *format,
+                    volume_db: *volume_db,
+                    muted: *muted,
+                    outputs: outputs.clone(),
+                    pan: *pan,
+                    effects_in: *effects_in,
+                    effects_order: *effects_order,
+                    inserts: inserts.clone(),
+                    dynamics: dynamics.clone(),
+                    color: color.as_ref().map(|c| (!c.is_empty()).then(|| c.clone())),
+                };
+                ops::buses::set(p, bus, &props)?;
+                Value::Null
+            }
+            Request::BusRemove { bus } => {
+                ops::buses::remove(p, bus)?;
+                Value::Null
+            }
+            Request::SendAdd {
+                track,
+                bus,
+                level_db,
+                pan,
+                pre,
+            } => {
+                let props = ops::buses::SendProps {
+                    level_db: *level_db,
+                    pan: *pan,
+                    pre: *pre,
+                    mute: None,
+                };
+                ops::buses::add_send(p, track, bus, &props)?;
+                Value::Null
+            }
+            Request::SendSet {
+                track,
+                bus,
+                level_db,
+                pan,
+                pre,
+                mute,
+            } => {
+                let props = ops::buses::SendProps {
+                    level_db: *level_db,
+                    pan: *pan,
+                    pre: *pre,
+                    mute: *mute,
+                };
+                ops::buses::set_send(p, track, bus, &props)?;
+                Value::Null
+            }
+            Request::SendRemove { track, bus } => {
+                ops::buses::remove_send(p, track, bus)?;
+                Value::Null
+            }
+            Request::InsertAdd {
+                track,
+                effect,
+                plugin,
+                format,
+                name,
+                at,
+            } => {
+                if *effect == crate::model::InsertEffect::Plugin {
+                    let query = plugin
+                        .as_deref()
+                        .ok_or_else(|| Error::usage("give `plugin` with `effect: plugin`"))?;
+                    let catalog = env.audio_plugins();
+                    let resolved =
+                        ops::plugins::resolve(&catalog, query, *format, name.as_deref())?;
+                    ops::inserts::add_plugin(p, track, resolved, *at)?;
+                } else {
+                    ops::inserts::add(p, track, *effect, *at)?;
+                }
+                Value::Null
+            }
+            Request::InsertSet {
+                track,
+                insert,
+                on,
+                effect,
+                noise_reduction,
+                reverb,
+                plugin,
+            } => {
+                let change = ops::inserts::InsertChange {
+                    on: *on,
+                    effect: *effect,
+                    noise_reduction: noise_reduction.clone(),
+                    reverb: reverb.clone(),
+                    plugin: plugin.as_deref().cloned(),
+                };
+                let catalog = if *effect == Some(crate::model::InsertEffect::Plugin) {
+                    env.audio_plugins()
+                } else {
+                    crate::plugins::PluginCatalog::default()
+                };
+                ops::inserts::set(p, track, *insert, &change, &catalog)?;
+                Value::Null
+            }
+            Request::InsertRemove { track, insert } => {
+                ops::inserts::remove(p, track, *insert)?;
+                Value::Null
+            }
+            Request::InsertMove {
+                track,
+                insert,
+                to_track,
+                to,
+                copy,
+            } => {
+                ops::inserts::moved(p, track, *insert, (to_track.as_deref(), *to), *copy)?;
+                Value::Null
+            }
+            Request::AutomationButton { on, at } => {
+                let on = on.unwrap_or(!p.automation_on());
+                let held =
+                    !on && p.automation_on() && p.tracks.iter().any(|t| !t.automation.is_empty());
+                let at = match held {
+                    true => speed_at(p, at.as_ref(), playhead, "automation.button")?,
+                    false => 0,
+                };
+                ops::automation::button(p, on, at)?;
+                Value::Null
+            }
+            Request::AutomationAdd {
+                track,
+                param,
+                at,
+                value,
+            } => {
+                let at = speed_at(p, at.as_ref(), playhead, "automation.add")?;
+                let point = ops::automation::add(p, track, *param, at, *value)?;
+                json!({ "frame": point.frame, "value": point.value })
+            }
+            Request::AutomationSet {
+                track,
+                param,
+                at,
+                value,
+                by,
+                travel,
+                to,
+                shift,
+            } => {
+                let at = (at.to_vec().iter())
+                    .map(|t| resolve(p, t, playhead))
+                    .collect::<Result<Vec<_>>>()?;
+                let change = ops::automation::Change {
+                    value: *value,
+                    lift: ops::automation::Lift::of(*by, *travel)?,
+                    to: to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?,
+                    shift: *shift,
+                };
+                ops::automation::set(p, track, *param, &at, &change)?;
+                Value::Null
+            }
+            Request::AutomationRemove {
+                track,
+                param,
+                at,
+                range,
+                ripple,
+            } => {
+                if let Some(range) = range {
+                    if at.is_some() {
+                        return Err(Error::usage("give `at` or `range`, not both"));
+                    }
+                    let span = ctx(p, playhead).range(range)?;
+                    match ripple {
+                        true => ops::automation::close(p, track, *param, span)?,
+                        false => ops::automation::erase(p, track, *param, span)?,
+                    }
+                    return Ok(Value::Null);
+                }
+                if *ripple {
+                    return Err(Error::usage("`ripple` needs a `range`"));
+                }
+                let at = (at.as_ref())
+                    .map(|a| {
+                        (a.to_vec().iter())
+                            .map(|t| resolve(p, t, playhead))
+                            .collect::<Result<Vec<_>>>()
+                    })
+                    .transpose()?;
+                ops::automation::remove(p, track, *param, at.as_deref())?;
+                Value::Null
+            }
+            Request::AutomationTrim {
+                track,
+                param,
+                range,
+                by,
+                travel,
+            } => {
+                let span = marked_span(p, playhead, range.as_ref())?;
+                let lift = ops::automation::Lift::of(*by, *travel)?
+                    .ok_or_else(|| Error::usage("automation.trim needs `by` or `travel`"))?;
+                ops::automation::trim(p, track, *param, span, lift)?;
+                Value::Null
+            }
+            Request::AutomationNudge {
+                track,
+                param,
+                range,
+                by,
+            } => {
+                let span = ctx(p, playhead).range(range)?;
+                let (from, to) = ops::automation::nudge(p, track, *param, span, *by)?;
+                json!({ "from": from, "to": to })
+            }
+            Request::AutomationDraw {
+                track,
+                param,
+                points,
+            } => {
+                ops::automation::draw(p, track, *param, points)?;
+                Value::Null
+            }
+            Request::AutomationCut {
+                track,
+                param,
+                at,
+                range,
+            } => {
+                let pick = automation_pick(p, playhead, at.as_ref(), range.as_ref())?;
+                let copied = ops::automation::cut(p, track, *param, &pick)?;
+                json!({ "track": track, "automation": copied })
+            }
+            Request::AutomationPaste {
+                track,
+                at,
+                param,
+                automation,
+            } => {
+                let copied = automation.as_ref().ok_or_else(|| {
+                    Error::usage(
+                        "automation.paste needs `automation` (the GUI pastes its clipboard)",
+                    )
+                })?;
+                let at = speed_at(p, at.as_ref(), playhead, "automation.paste")?;
+                let param = param.unwrap_or(copied.param);
+                let (from, to) = ops::automation::paste(p, track, at, copied, param)?;
+                json!({ "from": from, "to": to })
+            }
+            Request::AutomationRecord { stop, moves } => {
+                let stop = match stop {
+                    Some(t) => resolve(p, t, playhead)?,
+                    None => playhead.ok_or_else(|| {
+                        Error::usage("automation.record needs `stop` (no playhead)")
+                    })?,
+                };
+                ops::recording::record(p, moves, stop, env.automation_glide_ms())?
+            }
+            Request::AutomationClear { track, mode, at } => {
+                let how = match mode {
+                    AutomationClear::Reset => ops::automation::Clear::Reset,
+                    AutomationClear::Hold => ops::automation::Clear::Hold(speed_at(
+                        p,
+                        at.as_ref(),
+                        playhead,
+                        "automation.clear",
+                    )?),
+                };
+                ops::automation::clear(p, track, how)?;
+                Value::Null
+            }
+            Request::VcaAssign { strip, vca } => {
+                ops::vcas::assign(p, strip, vca.as_deref())?;
+                Value::Null
+            }
+            Request::VcaSet {
+                vca,
+                volume_db,
+                muted,
+                solo,
+            } => {
+                let props = ops::vcas::VcaProps {
+                    volume_db: *volume_db,
+                    muted: *muted,
+                    solo: *solo,
+                };
+                ops::vcas::set(p, vca, &props)?;
+                Value::Null
+            }
+            Request::TrackAdd { kind, count } => {
+                let most = match kind {
+                    NewTrack::Video => Some(ops::VIDEO_TRACKS),
+                    NewTrack::Audio => Some(ops::AUDIO_TRACKS),
+                    NewTrack::Subtitle => None,
+                };
+                match most {
+                    Some(most) if *count > most => {
+                        return Err(Error::usage(format!("count must be 0..{most}")));
+                    }
+                    None if *count == 0 => {
+                        return Err(Error::usage("count must be at least 1"));
+                    }
+                    _ => {}
+                }
+                let ids: Vec<String> = (0..*count)
+                    .map(|_| match kind {
+                        NewTrack::Video => ops::add_track(p, TrackKind::Video),
+                        NewTrack::Audio => ops::add_track(p, TrackKind::Audio),
+                        NewTrack::Subtitle => ops::subtitles::add_track(p, None),
+                    })
+                    .collect();
+                json!({ "tracks": ids })
+            }
+            Request::TrackRemove { track, force } if track.starts_with('S') => {
+                ops::subtitles::remove_track(p, track, *force)?;
+                Value::Null
+            }
+            Request::TrackRemove { track, force } => {
+                ops::remove_track(p, track, *force)?;
+                Value::Null
+            }
+            Request::TrackMove { track, to } => {
+                ops::move_track(p, track, to)?;
+                Value::Null
+            }
+            Request::MarkersRemove { marker } => {
+                ops::remove_marker(p, marker)?;
+                Value::Null
+            }
+            Request::SubtitlesAdd {
+                text,
+                at,
+                end,
+                duration,
+                track,
+                place,
+                words,
+                speaker,
+                color,
+            } => {
+                let start = match at {
+                    Some(t) => resolve(p, t, playhead)?,
+                    None => need(playhead, "at")?,
+                };
+                let end = end.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
+                let duration = duration.as_ref().map(|d| length(p, d)).transpose()?;
+                let ti = ops::subtitles::target(p, track.as_deref())?;
+                if let Some(w) = words {
+                    let text = crate::subtitles::normalize(text);
+                    let frames = match (end, duration) {
+                        (Some(e), _) => e - start,
+                        (None, Some(d)) => d,
+                        (None, None) => i64::MAX,
+                    };
+                    ops::subtitles::checked_words(&text, frames, w)?;
+                }
+                let id = ops::subtitles::add_cue(
+                    p,
+                    ti,
+                    start,
+                    end,
+                    duration,
+                    text,
+                    *place,
+                    words.clone().unwrap_or_default(),
+                )?;
+                ops::subtitles::set_who(p, &id, speaker.as_deref(), color.as_deref())?;
+                json!({ "cue": id, "track": p.subtitles[ti].id })
+            }
+            Request::TitlesAdd {
+                text,
+                kind,
+                align,
+                anchor,
+                style,
+                position,
+                zoom,
+                rotation,
+                opacity,
+                look,
+                at,
+                duration,
+                track,
+                gap,
+            } => {
+                let start = match at {
+                    Some(t) => resolve(p, t, playhead)?,
+                    None => need(playhead, "at")?,
+                };
+                let frames = match duration {
+                    Some(d) => length(p, d)?,
+                    None => ops::titles::default_length(p),
+                };
+                let look = look
+                    .as_deref()
+                    .map(|l| crate::looks::title_look(env, l))
+                    .transpose()?;
+                let base = match &look {
+                    Some(l) => l.on(text),
+                    None => Title::new(text.clone()),
+                };
+                let faded = opacity.or_else(|| look.and_then(|l| l.opacity));
+                let title = ops::titles::changed(
+                    &base,
+                    &ops::titles::TitleChange {
+                        text: None,
+                        kind: *kind,
+                        align: *align,
+                        anchor: *anchor,
+                        style: style.clone(),
+                        position: position.map(Some),
+                        zoom: zoom
+                            .as_ref()
+                            .map(|z| ops::picture::zoom(&z.to_vec(), "title"))
+                            .transpose()?,
+                        zoom_link: None,
+                        rotation: *rotation,
+                        look: None,
+                        line: None,
+                    },
+                );
+                let (id, track) =
+                    ops::titles::add(p, track.as_deref(), start, frames, &title, faded, *gap)?;
+                json!({ "clip": id, "track": track })
+            }
+            Request::TitlesSet { clip, at, change } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                let at = time_or_playhead(p, at.as_ref(), playhead)?;
+                let change = ops::titles::TitleChange {
+                    text: change.text.clone(),
+                    kind: change.kind,
+                    align: change.align,
+                    anchor: change.anchor,
+                    style: change.style.clone(),
+                    position: change
+                        .position
+                        .as_deref()
+                        .map(ops::titles::position)
+                        .transpose()?,
+                    zoom: change
+                        .zoom
+                        .as_ref()
+                        .map(|z| ops::picture::zoom(&z.to_vec(), "title"))
+                        .transpose()?,
+                    zoom_link: change.zoom_link,
+                    rotation: change.rotation,
+                    look: change
+                        .look
+                        .as_deref()
+                        .map(|l| crate::looks::title_look(env, l))
+                        .transpose()?,
+                    line: change.line,
+                };
+                ops::titles::set(p, &id, &change, at)?;
+                Value::Null
+            }
+            Request::GeneratorsAdd {
+                kind,
+                settings,
+                at,
+                duration,
+                track,
+                gap,
+            } => {
+                let start = match at {
+                    Some(t) => resolve(p, t, playhead)?,
+                    None => need(playhead, "at")?,
+                };
+                let frames = match duration {
+                    Some(d) => length(p, d)?,
+                    None => ops::titles::default_length(p),
+                };
+                let made = ops::generators::made(*kind, settings)?;
+                let (id, track) =
+                    ops::generators::add(p, track.as_deref(), start, frames, made, *gap)?;
+                json!({ "clip": id, "track": track })
+            }
+            Request::GeneratorsSet { clip, settings, at } => {
+                let id = resolve_clip(p, clip, playhead)?;
+                let at = match at {
+                    Some(t) => Some(resolve(p, t, playhead)?),
+                    None => playhead,
+                };
+                ops::generators::set(p, &id, settings, at)?;
+                Value::Null
+            }
+            Request::AdjustmentAdd {
+                at,
+                duration,
+                track,
+                gap,
+            } => {
+                let start = match at {
+                    Some(t) => resolve(p, t, playhead)?,
+                    None => need(playhead, "at")?,
+                };
+                let frames = match duration {
+                    Some(d) => length(p, d)?,
+                    None => ops::titles::default_length(p),
+                };
+                let (id, track) =
+                    ops::titles::add_adjustment(p, track.as_deref(), start, frames, *gap)?;
+                json!({ "clip": id, "track": track })
+            }
+            _ => {
+                matched = false;
+                Value::Null
+            }
+        })
+    })();
+    matched.then_some(out)
+}

@@ -1,0 +1,926 @@
+use std::collections::{HashMap, HashSet};
+
+use serde_json::Value;
+
+use crate::change::Change;
+use crate::error::{Error, Result};
+use crate::model::{Clip, Compound, Marker, Media, Project, SubtitleTrack, Timeline, Track};
+use crate::ops::{self};
+use crate::request::{Changes, Request};
+use crate::shared::{Shared, SharedVec};
+
+use super::*;
+
+pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
+    let moves = match request {
+        Request::SubtitlesImport { .. }
+        | Request::EditDelete { .. }
+        | Request::EditDeleteRange { .. }
+        | Request::EditCut { .. }
+        | Request::EditCloseGap { .. }
+        | Request::EditDeleteGaps {}
+        | Request::EditTrimToPlayhead { .. } => result.get("playhead").is_some(),
+        Request::EditAppend { .. }
+        | Request::EditPlaceOnTop { .. }
+        | Request::EditSmartInsert { .. }
+        | Request::EditInsert { .. }
+        | Request::EditFitToFill { .. }
+        | Request::EditOverwrite { .. }
+        | Request::EditRippleOverwrite { .. }
+        | Request::EditCloseUp { .. }
+        | Request::EditSourceOverwrite { .. }
+        | Request::EditPaste { .. } => true,
+        _ => false,
+    };
+    if !moves {
+        return None;
+    }
+    if let Some(at) = result["playhead"].as_i64() {
+        return Some(at);
+    }
+    let placed: Vec<&str> = match &result["clips"] {
+        Value::Array(ids) => ids.iter().filter_map(Value::as_str).collect(),
+        _ => result["clip"].as_str().into_iter().collect(),
+    };
+    placed
+        .into_iter()
+        .filter_map(|id| p.any_clip(id))
+        .map(crate::model::Clip::end)
+        .max()
+}
+
+pub(super) fn what(p: &Project, path: &[String]) -> String {
+    for part in path.iter().rev() {
+        if let Some(c) = p.clip(part) {
+            return p.clip_name(c).unwrap_or_else(|| part.clone());
+        }
+        if let Some(m) = p.media(part) {
+            return m.name.clone();
+        }
+        if p.markers.iter().any(|k| &k.id == part) || p.track(part).is_some() {
+            return part.clone();
+        }
+        if let Some(c) = p.cue(part) {
+            return format!(
+                "\"{}\"",
+                crate::subtitles::plain(&c.text).replace('\n', " ")
+            );
+        }
+        if let Some(t) = p.subtitle_track(part) {
+            return t.display_name();
+        }
+    }
+    path.last().cloned().unwrap_or_default()
+}
+
+pub(super) fn shift<T>(n: u32, from: &mut Vec<T>, to: &mut Vec<T>) {
+    for _ in 0..n {
+        let Some(e) = from.pop() else { return };
+        to.push(e);
+    }
+}
+
+pub(super) fn to_json(p: &Project) -> Value {
+    serde_json::to_value(p).expect("a project is JSON")
+}
+
+pub(super) fn changed(before: &mut Project, after: &mut Project) -> Option<Change> {
+    let change = project_change(before, after);
+    debug_assert_eq!(change, Change::between(&to_json(before), &to_json(after)));
+    change
+}
+
+pub(super) fn project_change(a: &mut Project, b: &mut Project) -> Option<Change> {
+    use std::mem::take;
+    let mut media = (take(&mut a.media), take(&mut b.media));
+    let (mut tl_a, mut k_a) = a.take_sheets();
+    let (mut tl_b, mut k_b) = b.take_sheets();
+    let mut stills = (take(&mut a.stills), take(&mut b.stills));
+    let mut shared_nodes = (take(&mut a.shared_nodes), take(&mut b.shared_nodes));
+    let mut memories = (take(&mut a.memories), take(&mut b.memories));
+    let mut color_groups = (take(&mut a.color_groups), take(&mut b.color_groups));
+    let mut groups = (take(&mut a.groups), take(&mut b.groups));
+    let mut queue = (take(&mut a.queue), take(&mut b.queue));
+    let rest = leaf(a, b);
+    let lists = [
+        (
+            "media",
+            diff_vec(&mut media.0, &mut media.1, |a, b| {
+                Change::of_items(a, b, |m| &m.id, leaf)
+            }),
+        ),
+        (
+            "timelines",
+            listed(&mut tl_a, &mut tl_b, |a, b| {
+                Change::of_items(a, b, |t| &t.id, timeline_change)
+            }),
+        ),
+        (
+            "compounds",
+            listed(&mut k_a, &mut k_b, |a, b| {
+                Change::of_items(a, b, |k| &k.id, compound_change)
+            }),
+        ),
+        (
+            "stills",
+            listed_vec(&mut stills.0, &mut stills.1, |a, b| {
+                Change::of_items(a, b, |s| &s.id, leaf)
+            }),
+        ),
+        (
+            "shared_nodes",
+            listed_vec(&mut shared_nodes.0, &mut shared_nodes.1, leaf),
+        ),
+        (
+            "memories",
+            listed_vec(&mut memories.0, &mut memories.1, leaf),
+        ),
+        (
+            "color_groups",
+            listed_vec(&mut color_groups.0, &mut color_groups.1, |a, b| {
+                Change::of_items(a, b, |g| &g.id, leaf)
+            }),
+        ),
+        (
+            "groups",
+            listed_vec(&mut groups.0, &mut groups.1, |a, b| {
+                Change::of_items(a, b, |g| &g.id, leaf)
+            }),
+        ),
+        (
+            "queue",
+            listed_vec(&mut queue.0, &mut queue.1, |a, b| {
+                Change::of_items(a, b, |j| &j.id, leaf)
+            }),
+        ),
+    ];
+    (a.media, b.media) = media;
+    (a.stills, b.stills) = stills;
+    (a.shared_nodes, b.shared_nodes) = shared_nodes;
+    (a.memories, b.memories) = memories;
+    (a.color_groups, b.color_groups) = color_groups;
+    (a.groups, b.groups) = groups;
+    (a.queue, b.queue) = queue;
+    a.put_sheets(tl_a, k_a);
+    b.put_sheets(tl_b, k_b);
+    joined(rest, lists)
+}
+
+pub(super) fn diff_vec<T: serde::Serialize + Clone + PartialEq>(
+    a: &mut SharedVec<T>,
+    b: &mut SharedVec<T>,
+    items: impl FnOnce(&mut [T], &mut [T]) -> Option<Change>,
+) -> Option<Change> {
+    if a == b {
+        return None;
+    }
+    items(a, b)
+}
+
+pub(super) fn listed<T: serde::Serialize + Clone + PartialEq>(
+    a: &mut SharedVec<T>,
+    b: &mut SharedVec<T>,
+    items: impl FnOnce(&mut SharedVec<T>, &mut SharedVec<T>) -> Option<Change>,
+) -> Option<Change> {
+    if a == b {
+        return None;
+    }
+    match (a.is_empty(), b.is_empty()) {
+        (true, true) => None,
+        (false, true) => Some(Change::Set {
+            before: Some(to_value(&**a)),
+            after: None,
+        }),
+        (true, false) => Some(Change::Set {
+            before: None,
+            after: Some(to_value(&**b)),
+        }),
+        (false, false) => items(a, b),
+    }
+}
+
+pub(super) fn listed_vec<T: serde::Serialize + PartialEq>(
+    a: &mut Vec<T>,
+    b: &mut Vec<T>,
+    items: impl FnOnce(&mut Vec<T>, &mut Vec<T>) -> Option<Change>,
+) -> Option<Change> {
+    if a == b {
+        return None;
+    }
+    match (a.is_empty(), b.is_empty()) {
+        (true, true) => None,
+        (false, true) => Some(Change::Set {
+            before: Some(to_value(&*a)),
+            after: None,
+        }),
+        (true, false) => Some(Change::Set {
+            before: None,
+            after: Some(to_value(&*b)),
+        }),
+        (false, false) => items(a, b),
+    }
+}
+
+pub(super) fn tracks_markers_change(
+    tracks: (&mut SharedVec<Track>, &mut SharedVec<Track>),
+    markers: (&mut Vec<Marker>, &mut Vec<Marker>),
+    subtitles: Option<(&mut SharedVec<SubtitleTrack>, &mut SharedVec<SubtitleTrack>)>,
+    rest: Option<Change>,
+    skip_empty_tracks: bool,
+) -> Option<Change> {
+    let tracks_change = if skip_empty_tracks {
+        listed(tracks.0, tracks.1, |a, b| {
+            Change::of_items(a, b, |t| &t.id, track_change)
+        })
+    } else {
+        diff_vec(tracks.0, tracks.1, |a, b| {
+            Change::of_items(a, b, |t| &t.id, track_change)
+        })
+    };
+    let markers_change = listed_vec(markers.0, markers.1, |a, b| {
+        Change::of_items(
+            a,
+            b,
+            |k| &k.id,
+            |a, b| moved_only(a, b, |k| &mut k.at, "at"),
+        )
+    });
+    let subtitles_change = subtitles.and_then(|(a, b)| {
+        listed(a, b, |a, b| {
+            Change::of_items(a, b, |s| &s.id, subtitle_track_change)
+        })
+    });
+    let lists = [
+        ("tracks", tracks_change),
+        ("markers", markers_change),
+        ("subtitles", subtitles_change),
+    ];
+    joined(rest, lists)
+}
+
+pub(super) fn timeline_change(a: &mut Timeline, b: &mut Timeline) -> Option<Change> {
+    use std::mem::take;
+    if a == b {
+        return None;
+    }
+    let (mut tracks, mut markers, mut subtitles) = (
+        (take(&mut a.tracks), take(&mut b.tracks)),
+        (take(&mut a.markers), take(&mut b.markers)),
+        (take(&mut a.subtitles), take(&mut b.subtitles)),
+    );
+    let rest = leaf(a, b);
+    let out = tracks_markers_change(
+        (&mut tracks.0, &mut tracks.1),
+        (&mut markers.0, &mut markers.1),
+        Some((&mut subtitles.0, &mut subtitles.1)),
+        rest,
+        false,
+    );
+    (a.tracks, b.tracks) = tracks;
+    (a.markers, b.markers) = markers;
+    (a.subtitles, b.subtitles) = subtitles;
+    out
+}
+
+pub(super) fn compound_change(a: &mut Compound, b: &mut Compound) -> Option<Change> {
+    use std::mem::take;
+    if a == b {
+        return None;
+    }
+    let (mut tracks, mut markers) = (
+        (take(&mut a.tracks), take(&mut b.tracks)),
+        (take(&mut a.markers), take(&mut b.markers)),
+    );
+    let rest = leaf(a, b);
+    let out = tracks_markers_change(
+        (&mut tracks.0, &mut tracks.1),
+        (&mut markers.0, &mut markers.1),
+        None,
+        rest,
+        true,
+    );
+    (a.tracks, b.tracks) = tracks;
+    (a.markers, b.markers) = markers;
+    out
+}
+
+pub(super) fn track_change(a: &mut Track, b: &mut Track) -> Option<Change> {
+    use std::mem::take;
+    if a == b {
+        return None;
+    }
+    let (mut clips, mut transitions) = (
+        (take(&mut a.clips), take(&mut b.clips)),
+        (take(&mut a.transitions), take(&mut b.transitions)),
+    );
+    let rest = leaf(a, b);
+    let transitions_change = listed_vec(&mut transitions.0, &mut transitions.1, |a, b| {
+        Change::of_items(a, b, |x| &x.id, leaf)
+    });
+    let lists = [
+        (
+            "clips",
+            diff_vec(&mut clips.0, &mut clips.1, |a, b| {
+                Change::of_items(a, b, |c| &c.id, clip_change)
+            }),
+        ),
+        ("transitions", transitions_change),
+    ];
+    (a.clips, b.clips) = clips;
+    (a.transitions, b.transitions) = transitions;
+    joined(rest, lists)
+}
+
+pub(super) fn subtitle_track_change(
+    a: &mut SubtitleTrack,
+    b: &mut SubtitleTrack,
+) -> Option<Change> {
+    use std::mem::take;
+    if a == b {
+        return None;
+    }
+    let mut cues = (take(&mut a.cues), take(&mut b.cues));
+    let rest = leaf(a, b);
+    let lists = [(
+        "cues",
+        diff_vec(&mut cues.0, &mut cues.1, |a, b| {
+            Change::of_items(
+                a,
+                b,
+                |c| &c.id,
+                |a, b| moved_only(a, b, |c| &mut c.start, "start"),
+            )
+        }),
+    )];
+    (a.cues, b.cues) = cues;
+    joined(rest, lists)
+}
+
+pub type Chain = Vec<(usize, Vec<Entry>)>;
+
+pub(crate) fn climb(
+    chain: &[(usize, Vec<Entry>)],
+    project: &mut Project,
+    last: usize,
+    moved: &mut Vec<Moved>,
+) -> Result<usize> {
+    climb_with_pg(chain, project, last, moved, None)
+}
+
+pub(super) fn climb_with_pg(
+    chain: &[(usize, Vec<Entry>)],
+    project: &mut Project,
+    last: usize,
+    moved: &mut Vec<Moved>,
+    mut pg_ops: Option<&mut Vec<(crate::model::PowerGradesDelta, bool)>>,
+) -> Result<usize> {
+    let fits = |e: String| Error::internal(format!("the undo history doesn't fit: {e}"));
+    let mut at = chain.first().map_or(0, |c| c.0);
+    let mut placed: &[Entry] = &[];
+    for (k, (inner, entries)) in chain.iter().enumerate() {
+        if k > 0 {
+            for e in placed[*inner..].iter().rev() {
+                undo_step(project, &e.change, false).map_err(fits)?;
+                if let (Some(pg), Some(dst)) = (&e.powergrades, pg_ops.as_deref_mut()) {
+                    dst.push(((**pg).clone(), false));
+                }
+            }
+            if placed.len() > *inner {
+                moved.push(Moved::Undo((placed.len() - inner) as u32));
+            }
+            at += inner;
+        }
+        let take = match k + 1 == chain.len() {
+            true => last.min(entries.len()),
+            false => entries.len(),
+        };
+        for e in &entries[..take] {
+            undo_step(project, &e.change, true).map_err(fits)?;
+            if let (Some(pg), Some(dst)) = (&e.powergrades, pg_ops.as_deref_mut()) {
+                dst.push(((**pg).clone(), true));
+            }
+        }
+        moved.extend(
+            entries[..take]
+                .iter()
+                .map(|e| Moved::Step(Box::new(e.clone()))),
+        );
+        placed = &entries[..take];
+    }
+    Ok(at + placed.len())
+}
+
+pub(super) fn undo_step(
+    p: &mut Project,
+    change: &Change,
+    forward: bool,
+) -> std::result::Result<(), String> {
+    use crate::change::{apply_json, shift_json};
+    let Change::Fields(fields) = change else {
+        return apply_json(p, change, forward);
+    };
+    let (lists, rest) = split_fields(fields, &["media", "timelines", "compounds"]);
+    let (mut timelines, mut compounds) = p.take_sheets();
+    let mut stepped = Ok(());
+    if !rest.is_empty() {
+        let kept_media = std::mem::take(&mut p.media);
+        let kept_stills = (!rest.contains_key("stills")).then(|| std::mem::take(&mut p.stills));
+        let kept_shared =
+            (!rest.contains_key("shared_nodes")).then(|| std::mem::take(&mut p.shared_nodes));
+        let kept_memories =
+            (!rest.contains_key("memories")).then(|| std::mem::take(&mut p.memories));
+        let kept_color_groups =
+            (!rest.contains_key("color_groups")).then(|| std::mem::take(&mut p.color_groups));
+        let kept_groups = (!rest.contains_key("groups")).then(|| std::mem::take(&mut p.groups));
+        let kept_queue = (!rest.contains_key("queue")).then(|| std::mem::take(&mut p.queue));
+        stepped = apply_json(p, &Change::Fields(rest), forward);
+        p.media = kept_media;
+        if let Some(v) = kept_stills {
+            p.stills = v;
+        }
+        if let Some(v) = kept_shared {
+            p.shared_nodes = v;
+        }
+        if let Some(v) = kept_memories {
+            p.memories = v;
+        }
+        if let Some(v) = kept_color_groups {
+            p.color_groups = v;
+        }
+        if let Some(v) = kept_groups {
+            p.groups = v;
+        }
+        if let Some(v) = kept_queue {
+            p.queue = v;
+        }
+    }
+    for (name, c) in lists {
+        if stepped.is_err() {
+            break;
+        }
+        stepped = match name {
+            "media" => c.apply_to_items(&mut p.media, forward, |m| &m.id, apply_json, shift_json),
+            "timelines" => c.apply_to_items(
+                &mut timelines,
+                forward,
+                |t| &t.id,
+                timeline_step,
+                shift_json,
+            ),
+            _ => c.apply_to_items(
+                &mut compounds,
+                forward,
+                |k| &k.id,
+                compound_step,
+                shift_json,
+            ),
+        };
+    }
+    p.put_sheets(timelines, compounds);
+    ops::nested::synced(p);
+    stepped
+}
+
+pub(super) fn tracks_markers_step(
+    tracks: &mut SharedVec<Track>,
+    markers: &mut Vec<Marker>,
+    mut subtitles: Option<&mut SharedVec<SubtitleTrack>>,
+    lists: &[(&str, &Change)],
+    forward: bool,
+) -> std::result::Result<(), String> {
+    use crate::change::{apply_json, shift_json};
+    for &(name, c) in lists {
+        match name {
+            "tracks" => c.apply_to_items(tracks, forward, |t| &t.id, track_step, shift_json)?,
+            "subtitles" => {
+                if let Some(subs) = subtitles.as_deref_mut() {
+                    c.apply_to_items(subs, forward, |s| &s.id, subtitle_track_step, shift_json)?;
+                }
+            }
+            _ => c.apply_to_items(
+                markers,
+                forward,
+                |k| &k.id,
+                apply_json,
+                |k, field, by| {
+                    match field {
+                        "at" => {
+                            k.at =
+                                k.at.checked_add(by)
+                                    .ok_or(format!("at of {} goes out of range", k.id))?
+                        }
+                        _ => shift_json(k, field, by)?,
+                    }
+                    Ok(())
+                },
+            )?,
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn timeline_step(
+    t: &mut Timeline,
+    change: &Change,
+    forward: bool,
+) -> std::result::Result<(), String> {
+    use crate::change::apply_json;
+    let Change::Fields(fields) = change else {
+        return apply_json(t, change, forward);
+    };
+    let (lists, rest) = split_fields(fields, &["tracks", "markers", "subtitles"]);
+    if !rest.is_empty() {
+        use std::mem::take;
+        let kept = (
+            take(&mut t.tracks),
+            take(&mut t.markers),
+            take(&mut t.subtitles),
+        );
+        apply_json(t, &Change::Fields(rest), forward)?;
+        (t.tracks, t.markers, t.subtitles) = kept;
+    }
+    tracks_markers_step(
+        &mut t.tracks,
+        &mut t.markers,
+        Some(&mut t.subtitles),
+        &lists,
+        forward,
+    )
+}
+
+pub(super) fn compound_step(
+    k: &mut Compound,
+    change: &Change,
+    forward: bool,
+) -> std::result::Result<(), String> {
+    use crate::change::apply_json;
+    let Change::Fields(fields) = change else {
+        return apply_json(k, change, forward);
+    };
+    let (lists, rest) = split_fields(fields, &["tracks", "markers"]);
+    if !rest.is_empty() {
+        use std::mem::take;
+        let kept = (take(&mut k.tracks), take(&mut k.markers));
+        apply_json(k, &Change::Fields(rest), forward)?;
+        (k.tracks, k.markers) = kept;
+    }
+    tracks_markers_step(&mut k.tracks, &mut k.markers, None, &lists, forward)
+}
+
+pub(super) fn subtitle_track_step(
+    s: &mut SubtitleTrack,
+    change: &Change,
+    forward: bool,
+) -> std::result::Result<(), String> {
+    use crate::change::{apply_json, shift_json};
+    let Change::Fields(fields) = change else {
+        return apply_json(s, change, forward);
+    };
+    let (lists, rest) = split_fields(fields, &["cues"]);
+    if !rest.is_empty() {
+        let kept = std::mem::take(&mut s.cues);
+        apply_json(s, &Change::Fields(rest), forward)?;
+        s.cues = kept;
+    }
+    for (_, c) in lists {
+        c.apply_to_items(
+            &mut s.cues,
+            forward,
+            |c| &c.id,
+            apply_json,
+            |c, field, by| {
+                match field {
+                    "start" => {
+                        c.start = c
+                            .start
+                            .checked_add(by)
+                            .ok_or(format!("start of {} goes out of range", c.id))?
+                    }
+                    _ => shift_json(c, field, by)?,
+                }
+                Ok(())
+            },
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn track_step(
+    t: &mut Track,
+    change: &Change,
+    forward: bool,
+) -> std::result::Result<(), String> {
+    use crate::change::{apply_json, shift_json};
+    let Change::Fields(fields) = change else {
+        return apply_json(t, change, forward);
+    };
+    let (lists, rest) = split_fields(fields, &["clips", "transitions"]);
+    if !rest.is_empty() {
+        use std::mem::take;
+        let kept = (take(&mut t.clips), take(&mut t.transitions));
+        apply_json(t, &Change::Fields(rest), forward)?;
+        (t.clips, t.transitions) = kept;
+    }
+    for (name, c) in lists {
+        match name {
+            "clips" => c.apply_to_items(
+                &mut t.clips,
+                forward,
+                |c| &c.id,
+                clip_step,
+                |c, field, by| {
+                    match field {
+                        "start" => {
+                            c.start = c
+                                .start
+                                .checked_add(by)
+                                .ok_or(format!("start of {} goes out of range", c.id))?
+                        }
+                        _ => shift_json(c, field, by)?,
+                    }
+                    Ok(())
+                },
+            )?,
+            _ => c.apply_to_items(
+                &mut t.transitions,
+                forward,
+                |x| &x.id,
+                apply_json,
+                shift_json,
+            )?,
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn split_fields<'a>(
+    fields: &'a std::collections::BTreeMap<String, Change>,
+    lists: &[&'a str],
+) -> (
+    Vec<(&'a str, &'a Change)>,
+    std::collections::BTreeMap<String, Change>,
+) {
+    let mut named = Vec::new();
+    let mut rest = std::collections::BTreeMap::new();
+    for (k, c) in fields {
+        match lists.iter().find(|l| **l == k.as_str()) {
+            Some(l) => named.push((*l, c)),
+            None => {
+                rest.insert(k.clone(), c.clone());
+            }
+        }
+    }
+    (named, rest)
+}
+
+pub(super) fn clip_change(a: &mut Clip, b: &mut Clip) -> Option<Change> {
+    if a == b {
+        return None;
+    }
+    let same_pic = match (&a.picture, &b.picture) {
+        (None, None) => true,
+        (Some(pa), Some(pb)) => Shared::ptr_eq(pa, pb) || pa == pb,
+        _ => false,
+    };
+    if same_pic {
+        let pa = a.picture.take();
+        let pb = b.picture.take();
+        let out = moved_only(a, b, |c| &mut c.start, "start");
+        a.picture = pa;
+        b.picture = pb;
+        return out;
+    }
+    moved_only(a, b, |c| &mut c.start, "start")
+}
+
+pub(super) fn clip_step(
+    c: &mut Clip,
+    change: &Change,
+    forward: bool,
+) -> std::result::Result<(), String> {
+    if let Change::Fields(fields) = change
+        && !fields.contains_key("picture")
+    {
+        let pic = c.picture.take();
+        let out = crate::change::apply_json(c, change, forward);
+        c.picture = pic;
+        return out;
+    }
+    crate::change::apply_json(c, change, forward)
+}
+
+pub(super) fn moved_only<T: serde::Serialize + PartialEq>(
+    a: &mut T,
+    b: &mut T,
+    at: impl Fn(&mut T) -> &mut i64,
+    field: &str,
+) -> Option<Change> {
+    let (was, is) = (*at(a), *at(b));
+    if was != is {
+        *at(a) = is;
+        let only = a == b;
+        *at(a) = was;
+        if only {
+            let set = Change::Set {
+                before: Some(was.into()),
+                after: Some(is.into()),
+            };
+            return Some(Change::Fields([(field.to_string(), set)].into()));
+        }
+    }
+    leaf(a, b)
+}
+
+pub(super) fn leaf<T: serde::Serialize + PartialEq>(a: &mut T, b: &mut T) -> Option<Change> {
+    if a == b {
+        return None;
+    }
+    Change::between(&to_value(&*a), &to_value(&*b))
+}
+
+pub(super) fn joined<const N: usize>(
+    rest: Option<Change>,
+    lists: [(&str, Option<Change>); N],
+) -> Option<Change> {
+    let mut fields = match rest {
+        Some(Change::Fields(fields)) => fields,
+        None => Default::default(),
+        Some(_) => unreachable!("an object's change is its fields'"),
+    };
+    for (name, change) in lists {
+        if let Some(c) = change {
+            fields.insert(name.to_string(), c);
+        }
+    }
+    (!fields.is_empty()).then_some(Change::Fields(fields))
+}
+
+pub(super) fn to_value<T: serde::Serialize + ?Sized>(x: &T) -> Value {
+    serde_json::to_value(x).expect("a project is JSON")
+}
+
+pub(super) fn label_of(request: &Request, project: &Project, playhead: Option<i64>) -> String {
+    let json = serde_json::to_value(request).unwrap_or_default();
+    let method = json["method"]
+        .as_str()
+        .map_or_else(|| request.method(), String::from);
+    crate::describe::describe_at(&method, &json["params"], Some(project), playhead)
+}
+
+pub(super) fn diff(before: &Project, after: &Project) -> Changes {
+    #[derive(PartialEq)]
+    enum Named<'a> {
+        Media(&'a Media),
+        Clip(&'a str, &'a Clip),
+        Marker(&'a crate::model::Marker),
+        Cue(&'a str, &'a crate::model::Cue),
+        Group(&'a crate::model::SyncGroup),
+        Still(&'a crate::model::Still),
+        Album(&'a crate::model::Album),
+        ColorGroup(&'a crate::model::ColorGroup),
+        Timeline(
+            &'a str,
+            &'a str,
+            i64,
+            Option<crate::model::TimelineSettings>,
+            Option<&'a crate::model::Grade>,
+        ),
+    }
+    struct DiffSkip<'a> {
+        sheet: bool,
+        media: bool,
+        groups: bool,
+        stills: bool,
+        color_groups: bool,
+        timelines: bool,
+        markers: bool,
+        tracks: HashSet<&'a str>,
+        subs: HashSet<&'a str>,
+    }
+    fn index<'a>(p: &'a Project, skip: &DiffSkip<'_>) -> HashMap<&'a str, Named<'a>> {
+        let mut m = HashMap::new();
+        if !skip.media {
+            for media in &p.media {
+                m.insert(media.id.as_str(), Named::Media(media));
+            }
+        }
+        if !skip.groups {
+            for g in &p.groups {
+                m.insert(g.id.as_str(), Named::Group(g));
+            }
+        }
+        if !skip.stills {
+            for s in &p.stills {
+                m.insert(s.id.as_str(), Named::Still(s));
+            }
+            for a in &p.albums {
+                m.insert(a.id.as_str(), Named::Album(a));
+            }
+        }
+        if !skip.color_groups {
+            for g in &p.color_groups {
+                m.insert(g.id.as_str(), Named::ColorGroup(g));
+            }
+        }
+        if !skip.timelines {
+            for t in &p.timelines {
+                m.insert(
+                    t.id.as_str(),
+                    Named::Timeline(&t.name, &t.bin, t.start_tc, t.own, t.grade.as_ref()),
+                );
+            }
+        }
+        if !skip.sheet {
+            return m;
+        }
+        for t in &p.tracks {
+            if skip.tracks.contains(t.id.as_str()) {
+                continue;
+            }
+            for c in &t.clips {
+                m.insert(c.id.as_str(), Named::Clip(&t.id, c));
+            }
+        }
+        if !skip.markers {
+            for k in &p.markers {
+                m.insert(k.id.as_str(), Named::Marker(k));
+            }
+        }
+        for t in &p.subtitles {
+            if skip.subs.contains(t.id.as_str()) {
+                continue;
+            }
+            for c in &t.cues {
+                m.insert(c.id.as_str(), Named::Cue(&t.id, c));
+            }
+        }
+        m
+    }
+    let same = before.sheet_key() == after.sheet_key();
+    let mut skip_tracks = HashSet::new();
+    let mut skip_subs = HashSet::new();
+    if same {
+        if SharedVec::ptr_eq(&before.tracks, &after.tracks) {
+            for t in &before.tracks {
+                skip_tracks.insert(t.id.as_str());
+            }
+        } else {
+            for bt in &before.tracks {
+                if after
+                    .tracks
+                    .iter()
+                    .find(|at| at.id == bt.id)
+                    .is_some_and(|at| SharedVec::ptr_eq(&bt.clips, &at.clips))
+                {
+                    skip_tracks.insert(bt.id.as_str());
+                }
+            }
+        }
+        if SharedVec::ptr_eq(&before.subtitles, &after.subtitles) {
+            for s in &before.subtitles {
+                skip_subs.insert(s.id.as_str());
+            }
+        } else {
+            for bs in &before.subtitles {
+                if after
+                    .subtitles
+                    .iter()
+                    .find(|as_| as_.id == bs.id)
+                    .is_some_and(|as_| SharedVec::ptr_eq(&bs.cues, &as_.cues))
+                {
+                    skip_subs.insert(bs.id.as_str());
+                }
+            }
+        }
+    }
+    let skip = DiffSkip {
+        sheet: same,
+        media: SharedVec::ptr_eq(&before.media, &after.media),
+        groups: before.groups == after.groups,
+        stills: before.stills == after.stills && before.albums == after.albums,
+        color_groups: before.color_groups == after.color_groups,
+        timelines: SharedVec::ptr_eq(&before.timelines, &after.timelines),
+        markers: before.markers == after.markers,
+        tracks: skip_tracks,
+        subs: skip_subs,
+    };
+    let (a, b) = (index(before, &skip), index(after, &skip));
+    let mut c = Changes::default();
+    for (id, v) in &b {
+        match a.get(id) {
+            None => c.created.push(id.to_string()),
+            Some(old) if old != v => c.modified.push(id.to_string()),
+            _ => {}
+        }
+    }
+    for id in a.keys() {
+        if !b.contains_key(id) {
+            c.deleted.push(id.to_string());
+        }
+    }
+    let key = |s: &String| (s.chars().next(), s[1..].parse::<u64>().unwrap_or(0));
+    c.created.sort_by_key(key);
+    c.modified.sort_by_key(key);
+    c.deleted.sort_by_key(key);
+    c
+}

@@ -1,0 +1,388 @@
+use std::path::PathBuf;
+
+use super::protocol::method_params;
+use super::*;
+
+#[test]
+fn an_unknown_method_names_the_method() {
+    let e = Request::from_parts("no.such", None).unwrap_err();
+    assert_eq!(e, "unknown method \"no.such\"; see `vidcut schema`");
+}
+
+#[test]
+fn keyframes_parses_as_a_panel() {
+    let request = Request::from_parts(
+        "gui.show",
+        Some(serde_json::json!({ "panel": "keyframes" })),
+    )
+    .unwrap();
+    assert_eq!(
+        request,
+        Request::GuiShow {
+            panel: GuiPanel::Keyframes,
+            track: None,
+            insert: None,
+            clip: None,
+            plugin: None,
+            native: None,
+        }
+    );
+}
+
+#[test]
+fn a_bad_panel_is_invalid_params() {
+    let e =
+        Request::from_parts("gui.show", Some(serde_json::json!({ "panel": "log" }))).unwrap_err();
+    assert!(
+        e.starts_with("invalid params for gui.show: unknown variant `log`, expected "),
+        "{e}"
+    );
+}
+
+#[test]
+fn every_parameter_given_is_known() {
+    use serde_json::json;
+    for params in [
+        json!({ "auto": false }),
+        json!({ "media": null, "width": null, "auto": false }),
+        json!({ "media": ["m1"], "auto": true }),
+    ] {
+        Request::from_parts("proxy.generate", Some(params.clone()))
+            .unwrap_or_else(|e| panic!("{params}: {e}"));
+    }
+    for params in [json!({ "autoo": true }), json!({ "autoo": false })] {
+        let e = Request::from_parts("proxy.generate", Some(params)).unwrap_err();
+        assert_eq!(
+            e,
+            "unknown parameter(s) autoo for proxy.generate; see `vidcut schema proxy.generate`"
+        );
+    }
+}
+
+#[test]
+fn an_empty_search_list_is_a_parameter() {
+    let request =
+        Request::from_parts("media.relink", Some(serde_json::json!({ "search": [] }))).unwrap();
+    assert_eq!(
+        request,
+        Request::MediaRelink {
+            media: None,
+            path: None,
+            search: Vec::new(),
+        }
+    );
+}
+
+#[test]
+fn null_params_are_missing_params() {
+    let request = Request::from_parts("project.get", Some(serde_json::Value::Null)).unwrap();
+    assert_eq!(request, Request::ProjectGet {});
+}
+
+#[test]
+fn a_bad_parameter_in_apply_names_the_entry() {
+    let e = Request::from_parts(
+        "apply",
+        Some(serde_json::json!({
+            "commands": [
+                {"method": "project.get", "params": {}},
+                {"method": "proxy.generate", "params": {"autoo": true}}
+            ]
+        })),
+    )
+    .unwrap_err();
+    assert_eq!(
+        e,
+        "entry 2: unknown parameter(s) autoo for proxy.generate; see `vidcut schema proxy.generate`"
+    );
+}
+
+#[test]
+fn an_unknown_method_in_apply_names_the_entry() {
+    let e = Request::from_parts(
+        "apply",
+        Some(serde_json::json!({
+            "commands": [
+                {"method": "project.get", "params": {}},
+                {"method": "no.such", "params": {}}
+            ]
+        })),
+    )
+    .unwrap_err();
+    assert_eq!(
+        e,
+        "entry 2: unknown method \"no.such\"; see `vidcut schema`"
+    );
+}
+
+#[test]
+fn paths_include_those_of_batched_commands() {
+    let mut r = Request::from_parts(
+        "apply",
+        Some(serde_json::json!({"commands": [
+            {"method": "media.add", "params": {"paths": ["a.mp4", "b.mp4"]}},
+            {"method": "edit.split", "params": {"at": "1s"}},
+            {"method": "timeline.import", "params": {"path": "c.otio", "search": ["d"]}},
+        ]})),
+    )
+    .unwrap();
+    let paths: Vec<_> = r.paths_mut().into_iter().map(|p| p.clone()).collect();
+    assert_eq!(paths, ["a.mp4", "b.mp4", "c.otio", "d"].map(PathBuf::from));
+}
+
+#[test]
+fn viewer_set_reads_a_count_without_a_mode() {
+    let r = Request::from_parts(
+        "viewer.set",
+        Some(serde_json::json!({ "display": "timer1" })),
+    )
+    .unwrap();
+    assert_eq!(
+        r,
+        Request::ViewerSet {
+            mode: None,
+            display: Some(TimecodeDisplay::Timer1),
+            reset_timer1: false,
+            paste: None,
+            angle: None,
+            alone: None,
+            multicam: None,
+            tracks: None,
+            multicam_grid: None,
+            multicam_page: None,
+        }
+    );
+}
+
+#[test]
+fn viewer_guides_round_trips() {
+    let request = Request::from_parts(
+        "viewer.guides",
+        Some(serde_json::json!({ "framing": "social_9_16", "center": true })),
+    )
+    .unwrap();
+    assert!(matches!(
+        request,
+        Request::ViewerGuides {
+            enabled: None,
+            framing: Some(crate::preferences::Framing::Social9_16),
+            extents: None,
+            action: None,
+            title: None,
+            center: Some(true),
+        }
+    ));
+    let back = serde_json::to_value(&request).unwrap();
+    assert_eq!(back["method"], "viewer.guides");
+    assert_eq!(back["params"]["framing"], "social_9_16");
+    assert_eq!(back["params"]["center"], true);
+    assert!(back["params"].get("enabled").is_none());
+}
+
+#[test]
+fn viewer_guides_with_no_fields_is_empty() {
+    let request = Request::from_parts("viewer.guides", Some(serde_json::json!({}))).unwrap();
+    assert!(matches!(
+        request,
+        Request::ViewerGuides {
+            enabled: None,
+            framing: None,
+            extents: None,
+            action: None,
+            title: None,
+            center: None,
+        }
+    ));
+}
+
+#[test]
+fn gui_only_reads_video_only() {
+    let request =
+        Request::from_parts("gui.only", Some(serde_json::json!({ "video_only": true }))).unwrap();
+    assert_eq!(
+        request,
+        Request::GuiOnly {
+            video_only: Some(true),
+            audio_only: None,
+        }
+    );
+}
+
+#[test]
+fn viewer_overlay_with_no_field_toggles() {
+    let request = Request::from_parts("gui.viewer_overlay", Some(serde_json::json!({}))).unwrap();
+    assert_eq!(request, Request::GuiViewerOverlay { on: None });
+}
+
+#[test]
+fn fast_review_with_no_field_toggles() {
+    let request = Request::from_parts("player.fast_review", Some(serde_json::json!({}))).unwrap();
+    assert_eq!(request, Request::PlayerFastReview { on: None });
+}
+
+#[test]
+fn viewer_frame_sets_full_screen() {
+    let request = Request::from_parts(
+        "viewer.frame",
+        Some(serde_json::json!({ "mode": "full_screen" })),
+    )
+    .unwrap();
+    assert_eq!(
+        request,
+        Request::ViewerFrame {
+            mode: ViewerFrame::FullScreen,
+        }
+    );
+}
+
+#[test]
+fn viewer_frame_sets_the_enhanced_viewer() {
+    let request = Request::from_parts(
+        "viewer.frame",
+        Some(serde_json::json!({ "mode": "enhanced" })),
+    )
+    .unwrap();
+    assert_eq!(
+        request,
+        Request::ViewerFrame {
+            mode: ViewerFrame::Enhanced,
+        }
+    );
+}
+
+#[test]
+fn shift_f_toggles_full_screen() {
+    assert_eq!(
+        viewer_frame_after(ViewerFrame::Page, ViewerFrameKey::FullScreen),
+        ViewerFrame::FullScreen
+    );
+}
+
+#[test]
+fn shift_f_again_returns_to_the_page() {
+    assert_eq!(
+        viewer_frame_after(ViewerFrame::FullScreen, ViewerFrameKey::FullScreen),
+        ViewerFrame::Page
+    );
+}
+
+#[test]
+fn alt_f_from_full_screen_opens_the_enhanced_viewer() {
+    assert_eq!(
+        viewer_frame_after(ViewerFrame::FullScreen, ViewerFrameKey::Enhanced),
+        ViewerFrame::Enhanced
+    );
+}
+
+#[test]
+fn escape_leaves_the_enhanced_viewer() {
+    assert_eq!(
+        viewer_frame_after(ViewerFrame::Enhanced, ViewerFrameKey::Escape),
+        ViewerFrame::Page
+    );
+}
+
+#[test]
+fn viewer_guides_is_a_projectless_preference() {
+    let request = Request::from_parts("viewer.guides", Some(serde_json::json!({}))).unwrap();
+    assert!(request.is_projectless());
+    assert!(!request.is_live());
+    assert!(!request.is_mutation());
+}
+
+#[test]
+fn flattened_grade_window_set_round_trips_flat_json() {
+    let params = serde_json::json!({
+        "clip": "c1",
+        "layer": 2,
+        "node": 1,
+        "window": 0,
+        "size": 0.4,
+        "follow": null
+    });
+    let request = Request::from_parts("grade.window.set", Some(params.clone())).unwrap();
+    let out = serde_json::to_value(&request).unwrap();
+    assert_eq!(out["method"], "grade.window.set");
+    assert_eq!(out["params"], params);
+}
+
+#[test]
+fn flattened_speech_params_keeps_flat_wire_paths_and_mutation() {
+    let mut request = Request::from_parts(
+        "media.transcribe",
+        Some(serde_json::json!({
+            "media": "m1",
+            "model": "xai",
+            "model_file": "m.gguf",
+            "vad_file": "v.bin",
+            "speakers": true,
+            "xai": { "format": true }
+        })),
+    )
+    .unwrap();
+    assert!(request.is_mutation());
+    let paths: Vec<PathBuf> = request.paths_mut().into_iter().map(|p| p.clone()).collect();
+    assert_eq!(paths, [PathBuf::from("m.gguf"), PathBuf::from("v.bin")]);
+    let out = serde_json::to_value(&request).unwrap();
+    assert_eq!(out["params"]["model"], "xai");
+    assert_eq!(out["params"]["speakers"], true);
+    assert!(out["params"].get("speech").is_none());
+}
+
+#[test]
+fn flattened_methods_expose_flat_schema_properties() {
+    let params = method_params();
+    for (method, expected) in [
+        ("grade.set", ["clips", "timeline", "layer", "group", "lift"]),
+        (
+            "grade.window.set",
+            ["clip", "timeline", "layer", "size", "follow"],
+        ),
+        (
+            "grade.keys.add",
+            ["clip", "timeline", "layer", "window", "sizing"],
+        ),
+        (
+            "grade.mask.set",
+            ["clip", "layer", "node", "invert", "blur_radius"],
+        ),
+        (
+            "picture.set",
+            ["clips", "position", "opacity", "dynamic_zoom", "follow"],
+        ),
+        ("titles.set", ["clip", "text", "align", "look", "at"]),
+        ("keyframes.move", ["clips", "param", "frames", "at", "by"]),
+        (
+            "media.transcribe",
+            ["media", "model", "model_file", "speakers", "xai"],
+        ),
+    ] {
+        let known = &params[method];
+        for key in expected {
+            assert!(known.contains(key), "{method} missing {key}");
+        }
+        for wrapper in ["target", "change", "speech"] {
+            assert!(!known.contains(wrapper), "{method} leaked {wrapper}");
+        }
+    }
+}
+
+#[test]
+fn gui_timeline_viewer_background_round_trips_all_modes() {
+    for (wire, expected) in [
+        ("black", ViewerBackground::Black),
+        ("checkerboard", ViewerBackground::Checkerboard),
+        ("grey", ViewerBackground::Grey),
+        ("alert_red", ViewerBackground::AlertRed),
+    ] {
+        let params = serde_json::json!({ "viewer_background": wire });
+        let request = Request::from_parts("gui.timeline", Some(params.clone())).unwrap();
+        match &request {
+            Request::GuiTimeline(opts) => assert_eq!(opts.viewer_background, Some(expected)),
+            other => panic!("unexpected request: {other:?}"),
+        }
+        let out = serde_json::to_value(&request).unwrap();
+        assert_eq!(out["method"], "gui.timeline");
+        assert_eq!(out["params"]["viewer_background"], wire);
+    }
+}

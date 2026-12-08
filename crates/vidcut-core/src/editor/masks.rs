@@ -1,0 +1,1100 @@
+use serde_json::{Value, json};
+
+use crate::error::{Error, Result};
+use crate::model::Project;
+use crate::ops::{self};
+use crate::render::RenderPlan;
+use crate::request::Request;
+
+use super::looks::{solo_plan, track_start};
+use super::resolve::{resolve, resolve_clip, target_of, time_or_playhead};
+use super::*;
+
+pub(super) fn mask_plan(
+    p: &Project,
+    of: &ops::grade::GradeOf,
+    n: u32,
+    t: i64,
+) -> Result<RenderPlan> {
+    let ops::grade::GradeOf::Clip(id, _) = of else {
+        return Err(Error::invalid(
+            "the Magic Mask works on the grade of a clip",
+        ));
+    };
+    let c = p
+        .clip(id)
+        .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    if t < c.start || t >= c.end() {
+        return Err(Error::invalid(format!(
+            "{id} is not at frame {t}: the Magic Mask reads a frame of the clip"
+        )));
+    }
+    let frame = ops::grade::frame_of(p, of, t)?;
+    let mut g = ops::grade::stored(p, of)?.at(frame as f64).into_owned();
+    let d = g.node_mut(n).ok_or_else(|| ops::grade::no_node(n))?;
+    d.magic_mask = None;
+    let input = (d.inputs.first().copied().flatten())
+        .ok_or_else(|| Error::invalid(format!("nothing comes into node {n}")))?;
+    g.output = Some(input);
+    g.alpha = None;
+    solo_plan(p, of, (Some(frame), (t, t + 1)), g)
+}
+
+pub(super) fn upstream(
+    g: &crate::model::Grade,
+    from: Option<crate::model::GradeLink>,
+) -> (
+    Option<crate::model::GradeLink>,
+    Vec<crate::model::GradeNode>,
+) {
+    let mut order: Vec<u32> = Vec::new();
+    let mut queue: std::collections::VecDeque<u32> = from
+        .map(|l| l.node)
+        .filter(|v| *v > 0)
+        .into_iter()
+        .collect();
+    while let Some(k) = queue.pop_front() {
+        if order.contains(&k) {
+            continue;
+        }
+        order.push(k);
+        if let Some(d) = g.node(k) {
+            let links = d.inputs.iter().flatten().chain(&d.key_from);
+            queue.extend(links.map(|l| l.node).filter(|v| *v > 0));
+        }
+    }
+    let renamed = |l: crate::model::GradeLink| crate::model::GradeLink {
+        node: (order.iter().position(|v| *v == l.node)).map_or(0, |i| i as u32 + 1),
+        made: 0,
+        ..l
+    };
+    let nodes = (order.iter().filter_map(|k| g.node(*k)))
+        .map(|d| {
+            let mut d = d.clone();
+            d.place = [0.0, 0.0];
+            d.label = String::new();
+            (d.animated, d.locked, d.auto_key, d.shared) = (false, false, false, None);
+            for v in d.inputs.iter_mut().chain([&mut d.key_from]) {
+                *v = v.map(renamed);
+            }
+            d
+        })
+        .collect();
+    (from.map(renamed), nodes)
+}
+
+pub(super) fn mask_input(p: &Project, of: &ops::grade::GradeOf, n: u32) -> Result<String> {
+    let ops::grade::GradeOf::Clip(id, layer) = of else {
+        return Err(Error::invalid(
+            "the Magic Mask works on the grade of a clip",
+        ));
+    };
+    let c = p
+        .clip(id)
+        .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    let g = ops::grade::stored(p, of)?;
+    let d = g.node(n).ok_or_else(|| ops::grade::no_node(n))?;
+    let (from, nodes) = upstream(&g, d.inputs.first().copied().flatten());
+    let below = match *layer > 1 {
+        true => ops::grade::whole(p, id)?.map(|mut w| {
+            w.layers.truncate(layer - 2);
+            w.kept_layers.clear();
+            w
+        }),
+        false => None,
+    };
+    let mut picture = c.picture.as_deref().cloned().unwrap_or_default();
+    picture.opacity = None;
+    picture.opacity_keys.clear();
+    picture.composite_mode = None;
+    picture.grade = None;
+    picture.pre_clip_grade = None;
+    let mut clip = c.clone();
+    (clip.id, clip.start, clip.enabled, clip.picture) = (String::new(), 0, true, None);
+    (clip.name, clip.color, clip.color_group) = (None, None, None);
+    (clip.link, clip.linked_at, clip.audio) = (None, None, None);
+    (clip.render_cache, clip.versions) = (Default::default(), None);
+    let media = p.media(&c.media).map(|m| {
+        let mut m = media_seen(m);
+        m.id = String::new();
+        m
+    });
+    let s = &p.settings;
+    let view = json!({
+        "settings": [
+            json!(s.fps),
+            json!([s.width, s.height]),
+            json!(s.timeline_colors),
+            json!(s.scaling),
+            json!(s.resize_filter),
+            json!(s.retime),
+            json!(s.upscaler),
+            json!(s.input_lut),
+        ],
+        "media": media,
+        "compound": compounds_seen(p, c),
+        "clip": clip,
+        "picture": picture,
+        "group": ops::color_groups::of_clip(p, id).ok().and_then(|k| k.pre.as_ref()),
+        "below": below,
+        "input": from,
+        "nodes": nodes,
+    });
+    Ok(crate::fingerprint::digest(
+        &serde_json::to_vec(&view).unwrap_or_default(),
+    ))
+}
+
+pub(super) fn media_seen(m: &crate::model::Media) -> crate::model::Media {
+    let mut m = m.clone();
+    (m.name, m.bin, m.proxy) = (String::new(), String::new(), None);
+    (m.marks, m.words, m.markers) = (Default::default(), Vec::new(), Vec::new());
+    (m.color, m.camera, m.created) = (None, None, None);
+    (m.scene, m.shot, m.take, m.comment) = (None, None, None, None);
+    m.remote_versions = Vec::new();
+    m
+}
+
+pub(super) fn compounds_seen(p: &Project, c: &crate::model::Clip) -> Value {
+    let mut found: Vec<&crate::model::Compound> = Vec::new();
+    let mut media: Vec<crate::model::Media> = Vec::new();
+    let mut groups: Vec<&crate::model::ColorGroup> = Vec::new();
+    let mut next: Vec<&crate::model::Compound> = p.clip_compound(c).into_iter().collect();
+    while let Some(k) = next.pop() {
+        if found.iter().any(|f| f.id == k.id) {
+            continue;
+        }
+        found.push(k);
+        for x in p.compound_tracks(k).iter().flat_map(|t| &t.clips) {
+            next.extend(p.clip_compound(x));
+            if let Some(m) = p
+                .media(&x.media)
+                .filter(|m| !media.iter().any(|v| v.id == m.id))
+            {
+                media.push(media_seen(m));
+            }
+            if let Some(g) =
+                ops::color_groups::acting(p, x).filter(|g| !groups.iter().any(|v| v.id == g.id))
+            {
+                groups.push(g);
+            }
+        }
+    }
+    let tracks: Vec<Value> = (found.iter())
+        .map(|k| {
+            let mut tracks = p.compound_tracks(k).to_vec();
+            for c in tracks.iter_mut().flat_map(|t| &mut t.clips) {
+                c.versions = None;
+            }
+            json!([k.fps, tracks])
+        })
+        .collect();
+    let groups: Vec<Value> = (groups.iter())
+        .map(|g| json!([g.id, g.pre, g.post]))
+        .collect();
+    json!({ "tracks": tracks, "media": media, "groups": groups })
+}
+
+pub(super) fn mask_names(
+    p: &Project,
+    (of, n): (&ops::grade::GradeOf, u32),
+    mask: &crate::model::MagicMask,
+) -> Option<Vec<String>> {
+    let input = mask_input(p, of, n).ok()?;
+    let model = crate::masks::Size::of(mask.quality).model().id;
+    let names = (mask.maps.iter()).map(|m| {
+        let (seen, clicks) = match m.from {
+            None => (format!("{input}\nframe {}", m.frame), m.frame),
+            Some(f) => (format!("{input}\ntrack {f} {}", m.frame), f),
+        };
+        let points = ops::grade_masks::points(mask, clicks, m.subject);
+        crate::masks::name(model, &seen, &points)
+    });
+    Some(names.collect())
+}
+
+pub(super) fn graded(c: &crate::model::Clip) -> Option<&crate::model::Grade> {
+    c.picture.as_ref().and_then(|v| v.grade.as_ref())
+}
+
+pub(super) fn mask_count(tracks: &[crate::model::Track]) -> usize {
+    let clips = tracks.iter().flat_map(|t| &t.clips);
+    let nodes = clips.filter_map(graded).flat_map(|g| g.every_node());
+    nodes.filter(|d| d.magic_mask.is_some()).count()
+}
+
+pub fn masked(p: &Project) -> bool {
+    let sheets = std::iter::once(&p.tracks[..]).chain(p.compounds.iter().map(|k| &k.tracks[..]));
+    sheets.map(mask_count).sum::<usize>() > 0
+}
+
+pub fn masks_refreshed(p: &mut Project) -> bool {
+    if !masked(p) {
+        return false;
+    }
+    let mut changed = false;
+    for _ in 0..=p.compounds.len() {
+        let mut renamed = sheet_refreshed(p);
+        for id in played_compounds(p) {
+            let mut inside = p.clone();
+            if ops::compound::open_alone(&mut inside, &id).is_err() || !sheet_refreshed(&mut inside)
+            {
+                continue;
+            }
+            let fresh: Vec<&crate::model::Clip> =
+                inside.tracks.iter().flat_map(|t| &t.clips).collect();
+            if let Some(k) = p.compound_mut(&id) {
+                for i in 0..k.tracks.len() {
+                    for c in k.tracks[i].clips.iter_mut() {
+                        if let Some(f) = fresh.iter().find(|f| f.id == c.id) {
+                            c.picture = f.picture.clone();
+                        }
+                    }
+                }
+            }
+            renamed = true;
+        }
+        if !renamed {
+            break;
+        }
+        changed = true;
+    }
+    changed
+}
+
+pub(super) fn sheet_refreshed(p: &mut Project) -> bool {
+    let count = mask_count(&p.tracks);
+    let mut failed: Vec<(ops::grade::GradeOf, u32)> = Vec::new();
+    let mut renamed = false;
+    for _ in 0..count * count + count {
+        let Some((of, n, mut mask, names)) = stale_mask(p, &failed) else {
+            break;
+        };
+        for (m, name) in mask.maps.iter_mut().zip(names) {
+            m.name = name;
+        }
+        match ops::grade_masks::put(p, &of, n, mask) {
+            Ok(()) => renamed = true,
+            Err(_) => failed.push((of, n)),
+        }
+    }
+    renamed
+}
+
+pub(super) type StaleMask = (
+    ops::grade::GradeOf,
+    u32,
+    crate::model::MagicMask,
+    Vec<String>,
+);
+
+pub(super) fn stale_mask(p: &Project, failed: &[(ops::grade::GradeOf, u32)]) -> Option<StaleMask> {
+    for c in p.tracks.iter().flat_map(|t| &t.clips) {
+        let Some(whole) = graded(c) else {
+            continue;
+        };
+        for (i, g) in std::iter::once(whole).chain(&whole.layers).enumerate() {
+            let of = ops::grade::GradeOf::Clip(c.id.clone(), i + 1);
+            for (k, d) in g.nodes.iter().enumerate() {
+                let n = k as u32 + 1;
+                let Some(mask) = &d.magic_mask else {
+                    continue;
+                };
+                if failed.iter().any(|(o, m)| *o == of && *m == n) {
+                    continue;
+                }
+                let Some(names) = mask_names(p, (&of, n), mask) else {
+                    continue;
+                };
+                if !(mask.maps.iter().map(|m| &m.name)).eq(&names) {
+                    return Some((of, n, mask.clone(), names));
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn masks_made_only(p: &mut Project) {
+    let unmade = |d: &crate::model::GradeNode| {
+        (d.magic_mask.as_ref()).is_some_and(|m| m.maps.iter().any(|v| !crate::masks::has(&v.name)))
+    };
+    ops::shared::each_node(p, unmade, |d| {
+        if let Some(m) = &mut d.magic_mask {
+            for v in m.maps.iter_mut().filter(|v| !crate::masks::has(&v.name)) {
+                v.name = crate::masks::UNMADE.to_string();
+            }
+        }
+    });
+}
+
+pub(super) fn mask_track_plan(
+    p: &Project,
+    of: &ops::grade::GradeOf,
+    n: u32,
+    frames: (i64, i64),
+) -> Result<RenderPlan> {
+    let ops::grade::GradeOf::Clip(..) = of else {
+        return Err(Error::invalid(
+            "the Magic Mask works on the grade of a clip",
+        ));
+    };
+    let mut g = ops::grade::stored(p, of)?;
+    let d = g.node_mut(n).ok_or_else(|| ops::grade::no_node(n))?;
+    d.magic_mask = None;
+    let input = (d.inputs.first().copied().flatten())
+        .ok_or_else(|| Error::invalid(format!("nothing comes into node {n}")))?;
+    g.output = Some(input);
+    g.alpha = None;
+    solo_plan(p, of, (None, frames), g)
+}
+
+#[derive(Debug, Clone)]
+pub struct MaskNeed {
+    pub plan: RenderPlan,
+    pub size: crate::masks::Size,
+    pub subjects: Vec<(String, Vec<crate::masks::Point>)>,
+    pub download: bool,
+}
+
+pub(super) struct MaskEdit {
+    pub(super) of: ops::grade::GradeOf,
+    pub(super) n: u32,
+    pub(super) mask: crate::model::MagicMask,
+    pub(super) needs: Vec<MaskNeed>,
+    pub(super) out: Value,
+}
+
+pub(super) fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<MaskEdit> {
+    use ops::grade_masks::{ClickChange, click_changed, click_removed, clicked, mask_of};
+    let opened = |target: &crate::request::GradeMaskTarget| {
+        let of = target_of(p, target, playhead)?;
+        let n = target.node.unwrap_or(1);
+        let mask = mask_of(p, &of, n)?;
+        Ok::<_, Error>((of, n, mask))
+    };
+    let (of, n, mut mask, touched, out, download) = match request {
+        Request::GradeMaskClick {
+            target,
+            at,
+            place,
+            negative,
+            subject,
+            download,
+        } => {
+            let (of, n, mut mask) = opened(target)?;
+            let t = time_or_playhead(p, at.as_ref(), playhead)?.ok_or_else(|| {
+                Error::usage("grade.mask.click needs `at` (--at): there is no playhead")
+            })?;
+            let frame = ops::grade::frame_of(p, &of, t)?;
+            let (s, click) = clicked(&mut mask, frame, (*place, *negative), *subject)?;
+            let out = json!({ "subject": s, "click": click });
+            (of, n, mask, vec![(frame, s)], out, *download)
+        }
+        Request::GradeMaskPaint {
+            target,
+            at,
+            points,
+            width,
+            subtract,
+        } => {
+            let (of, n, mut mask) = opened(target)?;
+            if mask.clicks.is_empty() {
+                return Err(Error::invalid(format!(
+                    "the Magic Mask of node {n} has no click: click first"
+                )));
+            }
+            if points.is_empty() {
+                return Err(Error::usage("a stroke needs at least one point"));
+            }
+            ops::grade_masks::stroked(points, *width)?;
+            if mask.strokes.len() >= ops::grade_masks::MOST_STROKES {
+                return Err(Error::invalid(format!(
+                    "a Magic Mask takes {} strokes at most",
+                    ops::grade_masks::MOST_STROKES
+                )));
+            }
+            let t = time_or_playhead(p, at.as_ref(), playhead)?.ok_or_else(|| {
+                Error::usage("grade.mask.paint needs `at` (--at): there is no playhead")
+            })?;
+            let frame = ops::grade::frame_of(p, &of, t)?;
+            mask.strokes.push(crate::model::MaskStroke {
+                frame,
+                points: points.clone(),
+                width: *width,
+                subtract: *subtract,
+            });
+            let out = json!({ "stroke": mask.strokes.len() });
+            (of, n, mask, Vec::new(), out, false)
+        }
+        Request::GradeMaskSet {
+            target,
+            reset,
+            change: set,
+            download,
+        } => {
+            let (of, n, mut mask) = opened(target)?;
+            let change = ClickChange {
+                on: set.on,
+                place: set.place,
+                negative: set.negative,
+            };
+            let finesse = ops::grade_masks::FinesseChange {
+                mode: set.mode,
+                shape: set.shape,
+                radius: set.radius,
+                iterations: set.iterations,
+                blur_radius: set.blur_radius,
+                in_out_ratio: set.in_out_ratio,
+                black_clip: set.black_clip,
+                white_clip: set.white_clip,
+            };
+            let settings =
+                *reset || set.invert.is_some() || set.quality.is_some() || !finesse.is_empty();
+            if settings && mask.clicks.is_empty() {
+                return Err(Error::invalid(format!(
+                    "the Magic Mask of node {n} has no click: click first"
+                )));
+            }
+            if *reset {
+                mask.finesse = crate::model::MaskFinesse::default();
+                mask.current = None;
+                mask.maps.clear();
+            }
+            if let Some(v) = set.invert {
+                mask.invert = v;
+            }
+            mask.finesse = ops::grade_masks::finessed(mask.finesse, &finesse)?;
+            let quality = set
+                .quality
+                .or(reset.then_some(crate::model::MaskQuality::Faster));
+            let other = quality.filter(|q| *q != mask.quality);
+            let mut touched = match set.click {
+                Some(k) => vec![click_changed(&mut mask, k, &change)?],
+                None if change != ClickChange::default() => {
+                    return Err(Error::usage("`on`, `place` and `negative` need `click`"));
+                }
+                None if !settings => {
+                    return Err(Error::usage(
+                        "give `reset`, `invert`, `quality`, a Matte Finesse value or `click`",
+                    ));
+                }
+                None => Vec::new(),
+            };
+            if let Some(q) = other {
+                mask.quality = q;
+                mask.current = None;
+                mask.strokes.clear();
+                if !*reset {
+                    touched.extend(mask.clicks.iter().map(|c| (c.frame, c.subject)));
+                    touched.sort_unstable();
+                    touched.dedup();
+                }
+            }
+            (of, n, mask, touched, Value::Null, *download)
+        }
+        Request::GradeMaskClear {
+            target,
+            click,
+            at,
+            from,
+            to,
+            download,
+        } => {
+            let (of, n, mut mask) = opened(target)?;
+            let range = match (from, to) {
+                (Some(a), Some(b)) => Some((a, b)),
+                (None, None) => None,
+                _ => return Err(Error::usage("give both `from` and `to`")),
+            };
+            let touched = match (click, at, range) {
+                (Some(k), None, None) => vec![click_removed(&mut mask, *k)?],
+                (None, None, Some((a, b))) => {
+                    let (a, b) = (resolve(p, a, playhead)?, resolve(p, b, playhead)?);
+                    let gone: Vec<usize> = (mask.clicks.iter().enumerate())
+                        .filter(|(_, c)| {
+                            ops::grade_masks::time_at(p, &of, c.frame)
+                                .is_ok_and(|t| a <= t && t < b)
+                        })
+                        .map(|(i, _)| i + 1)
+                        .collect();
+                    if gone.is_empty() {
+                        return Err(Error::not_found(format!(
+                            "the Magic Mask of node {n} has no click from {a} up to {b}"
+                        )));
+                    }
+                    let removed: Result<Vec<_>> = (gone.into_iter().rev())
+                        .map(|k| click_removed(&mut mask, k))
+                        .collect();
+                    removed?
+                }
+                (None, Some(at), None) => {
+                    let t = time_or_playhead(p, Some(at), playhead)?
+                        .ok_or_else(|| Error::usage("grade.mask.clear needs a frame for `at`"))?;
+                    let frame = ops::grade::frame_of(p, &of, t)?;
+                    let gone: Vec<usize> = (mask.clicks.iter().enumerate())
+                        .filter(|(_, c)| c.frame == frame)
+                        .map(|(i, _)| i + 1)
+                        .collect();
+                    let strokes = mask.strokes.len();
+                    mask.strokes.retain(|s| s.frame != frame);
+                    if gone.is_empty() && mask.strokes.len() == strokes {
+                        return Err(Error::not_found(format!(
+                            "the Magic Mask of node {n} has no click or stroke on frame {frame}"
+                        )));
+                    }
+                    let removed: Result<Vec<_>> = (gone.into_iter().rev())
+                        .map(|k| click_removed(&mut mask, k))
+                        .collect();
+                    removed?
+                }
+                (None, None, None) => {
+                    mask = ops::grade_masks::settings_of(&mask);
+                    Vec::new()
+                }
+                _ => return Err(Error::usage("give one of `click`, `at` and `from`")),
+            };
+            (of, n, mask, touched, Value::Null, *download)
+        }
+        _ => return Err(Error::invalid("not a Magic Mask request")),
+    };
+    let needs = mask_maps(p, (&of, n), &mut mask, &touched, download)?;
+    Ok(MaskEdit {
+        of,
+        n,
+        mask,
+        needs,
+        out,
+    })
+}
+
+pub(super) fn mask_maps(
+    p: &Project,
+    (of, n): (&ops::grade::GradeOf, u32),
+    mask: &mut crate::model::MagicMask,
+    touched: &[(i64, u32)],
+    download: bool,
+) -> Result<Vec<MaskNeed>> {
+    for &(f, _) in touched {
+        mask.current = ops::grade_masks::outdated(mask.current, mask.reference, f);
+    }
+    let current = mask.current;
+    mask.maps
+        .retain(|m| m.from.is_none() || current.is_some_and(|[a, b]| (a..=b).contains(&m.frame)));
+    click_maps(p, (of, n), mask, touched, download)
+}
+
+pub(super) fn click_maps(
+    p: &Project,
+    (of, n): (&ops::grade::GradeOf, u32),
+    mask: &mut crate::model::MagicMask,
+    touched: &[(i64, u32)],
+    download: bool,
+) -> Result<Vec<MaskNeed>> {
+    let size = crate::masks::Size::of(mask.quality);
+    let mut frames: Vec<i64> = touched.iter().map(|v| v.0).collect();
+    frames.sort_unstable();
+    frames.dedup();
+    let input = mask_input(p, of, n)?;
+    let mut needs = Vec::new();
+    for frame in frames {
+        let Ok(t) = ops::grade_masks::time_at(p, of, frame) else {
+            let gone: Vec<u32> = (touched.iter().filter(|v| v.0 == frame).map(|v| v.1)).collect();
+            mask.maps
+                .retain(|m| m.frame != frame || !gone.contains(&m.subject));
+            continue;
+        };
+        let plan = mask_plan(p, of, n, t)?;
+        let seen = format!("{input}\nframe {frame}");
+        let mut subjects: Vec<(String, Vec<crate::masks::Point>)> = Vec::new();
+        for &(_, s) in touched.iter().filter(|v| v.0 == frame) {
+            mask.maps.retain(|m| m.frame != frame || m.subject != s);
+            let points = ops::grade_masks::points(mask, frame, s);
+            if points.is_empty() {
+                continue;
+            }
+            let name = crate::masks::name(size.model().id, &seen, &points);
+            if !crate::masks::has(&name) && !subjects.iter().any(|(v, _)| *v == name) {
+                subjects.push((name.clone(), points));
+            }
+            mask.maps.push(crate::model::MaskMap {
+                frame,
+                subject: s,
+                name,
+                from: None,
+            });
+        }
+        if !subjects.is_empty() {
+            needs.push(MaskNeed {
+                plan,
+                size,
+                subjects,
+                download,
+            });
+        }
+    }
+    mask.maps.sort_by_key(|m| (m.frame, m.subject));
+    Ok(needs)
+}
+
+#[derive(Debug, Clone)]
+pub struct TrackNeed {
+    pub plan: RenderPlan,
+    pub size: crate::masks::Size,
+    pub source: std::path::PathBuf,
+    pub at: i64,
+    pub clip: usize,
+    pub backward: bool,
+    pub forward: bool,
+    pub subjects: Vec<Vec<crate::masks::Point>>,
+    pub later: Vec<(i64, usize, Vec<crate::masks::Point>)>,
+    pub names: Vec<(i64, usize, String)>,
+    pub download: bool,
+}
+
+pub(super) struct TrackEdit {
+    pub(super) of: ops::grade::GradeOf,
+    pub(super) n: u32,
+    pub(super) mask: crate::model::MagicMask,
+    pub(super) needs: Vec<MaskNeed>,
+    pub(super) need: Option<TrackNeed>,
+    pub(super) out: Value,
+}
+
+pub(super) fn mask_track(
+    p: &Project,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Result<TrackEdit> {
+    let Request::GradeMaskTrack {
+        target,
+        way,
+        length,
+        download,
+    } = request
+    else {
+        return Err(Error::invalid("not a grade.mask.track request"));
+    };
+    let of = target_of(p, target, playhead)?;
+    let n = target.node.unwrap_or(1);
+    let mut mask = ops::grade_masks::mask_of(p, &of, n)?;
+    let size = crate::masks::Size::of(mask.quality);
+    let frame = mask.reference.ok_or_else(|| {
+        Error::invalid(format!(
+            "the Magic Mask of node {n} has no click: click first"
+        ))
+    })?;
+    let ops::grade::GradeOf::Clip(id, _) = &of else {
+        return Err(Error::invalid(
+            "the Magic Mask works on the grade of a clip",
+        ));
+    };
+    let c = p
+        .clip(id)
+        .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    let t = ops::grade_masks::time_at(p, &of, frame).map_err(|_| {
+        Error::invalid(format!(
+            "{id} does not show frame {frame}, the reference frame of the Magic Mask"
+        ))
+    })?;
+    let subjects = ops::grade_masks::clicked_subjects(&mask, frame);
+    if subjects.is_empty() {
+        return Err(Error::invalid(format!(
+            "the Magic Mask of node {n} has no click on its reference frame {frame}: click there first"
+        )));
+    }
+    let reach = length.map_or(i64::MAX, i64::from);
+    let t0 = match way.backward() {
+        true => t.saturating_sub(reach).max(c.start),
+        false => t,
+    };
+    let t1 = match way.forward() {
+        true => t.saturating_add(reach).min(c.end() - 1) + 1,
+        false => t + 1,
+    };
+    let source = (p.media(&c.media).map(|m| m.path.clone())).unwrap_or_default();
+    let plan = mask_track_plan(p, &of, n, (t0, t1))?;
+    let input = mask_input(p, &of, n)?;
+    let mut seen = std::collections::BTreeSet::from([frame]);
+    let mut reached = Vec::new();
+    for u in (t + 1..t1).chain((t0..t).rev()) {
+        let f = ops::grade::frame_of(p, &of, u)?;
+        if seen.insert(f) {
+            reached.push((u - t0, f));
+        }
+    }
+    let clicked: Vec<Vec<crate::masks::Point>> = (subjects.iter())
+        .map(|s| ops::grade_masks::points(&mask, frame, *s))
+        .collect();
+    let mut bare: Vec<(i64, u32)> = (std::iter::once(frame).chain(reached.iter().map(|v| v.1)))
+        .flat_map(|f| {
+            ops::grade_masks::clicked_subjects(&mask, f)
+                .into_iter()
+                .map(move |s| (f, s))
+        })
+        .filter(|(f, s)| !(mask.maps.iter()).any(|m| m.frame == *f && m.subject == *s))
+        .collect();
+    bare.sort_unstable();
+    bare.dedup();
+    let needs = click_maps(p, (&of, n), &mut mask, &bare, *download)?;
+    let mut names = Vec::new();
+    let mut made = Vec::new();
+    let mut later = Vec::new();
+    for &(i, f) in &reached {
+        for (k, &s) in subjects.iter().enumerate() {
+            let points = ops::grade_masks::points(&mask, f, s);
+            let stays = !points.is_empty();
+            if stays {
+                later.push((i, k, points));
+            }
+            if stays && crate::masks::RULES.clicked_stays {
+                continue;
+            }
+            let start = ops::grade_masks::track_start(&mask, frame, f, s);
+            let looked = format!("{input}\ntrack {start} {f}");
+            let carried = ops::grade_masks::points(&mask, start, s);
+            let name = crate::masks::name(size.model().id, &looked, &carried);
+            names.push((i, k, name.clone()));
+            made.push(crate::model::MaskMap {
+                frame: f,
+                subject: s,
+                name,
+                from: Some(start),
+            });
+        }
+    }
+    let over: std::collections::BTreeSet<(i64, u32)> =
+        made.iter().map(|m| (m.frame, m.subject)).collect();
+    mask.maps.retain(|m| !over.contains(&(m.frame, m.subject)));
+    let count = made.len();
+    mask.maps.extend(made);
+    mask.maps.sort_by_key(|m| (m.frame, m.subject));
+    let ends = reached.iter().map(|v| v.1).chain([frame]);
+    let (first, last) = (
+        ends.clone().min().unwrap_or(frame),
+        ends.max().unwrap_or(frame),
+    );
+    let joined =
+        |v: Option<[i64; 2]>| Some(v.map_or([first, last], |[a, b]| [a.min(first), b.max(last)]));
+    mask.tracked = joined(mask.tracked);
+    mask.current = joined(mask.current);
+    let out = json!({
+        "subjects": subjects,
+        "first": first,
+        "last": last,
+        "maps": count,
+    });
+    let need = (!names.is_empty()).then(|| TrackNeed {
+        plan,
+        size,
+        source,
+        at: t - t0,
+        clip: usize::try_from(c.duration).unwrap_or(0),
+        backward: way.backward(),
+        forward: way.forward(),
+        subjects: clicked,
+        later,
+        names,
+        download: *download,
+    });
+    Ok(TrackEdit {
+        of,
+        n,
+        mask,
+        needs,
+        need,
+        out,
+    })
+}
+
+pub(super) fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Vec<TrackNeed>)> {
+    let mut found = Vec::new();
+    for c in p.tracks.iter().flat_map(|t| &t.clips).filter(|c| c.enabled) {
+        let Some(whole) = graded(c) else {
+            continue;
+        };
+        for (i, g) in std::iter::once(whole).chain(&whole.layers).enumerate() {
+            for (k, d) in g.nodes.iter().enumerate() {
+                let stale = (d.magic_mask.as_ref()).is_some_and(|m| m.stale().next().is_some());
+                if stale {
+                    found.push((c.id.clone(), i + 1, k as u32 + 1));
+                }
+            }
+        }
+    }
+    let mut frames = 0;
+    let mut needs = Vec::new();
+    for (id, layer, node) in found {
+        let of = ops::grade::GradeOf::Clip(id.clone(), layer);
+        let Ok(mask) = ops::grade_masks::mask_of(p, &of, node) else {
+            continue;
+        };
+        let Some(r) = mask.reference else {
+            continue;
+        };
+        let before = mask.stale().count();
+        let ways = [
+            (
+                crate::model::TrackWay::Forward,
+                mask.stale().filter(|f| *f >= r).max().map(|f| f - r),
+            ),
+            (
+                crate::model::TrackWay::Backward,
+                mask.stale().filter(|f| *f < r).min().map(|f| r - f),
+            ),
+        ];
+        for (way, length) in ways {
+            let Some(length) = length.and_then(|v| u32::try_from(v).ok()) else {
+                continue;
+            };
+            let request = Request::GradeMaskTrack {
+                target: crate::request::GradeMaskTarget {
+                    clip: Some(id.clone()),
+                    layer: Some(layer),
+                    node: Some(node),
+                },
+                way,
+                length: Some(length),
+                download,
+            };
+            let Ok(edit) = mask_track(p, &request, None) else {
+                continue;
+            };
+            needs.extend(edit.need);
+            ops::grade_masks::put(p, &edit.of, edit.n, edit.mask)?;
+        }
+        let after = ops::grade_masks::mask_of(p, &of, node).map_or(before, |m| m.stale().count());
+        frames += before.saturating_sub(after);
+    }
+    Ok((frames, needs))
+}
+
+pub fn mask_retrack_looks(p: &Project, download: bool) -> (usize, Vec<TrackNeed>) {
+    mask_retrack(&mut p.clone(), download).unwrap_or_default()
+}
+
+pub fn mask_tracked(env: &dyn Env, need: &TrackNeed) -> Result<()> {
+    if need
+        .names
+        .iter()
+        .all(|(_, _, name)| crate::masks::has(name))
+    {
+        return Ok(());
+    }
+    env.subject_tracks(need, &mut |f, maps| {
+        for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
+            if let Some(map) = maps.get(*k) {
+                crate::masks::put(name, map.clone());
+            }
+        }
+        Ok(())
+    })
+}
+
+pub fn mask_track_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<TrackNeed> {
+    mask_track(p, request, playhead)
+        .ok()
+        .and_then(|e| e.need)
+        .into_iter()
+        .collect()
+}
+
+pub fn mask_made(env: &dyn Env, need: &MaskNeed) -> Result<()> {
+    let points: Vec<Vec<crate::masks::Point>> =
+        need.subjects.iter().map(|(_, p)| p.clone()).collect();
+    let maps = env.subject_masks(&need.plan, need.size, &points, need.download)?;
+    for ((name, _), map) in need.subjects.iter().zip(maps) {
+        crate::masks::put(name, map);
+    }
+    Ok(())
+}
+
+pub(super) fn played_compounds(p: &Project) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut sheets: Vec<&[crate::model::Track]> = vec![&p.tracks];
+    while let Some(tracks) = sheets.pop() {
+        let clips = tracks.iter().flat_map(|t| &t.clips).filter(|c| c.enabled);
+        for k in clips.filter_map(|c| p.clip_compound(c)) {
+            if !found.contains(&k.id) {
+                found.push(k.id.clone());
+                sheets.push(p.compound_tracks(k));
+            }
+        }
+    }
+    found
+}
+
+pub fn mask_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
+    let mut needs = sheet_remakes(p, download);
+    for id in played_compounds(p) {
+        let mut inside = p.clone();
+        if ops::compound::open_alone(&mut inside, &id).is_ok() {
+            let (clicks, tracks) = sheet_remakes(&inside, download);
+            needs.0.extend(clicks);
+            needs.1.extend(tracks);
+        }
+    }
+    needs
+}
+
+pub(super) fn track_remake(
+    p: &Project,
+    (of, n): (&ops::grade::GradeOf, u32),
+    mask: &crate::model::MagicMask,
+    (from, download): (i64, bool),
+) -> Option<TrackNeed> {
+    let ops::grade::GradeOf::Clip(id, _) = of else {
+        return None;
+    };
+    let ours: Vec<&crate::model::MaskMap> =
+        (mask.maps.iter().filter(|m| m.from == Some(from))).collect();
+    let missing: Vec<&crate::model::MaskMap> = (ours.iter().copied())
+        .filter(|m| !crate::masks::has(&m.name))
+        .collect();
+    if !(missing.iter()).any(|m| ops::grade_masks::time_at(p, of, m.frame).is_ok()) {
+        return None;
+    }
+    let whole = p.clip(id)?.duration;
+    let lo = ours.iter().map(|m| m.frame).chain([from]).min()?;
+    let hi = ours.iter().map(|m| m.frame).chain([from]).max()?;
+    let wide = widened(p, id, (lo, hi))?;
+    let c = wide.clip(id)?;
+    let plan = mask_track_plan(&wide, of, n, (c.start, c.end())).ok()?;
+    let subjects = ops::grade_masks::clicked_subjects(mask, from);
+    let clicked: Vec<Vec<crate::masks::Point>> = (subjects.iter())
+        .map(|s| ops::grade_masks::points(mask, from, *s))
+        .collect();
+    let names: Vec<(i64, usize, String)> = (missing.iter())
+        .filter_map(|m| {
+            let k = subjects.iter().position(|s| *s == m.subject)?;
+            Some((m.frame - lo, k, m.name.clone()))
+        })
+        .collect();
+    let mut later = Vec::new();
+    for g in (lo..=hi).filter(|g| *g != from) {
+        for (k, &s) in subjects.iter().enumerate() {
+            let points = ops::grade_masks::points(mask, g, s);
+            if !points.is_empty() {
+                later.push((g - lo, k, points));
+            }
+        }
+    }
+    let source = (p.media(&c.media).map(|m| m.path.clone())).unwrap_or_default();
+    Some(TrackNeed {
+        plan,
+        size: crate::masks::Size::of(mask.quality),
+        source,
+        at: from - lo,
+        clip: usize::try_from(whole).unwrap_or(0),
+        backward: lo < from,
+        forward: from < hi,
+        subjects: clicked,
+        later,
+        names,
+        download,
+    })
+}
+
+pub(super) fn widened(p: &Project, id: &str, (lo, hi): (i64, i64)) -> Option<Project> {
+    let mut wide = p.clone();
+    let c = (wide.tracks.iter_mut())
+        .flat_map(|t| t.clips.iter_mut())
+        .find(|c| c.id == id)?;
+    c.walk(lo - c.content_at(c.start));
+    c.duration = hi - lo + 1;
+    Some(wide)
+}
+
+pub(super) fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
+    let mut needs = Vec::new();
+    let mut tracks = Vec::new();
+    let clips = p.tracks.iter().flat_map(|t| &t.clips).filter(|c| c.enabled);
+    for c in clips {
+        let Some(whole) = c.picture.as_ref().and_then(|v| v.grade.as_ref()) else {
+            continue;
+        };
+        let layers = std::iter::once(whole).chain(&whole.layers);
+        for (i, g) in layers.enumerate() {
+            let of = ops::grade::GradeOf::Clip(c.id.clone(), i + 1);
+            for (k, d) in g.nodes.iter().enumerate() {
+                let Some(stored) = &d.magic_mask else {
+                    continue;
+                };
+                let on = (&of, k as u32 + 1);
+                let names = mask_names(p, on, stored).unwrap_or_default();
+                let mut mask = stored.clone();
+                mask.maps = (mask.maps.into_iter().zip(names))
+                    .filter(|(m, v)| m.name == *v)
+                    .map(|(m, _)| m)
+                    .collect();
+                let mask = &mask;
+                let mut froms: Vec<i64> = (mask.maps.iter())
+                    .filter(|m| !crate::masks::has(&m.name))
+                    .filter_map(|m| m.from)
+                    .collect();
+                froms.sort_unstable();
+                froms.dedup();
+                let remade = froms
+                    .into_iter()
+                    .filter_map(|f| track_remake(p, on, mask, (f, download)));
+                tracks.extend(remade);
+                let missing: Vec<&crate::model::MaskMap> = (mask.maps.iter())
+                    .filter(|m| m.from.is_none() && !crate::masks::has(&m.name))
+                    .collect();
+                let mut frames: Vec<i64> = missing.iter().map(|m| m.frame).collect();
+                frames.sort_unstable();
+                frames.dedup();
+                for frame in frames {
+                    let Ok(t) = ops::grade_masks::time_at(p, &of, frame) else {
+                        continue;
+                    };
+                    let Ok(plan) = mask_plan(p, &of, k as u32 + 1, t) else {
+                        continue;
+                    };
+                    let mut subjects: Vec<(String, Vec<crate::masks::Point>)> = Vec::new();
+                    for m in missing.iter().filter(|m| m.frame == frame) {
+                        let points = ops::grade_masks::points(mask, frame, m.subject);
+                        if !points.is_empty() && !subjects.iter().any(|(v, _)| *v == m.name) {
+                            subjects.push((m.name.clone(), points));
+                        }
+                    }
+                    if !subjects.is_empty() {
+                        needs.push(MaskNeed {
+                            plan,
+                            size: crate::masks::Size::of(mask.quality),
+                            subjects,
+                            download,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    (needs, tracks)
+}
+
+pub fn mask_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<MaskNeed> {
+    mask_edit(p, request, playhead).map_or_else(|_| Vec::new(), |e| e.needs)
+}
+
+pub fn track_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<TrackLook> {
+    let Request::MotionTrack {
+        clip,
+        node,
+        pattern,
+        frame,
+        way,
+        length,
+        download,
+    } = request
+    else {
+        return Vec::new();
+    };
+    let id = resolve_clip(p, clip, playhead).ok();
+    let on = (node.as_str(), pattern.unwrap_or(1), *frame);
+    let start = id.and_then(|id| track_start(p, &id, on, playhead, (*way, *length)).ok());
+    start
+        .map(|(media, _, plan, follow)| (media, plan, follow, *download))
+        .into_iter()
+        .collect()
+}
