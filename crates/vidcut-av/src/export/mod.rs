@@ -3258,8 +3258,116 @@ mod tests {
         assert_eq!(track_loudness(None, true, Some(&measured)), None);
     }
 
+    fn pq_rgb(v: f32) -> frame::Video {
+        let mut f = frame::Video::new(format::Pixel::GBRPF32LE, 4, 4);
+        // SAFETY: sets PQ BT.2020 tags on freshly created CPU test frame.
+        unsafe {
+            let raw = f.as_mut_ptr();
+            (*raw).color_primaries = ffi::AVColorPrimaries::AVCOL_PRI_BT2020;
+            (*raw).color_trc = ffi::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084;
+            (*raw).colorspace = ffi::AVColorSpace::AVCOL_SPC_BT2020_NCL;
+            (*raw).color_range = ffi::AVColorRange::AVCOL_RANGE_JPEG;
+        }
+        for plane in 0..3 {
+            let stride = f.stride(plane);
+            let data = f.data_mut(plane);
+            for y in 0..4 {
+                for x in 0..4 {
+                    data[y * stride + 4 * x..y * stride + 4 * x + 4]
+                        .copy_from_slice(&v.to_ne_bytes());
+                }
+            }
+        }
+        f
+    }
+
     #[test]
-    fn manual_hdr10plus_writes_one_set_per_shot_and_display_preset() {
+    fn made_shots_aggregates_per_shot_hdr10plus_independently() {
+        let ranges = [(0i64, 2i64), (2i64, 4i64)];
+        let measured = crate::light::made_shots(&ranges, |give| {
+            for (j, val) in [(0, 0.2f32), (1, 0.2), (2, 0.75), (3, 0.75)] {
+                if !give((j, pq_rgb(val))) {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })
+        .unwrap();
+        assert_eq!(measured.len(), 2);
+        assert!(measured[1].average_maxrgb > measured[0].average_maxrgb * 10.0);
+        let shots = vec![
+            ShotHdr10Plus {
+                start: 0,
+                end: 2,
+                t35: measured[0].t35(),
+            },
+            ShotHdr10Plus {
+                start: 2,
+                end: 4,
+                t35: measured[1].t35(),
+            },
+        ];
+        assert_eq!(shot_t35(&shots, 0), Some(shots[0].t35.clone()));
+        assert_eq!(shot_t35(&shots, 1), Some(shots[0].t35.clone()));
+        assert_eq!(shot_t35(&shots, 2), Some(shots[1].t35.clone()));
+        assert_eq!(shot_t35(&shots, 3), Some(shots[1].t35.clone()));
+    }
+
+    #[test]
+    fn feed_synthesizes_non_source_dv_and_keeps_source_rpu() {
+        let mut feed = Feed {
+            vaapi: None,
+            metadata: Default::default(),
+            hdr10plus: false,
+            hdr10plus_shots: None,
+            dolby_vision: Some(DvFeed {
+                hdr: Hdr::Pq,
+                mastering: None,
+                extract_rpu: true,
+                source_ranges: vec![(2, 4)],
+            }),
+            meter: None,
+        };
+        let mut stale = pq_rgb(0.0);
+        crate::dovi::synthesize(
+            &mut stale,
+            crate::light::FrameLight {
+                min: 10.0,
+                max: 4000.0,
+                average: 500.0,
+                ..Default::default()
+            },
+            Hdr::Pq,
+            None,
+        )
+        .unwrap();
+        let stale_rpu = crate::dovi::rpu_from_frame(&stale).unwrap();
+        let (f0, _, rpu0) = feed.fed(stale, 0).unwrap();
+        assert!(crate::dovi::matches_output(&f0, Hdr::Pq));
+        assert_ne!(rpu0.as_deref(), Some(stale_rpu.as_slice()));
+
+        let mut kept = pq_rgb(0.75);
+        crate::dovi::synthesize(
+            &mut kept,
+            crate::light::FrameLight {
+                min: 0.005,
+                max: 1000.0,
+                average: 100.0,
+                ..Default::default()
+            },
+            Hdr::Pq,
+            None,
+        )
+        .unwrap();
+        let kept_rpu = crate::dovi::rpu_from_frame(&kept).unwrap();
+        let (f2, _, rpu2) = feed.fed(kept, 2).unwrap();
+        assert!(crate::dovi::matches_output(&f2, Hdr::Pq));
+        assert_eq!(rpu2.as_deref(), Some(kept_rpu.as_slice()));
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_manual_hdr10plus_writes_one_set_per_shot_and_display_preset() {
         use vidcut_core::export::{DolbyVisionDisplay, HdrMode, HdrValues};
         use vidcut_core::model::TimelineSpace;
         use vidcut_core::render::Generated;
@@ -3331,7 +3439,8 @@ mod tests {
     }
 
     #[test]
-    fn dolby_vision_synthesizes_leading_black_and_generated_frames() {
+    #[ignore]
+    fn gpu_dolby_vision_synthesizes_leading_black_and_generated_frames() {
         use vidcut_core::export::{HdrMetadata, HdrMode};
         use vidcut_core::model::{DolbyVision, TimelineSpace};
         use vidcut_core::render::Generated;
