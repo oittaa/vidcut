@@ -10943,6 +10943,10 @@ patch_struct! {
         /// How much of a `blur`, an `effect`, a `merge` or a `tracker` shows,
         /// from 0 to 1.
         blend: f64,
+        /// On, a Color Space Transform node divides RGB by alpha before the
+        /// transform and multiplies by alpha afterward. Off, it transforms raw
+        /// premultiplied RGB.
+        pre_divide_post_multiply: bool,
         /// On, with a mask on its effect mask, a tool works on the full picture,
         /// and its picture is then multiplied by the masks and by its `blend`:
         /// outside the masks, it is clear. With no mask, and on a `tracker`, it
@@ -11931,8 +11935,7 @@ patch_struct! {
         /// and HLG gammas is 203 nits, not 100.
         diffuse_white_203: bool,
         /// Whether a Color Space Transform uses the standard HDR conversion.
-        /// Off, an OOTF of an HLG gamma is the HLG OOTF, and the inverse OOTF
-        /// does nothing while the forward OOTF is on.
+        /// Off, an OOTF of an HLG gamma is the HLG OOTF.
         hdr_standard_conversion: bool,
     }
 

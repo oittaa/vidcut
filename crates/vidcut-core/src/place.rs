@@ -1021,6 +1021,7 @@ pub struct Converting {
     pub forward: Option<Ootf>,
     pub gamut: GamutMapping,
     pub tone: Option<Toning>,
+    pub pre_divide_post_multiply: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1044,16 +1045,21 @@ impl Toning {
         if method == TransformToneMapping::None {
             return None;
         }
-        let side = |light: Light, boxed: bool| {
-            if boxed {
-                Light::Scene { top: None }
-            } else {
-                light
-            }
+        let inv = t.inverse() && !t.forward();
+        let fwd = t.forward();
+        let input = t.input_curve().light();
+        let output = t.output_curve().light();
+        let in_eff = if inv {
+            Light::Scene { top: None }
+        } else {
+            input
         };
-        let input = side(t.input_curve().light(), t.inverse());
-        let output = side(t.output_curve().light(), t.forward());
-        let linear = input == Light::Linear && output == Light::Linear;
+        let out_eff = if fwd {
+            Light::Scene { top: None }
+        } else {
+            output
+        };
+        let linear = in_eff == Light::Linear && out_eff == Light::Linear;
         let turns = |own: Light, other: Light| match own {
             Light::Hdr { .. } => true,
             Light::Scene { .. } => false,
@@ -1070,8 +1076,8 @@ impl Toning {
             method,
             input,
             output,
-            to_scene: turns(input, output),
-            to_display: turns(output, input),
+            to_scene: !inv && turns(in_eff, out_eff),
+            to_display: !fwd && turns(out_eff, in_eff),
             max_input: (drt && t.custom_max_in()).then(|| t.max_in_nits()),
             max_output: (has_max_out && t.custom_max()).then(|| t.max_nits()),
             adaptation: t.adapt(),
@@ -1109,16 +1115,17 @@ impl Converting {
                 luma: out_luma,
             },
         };
+        let inv = t.inverse() && !t.forward();
         Self {
             input: t.input_curve().curve(),
             output: t.output_curve().curve(),
             white,
             matrix,
-            inverse: (t.inverse() && (standard || !t.forward()))
-                .then(|| t.input_curve().ootf(white, standard)),
+            inverse: inv.then(|| t.input_curve().ootf(white, standard)),
             forward: t.forward().then(|| t.output_curve().ootf(white, standard)),
             gamut,
             tone: Toning::of(t, in_luma),
+            pre_divide_post_multiply: true,
         }
     }
 
@@ -2918,6 +2925,9 @@ pub fn composed(
                 if let (Work::Blur(b), false) = (&mut working.work, n.blur_alpha) {
                     b.across[3] = 0.0;
                     b.down[3] = 0.0;
+                }
+                if let Work::Convert(c) = &mut working.work {
+                    c.pre_divide_post_multiply = n.pre_divide_post_multiply;
                 }
                 working
             }
@@ -4807,6 +4817,100 @@ mod tests {
         assert_eq!(
             (tone.to_scene, tone.to_display, tone.output.code()),
             (true, true, 3)
+        );
+    }
+
+    #[test]
+    fn both_ootf_boxes_match_forward_only_regardless_of_standard_or_tone_mapping() {
+        use crate::model::TransformGamma as G;
+
+        for (in_g, out_g, standard, tone) in [
+            (
+                G::Rec2100Hlg,
+                G::Rec2100St2084,
+                false,
+                TransformToneMapping::None,
+            ),
+            (
+                G::Rec2100Hlg,
+                G::Rec2100St2084,
+                true,
+                TransformToneMapping::None,
+            ),
+            (G::SonySLog3, G::Gamma24, true, TransformToneMapping::Clip),
+            (
+                G::Gamma24,
+                G::Rec2100St2084,
+                false,
+                TransformToneMapping::DaVinci,
+            ),
+        ] {
+            let base = ColorSpaceTransform {
+                input_gamma: Some(in_g),
+                output_gamma: Some(out_g),
+                hdr_standard_conversion: Some(standard),
+                tone_mapping: Some(tone),
+                forward_ootf: Some(true),
+                ..ColorSpaceTransform::default()
+            };
+            let both = ColorSpaceTransform {
+                inverse_ootf: Some(true),
+                ..base.clone()
+            };
+            assert_eq!(
+                Converting::of(&both),
+                Converting::of(&base),
+                "{in_g:?}->{out_g:?} standard={standard} tone={tone:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn forward_ootf_preserves_hdr_and_dci_output_light_without_double_ootf() {
+        use crate::model::TransformGamma as G;
+
+        let pq = ColorSpaceTransform {
+            input_gamma: Some(G::SonySLog3),
+            output_gamma: Some(G::Rec2100St2084),
+            tone_mapping: Some(TransformToneMapping::Clip),
+            forward_ootf: Some(true),
+            ..ColorSpaceTransform::default()
+        };
+        let pq_tone = Converting::of(&pq).tone.expect("tone");
+        assert_eq!(
+            (pq_tone.output, pq_tone.to_scene, pq_tone.to_display),
+            (
+                crate::color_spaces::Light::Hdr {
+                    nits: 1000.0,
+                    limit: 1000.0
+                },
+                false,
+                false
+            )
+        );
+        let dci = ColorSpaceTransform {
+            input_gamma: Some(G::SonySLog3),
+            output_gamma: Some(G::Dci),
+            tone_mapping: Some(TransformToneMapping::Clip),
+            forward_ootf: Some(true),
+            custom_max_output: Some(true),
+            max_output: Some(48.0),
+            ..ColorSpaceTransform::default()
+        };
+        let dci_tone = Converting::of(&dci).tone.expect("tone");
+        assert_eq!(
+            (
+                dci_tone.output,
+                dci_tone.to_scene,
+                dci_tone.to_display,
+                dci_tone.max_output
+            ),
+            (
+                crate::color_spaces::Light::Display,
+                false,
+                false,
+                Some(48.0)
+            )
         );
     }
 

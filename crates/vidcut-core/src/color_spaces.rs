@@ -370,6 +370,51 @@ fn s_log(scale: f64) -> Curve {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OotfDomain {
+    Scene,
+    Display,
+    Linear,
+}
+
+pub fn auto_ootf(input: TransformGamma, output: TransformGamma) -> (bool, bool) {
+    match (input.ootf_domain(), output.ootf_domain()) {
+        (OotfDomain::Scene, OotfDomain::Display) => (true, false),
+        (OotfDomain::Display, OotfDomain::Scene) => (false, true),
+        _ => (false, false),
+    }
+}
+
+fn cineon_log() -> Curve {
+    let lin_black = 10.0_f64.powf(-590.0 / 300.0);
+    let y0 = 10.0_f64.powf(-685.0 / 300.0);
+    Curve::Log {
+        a: 1.0 - lin_black,
+        b: lin_black,
+        c: 300.0 / 1023.0,
+        d: 685.0 / 1023.0,
+        e: 0.0,
+        f: 0.0,
+        cut: (y0 - lin_black) / (1.0 - lin_black),
+        code_cut: 0.0,
+        top: None,
+    }
+}
+
+fn stops_18_gray() -> Curve {
+    Curve::Log {
+        a: 1.0 / 0.18,
+        b: 0.0,
+        c: 0.5 / (100.0_f64 / 0.18).log10(),
+        d: 0.5,
+        e: 0.0,
+        f: 0.0,
+        cut: 0.18 * 0.18 / 100.0,
+        code_cut: 0.0,
+        top: None,
+    }
+}
+
 fn canon(a: f64, c: f64, high: f64, low: f64, line: (f64, f64, f64)) -> Curve {
     let (e, f, cut) = line;
     Curve::MirrorLog {
@@ -459,6 +504,10 @@ impl TransformGamma {
                 slope: 4.5,
                 code_cut: 0.081,
             },
+            G::Rec709A => Curve::Power {
+                gamma: 1.961,
+                scale: 1.0,
+            },
             G::ArriLogC3 => Curve::Log {
                 a: 5.555556,
                 b: 0.052272,
@@ -511,6 +560,8 @@ impl TransformGamma {
                 0.12783901,
                 (1.9754798, 0.12512219, 0.014),
             ),
+            G::CineonFilmLog | G::RedLogFilm => cineon_log(),
+            G::Stops18Gray => stops_18_gray(),
             G::DaVinciIntermediate => Curve::Log {
                 a: 1.0,
                 b: DI_A,
@@ -613,9 +664,14 @@ impl TransformGamma {
         match self {
             G::UseTimeline => self.on(TimelineSpace::Sdr).light(),
             G::Linear => Light::Linear,
-            G::Gamma22 | G::Gamma24 | G::Gamma25 | G::Gamma26 | G::Srgb | G::AdobeRgb | G::Dci => {
-                Light::Display
-            }
+            G::Gamma22
+            | G::Gamma24
+            | G::Gamma25
+            | G::Gamma26
+            | G::Srgb
+            | G::AdobeRgb
+            | G::Dci
+            | G::Rec709A => Light::Display,
             G::St2084 => Light::hdr(PQ_PEAK),
             G::St2084Nit300 => Light::hdr(300.0),
             G::St2084Nit500 => Light::hdr(500.0),
@@ -635,6 +691,37 @@ impl TransformGamma {
             _ => Light::Scene {
                 top: self.curve().top(),
             },
+        }
+    }
+
+    pub fn is_hdr(self) -> bool {
+        matches!(self.light(), Light::Hdr { .. })
+    }
+
+    pub fn ootf_domain(self) -> OotfDomain {
+        use TransformGamma as G;
+        match self {
+            G::UseTimeline => self.on(TimelineSpace::Sdr).ootf_domain(),
+            G::Linear => OotfDomain::Linear,
+            G::Gamma22
+            | G::Gamma24
+            | G::Gamma25
+            | G::Gamma26
+            | G::Srgb
+            | G::AdobeRgb
+            | G::Dci
+            | G::Rec709A
+            | G::Rec2100Hlg
+            | G::Rec2100St2084
+            | G::St2084
+            | G::St2084Nit300
+            | G::St2084Nit500
+            | G::St2084Nit800
+            | G::St2084Nit1000
+            | G::St2084Nit2000
+            | G::St2084Nit3000
+            | G::St2084Nit4000 => OotfDomain::Display,
+            _ => OotfDomain::Scene,
         }
     }
 }
@@ -760,5 +847,80 @@ mod tests {
             TransformGamma::UseTimeline.on(TimelineSpace::DaVinciWideGamut),
             TransformGamma::DaVinciIntermediate
         );
+    }
+
+    #[test]
+    fn new_gammas_define_expected_curve_parameters() {
+        assert_eq!(
+            TransformGamma::Rec709A.curve(),
+            Curve::Power {
+                gamma: 1.961,
+                scale: 1.0
+            }
+        );
+        assert_eq!(TransformGamma::Rec709A.light(), Light::Display);
+        assert_eq!(
+            TransformGamma::CineonFilmLog.curve(),
+            TransformGamma::RedLogFilm.curve()
+        );
+        let Curve::Log {
+            a, b, c, d, cut, ..
+        } = TransformGamma::CineonFilmLog.curve()
+        else {
+            panic!("expected Log curve");
+        };
+        assert!((cut - (-0.005_650_819)).abs() < 1e-6, "cut={cut}");
+        assert!((c * (a * 0.0 + b).log10() + d - 95.0 / 1023.0).abs() < 1e-9);
+        assert!((c * (a * 1.0 + b).log10() + d - 685.0 / 1023.0).abs() < 1e-9);
+        let Curve::Log { a, c, d, cut, .. } = TransformGamma::Stops18Gray.curve() else {
+            panic!("expected Log curve");
+        };
+        assert!((cut - 0.000_324).abs() < 1e-9);
+        assert!((c * (a * 0.18).log10() + d - 0.5).abs() < 1e-9);
+        assert!((c * (a * 100.0).log10() + d - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn auto_ootf_follows_scene_display_linear_matrix() {
+        use TransformGamma as G;
+
+        let scene = [
+            G::DaVinciIntermediate,
+            G::Acescct,
+            G::Rec709,
+            G::SonySLog3,
+            G::CineonFilmLog,
+            G::Stops18Gray,
+            G::Rec2100St2084Scene,
+            G::Rec2100HlgScene,
+            G::AribStdB67Hlg,
+        ];
+        let display = [
+            G::Gamma22,
+            G::Gamma24,
+            G::Gamma25,
+            G::Gamma26,
+            G::Srgb,
+            G::Dci,
+            G::Rec709A,
+            G::Rec2100St2084,
+            G::Rec2100Hlg,
+            G::St2084Nit300,
+        ];
+        for s in scene {
+            for d in display {
+                assert_eq!(auto_ootf(s, d), (true, false), "{s:?} -> {d:?}");
+                assert_eq!(auto_ootf(d, s), (false, true), "{d:?} -> {s:?}");
+            }
+            assert_eq!(auto_ootf(s, s), (false, false));
+            assert_eq!(auto_ootf(s, G::Linear), (false, false));
+            assert_eq!(auto_ootf(G::Linear, s), (false, false));
+        }
+        for d in display {
+            assert_eq!(auto_ootf(d, d), (false, false));
+            assert_eq!(auto_ootf(d, G::Linear), (false, false));
+            assert_eq!(auto_ootf(G::Linear, d), (false, false));
+        }
+        assert_eq!(auto_ootf(G::Linear, G::Linear), (false, false));
     }
 }

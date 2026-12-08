@@ -9658,6 +9658,11 @@ pub struct Node {
     /// Off, a Gaussian Blur `effect` does not blur the alpha. Usual: on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub blur_alpha: bool,
+    /// On, a Color Space Transform `effect` divides RGB by alpha before the
+    /// transform and multiplies by alpha afterward. Off, it transforms raw
+    /// premultiplied RGB. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub pre_divide_post_multiply: bool,
     /// On, with a mask on its effect mask, a tool works on the full picture,
     /// and its picture is then multiplied by the masks and by its `blend`.
     /// Outside the masks, it is clear. With no mask, and on a `tracker`, it
@@ -11538,6 +11543,7 @@ pub enum ToolType {
     FilmGrain,
     Vignette,
     Sharpen,
+    ColorSpaceTransform,
     Ellipse,
     Rectangle,
     Polygon,
@@ -12358,8 +12364,7 @@ pub struct ColorSpaceTransform {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffuse_white_203: Option<bool>,
     /// On, the OOTF of an ST2084 or HLG gamma is the PQ OOTF. Off, an HLG
-    /// gamma takes the HLG OOTF, with 1.0 of the scene light at 1200 nits,
-    /// and the inverse OOTF does nothing while the forward OOTF is on.
+    /// gamma takes the HLG OOTF, with 1.0 of the scene light at 1200 nits.
     /// Usual: true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hdr_standard_conversion: Option<bool>,
@@ -12597,6 +12602,8 @@ pub enum TransformGamma {
     CanonLog2,
     /// Canon Log 3.
     CanonLog3,
+    /// Kodak Cineon film log (95 / 685 / 300). Clamps below -0.005651 to 0.
+    CineonFilmLog,
     /// DaVinci Intermediate.
     #[serde(rename = "davinci_intermediate")]
     DaVinciIntermediate,
@@ -12628,6 +12635,8 @@ pub enum TransformGamma {
     /// The camera curve of ITU-R BT.709. Below its cut it is a line, also
     /// below 0.
     Rec709,
+    /// A pure power of 1 / 1.961. It mirrors below 0.
+    Rec709A,
     /// The hybrid log-gamma of ITU-R BT.2100, for a 1000-nit display. 1.0 in
     /// linear light is 203 nits. The system gamma of 1.2 works on the BT.2020
     /// luminance, not on each value.
@@ -12641,6 +12650,8 @@ pub enum TransformGamma {
     Rec2100St2084Scene,
     /// RED Log3G10.
     RedLog3G10,
+    /// REDlogFilm: Kodak Cineon film log (95 / 685 / 300).
+    RedLogFilm,
     /// Sony S-Log.
     SonySLog,
     /// Sony S-Log2.
@@ -12650,6 +12661,9 @@ pub enum TransformGamma {
     /// The sRGB curve of IEC 61966-2-1. Below its cut it is a line, also below
     /// 0.
     Srgb,
+    /// Photographic stops centered on 18% gray at 0.5 and 100 at 1.0.
+    #[serde(rename = "stops_18_gray")]
+    Stops18Gray,
     /// As `rec2100_st2084`.
     St2084,
     /// As `st2084`, but the encode stops the light at 300 nits.
@@ -12669,7 +12683,7 @@ pub enum TransformGamma {
 }
 
 impl TransformGamma {
-    pub const ALL: [TransformGamma; 42] = [
+    pub const ALL: [TransformGamma; 46] = [
         Self::UseTimeline,
         Self::Acescct,
         Self::AdobeRgb,
@@ -12681,6 +12695,7 @@ impl TransformGamma {
         Self::CanonLog,
         Self::CanonLog2,
         Self::CanonLog3,
+        Self::CineonFilmLog,
         Self::DaVinciIntermediate,
         Self::Dci,
         Self::DjiDLog,
@@ -12695,15 +12710,18 @@ impl TransformGamma {
         Self::NikonNLog,
         Self::PanasonicVLog,
         Self::Rec709,
+        Self::Rec709A,
         Self::Rec2100Hlg,
         Self::Rec2100HlgScene,
         Self::Rec2100St2084,
         Self::Rec2100St2084Scene,
         Self::RedLog3G10,
+        Self::RedLogFilm,
         Self::SonySLog,
         Self::SonySLog2,
         Self::SonySLog3,
         Self::Srgb,
+        Self::Stops18Gray,
         Self::St2084,
         Self::St2084Nit300,
         Self::St2084Nit500,
@@ -12727,6 +12745,7 @@ impl TransformGamma {
             Self::CanonLog => "Canon Log",
             Self::CanonLog2 => "Canon Log 2",
             Self::CanonLog3 => "Canon Log 3",
+            Self::CineonFilmLog => "Cineon Film Log",
             Self::DaVinciIntermediate => "DaVinci Intermediate",
             Self::Dci => "DCI",
             Self::DjiDLog => "DJI D-Log",
@@ -12741,15 +12760,18 @@ impl TransformGamma {
             Self::NikonNLog => "Nikon N-Log",
             Self::PanasonicVLog => "Panasonic V-Log",
             Self::Rec709 => "Rec.709",
+            Self::Rec709A => "Rec.709-A",
             Self::Rec2100Hlg => "Rec.2100 HLG",
             Self::Rec2100HlgScene => "Rec.2100 HLG (Scene)",
             Self::Rec2100St2084 => "Rec.2100 ST2084",
             Self::Rec2100St2084Scene => "Rec.2100 ST2084 (Scene)",
             Self::RedLog3G10 => "RED Log3G10",
+            Self::RedLogFilm => "REDlogFilm",
             Self::SonySLog => "Sony S-Log",
             Self::SonySLog2 => "Sony S-Log2",
             Self::SonySLog3 => "Sony S-Log3",
             Self::Srgb => "sRGB",
+            Self::Stops18Gray => "Stops (18% Gray)",
             Self::St2084 => "ST2084",
             Self::St2084Nit300 => "ST2084 300 nit",
             Self::St2084Nit500 => "ST2084 500 nit",

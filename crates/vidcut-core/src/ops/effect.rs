@@ -4,7 +4,7 @@ use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
     ColorSpaceTransform, Ease, Effect, EffectKind, EffectType, EffectValue, FilmGrain,
-    GaussianBlur, Glow, GrainPreset, MosaicBlur, Project, Sharpen, Vignette,
+    GaussianBlur, Glow, GrainPreset, MosaicBlur, Project, Sharpen, TimelineSpace, Vignette,
 };
 use crate::request::{EffectChange, KindChange};
 
@@ -198,7 +198,10 @@ fn sharpen_values(c: &mut KindChange, s: &mut Sharpen) {
     );
 }
 
-fn transform_values(c: &mut KindChange, t: &mut ColorSpaceTransform) {
+fn transform_values(c: &mut KindChange, t: &mut ColorSpaceTransform, timeline: TimelineSpace) {
+    let old_gammas = (t.input_curve(), t.output_curve());
+    let explicit_fwd = c.forward_ootf.is_some();
+    let explicit_inv = c.inverse_ootf.is_some();
     take_fields!(c => t;
         given: input_color_space, input_gamma, output_color_space, output_gamma, tone_mapping,
                custom_max_input, max_input, custom_max_output, max_output, adaptation,
@@ -206,14 +209,25 @@ fn transform_values(c: &mut KindChange, t: &mut ColorSpaceTransform) {
                saturation_max, forward_ootf, inverse_ootf, white_point_adaptation,
                diffuse_white_203, hdr_standard_conversion
     );
+    let new_gammas = (t.input_curve(), t.output_curve());
+    if new_gammas != old_gammas {
+        let (fwd, inv) =
+            crate::color_spaces::auto_ootf(new_gammas.0.on(timeline), new_gammas.1.on(timeline));
+        if !explicit_fwd {
+            t.forward_ootf = Some(fwd).filter(|&v| v);
+        }
+        if !explicit_inv {
+            t.inverse_ootf = Some(inv).filter(|&v| v);
+        }
+    }
 }
 
-fn applied(e: &Effect, change: &EffectChange) -> Result<Effect> {
+fn applied(e: &Effect, change: &EffectChange, timeline: TimelineSpace) -> Result<Effect> {
     let mut next = e.clone();
     let mut left = change.clone();
     take_fields!(&mut left => &mut next; given: blend; taken: on, use_alpha, render_cache);
     left.mask = None;
-    kind_applied(&mut next.kind, &mut left.values)?;
+    kind_applied(&mut next.kind, &mut left.values, timeline)?;
     if left != EffectChange::default() {
         return Err(Error::invalid(format!(
             "effects.set has a value that a {} doesn't have",
@@ -223,7 +237,11 @@ fn applied(e: &Effect, change: &EffectChange) -> Result<Effect> {
     Ok(next)
 }
 
-pub(super) fn kind_applied(kind: &mut EffectKind, c: &mut KindChange) -> Result<()> {
+pub(super) fn kind_applied(
+    kind: &mut EffectKind,
+    c: &mut KindChange,
+    timeline: TimelineSpace,
+) -> Result<()> {
     match kind {
         EffectKind::GaussianBlur(b) => gaussian_values(c, b)?,
         EffectKind::MosaicBlur(m) => mosaic_values(c, m)?,
@@ -231,19 +249,23 @@ pub(super) fn kind_applied(kind: &mut EffectKind, c: &mut KindChange) -> Result<
         EffectKind::FilmGrain(g) => grain_values(c, g)?,
         EffectKind::Vignette(v) => vignette_values(c, v)?,
         EffectKind::Sharpen(s) => sharpen_values(c, s),
-        EffectKind::ColorSpaceTransform(t) => transform_values(c, t),
+        EffectKind::ColorSpaceTransform(t) => transform_values(c, t, timeline),
     }
     Ok(())
 }
 
-fn named_values(e: &Effect, change: &EffectChange) -> Result<Vec<EffectValue>> {
+fn named_values(
+    e: &Effect,
+    change: &EffectChange,
+    timeline: TimelineSpace,
+) -> Result<Vec<EffectValue>> {
     let values = e.values();
     let probe = |fill: f64| {
         let mut probe = e.clone();
         for v in &values {
             probe.write(*v, if v.switch() { fill } else { f64::NAN });
         }
-        applied(&probe, change)
+        applied(&probe, change, timeline)
     };
     let (off, on) = (probe(0.0)?, probe(1.0)?);
     Ok(values
@@ -280,12 +302,13 @@ pub fn set(
         )?)),
         None => None,
     };
+    let timeline = crate::render::timeline_colors(p);
     let e = &mut effects_of(p, id, n)?[n];
-    let mut next = applied(e, change)?;
+    let mut next = applied(e, change, timeline)?;
     if let Some(m) = next_mask {
         next.mask = m;
     }
-    let named = named_values(e, change)?;
+    let named = named_values(e, change, timeline)?;
     for value in e.keys.iter().map(|k| k.value).filter(|v| named.contains(v)) {
         let Some(frame) = frame else {
             return Err(Error::usage(format!(
@@ -349,4 +372,58 @@ pub fn shift(p: &mut Project, id: &str, n: usize, to: usize) -> Result<()> {
     let e = effects.remove(n);
     effects.insert(to, e);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use crate::model::EffectKind;
+    use crate::test_support::Fixture;
+
+    #[test]
+    fn cst_gamma_changes_auto_toggle_ootf_and_preserve_explicit_overrides() {
+        let mut f = Fixture::new(&[(2.0, false)]);
+        let clip = f.append("m1", 0, 24);
+        f.ok(json!({
+            "method": "effects.add",
+            "params": {"clips": clip, "kind": "color_space_transform"}
+        }));
+        let cst = |f: &Fixture| {
+            let e = &f
+                .editor
+                .project()
+                .clip(&clip)
+                .unwrap()
+                .picture
+                .as_ref()
+                .unwrap()
+                .effects[0];
+            let EffectKind::ColorSpaceTransform(t) = &e.kind else {
+                panic!("not cst");
+            };
+            (t.forward(), t.inverse())
+        };
+        assert_eq!(cst(&f), (false, false));
+        f.ok(json!({
+            "method": "effects.set",
+            "params": {"clip": clip, "effect": 0, "input_gamma": "sony_s_log3"}
+        }));
+        assert_eq!(cst(&f), (true, false));
+        f.ok(json!({
+            "method": "effects.set",
+            "params": {"clip": clip, "effect": 0, "input_gamma": "gamma24", "output_gamma": "rec2100_st2084_scene"}
+        }));
+        assert_eq!(cst(&f), (false, true));
+        f.ok(json!({
+            "method": "effects.set",
+            "params": {"clip": clip, "effect": 0, "output_gamma": "rec2100_st2084"}
+        }));
+        assert_eq!(cst(&f), (false, false));
+        f.ok(json!({
+            "method": "effects.set",
+            "params": {"clip": clip, "effect": 0, "input_gamma": "sony_s_log3", "forward_ootf": false}
+        }));
+        assert_eq!(cst(&f), (false, false));
+    }
 }

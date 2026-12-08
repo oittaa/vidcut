@@ -6862,4 +6862,322 @@ mod tests {
             );
         }
     }
+
+    fn run_cst_gpu(
+        gpu: &super::Gpu,
+        pixels: &[[f32; 4]],
+        alpha: vidcut_core::model::AlphaMode,
+        item: vidcut_core::render::Placed,
+    ) -> Vec<[f32; 4]> {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::TimelineSpace;
+
+        let tile = 4usize;
+        let w = (pixels.len() * tile) as u32;
+        let h = tile as u32;
+        let mut f = crate::ffmpeg::frame::Video::new(Pixel::GBRAPF32LE, w, h);
+        crate::screen::held::tag(&mut f, TimelineSpace::Sdr);
+        for (plane, ch) in [(0, 1), (1, 2), (2, 0), (3, 3)] {
+            let stride = f.stride(plane);
+            let data = f.data_mut(plane);
+            for y in 0..tile {
+                let row = &mut data[y * stride..y * stride + w as usize * 4];
+                for (i, px) in pixels.iter().enumerate() {
+                    let bytes = px[ch].to_le_bytes();
+                    for dx in 0..tile {
+                        let x = i * tile + dx;
+                        row[x * 4..(x + 1) * 4].copy_from_slice(&bytes);
+                    }
+                }
+            }
+        }
+        let pic = Arc::new(crate::player::Picture::new(f, 0, None, None).with_alpha_mode(alpha));
+        let placed = [vec![item]];
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let out = screen
+            .encoded(
+                gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded");
+        (0..pixels.len())
+            .map(|i| read_rgba(&out, i * tile + 2, 2))
+            .collect()
+    }
+
+    fn cst_effect_item(
+        t: vidcut_core::model::ColorSpaceTransform,
+        use_alpha: bool,
+    ) -> vidcut_core::render::Placed {
+        let mut item = placed_with_grade(None);
+        let mut e = vidcut_core::model::EffectType::ColorSpaceTransform.made();
+        e.kind = vidcut_core::model::EffectKind::ColorSpaceTransform(t);
+        e.use_alpha = use_alpha;
+        item.picture.effects.push(e);
+        item
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_cst_new_gammas_match_rec709a_cineon_redlogfilm_and_stops() {
+        use vidcut_core::model::{
+            AlphaMode, ColorSpaceTransform, TransformGamma as G, TransformToneMapping,
+        };
+
+        let _guard = offscreen_test_lock();
+        let on = super::offscreen().expect("offscreen GPU");
+        let run = |in_g, out_g, vals: &[f32]| -> Vec<f32> {
+            let pixels: Vec<_> = vals.iter().map(|&v| [v, v, v, 1.0]).collect();
+            let t = ColorSpaceTransform {
+                input_gamma: Some(in_g),
+                output_gamma: Some(out_g),
+                tone_mapping: Some(TransformToneMapping::None),
+                ..Default::default()
+            };
+            run_cst_gpu(
+                &on.gpu,
+                &pixels,
+                AlphaMode::Straight,
+                cst_effect_item(t, true),
+            )
+            .into_iter()
+            .map(|p| p[0])
+            .collect()
+        };
+        let check = |got: &[f32], want: &[f32], tag: &str| {
+            for (i, (&g, &w)) in got.iter().zip(want).enumerate() {
+                assert!((g - w).abs() < 1e-4, "{tag}[{i}] got={g} want={w}");
+            }
+        };
+        check(
+            &run(G::Linear, G::Rec709A, &[0.18, 0.5, -0.25]),
+            &[0.417_091, 0.702_250, -0.493_155],
+            "709a_enc",
+        );
+        check(
+            &run(G::Rec709A, G::Linear, &[0.5, -0.5]),
+            &[0.256_850, -0.256_850],
+            "709a_dec",
+        );
+        let cin_enc = run(G::Linear, G::CineonFilmLog, &[-0.02, 0.0, 0.18, 1.0]);
+        let rlf_enc = run(G::Linear, G::RedLogFilm, &[-0.02, 0.0, 0.18, 1.0]);
+        assert_eq!(cin_enc, rlf_enc);
+        check(
+            &cin_enc,
+            &[0.0, 0.092_864, 0.457_320, 0.669_599],
+            "cineon_enc",
+        );
+        check(
+            &run(G::CineonFilmLog, G::Linear, &[0.0, 0.5, 1.0]),
+            &[-0.005_651, 0.256_005, 13.521_695],
+            "cineon_dec",
+        );
+        check(
+            &run(G::Linear, G::Stops18Gray, &[0.0, 0.18, 1.0, 100.0]),
+            &[0.0, 0.5, 0.635_665, 1.0],
+            "stops_enc",
+        );
+        check(
+            &run(G::Stops18Gray, G::Linear, &[0.0, 0.5, 1.0]),
+            &[0.000_324, 0.18, 100.0],
+            "stops_dec",
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_cst_dci_decode_clip_and_both_ootf_parity() {
+        use vidcut_core::model::{
+            AlphaMode, ColorSpaceTransform, TransformGamma as G, TransformToneMapping as TM,
+        };
+
+        let _guard = offscreen_test_lock();
+        let on = super::offscreen().expect("offscreen GPU");
+        let run = |t: ColorSpaceTransform, vals: &[f32]| -> Vec<f32> {
+            let pixels: Vec<_> = vals.iter().map(|&v| [v, v, v, 1.0]).collect();
+            run_cst_gpu(
+                &on.gpu,
+                &pixels,
+                AlphaMode::Straight,
+                cst_effect_item(t, true),
+            )
+            .into_iter()
+            .map(|p| p[0])
+            .collect()
+        };
+        let check = |got: &[f32], want: &[f32], tag: &str| {
+            for (i, (&g, &w)) in got.iter().zip(want).enumerate() {
+                assert!((g - w).abs() < 1e-4, "{tag}[{i}] got={g} want={w}");
+            }
+        };
+        check(
+            &run(
+                ColorSpaceTransform {
+                    input_gamma: Some(G::Dci),
+                    output_gamma: Some(G::Linear),
+                    tone_mapping: Some(TM::None),
+                    ..Default::default()
+                },
+                &[1.0],
+            ),
+            &[1.091_042],
+            "dci_dec",
+        );
+        check(
+            &run(
+                ColorSpaceTransform {
+                    input_gamma: Some(G::Dci),
+                    output_gamma: Some(G::Linear),
+                    tone_mapping: Some(TM::Clip),
+                    ..Default::default()
+                },
+                &[1.0],
+            ),
+            &[1.0],
+            "dci_to_lin_clip",
+        );
+        check(
+            &run(
+                ColorSpaceTransform {
+                    input_gamma: Some(G::Linear),
+                    output_gamma: Some(G::Dci),
+                    tone_mapping: Some(TM::Clip),
+                    ..Default::default()
+                },
+                &[1.0, 1.5],
+            ),
+            &[0.967_043, 1.0],
+            "lin_to_dci_clip",
+        );
+        for fwd in [false, true] {
+            check(
+                &run(
+                    ColorSpaceTransform {
+                        input_gamma: Some(G::SonySLog3),
+                        output_gamma: Some(G::Dci),
+                        tone_mapping: Some(TM::Clip),
+                        custom_max_output: Some(true),
+                        max_output: Some(48.0),
+                        forward_ootf: Some(fwd),
+                        ..Default::default()
+                    },
+                    &[1.0],
+                ),
+                &[0.729_199],
+                "slog3_to_dci_48",
+            );
+        }
+        check(
+            &run(
+                ColorSpaceTransform {
+                    input_gamma: Some(G::Dci),
+                    output_gamma: Some(G::Rec2100St2084),
+                    tone_mapping: Some(TM::Clip),
+                    ..Default::default()
+                },
+                &[0.5, 1.0, 1.5, 2.0, 4.0],
+            ),
+            &[0.416_144, 0.589_608, 0.700_262, 0.751_609, 0.751_609],
+            "dci_to_pq_clip",
+        );
+        let fwd_only = ColorSpaceTransform {
+            input_gamma: Some(G::Rec2100Hlg),
+            output_gamma: Some(G::Rec2100St2084),
+            tone_mapping: Some(TM::None),
+            hdr_standard_conversion: Some(false),
+            forward_ootf: Some(true),
+            ..Default::default()
+        };
+        let both = ColorSpaceTransform {
+            inverse_ootf: Some(true),
+            ..fwd_only.clone()
+        };
+        assert_eq!(run(both, &[0.2, 0.5, 0.8]), run(fwd_only, &[0.2, 0.5, 0.8]));
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_cst_comp_pre_divide_post_multiply_and_clip_use_alpha() {
+        use vidcut_core::model::{
+            AlphaMode, ColorSpaceTransform, Composition, EffectKind, Node, Tool,
+            TransformGamma as G, TransformToneMapping as TM,
+        };
+
+        let _guard = offscreen_test_lock();
+        let on = super::offscreen().expect("offscreen GPU");
+        let px = [[0.4f32, 0.1, 0.05, 0.5]];
+        let cst = ColorSpaceTransform {
+            input_gamma: Some(G::Linear),
+            output_gamma: Some(G::Gamma24),
+            tone_mapping: Some(TM::None),
+            ..Default::default()
+        };
+        let run_node = |pre_div: bool| -> [f32; 4] {
+            let mut comp = Composition::plain();
+            let mut node = Node::new(
+                "ColorSpaceTransform1",
+                Tool::Effect(EffectKind::ColorSpaceTransform(cst.clone())),
+                [1.0, 0.0],
+            );
+            node.input = Some("MediaIn1".into());
+            node.pre_divide_post_multiply = pre_div;
+            comp.nodes.push(node);
+            comp.nodes[1].input = Some("ColorSpaceTransform1".into());
+            let mut item = placed_with_grade(None);
+            item.picture.composition = Some(comp);
+            run_cst_gpu(&on.gpu, &px, AlphaMode::Premultiplied, item)[0]
+        };
+        let pre_on = run_node(true);
+        let pre_off = run_node(false);
+        let clip_on = run_cst_gpu(
+            &on.gpu,
+            &px,
+            AlphaMode::Premultiplied,
+            cst_effect_item(cst.clone(), true),
+        )[0];
+        let clip_off = run_cst_gpu(
+            &on.gpu,
+            &px,
+            AlphaMode::Premultiplied,
+            cst_effect_item(cst, false),
+        )[0];
+        assert_eq!(clip_on, clip_off);
+        for (c, want) in [0.455_607f32, 0.255_701, 0.191_559, 0.5]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(
+                (pre_on[c] - want).abs() < 1e-4,
+                "pre_on[{c}]={} want={want}",
+                pre_on[c]
+            );
+            assert!(
+                (clip_on[c] - want).abs() < 1e-4,
+                "clip_on[{c}]={} want={want}",
+                clip_on[c]
+            );
+        }
+        for (c, want) in [0.682_640f32, 0.383_119, 0.287_015, 0.5]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(
+                (pre_off[c] - want).abs() < 1e-4,
+                "pre_off[{c}]={} want={want}",
+                pre_off[c]
+            );
+        }
+    }
 }

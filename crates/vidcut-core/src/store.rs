@@ -2808,6 +2808,7 @@ mod tests {
                             locked: false,
                             blend: None,
                             blur_alpha: true,
+                            pre_divide_post_multiply: true,
                             multiply_by_mask: false,
                             mask_channel: None,
                             mask_range: None,
