@@ -90,6 +90,22 @@ pub struct ActiveCrossPreview {
     pub len: i64,
 }
 
+pub struct PendingOpen {
+    pub from: Option<String>,
+    pub want: String,
+    pub answer: Option<crate::live::Answer>,
+}
+
+impl std::fmt::Debug for PendingOpen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingOpen")
+            .field("from", &self.from)
+            .field("want", &self.want)
+            .field("has_answer", &self.answer.is_some())
+            .finish()
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct StackedTimelines {
     pub panes: Vec<StackedPane>,
@@ -105,7 +121,8 @@ pub struct StackedTimelines {
     pub cross_drag: Option<CrossDrag>,
     pub active_cross_preview: Option<ActiveCrossPreview>,
     pub last_open: Option<String>,
-    pub pending_open: Option<(Option<String>, String)>,
+    pub last_open_seq: u64,
+    pub pending_open: Option<PendingOpen>,
     pub project: Option<PathBuf>,
     pub geos: Vec<PaneGeo>,
     pub tab_slots: Vec<TabDropSlot>,
@@ -131,7 +148,14 @@ impl StackedTimelines {
             .and_then(StackedPane::selected)
     }
 
-    pub fn sync(&mut self, p: &Project, path: Option<&Path>, ppf: f64, stacked_mode: bool) {
+    pub fn sync(
+        &mut self,
+        p: &Project,
+        path: Option<&Path>,
+        ppf: f64,
+        stacked_mode: bool,
+        open_seq: u64,
+    ) {
         if self.project.as_deref() != path {
             self.panes.clear();
             self.active_pane = 0;
@@ -146,6 +170,7 @@ impl StackedTimelines {
             self.cross_drag = None;
             self.active_cross_preview = None;
             self.last_open = None;
+            self.last_open_seq = open_seq;
             self.pending_open = None;
             self.highlighted_timeline = None;
             self.project = path.map(Path::to_path_buf);
@@ -203,25 +228,44 @@ impl StackedTimelines {
             self.panes.push(StackedPane::new(first.clone(), ppf));
             self.active_pane = 0;
             self.last_open = first;
+            self.last_open_seq = open_seq;
             return;
         }
         self.active_pane = self.active_pane.min(self.panes.len() - 1);
         let open = p.open_id().map(str::to_string);
-        if let Some((from_open, pending)) = &self.pending_open {
-            if !valid.contains(pending.as_str()) {
+        let mut reconcile = false;
+        if let Some(pending) = self.pending_open.as_mut() {
+            let reply = pending.answer.as_ref().and_then(crate::live::Answer::take);
+            match reply {
+                Some(Err(_)) => {
+                    self.pending_open = None;
+                    reconcile = true;
+                }
+                Some(Ok(_)) => {
+                    pending.answer = None;
+                }
+                None => {}
+            }
+        }
+        if let Some(pending) = &self.pending_open {
+            if !valid.contains(pending.want.as_str()) {
                 self.pending_open = None;
-            } else if open.as_deref() == Some(pending.as_str()) {
+                reconcile = true;
+            } else if open.as_deref() == Some(pending.want.as_str()) {
                 self.last_open = open;
+                self.last_open_seq = open_seq;
                 self.pending_open = None;
                 return;
-            } else if open == *from_open {
+            } else if open == pending.from && open_seq == self.last_open_seq {
                 return;
             } else {
                 self.pending_open = None;
+                reconcile = true;
             }
         }
-        if open != self.last_open {
+        if reconcile || open != self.last_open || open_seq != self.last_open_seq {
             self.last_open = open.clone();
+            self.last_open_seq = open_seq;
             if let Some(id) = open {
                 if let Some((found_p, found_t)) = self.find_timeline(&id) {
                     self.active_pane = found_p;
@@ -643,7 +687,10 @@ impl Workspace {
             self.save_active_view();
         }
         let path = self.snap.project.as_ref().map(|s| s.path.as_path());
-        self.timeline.stacked.sync(p, path, ppf, stacked_mode);
+        let open_seq = self.snap.timeline_open_seq;
+        self.timeline
+            .stacked
+            .sync(p, path, ppf, stacked_mode, open_seq);
         if self.timeline.stacked.source_open && self.snap.loaded_source_timeline().is_none() {
             self.timeline.stacked.source_open = false;
             self.timeline.stacked.source_selection.clear();
@@ -692,8 +739,13 @@ impl Workspace {
             self.timeline.stacked.last_open = Some(id);
             self.timeline.stacked.pending_open = None;
         } else {
-            self.timeline.stacked.pending_open = Some((open_now, id.clone()));
-            self.send("timeline.open", json!({ "timeline": id }));
+            let params = self.linked("timeline.open", json!({ "timeline": id }));
+            let answer = self.live.request_answered("timeline.open", params);
+            self.timeline.stacked.pending_open = Some(PendingOpen {
+                from: open_now,
+                want: id,
+                answer: Some(answer),
+            });
         }
     }
 
@@ -1020,8 +1072,7 @@ impl Workspace {
             self.send("edit.paste", paste);
         } else {
             let open_now = p.open_id().map(str::to_string);
-            self.timeline.stacked.pending_open = Some((open_now, dst_id.to_string()));
-            self.send(
+            let params = self.linked(
                 "apply",
                 json!({
                     "commands": [
@@ -1030,6 +1081,12 @@ impl Workspace {
                     ]
                 }),
             );
+            let answer = self.live.request_answered("apply", params);
+            self.timeline.stacked.pending_open = Some(PendingOpen {
+                from: open_now,
+                want: dst_id.to_string(),
+                answer: Some(answer),
+            });
         }
     }
 
@@ -1137,6 +1194,7 @@ impl Workspace {
                     }
                 } else {
                     self.empty_stacked_pane(ui, p, pi, body);
+                    self.run_empty_pane_drag(ui);
                 }
             } else if let Some(id) = selected {
                 if let Some(geo) = self.inactive_timeline_pane(ui, p, pi, &id, body) {
@@ -2232,17 +2290,17 @@ mod tests {
     fn sync_opens_new_tab_and_focuses_existing_without_duplicates() {
         let (mut p, t1, t2) = two_timeline_project();
         let mut st = StackedTimelines::default();
-        st.sync(&p, None, 4.0, true);
+        st.sync(&p, None, 4.0, true, 0);
         assert_eq!(st.panes.len(), 1);
         assert_eq!(st.panes[0].tabs, vec![Some(t1.clone())]);
 
         ops::timelines::open(&mut p, &t2).expect("open t2");
-        st.sync(&p, None, 4.0, true);
+        st.sync(&p, None, 4.0, true, 1);
         assert_eq!(st.panes[0].tabs, vec![Some(t1.clone()), Some(t2.clone())]);
         assert_eq!(st.panes[0].active_tab, 1);
 
         ops::timelines::open(&mut p, &t1).expect("re-open t1");
-        st.sync(&p, None, 4.0, true);
+        st.sync(&p, None, 4.0, true, 2);
         assert_eq!(st.panes[0].tabs, vec![Some(t1), Some(t2)]);
         assert_eq!(st.panes[0].active_tab, 0);
     }
@@ -2353,20 +2411,28 @@ mod tests {
     fn pending_open_prevents_sync_from_snapping_back_before_snapshot_arrives() {
         let (mut p, t1, t2) = two_timeline_project();
         let mut st = StackedTimelines::default();
-        st.sync(&p, None, 4.0, true);
+        st.sync(&p, None, 4.0, true, 0);
         st.add_pane(Some(t2.clone()), 4.0);
         assert_eq!(st.activate(1, None), Some(t2.clone()));
-        st.pending_open = Some((Some(t1.clone()), t2.clone()));
+        st.pending_open = Some(PendingOpen {
+            from: Some(t1.clone()),
+            want: t2.clone(),
+            answer: None,
+        });
 
-        st.sync(&p, None, 4.0, true);
+        st.sync(&p, None, 4.0, true, 0);
         assert_eq!(st.active_pane, 1);
-        assert_eq!(st.pending_open, Some((Some(t1), t2.clone())));
+        assert_eq!(
+            st.pending_open.as_ref().map(|x| x.want.as_str()),
+            Some(t2.as_str())
+        );
 
         ops::timelines::open(&mut p, &t2).expect("open t2");
-        st.sync(&p, None, 4.0, true);
+        st.sync(&p, None, 4.0, true, 1);
         assert_eq!(st.active_pane, 1);
-        assert_eq!(st.pending_open, None);
+        assert!(st.pending_open.is_none());
         assert_eq!(st.last_open, Some(t2));
+        assert_eq!(st.last_open_seq, 1);
     }
 
     #[test]
@@ -2378,16 +2444,57 @@ mod tests {
         ops::timelines::open(&mut p, &t1).expect("back to t1");
 
         let mut st = StackedTimelines::default();
-        st.sync(&p, None, 4.0, true);
+        st.sync(&p, None, 4.0, true, 0);
         st.add_pane(Some(t2.clone()), 4.0);
         assert_eq!(st.activate(1, None), Some(t2.clone()));
-        st.pending_open = Some((Some(t1), t2));
+        st.pending_open = Some(PendingOpen {
+            from: Some(t1),
+            want: t2,
+            answer: None,
+        });
 
         ops::timelines::open(&mut p, &t3).expect("external open t3");
-        st.sync(&p, None, 4.0, true);
-        assert_eq!(st.pending_open, None);
+        st.sync(&p, None, 4.0, true, 1);
+        assert!(st.pending_open.is_none());
         assert_eq!(st.last_open, Some(t3.clone()));
         assert_eq!(st.active_timeline(), Some(t3.as_str()));
+    }
+
+    #[test]
+    fn failed_pending_open_clears_and_restores_open_pane() {
+        let (p, t1, t2) = two_timeline_project();
+        let mut st = StackedTimelines::default();
+        st.sync(&p, None, 4.0, true, 0);
+        st.add_pane(Some(t2.clone()), 4.0);
+        assert_eq!(st.activate(1, None), Some(t2.clone()));
+        st.pending_open = Some(PendingOpen {
+            from: Some(t1.clone()),
+            want: t2,
+            answer: Some(crate::live::Answer::settled(Err(
+                vidcut_core::Error::invalid("track V1 is locked"),
+            ))),
+        });
+
+        st.sync(&p, None, 4.0, true, 0);
+        assert!(st.pending_open.is_none());
+        assert_eq!(st.active_pane, 0);
+        assert_eq!(st.active_timeline(), Some(t1.as_str()));
+    }
+
+    #[test]
+    fn explicit_timeline_open_seq_reopens_closed_active_tab() {
+        let (p, t1, _t2) = two_timeline_project();
+        let mut st = StackedTimelines::default();
+        st.sync(&p, None, 4.0, true, 0);
+        st.close_tab(0, 0);
+        assert_eq!(st.active_timeline(), None);
+
+        st.sync(&p, None, 4.0, true, 0);
+        assert_eq!(st.active_timeline(), None);
+
+        st.sync(&p, None, 4.0, true, 1);
+        assert_eq!(st.active_timeline(), Some(t1.as_str()));
+        assert_eq!(st.last_open_seq, 1);
     }
 
     #[test]

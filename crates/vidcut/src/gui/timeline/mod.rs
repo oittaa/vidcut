@@ -4090,9 +4090,13 @@ impl Workspace {
         })
     }
 
-    fn run_drag(&mut self, ui: &egui::Ui, p: &Arc<Project>, layout: &Layout, now: Instant) {
-        let Some(mut d) = self.timeline.drag.take() else {
-            return;
+    pub(super) fn run_empty_pane_drag(&mut self, ui: &egui::Ui) {
+        let _ = self.run_non_timeline_drag(ui, true);
+    }
+
+    fn run_non_timeline_drag(&mut self, ui: &egui::Ui, clear_on_release: bool) -> bool {
+        let Some(d) = self.timeline.drag.take() else {
+            return true;
         };
         let bindings = self.snap.bindings.clone();
         let (pos, released, n, escape) = ui.input(|i| {
@@ -4108,14 +4112,18 @@ impl Workspace {
             if let Some(f) = self.timeline.scrub_sent.take() {
                 self.seek(PlayerId::Timeline, f, false);
             }
-            return;
+            return true;
         }
         if n {
             self.timeline.snap_flipped = !self.timeline.snap_flipped;
         }
         let Some(pos) = pos else {
-            self.timeline.drag = Some(d);
-            return;
+            if clear_on_release && released {
+                self.timeline.snap_flipped = false;
+            } else {
+                self.timeline.drag = Some(d);
+            }
+            return true;
         };
         if let Gesture::Bin { path } = &d.drag.gesture {
             let path = path.clone();
@@ -4128,7 +4136,7 @@ impl Workspace {
                 self.timeline.drag = Some(d);
                 repaint_in(ui.ctx(), HELD_FRAME);
             }
-            return;
+            return true;
         }
         if released
             && let Gesture::Media { media, .. } | Gesture::Subtitles { media, .. } = &d.drag.gesture
@@ -4141,7 +4149,7 @@ impl Workspace {
             };
             self.send("media.move", json!({ "media": ids, "bin": bin }));
             self.timeline.snap_flipped = false;
-            return;
+            return true;
         }
         if released
             && d.drag.from_source_clip
@@ -4150,8 +4158,33 @@ impl Workspace {
         {
             self.new_subclip = Some(NewSubclip::new(media, *range));
             self.timeline.snap_flipped = false;
+            return true;
+        }
+        if clear_on_release {
+            if released {
+                self.timeline.snap_flipped = false;
+            } else {
+                self.timeline.drag = Some(d);
+                repaint_in(ui.ctx(), HELD_FRAME);
+            }
+            return true;
+        }
+        self.timeline.drag = Some(d);
+        false
+    }
+
+    fn run_drag(&mut self, ui: &egui::Ui, p: &Arc<Project>, layout: &Layout, now: Instant) {
+        if self.run_non_timeline_drag(ui, false) {
             return;
         }
+        let Some(mut d) = self.timeline.drag.take() else {
+            return;
+        };
+        let (pos, released) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.any_released()));
+        let Some(pos) = pos else {
+            self.timeline.drag = Some(d);
+            return;
+        };
         if released
             && let Some(mut src) = crate::gui::edit_page::overlay_source(&d.drag.gesture)
             && let Some(clip) = self.take_drop(pos)

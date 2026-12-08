@@ -429,6 +429,13 @@ impl Answer {
             }
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn settled(result: Result<Response>) -> Self {
+        let (tx, rx) = channel();
+        let _ = tx.send(ReplyEvent::Done(result));
+        Self(rx)
+    }
 }
 
 pub(crate) struct Job {
@@ -779,6 +786,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         source_generator: None,
         source_compound: None,
         source_loaded_timeline: None,
+        timeline_open_seq: 0,
         source_timeline: None,
         source_grid: Default::default(),
         multi_marks: Default::default(),
@@ -1116,6 +1124,7 @@ struct Live {
     source_generator: Option<snapshot::SourceGenerator>,
     source_compound: Option<String>,
     source_loaded_timeline: Option<String>,
+    timeline_open_seq: u64,
     source_timeline: Option<snapshot::TimelineSource>,
     generator_position: i64,
     source_grid: Arc<vidcut_core::multicam::SourceGrid>,
@@ -1897,6 +1906,7 @@ impl Live {
             source_generator: self.source_generator.clone(),
             source_compound: self.source_compound.clone(),
             source_loaded_timeline: self.source_loaded_timeline.clone(),
+            timeline_open_seq: self.timeline_open_seq,
             source_timeline: self.source_timeline.clone(),
             playheads: Arc::new(
                 self.playheads
@@ -5215,6 +5225,10 @@ impl Live {
             self.project_changed(result.as_ref().ok());
         }
         if let Ok(r) = &result {
+            if !r.dry_run && request_opens_timeline(&request) {
+                self.timeline_open_seq += 1;
+                self.dirty = true;
+            }
             match &request {
                 Request::EditCopy { .. } | Request::EditCut { .. } => {
                     self.clipboard_fps = serde_json::from_value(r.result["fps"].clone()).ok();
@@ -7884,6 +7898,14 @@ fn no_project() -> Error {
 fn timeline_source_length(p: &Project, id: &str) -> Option<i64> {
     let (_, sheet) = p.sheets().find(|(t, _)| t.id == id)?;
     Some(vidcut_core::ops::compound::end_of(sheet.tracks))
+}
+
+fn request_opens_timeline(r: &Request) -> bool {
+    match r {
+        Request::TimelineOpen { .. } => true,
+        Request::Apply { commands, .. } => commands.iter().any(request_opens_timeline),
+        _ => false,
+    }
 }
 
 fn source_needs_refresh(

@@ -275,6 +275,7 @@ pub struct Snapshot {
     pub source_generator: Option<SourceGenerator>,
     pub source_compound: Option<String>,
     pub source_loaded_timeline: Option<String>,
+    pub timeline_open_seq: u64,
     pub source_timeline: Option<TimelineSource>,
     pub playheads: Arc<HashMap<String, i64>>,
     pub source_grid: Arc<vidcut_core::multicam::SourceGrid>,

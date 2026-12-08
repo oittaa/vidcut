@@ -1709,7 +1709,7 @@ impl Workspace {
                 let edit = self.effects_page.page == Page::Edit;
                 if ui
                     .add_enabled(
-                        edit && self.snap.project.is_some(),
+                        edit && self.snap.project.is_some() && !self.active_tab_empty(),
                         egui::Button::new("Delete Gaps"),
                     )
                     .clicked()
@@ -1756,7 +1756,10 @@ impl Workspace {
                         o.save();
                     }
                     let flatten = egui::Button::new("Flatten Audio Track Layers");
-                    if ui.add_enabled(layers, flatten).clicked() {
+                    if ui
+                        .add_enabled(layers && !self.active_tab_empty(), flatten)
+                        .clicked()
+                    {
                         self.send("edit.flatten_layers", json!({}));
                         ui.close();
                     }
@@ -2569,6 +2572,7 @@ impl Workspace {
         let delete_marker = fired.pressed(Action::DeleteMarker);
         if (delete_marker || fired.pressed(Action::AddMarker))
             && let Some((markers, at, media)) = self.viewer_markers()
+            && (media.is_some() || !self.active_tab_empty())
         {
             let existing = markers.iter().find(|k| k.at == at).map(|k| k.id.clone());
             let mut add = json!({ "at": at });
@@ -2843,6 +2847,7 @@ impl Workspace {
                     json!({ "media": m, key: value.clamp(0, frames) }),
                 );
             }
+            None if self.active_tab_empty() => {}
             None if matches!(self.effects_page.page, Page::Cut | Page::Edit) => {
                 self.mark_in_out(key, value)
             }
@@ -2917,6 +2922,7 @@ impl Workspace {
                     json!({ "media": m, "part": part, key: value.clamp(0, frames) }),
                 );
             }
+            None if self.active_tab_empty() => {}
             None => self.marks_set(json!({ "part": part, key: value })),
         }
     }
@@ -2927,6 +2933,7 @@ impl Workspace {
         }
         match self.mark_target().0 {
             Some(media) => self.send("media.marks.clear", json!({ "media": media, "part": part })),
+            None if self.active_tab_empty() => {}
             None => self.send("marks.clear", json!({ "part": part })),
         }
     }
@@ -3017,6 +3024,7 @@ impl Workspace {
         }
         match self.snap.source_at() {
             Some((media, _)) => self.send("media.marks.clear", json!({ "media": media })),
+            None if self.active_tab_empty() => {}
             None if matches!(self.effects_page.page, Page::Cut | Page::Edit) => {
                 self.export_clear_marks()
             }
