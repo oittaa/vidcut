@@ -473,6 +473,10 @@ fn fs_grade_mix(in: Out) -> @location(0) vec4<f32> {
     let top = textureLoad(blur_source, px, 0);
     let channel = min(u32(grade_mixing.how.y + 0.5), 3u);
     let lane = vec4<u32>(0u, 1u, 2u, 3u) == vec4<u32>(channel);
+    if grade_mixing.how.x > 5.5 {
+        let key = select(1.0, textureLoad(tool_mask, px, 0).r, grade_mixing.how.w > 0.5);
+        return mix(under, top, grade_mixing.how.z * key);
+    }
     if grade_mixing.how.x > 4.5 {
         return select(under, vec4<f32>(0.0), lane);
     }

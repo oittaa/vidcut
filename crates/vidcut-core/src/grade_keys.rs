@@ -1,11 +1,12 @@
 use std::borrow::Cow;
 
 use crate::curves;
+use crate::effect_keys::Keyed as _;
 use crate::grade::{CURVE_STEPS, HSL_STEPS};
 use crate::model::{
-    Corrector, DynamicsProfile, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, GradeWindow,
-    HslCurve, InputSizing, KeyInput, KeyMix, KeyOutput, Qualifier, Sizing, SizingKey, SoftClip,
-    WindowKey, WindowMove, WindowShape,
+    Corrector, DynamicsProfile, Effect, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool,
+    GradeWindow, HslCurve, InputSizing, KeyInput, KeyMix, KeyOutput, Qualifier, Sizing, SizingKey,
+    SoftClip, WindowKey, WindowMove, WindowShape,
 };
 use crate::window_key::{circle_scale, circle_size, linear_scale, linear_size};
 
@@ -1444,6 +1445,11 @@ impl GradeNode {
                     .iter()
                     .flat_map(|w| w.keys.iter().map(|k| k.frame)),
             )
+            .chain(
+                self.effect
+                    .iter()
+                    .flat_map(|e| e.keys.iter().flat_map(|c| c.keys.iter().map(|k| k.frame))),
+            )
             .collect();
         frames.sort_unstable();
         frames.dedup();
@@ -1695,9 +1701,18 @@ impl Grade {
         let keyed = |d: &GradeNode| {
             !d.keys.is_empty()
                 || d.windows.iter().any(|w| !w.keys.is_empty())
+                || d.effect.as_ref().is_some_and(Effect::has_keys)
                 || d.tool.compound().is_some_and(Grade::is_keyed)
         };
         self.nodes.iter().any(keyed) || self.layers.iter().any(Grade::is_keyed)
+    }
+
+    pub fn moves_by_itself(&self) -> bool {
+        let moves = |d: &GradeNode| {
+            d.on && (d.effect.as_ref().is_some_and(Effect::moves_by_itself)
+                || d.tool.compound().is_some_and(Grade::moves_by_itself))
+        };
+        self.nodes.iter().any(moves) || self.layers.iter().any(Grade::moves_by_itself)
     }
 
     pub fn is_matted(&self) -> bool {
@@ -1753,6 +1768,7 @@ impl Grade {
                     ..own.placed_at(frame).bounded()
                 })
                 .collect();
+            d.effect = from.effect.as_ref().map(|e| e.sampled(frame));
             d.keys.clear();
             d.animated = false;
         }
@@ -1768,6 +1784,9 @@ impl Grade {
             d.animated = false;
             for w in &mut d.windows {
                 w.keys.clear();
+            }
+            if let Some(e) = &mut d.effect {
+                e.keys.clear();
             }
             if let Some(inner) = d.tool.compound_mut() {
                 inner.clear_keys();
@@ -1802,6 +1821,30 @@ impl Grade {
                 }
                 w.keys.sort_by_key(|k| k.frame);
                 w.keys.dedup_by_key(|k| k.frame);
+            }
+            if let Some(e) = &mut d.effect {
+                for c in &mut e.keys {
+                    if c.y.len() == c.keys.len() {
+                        let mut pairs: Vec<_> = (c.keys.drain(..).zip(c.y.drain(..)))
+                            .map(|(mut k, y)| {
+                                k.frame = map(k.frame);
+                                (k, y)
+                            })
+                            .collect();
+                        pairs.sort_by_key(|(k, _)| k.frame);
+                        pairs.dedup_by_key(|(k, _)| k.frame);
+                        for (k, y) in pairs {
+                            c.keys.push(k);
+                            c.y.push(y);
+                        }
+                    } else {
+                        for k in &mut c.keys {
+                            k.frame = map(k.frame);
+                        }
+                        c.keys.sort_by_key(|k| k.frame);
+                        c.keys.dedup_by_key(|k| k.frame);
+                    }
+                }
             }
             if let Some(inner) = d.tool.compound_mut() {
                 inner.map_frames(map);

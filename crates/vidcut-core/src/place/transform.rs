@@ -491,8 +491,9 @@ impl Placing {
             back: own.back,
         };
         let windows = window_back(&own.back, fitted, frame);
-        let graded =
-            |g: Option<&Grade>| g.and_then(|g| Working::graded(&g.at(p.source as f64), windows));
+        let graded = |g: Option<&Grade>| {
+            g.and_then(|g| Working::graded(&g.at(p.source as f64), windows, on))
+        };
         let mut effects: Vec<Working> = graded(p.picture.pre_clip_grade.as_ref())
             .into_iter()
             .chain(p.picture.effects.iter().enumerate().filter_map(|(i, e)| {
@@ -517,7 +518,7 @@ impl Placing {
             .collect();
         effects.extend(match p.overlay {
             Some(node) => (p.picture.grade.as_ref())
-                .and_then(|g| Working::overlaid(&g.at(p.source as f64), node, windows)),
+                .and_then(|g| Working::overlaid(&g.at(p.source as f64), node, windows, on)),
             None => graded(p.picture.grade.as_ref()),
         });
         let [u0, v0, u1, v1] = own.edge;

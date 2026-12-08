@@ -199,7 +199,8 @@ fn has_alpha_output_is_false_without_alpha_output() {
         c.gain = [1.2, 1.2, 1.2, 1.0];
     }
     let back = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
-    let w_plain = Working::graded(&plain, back).expect("plain grade");
+    let on = vidcut_core::place::OnFrame::plain((16.0, 16.0), 0);
+    let w_plain = Working::graded(&plain, back, on).expect("plain grade");
     assert!(!super::has_alpha_output(&[w_plain]));
 }
 
@@ -211,7 +212,8 @@ fn has_alpha_output_is_true_with_alpha_output() {
     let mut with_alpha = Grade::usual([16.0, 16.0]);
     with_alpha.alpha = Some(AlphaOutput { link: None });
     let back = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
-    let w_alpha = Working::graded(&with_alpha, back).expect("alpha grade");
+    let on = vidcut_core::place::OnFrame::plain((16.0, 16.0), 0);
+    let w_alpha = Working::graded(&with_alpha, back, on).expect("alpha grade");
     assert!(super::has_alpha_output(&[w_alpha]));
 }
 

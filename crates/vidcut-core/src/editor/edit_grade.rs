@@ -256,12 +256,49 @@ pub(super) fn try_edit(
                 place,
                 window,
                 matte,
+                effect,
             } => {
                 let of = target_of(p, target, playhead)?;
                 let matte = (matte.as_deref())
                     .map(|m| ops::grade_mattes::node_of(p, &of, m))
                     .transpose()?;
-                ops::grade::add(p, &of, *add, (*node, *place), (*window, matte))?
+                ops::grade::add(p, &of, *add, (*node, *place), (*window, matte, *effect))?
+            }
+            Request::GradeEffectAdd { target, node, kind } => {
+                let of = target_of(p, target, playhead)?;
+                ops::grade::effect_add(p, &of, node.unwrap_or(1), *kind)?;
+                Value::Null
+            }
+            Request::GradeEffectSet {
+                target,
+                node,
+                at,
+                change,
+            } => {
+                let of = target_of(p, target, playhead)?;
+                let at = time_or_playhead(p, at.as_ref(), playhead)?;
+                ops::grade::effect_set(p, &of, node.unwrap_or(1), change, at)?;
+                Value::Null
+            }
+            Request::GradeEffectKey {
+                target,
+                node,
+                at,
+                ease,
+            } => {
+                let of = target_of(p, target, playhead)?;
+                let at = resolve(p, at, playhead)?;
+                ops::grade::effect_key(p, &of, node.unwrap_or(1), at, *ease)?
+            }
+            Request::GradeEffectReset { target, node } => {
+                let of = target_of(p, target, playhead)?;
+                ops::grade::effect_reset(p, &of, node.unwrap_or(1))?;
+                Value::Null
+            }
+            Request::GradeEffectRemove { target, node } => {
+                let of = target_of(p, target, playhead)?;
+                ops::grade::effect_remove(p, &of, node.unwrap_or(1))?;
+                Value::Null
             }
             Request::GalleryGrab {
                 at,

@@ -1149,6 +1149,7 @@ The draw:
 The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
 
 - A grade is a list of nodes (`GradeNode`). Each node is a corrector (`model::Corrector`) or a mixer (`GradeTool`).
+  - A corrector can hold one video effect (`GradeNode::effect`). `ops::grade` edits it through `grade.effect.add`, `grade.effect.set`, `grade.effect.key`, `grade.effect.reset` and `grade.effect.remove`.
   - Each input holds a link (`GradeLink`): the number of a node and the output that the link leaves, RGB or key. The number 0 is the picture that comes in.
   - A link also holds the order in which it was made (`made`). Two links are the same when they leave the same output, whatever their order.
   - A link from a splitter also holds which of its three RGB outputs it leaves (`GradeLink::output`).
@@ -1329,7 +1330,8 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - A corrector that a Layer Mixer reads, with a key above 0 and below 1, then always gets two textures (`Uses::twice`). One holds its output for the thumbnail.
   - A corrector that is off taps the texture of its input, with a key of 1. Thus the later thumbnails do not show its change.
 - `graded_into` runs the passes. Each texture past 0 has the size of the picture. They stay between draws in the spare textures, in the slots after `KEY_SLOTS`. One limit holds all spare textures (`SPARE_TEXTURES`).
-- `fs_grade_mix` makes a `Parallel`, a `Layer`, a `Spread`, a `Take` or a `Clear` pass in a scratch texture. A copy then takes it back.
+  - A node effect emits `Pass::Effect` before `Pass::Correct` and `Pass::Despill`. When the node key is not 1, `Pass::KeyBlend` blends the node result once against the node input.
+- `fs_grade_mix` makes a `Parallel`, a `Layer`, a `KeyBlend`, a `Spread`, a `Take` or a `Clear` pass in a scratch texture. A copy then takes it back.
   - `Layer` uses `mixed`, the composite of the timeline, on the colors without their alpha. Thus a Layer Mixer and a track give the same mix.
   - The alpha of the first input stays. The correctors do not change the alpha, so all inputs have the same alpha.
 - `grade.set` and `grade.get` refuse a title or a generator. The Color page takes its clip with `topmost_by` and `takes_effects`, so it skips them.

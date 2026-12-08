@@ -709,6 +709,10 @@ impl Workspace {
                 let more = json!({ "node": n, "at": self.snap.timeline.position });
                 ("grade.clear", params(of, "clips", more))
             }
+            NodeAct::RemoveEffect => (
+                "grade.effect.remove",
+                params(of, "clip", json!({ "node": n })),
+            ),
             NodeAct::Toggle => set(json!({ "on": !d.on })),
             NodeAct::Lock => set(json!({ "locked": !d.locked })),
             NodeAct::AddMatte(_) => return,

@@ -340,4 +340,17 @@ mod suite {
         ));
         assert!(graded_is_stale(&held, &of, &held.grade, Some(1), 0, t0));
     }
+
+    #[test]
+    fn corrector_with_effect_shows_fx_badge() {
+        use super::super::model::badges;
+        use vidcut_core::model::EffectType;
+
+        let mut node = GradeNode::corrector(None, [0.0, 0.0], [1920.0, 1080.0]);
+        assert!(!badges(&node).iter().any(|b| b.icon == "fx"));
+        node.effect = Some(EffectType::GaussianBlur.made());
+        let found = badges(&node);
+        let fx = found.iter().find(|b| b.icon == "fx").expect("fx badge");
+        assert_eq!(fx.tip, "Gaussian Blur");
+    }
 }

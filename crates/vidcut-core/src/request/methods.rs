@@ -4611,6 +4611,70 @@ pub enum Request {
         /// The pool item of the file of the new node, for `matte`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         matte: Option<String>,
+        /// An effect placed in the new corrector at its usual values.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effect: Option<EffectType>,
+    },
+    /// Put a video effect at its usual values into a corrector of a grade, in
+    /// place of any effect that was there.
+    #[serde(rename = "grade.effect.add")]
+    GradeEffectAdd {
+        #[serde(flatten)]
+        target: GradeTarget,
+        /// The number of the corrector, from 1. Left out: node 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+        kind: EffectType,
+    },
+    /// Change values of the effect in a corrector of a grade. Each value given
+    /// replaces its own; a value the effect doesn't have is an error. A value
+    /// with keyframes takes a keyframe on `at` and keeps its plain value.
+    #[serde(rename = "grade.effect.set")]
+    GradeEffectSet {
+        #[serde(flatten)]
+        target: GradeTarget,
+        /// The number of the corrector, from 1. Left out: node 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+        #[serde(default)]
+        at: Option<TimeSpec>,
+        #[serde(flatten)]
+        change: Box<EffectChange>,
+    },
+    /// The Keyframe button of the effect in a corrector of a grade. With a
+    /// keyframe on `at`, it removes each keyframe of the effect on that frame.
+    /// Without one, it puts a keyframe on `at` on each value of the effect.
+    /// With `ease`, it only gives the keyframes on `at` that ease.
+    #[serde(rename = "grade.effect.key")]
+    GradeEffectKey {
+        #[serde(flatten)]
+        target: GradeTarget,
+        /// The number of the corrector, from 1. Left out: node 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+        at: TimeSpec,
+        #[serde(default)]
+        ease: Option<Ease>,
+    },
+    /// Put the effect in a corrector of a grade back at its usual values, with
+    /// no keyframes. It stays on, and keeps its `render_cache`. An effect that
+    /// is off does not change.
+    #[serde(rename = "grade.effect.reset")]
+    GradeEffectReset {
+        #[serde(flatten)]
+        target: GradeTarget,
+        /// The number of the corrector, from 1. Left out: node 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+    },
+    /// Take the effect off a corrector of a grade.
+    #[serde(rename = "grade.effect.remove")]
+    GradeEffectRemove {
+        #[serde(flatten)]
+        target: GradeTarget,
+        /// The number of the corrector, from 1. Left out: node 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
     },
     /// Take a node out of the grade of a clip, or with `timeline` of the
     /// timeline grade. A corrector or the output that took the picture of
@@ -5869,6 +5933,23 @@ pub enum Request {
         clip: ClipRef,
         effect: usize,
         to: usize,
+    },
+    /// List or change favorite items in the Effects Library and Effects Search.
+    /// With none of `add`, `remove` or `toggle`, returns the current list as
+    /// `favorites`. Keys identify items: `effect:<kind>`, `adjustment`,
+    /// `generator:<kind>`, `transition:<kind>`, `title:<name>`,
+    /// `audio:noise_reduction`, `audio:reverb` or `plugin:<format>:<id>`.
+    #[serde(rename = "effects.favorites")]
+    EffectsFavorites {
+        /// Add this key to `favorite_effects` when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        add: Option<String>,
+        /// Remove this key from `favorite_effects` when present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remove: Option<String>,
+        /// Add this key when absent, or remove it when present.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        toggle: Option<String>,
     },
     /// Add a node to the composition of a clip: footage, a still, an image
     /// sequence, a compound clip or an adjustment clip. A clip without a composition first gets

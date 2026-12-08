@@ -10,7 +10,7 @@ use vidcut_core::ops::titles::default_length;
 use vidcut_core::render::Generated;
 use vidcut_core::request::GeneratorSettings;
 
-use super::library::cards_area;
+use super::library::{cards_area, favorite_star, generator_key};
 use super::theme;
 use super::workspace::Workspace;
 
@@ -102,16 +102,35 @@ impl Workspace {
     }
 
     pub(super) fn generators_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
+        self.generators_cards_filtered(ui, flat, false);
+    }
+
+    pub(super) fn generators_cards_filtered(
+        &mut self,
+        ui: &mut egui::Ui,
+        flat: bool,
+        favorites_only: bool,
+    ) -> bool {
         let cell = vec2(
             CARD_WIDTH,
             CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
         );
+        let items: Vec<_> = CARDS
+            .into_iter()
+            .filter(|(_, kind)| !favorites_only || self.is_favorite_effect(generator_key(*kind)))
+            .collect();
+        if items.is_empty() {
+            return false;
+        }
         let mut grabbed = None;
         let mut doubled = None;
+        let mut toggle_fav: Option<String> = None;
         cards_area(ui, flat, |ui| {
             ui.label(RichText::new("Generators").strong());
             ui.horizontal_wrapped(|ui| {
-                for (label, kind) in CARDS {
+                for (label, kind) in items {
+                    let key = generator_key(kind);
+                    let is_fav = self.is_favorite_effect(key);
                     ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
                         let (rect, resp) = ui.allocate_exact_size(
                             vec2(CARD_WIDTH, CARD_HEIGHT),
@@ -126,19 +145,27 @@ impl Workspace {
                                 StrokeKind::Inside,
                             );
                         }
+                        if favorite_star(ui, rect, resp.hovered(), is_fav, key) {
+                            toggle_fav = Some(key.to_string());
+                        } else {
+                            if resp.drag_started()
+                                && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                            {
+                                grabbed = Some(((kind, label), press));
+                            }
+                            if resp.double_clicked() {
+                                doubled = Some(kind);
+                            }
+                        }
                         ui.add(egui::Label::new(label).truncate());
-                        if resp.drag_started()
-                            && let Some(press) = ui.input(|i| i.pointer.press_origin())
-                        {
-                            grabbed = Some(((kind, label), press));
-                        }
-                        if resp.double_clicked() {
-                            doubled = Some(kind);
-                        }
                     });
                 }
             });
+            ui.add_space(6.0);
         });
+        if let Some(key) = toggle_fav {
+            self.toggle_favorite_effect(&key);
+        }
         if let Some(((kind, label), press)) = grabbed
             && let Some(p) = self.project_shared()
         {
@@ -148,5 +175,6 @@ impl Workspace {
         if let Some(kind) = doubled {
             self.send("viewer.load", json!({ "generator": kind }));
         }
+        true
     }
 }

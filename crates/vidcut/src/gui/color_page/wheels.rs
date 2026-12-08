@@ -138,6 +138,7 @@ pub(super) fn palette_bar(ui: &mut Ui, palette: GradePalette) -> Option<GradePal
         (GradePalette::MagicMask, "AI Magic Mask 2"),
         (GradePalette::Key, "Key"),
         (GradePalette::Sizing, "Sizing"),
+        (GradePalette::Effects, "Effects"),
     ] {
         if ui.selectable_label(palette == p, text).clicked() && palette != p {
             picked = Some(p);

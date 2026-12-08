@@ -795,6 +795,10 @@ pub enum Pass {
         on: usize,
         key: Key,
     },
+    Effect {
+        on: usize,
+        effect: Box<crate::model::Effect>,
+    },
     Correct {
         on: usize,
         grading: Box<Grading>,
@@ -815,6 +819,11 @@ pub enum Pass {
         on: usize,
         top: usize,
         mode: BlendMode,
+        key: Key,
+    },
+    KeyBlend {
+        on: usize,
+        top: usize,
         key: Key,
     },
     Spread {
@@ -1230,8 +1239,12 @@ impl Uses {
     }
 }
 
+fn node_effect(node: &GradeNode) -> Option<&crate::model::Effect> {
+    node.effect.as_ref().filter(|e| e.on && e.mixed() > 0.0)
+}
+
 fn node_changes(c: &Corrector, node: &GradeNode) -> bool {
-    !c.changes_nothing() || node.qualifier.despill_chroma().is_some()
+    !c.changes_nothing() || node.qualifier.despill_chroma().is_some() || node_effect(node).is_some()
 }
 
 fn corrected(
@@ -1247,6 +1260,7 @@ fn corrected(
     }
     let key = uses.keys[k].clone();
     let none = key == Key::Flat(0.0);
+    let effect = node_effect(node);
     let despill = node
         .qualifier
         .despill_chroma()
@@ -1257,6 +1271,12 @@ fn corrected(
     } else if uses.twice(node, c, k) {
         let mix = r.take(x, passes);
         let on = r.take(x, passes);
+        if let Some(effect) = effect {
+            passes.push(Pass::Effect {
+                on,
+                effect: Box::new(effect.clone()),
+            });
+        }
         if !c.changes_nothing() {
             passes.push(Pass::Correct {
                 on,
@@ -1272,10 +1292,9 @@ fn corrected(
                 key: Key::Flat(1.0),
             });
         }
-        passes.push(Pass::Layer {
+        passes.push(Pass::KeyBlend {
             on: mix,
             top: on,
-            mode: BlendMode::Normal,
             key: key.clone(),
         });
         r.used(&key);
@@ -1289,11 +1308,53 @@ fn corrected(
         r.used(&key);
         None
     } else {
-        let on = r.take(x, passes);
         let key = match uses.over[k] {
             0 => key,
             _ => Key::Flat(1.0),
         };
+        if let Some(effect) = effect
+            && key != Key::Flat(1.0)
+        {
+            let mix = r.take(x, passes);
+            let on = r.kept(1);
+            passes.push(Pass::Copy { from: mix, to: on });
+            passes.push(Pass::Effect {
+                on,
+                effect: Box::new(effect.clone()),
+            });
+            if !c.changes_nothing() {
+                passes.push(Pass::Correct {
+                    on,
+                    grading: grading(),
+                    key: Key::Flat(1.0),
+                });
+            }
+            if let Some((color, amount)) = despill {
+                passes.push(Pass::Despill {
+                    on,
+                    color,
+                    amount,
+                    key: Key::Flat(1.0),
+                });
+            }
+            passes.push(Pass::KeyBlend {
+                on: mix,
+                top: on,
+                key: key.clone(),
+            });
+            r.left[on] -= 1;
+            r.free.push(on);
+            r.used(&key);
+            r.hold(k, mix, uses.all[k]);
+            return Some(mix);
+        }
+        let on = r.take(x, passes);
+        if let Some(effect) = effect {
+            passes.push(Pass::Effect {
+                on,
+                effect: Box::new(effect.clone()),
+            });
+        }
         if !c.changes_nothing() {
             passes.push(Pass::Correct {
                 on,
@@ -2074,5 +2135,61 @@ mod tests {
         assert_eq!(hist_out.hist_tap, Some((2, 0)));
         assert!(hist_in.taps.is_empty());
         assert!(hist_out.taps.is_empty());
+    }
+
+    #[test]
+    fn node_effect_runs_before_corrector_and_blends_once_with_key() {
+        use crate::model::{EffectType, KeyOutput};
+
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        g.nodes[0].effect = Some(EffectType::GaussianBlur.made());
+        if let GradeTool::Corrector(c) = &mut g.nodes[0].tool {
+            c.gain = [1.5, 1.5, 1.5, 1.0];
+        }
+        let full = Graded::of(&g).unwrap();
+        assert_eq!(full.passes.len(), 2);
+        assert!(matches!(full.passes[0], Pass::Effect { on: 0, .. }));
+        assert!(matches!(
+            full.passes[1],
+            Pass::Correct {
+                on: 0,
+                key: Key::Flat(k),
+                ..
+            } if (k - 1.0).abs() < 1e-9
+        ));
+
+        g.nodes[0].key = KeyOutput {
+            gain: 0.5,
+            ..KeyOutput::default()
+        };
+        let keyed = Graded::of(&g).unwrap();
+        assert_eq!(keyed.passes.len(), 4);
+        assert!(matches!(keyed.passes[0], Pass::Copy { from: 0, to: 1 }));
+        assert!(matches!(keyed.passes[1], Pass::Effect { on: 1, .. }));
+        assert!(matches!(
+            keyed.passes[2],
+            Pass::Correct {
+                on: 1,
+                key: Key::Flat(k),
+                ..
+            } if (k - 1.0).abs() < 1e-9
+        ));
+        assert!(matches!(
+            keyed.passes[3],
+            Pass::KeyBlend {
+                on: 0,
+                top: 1,
+                key: Key::Flat(k),
+            } if (k - 0.5).abs() < 1e-9
+        ));
+
+        g.nodes[0].effect.as_mut().unwrap().on = false;
+        let off_fx = Graded::of(&g).unwrap();
+        assert_eq!(off_fx.passes.len(), 1);
+        assert!(matches!(off_fx.passes[0], Pass::Correct { .. }));
+
+        g.nodes[0].effect.as_mut().unwrap().on = true;
+        g.nodes[0].on = false;
+        assert!(Graded::of(&g).is_none());
     }
 }

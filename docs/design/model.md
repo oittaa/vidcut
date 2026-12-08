@@ -1540,6 +1540,7 @@ The file:
   - An action with an empty list has no key.
   - A file that gives one key to two actions of the section fails to load.
 - `Preferences.key_set` names the key set that the keys in force come from. It is left out for vidcut's own set (`key_sets::OWN`).
+- `Preferences.favorite_effects` holds the starred effect, generator, transition, title and plugin keys of the GUI.
 - No key of a service is ever in the file.
 
 Requests:
@@ -1572,8 +1573,9 @@ Requests:
   - Why a copy in the preferences: the keys in force do not depend on a file that the user can delete or edit.
 - `viewer.guides` changes the same `Guides` (`Guides::applied`). With no fields, it toggles the framing guides.
 - `viewer.scopes` changes the same `Scopes` (`ScopesPatch`). With no fields, it tells which scopes are on.
+- `effects.favorites` is projectless and adds, removes or toggles entries in `Preferences.favorite_effects` (`preferences::set_favorite_effects`).
 - Code reads the file when it needs a value (`preferences::load`).
-- A running GUI also watches the file (`Msg::PreferencesChanged`). It follows GPU decoding, the audio device, the memory budget of the player, the theme, the filler words and the render cache. It also follows the viewer guides, the viewer scopes and the keys.
+- A running GUI also watches the file (`Msg::PreferencesChanged`). It follows GPU decoding, the audio device, the memory budget of the player, the theme, the filler words and the render cache. It also follows the viewer guides, the viewer scopes, the favorite effects and the keys.
 
 Reset:
 

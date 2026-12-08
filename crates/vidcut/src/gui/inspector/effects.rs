@@ -55,12 +55,13 @@ use vidcut_core::model::VignetteShape;
 use vidcut_core::ops::motion::available_paths;
 
 use super::controls::{
-    Act, Chosen, Inspector, KeyClick, KeyMark, Look, Paced, Sound, Tab, Wanted, drag, field,
+    Act, Chosen, Held, Inspector, KeyClick, KeyMark, Look, Paced, Sound, Tab, Wanted, drag, field,
     follow_picker, follow_rows, group, key_acts, key_buttons, label, mask_value_json, reset,
     speed_mark, tinted_diamond,
 };
 use super::fields::{
-    BLUR_SIZE, Direction, FIND_SAME, FIND_VALUES, Key, border_label, effect_read, effect_usual,
+    BLUR_SIZE, Direction, FIND_SAME, FIND_VALUES, Key, border_label, effect_param, effect_put,
+    effect_read, effect_usual,
 };
 use super::nodes::{numbered, slot_node};
 
@@ -1393,6 +1394,189 @@ pub(super) fn shuffled(was: &[Effect], now: &[Effect]) -> bool {
         let found = left.iter().position(|x| *x == e);
         found.map(|k| left.swap_remove(k)).is_some()
     })
+}
+
+pub(in crate::gui) enum NodeEffectAct {
+    Set(Value),
+    Key(Option<Ease>),
+    Step(i64),
+    Reset,
+    Remove,
+}
+
+fn node_effect_param(shown: &Effect, v: EffectValue, axis: usize, value: f64) -> Value {
+    let next = effect_put(shown, (v, axis), value);
+    let (name, val) = effect_param(&next, v);
+    json!({ name: val })
+}
+
+pub(in crate::gui) fn node_effect_controls(
+    ui: &mut egui::Ui,
+    i: &mut Inspector,
+    effect: &Effect,
+    frame: i64,
+    can_key: bool,
+    timeline: vidcut_core::model::TimelineSpace,
+) -> Vec<NodeEffectAct> {
+    let mut out = Vec::new();
+    let shown = effect.adopted(frame as f64);
+    let changed = effect.on
+        && effect
+            != &Effect {
+                render_cache: effect.render_cache,
+                ..effect.kind().made()
+            };
+    let all_frames: Vec<i64> = effect
+        .keys
+        .iter()
+        .flat_map(|c| c.keys.iter().map(|k| k.frame))
+        .collect();
+    let marks = KeyMark {
+        on: all_frames.contains(&frame),
+        prev: all_frames.iter().any(|&f| f < frame),
+        next: all_frames.iter().any(|&f| f > frame),
+    };
+    let saved_marks = std::mem::take(&mut i.marks);
+    i.timeline = timeline;
+    if can_key {
+        for c in &effect.keys {
+            let m = KeyMark {
+                on: c.keys.iter().any(|k| k.frame == frame),
+                prev: c.keys.iter().any(|k| k.frame < frame),
+                next: c.keys.iter().any(|k| k.frame > frame),
+            };
+            i.marks.push((0, None, c.value, m));
+        }
+    }
+    ui.horizontal(|ui| {
+        let mut on = effect.on;
+        if ui.checkbox(&mut on, "").clicked() {
+            out.push(NodeEffectAct::Set(json!({ "on": on })));
+        }
+        ui.label(RichText::new(effect.kind().name()).strong());
+        if can_key {
+            match key_buttons(ui, &marks, &Ease::ALL, None) {
+                Some(KeyClick::Step(dir)) => out.push(NodeEffectAct::Step(dir)),
+                Some(KeyClick::Toggle) => out.push(NodeEffectAct::Key(None)),
+                Some(KeyClick::Ease(ease)) => out.push(NodeEffectAct::Key(Some(ease))),
+                None => {}
+            }
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if icon(ui, TRASH, "Delete", true) {
+                out.push(NodeEffectAct::Remove);
+            }
+            if ui
+                .add_enabled(changed, egui::Button::new("Reset"))
+                .clicked()
+            {
+                out.push(NodeEffectAct::Reset);
+            }
+        });
+    });
+    let mut acts = Vec::new();
+    egui::ScrollArea::vertical()
+        .id_salt("color-node-effect-settings")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            rows(ui, (0, "node-main"), |ui| {
+                effect_main(ui, i, (0, &shown), &mut acts)
+            });
+            effect_folds(ui, i, (0, &shown), &mut acts);
+            fold(ui, (0, "Global Blend"), |ui| {
+                knob(ui, i, (0, EffectValue::Blend, "Blend"), &shown, &mut acts);
+                check(
+                    ui,
+                    (0, "Use Alpha", shown.use_alpha, true),
+                    "use_alpha",
+                    &mut acts,
+                );
+            });
+        });
+    i.marks = saved_marks;
+    for act in acts {
+        match act {
+            Act::Hold(owner, field, before) => {
+                i.held = Some(Held {
+                    owner,
+                    field,
+                    value: before,
+                    from: before,
+                    start: Vec::new(),
+                    dragging: true,
+                    from_tools: false,
+                });
+            }
+            Act::Drag(owner, field, value) => {
+                if let Some(h) = i
+                    .held
+                    .as_mut()
+                    .filter(|h| h.owner == owner && h.field == field)
+                {
+                    h.value = value;
+                }
+            }
+            Act::Land(owner, field) => {
+                let held = i
+                    .held
+                    .take_if(|h| h.field == field && h.owner == owner && h.dragging);
+                if let Some(h) = held.filter(|h| h.value != h.from)
+                    && let Key::Effect(_, v, axis) = field
+                {
+                    out.push(NodeEffectAct::Set(node_effect_param(
+                        &shown, v, axis, h.value,
+                    )));
+                }
+            }
+            Act::Put(field, value) => {
+                if i.held.as_ref().is_some_and(|h| h.field == field) {
+                    i.held = None;
+                }
+                if let Key::Effect(_, v, axis) = field {
+                    out.push(NodeEffectAct::Set(node_effect_param(
+                        &shown, v, axis, value,
+                    )));
+                }
+            }
+            Act::Edit(owner, field, value) => {
+                if !i
+                    .held
+                    .as_ref()
+                    .is_some_and(|h| h.owner == owner && h.field == field)
+                {
+                    i.held = Some(Held {
+                        owner,
+                        field,
+                        value,
+                        from: value,
+                        start: Vec::new(),
+                        dragging: false,
+                        from_tools: false,
+                    });
+                }
+            }
+            Act::Release(owner, field) => {
+                if i.held
+                    .as_ref()
+                    .is_some_and(|h| h.field == field && h.owner == owner && !h.dragging)
+                {
+                    i.held = None;
+                }
+            }
+            Act::EffectSet(_, params) => out.push(NodeEffectAct::Set(params)),
+            Act::Tint(_, _, rgb) => {
+                let color = rgb.map(|c| f64::from(c) / 255.0);
+                out.push(NodeEffectAct::Set(json!({ "color": color })));
+            }
+            Act::Toggle(Key::Effect(_, _, _)) if can_key => out.push(NodeEffectAct::Key(None)),
+            Act::KeyEase(Key::Effect(_, _, _), ease) if can_key => {
+                out.push(NodeEffectAct::Key(Some(ease)))
+            }
+            Act::Step(Key::Effect(_, _, _), dir) if can_key => out.push(NodeEffectAct::Step(dir)),
+            _ => {}
+        }
+    }
+    out
 }
 
 pub(super) fn effects(

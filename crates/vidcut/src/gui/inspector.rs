@@ -21,4 +21,6 @@ pub(super) use controls::reset;
 pub(super) use controls::shape;
 pub(super) use controls::switched_fold;
 pub(super) use controls::switched_group;
+pub(super) use effects::NodeEffectAct;
+pub(super) use effects::node_effect_controls;
 pub(super) use fields::Shape;

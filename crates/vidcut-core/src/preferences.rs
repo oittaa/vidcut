@@ -49,6 +49,10 @@ pub struct Preferences {
     /// Saved Edit Index column layouts, by name (`index.layouts.*`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub index_layouts: BTreeMap<String, IndexColumnLayout>,
+    /// Favorite items in the Effects Library and Effects Search, by item key
+    /// (`effects.favorites`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorite_effects: Vec<String>,
 }
 
 /// A saved column layout of the Edit Index: the shown columns, in order, with
@@ -1626,6 +1630,10 @@ pub struct PreferencesPatch {
     pub audio_plugins: Option<AudioPluginPrefsPatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_raw: Option<CameraRawPrefsPatch>,
+    /// Favorite items in the Effects Library and Effects Search. Replaces the
+    /// previous list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub favorite_effects: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1970,6 +1978,16 @@ impl Preferences {
         if let Some(sdk) = patch.camera_raw.as_ref().and_then(|c| c.braw_sdk.as_ref()) {
             p.camera_raw.braw_sdk = sdk.clone();
         }
+        if let Some(favs) = &patch.favorite_effects {
+            let mut clean = Vec::new();
+            for key in favs {
+                let key = key.trim().to_string();
+                if !clean.contains(&key) {
+                    clean.push(key);
+                }
+            }
+            p.favorite_effects = clean;
+        }
         p.check()?;
         Ok(p)
     }
@@ -2146,6 +2164,16 @@ impl Preferences {
             && !self.index_layouts.contains_key(active)
         {
             return Err(Error::usage(format!("unknown index_layout {active:?}")));
+        }
+        for (i, key) in self.favorite_effects.iter().enumerate() {
+            if key.trim().is_empty() {
+                return Err(Error::usage("favorite_effects entries must not be empty"));
+            }
+            if self.favorite_effects[..i].contains(key) {
+                return Err(Error::usage(format!(
+                    "favorite_effects: {key:?} is in the list twice"
+                )));
+            }
         }
         Ok(())
     }
@@ -2592,6 +2620,45 @@ mod tests {
         ] {
             let mut p = Preferences::default();
             p.viewer.scopes = p.viewer.scopes.patched(&bad);
+            assert_eq!(p.check().unwrap_err().code, crate::ErrorCode::Usage);
+        }
+    }
+
+    #[test]
+    fn favorite_effects_patch_dedups_and_rejects_empty_or_duplicate() {
+        let patched = Preferences::default()
+            .patched(&PreferencesPatch {
+                favorite_effects: Some(vec![
+                    " effect:glow ".into(),
+                    "effect:glow".into(),
+                    "generator:bars".into(),
+                ]),
+                ..PreferencesPatch::default()
+            })
+            .unwrap();
+        assert_eq!(patched.favorite_effects, ["effect:glow", "generator:bars"]);
+        assert!(patched.check().is_ok());
+
+        assert_eq!(
+            Preferences::default()
+                .patched(&PreferencesPatch {
+                    favorite_effects: Some(vec!["".into()]),
+                    ..PreferencesPatch::default()
+                })
+                .unwrap_err()
+                .code,
+            crate::ErrorCode::Usage
+        );
+
+        for bad in [
+            vec!["".into()],
+            vec!["   ".into()],
+            vec!["effect:glow".into(), "effect:glow".into()],
+        ] {
+            let p = Preferences {
+                favorite_effects: bad,
+                ..Preferences::default()
+            };
             assert_eq!(p.check().unwrap_err().code, crate::ErrorCode::Usage);
         }
     }

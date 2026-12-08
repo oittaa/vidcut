@@ -7,7 +7,7 @@ use vidcut_core::model::{
     Course, EdgeWipe, Motion, PictureTransition, PushPreset, SlidePreset, SmoothMode, SmoothProcess,
 };
 
-use super::library::cards_area;
+use super::library::{cards_area, favorite_star, transition_key};
 use super::theme;
 use super::timeline::Side;
 use super::workspace::{Workspace, dim};
@@ -149,7 +149,7 @@ fn paint(painter: &Painter, rect: Rect, kind: &PictureTransition) {
 }
 
 impl Workspace {
-    fn selected_transition_params(&self, kind: &PictureTransition) -> Option<Value> {
+    pub(super) fn selected_transition_params(&self, kind: &PictureTransition) -> Option<Value> {
         let audio = self.timeline.edit.is_some_and(|e| e.side == Side::Audio);
         let none = self.timeline.edit.is_none() && self.snap.selection.clips.is_empty();
         if audio || none {
@@ -166,10 +166,33 @@ impl Workspace {
             ui.label(dim("Open a project to add transitions"));
             return;
         }
-        self.transitions_cards(ui, false);
+        ui.horizontal(|ui| {
+            for (fav, label) in [(false, "All"), (true, "Favorites")] {
+                if ui
+                    .selectable_label(self.transitions_favorites == fav, label)
+                    .clicked()
+                {
+                    self.transitions_favorites = fav;
+                }
+            }
+        });
+        if !self.transitions_cards_filtered(ui, false, self.transitions_favorites)
+            && self.transitions_favorites
+        {
+            ui.label(dim("No Favorites"));
+        }
     }
 
     pub(super) fn transitions_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
+        self.transitions_cards_filtered(ui, flat, false);
+    }
+
+    pub(super) fn transitions_cards_filtered(
+        &mut self,
+        ui: &mut egui::Ui,
+        flat: bool,
+        favorites_only: bool,
+    ) -> bool {
         let cell = vec2(
             CARD_WIDTH,
             CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
@@ -177,12 +200,26 @@ impl Workspace {
         let mut grabbed = None;
         let mut added = None;
         let mut to_selected = None;
+        let mut toggle_fav: Option<String> = None;
+        let mut shown = false;
         let can_select = |kind| self.selected_transition_params(kind).is_some();
         cards_area(ui, flat, |ui| {
             for (group, cards) in GROUPS {
+                let items: Vec<_> = cards
+                    .iter()
+                    .filter(|(_, kind)| {
+                        !favorites_only || self.is_favorite_effect(transition_key(kind))
+                    })
+                    .collect();
+                if items.is_empty() {
+                    continue;
+                }
+                shown = true;
                 ui.label(RichText::new(group).strong());
                 ui.horizontal_wrapped(|ui| {
-                    for (label, kind) in cards {
+                    for (label, kind) in items {
+                        let key = transition_key(kind);
+                        let is_fav = self.is_favorite_effect(key);
                         ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
                             let (rect, resp) = ui.allocate_exact_size(
                                 vec2(CARD_WIDTH, CARD_HEIGHT),
@@ -197,15 +234,19 @@ impl Workspace {
                                     StrokeKind::Inside,
                                 );
                             }
+                            if favorite_star(ui, rect, resp.hovered(), is_fav, key) {
+                                toggle_fav = Some(key.to_string());
+                            } else {
+                                if resp.drag_started()
+                                    && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                                {
+                                    grabbed = Some(((kind.clone(), *label), press));
+                                }
+                                if resp.double_clicked() {
+                                    added = Some(kind.clone());
+                                }
+                            }
                             ui.label(*label);
-                            if resp.drag_started()
-                                && let Some(press) = ui.input(|i| i.pointer.press_origin())
-                            {
-                                grabbed = Some(((kind.clone(), *label), press));
-                            }
-                            if resp.double_clicked() {
-                                added = Some(kind.clone());
-                            }
                             resp.context_menu(|ui| {
                                 let item =
                                     egui::Button::new("Add to Selected Edit Points and Clips");
@@ -220,6 +261,9 @@ impl Workspace {
                 ui.add_space(6.0);
             }
         });
+        if let Some(key) = toggle_fav {
+            self.toggle_favorite_effect(&key);
+        }
         if let Some((card, press)) = grabbed {
             self.start_transition_drag(card, press);
         }
@@ -233,5 +277,6 @@ impl Workspace {
         if let Some(params) = to_selected.and_then(|k| self.selected_transition_params(&k)) {
             self.send_asking("edit.dissolve", params);
         }
+        shown
     }
 }

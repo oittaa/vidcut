@@ -440,6 +440,10 @@ pub struct CopiedNode {
     /// As `windows` of a grade node. Left out when it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub windows: Vec<crate::model::GradeWindow>,
+    /// The effect in the corrector, with its keyframes shifted from the clip's
+    /// start. Left out when the node has no effect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<crate::model::Effect>,
     /// The shared node that the node is a copy of. A paste makes the
     /// target node a copy of it too. Left out when the node is not a copy.
     #[serde(default, skip_serializing_if = "Option::is_none")]

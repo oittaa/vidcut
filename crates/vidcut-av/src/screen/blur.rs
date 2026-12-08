@@ -545,7 +545,7 @@ fn spare_ready(gpu: &Gpu, spare: &mut Spare, (w, h): (u32, u32), slots: [u32; 2]
 }
 
 #[derive(Default)]
-struct Worked {
+pub(super) struct Worked {
     cells: Option<vignette::Cells>,
     planes: Option<sharpen::Planes>,
     spare: Spare,
@@ -564,6 +564,18 @@ struct Worked {
     storage: StoragePool,
     soft: SoftScratch,
     resampler: ResampleScratch,
+}
+
+impl Worked {
+    pub(super) fn set_frame(&mut self, shrink: [f64; 2], frame: [f64; 2]) {
+        self.shrink = shrink;
+        self.frame = frame;
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.storage.reset();
+        self.soft.reset();
+    }
 }
 
 #[derive(Default)]
@@ -1141,6 +1153,66 @@ fn gaussian_ways(sigma: f64) -> Vec<(Pass, bool)> {
         .collect()
 }
 
+pub(super) fn effect_into(
+    gpu: &Gpu,
+    own: &Texture,
+    (scratch, worked): (&[Texture; 2], &mut Worked),
+    (effect, on): (&Working, Option<&wgpu::TextureView>),
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let pipes = gpu.blur();
+    let mut from = &own.view;
+    let mut k = 0;
+    let read = match &effect.work {
+        Work::Glow(glow) => {
+            let room = (scratch, &mut worked.spare);
+            glow_into(gpu, own, room, (glow.as_ref(), effect, on), encoder);
+            return;
+        }
+        Work::Grain(grain) => {
+            let room = (scratch, &mut worked.spare, &mut worked.tiles, worked.shrink);
+            grain_into(gpu, own, room, (grain.as_ref(), effect, on), encoder);
+            return;
+        }
+        Work::Grade { .. } => return,
+        Work::Vignette(shading) => Some(vignette::cells(gpu, shading, &mut worked.cells, encoder)),
+        Work::Sharpen(sharpening) => {
+            let taken = (&pipes.sharpen_taken, &sharpen_bytes(sharpening, effect)[..]);
+            let to = &scratch[0].view;
+            draw_step(gpu, taken, Views::with(from, &own.view), to, encoder);
+            from = to;
+            k = 1;
+            let on = (to, own.texture.size());
+            Some(sharpen::planes(
+                gpu,
+                sharpening,
+                on,
+                &mut worked.planes,
+                encoder,
+            ))
+        }
+        _ => None,
+    };
+    for step in steps(pipes, effect) {
+        let to = &scratch[k];
+        let views = Views {
+            cells: read,
+            ..Views::with(from, &own.view)
+        };
+        draw_step(
+            gpu,
+            (step.pipeline, &step.params[..]),
+            views,
+            &to.view,
+            encoder,
+        );
+        from = &to.view;
+        k = 1 - k;
+    }
+    let ends = (&scratch[1 - k], &scratch[k]);
+    landed(gpu, own, ends, on, encoder);
+}
+
 fn effects_into<'b>(
     gpu: &Gpu,
     (own, resolve): (&Texture, &dyn Fn(usize) -> Option<&'b Texture>),
@@ -1148,80 +1220,40 @@ fn effects_into<'b>(
     effects: &[Working],
     encoder: &mut wgpu::CommandEncoder,
 ) {
-    let pipes = gpu.blur();
     let size = own.texture.size();
     for effect in effects {
+        if let Work::Grade {
+            graded,
+            back,
+            on: on_frame,
+        } = &effect.work
+        {
+            let free =
+                vidcut_core::place::frame_back((f64::from(size.width), f64::from(size.height)));
+            let spot = Spot::of(back, free, worked.frame);
+            let all_mattes = std::mem::take(&mut worked.mattes);
+            let mattes = all_mattes.get(worked.layer).map_or(&[][..], Vec::as_slice);
+            graded_into(
+                gpu,
+                own,
+                (scratch, worked, mattes),
+                (graded.as_ref(), effect, &spot, on_frame.as_ref()),
+                encoder,
+            );
+            worked.mattes = all_mattes;
+            continue;
+        }
+        let mut masks = std::mem::take(&mut worked.masks);
         let on = match effect.masks.is_empty() {
             true => None,
             false => {
-                let room = mask_room(gpu, &mut worked.masks, size);
+                let room = mask_room(gpu, &mut masks, size);
                 let made = (scratch, room, &mut worked.padded, &mut worked.storage);
                 Some(mask_made(gpu, made, (&effect.masks, resolve), encoder))
             }
         };
-        let mut from = &own.view;
-        let mut k = 0;
-        let read = match &effect.work {
-            Work::Glow(glow) => {
-                let room = (scratch, &mut worked.spare);
-                glow_into(gpu, own, room, (glow.as_ref(), effect, on), encoder);
-                continue;
-            }
-            Work::Grain(grain) => {
-                let room = (scratch, &mut worked.spare, &mut worked.tiles, worked.shrink);
-                grain_into(gpu, own, room, (grain.as_ref(), effect, on), encoder);
-                continue;
-            }
-            Work::Grade { graded, back } => {
-                let free =
-                    vidcut_core::place::frame_back((f64::from(size.width), f64::from(size.height)));
-                let spot = Spot::of(back, free, worked.frame);
-                let mattes = worked
-                    .mattes
-                    .get(worked.layer)
-                    .map_or(&[][..], Vec::as_slice);
-                let room = (scratch, &mut worked.spare, mattes, &mut worked.storage);
-                graded_into(gpu, own, room, (graded.as_ref(), effect, &spot), encoder);
-                continue;
-            }
-            Work::Vignette(shading) => {
-                Some(vignette::cells(gpu, shading, &mut worked.cells, encoder))
-            }
-            Work::Sharpen(sharpening) => {
-                let taken = (&pipes.sharpen_taken, &sharpen_bytes(sharpening, effect)[..]);
-                let to = &scratch[0].view;
-                draw_step(gpu, taken, Views::with(from, &own.view), to, encoder);
-                from = to;
-                k = 1;
-                let on = (to, own.texture.size());
-                Some(sharpen::planes(
-                    gpu,
-                    sharpening,
-                    on,
-                    &mut worked.planes,
-                    encoder,
-                ))
-            }
-            _ => None,
-        };
-        for step in steps(pipes, effect) {
-            let to = &scratch[k];
-            let views = Views {
-                cells: read,
-                ..Views::with(from, &own.view)
-            };
-            draw_step(
-                gpu,
-                (step.pipeline, &step.params[..]),
-                views,
-                &to.view,
-                encoder,
-            );
-            from = &to.view;
-            k = 1 - k;
-        }
-        let ends = (&scratch[1 - k], &scratch[k]);
-        landed(gpu, own, ends, on, encoder);
+        effect_into(gpu, own, (scratch, worked), (effect, on), encoder);
+        worked.masks = masks;
     }
 }
 

@@ -986,6 +986,7 @@ pub fn query(
         | Request::DecodersList {}
         | Request::ViewerGuides { .. }
         | Request::ViewerScopes { .. }
+        | Request::EffectsFavorites { .. }
         | Request::VoicesList {}
         | Request::VoicesRename { .. }
         | Request::VoicesRemove { .. } => {

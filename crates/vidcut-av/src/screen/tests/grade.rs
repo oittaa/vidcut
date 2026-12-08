@@ -310,8 +310,8 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
         super::super::blur::Texture::new(&on.gpu, (w, h)),
         super::super::blur::Texture::new(&on.gpu, (w, h)),
     ];
-    let mut spare = super::super::blur::Spare::default();
-    let mut storage = super::super::blur::StoragePool::default();
+    let mut worked = super::super::blur::Worked::default();
+    worked.set_frame([1.0, 1.0], [f64::from(w), f64::from(h)]);
     let mut blurred = super::super::blur::Blurred::default();
     blurred.sized(&on.gpu, (w, h), (w, h), 1);
     let timing = vidcut_core::model::MatteTiming::default();
@@ -340,10 +340,17 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
     let atlas = super::super::Wide::new(&on.gpu, (w * 4, h), TimelineSpace::Sdr);
     let places = [(0, 0), (w, 0), (w * 2, 0), (w * 3, 0)];
     let back = vidcut_core::place::frame_back((f64::from(w), f64::from(h)));
+    let on_frame = vidcut_core::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
     let mut enc = on.gpu.device.create_command_encoder(&Default::default());
     blurred.mattes(&on.gpu, 0, &mattes, &mut enc);
-    let room = (&scratch, &mut spare, blurred.layer_mattes(0), &mut storage);
-    let how = (&graded, &back, back, [f64::from(w), f64::from(h)]);
+    let room = (&scratch, &mut worked, blurred.layer_mattes(0));
+    let how = (
+        &graded,
+        &back,
+        back,
+        [f64::from(w), f64::from(h)],
+        &on_frame,
+    );
     super::super::blur::tapped_into(
         &on.gpu,
         &own,
@@ -1385,4 +1392,124 @@ fn gpu_curve_histogram_taps_node_input_and_output() {
         .unwrap()
         .0;
     assert!((98..=106).contains(&peak_out), "peak_out={peak_out}");
+}
+
+#[test]
+#[ignore]
+fn gpu_color_node_effect_runs_before_primaries_and_blends_once_with_key() {
+    use vidcut_core::model::{
+        ColorSpaceTransform, Effect, EffectKind, EffectType, Grade, GradeTool, KeyOutput,
+        TransformGamma,
+    };
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let strip = [[0.5f32, 0.5, 0.5, 1.0], [0.5, 0.5, 0.5, 1.0]];
+    let mut g = Grade::usual([2.0, 2.0]);
+    g.nodes[0].effect = Some(Effect {
+        kind: EffectKind::ColorSpaceTransform(ColorSpaceTransform {
+            input_gamma: Some(TransformGamma::Gamma24),
+            output_gamma: Some(TransformGamma::Linear),
+            ..ColorSpaceTransform::default()
+        }),
+        ..EffectType::ColorSpaceTransform.made()
+    });
+    if let GradeTool::Corrector(c) = &mut g.nodes[0].tool {
+        c.gain = [2.0, 2.0, 2.0, 2.0];
+    }
+    g.nodes[0].key = KeyOutput {
+        gain: 0.5,
+        ..KeyOutput::default()
+    };
+    let out = run_grade_strip(&on, &strip, g);
+    assert!((out[0][0] - 0.439_465).abs() < 1e-3, "got {:?}", out[0]);
+}
+
+#[test]
+#[ignore]
+fn gpu_color_node_effect_bypass_and_thumbnail_tap() {
+    use vidcut_core::model::{
+        ColorSpaceTransform, Effect, EffectKind, EffectType, GaussianBlur, Grade, GradeTool,
+        TimelineSpace, TransformGamma,
+    };
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let strip = [[0.5f32, 0.5, 0.5, 1.0], [0.5, 0.5, 0.5, 1.0]];
+    let mut bypassed = Grade::usual([2.0, 2.0]);
+    let mut cst = Effect {
+        kind: EffectKind::ColorSpaceTransform(ColorSpaceTransform {
+            input_gamma: Some(TransformGamma::Gamma24),
+            output_gamma: Some(TransformGamma::Linear),
+            ..ColorSpaceTransform::default()
+        }),
+        ..EffectType::ColorSpaceTransform.made()
+    };
+    cst.on = false;
+    bypassed.nodes[0].effect = Some(cst);
+    if let GradeTool::Corrector(c) = &mut bypassed.nodes[0].tool {
+        c.gain = [2.0, 2.0, 2.0, 2.0];
+    }
+    let out = run_grade_strip(&on, &strip, bypassed);
+    assert!((out[0][0] - 1.0).abs() < 1e-3, "got {:?}", out[0]);
+
+    let (w, h) = (64, 36);
+    let mut g = Grade::usual([f64::from(w), f64::from(h)]);
+    g.nodes[0].effect = Some(Effect {
+        kind: EffectKind::GaussianBlur(GaussianBlur {
+            strength: Some(0.8),
+            ..GaussianBlur::default()
+        }),
+        ..EffectType::GaussianBlur.made()
+    });
+    let graded = vidcut_core::grade::Graded::tapped(&g).unwrap();
+    let own = super::super::blur::Texture::new(&on.gpu, (w, h));
+    let src = rgba32_frame(w, h, |x, _| {
+        let v = if x < w / 2 { 0.0 } else { 1.0 };
+        [v, v, v, 1.0]
+    });
+    let mut enc = on.gpu.device.create_command_encoder(&Default::default());
+    let row = vec![0u8; (w * 16) as usize];
+    let mut bytes = Vec::with_capacity((w * h * 16) as usize);
+    for y in 0..h {
+        let start = y as usize * src.stride(0);
+        bytes.extend_from_slice(&src.data(0)[start..start + row.len()]);
+    }
+    on.gpu.queue.write_texture(
+        own.texture.as_image_copy(),
+        &bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(w * 16),
+            rows_per_image: Some(h),
+        },
+        own.texture.size(),
+    );
+    let scratch = [
+        super::super::blur::Texture::new(&on.gpu, (w, h)),
+        super::super::blur::Texture::new(&on.gpu, (w, h)),
+    ];
+    let mut worked = super::super::blur::Worked::default();
+    worked.set_frame([1.0, 1.0], [f64::from(w), f64::from(h)]);
+    let atlas = super::super::Wide::new(&on.gpu, (w, h), TimelineSpace::Sdr);
+    let back = vidcut_core::place::frame_back((f64::from(w), f64::from(h)));
+    let on_frame = vidcut_core::place::OnFrame::plain((f64::from(w), f64::from(h)), 0);
+    super::super::blur::tapped_into(
+        &on.gpu,
+        &own,
+        (&scratch, &mut worked, &[]),
+        (
+            &graded,
+            &back,
+            back,
+            [f64::from(w), f64::from(h)],
+            &on_frame,
+        ),
+        Some((&atlas.texture, &[(0, 0)])),
+        None,
+        &mut enc,
+    );
+    on.gpu.submit([enc.finish()]);
+    let seam = read_atlas_pixel(&on.gpu, &atlas.texture, w / 2 - 2, h / 2);
+    assert!(seam[0] > 0.15 && seam[0] < 0.85, "seam={seam:?}");
 }

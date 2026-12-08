@@ -25,13 +25,16 @@
     - On the Color page, the effect goes into the current node of the current clip, as an OpenFX of the grade.
       - A second effect takes the place of the first in that node. The other selected clips get nothing.
       - The effect list of the clip on the Edit page does not change.
-  - vidcut: Effects Search finds an effect by its name or its group, as the search of the Effects tab does (p. 1144). The names that start with the text come first.
-  - vidcut: a click on an effect adds it as on the Edit page, and the window closes. Up and Down pick an effect, and Return adds it.
+  - vidcut: Effects Search finds an item by its name or its group, as the search of the Effects tab does (p. 1144). Names that start with the text come first, then favorites.
+  - vidcut: a click on an item adds it, and the window closes. Up and Down pick an item, and Return adds it.
     - The clip under the playhead is the clip on the highest video track.
-    - With no clip that can take an effect, the list shows No Results Found.
-    - The list has the video effects and the enabled audio plugins ([todo](../todo/effects-library.md)).
-  - vidcut: on the Color page, the effect goes only to the current clip. It goes into the effects of the clip ([todo](../todo/color-page.md)).
-  - vidcut: on the Effects page, Shift+Space opens the Select Tool window, and Effects Search does not open.
+    - On the Cut, Edit and Audio pages, the list holds video effects, generators, Adjustment Clip and transitions. It also holds Noise Reduction, Reverb and enabled audio plugins.
+    - Items filter by the current page and selection. With no valid item, the list shows No Results Found.
+    - On the Color page, Effects Search puts the chosen video effect into the current corrector node (`grade.effect.add`).
+    - On the Effects page, Shift+Space opens the Select Tool window, and Effects Search does not open.
+  - vidcut: **Favorites** mark cards in the Effects Library, Transitions, Titles, Generators, Color Effects palette and Effects Search with a star toggle.
+    - Favorites persist in `favorite_effects` of the preferences (`preferences.set` and `effects.favorites`).
+    - Edit has a Favorites bin, Cut has a Favorites tab and Favorites switch, and Color Effects and Effects Search have a Favorites toggle.
   - A generator takes no effect. A drag on the Cut page, a drag on the Edit page and the scripting API add none.
   - vidcut: `effects.add` refuses a generator. A drag of a card onto a generator does nothing, and the double-click and Add to Selected Clips skip it.
 - **Timeline badge** (pp. 1279, 4006):

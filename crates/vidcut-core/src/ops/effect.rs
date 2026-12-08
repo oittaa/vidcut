@@ -279,6 +279,54 @@ pub(super) fn source_frame(p: &Project, id: &str, at: i64) -> Result<i64> {
     Ok(p.tracks[ti].clips[ci].content_at(at))
 }
 
+pub(super) fn apply_change(
+    e: &mut Effect,
+    label: &str,
+    change: &EffectChange,
+    frame: Option<i64>,
+    timeline: TimelineSpace,
+) -> Result<()> {
+    let mut next = applied(e, change, timeline)?;
+    let named = named_values(e, change, timeline)?;
+    for value in e.keys.iter().map(|k| k.value).filter(|v| named.contains(v)) {
+        let Some(frame) = frame else {
+            return Err(Error::usage(format!(
+                "{label}'s {} has keyframes: give `at` for the keyframe",
+                value.name().replace('_', " ")
+            )));
+        };
+        let to = next.point(value);
+        if to != e.point_at(value, frame as f64) {
+            next.put_point(value, frame, to);
+        }
+        next.write_point(value, e.point(value));
+    }
+    *e = effect_checked(&next)?;
+    Ok(())
+}
+
+pub(super) fn toggle_key(
+    e: &mut Effect,
+    label: &str,
+    frame: i64,
+    ease: Option<Ease>,
+) -> Result<bool> {
+    let keyed = match ease {
+        Some(ease) if e.has_key_at(frame) => {
+            e.ease_keys(frame, ease);
+            true
+        }
+        Some(_) => {
+            return Err(Error::invalid(format!(
+                "{label} has no keyframes on source frame {frame}"
+            )));
+        }
+        None => e.toggle_keys(frame),
+    };
+    *e = effect_checked(e)?;
+    Ok(keyed)
+}
+
 pub fn set(
     p: &mut Project,
     id: &str,
@@ -304,44 +352,16 @@ pub fn set(
     };
     let timeline = crate::render::timeline_colors(p);
     let e = &mut effects_of(p, id, n)?[n];
-    let mut next = applied(e, change, timeline)?;
     if let Some(m) = next_mask {
-        next.mask = m;
+        e.mask = m;
     }
-    let named = named_values(e, change, timeline)?;
-    for value in e.keys.iter().map(|k| k.value).filter(|v| named.contains(v)) {
-        let Some(frame) = frame else {
-            return Err(Error::usage(format!(
-                "{id}'s {} has keyframes: give `at` for the keyframe",
-                value.name().replace('_', " ")
-            )));
-        };
-        let to = next.point(value);
-        if to != e.point_at(value, frame as f64) {
-            next.put_point(value, frame, to);
-        }
-        next.write_point(value, e.point(value));
-    }
-    *e = effect_checked(&next)?;
-    Ok(())
+    apply_change(e, id, change, frame, timeline)
 }
 
 pub fn key(p: &mut Project, id: &str, n: usize, at: i64, ease: Option<Ease>) -> Result<Value> {
     let frame = source_frame(p, id, at)?;
     let e = &mut effects_of(p, id, n)?[n];
-    let keyed = match ease {
-        Some(ease) if e.has_key_at(frame) => {
-            e.ease_keys(frame, ease);
-            true
-        }
-        Some(_) => {
-            return Err(Error::invalid(format!(
-                "effect {n} of {id} has no keyframes on source frame {frame}"
-            )));
-        }
-        None => e.toggle_keys(frame),
-    };
-    *e = effect_checked(e)?;
+    let keyed = toggle_key(e, &format!("effect {n} of {id}"), frame, ease)?;
     Ok(json!({ "clip": id, "effect": n, "frame": frame, "keyed": keyed }))
 }
 

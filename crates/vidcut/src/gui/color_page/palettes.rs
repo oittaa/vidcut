@@ -561,7 +561,7 @@ impl Workspace {
             palette_picked = palette_bar(ui, palette);
             ui.separator();
             if palette != GradePalette::Primaries {
-                if palette != GradePalette::Tracker {
+                if palette != GradePalette::Tracker && palette != GradePalette::Effects {
                     reset = ui.button("Reset").clicked();
                 }
                 if palette == GradePalette::MagicMask && of.clip().is_some() {
@@ -655,6 +655,7 @@ impl Workspace {
         let key_now = key_output_held(&grade, n, frame).unwrap_or_default();
         let qualifier_now = qualifier_held(&grade, n, frame).unwrap_or_default();
         let mut window_acts = Vec::new();
+        let locked = grade.node(n).is_some_and(|d| d.locked);
         let point = match palette {
             GradePalette::Key => {
                 let input = key_input_held(&grade, n, frame).unwrap_or_default();
@@ -694,12 +695,15 @@ impl Workspace {
                 self.curves_body(ui, &g, false, &mut reset, &mut changes);
                 None
             }
+            GradePalette::Effects => {
+                self.color_effects_body(ui, &of, &grade, n, frame, locked);
+                None
+            }
             GradePalette::Primaries | GradePalette::Sizing | GradePalette::CameraRaw => {
                 primaries_body(ui, (&g, mode), &mut changes)
             }
         };
         let target = named(&of);
-        let locked = grade.node(n).is_some_and(|d| d.locked);
         if locked {
             changes.clear();
             window_acts.retain(|a| matches!(a, WindowAct::Pick(_) | WindowAct::Copy));
@@ -1707,6 +1711,206 @@ impl Workspace {
                 self.grade_node_act(&of, &g, (act, n));
             }
             _ => {}
+        }
+    }
+
+    fn color_effects_body(
+        &mut self,
+        ui: &mut Ui,
+        of: &GradeOf,
+        grade: &Grade,
+        n: u32,
+        frame: i64,
+        locked: bool,
+    ) {
+        let effect = grade.node(n).and_then(|d| d.effect.as_ref());
+        let show_library = effect.is_none() || self.effects_page.color_fx_library;
+        ui.horizontal(|ui| {
+            if ui.selectable_label(show_library, "Library").clicked() {
+                self.effects_page.color_fx_library = true;
+            }
+            ui.add_enabled_ui(effect.is_some(), |ui| {
+                if ui.selectable_label(!show_library, "Settings").clicked() {
+                    self.effects_page.color_fx_library = false;
+                }
+            });
+            if show_library {
+                ui.separator();
+                ui.toggle_value(&mut self.effects_page.color_fx_favorites, "Favorites");
+            }
+        });
+        ui.separator();
+        if show_library {
+            let favorites_only = self.effects_page.color_fx_favorites;
+            let active_kind = effect.map(|e| e.kind());
+            let card_size = egui::vec2(104.0, 56.0);
+            let cell = egui::vec2(
+                card_size.x,
+                card_size.y
+                    + ui.spacing().item_spacing.y
+                    + ui.text_style_height(&egui::TextStyle::Body),
+            );
+            let mut picked = None;
+            let mut toggle_fav: Option<String> = None;
+            let mut any_shown = false;
+            egui::ScrollArea::vertical()
+                .id_salt("color-fx-library")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (group_name, cards) in crate::gui::effect_browser::GROUPS {
+                        let items: Vec<_> = cards
+                            .iter()
+                            .filter(|(_, k)| {
+                                !favorites_only
+                                    || self.is_favorite_effect(crate::gui::library::effect_key(*k))
+                            })
+                            .collect();
+                        if items.is_empty() {
+                            continue;
+                        }
+                        any_shown = true;
+                        ui.strong(group_name);
+                        ui.horizontal_wrapped(|ui| {
+                            for &&(label, kind) in &items {
+                                let fav_key = crate::gui::library::effect_key(kind);
+                                let is_fav = self.is_favorite_effect(fav_key);
+                                let active = active_kind == Some(kind);
+                                let (resp, toggled) = ui
+                                    .allocate_ui_with_layout(
+                                        cell,
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                            let (rect, resp) =
+                                                ui.allocate_exact_size(card_size, Sense::click());
+                                            crate::gui::effect_browser::paint_effect_card(
+                                                ui.painter(),
+                                                rect,
+                                                kind,
+                                            );
+                                            if active || resp.hovered() {
+                                                ui.painter().rect_stroke(
+                                                    rect,
+                                                    2.0,
+                                                    egui::Stroke::new(
+                                                        if active { 2.0 } else { 1.5 },
+                                                        theme::colors().accent,
+                                                    ),
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                            }
+                                            let toggled = crate::gui::library::favorite_star(
+                                                ui,
+                                                rect,
+                                                resp.hovered(),
+                                                is_fav,
+                                                fav_key,
+                                            );
+                                            ui.label(label);
+                                            (resp, toggled)
+                                        },
+                                    )
+                                    .inner;
+                                if toggled {
+                                    toggle_fav = Some(fav_key.to_string());
+                                } else if !locked && resp.clicked() {
+                                    picked = Some(kind);
+                                }
+                            }
+                        });
+                    }
+                    if !any_shown {
+                        ui.label(crate::gui::workspace::dim("No favorite effects yet"));
+                    }
+                });
+            if let Some(key) = toggle_fav {
+                self.toggle_favorite_effect(&key);
+            }
+            if let Some(kind) = picked {
+                self.effects_page.graded = None;
+                self.effects_page.color_fx_library = false;
+                self.send(
+                    "grade.effect.add",
+                    super::qualifiers::params(of, "clip", json!({ "node": n, "kind": kind })),
+                );
+            }
+            return;
+        }
+        let Some(e) = effect else {
+            return;
+        };
+        let timeline = self
+            .project()
+            .map(vidcut_core::render::timeline_colors)
+            .unwrap_or_default();
+        let can_key = !matches!(of, GradeOf::Group(..));
+        let acts = ui
+            .add_enabled_ui(!locked, |ui| {
+                crate::gui::inspector::node_effect_controls(
+                    ui,
+                    &mut self.inspector,
+                    e,
+                    frame,
+                    can_key,
+                    timeline,
+                )
+            })
+            .inner;
+        for act in acts {
+            match act {
+                crate::gui::inspector::NodeEffectAct::Set(mut val) => {
+                    val["node"] = json!(n);
+                    val["at"] = json!(self.snap.timeline.position);
+                    self.effects_page.graded = None;
+                    self.send(
+                        "grade.effect.set",
+                        super::qualifiers::params(of, "clip", val),
+                    );
+                }
+                crate::gui::inspector::NodeEffectAct::Key(ease) => {
+                    let mut more = json!({ "node": n, "at": self.snap.timeline.position });
+                    if let Some(ease) = ease {
+                        more["ease"] = json!(ease);
+                    }
+                    self.effects_page.graded = None;
+                    self.send(
+                        "grade.effect.key",
+                        super::qualifiers::params(of, "clip", more),
+                    );
+                }
+                crate::gui::inspector::NodeEffectAct::Step(dir) => {
+                    let clip = of.clip().and_then(|id| self.project()?.clip(id));
+                    let times: Vec<i64> = e
+                        .keys
+                        .iter()
+                        .flat_map(|c| c.keys.iter())
+                        .map(|k| match clip {
+                            Some(c) => c.key_time(k.frame).round() as i64,
+                            None => k.frame,
+                        })
+                        .collect();
+                    if let Some(at) = crate::gui::inspector::next_key(
+                        times.into_iter(),
+                        self.snap.timeline.position,
+                        dir,
+                    ) {
+                        self.send("player.seek", json!({ "at": at }));
+                    }
+                }
+                crate::gui::inspector::NodeEffectAct::Reset => {
+                    self.effects_page.graded = None;
+                    self.send(
+                        "grade.effect.reset",
+                        super::qualifiers::params(of, "clip", json!({ "node": n })),
+                    );
+                }
+                crate::gui::inspector::NodeEffectAct::Remove => {
+                    self.effects_page.graded = None;
+                    self.send(
+                        "grade.effect.remove",
+                        super::qualifiers::params(of, "clip", json!({ "node": n })),
+                    );
+                }
+            }
         }
     }
 }

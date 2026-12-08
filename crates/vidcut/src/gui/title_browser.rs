@@ -13,7 +13,7 @@ use vidcut_core::model::{Project, Title, TitleAlign, TitleKind};
 use vidcut_core::request::Page;
 
 use super::export::Ask;
-use super::library::cards_area;
+use super::library::{cards_area, favorite_star, title_key};
 use super::look_tiles::{Tiles, Took};
 use super::theme;
 use super::workspace::{Workspace, dim};
@@ -360,18 +360,43 @@ impl Workspace {
     }
 
     pub(super) fn titles_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
+        self.titles_cards_filtered(ui, flat, false);
+    }
+
+    pub(super) fn titles_cards_filtered(
+        &mut self,
+        ui: &mut egui::Ui,
+        flat: bool,
+        favorites_only: bool,
+    ) -> bool {
         let Some(p) = self.project_shared() else {
-            ui.label(dim("Open a project to add titles"));
-            return;
+            if !favorites_only {
+                ui.label(dim("Open a project to add titles"));
+            }
+            return false;
         };
-        ui.horizontal(|ui| {
+        let all_templates = templates(self.looks.of(LookKind::Titles));
+        let keys: Vec<String> = all_templates.iter().map(card_key).collect();
+        self.titles.cards.retain(|k, _| keys.contains(k));
+        let shown_templates: Vec<Template> = all_templates
+            .into_iter()
+            .filter(|t| !favorites_only || self.is_favorite_effect(&title_key(&t.label)))
+            .collect();
+        if favorites_only && shown_templates.is_empty() {
+            return false;
+        }
+        if !favorites_only {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Titles").strong());
+                ui.checkbox(&mut self.titles.hover_scrub, "Hover Scrub Preview");
+            });
+            ui.label(dim(
+                "Drag a title onto a timeline, or double-click to add it.",
+            ));
+            ui.add_space(6.0);
+        } else {
             ui.label(RichText::new("Titles").strong());
-            ui.checkbox(&mut self.titles.hover_scrub, "Hover Scrub Preview");
-        });
-        ui.label(dim(
-            "Drag a title onto a timeline, or double-click to add it.",
-        ));
-        ui.add_space(6.0);
+        }
         let (w, h) = (p.width().max(1), p.height().max(1));
         let size = (
             RENDER_WIDTH,
@@ -385,20 +410,23 @@ impl Workspace {
         let mut hovered = None;
         let mut grabbed = None;
         let mut added = None;
-        let templates = templates(self.looks.of(LookKind::Titles));
-        let keys: Vec<String> = templates.iter().map(card_key).collect();
-        self.titles.cards.retain(|k, _| keys.contains(k));
-        let animated: Vec<Look> = self
-            .looks
-            .of(LookKind::Subtitles)
-            .iter()
-            .filter(|l| matches!(&l.styled, Styled::Subtitles(s) if s.style.words.is_some()))
-            .cloned()
-            .collect();
+        let mut toggle_fav: Option<String> = None;
+        let animated: Vec<Look> = if favorites_only {
+            Vec::new()
+        } else {
+            self.looks
+                .of(LookKind::Subtitles)
+                .iter()
+                .filter(|l| matches!(&l.styled, Styled::Subtitles(s) if s.style.words.is_some()))
+                .cloned()
+                .collect()
+        };
         let mut look_grab = None;
         cards_area(ui, flat, |ui| {
             ui.horizontal_wrapped(|ui| {
-                for t in &templates {
+                for t in &shown_templates {
+                    let key = title_key(&t.label);
+                    let is_fav = self.is_favorite_effect(&key);
                     ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
                         let (rect, resp) = ui
                             .allocate_exact_size(vec2(CARD_WIDTH, card_h), Sense::click_and_drag());
@@ -424,15 +452,19 @@ impl Workspace {
                             );
                             hovered = Some((t, (fraction * STEPS).round() as i64));
                         }
+                        if favorite_star(ui, rect, resp.hovered(), is_fav, &key) {
+                            toggle_fav = Some(key);
+                        } else {
+                            if resp.drag_started()
+                                && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                            {
+                                grabbed = Some((t, press));
+                            }
+                            if resp.double_clicked() {
+                                added = Some(t);
+                            }
+                        }
                         ui.label(&t.label);
-                        if resp.drag_started()
-                            && let Some(press) = ui.input(|i| i.pointer.press_origin())
-                        {
-                            grabbed = Some((t, press));
-                        }
-                        if resp.double_clicked() {
-                            added = Some(t);
-                        }
                     });
                 }
             });
@@ -444,7 +476,13 @@ impl Workspace {
                     look_grab = Some((l.name.clone(), press));
                 }
             }
+            if favorites_only {
+                ui.add_space(6.0);
+            }
         });
+        if let Some(key) = toggle_fav {
+            self.toggle_favorite_effect(&key);
+        }
         if let Some((name, press)) = look_grab {
             self.start_look_drag(name, press);
         }
@@ -468,6 +506,7 @@ impl Workspace {
             Some(_) => {}
             None => self.end_title_hover(),
         }
+        true
     }
 }
 

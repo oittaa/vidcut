@@ -1,7 +1,99 @@
-use eframe::egui::{self, Rect, RichText, pos2};
+use std::hash::Hash;
+
+use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, pos2, vec2};
+use serde_json::json;
+use vidcut_core::model::{EffectType, GeneratorKind, PictureTransition, PluginFormat};
 
 use super::edit_page::EditLeft;
+use super::theme;
 use super::workspace::{Workspace, dim};
+
+pub(super) const ADJUSTMENT_KEY: &str = "adjustment";
+pub(super) const AUDIO_TRANSITION_KEY: &str = "transition:cross_fade";
+pub(super) const AUDIO_NR_KEY: &str = "audio:noise_reduction";
+pub(super) const AUDIO_REVERB_KEY: &str = "audio:reverb";
+
+const FAVORITE_GOLD: Color32 = Color32::from_rgb(240, 190, 50);
+
+pub(super) fn effect_key(kind: EffectType) -> &'static str {
+    match kind {
+        EffectType::GaussianBlur => "effect:gaussian_blur",
+        EffectType::MosaicBlur => "effect:mosaic_blur",
+        EffectType::Glow => "effect:glow",
+        EffectType::FilmGrain => "effect:film_grain",
+        EffectType::Vignette => "effect:vignette",
+        EffectType::Sharpen => "effect:sharpen",
+        EffectType::ColorSpaceTransform => "effect:color_space_transform",
+    }
+}
+
+pub(super) fn generator_key(kind: GeneratorKind) -> &'static str {
+    match kind {
+        GeneratorKind::SolidColor => "generator:solid_color",
+        GeneratorKind::FourColorGradient => "generator:four_color_gradient",
+        GeneratorKind::TenStep => "generator:10_step",
+        GeneratorKind::HundredMvSteps => "generator:100mv_steps",
+        GeneratorKind::GreyScale => "generator:grey_scale",
+        GeneratorKind::YcbcrRamp => "generator:ycbcr_ramp",
+        GeneratorKind::EbuColorBar => "generator:ebu_color_bar",
+        GeneratorKind::SmpteColorBar => "generator:smpte_color_bar",
+        GeneratorKind::Bt2111HlgNarrow => "generator:bt2111_hlg_narrow",
+        GeneratorKind::Bt2111PqFull => "generator:bt2111_pq_full",
+        GeneratorKind::Bt2111PqNarrow => "generator:bt2111_pq_narrow",
+        GeneratorKind::Window => "generator:window",
+    }
+}
+
+pub(super) fn transition_key(kind: &PictureTransition) -> &'static str {
+    match kind {
+        PictureTransition::Dissolve => "transition:dissolve",
+        PictureTransition::DipToColor { .. } => "transition:dip_to_color",
+        PictureTransition::SmoothCut { .. } => "transition:smooth_cut",
+        PictureTransition::Wipe { .. } => "transition:wipe",
+        PictureTransition::Push { .. } => "transition:push",
+        PictureTransition::Slide { .. } => "transition:slide",
+    }
+}
+
+pub(super) fn title_key(label: &str) -> String {
+    format!("title:{label}")
+}
+
+pub(super) fn plugin_key(format: PluginFormat, id: &str) -> String {
+    format!("plugin:{}:{id}", format.label().to_lowercase())
+}
+
+pub(super) fn favorite_star(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    card_hovered: bool,
+    is_fav: bool,
+    salt: impl Hash + std::fmt::Debug,
+) -> bool {
+    let spot = Rect::from_min_size(rect.min + vec2(2.0, 2.0), vec2(18.0, 18.0));
+    let id = ui.make_persistent_id(("fav-star", salt));
+    let resp = ui.interact(spot, id, Sense::click());
+    if is_fav || card_hovered || resp.hovered() {
+        let color = if is_fav {
+            FAVORITE_GOLD
+        } else {
+            theme::colors().text_dim
+        };
+        ui.painter().text(
+            spot.center(),
+            Align2::CENTER_CENTER,
+            egui_phosphor::regular::STAR,
+            FontId::proportional(13.0),
+            color,
+        );
+    }
+    let tip = if is_fav {
+        "Remove Favorite"
+    } else {
+        "Add Favorite"
+    };
+    resp.on_hover_text(tip).clicked()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bin {
@@ -13,9 +105,10 @@ pub enum Bin {
     OpenFx,
     Filters,
     AudioFx,
+    Favorites,
 }
 
-const BINS: [(Bin, &str, bool); 8] = [
+const BINS: [(Bin, &str, bool); 9] = [
     (Bin::Toolbox, "Toolbox", false),
     (Bin::VideoTransitions, "Video Transitions", true),
     (Bin::Titles, "Titles", true),
@@ -24,6 +117,7 @@ const BINS: [(Bin, &str, bool); 8] = [
     (Bin::OpenFx, "OpenFX", false),
     (Bin::Filters, "Filters", true),
     (Bin::AudioFx, "Audio FX", false),
+    (Bin::Favorites, "Favorites", false),
 ];
 
 const BIN_LIST_WIDTH: f32 = 140.0;
@@ -44,6 +138,7 @@ impl Bin {
             Bin::Generators => &[Bin::Generators],
             Bin::Effects => &[Bin::Effects],
             Bin::AudioFx => &[Bin::AudioFx],
+            Bin::Favorites => &[Bin::Favorites],
         }
     }
 }
@@ -60,11 +155,19 @@ pub(super) fn cards_area(ui: &mut egui::Ui, flat: bool, add: impl FnOnce(&mut eg
 }
 
 impl Workspace {
+    pub(super) fn is_favorite_effect(&self, key: &str) -> bool {
+        self.snap.favorite_effects.iter().any(|k| k == key)
+    }
+
+    pub(super) fn toggle_favorite_effect(&self, key: &str) {
+        self.send("effects.favorites", json!({ "toggle": key }));
+    }
+
     pub(super) fn library_titles_shown(&self) -> bool {
         let e = &self.edit_page;
         self.effects_page.page == vidcut_core::request::Page::Edit
             && e.visible(EditLeft::Effects)
-            && e.bin.parts().contains(&Bin::Titles)
+            && (e.bin.parts().contains(&Bin::Titles) || e.bin == Bin::Favorites)
     }
 
     pub(super) fn library_panel(&mut self, ui: &mut egui::Ui) {
@@ -139,7 +242,22 @@ impl Workspace {
             Bin::Effects => self.effect_cards(ui, flat, (true, false)),
             Bin::Filters => self.effect_cards(ui, flat, (false, true)),
             Bin::AudioFx => self.audio_plugin_cards(ui, flat),
+            Bin::Favorites => self.favorites_cards(ui, flat),
             Bin::Toolbox | Bin::OpenFx => {}
         }
+    }
+
+    pub(super) fn favorites_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
+        let mut any = false;
+        cards_area(ui, flat, |ui| {
+            any |= self.transitions_cards_filtered(ui, true, true);
+            any |= self.titles_cards_filtered(ui, true, true);
+            any |= self.generators_cards_filtered(ui, true, true);
+            any |= self.effect_cards_filtered(ui, true, (true, true), true);
+            any |= self.audio_plugin_cards_filtered(ui, true, true);
+            if !any {
+                ui.label(dim("No Favorites"));
+            }
+        });
     }
 }

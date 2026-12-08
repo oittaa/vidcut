@@ -1,3 +1,4 @@
+use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{Clip, Grade, GradeNode, GradeVersion, Project, SharedNode, Track};
 use crate::request::GradeAdd;
@@ -77,7 +78,13 @@ pub fn unshare(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
 
 pub fn add(p: &mut Project, of: &GradeOf, after: u32, number: u64) -> Result<u32> {
     let part = found(p, number)?.node.clone();
-    let added = grade::add(p, of, GradeAdd::Serial, (Some(after), None), (None, None))?;
+    let added = grade::add(
+        p,
+        of,
+        GradeAdd::Serial,
+        (Some(after), None),
+        (None, None, None),
+    )?;
     let made = (added["node"].as_u64())
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| Error::internal("the new node has no number"))?;
@@ -124,9 +131,14 @@ pub(super) fn took(p: &mut Project, was: &Grade, now: &mut Grade) -> Result<()> 
         p,
         (changes.iter()).map(|(i, part)| (p.shared_nodes[*i].number, part.label.as_str())),
     )?;
-    if let Some((i, _)) = (changes.iter())
-        .find(|(i, part)| !part.keys.is_empty() && in_group(p, p.shared_nodes[*i].number))
-    {
+    if let Some((i, _)) = (changes.iter()).find(|(i, part)| {
+        (!part.keys.is_empty()
+            || part
+                .effect
+                .as_ref()
+                .is_some_and(crate::model::Effect::has_keys))
+            && in_group(p, p.shared_nodes[*i].number)
+    }) {
         let n = p.shared_nodes[*i].number;
         return Err(Error::invalid(format!(
             "shared node {n} has a copy in a group grade: it has no keyframes"
