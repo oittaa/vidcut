@@ -145,7 +145,7 @@ fn edit_index_audio_rows_show_av_video_codec_and_wav_timeline_fps() {
     ));
     let rows = crate::ops::index::rows(f.editor.project(), &IndexFilter::Audio, &[], &|_| true);
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].codec, "h264");
+    assert_eq!(rows[0].codec, "H.264");
     assert_eq!(rows[0].resolution, "");
     assert_eq!(rows[0].color, "blue");
     assert_eq!(rows[1].codec, "");

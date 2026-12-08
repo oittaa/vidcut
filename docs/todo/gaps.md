@@ -13,11 +13,9 @@
 - Ripple Overwrite of a picture alone keeps the sound of the old clip, cut to the new length. Measure more cases first: 1 case shows it. (Resolve GUI)
 - Keyframes on the Angle and the Border of an Edge Wipe.
 - The keyframe tracks inside a corrector track.
-- On the Export page: Estimated File Size, the Data burn-in of an additional output, and render preset import and export.
+- Project-wide Data Burn-In overlays (timecode and metadata text).
 - The timeline filters for node colors, keywords, people, stereo clips, HDR grades, noise reduction and Smart Filters.
 - In the Thumbnail timeline: a frame picked by a drag and Update All Thumbnails.
-- Codec names with the profile and the level, like "H.264 High L4.0".
-- In the render queue: Show All Projects, Review Before Upload, Reveal in Media Storage and Refresh.
 - The Stabilization tool of the viewer, and the Stabilizer mode and the graph of the Tracker palette.
 - The red sync warning of a clip on the Cut page. Measure first what sets it. (Resolve GUI)
 - Resync Clip changed nothing on the 4 timelines `x-ap-p35*`. Show the Sync Bin for them, then measure them again. (Resolve GUI)

@@ -18,6 +18,7 @@ use vidcut_core::slate::Coverage;
 use vidcut_core::subtitles::{Piece, Shown, rgb};
 
 mod text_plus;
+mod text_plus_image;
 
 pub use text_plus::{
     Arrangement, Imaged, Inked, Inks, Lettering, inked, styles, text_plus_letters,

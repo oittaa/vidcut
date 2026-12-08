@@ -1,6 +1,7 @@
 use super::keyframes::{Pick, picked_as};
 use super::{
-    Refit, change_speed, check_source, clear_range, fitting, linked, repaced, retimed, split_clip,
+    Refit, change_speed, check_source, clear_range, fitting, group_with_links, grouped_by_end,
+    linked, plain_speed_edit, repaced, retimed, ripple_tail_group_across, split_clip,
 };
 use crate::error::{Error, Result};
 use crate::model::{Clip, Ease, ElasticWave, Project, Section, Speed};
@@ -182,7 +183,14 @@ pub fn add_keyframe(p: &mut Project, ids: &[String], t: i64) -> Result<Vec<(Stri
         let u = skip + t - c.start;
         split(&mut map, u);
         let n = with(&c, map, skip);
-        retimed(p, &c, n, c.duration, false, "with this speed keyframe")?;
+        retimed(
+            p,
+            &c,
+            n,
+            c.duration,
+            Refit::Keep,
+            "with this speed keyframe",
+        )?;
         out.push((c.id, u));
     }
     Ok(out)
@@ -216,7 +224,14 @@ pub fn remove_keyframes(p: &mut Project, ids: &[String], pick: &Pick) -> Result<
             }
         }
         let n = with(&c, map, skip);
-        retimed(p, &c, n, c.duration, false, "without these speed keyframes")?;
+        retimed(
+            p,
+            &c,
+            n,
+            c.duration,
+            Refit::Keep,
+            "without these speed keyframes",
+        )?;
     }
     Ok(())
 }
@@ -234,7 +249,110 @@ fn freeze_from(p: &mut Project, c: &Clip, t: i64) -> Result<()> {
     )
 }
 
+fn section_speed_edit(
+    p: &Project,
+    c: &Clip,
+    t: i64,
+    speed: f64,
+    fit: Refit,
+) -> Result<(Clip, i64, String)> {
+    if !speed.is_finite() || !Speed::RANGE.contains(&speed) {
+        return Err(Error::invalid(format!(
+            "speed {speed} isn't 0.01% to 100000% forward: a section between speed \
+             keyframes plays forward, and speed.freeze makes a freeze frame"
+        )));
+    }
+    let (mut map, skip) = sections(c);
+    let end = skip + c.duration;
+    let u = skip + t - c.start;
+    let i = index(&map, u);
+    let s = map[i];
+    if s.speed <= 0.0 {
+        let what = if s.speed == 0.0 {
+            "a freeze frame"
+        } else {
+            "backward"
+        };
+        return Err(Error::invalid(format!(
+            "the section of {} under {} is {what}: only a forward section takes a speed",
+            c.id,
+            p.timecode(t)
+        )));
+    }
+    let last = &map[index(&map, end - 1)];
+    let shown_end = (source_frame(pos(last, end - 1)) + 1) as f64;
+    let inside = map.get(i + 1).is_none_or(|n| n.at >= end);
+    let (span, old) = match map.get(i + 1) {
+        Some(n) => (n.from - s.from, n.at - s.at),
+        None => (shown_end - s.from, end - s.at),
+    };
+    let frames = ((span / speed) - 1e-9).ceil().max(1.0) as i64;
+    let d = frames - old;
+    map[i].speed = speed;
+    for x in &mut map[i + 1..] {
+        x.at += d;
+    }
+    let new_end = if inside {
+        s.at + (((shown_end - s.from) / speed) - 1e-9).ceil() as i64
+    } else {
+        end + d
+    };
+    let want = if fit == Refit::Keep {
+        c.duration
+    } else {
+        new_end - skip
+    };
+    let n = with(c, map, skip);
+    Ok((n, want, format!("at {}%", Speed::percent(speed))))
+}
+
 pub fn set(p: &mut Project, ids: &[String], t: i64, speed: f64, fit: Refit) -> Result<()> {
+    if fit == Refit::RippleAcross {
+        for group in grouped_by_end(p, ids)? {
+            let mut trims = Vec::new();
+            let mut freezes = Vec::new();
+            for (id, lead) in group_with_links(p, &group) {
+                let Some(c) = p.clip(&id).cloned() else {
+                    continue;
+                };
+                if !c.takes_speed() {
+                    return Err(Error::invalid(format!(
+                        "{id} has no source media: it has no speed keyframes"
+                    )));
+                }
+                let plain = c.speed.as_ref().is_none_or(|s| s.sections.len() < 2);
+                if plain && Speed::freezes(speed) && t >= c.start {
+                    if lead {
+                        freezes.push(c);
+                    }
+                    continue;
+                }
+                let c = under(p, &id, t)?;
+                let (n, want, how) = if plain {
+                    if !speed.is_finite() || (speed != 0.0 && !Speed::RANGE.contains(&speed.abs()))
+                    {
+                        return Err(Error::invalid(format!(
+                            "speed {speed} isn't 0 (a freeze frame) or 0.01% to 100000% either \
+                             way: speed.set also makes a freeze frame from a forward speed under \
+                             0.01%"
+                        )));
+                    }
+                    plain_speed_edit(&c, speed, fit, Some(t))
+                } else {
+                    section_speed_edit(p, &c, t, speed, fit)?
+                };
+                let lo = repaced(p, &c, n, want, &how)?;
+                if lead && lo != c.duration {
+                    trims.push((id, lo - c.duration));
+                }
+            }
+            ripple_tail_group_across(p, &trims)?;
+            for c in freezes {
+                freeze_from(p, &c, t)?;
+            }
+        }
+        return Ok(());
+    }
     for (id, lead) in latest_first(p, ids) {
         let c = clip_of(p, &id)?;
         let plain = c.speed.as_ref().is_none_or(|s| s.sections.len() < 2);
@@ -256,55 +374,9 @@ pub fn set(p: &mut Project, ids: &[String], t: i64, speed: f64, fit: Refit) -> R
             )?;
             continue;
         }
-        if !speed.is_finite() || !Speed::RANGE.contains(&speed) {
-            return Err(Error::invalid(format!(
-                "speed {speed} isn't 0.01% to 100000% forward: a section between speed \
-                 keyframes plays forward, and speed.freeze makes a freeze frame"
-            )));
-        }
-        let (mut map, skip) = sections(&c);
-        let end = skip + c.duration;
-        let u = skip + t - c.start;
-        let i = index(&map, u);
-        let s = map[i];
-        if s.speed <= 0.0 {
-            let what = if s.speed == 0.0 {
-                "a freeze frame"
-            } else {
-                "backward"
-            };
-            return Err(Error::invalid(format!(
-                "the section of {id} under {} is {what}: only a forward section takes a speed",
-                p.timecode(t)
-            )));
-        }
-        let last = &map[index(&map, end - 1)];
-        let shown_end = (source_frame(pos(last, end - 1)) + 1) as f64;
-        let inside = map.get(i + 1).is_none_or(|n| n.at >= end);
-        let (span, old) = match map.get(i + 1) {
-            Some(n) => (n.from - s.from, n.at - s.at),
-            None => (shown_end - s.from, end - s.at),
-        };
-        let frames = ((span / speed) - 1e-9).ceil().max(1.0) as i64;
-        let d = frames - old;
-        map[i].speed = speed;
-        for x in &mut map[i + 1..] {
-            x.at += d;
-        }
-        let new_end = if inside {
-            s.at + (((shown_end - s.from) / speed) - 1e-9).ceil() as i64
-        } else {
-            end + d
-        };
-        let want = if fit == Refit::Keep {
-            c.duration
-        } else {
-            new_end - skip
-        };
-        let n = with(&c, map, skip);
-        let how = format!("at {}%", Speed::percent(speed));
+        let (n, want, how) = section_speed_edit(p, &c, t, speed, fit)?;
         if lead {
-            retimed(p, &c, n, want, fit == Refit::Ripple, &how)?;
+            retimed(p, &c, n, want, fit, &how)?;
         } else {
             repaced(p, &c, n, want, &how)?;
         }
@@ -312,40 +384,66 @@ pub fn set(p: &mut Project, ids: &[String], t: i64, speed: f64, fit: Refit) -> R
     Ok(())
 }
 
-pub fn freeze(p: &mut Project, ids: &[String], t: i64, ripple: Option<bool>) -> Result<()> {
-    let ripple_on = ripple.unwrap_or(p.settings.ripple_on);
+fn freeze_edit(c: &Clip, t: i64, hold: i64, ripple_on: bool) -> (Clip, i64) {
+    let (mut map, skip) = sections(c);
+    let u = skip + t - c.start;
+    let i = split(&mut map, u);
+    let s = map[i];
+    map[i] = Section {
+        at: u,
+        from: s.from,
+        speed: 0.0,
+        ease: s.ease,
+    };
+    map.insert(
+        i + 1,
+        Section {
+            at: u + hold,
+            ease: None,
+            ..s
+        },
+    );
+    for x in &mut map[i + 2..] {
+        x.at += hold;
+    }
+    let want = if ripple_on {
+        c.duration + hold
+    } else {
+        c.duration
+    };
+    (with(c, map, skip), want)
+}
+
+pub fn freeze(
+    p: &mut Project,
+    ids: &[String],
+    t: i64,
+    ripple: Option<bool>,
+    across: bool,
+) -> Result<()> {
+    let fit = Refit::of(p, ripple, across);
+    let ripple_on = fit != Refit::Keep;
     let hold = (2.0 * p.fps().as_f64()).round() as i64;
+    if fit == Refit::RippleAcross {
+        for group in grouped_by_end(p, ids)? {
+            let mut trims = Vec::new();
+            for (id, lead) in group_with_links(p, &group) {
+                let c = under(p, &id, t)?;
+                let (n, want) = freeze_edit(&c, t, hold, ripple_on);
+                let lo = repaced(p, &c, n, want, "with a freeze frame")?;
+                if lead && lo != c.duration {
+                    trims.push((id, lo - c.duration));
+                }
+            }
+            ripple_tail_group_across(p, &trims)?;
+        }
+        return Ok(());
+    }
     for (id, lead) in latest_first(p, ids) {
         let c = under(p, &id, t)?;
-        let (mut map, skip) = sections(&c);
-        let u = skip + t - c.start;
-        let i = split(&mut map, u);
-        let s = map[i];
-        map[i] = Section {
-            at: u,
-            from: s.from,
-            speed: 0.0,
-            ease: s.ease,
-        };
-        map.insert(
-            i + 1,
-            Section {
-                at: u + hold,
-                ease: None,
-                ..s
-            },
-        );
-        for x in &mut map[i + 2..] {
-            x.at += hold;
-        }
-        let want = if ripple_on {
-            c.duration + hold
-        } else {
-            c.duration
-        };
-        let n = with(&c, map, skip);
+        let (n, want) = freeze_edit(&c, t, hold, ripple_on);
         if lead {
-            retimed(p, &c, n, want, ripple_on, "with a freeze frame")?;
+            retimed(p, &c, n, want, fit, "with a freeze frame")?;
         } else {
             repaced(p, &c, n, want, "with a freeze frame")?;
         }
@@ -399,7 +497,7 @@ pub fn reverse(p: &mut Project, ids: &[String], t: i64, backward: bool) -> Resul
                  the media doesn't have"
             )));
         }
-        retimed(p, &c, n, c.duration, false, how)?;
+        retimed(p, &c, n, c.duration, Refit::Keep, how)?;
     }
     Ok(())
 }
@@ -498,7 +596,7 @@ pub fn ease(p: &mut Project, ids: &[String], t: i64, ease: Ease) -> Result<()> {
             eased(p, &mut map, i + 1, last, edges);
         }
         let n = with(&c, map, skip);
-        retimed(p, &c, n, c.duration, false, "with this ease")?;
+        retimed(p, &c, n, c.duration, Refit::Keep, "with this ease")?;
     }
     Ok(())
 }
@@ -527,7 +625,7 @@ pub fn ease_keyframes(p: &mut Project, ids: &[String], pick: &Pick, ease: Ease) 
             }
         }
         let n = with(&c, map, skip);
-        retimed(p, &c, n, c.duration, false, "with this ease")?;
+        retimed(p, &c, n, c.duration, Refit::Keep, "with this ease")?;
     }
     Ok(())
 }
@@ -974,7 +1072,7 @@ pub(super) fn paste(
             c.duration
         };
         if lead {
-            retimed(p, &c, n, want, ripple, "with this speed")?;
+            retimed(p, &c, n, want, fit, "with this speed")?;
         } else {
             repaced(p, &c, n, want, "with this speed")?;
         }

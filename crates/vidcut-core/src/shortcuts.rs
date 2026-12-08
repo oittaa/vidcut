@@ -129,6 +129,8 @@ actions! {
     SecondForward "second_forward",
     PreviousCut "previous_cut",
     NextCut "next_cut",
+    PreviousGap "previous_gap",
+    NextGap "next_gap",
     PreviousMarker "previous_marker",
     NextMarker "next_marker",
     TimelineStart "timeline_start",
@@ -146,6 +148,7 @@ actions! {
     LeaveFullScreen "leave_full_screen",
     MarkIn "mark_in",
     MarkOut "mark_out",
+    MarkClip "mark_clip",
     GoToIn "go_to_in",
     GoToOut "go_to_out",
     ClearMarks "clear_marks",
@@ -240,7 +243,6 @@ actions! {
     CutKeyframes "cut_keyframes",
     PasteKeyframes "paste_keyframes",
     DeleteKeyframes "delete_keyframes",
-    KeepStripe "keep_stripe",
     SelectAll "select_all",
     SelectNothing "select_nothing",
     SelectAtPlayhead "select_at_playhead",
@@ -274,6 +276,42 @@ actions! {
     Snapping "snapping",
     LinkedSelection "linked_selection",
     LinkClips "link_clips",
+    AutoSelectVideo1 "auto_select_video_1",
+    AutoSelectVideo2 "auto_select_video_2",
+    AutoSelectVideo3 "auto_select_video_3",
+    AutoSelectVideo4 "auto_select_video_4",
+    AutoSelectVideo5 "auto_select_video_5",
+    AutoSelectVideo6 "auto_select_video_6",
+    AutoSelectVideo7 "auto_select_video_7",
+    AutoSelectVideo8 "auto_select_video_8",
+    AutoSelectAllVideo "auto_select_all_video",
+    AutoSelectAudio1 "auto_select_audio_1",
+    AutoSelectAudio2 "auto_select_audio_2",
+    AutoSelectAudio3 "auto_select_audio_3",
+    AutoSelectAudio4 "auto_select_audio_4",
+    AutoSelectAudio5 "auto_select_audio_5",
+    AutoSelectAudio6 "auto_select_audio_6",
+    AutoSelectAudio7 "auto_select_audio_7",
+    AutoSelectAudio8 "auto_select_audio_8",
+    AutoSelectAllAudio "auto_select_all_audio",
+    LockVideo1 "lock_video_1",
+    LockVideo2 "lock_video_2",
+    LockVideo3 "lock_video_3",
+    LockVideo4 "lock_video_4",
+    LockVideo5 "lock_video_5",
+    LockVideo6 "lock_video_6",
+    LockVideo7 "lock_video_7",
+    LockVideo8 "lock_video_8",
+    LockAllVideo "lock_all_video",
+    LockAudio1 "lock_audio_1",
+    LockAudio2 "lock_audio_2",
+    LockAudio3 "lock_audio_3",
+    LockAudio4 "lock_audio_4",
+    LockAudio5 "lock_audio_5",
+    LockAudio6 "lock_audio_6",
+    LockAudio7 "lock_audio_7",
+    LockAudio8 "lock_audio_8",
+    LockAllAudio "lock_all_audio",
     PassThrough "pass_through",
     LockNode "lock_node",
     RenameNode "rename_node",
@@ -374,6 +412,50 @@ impl Action {
         Action::FlagSand,
         Action::FlagCocoa,
         Action::FlagCream,
+    ];
+
+    pub const AUTO_SELECT_VIDEO: [Action; 8] = [
+        Action::AutoSelectVideo1,
+        Action::AutoSelectVideo2,
+        Action::AutoSelectVideo3,
+        Action::AutoSelectVideo4,
+        Action::AutoSelectVideo5,
+        Action::AutoSelectVideo6,
+        Action::AutoSelectVideo7,
+        Action::AutoSelectVideo8,
+    ];
+
+    pub const AUTO_SELECT_AUDIO: [Action; 8] = [
+        Action::AutoSelectAudio1,
+        Action::AutoSelectAudio2,
+        Action::AutoSelectAudio3,
+        Action::AutoSelectAudio4,
+        Action::AutoSelectAudio5,
+        Action::AutoSelectAudio6,
+        Action::AutoSelectAudio7,
+        Action::AutoSelectAudio8,
+    ];
+
+    pub const LOCK_VIDEO: [Action; 8] = [
+        Action::LockVideo1,
+        Action::LockVideo2,
+        Action::LockVideo3,
+        Action::LockVideo4,
+        Action::LockVideo5,
+        Action::LockVideo6,
+        Action::LockVideo7,
+        Action::LockVideo8,
+    ];
+
+    pub const LOCK_AUDIO: [Action; 8] = [
+        Action::LockAudio1,
+        Action::LockAudio2,
+        Action::LockAudio3,
+        Action::LockAudio4,
+        Action::LockAudio5,
+        Action::LockAudio6,
+        Action::LockAudio7,
+        Action::LockAudio8,
     ];
 
     pub fn panel(self) -> Panel {
@@ -1161,6 +1243,20 @@ pub const SHORTCUTS: &[Shortcut] = &[
     ),
     own(
         Play,
+        Action::PreviousGap,
+        &["Ctrl+Alt+;"],
+        "Previous gap",
+        Some("The playhead goes to the start of the gap before it on tracks with Auto Select on."),
+    ),
+    own(
+        Play,
+        Action::NextGap,
+        &["Ctrl+Alt+'"],
+        "Next gap",
+        Some("The playhead goes to the start of the next gap on tracks with Auto Select on."),
+    ),
+    own(
+        Play,
         Action::PreviousMarker,
         &["Shift+Up"],
         "Previous marker",
@@ -1296,6 +1392,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
         ),
     ),
     own(Mark, Action::MarkOut, &["O"], "Mark Out", None),
+    own(
+        Mark,
+        Action::MarkClip,
+        &["X"],
+        "Mark Clip",
+        Some(
+            "Marks In and Out around the clip or gap under the playhead on the lowest track with \
+             Auto Select on.",
+        ),
+    ),
     own(Mark, Action::GoToIn, &["Shift+I"], "Go to In", None),
     own(Mark, Action::GoToOut, &["Shift+O"], "Go to Out", None),
     own(
@@ -1969,10 +2075,9 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Previous silence stripe",
         Some("While Ripple Delete Silence is open: the playhead goes to the stripe before."),
     ),
-    own(
+    same(
         Clips,
-        Action::KeepStripe,
-        &["X"],
+        Action::MarkClip,
         "Keep or cut the silence stripe at the playhead",
         Some(
             "While Ripple Delete Silence is open. A kept stripe turns gray and hatched and \
@@ -2246,6 +2351,258 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["N"],
         "Snapping on or off",
         Some("Edges, markers and the playhead pull each other into line while you drag."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectVideo1,
+        &["Alt+F1"],
+        "Auto Select Video 1",
+        Some("On the Edit page, turns Auto Select on or off for V1."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectVideo2,
+        &["Alt+F2"],
+        "Auto Select Video 2",
+        Some("On the Edit page, turns Auto Select on or off for V2."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectVideo3,
+        &["Alt+F3"],
+        "Auto Select Video 3",
+        Some("On the Edit page, turns Auto Select on or off for V3."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectVideo4,
+        &["Alt+F4"],
+        "Auto Select Video 4",
+        Some("On the Edit page, turns Auto Select on or off for V4."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectVideo5,
+        &["Alt+F5"],
+        "Auto Select Video 5",
+        Some("On the Edit page, turns Auto Select on or off for V5."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectVideo6,
+        &["Alt+F6"],
+        "Auto Select Video 6",
+        Some("On the Edit page, turns Auto Select on or off for V6."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectVideo7,
+        &["Alt+F7"],
+        "Auto Select Video 7",
+        Some("On the Edit page, turns Auto Select on or off for V7."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectVideo8,
+        &["Alt+F8"],
+        "Auto Select Video 8",
+        Some("On the Edit page, turns Auto Select on or off for V8."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectAllVideo,
+        &["Alt+F9"],
+        "Auto Select All Video",
+        Some("On the Edit page, turns Auto Select on or off for all video tracks."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectAudio1,
+        &["Ctrl+Alt+F1"],
+        "Auto Select Audio 1",
+        Some("On the Edit page, turns Auto Select on or off for A1."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectAudio2,
+        &["Ctrl+Alt+F2"],
+        "Auto Select Audio 2",
+        Some("On the Edit page, turns Auto Select on or off for A2."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectAudio3,
+        &["Ctrl+Alt+F3"],
+        "Auto Select Audio 3",
+        Some("On the Edit page, turns Auto Select on or off for A3."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectAudio4,
+        &["Ctrl+Alt+F4"],
+        "Auto Select Audio 4",
+        Some("On the Edit page, turns Auto Select on or off for A4."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectAudio5,
+        &["Ctrl+Alt+F5"],
+        "Auto Select Audio 5",
+        Some("On the Edit page, turns Auto Select on or off for A5."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectAudio6,
+        &["Ctrl+Alt+F6"],
+        "Auto Select Audio 6",
+        Some("On the Edit page, turns Auto Select on or off for A6."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectAudio7,
+        &["Ctrl+Alt+F7"],
+        "Auto Select Audio 7",
+        Some("On the Edit page, turns Auto Select on or off for A7."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectAudio8,
+        &["Ctrl+Alt+F8"],
+        "Auto Select Audio 8",
+        Some("On the Edit page, turns Auto Select on or off for A8."),
+    ),
+    own(
+        Trim,
+        Action::AutoSelectAllAudio,
+        &["Ctrl+Alt+F9"],
+        "Auto Select All Audio",
+        Some("On the Edit page, turns Auto Select on or off for all audio tracks."),
+    ),
+    own(
+        Trim,
+        Action::LockVideo1,
+        &["Alt+Shift+1"],
+        "Lock Video 1",
+        Some("Locks or unlocks V1."),
+    ),
+    own(
+        Trim,
+        Action::LockVideo2,
+        &["Alt+Shift+2"],
+        "Lock Video 2",
+        Some("Locks or unlocks V2."),
+    ),
+    own(
+        Trim,
+        Action::LockVideo3,
+        &["Alt+Shift+3"],
+        "Lock Video 3",
+        Some("Locks or unlocks V3."),
+    ),
+    own(
+        Trim,
+        Action::LockVideo4,
+        &["Alt+Shift+4"],
+        "Lock Video 4",
+        Some("Locks or unlocks V4."),
+    ),
+    own(
+        Trim,
+        Action::LockVideo5,
+        &["Alt+Shift+5"],
+        "Lock Video 5",
+        Some("Locks or unlocks V5."),
+    ),
+    own(
+        Trim,
+        Action::LockVideo6,
+        &["Alt+Shift+6"],
+        "Lock Video 6",
+        Some("Locks or unlocks V6."),
+    ),
+    own(
+        Trim,
+        Action::LockVideo7,
+        &["Alt+Shift+7"],
+        "Lock Video 7",
+        Some("Locks or unlocks V7."),
+    ),
+    own(
+        Trim,
+        Action::LockVideo8,
+        &["Alt+Shift+8"],
+        "Lock Video 8",
+        Some("Locks or unlocks V8."),
+    ),
+    own(
+        Trim,
+        Action::LockAllVideo,
+        &["Alt+Shift+9"],
+        "Lock All Video",
+        Some("Locks or unlocks all video tracks."),
+    ),
+    own(
+        Trim,
+        Action::LockAudio1,
+        &["Alt+Shift+F1"],
+        "Lock Audio 1",
+        Some("Locks or unlocks A1."),
+    ),
+    own(
+        Trim,
+        Action::LockAudio2,
+        &["Alt+Shift+F2"],
+        "Lock Audio 2",
+        Some("Locks or unlocks A2."),
+    ),
+    own(
+        Trim,
+        Action::LockAudio3,
+        &["Alt+Shift+F3"],
+        "Lock Audio 3",
+        Some("Locks or unlocks A3."),
+    ),
+    own(
+        Trim,
+        Action::LockAudio4,
+        &["Alt+Shift+F4"],
+        "Lock Audio 4",
+        Some("Locks or unlocks A4."),
+    ),
+    own(
+        Trim,
+        Action::LockAudio5,
+        &["Alt+Shift+F5"],
+        "Lock Audio 5",
+        Some("Locks or unlocks A5."),
+    ),
+    own(
+        Trim,
+        Action::LockAudio6,
+        &["Alt+Shift+F6"],
+        "Lock Audio 6",
+        Some("Locks or unlocks A6."),
+    ),
+    own(
+        Trim,
+        Action::LockAudio7,
+        &["Alt+Shift+F7"],
+        "Lock Audio 7",
+        Some("Locks or unlocks A7."),
+    ),
+    own(
+        Trim,
+        Action::LockAudio8,
+        &["Alt+Shift+F8"],
+        "Lock Audio 8",
+        Some("Locks or unlocks A8."),
+    ),
+    own(
+        Trim,
+        Action::LockAllAudio,
+        &["Alt+Shift+F9"],
+        "Lock All Audio",
+        Some("Locks or unlocks all audio tracks."),
     ),
     pointer(Trim, &["Ctrl", "Wheel"], "Zoom the timeline", None),
     own(
@@ -2920,6 +3277,55 @@ mod tests {
         let exported = crate::key_file::text(&custom, &base).unwrap();
         assert!(exported.contains("#vidcut copy_keyframes := Alt+C"));
         assert!(exported.contains("#vidcut delete_keyframes := Shift+Del"));
+        let parsed = crate::key_file::parse(&exported, |_| Ok(Custom::new())).unwrap();
+        assert_eq!(parsed.keys, custom);
+    }
+
+    #[test]
+    fn track_auto_select_lock_mark_clip_and_gap_shortcuts_have_no_conflicts() {
+        let b = Bindings::of(&Custom::new()).unwrap();
+        assert!(b.conflicts().is_empty());
+        for (combo, action) in [
+            ("Alt+F1", Action::AutoSelectVideo1),
+            ("Alt+F8", Action::AutoSelectVideo8),
+            ("Alt+F9", Action::AutoSelectAllVideo),
+            ("Ctrl+Alt+F1", Action::AutoSelectAudio1),
+            ("Ctrl+Alt+F8", Action::AutoSelectAudio8),
+            ("Ctrl+Alt+F9", Action::AutoSelectAllAudio),
+            ("Alt+Shift+1", Action::LockVideo1),
+            ("Alt+Shift+8", Action::LockVideo8),
+            ("Alt+Shift+9", Action::LockAllVideo),
+            ("Alt+Shift+F1", Action::LockAudio1),
+            ("Alt+Shift+F8", Action::LockAudio8),
+            ("Alt+Shift+F9", Action::LockAllAudio),
+            ("X", Action::MarkClip),
+            ("Ctrl+Alt+;", Action::PreviousGap),
+            ("Ctrl+Alt+'", Action::NextGap),
+        ] {
+            assert_eq!(
+                b.owner(Panel::App, combo.parse().unwrap()),
+                Some(action),
+                "{combo}"
+            );
+        }
+    }
+
+    #[test]
+    fn built_in_key_sets_and_key_file_keep_new_edit_actions() {
+        let sets = crate::key_sets::built_in();
+        assert_eq!(sets.len(), 5);
+        let base = sets
+            .into_iter()
+            .find(|s| s.name == crate::key_sets::OWN)
+            .unwrap();
+        let mut custom = Custom::new();
+        custom.insert(Action::AutoSelectVideo1, vec!["Alt+F10".parse().unwrap()]);
+        custom.insert(Action::LockAudio1, vec!["Alt+Shift+F10".parse().unwrap()]);
+        custom.insert(Action::MarkClip, vec!["Shift+X".parse().unwrap()]);
+        let exported = crate::key_file::text(&custom, &base).unwrap();
+        assert!(exported.contains("#vidcut auto_select_video_1 := Alt+F10"));
+        assert!(exported.contains("#vidcut lock_audio_1 := Alt+Shift+F10"));
+        assert!(exported.contains("#vidcut mark_clip := Shift+X"));
         let parsed = crate::key_file::parse(&exported, |_| Ok(Custom::new())).unwrap();
         assert_eq!(parsed.keys, custom);
     }

@@ -1073,3 +1073,387 @@ fn a_sample_put_in_a_gap_takes_its_bends_away() {
         (json!(3), None)
     );
 }
+
+fn spans_of(f: &Fixture, track: &str) -> Vec<(i64, i64)> {
+    f.editor
+        .project()
+        .track(track)
+        .unwrap()
+        .clips
+        .iter()
+        .map(|c| (c.start, c.end()))
+        .collect()
+}
+
+#[test]
+fn edit_gap_delete_ripples_only_tracks_with_sync_lock_on() {
+    let mut f = fixture();
+    f.ok(req("track.add", json!({"kind": "video"})));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..50f", "at": 0, "track": "V1"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "50f..100f", "at": 100, "track": "V1"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V2"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m1", "range": "0f..150f", "at": 0, "track": "V2"}),
+    ));
+    f.ok(req(
+        "track.set",
+        json!({"track": "V2", "sync_lock": false, "auto_select": true}),
+    ));
+    f.ok(req(
+        "track.set",
+        json!({"track": "A2", "sync_lock": true, "auto_select": false}),
+    ));
+    let env = crate::request::Envelope::from_json(req(
+        "edit.delete_range",
+        json!({"range": "50f..100f", "across": true, "track": "V1"}),
+    ))
+    .unwrap();
+    let out = f.editor.apply(env, &f.env, Some(120)).unwrap();
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 50), (50, 100)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 150)]);
+    assert_eq!(spans_of(&f, "A2"), vec![(0, 50), (50, 100)]);
+    assert_eq!(out.result["playhead"], json!(70));
+}
+
+#[test]
+fn edit_range_lift_and_ripple_follow_auto_select() {
+    let mut f = fixture();
+    f.ok(req("track.add", json!({"kind": "video"})));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V1"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V2"}),
+    ));
+    f.ok(req(
+        "track.set",
+        json!({"track": "V2", "auto_select": false, "sync_lock": false}),
+    ));
+    f.ok(req(
+        "edit.delete_range",
+        json!({"range": "50f..100f", "lift": true, "across": true, "auto_select": true}),
+    ));
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 50), (100, 150)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 150)]);
+    f.ok(req("history.undo", json!({})));
+    f.ok(req(
+        "edit.delete_range",
+        json!({"range": "50f..100f", "lift": false, "across": true, "auto_select": true}),
+    ));
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 50), (50, 100)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 150)]);
+}
+
+#[test]
+fn mark_clip_picks_lowest_auto_select_track_clip_or_gap() {
+    let mut f = fixture();
+    f.ok(req("track.add", json!({"kind": "video"})));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..50f", "at": 0, "track": "V1"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "50f..100f", "at": 100, "track": "V1"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..60f", "at": 20, "track": "V2"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m1", "range": "0f..80f", "at": 10, "track": "A1"}),
+    ));
+    let m = f.ok(req("marks.clip", json!({"at": "30f", "auto_select": true})));
+    assert_eq!(
+        (m.result["in"].clone(), m.result["out"].clone()),
+        (json!(0), json!(50))
+    );
+    f.ok(req(
+        "track.set",
+        json!({"track": "V1", "auto_select": false}),
+    ));
+    let m = f.ok(req("marks.clip", json!({"at": "30f", "auto_select": true})));
+    assert_eq!(
+        (m.result["in"].clone(), m.result["out"].clone()),
+        (json!(20), json!(80))
+    );
+    f.ok(req(
+        "track.set",
+        json!({"track": "V2", "auto_select": false}),
+    ));
+    let m = f.ok(req("marks.clip", json!({"at": "30f", "auto_select": true})));
+    assert_eq!(
+        (m.result["in"].clone(), m.result["out"].clone()),
+        (json!(10), json!(90))
+    );
+    f.ok(req(
+        "track.set",
+        json!({"track": "V1", "auto_select": true}),
+    ));
+    f.ok(req(
+        "track.set",
+        json!({"track": "A1", "auto_select": false}),
+    ));
+    let m = f.ok(req("marks.clip", json!({"at": "70f", "auto_select": true})));
+    assert_eq!(
+        (m.result["in"].clone(), m.result["out"].clone()),
+        (json!(50), json!(100))
+    );
+    f.ok(req(
+        "track.set",
+        json!({"track": "V1", "auto_select": false}),
+    ));
+    f.err(req("marks.clip", json!({"at": "30f", "auto_select": true})));
+}
+
+#[test]
+fn gaps_on_respects_auto_select_tracks() {
+    let mut f = fixture();
+    f.ok(req("track.add", json!({"kind": "video"})));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..30f", "at": 20, "track": "V1"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "30f..70f", "at": 80, "track": "V1"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..120f", "at": 0, "track": "V2"}),
+    ));
+    assert_eq!(crate::ops::gaps_on(f.editor.project(), true), vec![]);
+    f.ok(req(
+        "track.set",
+        json!({"track": "V2", "auto_select": false}),
+    ));
+    assert_eq!(
+        crate::ops::gaps_on(f.editor.project(), true),
+        vec![(0, 20), (50, 80)]
+    );
+    assert_eq!(crate::ops::gaps_on(f.editor.project(), false), vec![]);
+}
+
+#[test]
+fn change_duration_across_ripples_sync_lock_tracks_like_trim_tool() {
+    let mut f = fixture();
+    f.ok(req("track.add", json!({"kind": "video"})));
+    f.ok(req("track.add", json!({"kind": "video"})));
+    let c1 = f.append("m1", 0, 100);
+    f.append("m1", 100, 150);
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V2"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V3"}),
+    ));
+    f.ok(req("track.set", json!({"track": "V3", "sync_lock": false})));
+    f.ok(req(
+        "edit.change_duration",
+        json!({"clips": c1, "duration": "60f", "ripple": true, "across": true}),
+    ));
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 60), (60, 110)]);
+    assert_eq!(spans_of(&f, "A1"), vec![(0, 60), (60, 110)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 60), (60, 110)]);
+    assert_eq!(spans_of(&f, "V3"), vec![(0, 150)]);
+}
+
+#[test]
+fn change_duration_extend_beyond_across_opens_sync_lock_tracks() {
+    let mut f = fixture();
+    f.ok(req("track.add", json!({"kind": "video"})));
+    f.ok(req("track.add", json!({"kind": "video"})));
+    let c1 = f.append("m2", 0, 80);
+    f.append("m1", 0, 50);
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V2"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V3"}),
+    ));
+    f.ok(req("track.set", json!({"track": "V3", "sync_lock": false})));
+    f.ok(req(
+        "edit.change_duration",
+        json!({"clips": c1, "duration": "130f", "ripple": true, "extend": true, "across": true}),
+    ));
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 100), (130, 180)]);
+    assert_eq!(spans_of(&f, "A1"), vec![(0, 100), (130, 180)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 80), (130, 200)]);
+    assert_eq!(spans_of(&f, "V3"), vec![(0, 150)]);
+}
+
+#[test]
+fn retime_controls_across_ripple_sync_lock_tracks_like_trim_tool() {
+    let mut f = fixture();
+    f.ok(req("track.add", json!({"kind": "video"})));
+    f.ok(req("track.add", json!({"kind": "video"})));
+    let c1 = f.append("m1", 0, 100);
+    f.append("m1", 100, 150);
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V2"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V3"}),
+    ));
+    f.ok(req("track.set", json!({"track": "V3", "sync_lock": false})));
+    f.ok(req(
+        "edit.change_speed",
+        json!({"clips": c1, "speed": 2.0, "ripple": true, "across": true}),
+    ));
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 50), (50, 100)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 50), (50, 100)]);
+    assert_eq!(spans_of(&f, "V3"), vec![(0, 150)]);
+    f.ok(req("history.undo", json!({})));
+    f.ok(req(
+        "speed.set",
+        json!({"clips": c1, "at": "20f", "speed": 2.0, "ripple": true, "across": true}),
+    ));
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 50), (50, 100)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 50), (50, 100)]);
+    assert_eq!(spans_of(&f, "V3"), vec![(0, 150)]);
+    f.ok(req("history.undo", json!({})));
+    f.ok(req(
+        "speed.freeze",
+        json!({"clips": c1, "at": "20f", "ripple": true, "across": true}),
+    ));
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 150), (150, 200)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 100), (150, 200)]);
+    assert_eq!(spans_of(&f, "V3"), vec![(0, 150)]);
+}
+
+#[test]
+fn delete_range_with_explicit_locked_track_refuses_without_rippling_sync_lock_tracks() {
+    let mut f = fixture();
+    f.ok(req("track.add", json!({"kind": "video"})));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..50f", "at": 0, "track": "V1"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "50f..100f", "at": 100, "track": "V1"}),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V2"}),
+    ));
+    f.ok(req("track.set", json!({"track": "V1", "locked": true})));
+    let err = f.err(req(
+        "edit.delete_range",
+        json!({"range": "50f..100f", "across": true, "track": "V1"}),
+    ));
+    assert_eq!(err.message, "track V1 is locked");
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 50), (100, 150)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 150)]);
+}
+
+#[test]
+fn multi_clip_across_duration_and_extend_ripple_sync_lock_once_without_double_trim() {
+    let mut f = fixture();
+    f.ok(req("track.add", json!({"kind": "video"})));
+    f.ok(req("track.add", json!({"kind": "video"})));
+    let c1 = f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m2", "range": "0f..60f", "at": 0, "track": "V1"}),
+    ));
+    let c2 = f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m2", "range": "0f..60f", "at": 0, "track": "V2"}),
+    ));
+    let id1 = c1.result["clip"].as_str().unwrap().to_string();
+    let id2 = c2.result["clip"].as_str().unwrap().to_string();
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V3"}),
+    ));
+    f.ok(req(
+        "edit.change_duration",
+        json!({"clips": [id1, id2], "duration": "40f", "ripple": true, "across": true}),
+    ));
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 40)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 40)]);
+    assert_eq!(spans_of(&f, "V3"), vec![(0, 40), (40, 130)]);
+
+    f.ok(req("history.undo", json!({})));
+    f.ok(req(
+        "edit.change_duration",
+        json!({"clips": [id1, id2], "duration": "end", "ripple": true, "across": true}),
+    ));
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 100)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 100)]);
+    assert_eq!(spans_of(&f, "V3"), vec![(0, 60), (100, 190)]);
+
+    f.ok(req("history.undo", json!({})));
+    f.ok(req(
+        "edit.change_duration",
+        json!({"clips": [id1, id2], "duration": "120f", "ripple": true, "extend": true, "across": true}),
+    ));
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 100)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 100)]);
+    assert_eq!(spans_of(&f, "V3"), vec![(0, 60), (120, 210)]);
+}
+
+#[test]
+fn multi_clip_across_speed_and_freeze_ripple_sync_lock_once() {
+    let mut f = fixture();
+    f.ok(req("track.add", json!({"kind": "video"})));
+    f.ok(req("track.add", json!({"kind": "video"})));
+    let c1 = f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..60f", "at": 0, "track": "V1"}),
+    ));
+    let c2 = f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..60f", "at": 0, "track": "V2"}),
+    ));
+    let id1 = c1.result["clip"].as_str().unwrap().to_string();
+    let id2 = c2.result["clip"].as_str().unwrap().to_string();
+    f.ok(req(
+        "edit.overwrite",
+        json!({"media": "m3", "range": "0f..150f", "at": 0, "track": "V3"}),
+    ));
+    f.ok(req(
+        "edit.change_speed",
+        json!({"clips": [id1, id2], "speed": 2.0, "ripple": true, "across": true}),
+    ));
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 30)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 30)]);
+    assert_eq!(spans_of(&f, "V3"), vec![(0, 30), (30, 120)]);
+
+    f.ok(req("history.undo", json!({})));
+    f.ok(req(
+        "speed.set",
+        json!({"clips": [id1, id2], "at": "10f", "speed": 2.0, "ripple": true, "across": true}),
+    ));
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 30)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 30)]);
+    assert_eq!(spans_of(&f, "V3"), vec![(0, 30), (30, 120)]);
+
+    f.ok(req("history.undo", json!({})));
+    f.ok(req(
+        "speed.freeze",
+        json!({"clips": [id1, id2], "at": "10f", "ripple": true, "across": true}),
+    ));
+    assert_eq!(spans_of(&f, "V1"), vec![(0, 110)]);
+    assert_eq!(spans_of(&f, "V2"), vec![(0, 110)]);
+    assert_eq!(spans_of(&f, "V3"), vec![(0, 60), (110, 200)]);
+}

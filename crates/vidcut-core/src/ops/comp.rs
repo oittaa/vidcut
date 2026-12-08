@@ -611,7 +611,7 @@ fn applied(n: &Node, change: &NodeChange, timeline: TimelineSpace) -> Result<Nod
                        wrap_to_box, fit_characters, layout_size, position_on_path, word_spacing,
                        x_rotation, y_rotation, rotation_order, sort_by, center_z, perspective,
                        angle;
-                taken: text, clip_to_box, path
+                taken: text, clip_to_box, path, tabs
             );
             take_fields!(&mut left => t; map:
                 character_pivot => character.pivot, character_angle => character.angle,
@@ -766,11 +766,15 @@ fn shading_applied(s: &mut ShadingElement, left: &mut NodeChange) -> Result<()> 
         s.color = Some([r, g, b]);
     }
     given(&mut left.values.opacity, &mut s.opacity);
+    if let Some(path) = left.image_file.take() {
+        s.image_file = Some(path.to_string_lossy().into_owned());
+    }
     take_fields!(left => s;
         given: enabled, appearance, thickness, join_style, border_level, extend_horizontal,
                extend_vertical, round, softness_x, softness_y, softness_glow, softness_blend,
                color_type, mapping_level, mapping_angle, mapping_size, mapping_aspect,
-               shading_mapping, image_sampling, image_edges, priority;
+               shading_mapping, image_sampling, image_edges, image_source,
+               clip_offset, clip_extend, brush, priority;
         taken: outside_only, softness_on_fill, stops
     );
     take_fields!(left => s; map:
@@ -2041,5 +2045,279 @@ mod tests {
         };
         assert!(n.stops.is_empty());
         assert!(n.stop_keys.is_empty());
+    }
+
+    #[test]
+    fn comp_set_stores_validates_and_roundtrips_text_plus_tab_stops() {
+        use crate::model::{TabAlignment, TabStop};
+        use serde_json::json;
+
+        let mut f = crate::test_support::Fixture::new(&[(2.0, false)]);
+        let clip = f.append("m1", 0, 24);
+        let added = f.ok(json!({
+            "method": "comp.add",
+            "params": {"clip": clip, "tool": "text_plus"}
+        }));
+        let name = added.result["node"].as_str().unwrap().to_string();
+        let stops = vec![
+            TabStop {
+                position: -0.25,
+                alignment: TabAlignment::Left,
+            },
+            TabStop {
+                position: 0.25,
+                alignment: TabAlignment::Right,
+            },
+        ];
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {"clip": clip, "node": name, "tabs": stops}
+        }));
+        let read_tabs = |p: &crate::model::Project| {
+            let comp = p
+                .clip(&clip)
+                .unwrap()
+                .picture
+                .as_ref()
+                .unwrap()
+                .composition
+                .as_ref()
+                .unwrap();
+            let Tool::TextPlus(t) = &comp.node(&name).unwrap().tool else {
+                panic!("not text+");
+            };
+            t.tabs.clone()
+        };
+        assert_eq!(read_tabs(f.editor.project()), stops);
+        let otio = crate::otio::export(
+            f.editor.project(),
+            "t",
+            None,
+            crate::otio::Locations::Absolute,
+        )
+        .unwrap();
+        let imported = crate::otio::import(&otio, None).unwrap();
+        let imp_comp = imported.clips[0]
+            .picture
+            .as_ref()
+            .unwrap()
+            .composition
+            .as_ref()
+            .unwrap();
+        let Tool::TextPlus(imp_t) = &imp_comp.node(&name).unwrap().tool else {
+            panic!("not text+");
+        };
+        assert_eq!(imp_t.tabs, stops);
+        let too_many: Vec<TabStop> = (0..9).map(|_| TabStop::default()).collect();
+        f.err(json!({
+            "method": "comp.set",
+            "params": {"clip": clip, "node": name, "tabs": too_many}
+        }));
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {"clip": clip, "node": name, "tabs": []}
+        }));
+        assert!(read_tabs(f.editor.project()).is_empty());
+    }
+
+    #[test]
+    fn comp_set_stores_and_normalizes_clip_and_brush_image_sources() {
+        use crate::model::{BrushImage, ClipExtend, ColorType, ImageSource};
+        use serde_json::json;
+
+        let mut f = crate::test_support::Fixture::new(&[(2.0, false)]);
+        let clip = f.append("m1", 0, 24);
+        let added = f.ok(json!({
+            "method": "comp.add",
+            "params": {"clip": clip, "tool": "text_plus"}
+        }));
+        let name = added.result["node"].as_str().unwrap().to_string();
+        let read = |f: &crate::test_support::Fixture| {
+            let comp = f
+                .editor
+                .project()
+                .clip(&clip)
+                .unwrap()
+                .picture
+                .as_ref()
+                .unwrap()
+                .composition
+                .as_ref()
+                .unwrap();
+            let Tool::TextPlus(t) = &comp.node(&name).unwrap().tool else {
+                panic!("not text+");
+            };
+            (**t).clone()
+        };
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": name,
+                "element": 1,
+                "color_type": "image",
+                "image_source": "clip",
+                "image_file": "tex.png",
+                "clip_offset": 5,
+                "clip_extend": "loop"
+            }
+        }));
+        let s = read(&f).element(1);
+        assert_eq!(s.coloring(), ColorType::Image);
+        assert_eq!(s.source(), ImageSource::Clip);
+        assert!(!s.uses_tool_image());
+        assert_eq!(s.file(), Some("tex.png"));
+        assert_eq!(s.offset_frame(), 5);
+        assert_eq!(s.extend(), ClipExtend::Loop);
+        f.err(json!({
+            "method": "comp.set",
+            "params": {"clip": clip, "node": name, "element": 1, "clip_offset": 2_000_000}
+        }));
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": name,
+                "element": 1,
+                "image_source": "brush",
+                "brush": "checker",
+                "image_file": "",
+                "clip_offset": 0,
+                "clip_extend": "hold"
+            }
+        }));
+        let s = read(&f).element(1);
+        assert_eq!(s.source(), ImageSource::Brush);
+        assert_eq!(s.brush_image(), BrushImage::Checker);
+        assert_eq!(s.file(), None);
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": name,
+                "element": 1,
+                "color_type": "solid",
+                "image_source": "tool",
+                "brush": "soft_circle"
+            }
+        }));
+        assert!(read(&f).shading.is_empty());
+    }
+
+    #[test]
+    fn place_composed_keeps_brush_and_advances_clip_frame_without_tool_input() {
+        use crate::model::{
+            BrushImage, ColorType, Composition, ImageSource, Node, ShadingElement, TextPlus,
+        };
+        use crate::place::{Op, composed};
+
+        let mut e1 = ShadingElement::new(1);
+        e1.color_type = Some(ColorType::Image);
+        e1.image_source = Some(ImageSource::Brush);
+        e1.brush = Some(BrushImage::Rings);
+        let mut e2 = ShadingElement::new(2);
+        e2.enabled = Some(true);
+        e2.color_type = Some(ColorType::Image);
+        e2.image_source = Some(ImageSource::Clip);
+        e2.image_file = Some("clip.mp4".into());
+        e2.clip_offset = Some(10);
+        let mut e3 = ShadingElement::new(3);
+        e3.enabled = Some(true);
+        e3.color_type = Some(ColorType::Image);
+        let text = Node::new(
+            "Text1",
+            Tool::TextPlus(Box::new(TextPlus {
+                text: "Hi".into(),
+                shading: vec![e1, e2, e3],
+                ..TextPlus::default()
+            })),
+            [1.0, 0.0],
+        );
+        let mut out = Node::new("MediaOut", Tool::MediaOut, [2.0, 0.0]);
+        out.input = Some("Text1".into());
+        let comp = Composition {
+            nodes: vec![text, out],
+            ..Composition::default()
+        };
+        let prog = composed(&comp, (1920.0, 1080.0), (7, 7.0), &[]);
+        let inkings: Vec<_> = prog
+            .stages
+            .iter()
+            .filter_map(|s| match &s.op {
+                Op::Text(ink) => Some((&s.from, &ink.elements[0], &ink.images)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inkings.len(), 3);
+        let by = |k: u8| inkings.iter().find(|(_, e, _)| e.element == k).unwrap();
+        assert_eq!(by(1).1.coloring(), ColorType::Image);
+        assert_eq!(by(1).1.source(), ImageSource::Brush);
+        assert!(by(1).0.is_empty());
+        assert_eq!(by(1).2.as_slice(), &[false]);
+        assert_eq!(by(2).1.coloring(), ColorType::Image);
+        assert_eq!(by(2).1.clip_offset, Some(17));
+        assert!(by(2).0.is_empty());
+        assert_eq!(by(3).1.coloring(), ColorType::Solid);
+    }
+
+    #[test]
+    fn text_plus_clip_image_moves_by_itself_and_tags_timeline_colors() {
+        use crate::model::{
+            ColorType, Composition, ImageSource, Node, ShadingElement, TextPlus, TimelineSpace,
+        };
+        use crate::render::{VideoPiece, flatten_video_in_colors};
+
+        let mut e1 = ShadingElement::new(1);
+        e1.color_type = Some(ColorType::Image);
+        e1.image_source = Some(ImageSource::Clip);
+        e1.image_file = Some("clip.mp4".into());
+        let mut text = Node::new(
+            "Text1",
+            Tool::TextPlus(Box::new(TextPlus {
+                text: "Hi".into(),
+                shading: vec![e1],
+                ..TextPlus::default()
+            })),
+            [1.0, 0.0],
+        );
+        let mut out = Node::new("MediaOut", Tool::MediaOut, [2.0, 0.0]);
+        out.input = Some("Text1".into());
+        let comp = Composition {
+            nodes: vec![text.clone(), out.clone()],
+            ..Composition::default()
+        };
+        assert!(comp.moves_by_itself());
+
+        text.pass_through = true;
+        assert!(
+            !Composition {
+                nodes: vec![text, out],
+                ..Composition::default()
+            }
+            .moves_by_itself()
+        );
+
+        let mut f = crate::test_support::Fixture::new(&[(5.0, true)]);
+        let id = f.append("m1", 0, 24);
+        let mut p = f.editor.project().clone();
+        let (ti, ci) = p.find_clip(&id).unwrap();
+        p.tracks[ti].clips[ci].picture = Some(crate::shared::Shared::new(crate::model::Picture {
+            composition: Some(comp),
+            ..crate::model::Picture::default()
+        }));
+        let plan = flatten_video_in_colors(&p, 0, 10, TimelineSpace::Pq).unwrap();
+        let placed = match &plan.video[0] {
+            VideoPiece::Source { placed, .. } | VideoPiece::Generated { placed, .. } => placed,
+            VideoPiece::Mix { over, .. } => match &over[0].piece {
+                VideoPiece::Source { placed, .. } | VideoPiece::Generated { placed, .. } => placed,
+                other => panic!("unexpected over piece: {other:?}"),
+            },
+            other => panic!("unexpected piece: {other:?}"),
+        };
+        let comp = placed[0].picture.composition.as_ref().unwrap();
+        let Tool::TextPlus(t) = &comp.nodes[0].tool else {
+            panic!("expected text_plus");
+        };
+        assert_eq!(t.shading[0].timeline_colors, TimelineSpace::Pq);
     }
 }

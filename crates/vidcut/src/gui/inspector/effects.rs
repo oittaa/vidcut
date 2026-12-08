@@ -1410,17 +1410,28 @@ pub(super) fn effects(
     }
 }
 
-pub(super) fn section_speed(c: &Paced, to: f64, ripple: bool) -> Option<(&'static str, Value)> {
+pub(super) fn section_speed(
+    c: &Paced,
+    to: f64,
+    ripple: bool,
+    across: bool,
+) -> Option<(&'static str, Value)> {
     let (from, clips, at) = (c.shown.0, [&c.id], c.at);
     if to == 0.0 {
-        let params = json!({ "clips": clips, "at": at, "ripple": ripple });
+        let mut params = json!({ "clips": clips, "at": at, "ripple": ripple });
+        if across && ripple {
+            params["across"] = json!(true);
+        }
         return Some(("speed.freeze", params));
     }
     if (to < 0.0) != (from < 0.0) && from != 0.0 {
         let params = json!({ "clips": clips, "at": at, "backward": to < 0.0 });
         return Some(("speed.reverse", params));
     }
-    let params = json!({ "clips": clips, "at": at, "speed": to, "ripple": ripple });
+    let mut params = json!({ "clips": clips, "at": at, "speed": to, "ripple": ripple });
+    if across && ripple {
+        params["across"] = json!(true);
+    }
     (from > 0.0).then_some(("speed.set", params))
 }
 

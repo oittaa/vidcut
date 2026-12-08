@@ -44,6 +44,9 @@ flowchart TD
   - The GUI applies it with `PresetInfo::on` before the Export page loads a preset. Why: the form shows the size that the file gets.
   - A preset's name is any text that is not empty. The file holds the name.
   - The file name is the preset's name when that name is short, lowercase ASCII and safe on each system (`user_preset_path`). Otherwise it is a digest of the name. Why: two names that differ only in case stay two files.
+  - `export::export_preset` writes any preset to a TOML file. `export::import_preset` parses and validates a TOML file (`read_preset_file`) and saves it as a user preset.
+  - `estimated_size_bytes` estimates output bytes from codec, bitrate or quality, dimensions, frame rate, audio tracks (`AudioCodec::default_bitrate`) and container overhead. `format_file_size` formats bytes as MB or GB.
+  - `VideoInfo::codec_display` (`format_codec_display`) formats probed `VideoInfo.profile` and `VideoInfo.level` into names such as "H.264 High L4.0" and "Apple ProRes 422".
 - **Range:** the range given, else In to Out when both marks are set, else the whole timeline ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
 - **Plans:** `render::flatten` over the range. With `per_clip`, one `render::flatten_clip_with` for each clip.
   - `render::flatten_clip_with` takes `ClipExport`. With `source_resolution`, it calls `Project::set_open_size` with the media display size. With `timeline_effects`, it keeps overlapping adjustment clips, titles and generators on enabled tracks above the clip.
@@ -280,7 +283,7 @@ One render writes all outputs:
   - Each has its own hardware frames (`Handoff`). Why: two encoders cannot share one frames pool.
   - An additional output encodes in one pass. `encode` refuses additional outputs when output 1 encodes two runs.
 - `VideoFrames::also` gives the `MoreOut` of each additional output to the `Drawer`. The picture is drawn once.
-- `Drawer::more_frames` then calls `Screen::encoded_in` once for each additional output, with its pixel format, its HDR target, its written size and its sink.
+- `Drawer::more_frames_matching` then calls `Screen::encoded_in` once for each additional output, with its pixel format, its HDR target, its written size and its sink.
   - Each output has its own `Writing`: the alpha layout, the written size, the scaled picture and the `Encoded` buffers.
   - Why: the buffers of one output are not made again for each frame of another output.
 - `VideoFrames` keeps the dynamic metadata of all outputs. `dress` gives each frame only the HDR10+ and Dolby Vision of its own output.
@@ -739,7 +742,9 @@ Voice Isolation:
   - The presets of one `family` are one item. The first of them with `quick_export` gives the item, and its Resolution menu lists all of them.
 - The Export page ([spec §10.1](../spec/export.md#101-export-page-pp-41034132)) draws its panels in `export_page_ui`.
   - The render settings (`Render`) start from a preset. They send the changes as `set` overrides, with per-clip names and `overwrite`.
-  - `Render::more` holds the additional outputs, and `Render::output_tab` the open tab. `more_tab` draws the rows of an additional output.
+  - `Render::more` holds the additional outputs, and `Render::output_tab` the open tab. `more_tab` draws the rows of an additional output, including `DataBurnIn`.
+  - When burned-in subtitles are active and an additional output sets `DataBurnIn::None`, `draw_with` draws a clean pass for `Drawer::more_frames_matching` before the burned-in pass.
+  - `PresetTransfer` handles asynchronous preset update, import and export dialogs on the Export page.
   - The plan on the page counts and lists the files of all outputs, with the additional outputs after their output.
   - The default type of ProRes, DNxHR, TIFF and OpenEXR comes from `VideoCodec::fixed_profile`, not from the plan. Why: the label stays the same while a plan runs or fails. The encoders use the same default (`VideoSettings::named_profile`).
   - Before Add or Update Job, `start_render` checks the paths with `written_twice_in`. Two equal paths show the prompt `ask_duplicate_paths`, and nothing is sent.
@@ -778,6 +783,9 @@ Voice Isolation:
 The render queue:
 
 - `Project.queue` holds the jobs (`RenderJob`) in the project file. Thus a job and its status stay after a quit.
+- `queue::list_all` and `queue::all_project_queues` scan known projects (`render_caches::known_projects`), recent projects and sibling `.vidcut` files for Show All Projects (`ProjectQueue`).
+- `ReviewJob` tracks completed queue jobs when `ExportUi.review_before_upload` is on, exposed in `GuiState.pending_review` (`PendingReview`) and cleared by `approve_pending_reviews`.
+- `MediaStorage` browses a job's output folder (`export::resolved_job_target`) for Reveal in Media Storage.
 - `render.add` keeps the open timeline and the export params of the job (`ops::render::add`). It fixes the range in frames. Why: a later change of the marks does not change a job.
   - With `per_clip`, it also changes `clip_filter` into the `clips` that meet it. Why: a later change of a clip does not change a job.
 - `render.update` gives a job new export params in the same way (`ops::render::update`). `Live` and the headless session check its files as they check those of `render.add`.
@@ -1743,6 +1751,8 @@ The composition of a picture ([spec §8.19](../spec/compositions.md#819-composit
   - It reads the foreground with the Linear filter and the Canvas edges, whatever the Tracker holds. `Merging.widens` is off: the kernel does not get wider where the foreground gets smaller.
   - BG Only gives the register of the background. BG Over FG reads the background with no move.
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and its elements.
+  - `ShadingElement::uses_tool_image` selects elements that read a connected node input texture. `ShadingElement::uses_clip_image` marks clip fills, which `render::tag_text_clip_colors` tags with `TimelineSpace`.
+  - `burn::inked` resolves Clip fills with `VideoReader::open_as` (`gpus::decoding`), cached readers and `ByBytes` float RGBA frames in `TimelineSpace`, and Brush fills with an `Lru`.
   - With `SortBy::Distance`, one `Op::Text` holds all the elements. Why: their characters draw in one order.
   - `TextPlus::drawn` gives the order. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
   - An `Op::Merge` puts each element over the elements behind it.
@@ -1817,11 +1827,11 @@ The draw:
     - The pixels outside the foreground are 0, and the sum of the weights still counts them. A reach with no pixel of the foreground gives 0 at once.
     - Thus the work for one pixel of the output is at most the size of the foreground.
     - With the other edges, each pixel of the output reads the whole reach. A full read in one pass at a small Size can stop the GPU.
-    - Thus a read along the axes of a foreground that gets smaller goes in two passes (`merge_columns`). `fs_merge_across` reads across into a work picture (`across_room`).
+    - Thus a read along the axes of a separable kernel goes in passes (`merge_columns`). `fs_merge_across` reads across into a work picture (`across_room`).
     - The work picture has a column for each column of the first step, also outside the frame with a turn. It has the rows of the foreground.
-    - Then `merge_read` reads down that picture, with `merge_along`. Each pass reads at most `MERGE_ALONG_MOST` pixels. Where the kernel is wider, it reads every n-th pixel.
-    - A read through a corner pin is not along the axes. It reads at most `MERGE_CHUNK` pixels across and down, in one pass.
-    - A read with a `place::Fold` also goes in one pass. Why: the work picture holds the columns of one map, and the fold breaks that map.
+    - With a turn, `fs_merge_down` also reads down into a second work picture (`merge_rows`, `down_room`). `merge_fore` then reads four pixels from it (`merge_down_at`).
+    - Without a turn, `merge_read` reads down that picture with `merge_along`. Each pass reads at most `MERGE_ALONG_MOST` pixels. Wider kernels step over pixels.
+    - An axis-aligned `place::Fold` also splits into passes. A tilted fold or a corner pin stays in one 2D pass (`MERGE_FILTERED_MOST`).
     - The reach ends at `MERGE_SPAN` pixels from the corner of the foreground. Why: a Size near 0 would otherwise overflow the pixel numbers.
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.

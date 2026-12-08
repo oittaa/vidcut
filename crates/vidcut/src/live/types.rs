@@ -124,6 +124,11 @@ pub enum GuiChange {
     Clips(bool),
     ClipLabel(vidcut_core::request::ClipLabel),
     EditJob(Option<String>),
+    ShowAllProjects(bool),
+    ReviewBeforeUpload(bool),
+    ApproveReview(Option<String>),
+    RefreshQueue,
+    RevealJob(String),
     Nodes(Vec<String>, bool),
     Element(u8),
     Path(u32),
@@ -194,6 +199,13 @@ impl Default for OfflineRefState {
             invert: false,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct PendingReview {
+    pub job: String,
+    pub title: String,
+    pub outputs: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -381,6 +393,10 @@ pub struct GuiState {
     pub hidden_overlay: Option<GuiPanel>,
     pub jobs: Vec<String>,
     pub job_details: bool,
+    pub show_all_projects: bool,
+    pub review_before_upload: bool,
+    pub pending_review: Vec<PendingReview>,
+    pub media_storage: Option<PathBuf>,
     pub clips: bool,
     pub clip_label: vidcut_core::request::ClipLabel,
     pub edit_job: Option<String>,

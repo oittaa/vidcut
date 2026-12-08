@@ -1611,6 +1611,8 @@ pub fn probe_braw(path: &Path) -> Result<(MediaInfo, Option<String>)> {
 
     let video = VideoInfo {
         codec: "braw".into(),
+        profile: None,
+        level: None,
         width,
         height,
         sar: [1, 1],

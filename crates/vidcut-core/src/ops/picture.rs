@@ -6,19 +6,19 @@ use crate::error::{Error, Result};
 use crate::keyframes::PictureValue;
 use crate::model::{
     AdaptiveMode, ApplyMode, Background, BackgroundFill, BitmapMask, BlendMode, Blur, BlurClipping,
-    BlurFilter, Border, CellShape, Clip, ClipResizeFilter, ClipScaling, ColorSpaceTransform,
-    ColorType, CompositeMode, Composition, Connect, Crop, DaySky, DynamicZoom, Effect, EffectKeys,
-    EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, FindValues,
-    FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GradientKey,
+    BlurFilter, Border, BrushImage, CellShape, Clip, ClipExtend, ClipResizeFilter, ClipScaling,
+    ColorSpaceTransform, ColorType, CompositeMode, Composition, Connect, Crop, DaySky, DynamicZoom,
+    Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
+    FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GradientKey,
     GradientRepeat, GradientStop, GradientType, GrainComposite, ImageColorSpace, ImageDepth,
-    ImageEdges, ImageFormat, ImageSampling, InterpolationSpace, Mandelbrot, MandelbrotGradient,
-    MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur,
-    Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture,
-    PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput, ProcessMode,
-    Project, ReferenceTime, RotationOrder, ShadingElement, ShadingMapping, Sharpen, SortBy,
-    Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus, TextTransform, Tool, TrackKind,
-    Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod,
-    ZoomBox,
+    ImageEdges, ImageFormat, ImageSampling, ImageSource, InterpolationSpace, Mandelbrot,
+    MandelbrotGradient, MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges,
+    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
+    PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation,
+    PointOutput, ProcessMode, Project, ReferenceTime, RotationOrder, ShadingElement,
+    ShadingMapping, Sharpen, SortBy, Stabilization, Stabilizing, SubPixel, TabStop, TextLayout,
+    TextPlus, TextTransform, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette,
+    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -1246,6 +1246,17 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         let why = "a text's path points are from -1000000 to 1000000";
         within(Some(*v), TextPlus::VALUES, why)?;
     }
+    if t.tabs.len() > TextPlus::TABS {
+        return Err(Error::invalid(format!(
+            "a text has at most {} tab stops, not {}",
+            TextPlus::TABS,
+            t.tabs.len()
+        )));
+    }
+    for tab in &t.tabs {
+        let why = "a text's tab stop position is from -1000000 to 1000000";
+        within(Some(tab.position), TextPlus::VALUES, why)?;
+    }
     for (what, c) in [
         ("character", &t.character),
         ("word", &t.word),
@@ -1284,11 +1295,24 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
     if shading.windows(2).any(|w| w[0].element == w[1].element) {
         return Err(Error::invalid("a text has one of each shading element"));
     }
+    let tabs: Vec<TabStop> = t
+        .tabs
+        .iter()
+        .map(|tab| TabStop {
+            position: if tab.position == 0.0 {
+                0.0
+            } else {
+                tab.position
+            },
+            alignment: tab.alignment,
+        })
+        .collect();
     let named = |n: &Option<String>| n.clone().filter(|n| !n.trim().is_empty());
     Ok(TextPlus {
         font: named(&t.font),
         style: named(&t.style).filter(|s| s != TextPlus::STYLE),
         size: t.size.filter(|v| *v != TextPlus::SIZE),
+        tabs,
         shading,
         tracking: t.tracking.filter(|v| *v != 1.0),
         line_spacing: t.line_spacing.filter(|v| *v != 1.0),
@@ -1376,6 +1400,12 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
         let why = "a shading element's pivot, shears and sizes are from -1000000 to 1000000";
         within(v, ShadingElement::SHIFTS, why)?;
     }
+    let (lo, hi) = ShadingElement::CLIP_OFFSETS;
+    if s.clip_offset.is_some_and(|v| !(lo..=hi).contains(&v)) {
+        return Err(Error::invalid(
+            "a shading element's clip offset is from -1000000 to 1000000",
+        ));
+    }
     let usual = ShadingElement::new(s.element);
     Ok(ShadingElement {
         enabled: s.enabled.filter(|on| *on != usual.on()),
@@ -1406,11 +1436,17 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
             .filter(|m| *m != ShadingMapping::default()),
         image_sampling: s.image_sampling.filter(|v| *v != ImageSampling::default()),
         image_edges: s.image_edges.filter(|e| *e != ImageEdges::default()),
+        image_source: s.image_source.filter(|v| *v != ImageSource::default()),
+        image_file: s.image_file.clone().filter(|p| !p.trim().is_empty()),
+        clip_offset: s.clip_offset.filter(|v| *v != 0),
+        clip_extend: s.clip_extend.filter(|v| *v != ClipExtend::default()),
+        brush: s.brush.filter(|v| *v != BrushImage::default()),
         transform: TextTransform {
             rotation_order: None,
             ..s.transform.plain()
         },
         priority: s.priority.filter(|v| *v != usual.usual_rank()),
+        timeline_colors: crate::model::TimelineSpace::Sdr,
         ..s.clone()
     })
 }

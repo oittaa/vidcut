@@ -1270,6 +1270,14 @@ impl StartTimecode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct VideoInfo {
     pub codec: String,
+    /// Codec profile name reported by the stream, such as `High`, `Main 10` or
+    /// `HQ`. Left out when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Codec level integer from the stream parameters (`40` for H.264 L4.0,
+    /// `153` for H.265 L5.1). Left out when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<i32>,
     pub width: u32,
     pub height: u32,
     /// Sample aspect ratio `[num, den]`.
@@ -1359,6 +1367,108 @@ impl VideoInfo {
             (w, h)
         }
     }
+
+    pub fn codec_display(&self) -> String {
+        format_codec_display(
+            &self.codec,
+            self.profile.as_deref(),
+            self.level,
+            Some(self.pix_fmt.as_str()),
+        )
+    }
+}
+
+fn is_ten_bit_pix_fmt(pix_fmt: Option<&str>) -> bool {
+    let Some(f) = pix_fmt else {
+        return false;
+    };
+    f.contains("10le") || f.contains("10be") || f.starts_with("p010")
+}
+
+pub fn format_codec_display(
+    codec: &str,
+    profile: Option<&str>,
+    level: Option<i32>,
+    pix_fmt: Option<&str>,
+) -> String {
+    let profile = profile.map(str::trim).filter(|p| !p.is_empty());
+    let join = |base: &str, prof: Option<&str>, lvl: Option<String>| {
+        let mut out = base.to_string();
+        if let Some(p) = prof {
+            out.push(' ');
+            out.push_str(p);
+        }
+        if let Some(l) = lvl {
+            out.push(' ');
+            out.push_str(&l);
+        }
+        out
+    };
+    match codec.to_ascii_lowercase().as_str() {
+        "h264" => {
+            let lvl = level.and_then(|l| match l {
+                9 => Some("L1b".to_string()),
+                l if l > 0 => Some(format!("L{}.{}", l / 10, l % 10)),
+                _ => None,
+            });
+            join("H.264", profile, lvl)
+        }
+        "hevc" | "h265" => {
+            let lvl = level
+                .filter(|&l| l > 0)
+                .map(|l| format!("L{}.{}", l / 30, (l % 30) / 3));
+            join("H.265", profile, lvl)
+        }
+        "prores" => match profile.map(str::to_ascii_lowercase).as_deref() {
+            Some("proxy") => "Apple ProRes 422 Proxy".to_string(),
+            Some("lt") => "Apple ProRes 422 LT".to_string(),
+            Some("standard" | "422") => "Apple ProRes 422".to_string(),
+            Some("hq") => "Apple ProRes 422 HQ".to_string(),
+            Some("4444") => "Apple ProRes 4444".to_string(),
+            Some("4444 xq" | "xq") => "Apple ProRes 4444 XQ".to_string(),
+            Some(_) => format!("Apple ProRes {}", profile.unwrap_or_default()),
+            None => "Apple ProRes".to_string(),
+        },
+        "dnxhd" | "dnxhr" => match profile {
+            Some(p) if p.starts_with("Avid ") => p.to_string(),
+            Some(p) if p.starts_with("DNx") => format!("Avid {p}"),
+            Some(p) => format!("Avid DNxHR {p}"),
+            None => "Avid DNxHD".to_string(),
+        },
+        "av1" => {
+            let lvl = level
+                .filter(|l| (0..=23).contains(l))
+                .map(|l| format!("L{}.{}", (l >> 2) + 2, l & 3));
+            let prof_owned = match (profile, is_ten_bit_pix_fmt(pix_fmt)) {
+                (Some(p), true) if !p.ends_with("10") => Some(format!("{p} 10")),
+                (Some(p), _) => Some(p.to_string()),
+                (None, true) => Some("10".to_string()),
+                (None, false) => None,
+            };
+            join("AV1", prof_owned.as_deref(), lvl)
+        }
+        "vp9" => {
+            let lvl = level
+                .filter(|&l| l > 0)
+                .map(|l| format!("L{}.{}", l / 10, l % 10));
+            join("VP9", profile, lvl)
+        }
+        "vp8" => "VP8".to_string(),
+        "exr" => "EXR".to_string(),
+        "tiff" => "TIFF".to_string(),
+        "png" => "PNG".to_string(),
+        "mjpeg" => "MJPEG".to_string(),
+        "jpeg2000" => "JPEG 2000".to_string(),
+        "dpx" => "DPX".to_string(),
+        "braw" => "Blackmagic RAW".to_string(),
+        "dng" => "CinemaDNG".to_string(),
+        "mpeg2video" => join("MPEG-2", profile, None),
+        "mpeg4" => join("MPEG-4", profile, None),
+        "ffv1" => "FFV1".to_string(),
+        "gif" => "GIF".to_string(),
+        "webp" => "WebP".to_string(),
+        _ => join(&codec.to_ascii_uppercase(), profile, None),
+    }
 }
 
 /// Which field of an interlaced frame is shown first.
@@ -1410,6 +1520,9 @@ pub struct StreamDetails {
     /// The codec's profile, such as `High` or `Main 10`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// The codec's level integer, left out when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bit_rate: Option<u64>,
     /// Pixel format, bits per component and chroma subsampling (`4:2:0`).
@@ -1576,5 +1689,55 @@ impl MediaInfo {
             return Some((t.stream, channel));
         }
         t.channels.get(channel as usize).map(|&c| (t.stream, c))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_codec_display;
+
+    #[test]
+    fn codec_display_formats_profile_and_level() {
+        assert_eq!(
+            format_codec_display("h264", Some("High"), Some(40), Some("yuv420p")),
+            "H.264 High L4.0"
+        );
+        assert_eq!(
+            format_codec_display("h264", Some("Constrained Baseline"), Some(9), None),
+            "H.264 Constrained Baseline L1b"
+        );
+        assert_eq!(
+            format_codec_display("hevc", Some("Main 10"), Some(153), Some("yuv420p10le")),
+            "H.265 Main 10 L5.1"
+        );
+        assert_eq!(
+            format_codec_display("prores", Some("Standard"), None, None),
+            "Apple ProRes 422"
+        );
+        assert_eq!(
+            format_codec_display("prores", Some("HQ"), None, None),
+            "Apple ProRes 422 HQ"
+        );
+        assert_eq!(
+            format_codec_display("prores", Some("4444 XQ"), None, None),
+            "Apple ProRes 4444 XQ"
+        );
+        assert_eq!(
+            format_codec_display("dnxhd", Some("DNxHR HQX"), None, None),
+            "Avid DNxHR HQX"
+        );
+        assert_eq!(
+            format_codec_display("av1", Some("Main"), Some(9), Some("yuv420p10le")),
+            "AV1 Main 10 L4.1"
+        );
+        assert_eq!(
+            format_codec_display("av1", Some("Main"), Some(8), Some("yuv420p")),
+            "AV1 Main L4.0"
+        );
+        assert_eq!(format_codec_display("exr", None, None, None), "EXR");
+        assert_eq!(
+            format_codec_display("braw", None, None, None),
+            "Blackmagic RAW"
+        );
     }
 }

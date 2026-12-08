@@ -489,6 +489,7 @@ pub fn describe_at(
         ),
         "marks.set" => d.marks_set("Timeline marks".into(), project.map(|p| &p.marks), None),
         "marks.clear" => "Clear the timeline marks".into(),
+        "marks.clip" => "Mark Clip".into(),
         "markers.add" if d.params["media"].is_string() => format!(
             "Marker on {} at {}{}",
             d.media("media"),

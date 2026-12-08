@@ -1,6 +1,5 @@
 # Text+ and Merge nodes
 
-- The Clip and Brush image sources of Text+.
 - Draw and edit the path of a Text+ in the viewer, with the tools of a polyline.
 - Keyframes on the path of a Text+, for an animated shape.
 - Character Level Styling and the text modifiers of Text+.
@@ -8,4 +7,3 @@
 - The box and the circle handles of a Text+ with Angle X or Y, or with Center Z and Perspective.
 - Manual kerning of Text+, with its handles on the baseline in the viewer.
 - The Text+ toolbar of the viewer.
-- The tab stops of Text+.

@@ -843,11 +843,23 @@ pub fn resolve_audio(a: &AudioSettings, rate: u32, channels: u16) -> Result<Audi
             Some(vidcut_core::export::AAC_BITRATE / 1000),
         ),
         AudioCodec::Opus => match crate::parts::first(&crate::parts::OPUS) {
-            Some("opus") => ("opus", Sample::F32(Planar), Some(160)),
-            Some(_) => ("libopus", Sample::F32(Packed), Some(160)),
+            Some("opus") => (
+                "opus",
+                Sample::F32(Planar),
+                Some(vidcut_core::export::OPUS_BITRATE / 1000),
+            ),
+            Some(_) => (
+                "libopus",
+                Sample::F32(Packed),
+                Some(vidcut_core::export::OPUS_BITRATE / 1000),
+            ),
             None => return Err(crate::parts::part_missing(&crate::parts::OPUS)),
         },
-        AudioCodec::Mp3 => ("libmp3lame", Sample::F32(Planar), Some(320)),
+        AudioCodec::Mp3 => (
+            "libmp3lame",
+            Sample::F32(Planar),
+            Some(vidcut_core::export::MP3_BITRATE / 1000),
+        ),
         AudioCodec::Flac => ("flac", Sample::I32(Packed), None),
         AudioCodec::PcmS16 => ("pcm_s16le", Sample::I16(Packed), None),
         AudioCodec::PcmS24 => ("pcm_s24le", Sample::I32(Packed), None),

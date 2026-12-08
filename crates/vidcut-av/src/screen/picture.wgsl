@@ -249,6 +249,13 @@ fn box_taps(spans: vec2<f32>) -> vec2<u32> {
     return vec2<u32>(clamp(ceil(spans - vec2<f32>(1e-4)), vec2<f32>(1.0), vec2<f32>(8.0)));
 }
 
+fn source_spans(across: vec2<f32>, down: vec2<f32>, size: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(
+        length(vec2<f32>(across.x, down.x)) * size.x,
+        length(vec2<f32>(across.y, down.y)) * size.y,
+    );
+}
+
 fn resamples(u: vec2<f32>, spans: vec2<f32>) -> bool {
     if (p.flags.w & 64u) != 0u {
         return false;
@@ -582,7 +589,7 @@ fn sample_shown(px: vec2<f32>) -> vec4<f32> {
             let at_uv = lens_uv(uv, aspect, lens);
             let at_across = lens_step(uv, across, aspect, lens);
             let at_down = lens_step(uv, down, aspect, lens);
-            let spans = vec2<f32>(length(at_across * size), length(at_down * size));
+            let spans = source_spans(at_across, at_down, size);
             let half = vec2<f32>(0.5) / size;
             let q = select(at_uv, clamp(at_uv, half, vec2<f32>(1.0) - half), lens != 0.0);
             c = textureSampleLevel(halved, bilinear, q, 0.0);
@@ -617,7 +624,7 @@ fn sample_shown(px: vec2<f32>) -> vec4<f32> {
     let at_uv = lens_uv(uv, aspect, lens);
     let at_across = lens_step(uv, across, aspect, lens);
     let at_down = lens_step(uv, down, aspect, lens);
-    let spans = vec2<f32>(length(at_across * size), length(at_down * size));
+    let src_spans = source_spans(at_across, at_down, size);
     file_alpha = opacity(at_uv);
     placed_share = cover;
     let a = placed_share * file_alpha;
@@ -625,9 +632,10 @@ fn sample_shown(px: vec2<f32>) -> vec4<f32> {
         let half = vec2<f32>(0.5) / size;
         return vec4<f32>(pixel(clamp(at_uv, half, vec2<f32>(1.0) - half)), a);
     }
-    if resamples(at_uv, spans) {
-        return vec4<f32>(sharp(at_uv, spans), a);
+    if resamples(at_uv, src_spans) {
+        return vec4<f32>(sharp(at_uv, src_spans), a);
     }
+    let spans = vec2<f32>(length(at_across * size), length(at_down * size));
     let taps = box_taps(spans);
     let half = vec2<f32>(0.5) / size;
     var sum = vec3<f32>(0.0);

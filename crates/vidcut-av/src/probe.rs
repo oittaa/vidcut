@@ -34,6 +34,8 @@ pub struct MediaInfo {
 pub struct VideoStreamInfo {
     pub index: usize,
     pub codec: String,
+    pub profile: Option<String>,
+    pub level: Option<i32>,
     pub width: u32,
     pub height: u32,
     pub sar: Ratio,
@@ -319,6 +321,7 @@ pub fn details(path: &Path) -> Result<vidcut_core::model::MediaDetails> {
                 .unwrap_or_default(),
             // SAFETY: a lookup of a static profile name.
             profile: c_name(unsafe { ffi::avcodec_profile_name(id.into(), raw.profile) }),
+            level: (raw.level >= 0).then_some(raw.level),
             bit_rate: rate(raw.bit_rate),
             language: tags.get("language").filter(|l| *l != "und").cloned(),
             tags,
@@ -464,6 +467,8 @@ fn probe_braw_media(path: &Path) -> Result<MediaInfo> {
         VideoStreamInfo {
             index: 0,
             codec: v.codec,
+            profile: v.profile,
+            level: v.level,
             width: v.width,
             height: v.height,
             sar: (v.sar[0], v.sar[1]),
@@ -619,6 +624,11 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
         match params.medium() {
             media::Type::Video if Some(stream.index()) == best_video => {
                 let raw = unsafe { &*params.as_ptr() };
+                // SAFETY: a lookup of a static profile name.
+                let profile = c_name(unsafe {
+                    ffmpeg::ffi::avcodec_profile_name(params.id().into(), raw.profile)
+                });
+                let level = (raw.level >= 0).then_some(raw.level);
                 let pix_fmt = ffmpeg::codec::context::Context::from_parameters(params.clone())
                     .and_then(|c| c.decoder().video())
                     .map(|d| d.format())
@@ -682,6 +692,8 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
                 video = Some(VideoStreamInfo {
                     index: stream.index(),
                     codec,
+                    profile,
+                    level,
                     width: raw.width as u32,
                     height: raw.height as u32,
                     sar: (raw.sample_aspect_ratio.num, raw.sample_aspect_ratio.den),

@@ -42,7 +42,8 @@ impl Workspace {
         if self.effects_page.page != Page::Edit && track != TrackRef::MAIN {
             return None;
         }
-        let (a, b) = gap_at(p.track(&r.track)?, scale.under(pos.x))?;
+        let t = p.track(&r.track).filter(|t| !t.locked)?;
+        let (a, b) = gap_at(t, scale.under(pos.x))?;
         Some((track, a, b))
     }
 
@@ -52,7 +53,7 @@ impl Workspace {
         let alone =
             sel.clips.is_empty() && sel.cues.is_empty() && self.timeline.lead_edit().is_none();
         let t = p.track(&track.id())?;
-        (alone && gap_at(t, a) == Some((a, b))).then_some((track, a, b))
+        (alone && !t.locked && gap_at(t, a) == Some((a, b))).then_some((track, a, b))
     }
 
     pub(super) fn paint_gap(
@@ -123,7 +124,7 @@ impl Workspace {
         let Some(p) = self.project() else {
             return false;
         };
-        let Some((_, a, b)) = self.selected_gap(p) else {
+        let Some((track, a, b)) = self.selected_gap(p) else {
             return false;
         };
         let edit = self.effects_page.page == Page::Edit;
@@ -133,7 +134,7 @@ impl Workspace {
         match self.effects_page.page {
             Page::Edit => self.send(
                 "edit.delete_range",
-                json!({ "range": format!("{a}f..{b}f"), "across": true }),
+                json!({ "range": format!("{a}f..{b}f"), "across": true, "track": track.id() }),
             ),
             _ => self.send("edit.close_gap", json!({ "at": format!("{a}f") })),
         }

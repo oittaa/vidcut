@@ -386,3 +386,29 @@ fn gui_timeline_viewer_background_round_trips_all_modes() {
         assert_eq!(out["params"]["viewer_background"], wire);
     }
 }
+
+#[test]
+fn comp_set_image_file_participates_in_paths_mut() {
+    let mut set = Request::from_parts(
+        "comp.set",
+        Some(serde_json::json!({
+            "clip": "c1",
+            "node": "Text1",
+            "image_file": "tex/clip.mp4"
+        })),
+    )
+    .unwrap();
+    let paths: Vec<PathBuf> = set.paths_mut().into_iter().map(|p| p.clone()).collect();
+    assert_eq!(paths, [PathBuf::from("tex/clip.mp4")]);
+
+    let mut clear = Request::from_parts(
+        "comp.set",
+        Some(serde_json::json!({
+            "clip": "c1",
+            "node": "Text1",
+            "image_file": ""
+        })),
+    )
+    .unwrap();
+    assert!(clear.paths_mut().is_empty());
+}

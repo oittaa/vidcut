@@ -466,6 +466,7 @@ impl Workspace {
             GuiPanel::Metadata => self.show_metadata_strip(true),
             GuiPanel::ClipInfo => self.open_clip_info(None),
             GuiPanel::ManageRenderCache => self.open_cache_manager(ctx),
+            GuiPanel::MediaStorage => self.open_media_storage(self.export_folder(), None),
             GuiPanel::Transform => self.show_picture_tool(PictureTool::Transform),
             GuiPanel::Crop => self.show_picture_tool(PictureTool::Crop),
             GuiPanel::DynamicZoom => self.show_picture_tool(PictureTool::DynamicZoom),
@@ -638,6 +639,16 @@ impl Workspace {
                 live::GuiChange::ShowStrokes(on) => self.effects_page.mask.hide_strokes = !on,
                 live::GuiChange::QueueJobs(jobs) => self.select_queue_jobs(jobs)?,
                 live::GuiChange::JobDetails(on) => self.export.job_details = on,
+                live::GuiChange::ShowAllProjects(on) => {
+                    self.export.show_all_projects = on;
+                    if on {
+                        self.export.refresh_wanted = true;
+                    }
+                }
+                live::GuiChange::ReviewBeforeUpload(on) => self.export.review_before_upload = on,
+                live::GuiChange::ApproveReview(job) => self.approve_review(job.as_deref())?,
+                live::GuiChange::RefreshQueue => self.export.refresh_wanted = true,
+                live::GuiChange::RevealJob(job) => self.reveal_queue_job(&job)?,
                 live::GuiChange::Clips(on) => self.export.hide_clips = !on,
                 live::GuiChange::ClipLabel(label) => self.export.clip_label = label,
                 live::GuiChange::EditJob(job) => self.set_edit_job(job)?,
@@ -767,6 +778,7 @@ impl Workspace {
             GuiPanel::Metadata => self.show_metadata_strip(false),
             GuiPanel::ClipInfo => self.clip_info.open = false,
             GuiPanel::ManageRenderCache => self.cache_manager.open = false,
+            GuiPanel::MediaStorage => self.export.media_storage = None,
             GuiPanel::Transform | GuiPanel::Crop | GuiPanel::DynamicZoom => {
                 let tool = match panel {
                     GuiPanel::Crop => PictureTool::Crop,
@@ -877,6 +889,7 @@ impl Workspace {
             (GuiPanel::Metadata, self.metadata_strip),
             (GuiPanel::ClipInfo, self.clip_info.open),
             (GuiPanel::ManageRenderCache, self.cache_manager.open),
+            (GuiPanel::MediaStorage, self.export.media_storage.is_some()),
             (GuiPanel::Transform, tool == Some(PictureTool::Transform)),
             (GuiPanel::Crop, tool == Some(PictureTool::Crop)),
             (
@@ -1008,6 +1021,23 @@ impl Workspace {
             hidden_overlay: (self.timeline.picture_grab.hidden()).and_then(Overlay::panel),
             jobs: self.export.selected.clone(),
             job_details: self.export.job_details,
+            show_all_projects: self.export.show_all_projects,
+            review_before_upload: self.export.review_before_upload,
+            pending_review: self
+                .export
+                .pending_review
+                .iter()
+                .map(|r| crate::live::PendingReview {
+                    job: r.job.clone(),
+                    title: r.title.clone(),
+                    outputs: r.outputs.clone(),
+                })
+                .collect(),
+            media_storage: self
+                .export
+                .media_storage
+                .as_ref()
+                .map(|m| m.selected.clone().unwrap_or_else(|| m.folder.clone())),
             clips: !self.export.hide_clips,
             clip_label: self.export.clip_label,
             edit_job: self.export.editing.clone(),
@@ -1948,6 +1978,19 @@ impl Workspace {
                     }
                 }
                 ui.separator();
+                let mark_clip = egui::Button::new("Mark Clip").shortcut_text(
+                    self.snap
+                        .bindings
+                        .first(Action::MarkClip)
+                        .unwrap_or_default(),
+                );
+                let has_project = self.snap.project.is_some()
+                    && self.effects_page.page != Page::Export
+                    && !self.active_tab_empty();
+                if ui.add_enabled(has_project, mark_clip).clicked() {
+                    self.mark_clip();
+                    ui.close();
+                }
                 self.create_subclip_button(ui);
                 ui.separator();
                 ui.menu_button("Add Flag", |ui| self.add_flag_menu(ui));
@@ -2531,10 +2574,31 @@ impl Workspace {
                     && self.timeline.lead_edit().is_some()
                     && let Some(e) = self
                         .shown_project()
-                        .and_then(|p| crate::gui::timeline::edit_at(&p, f))
+                        .and_then(|p| crate::gui::timeline::edit_at_on(&p, f, true))
                 {
                     self.timeline.set_edit(Some(e));
                 }
+            }
+        }
+        let gap_hop = [(Action::PreviousGap, true), (Action::NextGap, false)]
+            .into_iter()
+            .find(|(action, _)| fired.pressed(*action));
+        if let Some((_, prev)) = gap_hop
+            && id == PlayerId::Timeline
+            && self.effects_page.page != Page::Export
+            && !self.active_tab_empty()
+            && let Some(p) = self.shown_project()
+        {
+            let auto_select = self.effects_page.page == Page::Edit;
+            let gaps = vidcut_core::ops::gaps_on(&p, auto_select);
+            let at = self.drawn_playhead();
+            let target = if prev {
+                gaps.iter().rev().find(|&&(a, _)| a < at)
+            } else {
+                gaps.iter().find(|&&(a, _)| a > at)
+            };
+            if let Some(&(a, _)) = target {
+                self.seek(PlayerId::Timeline, a, false);
             }
         }
         if fired.pressed(Action::TimelineOrSource)
@@ -2561,6 +2625,9 @@ impl Workspace {
             if fired.pressed(go) {
                 self.go_to_mark(is_in);
             }
+        }
+        if self.timeline.silence.is_none() && fired.pressed(Action::MarkClip) {
+            self.mark_clip();
         }
         if fired.pressed(Action::ClearMarks) {
             self.clear_marks();
@@ -2873,10 +2940,11 @@ impl Workspace {
     }
 
     fn edit_points(&mut self, id: PlayerId) -> Vec<i64> {
+        let auto_select = self.effects_page.page == Page::Edit;
         match id {
             PlayerId::Timeline => self
                 .shown_project()
-                .map(|p| crate::gui::timeline::all_edit_points(&p))
+                .map(|p| crate::gui::timeline::edit_points_on(&p, auto_select))
                 .unwrap_or_default(),
             PlayerId::Source => match self.snap.viewer {
                 ViewerMode::SourceTape => {
@@ -2930,6 +2998,54 @@ impl Workspace {
             PlayerId::Timeline => self.project().map(|p| p.markers.as_slice()),
         };
         markers.into_iter().flatten().map(|k| k.at).collect()
+    }
+
+    pub(super) fn mark_clip(&self) {
+        if self.effects_page.page == Page::Export {
+            return;
+        }
+        if self.hover.is_none() && self.snap.viewer == ViewerMode::SourceTape {
+            return;
+        }
+        if self.hover.is_none() && self.snap.viewer_marks().is_some() {
+            let frames = self.snap.source.frames;
+            if frames > 0 {
+                self.set_viewer_marks(json!({ "in": 0, "out": frames }));
+            }
+            return;
+        }
+        let (media, frame) = self.mark_target();
+        match media {
+            Some(m) => {
+                let frames = self.clip_frames(&m);
+                if frames > 0 {
+                    self.send(
+                        "media.marks.set",
+                        json!({ "media": m, "in": 0, "out": frames }),
+                    );
+                }
+            }
+            None if self.active_tab_empty() => {}
+            None => {
+                let auto_select = self.effects_page.page == Page::Edit;
+                let Some(p) = self.project() else { return };
+                if vidcut_core::ops::mark_clip_span(p, frame, auto_select).is_none() {
+                    return;
+                }
+                let params = json!({ "at": frame, "auto_select": auto_select });
+                if matches!(self.effects_page.page, Page::Cut | Page::Edit)
+                    && self.render_mode() != vidcut_core::model::RenderRange::InOut
+                {
+                    let commands = json!([
+                        { "method": "marks.clip", "params": params },
+                        { "method": "timeline.set", "params": { "render": vidcut_core::model::RenderRange::InOut } },
+                    ]);
+                    self.send("apply", json!({ "commands": commands }));
+                } else {
+                    self.send("marks.clip", params);
+                }
+            }
+        }
     }
 
     pub(super) fn mark(&self, is_in: bool) {
@@ -3170,7 +3286,12 @@ impl Workspace {
         {
             self.send(
                 "edit.delete_range",
-                json!({ "range": format!("{a}f..{b}f"), "lift": lift, "across": edit }),
+                json!({
+                    "range": format!("{a}f..{b}f"),
+                    "lift": lift,
+                    "across": edit,
+                    "auto_select": edit,
+                }),
             );
         } else {
             self.delete_selected(lift, edit);
