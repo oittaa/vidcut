@@ -137,6 +137,7 @@ actions! {
     JumpForward "jump_forward",
     JumpBack "jump_back",
     TimelineOrSource "timeline_or_source",
+    SourceTimeline "source_timeline",
     AudioScrubbing "audio_scrubbing",
     Loop "loop",
     Skim "skim",
@@ -1217,6 +1218,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Some(
             "The viewer shows one thing at a time: the timeline, or the source you pick clips \
              from. {timeline_or_source} switches to the one you looked at last.",
+        ),
+    ),
+    own(
+        Play,
+        Action::SourceTimeline,
+        &["Alt+Q"],
+        "Source timeline view",
+        Some(
+            "On the Edit page, shows or hides the read-only timeline for the timeline loaded in \
+             the Source Viewer.",
         ),
     ),
     own(

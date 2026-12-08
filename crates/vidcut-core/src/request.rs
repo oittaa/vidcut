@@ -797,16 +797,20 @@ pub enum Request {
     /// Set a media item's source In and/or Out (I/O in a source viewer or over
     /// a pool thumbnail). Source time, `out` exclusive. Edits without a `range`
     /// use these marks. With `compound`, the marks of a compound clip of the
-    /// Media tab: the In and Out of its own timeline. Without `part`, the
-    /// mark is for the video and the audio.
+    /// Media tab: the In and Out of its own timeline. With `timeline`, the
+    /// In and Out of that timeline. Without `part`, the mark is for the video
+    /// and the audio.
     #[serde(rename = "media.marks.set")]
     MediaMarksSet {
-        /// Media id (`m1`). Omitted when `compound` is set.
+        /// Media id (`m1`). Omitted when `compound` or `timeline` is set.
         #[serde(default)]
         media: String,
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// A timeline of the project, by id or name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
         /// A split mark: the In or Out of the video or of the audio only
         /// (Mark Split).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -849,15 +853,18 @@ pub enum Request {
         color: Option<String>,
     },
     /// Clear a media item's source In and Out, or those of a compound clip
-    /// of the Media tab.
+    /// of the Media tab, or of a timeline.
     #[serde(rename = "media.marks.clear")]
     MediaMarksClear {
-        /// Media id (`m1`). Omitted when `compound` is set.
+        /// Media id (`m1`). Omitted when `compound` or `timeline` is set.
         #[serde(default)]
         media: String,
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// A timeline of the project, by id or name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
         /// Clear only the video In and Out, or only the audio In and Out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part: Option<MarkPart>,
@@ -2222,6 +2229,8 @@ pub enum Request {
     /// unlocked tracks in that range (Copy in the Transcription window).
     /// With `cues` instead (`q3`, or `S1@15s`): those cues with their
     /// subtitle tracks, as `cues`.
+    /// With `timeline`, copies from that project timeline (id or name)
+    /// without switching the open timeline.
     #[serde(rename = "edit.copy")]
     EditCopy {
         #[serde(default)]
@@ -2230,6 +2239,8 @@ pub enum Request {
         range: Option<RangeSpec>,
         #[serde(default)]
         cues: Option<OneOrMany<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
     },
     /// Cut clips (Ctrl+X): copy, then delete them as `edit.delete` does. When
     /// the ripple moves the playhead, returns the new `playhead`. With
@@ -2312,6 +2323,10 @@ pub enum Request {
         /// frames are counted again by time. Default: this timeline's rate.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fps: Option<Rational>,
+        /// Keep each clip on the track named in `clips` instead of moving it to
+        /// an Auto Select track.
+        #[serde(default)]
+        exact_tracks: bool,
     },
 
     /// The tracks, with their header and mixer settings and how many clips
@@ -2340,6 +2355,11 @@ pub enum Request {
         #[serde(default)]
         force: bool,
     },
+    /// Move a track to another track's position of the same kind (`V2` to
+    /// `V1`, `A3` to `A1`, or `S2` to `S1`). Track numbers stay fixed and
+    /// take the moved tracks' clips and settings.
+    #[serde(rename = "track.move")]
+    TrackMove { track: String, to: String },
     /// Track header toggles (lock, mute, video on or off, render cache, Sync Lock, Auto Select, Position Lock),
     /// the color, the track type and the mixer (solo, volume in dB, Voice Isolation, Dialogue Leveler, ducking, Dynamics, equalizer, pan).
     /// Only an audio track takes the sound settings and a type. A subtitle track (`S1`) takes
@@ -2504,6 +2524,13 @@ pub enum Request {
         /// delete with `across` lifts.
         #[serde(default)]
         position_lock: Option<bool>,
+        /// Monitor: show this audio track in the Monitor source list.
+        #[serde(default)]
+        monitor: Option<bool>,
+        /// Automatic Delay Compensation: align latency of this audio track's
+        /// inserts in playback and export.
+        #[serde(default)]
+        adc: Option<bool>,
         /// A subtitle track's cues show in the viewer. Showing one hides the
         /// others.
         #[serde(default)]
@@ -3563,9 +3590,9 @@ pub enum Request {
     },
     /// The Edit Index: a row for each clip and each transition of the
     /// timeline, in the order of their numbers. A clip of the Thumbnail
-    /// timeline has its number there. The other rows count on from the last
-    /// of those numbers, in the order of their Record In. With `out`, the
-    /// rows also go to a .csv file, or to a .txt file with tabs.
+    /// The rows of the Edit Index: clips and transitions ordered by Record In,
+    /// with video tracks before audio tracks. With `out`, the rows also go to
+    /// a .csv file, or to a .txt file with tabs.
     #[serde(rename = "timeline.index")]
     TimelineIndex {
         /// The rows to give. Left out: all.
@@ -3580,16 +3607,69 @@ pub enum Request {
         /// The columns of the file, in their order. Left out: all.
         #[serde(default)]
         columns: Vec<IndexColumn>,
+        /// A saved Edit Index column layout name to use for `out` instead of
+        /// `columns`.
+        #[serde(default)]
+        layout: Option<String>,
         /// Replace `out` when it exists.
         #[serde(default)]
         overwrite: bool,
     },
-    /// The timeline's markers, or with `media` that source clip's.
+    /// Saved Edit Index column layouts and the active layout name.
+    #[serde(rename = "index.layouts.list")]
+    IndexLayoutsList {},
+    /// Save an Edit Index column layout in preferences and make it active.
+    #[serde(rename = "index.layouts.save")]
+    IndexLayoutsSave {
+        name: String,
+        columns: Vec<IndexColumn>,
+        #[serde(default)]
+        widths: Vec<f32>,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Recall a saved Edit Index column layout, or pass null to restore the
+    /// default layout.
+    #[serde(rename = "index.layouts.use")]
+    IndexLayoutsUse {
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Delete a saved Edit Index column layout from preferences.
+    #[serde(rename = "index.layouts.delete")]
+    IndexLayoutsDelete { name: String },
+    /// The timeline's markers, or with `media` that source clip's, or with
+    /// `clip` that timeline clip's, or with `all` the Markers Index rows
+    /// combining timeline and clip markers.
     #[serde(rename = "markers.list")]
     MarkersList {
         /// A pool item: its markers, at its source frames.
         #[serde(default)]
         media: Option<String>,
+        /// A timeline clip: its clip and source markers in its shown range.
+        #[serde(default)]
+        clip: Option<String>,
+        /// Include timeline and clip markers as Markers Index rows.
+        #[serde(default)]
+        all: bool,
+        /// Filter markers by color.
+        #[serde(default)]
+        color: Option<String>,
+    },
+    /// Export timeline and clip markers to a PDF Markers Report.
+    #[serde(rename = "markers.export")]
+    MarkersExport {
+        /// Output `.pdf` path.
+        out: PathBuf,
+        /// Only markers of this color. Left out: all colors.
+        #[serde(default)]
+        color: Option<String>,
+        /// Include clip and source markers shown on the timeline. Default on.
+        #[serde(default = "yes")]
+        clips: bool,
+        /// Replace `out` when it exists.
+        #[serde(default)]
+        overwrite: bool,
     },
     #[serde(rename = "markers.add")]
     MarkersAdd {
@@ -3597,6 +3677,10 @@ pub enum Request {
         /// its source frame. Default: the timeline.
         #[serde(default)]
         media: Option<String>,
+        /// A timeline clip: the marker goes on this clip, and `at` is its
+        /// frame on the timeline (within the clip's range).
+        #[serde(default)]
+        clip: Option<String>,
         at: TimeSpec,
         #[serde(default)]
         name: String,
@@ -3604,6 +3688,9 @@ pub enum Request {
         color: Option<String>,
         #[serde(default)]
         note: String,
+        /// Keywords attached to this marker.
+        #[serde(default)]
+        keywords: Vec<String>,
         /// Its length (`25f`, `1s`); one frame by default. The timeline
         /// shows it as a point; OTIO files keep it (spec D40).
         #[serde(default)]
@@ -3611,7 +3698,7 @@ pub enum Request {
     },
     #[serde(rename = "markers.move")]
     MarkersMove { marker: String, to: TimeSpec },
-    /// Change a marker's name, color, note or length (M on a marker).
+    /// Change a marker's name, color, note, keywords or length (M on a marker).
     #[serde(rename = "markers.set")]
     MarkersSet {
         marker: String,
@@ -3621,6 +3708,8 @@ pub enum Request {
         color: Option<String>,
         #[serde(default)]
         note: Option<String>,
+        #[serde(default)]
+        keywords: Option<Vec<String>>,
         /// Its length (`25f`, `1s`).
         #[serde(default)]
         duration: Option<TimeSpec>,
@@ -6935,11 +7024,12 @@ pub enum Request {
     ViewerFrame { mode: ViewerFrame },
     /// Open a media item in the viewer as Source Clip, optionally at a source
     /// time. With `generator`, open that generator as a source of 5 s. With
-    /// `compound`, open a compound clip of the Media tab. With `clip`, open
-    /// the file of a timeline clip. The timeline does not change.
+    /// `compound`, open a compound clip of the Media tab. With `timeline`,
+    /// open a project timeline in the Source Viewer. With `clip`, open
+    /// the file of a timeline clip. The open timeline does not change.
     #[serde(rename = "viewer.load")]
     ViewerLoad {
-        /// Media id (`m1`). Omitted when `generator`, `compound` or `clip` is set.
+        /// Media id (`m1`). Omitted when `generator`, `compound`, `timeline` or `clip` is set.
         #[serde(default)]
         media: String,
         /// A timeline clip: an id (`c3`), or the clip under a frame of a track
@@ -6953,6 +7043,9 @@ pub enum Request {
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// A project timeline, by id or name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
         /// The generator to open instead of a media item. The settings below
         /// go with it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7633,6 +7726,24 @@ pub enum Request {
     /// between runs. Answers what `gui.state` does.
     #[serde(rename = "gui.timeline")]
     GuiTimeline(TimelineOptions),
+    /// Manage stacked timeline panes, tabs and the read-only Source Timeline
+    /// pane on the Edit page. Answers what `gui.state` does.
+    #[serde(rename = "gui.stacked_timelines")]
+    GuiStackedTimelines {
+        action: StackedTimelineAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_pane: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_tab: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<bool>,
+    },
     /// How many seconds the Audio Track mode of the Source Viewer shows
     /// around the playhead: 0.5, 1, 2, 5, 10, 30 or 60. Answers what
     /// `gui.state` does.
@@ -9849,6 +9960,9 @@ patch_struct! {
         waveforms: bool,
         /// Display Subtitle Tracks: the Edit page shows the subtitle tracks.
         subtitle_tracks: bool,
+        /// Display Stacked Timelines: the Edit page shows timeline tabs and
+        /// stacked timeline panes.
+        stacked_timelines: bool,
         /// The height of each video track of the open timeline on the Edit
         /// page, 22 to 300 points. It also sets the tracks with a height of
         /// their own. Each timeline keeps its own heights.
@@ -9912,6 +10026,32 @@ patch_struct! {
         #[serde(default)]
         track_heights: BTreeMap<String, f32>,
     }
+}
+
+/// What `gui.stacked_timelines` does with the stacked timeline panes and tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StackedTimelineAction {
+    /// Add an empty tab to `pane` (default: active pane) and select it.
+    AddTab,
+    /// Open `timeline` (id or name) in `tab` of `pane`, or focus/add a tab for it.
+    OpenTab,
+    /// Make `pane` (and optionally `tab`) the active timeline pane.
+    Activate,
+    /// Close `tab` (default: active tab) in `pane` (default: active pane).
+    CloseTab,
+    /// Close every other tab in `pane` (default: active pane) besides `tab`.
+    CloseOthers,
+    /// Move `tab` of `pane` to `to_pane` at `to_tab`.
+    MoveTab,
+    /// Add a new stacked timeline pane below, optionally opening `timeline`.
+    AddPane,
+    /// Close `pane` (default: active pane) when more than one pane is open.
+    ClosePane,
+    /// Show the timeline's bin in the Media Pool and highlight it.
+    FindInPool,
+    /// Show, hide or toggle the read-only Source Timeline pane (Alt+Q).
+    SourceTimeline,
 }
 
 /// How a video clip of the timeline shows its pictures.
@@ -10259,6 +10399,12 @@ pub enum IndexFilter {
     Video,
     /// The clips and the transitions of the audio tracks.
     Audio,
+    /// The clips whose media has a flag of this color. Left out: a flag of
+    /// any color.
+    Flags {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+    },
     /// The clips with a marker of this color in the part of their media
     /// that they show. Left out: a marker of any color.
     Markers {
@@ -10322,10 +10468,12 @@ pub enum IndexColumn {
     /// The notes of the markers in the clip: those of its media, then
     /// those of the timeline.
     Notes,
+    /// The keywords of the markers in the clip.
+    MarkerKeywords,
 }
 
 impl IndexColumn {
-    pub const ALL: [IndexColumn; 18] = [
+    pub const ALL: [IndexColumn; 19] = [
         IndexColumn::Number,
         IndexColumn::Track,
         IndexColumn::Kind,
@@ -10344,6 +10492,7 @@ impl IndexColumn {
         IndexColumn::Resolution,
         IndexColumn::Color,
         IndexColumn::Notes,
+        IndexColumn::MarkerKeywords,
     ];
 
     pub fn title(self) -> &'static str {
@@ -10366,6 +10515,7 @@ impl IndexColumn {
             IndexColumn::Resolution => "Resolution",
             IndexColumn::Color => "Color",
             IndexColumn::Notes => "Notes",
+            IndexColumn::MarkerKeywords => "Marker Keywords",
         }
     }
 }
@@ -12873,6 +13023,7 @@ impl Request {
                 | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)
+                | Self::GuiStackedTimelines { .. }
                 | Self::GuiAudioZoom { .. }
                 | Self::GuiWorkspace { .. }
                 | Self::GuiTrimEditor { .. }
@@ -12927,6 +13078,10 @@ impl Request {
                 | Self::KeysDelete { .. }
                 | Self::KeysExport { .. }
                 | Self::KeysImport { .. }
+                | Self::IndexLayoutsList {}
+                | Self::IndexLayoutsSave { .. }
+                | Self::IndexLayoutsUse { .. }
+                | Self::IndexLayoutsDelete { .. }
                 | Self::ServicesSetKey { .. }
                 | Self::ServicesRemoveKey { .. }
                 | Self::CacheList {}
@@ -12978,7 +13133,12 @@ impl Request {
                     | Self::ColorGroupGet {}
                     | Self::GalleryMemoryList {}
                     | Self::MarkersList { .. }
+                    | Self::MarkersExport { .. }
                     | Self::TimelineIndex { .. }
+                    | Self::IndexLayoutsList {}
+                    | Self::IndexLayoutsSave { .. }
+                    | Self::IndexLayoutsUse { .. }
+                    | Self::IndexLayoutsDelete { .. }
                     | Self::SubtitlesList { .. }
                     | Self::TitlesList { .. }
                     | Self::GeneratorsList { .. }
@@ -13075,6 +13235,7 @@ impl Request {
             | Self::SubtitlesExport { out: path, .. } => vec![path],
             Self::SubtitlesImport { path, .. } => path.iter_mut().collect(),
             Self::TimelineIndex { out, .. } => out.iter_mut().collect(),
+            Self::MarkersExport { out, .. } => vec![out],
             Self::CacheClear { projects } => projects.iter_mut().collect(),
             Self::SubtitlesTranscribe { speech, .. }
             | Self::AnalyzeWords { speech, .. }

@@ -2356,6 +2356,7 @@ mod tests {
             camera_raw: None,
             rendered: false,
             grade_modified: None,
+            markers: Vec::new(),
         }
     }
 
