@@ -1,6 +1,7 @@
 use crate::model::{
-    Background, ColorType, Composition, Effect, EffectType, FilterMethod, Merge, MergeEdges, Node,
-    Pattern, ShadingElement, SortBy, Tool, Tracker, TrackerMerge, TrackerOperation,
+    Background, ColorType, Composition, Effect, EffectType, FilterMethod, ImageSource, Merge,
+    MergeEdges, Node, Pattern, ShadingElement, SortBy, Tool, Tracker, TrackerMerge,
+    TrackerOperation,
 };
 use crate::request::NodeInput;
 
@@ -1139,15 +1140,26 @@ pub fn composed(
             }
             Tool::TextPlus(t) => {
                 let mut stack = None;
-                let imaged = |e: &ShadingElement| e.coloring() == ColorType::Image;
+                let tool_imaged = |e: &ShadingElement| e.uses_tool_image();
                 let pictured = |e: &ShadingElement| {
                     let k = usize::from(e.element).checked_sub(1)?;
                     came.get(k).copied().flatten()
                 };
                 let drawn: Vec<ShadingElement> = (t.drawn().into_iter())
                     .map(|mut e| {
-                        if imaged(&e) && pictured(&e).is_none() {
-                            e.color_type = None;
+                        if e.coloring() == ColorType::Image {
+                            match e.source() {
+                                ImageSource::Tool if pictured(&e).is_none() => {
+                                    e.color_type = None;
+                                }
+                                ImageSource::Clip if e.file().is_none() => {
+                                    e.color_type = None;
+                                }
+                                ImageSource::Clip => {
+                                    e.clip_offset = Some(e.offset_frame().saturating_add(frame));
+                                }
+                                ImageSource::Tool | ImageSource::Brush => {}
+                            }
                         }
                         e
                     })
@@ -1159,8 +1171,8 @@ pub fn composed(
                 for elements in groups {
                     let to = regs.taken();
                     let text = (**t).clone();
-                    let images: Vec<bool> = elements.iter().map(imaged).collect();
-                    let from = (elements.iter().filter(|e| imaged(e)))
+                    let images: Vec<bool> = elements.iter().map(tool_imaged).collect();
+                    let from = (elements.iter().filter(|e| tool_imaged(e)))
                         .filter_map(pictured)
                         .collect();
                     stages.push(Stage {

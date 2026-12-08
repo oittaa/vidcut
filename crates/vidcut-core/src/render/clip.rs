@@ -146,6 +146,7 @@ fn alone(
     plan.buses.clear();
     plan.bus = 0;
     plan.colors = timeline_colors(p);
+    super::plan::tag_text_clip_colors(&mut plan.video, plan.colors);
     plan.output_colors = output_colors(p);
     plan.resize_filter = p.resize_filter();
     Ok(plan)
@@ -213,6 +214,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
         g.map_key_frames(|f| r.frame(f));
     }
     plan.colors = timeline_colors(p);
+    super::plan::tag_text_clip_colors(&mut plan.video, plan.colors);
     plan.output_colors = output_colors(p);
     plan.resize_filter = p.resize_filter();
     plan.fields = fields;
@@ -272,6 +274,7 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
         .push(clip);
     let mut plan = flatten(&alone, a, b)?;
     plan.colors = timeline_colors(p);
+    super::plan::tag_text_clip_colors(&mut plan.video, plan.colors);
     plan.output_colors = output_colors(p);
     plan.resize_filter = p.resize_filter();
     plan.timeline_grade = None;

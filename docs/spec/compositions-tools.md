@@ -29,7 +29,18 @@ The controls:
 - Two menus set the family and the face of the font (p. 2383).
 - Color sets the fill color of the text (p. 2383). It is the color of shading element 1.
 - The size is relative to the width of the picture (p. 2383).
-- The Text tab has Tracking, Line Spacing, V Anchor, V Justify, H Anchor and H Justify (pp. 2383–2384).
+- The Text tab has Tracking, Line Spacing, V Anchor, V Justify, H Anchor, H Justify and Tab Stops (pp. 2383–2385).
+  - Tab inserts a tab character in Styled Text and in the viewer edit.
+  - A Text+ takes up to 8 tab stops. Each stop has a Position in picture widths from Center and an Alignment: Left, Center or Right.
+  - A new tab stop k starts at 0.125 × k from Center.
+  - With tab stops set, the k-th tab character on a line aligns the text after it to the k-th stop.
+  - The untabbed text before the first tab stays anchored on Center by H Anchor.
+  - Left puts the start of that text on the stop. Center puts its middle there. Right puts its end there.
+  - With all 8 stops set, a 9th or later tab character on the line clamps to the 8th stop.
+  - With fewer than 8 stops set, an extra tab character advances by the default tab width.
+  - With no tab stops set, a tab character advances by the default tab width.
+  - In a Text Box with Wrap to Text Box on, tab characters collapse to zero width and lines wrap to the box.
+  - With Wrap to Text Box off, tab stops apply inside a Text Box.
 - The Layout tab has Type, Center, Center Z, Size, Perspective, Rotation and Angle X, Y and Z (p. 2387). A Text Box also has Wrap to Text Box, Clip to Text Box, Width and Height.
 - A Circle also has Width and Fit Characters.
 - A Path also has Position on Path (p. 2387).
@@ -318,8 +329,14 @@ The shading elements:
   - At Mapping Level Character, a mark with no advance takes the box of the character that it joins.
   - A border at Mapping Level Word or Line takes its own box, also at another Level. At Full Image it takes the picture.
   - The stops have no keyframes, and the bar has no Interpolation Space.
-- An image fills the element with the picture of the node on its Color Image input (p. 2392). Image Source Tool is the usual source.
-  - The other sources, Clip and Brush, are not in vidcut ([todo](../todo/title-nodes.md)).
+- An image fills the element with the picture of its Image Source (pp. 2391–2392). Image Source Tool is the usual source.
+  - Tool takes the picture of the node on the element's Color Image input.
+  - Clip reads a still image or video file from disk.
+  - vidcut calls the path Clip File and adds Clip Offset and Clip Extend. Clip Offset adds a frame offset to the composition frame.
+  - Clip Extend sets what shows outside a clip's frame range: Hold (usual), Loop, Ping Pong or Black.
+  - Brush fills the element with a built-in brush picture.
+  - vidcut draws 9 procedural brush pictures tinted by Color: Soft Circle, Circle, Square, Horizontal, Vertical, Cross, Checker, Stripes and Rings.
+  - vidcut shows the Color Image input of an element when its Image Source is Tool or a node is on it.
   - Mapping Level sets the box, as for a gradient.
   - Shading Mapping Maintain Aspect is the usual mapping. The picture is then as high as the box, and it keeps its aspect.
   - The picture is centered on the middle of the box.
@@ -337,7 +354,7 @@ The shading elements:
   - With a picture of small text, Area takes the mean of a box of the picture. The box has the sides of the picture.
   - The box holds the picture under one pixel of the text. The pixel is 1920/1080 times as high as it is wide ([gotchas](../gotchas.md#resolves-fusion-page)).
   - With the Four Corner Background, Area gives the pixels of Pixel ([gotchas](../gotchas.md#resolves-fusion-page)).
-  - With no node on the input, the element draws in its Color.
+  - With no node on a Tool input, or no readable file on a Clip source, the element draws in its Color.
   - With Apply Softness to Fill Color on, Softness blurs the colors with the alpha.
   - With it off, the sharp colors of the picture show under the blurred alpha.
   - Resolve stretches the picture by 1919/1918 ([gotchas](../gotchas.md#resolves-fusion-page)).

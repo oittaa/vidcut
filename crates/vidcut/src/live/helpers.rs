@@ -592,6 +592,7 @@ pub(super) fn patch_preview_plan(
                     from += frames;
                 }
             }
+            render::tag_text_clip_colors(&mut patch, base.plan.colors);
             let patch = post(patch, base.plan.colors);
             let mut plan = base.plan.clone();
             plan.video = render::patch_video(&base.plan.video, (lo, hi), patch);

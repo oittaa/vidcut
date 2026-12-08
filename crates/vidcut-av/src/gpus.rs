@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
@@ -86,6 +87,15 @@ pub fn automatic() -> Option<Gpu> {
 }
 
 static CHOSEN: Mutex<String> = Mutex::new(String::new());
+static DECODING: AtomicBool = AtomicBool::new(true);
+
+pub fn set_decoding(enabled: bool) {
+    DECODING.store(enabled, Ordering::Relaxed);
+}
+
+pub fn decoding() -> bool {
+    DECODING.load(Ordering::Relaxed)
+}
 
 pub fn choose(id: &str) {
     let mut chosen = CHOSEN.lock().unwrap_or_else(|e| e.into_inner());

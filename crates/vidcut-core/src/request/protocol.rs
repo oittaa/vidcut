@@ -520,6 +520,11 @@ impl Request {
                 .chain(set.scopes_lut.iter_mut())
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect(),
+            Self::CompSet { change, .. } => change
+                .image_file
+                .iter_mut()
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect(),
             _ => Vec::new(),
         }
     }
