@@ -198,11 +198,119 @@ fn separable_resample_skips_unscaled_whole_pixel_rect() {
 }
 
 #[test]
-fn separable_resample_rejects_odd_mip_dimensions() {
+fn separable_resample_accepts_odd_mip_dimensions() {
     let level = vidcut_core::place::Level::centered((1921, 1081), (192, 108));
     let how = (super::super::RESIZE | super::super::WIDENS, 4, 0, false);
-    let spec = super::ResampleSpec::of_level(&level, (1921, 1081), [0, 0, 192, 108], how, 8192);
-    assert!(spec.is_none());
+    let spec = super::ResampleSpec::of_level(&level, (1921, 1081), [0, 0, 192, 108], how, 8192)
+        .expect("odd mip spec");
+    assert_eq!(
+        (spec.origin, spec.dst, spec.swapped, spec.plan()),
+        (
+            [0, 0],
+            (192, 108),
+            false,
+            super::ResamplePlan::XFirst((192, 540))
+        )
+    );
+}
+
+#[test]
+fn separable_resample_accepts_quarter_turn_levels() {
+    let mut level = vidcut_core::place::Level::centered((400, 200), (200, 400));
+    level.back = [0.0, 1.0 / 400.0, 0.0, -1.0 / 200.0, 0.0, 1.0, 0.0, 0.0];
+    let how = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
+    assert!(
+        super::ResampleSpec::of_level(&level, (400, 200), [0, 0, 200, 400], how, 8192).is_none()
+    );
+    let mut shifted = level;
+    shifted.back[2] = 0.25 / 400.0;
+    let shift = super::ResampleSpec::of_level(&shifted, (400, 200), [0, 0, 200, 400], how, 8192)
+        .expect("shifted quarter-turn spec");
+    assert_eq!(
+        (shift.origin, shift.dst, shift.swapped, shift.plan()),
+        ([0, 0], (200, 400), true, super::ResamplePlan::SingleY)
+    );
+    let mut scaled = level;
+    scaled.back = [0.0, -1.0 / 200.0, 1.0, 1.0 / 100.0, 0.0, 0.0, 0.0, 0.0];
+    let down = super::ResampleSpec::of_level(&scaled, (400, 200), [0, 0, 100, 200], how, 8192)
+        .expect("scaled quarter-turn spec");
+    assert_eq!(
+        (down.origin, down.dst, down.swapped, down.spans),
+        ([0, 0], (100, 200), true, [2.0, 2.0])
+    );
+}
+
+#[test]
+fn separable_resample_picks_single_pass_and_smaller_intermediate() {
+    use vidcut_core::model::ResizeFilter;
+
+    let sharper = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
+    let single_x = super::ResampleSpec::of_rect(
+        [0.0, 0.0, 1920.0, 1080.0],
+        (1440, 1080),
+        (1920, 1080),
+        sharper,
+        8192,
+    )
+    .expect("single_x");
+    let single_y = super::ResampleSpec::of_rect(
+        [0.0, 0.0, 1920.0, 540.0],
+        (1920, 1080),
+        (1920, 540),
+        sharper,
+        8192,
+    )
+    .expect("single_y");
+    let box_up = super::ResampleSpec::of_rect(
+        [0.0, 0.0, 3840.0, 2160.0],
+        (1920, 1080),
+        (3840, 2160),
+        (
+            super::super::filter_kernel(ResizeFilter::Box) | super::super::WIDENS,
+            0,
+            0,
+            false,
+        ),
+        8192,
+    )
+    .expect("box_up");
+    let y_first = super::ResampleSpec::of_rect(
+        [0.0, 0.0, 3840.0, 540.0],
+        (1920, 1080),
+        (3840, 540),
+        sharper,
+        8192,
+    )
+    .expect("y_first");
+    let smoother = super::ResampleSpec::of_rect(
+        [0.0, 0.0, 1920.0, 1080.0],
+        (1440, 1080),
+        (1920, 1080),
+        (
+            super::super::filter_kernel(ResizeFilter::Smoother) | super::super::WIDENS,
+            0,
+            0,
+            false,
+        ),
+        8192,
+    )
+    .expect("smoother");
+    assert_eq!(
+        (
+            single_x.plan(),
+            single_y.plan(),
+            box_up.plan(),
+            y_first.plan(),
+            smoother.plan(),
+        ),
+        (
+            super::ResamplePlan::SingleX,
+            super::ResamplePlan::SingleY,
+            super::ResamplePlan::SingleX,
+            super::ResamplePlan::YFirst((1920, 540)),
+            super::ResamplePlan::YFirst((1440, 1080)),
+        )
+    );
 }
 
 #[test]
@@ -447,6 +555,36 @@ fn merge_columns_enables_two_pass_for_canvas_and_axis_aligned_fold_chain() {
         ..aligned_fold
     };
     assert_eq!(super::merge_columns(&tilted_fold, (512, 256)), None);
+}
+
+#[test]
+fn merge_columns_enables_separable_upscale_and_rows_for_turned_merge() {
+    let make = |size: f64, angle: f64, filter: FilterMethod| {
+        let merge = Merge {
+            size: Some(size),
+            angle: Some(angle),
+            filter_method: Some(filter),
+            ..Merge::default()
+        };
+        Merging::of(&merge, 1.0, (512.0, 256.0), Masks::default())
+    };
+    let sinc_up = make(2.0, 0.0, FilterMethod::Sinc);
+    let linear_up = make(2.0, 0.0, FilterMethod::Linear);
+    let box_up = make(2.0, 0.0, FilterMethod::Box);
+    let gauss_one = make(1.0, 0.0, FilterMethod::Gaussian);
+    let turned = make(2.0, 15.0, FilterMethod::Sinc);
+    assert_eq!(
+        (
+            super::merge_columns(&sinc_up, (512, 256)),
+            super::merge_rows(&sinc_up, (512, 256)),
+            super::merge_columns(&linear_up, (512, 256)),
+            super::merge_columns(&box_up, (512, 256)),
+            super::merge_columns(&gauss_one, (512, 256)),
+            super::merge_columns(&turned, (512, 256)).is_some(),
+            super::merge_rows(&turned, (512, 256)).is_some(),
+        ),
+        (Some((0, 512)), None, None, None, Some((0, 512)), true, true,)
+    );
 }
 
 #[test]

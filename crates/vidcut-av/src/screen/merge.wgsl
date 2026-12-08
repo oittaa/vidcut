@@ -260,6 +260,34 @@ fn fs_merge_across(in: Out) -> @location(0) vec4<f32> {
     return merge_along(found.x, vec2<i32>(span[0].x, span[1].x), wide.x, row, false);
 }
 
+@fragment
+fn fs_merge_down(in: Out) -> @location(0) vec4<f32> {
+    let at = vec2<f32>(0.5, in.position.y + merging.fold_info.w);
+    let found = merge_map(at);
+    if merging.x.w < 0.5 || found.z < 0.5 {
+        return vec4<f32>(0.0);
+    }
+    let column = i32(in.position.x);
+    let size = vec2<i32>(textureDimensions(merge_front));
+    if column < 0 || column >= size.x {
+        return vec4<f32>(0.0);
+    }
+    let kernel = i32(merging.more.y);
+    let wide = max(merge_wide(at, found.xy), vec2<f32>(1.0));
+    let span = merge_span(found.xy, wide, kernel);
+    let down = vec2<i32>(column, 0);
+    return merge_along(found.y, vec2<i32>(span[0].y, span[1].y), wide.y, down, true);
+}
+
+fn merge_down_at(at: vec2<f32>) -> vec4<f32> {
+    let p = vec2<i32>(floor(at)) - vec2<i32>(i32(merging.mask_y.w), i32(merging.fold_info.w));
+    let size = vec2<i32>(textureDimensions(merge_front));
+    if any(p < vec2<i32>(0)) || any(p >= size) {
+        return vec4<f32>(0.0);
+    }
+    return textureLoad(merge_front, p, 0);
+}
+
 fn merge_filtered(q: vec2<f32>, size: vec2<i32>, edges: i32, wide: vec2<f32>) -> vec4<f32> {
     let kernel = i32(merging.more.y);
     let window = i32(merging.more.z);
@@ -447,6 +475,13 @@ fn merge_fore(at: vec2<f32>) -> vec4<f32> {
     let t = p - g;
     if i32(merging.more.y) == 0 {
         return merge_read(g + select(vec2<f32>(0.0), vec2<f32>(1.0), t >= vec2<f32>(0.5)));
+    }
+    if merging.turn_y.w > 1.5 {
+        let a = merge_down_at(g);
+        let b = merge_down_at(g + vec2<f32>(1.0, 0.0));
+        let c = merge_down_at(g + vec2<f32>(0.0, 1.0));
+        let d = merge_down_at(g + vec2<f32>(1.0, 1.0));
+        return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
     }
     let a = merge_read(g);
     let b = merge_read(g + vec2<f32>(1.0, 0.0));

@@ -662,3 +662,102 @@ fn merge_sinc_size_0_05_non_separable_2d_path_evaluates_full_160px_kernel_on_gpu
         );
     }
 }
+
+#[test]
+#[ignore]
+fn merge_separable_upscale_and_turned_kaiser_match_2d_reference_on_gpu() {
+    let _guard = offscreen_test_lock();
+    let Ok(on) = super::super::offscreen() else {
+        return;
+    };
+    let pattern = || {
+        let mut f =
+            crate::ffmpeg::frame::Video::new(crate::ffmpeg::format::Pixel::GBRAPF32LE, 32, 32);
+        crate::screen::held::tag(&mut f, vidcut_core::model::TimelineSpace::Sdr);
+        for (plane, ch) in [(0, 1), (1, 2), (2, 0), (3, 3)] {
+            let stride = f.stride(plane);
+            let data = f.data_mut(plane);
+            for y in 0..32usize {
+                let row = &mut data[y * stride..y * stride + 32 * 4];
+                for x in 0..32usize {
+                    let v = match ch {
+                        0 => {
+                            if x >= 16 {
+                                1.0f32
+                            } else {
+                                0.0
+                            }
+                        }
+                        1 => {
+                            if y >= 16 {
+                                1.0f32
+                            } else {
+                                0.0
+                            }
+                        }
+                        2 => ((x + y) as f32) / 62.0,
+                        _ => 1.0f32,
+                    };
+                    row[x * 4..(x + 1) * 4].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        f
+    };
+    let run_merge = |angle: f64, filter: &str, window: &str| {
+        let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {"name": "MediaIn1", "tool": "media_in", "place": [0.0, 0.0]},
+                {"name": "Background1", "tool": "background", "place": [0.0, 1.0], "top_left": [0.0, 0.0, 0.0, 0.0]},
+                {
+                    "name": "Merge1",
+                    "tool": "merge",
+                    "place": [1.0, 0.0],
+                    "input": "Background1",
+                    "foreground": "MediaIn1",
+                    "size": 2.0,
+                    "angle": angle,
+                    "edges": "duplicate",
+                    "filter_method": filter,
+                    "window_method": window
+                },
+                {"name": "MediaOut1", "tool": "media_out", "place": [2.0, 0.0], "input": "Merge1"}
+            ]
+        }))
+        .unwrap();
+        render_comp_frame(&on.gpu, pattern(), comp, 32, 32)
+    };
+    let sinc = run_merge(0.0, "sinc", "hanning");
+    let lanczos = run_merge(0.0, "lanczos", "hanning");
+    let kaiser = run_merge(15.0, "sinc", "kaiser");
+    let check = |name: &str, got: [f32; 4], want: [f32; 4]| {
+        for c in 0..4 {
+            assert!(
+                (got[c] - want[c]).abs() < 2e-5,
+                "{name} ch {c}: got {} want {}",
+                got[c],
+                want[c]
+            );
+        }
+    };
+    check(
+        "sinc_edge",
+        read_rgba(&sinc, 16, 16),
+        [0.784_773_6, 0.784_773_6, 0.508_064_5, 1.0],
+    );
+    check(
+        "sinc_ring",
+        read_rgba(&sinc, 18, 16),
+        [1.059_147_8, 0.784_773_6, 0.524_193_5, 1.0],
+    );
+    check(
+        "lanczos_edge",
+        read_rgba(&lanczos, 16, 16),
+        [0.789_608_4, 0.789_608_4, 0.508_703_2, 1.0],
+    );
+    check(
+        "kaiser_rot15",
+        read_rgba(&kaiser, 16, 16),
+        [0.702_172_1, 0.821_641_1, 0.507_747_5, 1.0],
+    );
+}

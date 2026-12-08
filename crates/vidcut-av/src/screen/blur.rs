@@ -17,7 +17,7 @@ mod tests;
 pub(super) use compose::Composer;
 use compose::{mask_made, mask_room, run};
 #[cfg(test)]
-use compose::{merge_bytes, merge_columns};
+use compose::{merge_bytes, merge_columns, merge_rows};
 pub(super) use effects::wipe_into;
 #[cfg(test)]
 use effects::{GlowGrid, convert_bytes, grain_bytes};
@@ -31,7 +31,9 @@ use key::{KEY_SLOTS, Spot};
 use letters::{Letters, SoftScratch};
 #[cfg(test)]
 use letters::{image_fill_bytes, soft_over_bytes, write_rgba_bytes};
-pub(super) use resample::{ResampleScratch, ResampleSpec, resample_direct};
+#[cfg(test)]
+use resample::ResamplePlan;
+pub(super) use resample::{ResampleScratch, ResampleSpec};
 
 const MOST: f64 = 128.0;
 
@@ -213,6 +215,7 @@ pub(super) struct Pipes {
     masked: wgpu::RenderPipeline,
     merge: wgpu::RenderPipeline,
     merge_across: wgpu::RenderPipeline,
+    merge_down: wgpu::RenderPipeline,
     background: wgpu::RenderPipeline,
     noise: wgpu::RenderPipeline,
     plasma: wgpu::RenderPipeline,
@@ -244,8 +247,7 @@ pub(super) struct Pipes {
     key_levels: wgpu::RenderPipeline,
     mask_tint: wgpu::RenderPipeline,
     shot: wgpu::RenderPipeline,
-    resample_h: wgpu::RenderPipeline,
-    resample_v: wgpu::RenderPipeline,
+    resample: wgpu::RenderPipeline,
     empty_strokes: wgpu::Buffer,
     escape_init: wgpu::Buffer,
     ring: Mutex<UniformRing>,
@@ -369,6 +371,7 @@ impl Pipes {
             masked: pipeline(&plain, "fs_masked"),
             merge: pipeline(&plain, "fs_merge"),
             merge_across: pipeline(&plain, "fs_merge_across"),
+            merge_down: pipeline(&plain, "fs_merge_down"),
             background: pipeline(&read_pipe, "fs_background"),
             noise: pipeline(&read_pipe, "fs_noise"),
             plasma: pipeline(&plain, "fs_plasma"),
@@ -400,8 +403,7 @@ impl Pipes {
             key_levels: pipeline(&plain, "fs_key_levels"),
             mask_tint: pipeline(&plain, "fs_mask_tint"),
             shot: pipeline(&plain, "fs_shot"),
-            resample_h: pipeline(&plain, "fs_resample_h"),
-            resample_v: pipeline(&plain, "fs_resample_v"),
+            resample: pipeline(&read_pipe, "fs_resample"),
             empty_strokes,
             escape_init,
             ring: Mutex::new(UniformRing::new(device, "vidcut blur", BLUR_RING_BYTES)),
@@ -541,6 +543,7 @@ struct Worked {
     masks: Option<[Texture; 2]>,
     padded: Option<[Texture; 2]>,
     across: Option<Texture>,
+    down: Option<Texture>,
     mattes: Vec<Vec<MatteTexture>>,
     layer: usize,
     escape_span: Option<wgpu::Buffer>,
