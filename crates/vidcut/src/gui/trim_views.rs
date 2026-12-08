@@ -215,6 +215,11 @@ impl Workspace {
             (in_moved + shift_of(held, Side::In), "In Frames Trimmed"),
         ];
         let side = nudged(e.side, (out, inc));
+        let fast = self.fast_nudge();
+        let fast_back = format!("-{fast}");
+        let fast_back_tip = format!("Nudge Trim -{fast} Frames");
+        let fast_fwd = format!("+{fast}");
+        let fast_fwd_tip = format!("Nudge Trim +{fast} Frames");
         let mut by = 0;
         let mut transition = false;
         ui.allocate_ui(vec2(ui.available_width(), BAR - 4.0), |ui| {
@@ -225,7 +230,7 @@ impl Workspace {
                 };
                 count(ui, counts[0]);
                 for (n, text, tip) in [
-                    (-5, "-5", "Nudge Trim -5 Frames"),
+                    (-fast, fast_back.as_str(), fast_back_tip.as_str()),
                     (-1, "-1", "Nudge Trim -1 Frame"),
                 ] {
                     let r = ui.add_enabled(side.is_some(), egui::Button::new(text));
@@ -236,7 +241,7 @@ impl Workspace {
                 transition = ui.button("Add Transition").clicked();
                 for (n, text, tip) in [
                     (1, "+1", "Nudge Trim +1 Frame"),
-                    (5, "+5", "Nudge Trim +5 Frames"),
+                    (fast, fast_fwd.as_str(), fast_fwd_tip.as_str()),
                 ] {
                     let r = ui.add_enabled(side.is_some(), egui::Button::new(text));
                     if r.on_hover_text(tip).clicked() {

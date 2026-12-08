@@ -301,6 +301,7 @@ pub struct TimelineState {
     pub layers: bool,
     pub layered: bool,
     pub preview_marks: bool,
+    pub selection_follows_playhead: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
 }
@@ -889,6 +890,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         next_job: 1,
         hearing: 0,
         audio_scrubbing: true,
+        playback_post_roll: false,
         loudness_absolute: false,
         looping: false,
         fast_review: false,
@@ -910,6 +912,14 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         decompose_on_edit: prefs.editing.decompose_on_edit,
         create_tracks_on_edit: prefs.editing.create_tracks_on_edit,
         automation_glide_ms: prefs.editing.automation_glide_ms,
+        fast_nudge_frames: prefs.editing.fast_nudge_frames,
+        pre_roll_secs: prefs.editing.pre_roll_secs,
+        post_roll_secs: prefs.editing.post_roll_secs,
+        show_playhead_shadow: prefs.editing.show_playhead_shadow,
+        pre_playhead_shadow_frames: prefs.editing.pre_playhead_shadow_frames,
+        post_playhead_shadow_frames: prefs.editing.post_playhead_shadow_frames,
+        trim_editor_single_viewer: prefs.editing.trim_editor_single_viewer,
+        prioritize_in_out_paste: prefs.editing.prioritize_in_out_paste,
         switching_clips: prefs.color.switching_clips,
         show_thumbnails: prefs.color.show_thumbnails,
         disable_thumbnail_refresh: prefs.color.disable_thumbnail_refresh,
@@ -1227,6 +1237,7 @@ struct Live {
     next_job: u64,
     hearing: usize,
     audio_scrubbing: bool,
+    playback_post_roll: bool,
     loudness_absolute: bool,
     looping: bool,
     fast_review: bool,
@@ -1248,6 +1259,14 @@ struct Live {
     decompose_on_edit: bool,
     create_tracks_on_edit: bool,
     automation_glide_ms: u32,
+    fast_nudge_frames: u32,
+    pre_roll_secs: f64,
+    post_roll_secs: f64,
+    show_playhead_shadow: bool,
+    pre_playhead_shadow_frames: u32,
+    post_playhead_shadow_frames: u32,
+    trim_editor_single_viewer: bool,
+    prioritize_in_out_paste: bool,
     switching_clips: vidcut_core::preferences::SwitchingClips,
     show_thumbnails: bool,
     disable_thumbnail_refresh: bool,
@@ -1599,6 +1618,41 @@ impl Live {
                 }
                 if self.automation_glide_ms != prefs.editing.automation_glide_ms {
                     self.automation_glide_ms = prefs.editing.automation_glide_ms;
+                    changed = true;
+                }
+                if self.fast_nudge_frames != prefs.editing.fast_nudge_frames {
+                    self.fast_nudge_frames = prefs.editing.fast_nudge_frames;
+                    changed = true;
+                }
+                if self.pre_roll_secs != prefs.editing.pre_roll_secs {
+                    self.pre_roll_secs = prefs.editing.pre_roll_secs;
+                    changed = true;
+                }
+                if self.post_roll_secs != prefs.editing.post_roll_secs {
+                    self.post_roll_secs = prefs.editing.post_roll_secs;
+                    if self.playback_post_roll {
+                        self.refresh_timeline();
+                    }
+                    changed = true;
+                }
+                if self.show_playhead_shadow != prefs.editing.show_playhead_shadow {
+                    self.show_playhead_shadow = prefs.editing.show_playhead_shadow;
+                    changed = true;
+                }
+                if self.pre_playhead_shadow_frames != prefs.editing.pre_playhead_shadow_frames {
+                    self.pre_playhead_shadow_frames = prefs.editing.pre_playhead_shadow_frames;
+                    changed = true;
+                }
+                if self.post_playhead_shadow_frames != prefs.editing.post_playhead_shadow_frames {
+                    self.post_playhead_shadow_frames = prefs.editing.post_playhead_shadow_frames;
+                    changed = true;
+                }
+                if self.trim_editor_single_viewer != prefs.editing.trim_editor_single_viewer {
+                    self.trim_editor_single_viewer = prefs.editing.trim_editor_single_viewer;
+                    changed = true;
+                }
+                if self.prioritize_in_out_paste != prefs.editing.prioritize_in_out_paste {
+                    self.prioritize_in_out_paste = prefs.editing.prioritize_in_out_paste;
                     changed = true;
                 }
                 if self.switching_clips != prefs.color.switching_clips {
@@ -1995,6 +2049,7 @@ impl Live {
             waveforms: self.waveforms.clone(),
             jobs: self.jobs.clone(),
             audio_scrubbing: self.audio_scrubbing,
+            playback_post_roll: self.playback_post_roll,
             loudness: self.player.loudness().clone(),
             loudness_absolute: self.loudness_absolute,
             looping: self.looping,
@@ -2016,6 +2071,14 @@ impl Live {
             decompose_on_edit: self.decompose_on_edit,
             create_tracks_on_edit: self.create_tracks_on_edit,
             automation_glide_ms: self.automation_glide_ms,
+            fast_nudge_frames: self.fast_nudge_frames,
+            pre_roll_secs: self.pre_roll_secs,
+            post_roll_secs: self.post_roll_secs,
+            show_playhead_shadow: self.show_playhead_shadow,
+            pre_playhead_shadow_frames: self.pre_playhead_shadow_frames,
+            post_playhead_shadow_frames: self.post_playhead_shadow_frames,
+            trim_editor_single_viewer: self.trim_editor_single_viewer,
+            prioritize_in_out_paste: self.prioritize_in_out_paste,
             switching_clips: self.switching_clips,
             show_thumbnails: self.show_thumbnails,
             disable_thumbnail_refresh: self.disable_thumbnail_refresh,
@@ -3988,6 +4051,14 @@ impl Live {
             Request::PlayerAudioScrubbing { on } => {
                 self.audio_scrubbing = on.unwrap_or(!self.audio_scrubbing);
                 self.player.set_scrubbing(self.audio_scrubbing);
+                Step::Now(Ok(self.state_response()))
+            }
+            Request::PlayerPostRoll { on } => {
+                let next = on.unwrap_or(!self.playback_post_roll);
+                if next != self.playback_post_roll {
+                    self.playback_post_roll = next;
+                    self.refresh_timeline();
+                }
                 Step::Now(Ok(self.state_response()))
             }
             Request::PlayerLoop { on } => {
@@ -6248,10 +6319,11 @@ impl Live {
         }
         if let Some(mut base) = self.timeline_base.take() {
             if !has_preview {
-                let plan = base.plan.clone();
+                let mut plan = base.plan.clone();
                 let lanes = base.lanes.clone();
                 self.timeline_base = Some(base);
                 self.timeline_loaded_at = Some(Instant::now());
+                apply_post_roll(&mut plan, self.playback_post_roll, self.post_roll_secs);
                 return self.player.load(TIMELINE, plan, lanes, at);
             }
             let patched = patch_preview_plan(
@@ -6268,8 +6340,9 @@ impl Live {
             let lanes = base.lanes.clone();
             self.timeline_base = Some(base);
             match patched {
-                Ok(Some(plan)) => {
+                Ok(Some(mut plan)) => {
                     self.timeline_loaded_at = Some(Instant::now());
+                    apply_post_roll(&mut plan, self.playback_post_roll, self.post_roll_secs);
                     return self.player.load(TIMELINE, plan, lanes, at);
                 }
                 Ok(None) => {}
@@ -6344,7 +6417,8 @@ impl Live {
         if self.render.apply(&mut plan, &p) {
             self.dirty = true;
         }
-        let plan = self.proxied(plan);
+        let mut plan = self.proxied(plan);
+        apply_post_roll(&mut plan, self.playback_post_roll, self.post_roll_secs);
         self.timeline_loaded_at = Some(Instant::now());
         self.player.load(TIMELINE, plan, lanes, at)
     }
@@ -7842,6 +7916,7 @@ impl Live {
             "audio_device": self.player.audio_device(),
             "audio_error": self.player.audio_error,
             "audio_scrubbing": self.audio_scrubbing,
+            "post_roll": self.playback_post_roll,
             "loop": self.looping,
             "bounds": self.player.bounds().map(|((from, to), wrap)| {
                 json!({
@@ -8254,6 +8329,44 @@ fn expand_clip_span(
         Some((a, b)) => (a.min(lo), b.max(hi)),
         None => (lo, hi),
     });
+}
+
+fn append_silence(lanes: &mut [Vec<render::AudioPiece>], samples: i64) {
+    if samples <= 0 {
+        return;
+    }
+    for lane in lanes {
+        match lane.last_mut() {
+            Some(render::AudioPiece::Silence { samples: tail }) => *tail += samples,
+            _ => lane.push(render::AudioPiece::Silence { samples }),
+        }
+    }
+}
+
+pub(crate) fn apply_post_roll(plan: &mut RenderPlan, enabled: bool, secs: f64) {
+    if !enabled || !secs.is_finite() || secs <= 0.0 || plan.frames <= 0 {
+        return;
+    }
+    let extra = (secs * plan.fps.as_f64()).round() as i64;
+    if extra <= 0 {
+        return;
+    }
+    let before = plan.samples();
+    plan.frames += extra;
+    plan.range.1 += extra;
+    plan.video.push(render::VideoPiece::black(extra));
+    let silence = plan.samples() - before;
+    append_silence(&mut plan.audio, silence);
+    for strip in &mut plan.strips {
+        if let Some(key) = &mut strip.key {
+            append_silence(&mut key.audio, silence);
+        }
+    }
+    for bus in &mut plan.buses {
+        if let Some(key) = &mut bus.key {
+            append_silence(&mut key.audio, silence);
+        }
+    }
 }
 
 fn patch_preview_plan(
@@ -9357,5 +9470,36 @@ mod tests {
             false,
             true
         ));
+    }
+
+    #[test]
+    fn apply_post_roll_appends_black_and_silence_only_when_enabled() {
+        let p = preview_test_project();
+        let (mut plan, _) = render::flatten_lanes(&p, 0, p.end()).unwrap();
+        let base_samples = plan.samples();
+        plan.audio.push(vec![render::AudioPiece::Silence {
+            samples: base_samples,
+        }]);
+        assert_eq!(plan.frames, 180);
+        let base_pieces = plan.video.len();
+        apply_post_roll(&mut plan, false, 2.0);
+        assert_eq!(plan.frames, 180);
+        assert_eq!(plan.video.len(), base_pieces);
+        assert_eq!(
+            plan.audio[0],
+            vec![render::AudioPiece::Silence {
+                samples: base_samples
+            }]
+        );
+        apply_post_roll(&mut plan, true, 2.0);
+        assert_eq!(plan.frames, 240);
+        assert_eq!(plan.range, (0, 240));
+        assert_eq!(plan.video.last(), Some(&render::VideoPiece::black(60)));
+        assert_eq!(
+            plan.audio[0],
+            vec![render::AudioPiece::Silence {
+                samples: base_samples + 96_000
+            }]
+        );
     }
 }

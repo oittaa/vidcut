@@ -2231,6 +2231,7 @@ pub enum Request {
     /// also keeps them on its clipboard.
     /// With `range` instead of `clips`: the parts of the clips on the
     /// unlocked tracks in that range (Copy in the Transcription window).
+    /// With `auto_select`, only unlocked tracks whose Auto Select is on.
     /// With `cues` instead (`q3`, or `S1@15s`): those cues with their
     /// subtitle tracks, as `cues`.
     /// With `timeline`, copies from that project timeline (id or name)
@@ -2245,14 +2246,19 @@ pub enum Request {
         cues: Option<OneOrMany<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeline: Option<String>,
+        /// With `range`: take only unlocked tracks whose Auto Select is on.
+        #[serde(default)]
+        auto_select: bool,
     },
     /// Cut clips (Ctrl+X): copy, then delete them as `edit.delete` does. When
     /// the ripple moves the playhead, returns the new `playhead`. With
     /// `range` instead of `clips`: copy the parts in that range, then take
     /// them out of every unlocked track and leave a gap (Cut in the
-    /// Transcription window). With `cues` instead (`q3`, or `S1@15s`): copy
-    /// those cues with their subtitle tracks, as `cues`, then delete them and
-    /// leave a gap.
+    /// Transcription window). With `auto_select`, copy only unlocked tracks
+    /// whose Auto Select is on, and delete them; with `across`, ripple the
+    /// tracks whose Auto Select or Sync Lock is on. With `cues` instead (`q3`,
+    /// or `S1@15s`): copy those cues with their subtitle tracks, as `cues`,
+    /// then delete them and leave a gap.
     #[serde(rename = "edit.cut")]
     EditCut {
         #[serde(default)]
@@ -2265,10 +2271,13 @@ pub enum Request {
         /// page).
         #[serde(default)]
         lift: bool,
-        /// With `clips`: ripple the tracks as `edit.delete` with `across`
-        /// does (Ripple Cut on the Edit page).
+        /// With `clips` or `range`: ripple the tracks as `edit.delete` with
+        /// `across` does (Ripple Cut on the Edit page).
         #[serde(default)]
         across: bool,
+        /// With `range`: copy only unlocked tracks whose Auto Select is on.
+        #[serde(default)]
+        auto_select: bool,
     },
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
     /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`
@@ -7165,6 +7174,14 @@ pub enum Request {
         #[serde(default)]
         on: Option<bool>,
     },
+    /// Playback post-roll: play past the end of the last clip in the timeline
+    /// for `editing.post_roll_secs` of black and silence. Off by default; not
+    /// saved with the project. Without `on`, toggles.
+    #[serde(rename = "player.post_roll")]
+    PlayerPostRoll {
+        #[serde(default)]
+        on: Option<bool>,
+    },
     /// Loop playback (decision D51): play that reaches the end goes on from
     /// the start, and with both In and Out set, play that reaches the Out
     /// goes on from the In; backward, the other way round. Off by default;
@@ -10061,6 +10078,9 @@ patch_struct! {
         /// fourth point that they imply, on the Timeline Ruler or in the jog
         /// bar of the Source Viewer.
         preview_marks: bool,
+        /// Selection Follows Playhead: on the Edit page, moving the playhead
+        /// selects the clip on the highest unlocked Auto Select track under it.
+        selection_follows_playhead: bool,
         /// The current flag color, which Mark > Add Flag > Current Selected adds.
         flag_color: String,
         /// The flag colors that the Edit page timeline hides (View > Show
@@ -13068,6 +13088,7 @@ impl Request {
                 | Self::PlayerMute { .. }
                 | Self::PlayerStats { .. }
                 | Self::PlayerAudioScrubbing { .. }
+                | Self::PlayerPostRoll { .. }
                 | Self::PlayerLoop { .. }
                 | Self::PlayerBounds { .. }
                 | Self::PlayerFastReview { .. }

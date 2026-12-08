@@ -539,6 +539,11 @@
   - Fixed Playhead keeps the playhead still while the tracks move under it. Free Playhead moves the playhead along the timeline (pp. 824, 847).
   - A drag of the top of the fixed playhead in the ruler moves it to a new place (p. 847).
     - vidcut: the place goes from 0.1 to 0.9 of the width. It is kept between runs.
+  - Show Playhead Shadow draws a tinted band behind the playhead for a chosen number of frames before and after it (pp. 825–826).
+    - The pre- and post-playhead shadow lengths default to 5 frames each. Setting 0 and 1 draws a one-frame highlight bar.
+    - vidcut: `editing.show_playhead_shadow`, `editing.pre_playhead_shadow_frames` and `editing.post_playhead_shadow_frames` control it. Off by default.
+  - Timeline > Playback Post-Roll lets playback continue past the last clip for the post-roll time (pp. 826, 876).
+    - vidcut: `player.post_roll` toggles it, `player.state` reports `post_roll`, and `editing.post_roll_secs` sets the length. Off by default.
   - The Audio View Options are Display Non-Rectified Waveforms, Display Full Waveforms, Display Waveform Borders and Display Scaled Waveforms (p. 847).
     - Non-Rectified draws each waveform centered and mirrored. Off, the waveform rises from the bottom of the track (p. 847).
     - Full Waveforms takes away the bar between the waveform and the name of an audio clip (p. 847).

@@ -429,7 +429,7 @@
   - vidcut: Clip > Audio has the four commands, with the same keys. Each sends `clip.set` with `gain_by` for the selected clips.
     - `gain_by` adds its dB to each clip, up to the ends of the range (D12). On a clip with volume keyframes, it raises or lowers each keyframe.
     - A selected clip with no sound does not change. When no selected clip has sound, the request fails.
-    - vidcut has no Selection Follows Playhead ([todo](../todo/edit-page.md)).
+    - vidcut: Timeline > Selection Follows Playhead and `gui.timeline` with `selection_follows_playhead` turn this on.
 - **Clip fades** (pp. 3875–3876, 3892–3894):
   - Each clip with sound has a fade in and a fade out. A fade has a length in frames and a curve point [X-Point, X-Level].
   - The default curve is linear. The gain is t / T. It goes from 0 at the clip edge to 1 after T frames.
