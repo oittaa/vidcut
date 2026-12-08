@@ -696,7 +696,7 @@ impl Workspace {
                 None
             }
             GradePalette::Effects => {
-                self.color_effects_body(ui, &of, &grade, n, frame, locked);
+                self.color_effects_body(ui, &of, (&stored, &grade), (n, frame), locked);
                 None
             }
             GradePalette::Primaries | GradePalette::Sizing | GradePalette::CameraRaw => {
@@ -757,38 +757,42 @@ impl Workspace {
             });
         }
         let down = ui.input(|i| i.pointer.any_down());
-        let ready = match &mut self.effects_page.graded {
-            Some(h) if h.sent.is_none() && !down => {
-                h.sent = Some(Instant::now());
-                ui.ctx().request_repaint_after(LANDING);
-                let mut params = match (held(&stored, n, frame), held(&h.grade, n, frame)) {
-                    (Some(a), Some(b)) => differences(a, b),
-                    _ => Map::new(),
-                };
-                let keys = (
-                    key_output_held(&stored, n, frame),
-                    key_output_held(&h.grade, n, frame),
-                );
-                if let (Some(a), Some(b)) = keys {
-                    params.extend(key_changes(a, b));
+        let ready = if palette == GradePalette::Effects {
+            None
+        } else {
+            match &mut self.effects_page.graded {
+                Some(h) if h.sent.is_none() && !down => {
+                    h.sent = Some(Instant::now());
+                    ui.ctx().request_repaint_after(LANDING);
+                    let mut params = match (held(&stored, n, frame), held(&h.grade, n, frame)) {
+                        (Some(a), Some(b)) => differences(a, b),
+                        _ => Map::new(),
+                    };
+                    let keys = (
+                        key_output_held(&stored, n, frame),
+                        key_output_held(&h.grade, n, frame),
+                    );
+                    if let (Some(a), Some(b)) = keys {
+                        params.extend(key_changes(a, b));
+                    }
+                    let inputs = (
+                        key_input_held(&stored, n, frame),
+                        key_input_held(&h.grade, n, frame),
+                    );
+                    if let (Some(a), Some(b)) = inputs {
+                        params.extend(key_input_changes(a, b));
+                    }
+                    let quals = (
+                        qualifier_held(&stored, n, frame),
+                        qualifier_held(&h.grade, n, frame),
+                    );
+                    if let (Some(a), Some(b)) = quals {
+                        params.extend(qualifier_changes(&a, &b));
+                    }
+                    Some((params, window_sets((&stored, &h.grade), n, frame)))
                 }
-                let inputs = (
-                    key_input_held(&stored, n, frame),
-                    key_input_held(&h.grade, n, frame),
-                );
-                if let (Some(a), Some(b)) = inputs {
-                    params.extend(key_input_changes(a, b));
-                }
-                let quals = (
-                    qualifier_held(&stored, n, frame),
-                    qualifier_held(&h.grade, n, frame),
-                );
-                if let (Some(a), Some(b)) = quals {
-                    params.extend(qualifier_changes(&a, &b));
-                }
-                Some((params, window_sets((&stored, &h.grade), n, frame)))
+                _ => None,
             }
-            _ => None,
         };
         match ready {
             Some((params, sets)) if params.is_empty() && sets.is_empty() => {
@@ -1718,11 +1722,11 @@ impl Workspace {
         &mut self,
         ui: &mut Ui,
         of: &GradeOf,
-        grade: &Grade,
-        n: u32,
-        frame: i64,
+        (stored, grade): (&Grade, &Grade),
+        (n, frame): (u32, i64),
         locked: bool,
     ) {
+        let stored_effect = stored.node(n).and_then(|d| d.effect.as_ref());
         let effect = grade.node(n).and_then(|d| d.effect.as_ref());
         let show_library = effect.is_none() || self.effects_page.color_fx_library;
         ui.horizontal(|ui| {
@@ -1848,15 +1852,43 @@ impl Workspace {
                 crate::gui::inspector::node_effect_controls(
                     ui,
                     &mut self.inspector,
-                    e,
+                    (stored_effect, e),
                     frame,
                     can_key,
                     timeline,
                 )
             })
             .inner;
+        let mut live = grade.clone();
         for act in acts {
             match act {
+                crate::gui::inspector::NodeEffectAct::Preview(next_effect) => {
+                    self.clear_preview_memory();
+                    if let Some(d) = live.node_mut(n) {
+                        d.effect = Some(*next_effect);
+                    }
+                    self.hold_grade(of, n, live.clone());
+                }
+                crate::gui::inspector::NodeEffectAct::CancelPreview => {
+                    self.effects_page.graded = None;
+                }
+                crate::gui::inspector::NodeEffectAct::Land(mut val) => {
+                    val["node"] = json!(n);
+                    val["at"] = json!(self.snap.timeline.position);
+                    if let Some(h) = self
+                        .effects_page
+                        .graded
+                        .as_mut()
+                        .filter(|h| h.of == *of && h.node == n)
+                    {
+                        h.sent = Some(Instant::now());
+                        ui.ctx().request_repaint_after(LANDING);
+                    }
+                    self.send(
+                        "grade.effect.set",
+                        super::qualifiers::params(of, "clip", val),
+                    );
+                }
                 crate::gui::inspector::NodeEffectAct::Set(mut val) => {
                     val["node"] = json!(n);
                     val["at"] = json!(self.snap.timeline.position);
@@ -1911,6 +1943,16 @@ impl Workspace {
                     );
                 }
             }
+        }
+        if !ui.input(|i| i.pointer.any_down())
+            && !self.inspector.node_effect_dragging()
+            && self
+                .effects_page
+                .graded
+                .as_ref()
+                .is_some_and(|h| h.sent.is_none())
+        {
+            self.effects_page.graded = None;
         }
     }
 }

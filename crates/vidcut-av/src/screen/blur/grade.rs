@@ -304,8 +304,9 @@ fn pass_into(
             at[*to].texture.as_image_copy(),
             at[0].texture.size(),
         ),
-        GradePass::Effect { on, effect } => {
-            if let Some(working) = Working::of(effect, on_frame) {
+        GradePass::Effect { on, effect, held } => {
+            let on_effect = on_frame.with_held(*held);
+            if let Some(working) = Working::of(effect, &on_effect) {
                 super::effect_into(gpu, at[*on], (scratch, worked), (&working, None), encoder);
             }
         }

@@ -972,6 +972,24 @@ pub enum PictureTool {
     Stabilization,
 }
 
+impl Grade {
+    pub fn on_timeline(&mut self, timeline: TimelineSpace) {
+        for node in &mut self.nodes {
+            if let Some(effect) = node.effect.as_mut()
+                && let EffectKind::ColorSpaceTransform(t) = &mut effect.kind
+            {
+                *t = t.on_timeline(timeline);
+            }
+            if let Some(inner) = node.tool.compound_mut() {
+                inner.on_timeline(timeline);
+            }
+        }
+        for layer in &mut self.layers {
+            layer.on_timeline(timeline);
+        }
+    }
+}
+
 impl Picture {
     pub fn on_timeline(&mut self, timeline: TimelineSpace) {
         let nodes = (self.composition.iter_mut())
@@ -984,6 +1002,12 @@ impl Picture {
             if let EffectKind::ColorSpaceTransform(t) = kind {
                 *t = t.on_timeline(timeline);
             }
+        }
+        if let Some(g) = self.grade.as_mut() {
+            g.on_timeline(timeline);
+        }
+        if let Some(g) = self.pre_clip_grade.as_mut() {
+            g.on_timeline(timeline);
         }
     }
 

@@ -386,8 +386,11 @@ impl Screen {
         let graded = (self.timeline_grade.as_ref())
             .filter(|_| n > 0)
             .and_then(|g| {
-                Working::graded(
-                    g,
+                let mut g = g.clone();
+                g.on_timeline(colors);
+                Working::graded_at(
+                    &g,
+                    tl_frame,
                     frame_back(frame),
                     vidcut_core::place::OnFrame::plain(frame, tl_frame),
                 )

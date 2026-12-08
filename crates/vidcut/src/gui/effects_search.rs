@@ -162,8 +162,15 @@ fn found(
     hits.into_iter().map(|(_, _, hit)| hit).collect()
 }
 
+fn search_allowed(page: Page) -> bool {
+    matches!(page, Page::Cut | Page::Edit | Page::Color | Page::Audio)
+}
+
 impl Workspace {
     pub(super) fn open_effects_search(&mut self) {
+        if !search_allowed(self.effects_page.page) {
+            return;
+        }
         let s = &mut self.effects_search;
         s.open = true;
         s.focus = true;
@@ -195,9 +202,11 @@ impl Workspace {
         };
         match self.effects_page.page {
             Page::Color => self.color_clip().into_iter().collect(),
-            Page::Audio => Vec::new(),
-            _ if self.snap.selection.clips.is_empty() => under().into_iter().collect(),
-            _ => self.pictured_selection(),
+            Page::Cut | Page::Edit if self.snap.selection.clips.is_empty() => {
+                under().into_iter().collect()
+            }
+            Page::Cut | Page::Edit => self.pictured_selection(),
+            Page::Audio | Page::Effects | Page::Export => Vec::new(),
         }
     }
 
@@ -266,6 +275,10 @@ impl Workspace {
             return;
         }
         let page = self.effects_page.page;
+        if !search_allowed(page) {
+            self.effects_search.open = false;
+            return;
+        }
         let color_target = self.color_effect_target();
         let clips = self.effects_search_clips();
         let audio_clips = if page == Page::Color {
@@ -304,7 +317,7 @@ impl Workspace {
                 favorites_only: self.effects_search.favorites,
                 ..SearchScope::default()
             },
-            _ => SearchScope {
+            Page::Cut | Page::Edit => SearchScope {
                 video_effects: !clips.is_empty(),
                 generators: true,
                 video_transitions: !audio_only_edit
@@ -322,6 +335,7 @@ impl Workspace {
                 audio_reverb: !reverb_clips.is_empty(),
                 favorites_only: self.effects_search.favorites,
             },
+            Page::Effects | Page::Export => SearchScope::default(),
         };
         let favorites = self.snap.favorite_effects.clone();
         let s = &mut self.effects_search;
@@ -561,5 +575,15 @@ mod tests {
         let hits = found("", &scope, &[], &[]);
         assert!(!hits.is_empty());
         assert!(hits.iter().all(|h| matches!(h, SearchHit::Video(_, _))));
+    }
+
+    #[test]
+    fn effects_search_excludes_export_and_effects_pages() {
+        assert!(search_allowed(Page::Cut));
+        assert!(search_allowed(Page::Edit));
+        assert!(search_allowed(Page::Color));
+        assert!(search_allowed(Page::Audio));
+        assert!(!search_allowed(Page::Export));
+        assert!(!search_allowed(Page::Effects));
     }
 }

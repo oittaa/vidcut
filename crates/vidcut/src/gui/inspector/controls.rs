@@ -270,6 +270,12 @@ pub struct Inspector {
     pub(super) mixer_seen: Vec<String>,
 }
 
+impl Inspector {
+    pub(in crate::gui) fn node_effect_dragging(&self) -> bool {
+        self.held.is_some() || self.tinted.as_ref().is_some_and(|t| t.clip.is_empty())
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(super) enum Tab {
     #[default]

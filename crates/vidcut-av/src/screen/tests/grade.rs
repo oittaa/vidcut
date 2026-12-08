@@ -1513,3 +1513,70 @@ fn gpu_color_node_effect_bypass_and_thumbnail_tap() {
     let seam = read_atlas_pixel(&on.gpu, &atlas.texture, w / 2 - 2, h / 2);
     assert!(seam[0] > 0.15 && seam[0] < 0.85, "seam={seam:?}");
 }
+
+#[test]
+#[ignore]
+fn timeline_grade_cst_use_timeline_resolves_pq_timeline_space() {
+    use vidcut_core::model::{
+        ColorSpaceTransform, Effect, EffectKind, EffectType, Grade, TimelineSpace, TransformGamma,
+        TransformSpace,
+    };
+
+    let _guard = offscreen_test_lock();
+    let Ok(on) = super::super::offscreen() else {
+        return;
+    };
+    let (w, h) = (32, 32);
+    let pic = Arc::new(crate::player::Picture::new(
+        rgba32_frame(w, h, |_, _| [0.5, 0.5, 0.5, 1.0]),
+        0,
+        None,
+        None,
+    ));
+    let placed = [vec![placed_with_grade(None)]];
+    let make = |out_space, out_gamma| {
+        let mut g = Grade::usual([f64::from(w), f64::from(h)]);
+        g.nodes[0].effect = Some(Effect {
+            kind: EffectKind::ColorSpaceTransform(ColorSpaceTransform {
+                input_color_space: Some(TransformSpace::Rec709),
+                input_gamma: Some(TransformGamma::Rec709),
+                output_color_space: Some(out_space),
+                output_gamma: Some(out_gamma),
+                ..ColorSpaceTransform::default()
+            }),
+            ..EffectType::ColorSpaceTransform.made()
+        });
+        g
+    };
+    let run = |g: &Grade| -> u8 {
+        let mut screen = super::super::Screen::new();
+        screen.set_timeline_grade(Some(g));
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Pq),
+            w,
+            h,
+        );
+        let img = screen.read(&on.gpu).expect("viewer read");
+        img.rgba[((h / 2 * img.width + w / 2) * 4) as usize]
+    };
+    let use_tl = run(&make(
+        TransformSpace::UseTimeline,
+        TransformGamma::UseTimeline,
+    ));
+    let explicit = run(&make(
+        TransformSpace::Rec2100,
+        TransformGamma::Rec2100St2084,
+    ));
+    let identity = run(&make(TransformSpace::Rec709, TransformGamma::Rec709));
+    assert!(
+        use_tl.abs_diff(explicit) <= 1,
+        "use_tl={use_tl} explicit={explicit}"
+    );
+    assert!(
+        use_tl.abs_diff(identity) > 20,
+        "use_tl={use_tl} should differ from identity={identity}"
+    );
+}

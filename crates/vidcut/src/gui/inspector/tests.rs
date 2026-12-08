@@ -131,4 +131,75 @@ mod suite {
             Some("A1".into())
         );
     }
+
+    #[test]
+    fn node_effect_preview_and_tint_coalescing() {
+        use super::super::controls::Inspector;
+        use super::super::effects::{NodeEffectAct, apply_node_tint, settle_node_tint};
+        use super::super::fields::preview_effect_value;
+        use vidcut_core::effect_keys::Keyed as _;
+        use vidcut_core::model::EffectKind;
+
+        let blur = EffectType::GaussianBlur.made();
+        let unkeyed = preview_effect_value(&blur, 10, (EffectValue::Strength, 0), 0.75).unwrap();
+        assert!(unkeyed.keys.is_empty());
+        assert!(matches!(
+            unkeyed.kind,
+            EffectKind::GaussianBlur(ref b) if b.strength == Some(0.75)
+        ));
+        let mut keyed_blur = blur.clone();
+        keyed_blur.put_point(EffectValue::Strength, 0, [0.2, 0.0]);
+        let keyed = preview_effect_value(&keyed_blur, 10, (EffectValue::Strength, 0), 0.9).unwrap();
+        assert_eq!(keyed.keys_of(EffectValue::Strength).len(), 2);
+        assert!((keyed.point_at(EffectValue::Strength, 10.0)[0] - 0.9).abs() < 1e-9);
+
+        let stored = EffectType::Vignette.made();
+        let mut inspector = Inspector::default();
+        let mut acts = Vec::new();
+        apply_node_tint(
+            &mut inspector,
+            (Some(&stored), &stored),
+            [0, 0, 0],
+            [100, 0, 0],
+            &mut acts,
+        );
+        settle_node_tint(&mut inspector, Some(&stored), true, &mut acts);
+        apply_node_tint(
+            &mut inspector,
+            (Some(&stored), &stored),
+            [100, 0, 0],
+            [255, 0, 0],
+            &mut acts,
+        );
+        settle_node_tint(&mut inspector, Some(&stored), true, &mut acts);
+        assert_eq!(acts.len(), 2);
+        assert!(acts.iter().all(|a| matches!(a, NodeEffectAct::Preview(_))));
+
+        acts.clear();
+        settle_node_tint(&mut inspector, Some(&stored), false, &mut acts);
+        assert_eq!(
+            acts,
+            vec![NodeEffectAct::Land(json!({ "color": [1.0, 0.0, 0.0] }))]
+        );
+
+        inspector.tinted = None;
+        acts.clear();
+        apply_node_tint(
+            &mut inspector,
+            (Some(&stored), &stored),
+            [0, 0, 0],
+            [50, 0, 0],
+            &mut acts,
+        );
+        apply_node_tint(
+            &mut inspector,
+            (Some(&stored), &stored),
+            [50, 0, 0],
+            [0, 0, 0],
+            &mut acts,
+        );
+        acts.clear();
+        settle_node_tint(&mut inspector, Some(&stored), false, &mut acts);
+        assert_eq!(acts, vec![NodeEffectAct::CancelPreview]);
+    }
 }

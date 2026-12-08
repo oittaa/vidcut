@@ -278,12 +278,13 @@ impl Shots {
             self.cells.clear();
         }
         self.hist_pending = None;
-        let Some(source) = source else {
+        let Some(mut source) = source else {
             if plan.hist.is_some() {
                 self.hist_bins = None;
             }
             return;
         };
+        source.grade.on_timeline(colors);
         let Some(graded) = Graded::tapped_with_hist(&source.grade, plan.thumbs, plan.hist) else {
             if plan.hist.is_some() {
                 self.hist_bins = None;

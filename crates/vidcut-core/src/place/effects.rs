@@ -400,6 +400,10 @@ impl OnFrame {
         }
     }
 
+    pub fn with_held(self, held: i64) -> Self {
+        Self { held, ..self }
+    }
+
     fn grid_point(&self, [px, py]: [f64; 2]) -> [f64; 2] {
         let ([w, h], [mx, my]) = (self.size, self.middle);
         let (ax, ay) = ((px - 0.5) * w, (0.5 - py) * h);
@@ -753,6 +757,16 @@ impl Working {
         crate::grade::Graded::of(g).map(|graded| Self::of_graded(graded, back, on))
     }
 
+    pub fn graded_at(
+        g: &crate::model::Grade,
+        source: i64,
+        back: [f64; 8],
+        on: OnFrame,
+    ) -> Option<Self> {
+        crate::grade::Graded::of_at(g, source, on.frame)
+            .map(|graded| Self::of_graded(graded, back, on))
+    }
+
     pub fn overlaid(
         g: &crate::model::Grade,
         node: u32,
@@ -760,6 +774,17 @@ impl Working {
         on: OnFrame,
     ) -> Option<Self> {
         crate::grade::Graded::overlaid(g, node).map(|graded| Self::of_graded(graded, back, on))
+    }
+
+    pub fn overlaid_at(
+        g: &crate::model::Grade,
+        node: u32,
+        source: i64,
+        back: [f64; 8],
+        on: OnFrame,
+    ) -> Option<Self> {
+        crate::grade::Graded::overlaid_at(g, node, source, on.frame)
+            .map(|graded| Self::of_graded(graded, back, on))
     }
 
     fn of_graded(graded: crate::grade::Graded, back: [f64; 8], on: OnFrame) -> Self {

@@ -3,6 +3,7 @@ use crate::gui::placing::ease_label;
 use crate::gui::placing::mode_label;
 use crate::gui::theme;
 use crate::gui::timeline::SpeedDialog;
+use crate::gui::timeline::tools::landing;
 use crate::gui::workspace::dim;
 use eframe::egui;
 use eframe::egui::Align;
@@ -15,6 +16,7 @@ use egui_phosphor::regular::CARET_RIGHT;
 use egui_phosphor::regular::TRASH;
 use serde_json::Value;
 use serde_json::json;
+use std::time::Instant;
 use vidcut_core::color_spaces::auto_ootf;
 use vidcut_core::effect_keys::Keyed;
 use vidcut_core::model::BlendMode;
@@ -55,13 +57,13 @@ use vidcut_core::model::VignetteShape;
 use vidcut_core::ops::motion::available_paths;
 
 use super::controls::{
-    Act, Chosen, Held, Inspector, KeyClick, KeyMark, Look, Paced, Sound, Tab, Wanted, drag, field,
-    follow_picker, follow_rows, group, key_acts, key_buttons, label, mask_value_json, reset,
+    Act, Chosen, Held, Inspector, KeyClick, KeyMark, Look, Paced, Sound, Tab, Tinted, Wanted, drag,
+    field, follow_picker, follow_rows, group, key_acts, key_buttons, label, mask_value_json, reset,
     speed_mark, tinted_diamond,
 };
 use super::fields::{
     BLUR_SIZE, Direction, FIND_SAME, FIND_VALUES, Key, border_label, effect_param, effect_put,
-    effect_read, effect_usual,
+    effect_read, effect_usual, preview_effect_value, preview_vignette_color,
 };
 use super::nodes::{numbered, slot_node};
 
@@ -1396,7 +1398,11 @@ pub(super) fn shuffled(was: &[Effect], now: &[Effect]) -> bool {
     })
 }
 
+#[derive(Debug, PartialEq)]
 pub(in crate::gui) enum NodeEffectAct {
+    Preview(Box<Effect>),
+    CancelPreview,
+    Land(Value),
     Set(Value),
     Key(Option<Ease>),
     Step(i64),
@@ -1410,10 +1416,74 @@ fn node_effect_param(shown: &Effect, v: EffectValue, axis: usize, value: f64) ->
     json!({ name: val })
 }
 
+fn vignette_rgb(effect: &Effect) -> Option<[u8; 3]> {
+    match &effect.kind {
+        EffectKind::Vignette(v) => Some(tint_bytes(v.tint())),
+        _ => None,
+    }
+}
+
+pub(super) fn apply_node_tint(
+    i: &mut Inspector,
+    (stored, effect): (Option<&Effect>, &Effect),
+    from: [u8; 3],
+    rgb: [u8; 3],
+    out: &mut Vec<NodeEffectAct>,
+) {
+    let origin = i
+        .tinted
+        .as_ref()
+        .filter(|t| t.clip.is_empty() && t.effect == 0 && t.since.is_none())
+        .map(|t| t.from)
+        .or_else(|| stored.and_then(vignette_rgb))
+        .unwrap_or(from);
+    i.tinted = Some(Tinted {
+        clip: String::new(),
+        effect: 0,
+        from: origin,
+        to: rgb,
+        since: None,
+    });
+    if let Some(next) = preview_vignette_color(effect, rgb) {
+        out.push(NodeEffectAct::Preview(Box::new(next)));
+    }
+}
+
+pub(super) fn settle_node_tint(
+    i: &mut Inspector,
+    stored: Option<&Effect>,
+    held: bool,
+    out: &mut Vec<NodeEffectAct>,
+) {
+    let Some(t) = i.tinted.as_mut().filter(|t| t.clip.is_empty()) else {
+        return;
+    };
+    let Some(stored_rgb) = stored.and_then(vignette_rgb) else {
+        i.tinted = None;
+        return;
+    };
+    match t.since {
+        Some(since) if landing(t.to, since.elapsed(), t.from, stored_rgb).is_none() => {
+            i.tinted = None;
+        }
+        None if !held => {
+            if t.to == t.from {
+                i.tinted = None;
+                out.push(NodeEffectAct::CancelPreview);
+            } else {
+                t.since = Some(Instant::now());
+                let color = t.to.map(|c| f64::from(c) / 255.0);
+                out.push(NodeEffectAct::Land(json!({ "color": color })));
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(in crate::gui) fn node_effect_controls(
     ui: &mut egui::Ui,
     i: &mut Inspector,
-    effect: &Effect,
+    (stored, effect): (Option<&Effect>, &Effect),
     frame: i64,
     can_key: bool,
     timeline: vidcut_core::model::TimelineSpace,
@@ -1437,6 +1507,7 @@ pub(in crate::gui) fn node_effect_controls(
         next: all_frames.iter().any(|&f| f > frame),
     };
     let saved_marks = std::mem::take(&mut i.marks);
+    let saved_tint = i.tinted.take_if(|t| !t.clip.is_empty());
     i.timeline = timeline;
     if can_key {
         for c in &effect.keys {
@@ -1464,12 +1535,14 @@ pub(in crate::gui) fn node_effect_controls(
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if icon(ui, TRASH, "Delete", true) {
+                i.tinted = None;
                 out.push(NodeEffectAct::Remove);
             }
             if ui
                 .add_enabled(changed, egui::Button::new("Reset"))
                 .clicked()
             {
+                i.tinted = None;
                 out.push(NodeEffectAct::Reset);
             }
         });
@@ -1514,18 +1587,31 @@ pub(in crate::gui) fn node_effect_controls(
                     .filter(|h| h.owner == owner && h.field == field)
                 {
                     h.value = value;
+                    if let Key::Effect(_, v, axis) = field
+                        && let Some(next) = preview_effect_value(effect, frame, (v, axis), value)
+                    {
+                        out.push(NodeEffectAct::Preview(Box::new(next)));
+                    }
                 }
             }
             Act::Land(owner, field) => {
                 let held = i
                     .held
                     .take_if(|h| h.field == field && h.owner == owner && h.dragging);
-                if let Some(h) = held.filter(|h| h.value != h.from)
-                    && let Key::Effect(_, v, axis) = field
-                {
-                    out.push(NodeEffectAct::Set(node_effect_param(
-                        &shown, v, axis, h.value,
-                    )));
+                if let Some(h) = held {
+                    if h.value != h.from
+                        && let Key::Effect(_, v, axis) = field
+                    {
+                        if let Some(next) = preview_effect_value(effect, frame, (v, axis), h.value)
+                        {
+                            out.push(NodeEffectAct::Preview(Box::new(next)));
+                        }
+                        out.push(NodeEffectAct::Land(node_effect_param(
+                            &shown, v, axis, h.value,
+                        )));
+                    } else {
+                        out.push(NodeEffectAct::CancelPreview);
+                    }
                 }
             }
             Act::Put(field, value) => {
@@ -1563,10 +1649,12 @@ pub(in crate::gui) fn node_effect_controls(
                     i.held = None;
                 }
             }
-            Act::EffectSet(_, params) => out.push(NodeEffectAct::Set(params)),
-            Act::Tint(_, _, rgb) => {
-                let color = rgb.map(|c| f64::from(c) / 255.0);
-                out.push(NodeEffectAct::Set(json!({ "color": color })));
+            Act::EffectSet(_, params) => {
+                i.tinted = None;
+                out.push(NodeEffectAct::Set(params));
+            }
+            Act::Tint(_, from, rgb) => {
+                apply_node_tint(i, (stored, effect), from, rgb, &mut out);
             }
             Act::Toggle(Key::Effect(_, _, _)) if can_key => out.push(NodeEffectAct::Key(None)),
             Act::KeyEase(Key::Effect(_, _, _), ease) if can_key => {
@@ -1575,6 +1663,11 @@ pub(in crate::gui) fn node_effect_controls(
             Act::Step(Key::Effect(_, _, _), dir) if can_key => out.push(NodeEffectAct::Step(dir)),
             _ => {}
         }
+    }
+    let down = ui.input(|i| i.pointer.any_down());
+    settle_node_tint(i, stored, down, &mut out);
+    if i.tinted.is_none() {
+        i.tinted = saved_tint;
     }
     out
 }

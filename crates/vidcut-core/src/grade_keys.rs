@@ -1457,11 +1457,21 @@ impl GradeNode {
     }
 
     pub fn marks(&self) -> Vec<(i64, bool)> {
-        let node = self.keys.iter().map(|k| (k.frame, k.kind));
-        let windows = (self.windows.iter()).flat_map(|w| w.keys.iter().map(|k| (k.frame, k.kind)));
-        let mut marks: Vec<(i64, bool)> = (node.chain(windows))
-            .map(|(f, kind)| (f, kind != GradeKeyKind::Static))
-            .collect();
+        let node = self
+            .keys
+            .iter()
+            .map(|k| (k.frame, k.kind != GradeKeyKind::Static));
+        let windows = (self.windows.iter()).flat_map(|w| {
+            w.keys
+                .iter()
+                .map(|k| (k.frame, k.kind != GradeKeyKind::Static))
+        });
+        let effect = self.effect.iter().flat_map(|e| {
+            e.keys
+                .iter()
+                .flat_map(|c| c.keys.iter().map(|k| (k.frame, k.step.is_none())))
+        });
+        let mut marks: Vec<(i64, bool)> = node.chain(windows).chain(effect).collect();
         marks.sort_unstable_by_key(|m| (m.0, !m.1));
         marks.dedup_by_key(|m| m.0);
         marks
@@ -1472,7 +1482,18 @@ impl GradeNode {
         let windows = (self.windows.iter())
             .filter_map(|w| w.keys.iter().find(|k| k.frame == frame))
             .map(|k| (k.kind, k.start, k.end));
-        node.into_iter().chain(windows).collect()
+        let effect = self.effect.iter().flat_map(|e| {
+            e.keys.iter().filter_map(move |c| {
+                let k = c.keys.iter().find(|k| k.frame == frame)?;
+                let kind = if k.step.is_some() {
+                    GradeKeyKind::Static
+                } else {
+                    GradeKeyKind::Dynamic
+                };
+                Some((kind, 0, 0))
+            })
+        });
+        node.into_iter().chain(windows).chain(effect).collect()
     }
 
     pub fn has_edl_keys(&self) -> bool {
