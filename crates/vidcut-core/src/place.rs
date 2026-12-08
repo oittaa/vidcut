@@ -40,6 +40,7 @@ pub struct Level {
     pub outset: f64,
     pub soft: Soft,
     pub opacity: f64,
+    pub lens: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -3032,6 +3033,12 @@ fn level(placed: &Placed, frame: (f64, f64), fitted: [f64; 4], extent: Extent) -
                 p.opaque() * dissolve.map_or(1.0, |r| r.level(0))
             }
         },
+        lens: match p.lens_correction_off {
+            true => 0.0,
+            false => p
+                .distortion()
+                .clamp(-Picture::DISTORTION, Picture::DISTORTION),
+        },
     }
 }
 
@@ -3192,7 +3199,7 @@ impl Level {
         let [cx, cy, cw, ch] = extent.within([fx, fy, fw, fh]);
         let all = [cx, cy, cx + cw, cy + ch];
         let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9);
-        near(&self.back, &still) && near(&self.shown, &all)
+        near(&self.back, &still) && near(&self.shown, &all) && self.lens == 0.0
     }
 
     pub fn area(&self) -> &[f64; 8] {
@@ -3223,6 +3230,7 @@ impl Level {
             outset: 0.0,
             soft: Soft::default(),
             opacity: 1.0,
+            lens: 0.0,
         }
     }
 }

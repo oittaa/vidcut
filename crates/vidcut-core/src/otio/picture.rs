@@ -12,7 +12,8 @@ const CROPPING: &str = "Cropping";
 const SCALING: &str = "Retime and Scaling";
 const ZOOMING: &str = "Dynamic Zoom";
 const COMPOSITE: &str = "Composite";
-const NAMES: [&str; 5] = [TRANSFORM, CROPPING, SCALING, ZOOMING, COMPOSITE];
+const LENS: &str = "Lens Correction";
+const NAMES: [&str; 6] = [TRANSFORM, CROPPING, SCALING, ZOOMING, COMPOSITE, LENS];
 
 const ZOOM_X: &str = "transformationZoomX";
 const ZOOM_Y: &str = "transformationZoomY";
@@ -28,6 +29,7 @@ const FLIP_Y: &str = "transformationFlipY";
 const CROPS: [&str; 4] = ["cropLeft", "cropRight", "cropTop", "cropBottom"];
 const SOFTNESS: &str = "cropSoftness";
 const CROPPED: [&str; 5] = [CROPS[0], CROPS[1], CROPS[2], CROPS[3], SOFTNESS];
+const DISTORTION: &str = "distortionParam";
 const OPACITY: &str = "opacity";
 const MODE: &str = "composite mode";
 const SCALE: &str = "scale";
@@ -123,6 +125,7 @@ fn known(name: &str) -> &'static [&'static str] {
         CROPPING => &CROPPED,
         ZOOMING => &[EASE, CENTER, SIZE],
         COMPOSITE => &[OPACITY, MODE],
+        LENS => &[DISTORTION],
         _ => &[SCALE],
     }
 }
@@ -139,6 +142,7 @@ fn playable(name: &str, id: &str) -> bool {
         ),
         CROPPING => CROPPED.contains(&id),
         COMPOSITE => id == OPACITY,
+        LENS => id == DISTORTION,
         _ => false,
     }
 }
@@ -168,9 +172,9 @@ type Parameters<'a> = (Vec<&'static str>, Vec<(&'a str, &'a Value)>);
 fn parameters(effects: &[Value]) -> Option<Parameters<'_>> {
     let (mut found, mut values) = (Vec::new(), Vec::new());
     for name in NAMES {
-        let mut of = effects
-            .iter()
-            .filter(|e| kind(e) == Some(name) && e["metadata"][EDITOR]["Enabled"] != false);
+        let mut of = effects.iter().filter(|e| {
+            kind(e) == Some(name) && (name == LENS || e["metadata"][EDITOR]["Enabled"] != false)
+        });
         let first = of.next();
         if of.next().is_some() {
             return None;
@@ -372,6 +376,8 @@ struct Placement {
     linked: bool,
     crop: [f64; 4],
     softness: f64,
+    distortion: f64,
+    lens_off: bool,
     scaling: ClipScaling,
     dynamic: Option<DynamicZoom>,
     mode: CompositeMode,
@@ -412,6 +418,10 @@ fn placement(effects: &[Value]) -> Option<Placement> {
         true => Some(zoom_of(param(EASE), param(CENTER)?, param(SIZE)?)?),
         false => None,
     };
+    let lens_off = effects
+        .iter()
+        .find(|e| kind(e) == Some(LENS))
+        .is_some_and(|e| e["metadata"][EDITOR]["Enabled"] == false);
     Some(Placement {
         zoom: [number(ZOOM_X, 1.0)?, number(ZOOM_Y, 1.0)?],
         moved: [number(PAN, 0.0)?, number(TILT, 0.0)?],
@@ -423,6 +433,8 @@ fn placement(effects: &[Value]) -> Option<Placement> {
         linked: !found.contains(&TRANSFORM) || switch(ZOOM_LINK)?,
         crop,
         softness: number(SOFTNESS, 0.0)?,
+        distortion: number(DISTORTION, 0.0)?,
+        lens_off,
         scaling,
         dynamic,
         mode: match given(MODE) {
@@ -445,6 +457,7 @@ impl Placement {
         let pitch = rounded(self.pitch);
         let yaw = rounded(self.yaw);
         let softness = rounded(self.softness);
+        let distortion = rounded(self.distortion);
         let opacity = rounded(self.opacity);
         Picture {
             position: Some([rounded(0.5 + self.moved[0]), rounded(0.5 - self.moved[1])]),
@@ -463,6 +476,8 @@ impl Placement {
                 bottom,
             },
             crop_softness: (softness != 0.0).then_some(softness),
+            distortion: (distortion != 0.0).then_some(distortion),
+            lens_correction_off: self.lens_off,
             dynamic_zoom: self.dynamic,
             composite_mode: (self.mode != CompositeMode::Normal).then_some(self.mode),
             opacity: (opacity != 1.0).then_some(opacity),
@@ -548,6 +563,13 @@ impl Placement {
             })
             .collect();
         picture.crop_softness_keys = keys(SOFTNESS)?
+            .into_iter()
+            .map(|k| Keyframe {
+                value: rounded(k.value),
+                ..k
+            })
+            .collect();
+        picture.distortion_keys = keys(DISTORTION)?
             .into_iter()
             .map(|k| Keyframe {
                 value: rounded(k.value),
@@ -952,7 +974,21 @@ pub(crate) fn effects(p: &Picture, g: i64, source: i64) -> Vec<Value> {
             opacity_keys,
         ))
         .collect();
-    [
+    let distortion_keys = file_curve(&p.distortion_keys, None, source, |n| n, 1.0);
+    let distortion = p
+        .distortion_keys
+        .first()
+        .map_or(p.distortion(), |k| k.value);
+    let lens: Vec<Value> = double_frames(
+        DISTORTION,
+        distortion,
+        0.0,
+        (-Picture::DISTORTION, Picture::DISTORTION),
+        distortion_keys,
+    )
+    .into_iter()
+    .collect();
+    let mut out: Vec<Value> = [
         (TRANSFORM, 2, transform),
         (CROPPING, 3, cropping),
         (ZOOMING, 59, dynamic),
@@ -962,7 +998,13 @@ pub(crate) fn effects(p: &Picture, g: i64, source: i64) -> Vec<Value> {
     .into_iter()
     .filter(|(_, _, list)| !list.is_empty())
     .map(|(name, kind, list)| effect(group(name, kind, 1, list)))
-    .collect()
+    .collect();
+    if !lens.is_empty() || p.lens_correction_off {
+        let mut g = group(LENS, 43, 1, lens);
+        g["Enabled"] = json!(!p.lens_correction_off);
+        out.push(effect(g));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1282,5 +1324,63 @@ mod tests {
             } },
         });
         assert!(!is_placing(&effect));
+    }
+
+    #[test]
+    fn lens_correction_writes_type_43_and_round_trips() {
+        let p = Picture {
+            distortion: Some(0.35),
+            ..Picture::default()
+        };
+        let written = effects(&p, 0, 0);
+        let lens = written
+            .iter()
+            .find(|e| e["metadata"][EDITOR]["Effect Name"] == LENS)
+            .expect("lens effect");
+        assert_eq!(lens["metadata"][EDITOR]["Type"], 43);
+        assert_eq!(lens["metadata"][EDITOR]["Display Type"], 1);
+        assert_eq!(lens["metadata"][EDITOR]["Enabled"], true);
+        let param = &lens["metadata"][EDITOR]["Parameters"][0];
+        assert_eq!(param["Parameter ID"], DISTORTION);
+        assert_eq!(param["Parameter Value"], 0.35);
+        assert_eq!(param["Default Parameter Value"], 0.0);
+        assert_eq!(param["minValue"], -1.0);
+        assert_eq!(param["maxValue"], 1.0);
+        assert_eq!(read(&written), Some(p));
+    }
+
+    #[test]
+    fn lens_correction_disabled_and_keyframed_round_trips() {
+        let k0 = Keyframe {
+            frame: 0,
+            value: -0.25,
+            in_handle: None,
+            out_handle: None,
+            step: None,
+            repeat: None,
+        };
+        let k1 = Keyframe {
+            frame: 24,
+            value: 0.4,
+            in_handle: None,
+            out_handle: None,
+            step: None,
+            repeat: None,
+        };
+        let p = Picture {
+            distortion: Some(-0.25),
+            distortion_keys: vec![k0, k1],
+            lens_correction_off: true,
+            ..Picture::default()
+        };
+        let written = effects(&p, 0, 10);
+        let lens = written
+            .iter()
+            .find(|e| e["metadata"][EDITOR]["Effect Name"] == LENS)
+            .expect("lens effect");
+        assert_eq!(lens["metadata"][EDITOR]["Enabled"], false);
+        let (rest, imported) = take(&written, None, 10).expect("take");
+        assert!(rest.is_empty());
+        assert_eq!(imported, Some(p));
     }
 }

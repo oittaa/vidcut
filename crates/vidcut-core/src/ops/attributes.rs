@@ -24,6 +24,7 @@ fn channel(a: A) -> Option<(PictureValue, Option<usize>)> {
         A::CropTop => (PictureValue::CropTop, None),
         A::CropBottom => (PictureValue::CropBottom, None),
         A::CropSoftness => (PictureValue::CropSoftness, None),
+        A::Distortion => (PictureValue::Distortion, None),
         _ => return None,
     })
 }
@@ -91,6 +92,7 @@ pub fn picked_at_open(from: &[Clip]) -> Vec<ClipAttribute> {
         A::CropTop,
         A::CropBottom,
         A::CropSoftness,
+        A::Distortion,
         A::FlipVertical,
         A::FlipHorizontal,
         A::RetimeProcess,

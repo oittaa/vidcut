@@ -1886,7 +1886,8 @@ impl ResampleSpec {
         max_tex: u32,
     ) -> Option<Self> {
         let [a, b, e, c, d, f, g, h] = level.back;
-        if b.abs() > 1e-12
+        if level.lens != 0.0
+            || b.abs() > 1e-12
             || c.abs() > 1e-12
             || g.abs() > 1e-12
             || h.abs() > 1e-12
