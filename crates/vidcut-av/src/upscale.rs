@@ -315,9 +315,11 @@ pub(crate) struct Out {
     pub(crate) picture: Picture,
 }
 
-pub(crate) type Sink = Box<dyn FnOnce(Result<Vec<Out>>) + Send>;
+pub(crate) type Sink = Box<dyn FnMut(Result<Vec<Out>>) + Send>;
 
 pub(crate) trait Run: Send {
+    fn want(&mut self, _index: i64) {}
+
     fn push(
         &mut self,
         index: i64,
@@ -335,11 +337,8 @@ pub(crate) fn first_frame(upscaler: Upscaler, want: i64) -> i64 {
     }
 }
 
-pub(crate) fn last_frame(upscaler: Upscaler, first: i64) -> Option<i64> {
-    match upscaler {
-        Upscaler::AiFast | Upscaler::Classic => Some(first + nanovsr::FRAMES as i64 - 1),
-        Upscaler::AiSlow | Upscaler::Macos => None,
-    }
+pub(crate) fn last_frame(_upscaler: Upscaler, _first: i64) -> Option<i64> {
+    None
 }
 
 fn need(size: (u32, u32), shown: (u32, u32)) -> f64 {
@@ -543,8 +542,15 @@ pub fn check<'a>(
             return Err(refused(upscaler, &files));
         }
     }
-    if work.iter().any(|w| w.upscaler == Upscaler::AiFast) {
-        nanovsr::check(dir, download)?;
+    let mut fast_sizes: Vec<(u32, u32)> = work
+        .iter()
+        .filter(|w| w.upscaler == Upscaler::AiFast)
+        .map(|w| w.from)
+        .collect();
+    fast_sizes.sort();
+    fast_sizes.dedup();
+    if !fast_sizes.is_empty() {
+        nanovsr::check(&fast_sizes, dir, download)?;
     }
     let mut sizes: Vec<flashvsr::Sizes> = work
         .iter()

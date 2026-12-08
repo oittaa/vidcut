@@ -124,9 +124,10 @@ fn with_engine<T>(run: impl FnOnce(&Gpu, &model::Model) -> Result<T>) -> Result<
             let listed = gpu.listed.as_ref();
             let room = listed.and_then(crate::player::room_on);
             let loaded = crate::compute::checked(&gpu.device, WHAT, || model::load(gpu, &paths))?;
+            let need = loaded.bytes + gpu.ring_bytes();
             e.lent = listed
                 .zip(room)
-                .and_then(|(on, room)| crate::player::lend_on(on, loaded.bytes, room));
+                .and_then(|(on, room)| crate::player::lend_on(on, need, room));
             e.model = Some(loaded);
         }
         let model = e.model.as_ref().expect("loaded");
