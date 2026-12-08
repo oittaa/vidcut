@@ -1655,7 +1655,12 @@ fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
         Light::Hdr { limit, .. } => units(limit),
         _ => 0.0,
     };
-    out.extend(float_bytes(&[effect.blend, custom_out, limit, 0.0]));
+    out.extend(float_bytes(&[
+        effect.blend,
+        custom_out,
+        limit,
+        flag(!converting.pre_divide_post_multiply),
+    ]));
     out.extend(float_bytes(&inward));
     out.extend(float_bytes(&outward));
     for row in converting.matrix {
@@ -4752,6 +4757,7 @@ mod tests {
                 sat_rolloff_limit: 2000.0,
                 in_luma: [0.2627, 0.678, 0.0593],
             }),
+            pre_divide_post_multiply: true,
         };
         let working = Working {
             work: Work::Convert(Box::new(converting)),
@@ -4770,8 +4776,18 @@ mod tests {
                 [f(140), f(141), f(142), f(143)],
                 f(147),
                 f(151),
+                f(7),
             ),
-            (608, 5, 2, [10.0, 0.25, 0.5, 20.0], 0.8, 1.1)
+            (608, 5, 2, [10.0, 0.25, 0.5, 20.0], 0.8, 1.1, 0.0)
+        );
+        let raw_converting = Converting {
+            pre_divide_post_multiply: false,
+            ..converting
+        };
+        let raw_bytes = super::convert_bytes(&raw_converting, &working);
+        assert_eq!(
+            f32::from_le_bytes(raw_bytes[28..32].try_into().unwrap()),
+            1.0
         );
     }
 
@@ -4803,6 +4819,7 @@ mod tests {
                     sat_rolloff_limit: 10000.0,
                     in_luma: [0.2126, 0.7152, 0.0722],
                 }),
+                pre_divide_post_multiply: true,
             };
             let working = Working {
                 work: Work::Convert(Box::new(converting)),

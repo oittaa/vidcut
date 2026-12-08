@@ -9,7 +9,7 @@ use egui_phosphor::regular::{
     LOCK_SIMPLE, LOCK_SIMPLE_OPEN, STOP, TRASH,
 };
 use serde_json::{Value, json};
-use vidcut_core::color_spaces::Light;
+use vidcut_core::color_spaces::auto_ootf;
 use vidcut_core::composition::Corner;
 use vidcut_core::effect_keys::Keyed;
 use vidcut_core::generators::{Axis, CENTER};
@@ -2252,6 +2252,19 @@ fn node_rows(
                     acts,
                 );
             }
+            if matches!(kind, EffectKind::ColorSpaceTransform(_)) {
+                check(
+                    ui,
+                    (
+                        slot,
+                        "Pre-Divide / Post-Multiply",
+                        n.pre_divide_post_multiply,
+                        true,
+                    ),
+                    "pre_divide_post_multiply",
+                    acts,
+                );
+            }
             knob(ui, i, (slot, EffectValue::Blend, "Blend"), &e, acts);
         }
         Tool::TextPlus(t) => {
@@ -2813,6 +2826,7 @@ fn node_header(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let changed = n.tool != n.tool.made()
                 || n.blend.is_some()
+                || !n.pre_divide_post_multiply
                 || n.multiply_by_mask
                 || n.mask_channel.is_some()
                 || n.mask_range.is_some()
@@ -5790,13 +5804,17 @@ fn transform_folds(
     acts: &mut Vec<Act>,
 ) {
     fold(ui, (n, "Advanced"), |ui| {
-        let shown = (n, "Apply Forward OOTF", t.forward(), false);
-        check(ui, shown, "forward_ootf", acts);
-        let shown = (n, "Apply Inverse OOTF", t.inverse(), false);
-        check(ui, shown, "inverse_ootf", acts);
+        let in_g = t.input_curve().on(i.timeline);
+        let out_g = t.output_curve().on(i.timeline);
+        let hdr = in_g.is_hdr() || out_g.is_hdr();
+        let ootf_active = !(hdr && t.standard_conversion());
+        let (auto_fwd, auto_inv) = auto_ootf(in_g, out_g);
+        let shown = (n, "Apply Forward OOTF", t.forward(), auto_fwd);
+        check_if(ui, shown, ("forward_ootf", ootf_active), acts);
+        let shown = (n, "Apply Inverse OOTF", t.inverse(), auto_inv);
+        check_if(ui, shown, ("inverse_ootf", ootf_active), acts);
         let shown = (n, "Use White Point Adaptation", t.adapts(), true);
         check(ui, shown, "white_point_adaptation", acts);
-        let hdr = matches!(t.output_curve().on(i.timeline).light(), Light::Hdr { .. });
         let shown = (
             n,
             "Use HDR Standard Conversion",

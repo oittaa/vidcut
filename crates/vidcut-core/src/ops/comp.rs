@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::model::{
     Background, Composition, Connect, DaySky, Ease, EffectValue, FastNoise, ImageFormat,
     Mandelbrot, MotionPath, Node, NumberConnect, PathSample, Pattern, PatternKind, Plasma, Project,
-    ShadingElement, Tool, ToolType, Tracker, TrackerOperation,
+    ShadingElement, TimelineSpace, Tool, ToolType, Tracker, TrackerOperation,
 };
 use crate::request::{NodeChange, NodeInput, PatternTrim};
 
@@ -446,7 +446,7 @@ fn pair_center(raw: Option<Vec<f64>>, what: &str, to: &mut Option<[f64; 2]>) -> 
     Ok(())
 }
 
-fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
+fn applied(n: &Node, change: &NodeChange, timeline: TimelineSpace) -> Result<Node> {
     let mut next = n.clone();
     let mut left = change.clone();
     take_fields!(&mut left => &mut next; taken: pass_through, locked, place);
@@ -478,6 +478,15 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
     ) {
         taken(&mut left.values.blur_alpha, &mut next.blur_alpha);
     }
+    if matches!(
+        &next.tool,
+        Tool::Effect(crate::model::EffectKind::ColorSpaceTransform(_))
+    ) {
+        taken(
+            &mut left.pre_divide_post_multiply,
+            &mut next.pre_divide_post_multiply,
+        );
+    }
     let polygon = matches!(next.tool, Tool::Polygon(_));
     let rectangle = matches!(next.tool, Tool::Rectangle(_));
     match &mut next.tool {
@@ -488,7 +497,7 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
             );
             given(&mut left.values.size, &mut b.size);
         }
-        Tool::Effect(kind) => kind_applied(kind, &mut left.values)?,
+        Tool::Effect(kind) => kind_applied(kind, &mut left.values, timeline)?,
         Tool::Ellipse(m) | Tool::Rectangle(m) | Tool::Polygon(m) => {
             take_fields!(&mut left => m;
                 given: level, soft_edge, filter, passes, border_width, paint_mode, clipping;
@@ -774,7 +783,11 @@ fn named<K: Keyed>(values: Vec<EffectValue>, (off, on): (&K, &K)) -> Vec<EffectV
 
 type Probe = (Node, Vec<EffectValue>, Vec<EffectValue>);
 
-fn named_values(n: &Node, change: &NodeChange) -> Result<(Vec<EffectValue>, Vec<EffectValue>)> {
+fn named_values(
+    n: &Node,
+    change: &NodeChange,
+    timeline: TimelineSpace,
+) -> Result<(Vec<EffectValue>, Vec<EffectValue>)> {
     let k = element_of(&mut change.clone())?;
     let i = change.pattern.unwrap_or(1).saturating_sub(1) as usize;
     let probe = |fill: f64| -> Result<Probe> {
@@ -785,7 +798,7 @@ fn named_values(n: &Node, change: &NodeChange) -> Result<(Vec<EffectValue>, Vec<
             Tool::Tracker(t) => (t.patterns.get_mut(i)).map_or_else(Vec::new, |p| probed(p, fill)),
             _ => Vec::new(),
         };
-        Ok((applied(&probe, change)?, values, parts))
+        Ok((applied(&probe, change, timeline)?, values, parts))
     };
     let (off, values, parts) = probe(0.0)?;
     let (on, _, _) = probe(1.0)?;
@@ -851,6 +864,7 @@ pub fn set(
     let left = left_numbers(p, id, name, &change, frame)?;
     let pattern = change.pattern.unwrap_or(1);
     let size = p.clip(id).map(|c| crate::render::composition_size(p, c));
+    let timeline = crate::render::timeline_colors(p);
     let c = kept(p, id)?;
     let i = found(c, id, name)?;
     let n = &mut c.nodes[i];
@@ -871,11 +885,11 @@ pub fn set(
             k.value.name()
         )));
     }
-    let mut next = applied(n, change)?;
+    let mut next = applied(n, change, timeline)?;
     if let (Tool::Tracker(was), Tool::Tracker(t)) = (&n.tool, &mut next.tool) {
         selected(t, was, change, (pattern, frame, cleared));
     }
-    let (named, parted) = named_values(n, change)?;
+    let (named, parted) = named_values(n, change, timeline)?;
     keyed_into(&*n, &mut next, &named, (name, frame))?;
     match (&n.tool, &mut next.tool) {
         (Tool::TextPlus(was), Tool::TextPlus(now)) => {
@@ -1074,7 +1088,7 @@ fn left_numbers(
     let (Some(numbers), Some(n)) = (&change.connect_numbers, node_of(p, id, name)) else {
         return Ok(Vec::new());
     };
-    let (named, _) = named_values(n, change)?;
+    let (named, _) = named_values(n, change, crate::render::timeline_colors(p))?;
     let gone: Vec<EffectValue> = (n.connect_numbers.iter())
         .map(|k| k.value)
         .filter(|v| !numbers.iter().any(|k| k.value == *v) && !named.contains(v))
@@ -1430,7 +1444,7 @@ mod tests {
             operation: Some(TrackerOperation::CornerPositioning),
             ..NodeChange::default()
         };
-        let next = super::applied(&n, &change).unwrap();
+        let next = super::applied(&n, &change, crate::model::TimelineSpace::Sdr).unwrap();
         let Tool::Tracker(t) = next.tool else {
             panic!("not a tracker");
         };
@@ -1517,5 +1531,54 @@ mod tests {
         }));
         assert!(!node(&f).element(1).softness_on_fill);
         assert!(node(&f).shading.is_empty());
+    }
+
+    #[test]
+    fn comp_cst_node_supports_pre_divide_post_multiply_and_auto_ootf() {
+        use crate::model::EffectKind;
+        use serde_json::json;
+
+        let mut f = crate::test_support::Fixture::new(&[(2.0, false)]);
+        let clip = f.append("m1", 0, 24);
+        let added = f.ok(json!({
+            "method": "comp.add",
+            "params": {"clip": clip, "tool": "color_space_transform"}
+        }));
+        let name = added.result["node"].as_str().unwrap().to_string();
+        let read = |f: &crate::test_support::Fixture| {
+            let comp = f
+                .editor
+                .project()
+                .clip(&clip)
+                .unwrap()
+                .picture
+                .as_ref()
+                .unwrap()
+                .composition
+                .as_ref()
+                .unwrap();
+            let n = comp.node(&name).unwrap();
+            let Tool::Effect(EffectKind::ColorSpaceTransform(t)) = &n.tool else {
+                panic!("not cst node");
+            };
+            (n.pre_divide_post_multiply, t.forward(), t.inverse())
+        };
+        assert_eq!(read(&f), (true, false, false));
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {
+                "clip": clip,
+                "node": name,
+                "input_gamma": "sony_s_log3",
+                "output_gamma": "dci",
+                "pre_divide_post_multiply": false
+            }
+        }));
+        assert_eq!(read(&f), (false, true, false));
+        f.ok(json!({
+            "method": "comp.reset",
+            "params": {"clip": clip, "node": name}
+        }));
+        assert_eq!(read(&f), (true, false, false));
     }
 }

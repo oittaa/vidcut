@@ -2625,6 +2625,7 @@ impl Node {
             locked: false,
             blend: None,
             blur_alpha: true,
+            pre_divide_post_multiply: true,
             multiply_by_mask: false,
             mask_channel: None,
             mask_range: None,
@@ -3176,7 +3177,7 @@ impl Composition {
 }
 
 impl ToolType {
-    pub const ADDED: [ToolType; 18] = [
+    pub const ADDED: [ToolType; 19] = [
         ToolType::Blur,
         ToolType::GaussianBlur,
         ToolType::MosaicBlur,
@@ -3184,6 +3185,7 @@ impl ToolType {
         ToolType::FilmGrain,
         ToolType::Vignette,
         ToolType::Sharpen,
+        ToolType::ColorSpaceTransform,
         ToolType::Ellipse,
         ToolType::Rectangle,
         ToolType::Polygon,
@@ -3207,6 +3209,7 @@ impl ToolType {
             ToolType::FilmGrain => effect(EffectType::FilmGrain),
             ToolType::Vignette => effect(EffectType::Vignette),
             ToolType::Sharpen => effect(EffectType::Sharpen),
+            ToolType::ColorSpaceTransform => effect(EffectType::ColorSpaceTransform),
             ToolType::Ellipse => Tool::Ellipse(Mask::default()),
             ToolType::Rectangle => Tool::Rectangle(Mask::default()),
             ToolType::Polygon => Tool::Polygon(Mask::default()),
