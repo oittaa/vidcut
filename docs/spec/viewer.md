@@ -268,13 +268,20 @@
     - vidcut: the scopes menu also has the options of each scope, in a submenu for each scope.
   - vidcut: Waveform Options and Parade Options set the modes. `viewer.scopes` sets them too.
   - RGB is the default of the Waveform and of the Parade. R, G and B are on.
-  - vidcut: a graph of red, green or blue is in its color. A graph of Y, Cb or Cr is white.
-    - Resolve's Colorize changes the colors of the graphs (p. 3103). vidcut has no Colorize ([gaps](../todo/gaps.md)).
+  - Colorize is on by default in the Waveform, the Parade and the Vectorscope (pp. 3095–3099).
+    - With Colorize on, Waveform RGB and Parade tint red, green and blue, and Waveform Y and CbCr use each pixel's RGB color.
+    - With Colorize on, the Vectorscope tints each point by its chroma hue, with neutral at the center in white.
+    - With Colorize off, those traces are white.
+  - Extents draws a thin envelope over the unfiltered column peaks on Waveform and Parade, and over the outer chroma hull on Vectorscope.
+  - Low Pass Filter smooths horizontal high-frequency noise across all five scopes (p. 3094). Extents still measures the unfiltered pixels.
+  - Each scope has a trace brightness or Gain slider and a Graticule slider from 0 to 1, centered at 0.5.
+  - Reset View at the bottom of each scope options popup restores that scope's display options to their defaults.
   - vidcut: a color difference of zero is at the middle of the scale, code 512.
-  - The Vectorscope has Show Skin Tone Indicator (p. 3103). It shows a line at the traditional In-phase angle, a guide for average skin tone.
-    - The line goes from the center to the circle, at 123.14 degrees counterclockwise from the Cb axis.
+  - The Vectorscope has Show Skin Tone Indicator, Show 2x Zoom and Show Graticule (pp. 3098–3099).
+    - The skin tone line goes from the center to the circle, at 123.14 degrees counterclockwise from the Cb axis.
     - Its color is dark gray (63, 63, 63) with the Graticule slider at the middle. It is off by default.
-    - vidcut: Vectorscope Options turns it on. `viewer.scopes` with `skin_tone` turns it on too.
+    - Tonal range options All, Low, Mid and High filter plotted pixels by luma, with Low Range (default 0.3) and High Range (default 0.7) sliders.
+    - vidcut: Vectorscope Options and `viewer.scopes` set these options.
   - The Histogram shows how many pixels have each value, from black at the left to white at the right (p. 3099).
     - It has the modes RGB and YRGB (p. 3104). Waveform Scale Style also sets its scale (p. 3093).
     - vidcut: it has one band for each channel, from top to bottom. Each band fills the area under its curve in its color.
@@ -287,7 +294,9 @@
   - The CIE Chromaticity scope plots the chromaticity of the picture in a CIE 1931 xy graph or a CIE 1976 uv graph (pp. 3099–3100, 3104).
     - It shows the horseshoe of the visible colors, the black body locus, a triangle of the gamut and its white point (pp. 3099–3100).
     - A label names the gamut, with the coordinates of its red, green, blue and white (p. 3099).
-    - The Additional Gamut adds a second triangle (p. 3104). vidcut does not have it ([gaps](../todo/gaps.md)).
+    - Additional Gamut adds a pale-yellow (205, 200, 145) triangle, white point circle, short label and bottom-right coordinate block (pp. 3102–3104).
+    - The choices are None (default), Rec.709 (D65), P3 (D65), P3 (DCI), Rec.2020 (D65), ACEScg (AP1) and ACES (AP0).
+    - Show 2x Zoom magnifies the graph to 200 percent, and Show Graticule toggles the grid, ticks and axis labels.
     - The gamut is Rec.709 with the D65 white, also on a Rec.2100 ST2084 timeline.
     - The name of the gamut is at the left of its green corner.
     - vidcut: each point of the graph is in the color of its chromaticity.
@@ -325,7 +334,7 @@
       - mV: 0 is on code 64 and 700 on code 940.
       - HDR: each line is on code 64 plus 876 times the PQ value of its nits. This holds for the dashed lines too.
     - The Vectorscope does not change.
-    - `viewer.scopes` with `video_levels` sets it.
+    - `viewer.scopes` sets `video_levels`, `low_pass`, `chromaticity_gamut`, `vectorscope_tone` and each scope's colorize, extents, brightness, graticule and zoom fields.
 
 ## Decisions
 

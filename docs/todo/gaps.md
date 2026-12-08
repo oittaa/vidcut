@@ -11,8 +11,6 @@
 - Export and import of a subtitle preset as a `.preset` file.
 - KeyKode in the timecode menu of the viewer.
 - Ripple Overwrite of a picture alone keeps the sound of the old clip, cut to the new length. Measure more cases first: 1 case shows it. (Resolve GUI)
-- The Additional Gamut of the CIE Chromaticity scope.
-- Colorize, Extents and the sliders of each scope.
 - Copy and paste of the Equalizer settings of a clip.
 - Keyframes on the Angle and the Border of an Edge Wipe.
 - Reset of the Dialogue Leveler section.
