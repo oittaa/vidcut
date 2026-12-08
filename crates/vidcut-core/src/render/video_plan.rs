@@ -228,6 +228,9 @@ impl VideoPlan<'_> {
     fn finish_placed(&self, c: &Clip, placed: &mut [Placed], span: (i64, i64)) {
         if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
             attach_follows(self.p, c, own, span);
+            if let Some(comp) = own.picture.composition.as_mut() {
+                crate::text_modifiers::tag_clip_context(comp, self.p, c);
+            }
         }
     }
 
@@ -296,8 +299,8 @@ impl VideoPlan<'_> {
             own.mapped = self.mapped(c, m);
             let grade = c.picture.as_ref().and_then(|p| p.grade.as_ref());
             own.mattes = mattes_of(self.p, grade);
-            attach_follows(self.p, c, own, (x, y));
         }
+        self.finish_placed(c, &mut placed, (x, y));
         Ok(VideoPiece::Source {
             media: c.media.clone(),
             path,

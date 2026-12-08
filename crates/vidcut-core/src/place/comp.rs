@@ -1145,7 +1145,7 @@ pub fn composed(
                     let k = usize::from(e.element).checked_sub(1)?;
                     came.get(k).copied().flatten()
                 };
-                let drawn: Vec<ShadingElement> = (t.drawn().into_iter())
+                let drawn: Vec<ShadingElement> = (t.drawn_with_overrides().into_iter())
                     .map(|mut e| {
                         if e.coloring() == ColorType::Image {
                             match e.source() {
@@ -1166,6 +1166,7 @@ pub fn composed(
                     .collect();
                 let groups: Vec<Vec<ShadingElement>> = match t.sorting() {
                     SortBy::Distance if !drawn.is_empty() => vec![drawn],
+                    _ if t.has_char_order_override() && !drawn.is_empty() => vec![drawn],
                     _ => drawn.into_iter().map(|e| vec![e]).collect(),
                 };
                 for elements in groups {

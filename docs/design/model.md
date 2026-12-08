@@ -1049,6 +1049,10 @@ Writing:
     - It keeps only the `ShadingElement`s that are not at their usual values. `TextPlus::element` gives any element, kept or usual.
     - An image shading element chooses `ImageSource` (`Tool`, `Clip` or `Brush`), with `ClipExtend` and `BrushImage` for clip and brush fills.
     - A `ShadingElement` has its own keyframes. `comp.set` and `comp.key` reach them with `element`.
+    - `TextPlus.modifiers` holds up to `TextModifier::MAX` chained `TextModifier`s: `CharacterLevelStyling`, `CompName`, `Follower`, `TextScramble`, `TextTimer` and `TimeCode`.
+    - `text_modifiers::evaluate_modifiers` runs the chain during `Node::adopted` and writes `resolved_text` and `resolved_chars` (`ResolvedChar`).
+    - `text_modifiers::normalize_styles` merges overlapping `CharacterStyle` spans into disjoint sorted ranges, and `text_modifiers::tag_clip_context` supplies clip name and frame rate.
+    - `comp.set` and `comp.key` target individual modifiers with `modifier` (and `element` for `FollowerModifier` shading elements).
   - `Tool::Background` holds a `Background`: its `BackgroundFill`, its four colors, its gradient (`stops` and `stop_keys` of `GradientKey`) and its `ImageFormat`.
     - `Corner` names a color and its four `EffectValue`s. Each channel of each color can have keyframes, as Start, End and Offset can.
     - A `GradientStop` is a color at a place on the gradient. `Background::color_at` gives the color between two stops. The gradient bar of the Inspector uses it.
