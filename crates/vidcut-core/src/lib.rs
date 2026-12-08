@@ -31,6 +31,7 @@ mod history;
 pub mod key_file;
 pub mod key_sets;
 pub mod keyframes;
+pub mod lens;
 pub mod leveler;
 pub mod looks;
 pub mod loudness;

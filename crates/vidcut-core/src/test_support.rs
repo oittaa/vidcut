@@ -80,6 +80,7 @@ pub struct FakeEnv {
     pub others: Vec<PathBuf>,
     pub looks: Option<PathBuf>,
     pub transcripts: HashMap<PathBuf, Arc<crate::transcript::Speech>>,
+    pub lens_distortions: HashMap<PathBuf, f64>,
     pub powergrades: std::sync::Mutex<crate::model::PowerGrades>,
     pub known_voices: std::sync::Mutex<crate::voices::Library>,
 }
@@ -269,6 +270,13 @@ impl Env for FakeEnv {
         _download: bool,
     ) -> Result<Arc<crate::analysis::Detections>> {
         Ok(Arc::default())
+    }
+
+    fn lens_distortion(&self, media: &[Media], _plan: &RenderPlan, _frame: i64) -> Result<f64> {
+        Ok(media
+            .first()
+            .and_then(|m| self.lens_distortions.get(&m.path).copied())
+            .unwrap_or(0.0))
     }
 
     fn still(&self, _plan: &RenderPlan, _dry_run: bool) -> Result<String> {

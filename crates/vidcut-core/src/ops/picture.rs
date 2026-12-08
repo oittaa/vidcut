@@ -71,6 +71,7 @@ pub fn checked(p: &Picture) -> Result<Option<Shared<Picture>>> {
         pitch: p.pitch.filter(|v| *v != 0.0),
         yaw: p.yaw.filter(|v| *v != 0.0),
         crop_softness: p.crop_softness.filter(|s| *s != 0.0),
+        distortion: p.distortion.filter(|d| *d != 0.0),
         composite_mode: p.composite_mode.filter(|m| *m != CompositeMode::Normal),
         opacity: p.opacity.filter(|o| *o != 1.0),
         effects,
@@ -1942,6 +1943,8 @@ pub struct PictureChange {
     pub crop: [Option<f64>; 4],
     pub crop_off: Option<bool>,
     pub crop_softness: Option<f64>,
+    pub distortion: Option<f64>,
+    pub lens_correction_off: Option<bool>,
     pub dynamic_zoom: Option<Option<DynamicZoomSet>>,
     pub stabilization: Option<StabilizationSet>,
     pub composite_mode: Option<CompositeMode>,
@@ -1970,6 +1973,7 @@ impl PictureChange {
             PictureValue::CropTop => self.crop[2].is_some(),
             PictureValue::CropBottom => self.crop[3].is_some(),
             PictureValue::CropSoftness => self.crop_softness.is_some(),
+            PictureValue::Distortion => self.distortion.is_some(),
             PictureValue::Opacity => self.opacity.is_some(),
         }
     }
@@ -2025,6 +2029,12 @@ pub fn changed(old: &Picture, change: &PictureChange) -> Picture {
     if let Some(s) = change.crop_softness {
         p.crop_softness = Some(s);
     }
+    if let Some(d) = change.distortion {
+        p.distortion = Some(d);
+    }
+    if let Some(off) = change.lens_correction_off {
+        p.lens_correction_off = off;
+    }
     if let Some(z) = change.dynamic_zoom {
         p.dynamic_zoom = z.map(|z| z.on(p.dynamic_zoom.unwrap_or_default()));
     }
@@ -2043,7 +2053,7 @@ pub fn changed(old: &Picture, change: &PictureChange) -> Picture {
     p
 }
 
-const NEEDS: &str = "picture.set needs a position, zoom, rotation, anchor, pitch, yaw, flip, crop, crop softness, switch, Dynamic Zoom, composite mode, opacity, scaling, stabilization or follow";
+const NEEDS: &str = "picture.set needs a position, zoom, rotation, anchor, pitch, yaw, flip, crop, crop softness, distortion, switch, Dynamic Zoom, composite mode, opacity, scaling, stabilization or follow";
 
 pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i64>) -> Result<()> {
     if change.is_empty() {
@@ -2096,9 +2106,12 @@ pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i
             picture.flip_vertical = next.flip_vertical;
             wrote = true;
         }
-        if (next.transform_off, next.crop_off) != (old.transform_off, old.crop_off) {
+        if (next.transform_off, next.crop_off, next.lens_correction_off)
+            != (old.transform_off, old.crop_off, old.lens_correction_off)
+        {
             picture.transform_off = next.transform_off;
             picture.crop_off = next.crop_off;
+            picture.lens_correction_off = next.lens_correction_off;
             wrote = true;
         }
         if next.dynamic_zoom != old.dynamic_zoom {
@@ -2184,6 +2197,9 @@ pub fn cleared(old: &Picture, tool: PictureTool) -> Picture {
             crop_bottom_keys: old.crop_bottom_keys,
             crop_softness: old.crop_softness,
             crop_softness_keys: old.crop_softness_keys,
+            distortion: old.distortion,
+            distortion_keys: old.distortion_keys,
+            lens_correction_off: old.lens_correction_off,
             dynamic_zoom: old.dynamic_zoom,
             composite_mode: old.composite_mode,
             opacity: old.opacity,
@@ -2206,6 +2222,11 @@ pub fn cleared(old: &Picture, tool: PictureTool) -> Picture {
             kept.clear_crop_keys();
             kept
         }
+        PictureTool::LensCorrection => Picture {
+            distortion: None,
+            distortion_keys: Vec::new(),
+            ..old
+        },
         PictureTool::Composition => Picture {
             composition: None,
             ..old
@@ -2235,8 +2256,12 @@ pub fn working(p: Picture) -> Picture {
     if p.transform_off {
         p = cleared(&p, PictureTool::Transform);
     }
+    if p.lens_correction_off {
+        p = cleared(&p, PictureTool::LensCorrection);
+    }
     p.transform_off = false;
     p.crop_off = false;
+    p.lens_correction_off = false;
     p.stabilization = p
         .stabilization
         .and_then(|s| s.working().cloned())
@@ -2267,6 +2292,8 @@ pub fn shown(c: &Clip) -> Value {
             "softness": p.softness(),
         },
         "crop_off": p.crop_off,
+        "distortion": p.distortion(),
+        "lens_correction_off": p.lens_correction_off,
         "dynamic_zoom": p.dynamic_zoom.as_ref().map(zoom_shown),
         "composite_mode": p.mode(),
         "opacity": p.opaque(),
@@ -2276,6 +2303,32 @@ pub fn shown(c: &Clip) -> Value {
         "follow": p.follow,
         "effects": p.effects.iter().map(effect_shown).collect::<Vec<_>>(),
     })
+}
+
+pub fn lens_analyzable(p: &Project, id: &str) -> Result<Vec<crate::model::Media>> {
+    let (ti, ci) = locate(p, id)?;
+    let c = &p.tracks[ti].clips[ci];
+    steadies(p, ti, c).map_err(|_| {
+        Error::invalid(format!(
+            "{id} takes no Lens Correction analysis: only a clip of a file or a compound clip does"
+        ))
+    })
+}
+
+pub fn lens_analyzed(p: &mut Project, id: &str, distortion: f64, at: Option<i64>) -> Result<Value> {
+    let (ti, ci) = locate(p, id)?;
+    let c = &mut p.tracks[ti].clips[ci];
+    let clamped = distortion.clamp(-Picture::DISTORTION, Picture::DISTORTION);
+    let mut picture = c.picture.clone().unwrap_or_default();
+    picture.lens_correction_off = false;
+    if picture.has_keys(PictureValue::Distortion) {
+        let frame = at.map_or(c.content_at(c.start), |t| c.content_at(t));
+        picture.put_channel(PictureValue::Distortion, frame, [clamped, 0.0]);
+    } else {
+        picture.distortion = Some(clamped).filter(|d| *d != 0.0);
+    }
+    c.picture = checked(&picture)?;
+    Ok(json!({ "clip": id, "distortion": clamped }))
 }
 
 pub fn stabilization_shown(s: Option<&Stabilization>) -> Value {
@@ -2490,7 +2543,7 @@ pub fn violation(p: &Project, ti: usize, c: &Clip) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use crate::model::TextPlus;
+    use crate::model::{Picture, PictureTool, TextPlus};
 
     #[test]
     fn a_text_anchor_past_the_end_of_its_slider_is_kept() {
@@ -2561,5 +2614,96 @@ mod tests {
     fn davinci_tone_mapping_serializes_as_davinci() {
         let s = serde_json::to_string(&crate::model::TransformToneMapping::DaVinci).expect("json");
         assert_eq!(s, "\"davinci\"");
+    }
+
+    #[test]
+    fn lens_correction_clear_resets_distortion_and_keys_only() {
+        let p = Picture {
+            distortion: Some(0.4),
+            distortion_keys: vec![crate::model::Keyframe {
+                frame: 0,
+                value: 0.4,
+                in_handle: None,
+                out_handle: None,
+                step: None,
+                repeat: None,
+            }],
+            lens_correction_off: true,
+            rotation: Some(15.0),
+            ..Picture::default()
+        };
+        let out = super::cleared(&p, PictureTool::LensCorrection);
+        assert_eq!(out.distortion, None);
+        assert!(out.distortion_keys.is_empty());
+        assert!(out.lens_correction_off);
+        assert_eq!(out.rotation, Some(15.0));
+    }
+
+    #[test]
+    fn lens_correction_working_clears_distortion_when_off() {
+        let p = Picture {
+            distortion: Some(0.4),
+            lens_correction_off: true,
+            ..Picture::default()
+        };
+        let out = super::working(p);
+        assert_eq!(out.distortion, None);
+        assert!(!out.lens_correction_off);
+    }
+
+    #[test]
+    fn lens_distortion_keyframe_interpolates_between_frames() {
+        let p = Picture {
+            distortion_keys: vec![
+                crate::model::Keyframe {
+                    frame: 0,
+                    value: -0.2,
+                    in_handle: None,
+                    out_handle: None,
+                    step: None,
+                    repeat: None,
+                },
+                crate::model::Keyframe {
+                    frame: 20,
+                    value: 0.6,
+                    in_handle: None,
+                    out_handle: None,
+                    step: None,
+                    repeat: None,
+                },
+            ],
+            ..Picture::default()
+        };
+        assert!((p.sampled(10.0).distortion() - 0.2).abs() < 1e-9);
+    }
+
+    #[test]
+    fn picture_analyze_lens_sets_distortion_and_enables_tool() {
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let path = f.editor.project().media("m1").unwrap().path.clone();
+        f.env.lens_distortions.insert(path, 0.325);
+        let cid = f.append("m1", 0, 48);
+        f.ok(json!({
+            "method": "picture.set",
+            "params": { "clips": cid, "lens_correction_off": true }
+        }));
+        let res = f.ok(json!({
+            "method": "picture.analyze_lens",
+            "params": { "clips": cid }
+        }));
+        assert_eq!(res.result["clips"][0]["distortion"], 0.325);
+        let pic = f
+            .editor
+            .project()
+            .clip(&cid)
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap();
+        assert_eq!(pic.distortion(), 0.325);
+        assert!(!pic.lens_correction_off);
     }
 }

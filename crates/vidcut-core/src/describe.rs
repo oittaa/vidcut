@@ -590,8 +590,12 @@ pub fn describe_at(
         ),
         "picture.stabilize" => format!("Stabilize {}", d.clips("clip")),
         "picture.reframe" => format!("Smart Reframe {}", d.clips("clips")),
+        "picture.analyze_lens" => format!("Analyze lens distortion of {}", d.clips("clips")),
         "picture.clear" => match d.params["tool"].as_str() {
             Some("crop") => format!("Reset the crop of {}", d.clips("clips")),
+            Some("lens_correction") => {
+                format!("Reset the lens correction of {}", d.clips("clips"))
+            }
             Some("dynamic_zoom") => format!("Reset the Dynamic Zoom of {}", d.clips("clips")),
             Some("composite") => format!("Reset the composite of {}", d.clips("clips")),
             Some("composition") => format!("Remove the composition of {}", d.clips("clips")),

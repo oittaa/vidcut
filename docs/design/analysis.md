@@ -33,6 +33,7 @@ flowchart TD
 | `motion.find` | `Env::subjects`: the boxes of one kind of thing on each picture that the clip shows, each with a score | `motion::joined`; the edit then calls `ops::motion::found` |
 | `motion.track` | `Env::tracked`: the box of one thing on each picture of the track, with a score | `motion::followed`; the edit then calls `ops::motion::tracked` |
 | `picture.stabilize` | `Env::shake`: the motion of the camera from each frame of the clip to the next | `stabilize::steadied`; the edit then calls `ops::picture::stabilized` |
+| `picture.analyze_lens` | `Env::lens_distortion`: radial lens distortion of one frame (`lens::measure`) | `ops::picture::lens_analyzed` |
 | `picture.reframe` | `Env::subjects` of the subject, or `Env::tracked` of the box | `reframe::moved`; the edit then calls `ops::picture::reframed` |
 
 - Given `parts`, `edit.ripple_delete_silence` measures nothing. It checks that each part is inside its clip and apart from the other parts, and cuts them.
@@ -1068,7 +1069,7 @@ A file with a `part` piece in its name is still being written, and does not coun
 - `crates/vidcut-core/src/fingerprint.rs`, `crates/vidcut-core/src/dirs.rs`, `crates/vidcut-core/src/disk_cache.rs`
 - `crates/vidcut-core/src/transcript.rs`, `crates/vidcut-core/src/transcripts.rs`, `crates/vidcut-core/src/speakers.rs`, `crates/vidcut-core/src/voices.rs`, `crates/vidcut-core/src/retime.rs`
 - `crates/vidcut-av/src/analysis.rs`, `crates/vidcut-av/src/transcribe.rs`, `crates/vidcut-av/src/voices.rs`, `crates/vidcut-av/src/speech_api.rs`, `crates/vidcut-av/src/models.rs`
-- `crates/vidcut-av/src/stabilize.rs`, `crates/vidcut-core/src/stabilize.rs`
+- `crates/vidcut-av/src/stabilize.rs`, `crates/vidcut-core/src/stabilize.rs`, `crates/vidcut-av/src/lens.rs`, `crates/vidcut-core/src/lens.rs`
 - `crates/vidcut-av/src/mask.rs`, `crates/vidcut-av/src/mask/net.rs`, `crates/vidcut-av/src/mask/kernels.rs`, `crates/vidcut-core/src/masks.rs`, `crates/vidcut-core/src/ops/grade_masks.rs`
 - `crates/vidcut-av/src/subjects.rs`, `crates/vidcut-av/src/subjects/yunet.rs`, `crates/vidcut-av/src/subjects/retinaface.rs`, `crates/vidcut-av/src/subjects/yolox.rs`, `crates/vidcut-core/src/motion.rs`
 - `crates/vidcut-av/src/light.rs`, `crates/vidcut-av/src/waveform.rs`, `crates/vidcut-av/src/thumbs.rs`

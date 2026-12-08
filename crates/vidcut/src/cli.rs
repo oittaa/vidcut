@@ -143,6 +143,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("picture.set", &["clips"]),
     ("picture.clear", &["clips"]),
     ("picture.stabilize", &["clip"]),
+    ("picture.analyze_lens", &["clips"]),
     ("picture.reframe", &["clips"]),
     ("raw.get", &["clip"]),
     ("raw.set", &["clips"]),
@@ -807,7 +808,8 @@ const EXAMPLES: &[(&str, &str)] = &[
         "picture.clear",
         "vidcut picture clear c3\n  vidcut picture clear c3 --tool crop\n  \
          vidcut picture clear c3 --tool dynamic_zoom\n  vidcut picture clear c3 --tool composite\n  \
-         vidcut picture clear c3 --tool stabilization",
+         vidcut picture clear c3 --tool stabilization\n  \
+         vidcut picture clear c3 --tool lens_correction",
     ),
     (
         "picture.stabilize",
@@ -815,6 +817,12 @@ const EXAMPLES: &[(&str, &str)] = &[
          vidcut picture stabilize c3 --mode translation\n  \
          vidcut picture stabilize V1@10s --camera-lock true\n  \
          vidcut picture stabilize c3 --smooth 1 --strength 0.5 --zoom false",
+    ),
+    (
+        "picture.analyze_lens",
+        "vidcut picture analyze_lens c3\n  \
+         vidcut picture analyze_lens c3 --at 5s\n  \
+         vidcut picture analyze_lens c3,c4",
     ),
     (
         "picture.reframe",

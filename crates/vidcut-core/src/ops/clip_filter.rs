@@ -168,9 +168,13 @@ pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
             .any(|k| color.is_none_or(|x| k.color == x))
     };
     let sizing = |x: &crate::model::Picture| {
-        [PictureTool::Transform, PictureTool::Crop]
-            .into_iter()
-            .any(|tool| super::picture::cleared(x, tool) != *x)
+        [
+            PictureTool::Transform,
+            PictureTool::Crop,
+            PictureTool::LensCorrection,
+        ]
+        .into_iter()
+        .any(|tool| super::picture::cleared(x, tool) != *x)
     };
     match f {
         ClipFilter::All => true,

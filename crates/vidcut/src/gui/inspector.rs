@@ -110,6 +110,7 @@ enum Field {
     Top,
     Bottom,
     Softness,
+    Distortion,
     Opacity,
     StartZoom,
     StartX,
@@ -323,6 +324,7 @@ impl Field {
             Field::Top => "Top",
             Field::Bottom => "Bottom",
             Field::Softness => "Softness",
+            Field::Distortion => "Distortion",
             Field::Opacity => "Opacity",
             Field::StartZoom => "Start Zoom",
             Field::StartX => "Start X",
@@ -359,7 +361,9 @@ impl Field {
 
     fn speed(self) -> f64 {
         match self {
-            Field::Zoom | Field::ZoomX | Field::ZoomY | Field::LinkedZoomY => 0.005,
+            Field::Zoom | Field::ZoomX | Field::ZoomY | Field::LinkedZoomY | Field::Distortion => {
+                0.005
+            }
             Field::Rotation
             | Field::StartZoom
             | Field::EndZoom
@@ -405,6 +409,7 @@ impl Field {
             Field::Top => Some(PictureValue::CropTop),
             Field::Bottom => Some(PictureValue::CropBottom),
             Field::Softness => Some(PictureValue::CropSoftness),
+            Field::Distortion => Some(PictureValue::Distortion),
             Field::Opacity => Some(PictureValue::Opacity),
             _ => None,
         }
@@ -434,6 +439,7 @@ impl Field {
             Field::Top => c.top * ch,
             Field::Bottom => c.bottom * ch,
             Field::Softness => p.softness(),
+            Field::Distortion => p.distortion(),
             Field::Opacity => p.opaque() * 100.0,
             Field::StartZoom | Field::EndZoom => 100.0 / b.size,
             Field::StartX | Field::EndX => (0.5 - b.center[0]) / b.size * fw,
@@ -461,6 +467,7 @@ impl Field {
             Field::Top => c.top == 0.0,
             Field::Bottom => c.bottom == 0.0,
             Field::Softness => p.softness() == 0.0,
+            Field::Distortion => p.distortion() == 0.0,
             Field::Opacity => p.opaque() == 1.0,
             Field::StartZoom | Field::EndZoom => b.size == usual.size,
             Field::StartX | Field::EndX => b.center[0] == usual.center[0],
@@ -486,6 +493,7 @@ impl Field {
             Field::Left | Field::Right => 0.0..=s.crop[0],
             Field::Top | Field::Bottom => 0.0..=s.crop[1],
             Field::Softness => -soft..=soft,
+            Field::Distortion => -Picture::DISTORTION..=Picture::DISTORTION,
             Field::Opacity => 0.0..=100.0,
             Field::StartZoom | Field::EndZoom => 100.0 / box_size.1..=100.0 / box_size.0,
             Field::StartX | Field::EndX => {
@@ -538,6 +546,7 @@ impl Field {
             Field::Top => out.crop.top = v / s.crop[1],
             Field::Bottom => out.crop.bottom = v / s.crop[1],
             Field::Softness => out.crop_softness = Some(v),
+            Field::Distortion => out.distortion = Some(v),
             Field::Opacity => out.opacity = Some(v / 100.0),
             Field::StartZoom
             | Field::StartX
@@ -628,7 +637,8 @@ impl Key {
                 | Field::Zoom
                 | Field::ZoomX
                 | Field::ZoomY
-                | Field::LinkedZoomY,
+                | Field::LinkedZoomY
+                | Field::Distortion,
             ) => (3, 3),
             Key::Picture(_) => (0, 2),
             Key::Effect(..) | Key::Node(..) | Key::Part(..) | Key::Center(_) => (3, 3),
@@ -3910,6 +3920,7 @@ enum Act {
     Swap,
     Clear(PictureTool),
     Switch(PictureTool, bool),
+    AnalyzeLens(Vec<String>),
     Unkey(Key),
     Step(Key, i64),
     Toggle(Key),
@@ -4443,6 +4454,7 @@ fn group_values(tool: PictureTool) -> &'static [PictureValue] {
             PictureValue::CropSoftness,
         ],
         PictureTool::Composite => &[PictureValue::Opacity],
+        PictureTool::LensCorrection => &[PictureValue::Distortion],
         PictureTool::DynamicZoom | PictureTool::Composition | PictureTool::Stabilization => &[],
     }
 }
@@ -4697,6 +4709,45 @@ fn crop(
             ] {
                 number(ui, f, i, p, at, chosen, acts);
             }
+        },
+    );
+}
+
+fn lens_correction(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    p: &Project,
+    at: i64,
+    chosen: &[Chosen],
+    running: bool,
+    acts: &mut Vec<Act>,
+) {
+    let set = chosen
+        .iter()
+        .any(|c| uses(&c.shown, PictureTool::LensCorrection));
+    let switch = Some(!chosen[0].shown.lens_correction_off);
+    let keys = group_mark(PictureTool::LensCorrection, p, at, chosen);
+    let analyzable: Vec<String> = chosen
+        .iter()
+        .filter(|c| vidcut_core::ops::picture::lens_analyzable(p, &c.id).is_ok())
+        .map(|c| c.id.clone())
+        .collect();
+    section(
+        ui,
+        ("Lens Correction", PictureTool::LensCorrection),
+        (set, switch, keys),
+        acts,
+        |ui, acts| {
+            number(ui, Field::Distortion, i, p, at, chosen, acts);
+            label(ui, "", false);
+            let button = egui::Button::new("Analyze");
+            if ui
+                .add_enabled(!analyzable.is_empty() && !running, button)
+                .clicked()
+            {
+                acts.push(Act::AnalyzeLens(analyzable));
+            }
+            ui.end_row();
         },
     );
 }
@@ -7848,6 +7899,7 @@ impl Workspace {
                 match tool {
                     PictureTool::Transform => p.transform_off = !on,
                     PictureTool::Crop => p.crop_off = !on,
+                    PictureTool::LensCorrection => p.lens_correction_off = !on,
                     PictureTool::DynamicZoom
                     | PictureTool::Composite
                     | PictureTool::Composition
@@ -7911,6 +7963,12 @@ impl Workspace {
                 })
             }),
             Act::Clear(tool) => self.clear_pictures(chosen, tool),
+            Act::AnalyzeLens(ids) => {
+                if !ids.is_empty() {
+                    let at = self.snap.timeline.position;
+                    self.send("picture.analyze_lens", json!({ "clips": ids, "at": at }));
+                }
+            }
             Act::PanOn(on) => {
                 let ids: Vec<&str> = sounds
                     .iter()
@@ -8174,6 +8232,10 @@ impl Workspace {
                     let ids: Vec<String> = chosen.iter().map(|c| c.id.clone()).collect();
                     self.camera_raw_section(ui, p, &ids);
                     self.stabilization_section(ui, p, &ids);
+                    let running =
+                        (self.snap.jobs.iter()).any(|j| j.unfinished() && j.kind == "lens");
+                    let at = self.snap.timeline.position;
+                    lens_correction(ui, &self.inspector, p, at, &chosen, running, &mut acts);
                 }
                 if tab == Tab::Audio && !sounds.is_empty() {
                     let ids: Vec<String> = sounds.iter().map(|s| s.id.clone()).collect();

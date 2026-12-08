@@ -2399,6 +2399,19 @@ impl Live {
                 Ok(())
             }));
         }
+        if let Request::PictureAnalyzeLens { .. } = &envelope.request {
+            let looks = vidcut_core::editor::lens_looks(p, &envelope.request, playhead);
+            if looks.is_empty() {
+                return None;
+            }
+            return Some(plain(move || {
+                use vidcut_core::Env;
+                for (media, plan, frame) in &looks {
+                    AvEnv::new().lens_distortion(media, plan, *frame)?;
+                }
+                Ok(())
+            }));
+        }
         if let Request::PictureReframe { .. } = &envelope.request {
             use vidcut_core::editor::ReframeLook;
             let looks = vidcut_core::editor::reframe_looks(p, &envelope.request, playhead);
@@ -3331,6 +3344,16 @@ impl Live {
                 let frames = r.result["frames"].as_i64().unwrap_or(0);
                 let zoom = r.result["zoom"].as_f64().unwrap_or(1.0) * 100.0;
                 format!("Stabilize: {frames} frames, zoom {zoom:.0}%")
+            }
+            "picture.analyze_lens" => {
+                let clips = r.result["clips"].as_array().map_or(&[][..], Vec::as_slice);
+                match clips {
+                    [one] => {
+                        let d = one["distortion"].as_f64().unwrap_or(0.0);
+                        format!("Lens Correction: {d:.3}")
+                    }
+                    many => format!("Lens Correction: {} clips", many.len()),
+                }
             }
             "picture.reframe" => {
                 let clips = r.result["clips"].as_array().map_or(&[][..], Vec::as_slice);
@@ -4638,6 +4661,38 @@ impl Live {
                     None => Step::Now(self.edit(envelope, job.origin)),
                 }
             }
+            Request::PictureAnalyzeLens { .. } if !envelope.dry_run => {
+                let mut envelope = envelope;
+                let playhead = self.player.position(TIMELINE);
+                if let Request::PictureAnalyzeLens { at, .. } = &mut envelope.request {
+                    match at {
+                        None => *at = Some(TimeSpec::Frames(playhead)),
+                        Some(spec)
+                            if matches!(
+                                spec,
+                                TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
+                            ) =>
+                        {
+                            if let Some(open) = &self.project
+                                && let Ok(f) = open
+                                    .project()
+                                    .time_context(Some(playhead))
+                                    .resolve_from(spec, playhead)
+                            {
+                                *spec = TimeSpec::Frames(f);
+                            }
+                        }
+                        Some(_) => {}
+                    }
+                }
+                match self.measuring(&envelope) {
+                    Some(measure) => {
+                        let title = "Lens Correction".into();
+                        Step::Encode(measure, Box::new(envelope), title, "lens")
+                    }
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
             Request::GalleryGrab { .. } if !envelope.dry_run => match self.measuring(&envelope) {
                 Some(measure) => {
                     let playhead = Some(self.player.position(TIMELINE));
@@ -4668,6 +4723,7 @@ impl Live {
             | Request::MotionFind { .. }
             | Request::MotionTrack { .. }
             | Request::PictureStabilize { .. }
+            | Request::PictureAnalyzeLens { .. }
             | Request::PictureReframe { .. }
             | Request::EditRippleDeleteWords { quiet: true, .. } => {
                 match self.measuring(&envelope) {
@@ -7594,6 +7650,7 @@ fn runs_long(r: &Request) -> bool {
         | Request::GradeWindowTrackRun { .. }
         | Request::MotionTrack { .. }
         | Request::PictureStabilize { .. }
+        | Request::PictureAnalyzeLens { .. }
         | Request::PictureReframe { .. }
         | Request::EditRippleDeleteWords { quiet: true, .. }
         | Request::TrackSet {

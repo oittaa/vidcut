@@ -688,6 +688,7 @@ pub enum PictureValue {
     CropTop,
     CropBottom,
     CropSoftness,
+    Distortion,
     Opacity,
     PositionX,
     PositionY,
@@ -696,7 +697,7 @@ pub enum PictureValue {
 }
 
 impl PictureValue {
-    pub const ALL: [PictureValue; 12] = [
+    pub const ALL: [PictureValue; 13] = [
         PictureValue::Position,
         PictureValue::Zoom,
         PictureValue::Rotation,
@@ -708,10 +709,11 @@ impl PictureValue {
         PictureValue::CropTop,
         PictureValue::CropBottom,
         PictureValue::CropSoftness,
+        PictureValue::Distortion,
         PictureValue::Opacity,
     ];
 
-    pub const TRACKS: [PictureValue; 14] = [
+    pub const TRACKS: [PictureValue; 15] = [
         PictureValue::ZoomX,
         PictureValue::ZoomY,
         PictureValue::PositionX,
@@ -725,6 +727,7 @@ impl PictureValue {
         PictureValue::CropTop,
         PictureValue::CropBottom,
         PictureValue::CropSoftness,
+        PictureValue::Distortion,
         PictureValue::Opacity,
     ];
 
@@ -741,6 +744,7 @@ impl PictureValue {
             PictureValue::CropTop => "crop_top",
             PictureValue::CropBottom => "crop_bottom",
             PictureValue::CropSoftness => "crop_softness",
+            PictureValue::Distortion => "distortion",
             PictureValue::Opacity => "opacity",
             PictureValue::PositionX => "position_x",
             PictureValue::PositionY => "position_y",
@@ -796,7 +800,7 @@ pub fn y_keys(keys: &[Keyframe], y: &[f64]) -> Vec<Keyframe> {
 
 type Part<'a> = (&'a Vec<Keyframe>, Option<&'a Vec<Keyframe>>);
 
-fn parts(p: &Picture) -> [Part<'_>; 16] {
+fn parts(p: &Picture) -> [Part<'_>; 17] {
     [
         (&p.position_keys, Some(&p.position_y_keys)),
         (&p.zoom_keys, Some(&p.zoom_y_keys)),
@@ -809,6 +813,7 @@ fn parts(p: &Picture) -> [Part<'_>; 16] {
         (&p.crop_top_keys, None),
         (&p.crop_bottom_keys, None),
         (&p.crop_softness_keys, None),
+        (&p.distortion_keys, None),
         (&p.opacity_keys, None),
         (&p.position_keys, None),
         (&p.position_y_keys, None),
@@ -830,6 +835,7 @@ fn parts_mut(p: &mut Picture, v: PictureValue) -> (&mut Vec<Keyframe>, Option<&m
         PictureValue::CropTop => (&mut p.crop_top_keys, None),
         PictureValue::CropBottom => (&mut p.crop_bottom_keys, None),
         PictureValue::CropSoftness => (&mut p.crop_softness_keys, None),
+        PictureValue::Distortion => (&mut p.distortion_keys, None),
         PictureValue::Opacity => (&mut p.opacity_keys, None),
         PictureValue::PositionX => (&mut p.position_keys, None),
         PictureValue::PositionY => (&mut p.position_y_keys, None),
@@ -864,6 +870,7 @@ fn plain_of(p: &Picture, v: PictureValue) -> [f64; 2] {
         PictureValue::CropTop => [p.crop.top, 0.0],
         PictureValue::CropBottom => [p.crop.bottom, 0.0],
         PictureValue::CropSoftness => [p.softness(), 0.0],
+        PictureValue::Distortion => [p.distortion(), 0.0],
         PictureValue::Opacity => [p.opaque(), 0.0],
         PictureValue::PositionX => [p.place()[0], 0.0],
         PictureValue::PositionY => [p.place()[1], 0.0],
@@ -885,6 +892,7 @@ fn write_plain(p: &mut Picture, v: PictureValue, value: [f64; 2]) {
         PictureValue::CropTop => p.crop.top = value[0],
         PictureValue::CropBottom => p.crop.bottom = value[0],
         PictureValue::CropSoftness => p.crop_softness = Some(value[0]).filter(|s| *s != 0.0),
+        PictureValue::Distortion => p.distortion = Some(value[0]).filter(|d| *d != 0.0),
         PictureValue::Opacity => p.opacity = Some(value[0]).filter(|o| *o != 1.0),
         PictureValue::PositionX
         | PictureValue::PositionY
@@ -1745,6 +1753,7 @@ pub fn value_limits(v: PictureValue) -> (f64, f64) {
         PictureValue::Rotation => (-Picture::TURNS, Picture::TURNS),
         PictureValue::Pitch | PictureValue::Yaw => (-Picture::LEAN, Picture::LEAN),
         PictureValue::CropSoftness => (-Picture::SOFT, Picture::SOFT),
+        PictureValue::Distortion => (-Picture::DISTORTION, Picture::DISTORTION),
         PictureValue::CropLeft
         | PictureValue::CropRight
         | PictureValue::CropTop
@@ -1777,6 +1786,7 @@ pub fn value_problem(v: PictureValue, value: [f64; 2]) -> Option<&'static str> {
         PictureValue::Pitch => "a picture's pitch is from -1.5 to 1.5",
         PictureValue::Yaw => "a picture's yaw is from -1.5 to 1.5",
         PictureValue::CropSoftness => "a picture's crop softness is from -100 to 100",
+        PictureValue::Distortion => "a picture's distortion is from -1 to 1",
         PictureValue::Opacity => "a picture's opacity is from 0 to 1",
         PictureValue::CropLeft
         | PictureValue::CropRight

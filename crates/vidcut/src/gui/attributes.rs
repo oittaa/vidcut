@@ -16,7 +16,7 @@ const CROP: [A; 5] = [
     A::CropSoftness,
 ];
 const FLIP: [A; 2] = [A::FlipVertical, A::FlipHorizontal];
-const VIDEO: [A; 20] = [
+const VIDEO: [A; 21] = [
     A::CompositeMode,
     A::Opacity,
     A::Position,
@@ -33,6 +33,7 @@ const VIDEO: [A; 20] = [
     A::CropSoftness,
     A::FlipVertical,
     A::FlipHorizontal,
+    A::Distortion,
     A::RetimeProcess,
     A::VideoEffects,
     A::Grade,
@@ -83,6 +84,7 @@ fn title(a: A) -> &'static str {
         A::CropSoftness => "Softness",
         A::FlipVertical => "Vertical",
         A::FlipHorizontal => "Horizontal",
+        A::Distortion => "Lens Correction",
         A::RetimeProcess => "Retime Process",
         A::VideoEffects => "Effects",
         A::Grade => "Color Correction",

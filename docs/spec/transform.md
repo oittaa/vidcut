@@ -59,6 +59,13 @@
   - The cropped area is transparent, so what is under it shows through.
   - Softness goes from −100 to 100. It softens the edges of the crop (p. 768).
   - Details: D75.
+- **Lens Correction** (p. 739):
+  - Distortion goes from −1.0 to 1.0, with 0 as the default.
+  - Positive values correct barrel distortion, and negative values correct pincushion distortion.
+  - Lens Correction runs in source processing before Edit Sizing and Fusion compositing (§13).
+  - The section has an on/off toggle, a Reset button, keyframe controls and an Analyze button.
+  - Analyze estimates the radial distortion of the current frame and writes the value to Distortion.
+  - OpenTimelineIO stores Lens Correction as a `Lens Correction` effect (`Type: 43`) with `distortionParam` and its `Enabled` flag.
 - **Dynamic Zoom** (p. 768): a slow push or pull and pan from a start box to an end box.
   - The green box is the start and the red box is the end.
   - Each box is moved and resized in the viewer, and a path shows the motion.
@@ -98,7 +105,7 @@
     - The groups with buttons are Transform, Cropping, Composite, Speed Change, Lens Correction, Retime and Scaling, and Volume and Pan.
     - The button of a group adds or removes a keyframe at the playhead on each value of the group.
     - vidcut has no group button for Volume and Pan ([todo](../todo/keyframes.md)).
-  - The Transform, Crop and Composite sections have the group button, with one clip selected:
+  - The Transform, Crop, Lens Correction and Composite sections have the group button, with one clip selected:
     - On a frame with a keyframe of the section, it removes each keyframe of the section on that frame.
     - On any other frame, it adds a keyframe on each value of the section, at the value of that frame.
     - A right-click on the button sets the ease of the keyframes on that frame. The anchor point stays linear.
@@ -143,7 +150,7 @@
     - Of the Title, Subtitle and Subtitle Track sections, one shows at a time. Another selection puts its changes in first. A field that is not valid then loses its change.
     - With nothing selected that it can show, it shows one line.
     - With several clips selected, a section shows the first clip that it acts on. Its header gives the number of these clips.
-    - The Transform, Crop, Equalizer and Dialogue Leveler sections have a switch at the left of their names. The Pan row has a switch too.
+    - The Transform, Crop, Lens Correction, Equalizer and Dialogue Leveler sections have a switch at the left of their names. The Pan row has a switch too.
     - Dynamic Zoom, Composite, Speed and the other Audio rows have no switch ([gaps](../todo/gaps.md)).
     - The label of a value that is not at its default is in the accent color. Such a value has its own Reset button.
     - With several clips, the accent color and the Reset show when one of the clips has such a value. A value that is off has no accent color, and its Reset does nothing.
