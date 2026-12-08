@@ -12,7 +12,7 @@ type Owner = (std::path::PathBuf, Option<String>, Vec<OpenCompound>);
 #[derive(Debug, Default)]
 pub struct Recorder {
     moves: Vec<Move>,
-    holding: Vec<(String, Param)>,
+    holding: Vec<(String, Param, egui::Id)>,
     last: Option<i64>,
     heard: Vec<(String, f64)>,
     owner: Option<Owner>,
@@ -41,12 +41,20 @@ impl Recorder {
             .collect()
     }
 
-    pub(super) fn hold(&mut self, track: &str, param: Param, now: i64, value: Option<f64>) {
-        let key = (track.to_string(), param);
-        let held = self.holding.contains(&key);
+    pub(super) fn hold(
+        &mut self,
+        source: egui::Id,
+        track: &str,
+        param: Param,
+        now: i64,
+        value: Option<f64>,
+    ) {
+        let key = (track.to_string(), param, source);
+        let held_by_source = self.holding.contains(&key);
+        let held_any = (self.holding.iter()).any(|(t, p, _)| t == track && *p == param);
         let last = (self.moves.iter_mut().rev()).find(|m| m.track == track && m.param == param);
         match (value, last) {
-            (Some(v), Some(m)) if held || m.release.is_some_and(|r| r >= now) => {
+            (Some(v), Some(m)) if held_any || m.release.is_some_and(|r| r >= now) => {
                 m.release = None;
                 match m.points.last_mut() {
                     Some(k) if k.frame >= now => k.value = v,
@@ -55,7 +63,7 @@ impl Recorder {
                         value: v,
                     }),
                 }
-                if !held {
+                if !held_by_source {
                     self.holding.push(key);
                 }
             }
@@ -71,18 +79,21 @@ impl Recorder {
                 });
                 self.holding.push(key);
             }
-            (None, Some(m)) if held => {
-                let end = m.points.last().map_or(now, |k| k.frame.max(now));
-                m.release = Some(end);
+            (None, Some(m)) if held_by_source => {
                 self.holding.retain(|k| *k != key);
+                let still = (self.holding.iter()).any(|(t, p, _)| t == track && *p == param);
+                if !still {
+                    let end = m.points.last().map_or(now, |k| k.frame.max(now));
+                    m.release = Some(end);
+                }
             }
             (None, _) => {}
         }
     }
 
     pub(super) fn click(&mut self, track: &str, param: Param, now: i64, value: f64) {
-        self.hold(track, param, now, Some(value));
-        self.hold(track, param, now, None);
+        self.hold(egui::Id::NULL, track, param, now, Some(value));
+        self.hold(egui::Id::NULL, track, param, now, None);
     }
 }
 
@@ -143,6 +154,7 @@ impl Workspace {
         if !moves.is_empty() {
             let stop = format!("{stop}f");
             self.send("automation.record", json!({ "stop": stop, "moves": moves }));
+            return;
         }
         for (track, _) in heard {
             if let Some(t) = p.track(&track) {
@@ -380,5 +392,37 @@ impl Workspace {
             self.send("project.set", v);
         }
         r.response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recorder_hold_tracks_release_per_control_source() {
+        let mut rec = Recorder::default();
+        let mixer = egui::Id::unique("mixer-vca");
+        let header = egui::Id::unique("header-vca");
+        rec.hold(mixer, "VCA1", Param::Fader, 10, Some(-3.0));
+        rec.hold(header, "VCA1", Param::Fader, 10, None);
+        rec.hold(mixer, "VCA1", Param::Fader, 11, Some(-6.0));
+        assert_eq!(rec.moves.len(), 1);
+        assert_eq!(rec.moves[0].release, None);
+        assert_eq!(
+            rec.moves[0].points,
+            vec![
+                Point {
+                    frame: 10,
+                    value: -3.0
+                },
+                Point {
+                    frame: 11,
+                    value: -6.0
+                },
+            ]
+        );
+        rec.hold(mixer, "VCA1", Param::Fader, 12, None);
+        assert_eq!(rec.moves[0].release, Some(12));
     }
 }

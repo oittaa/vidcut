@@ -557,6 +557,7 @@ impl Live {
             .unwrap_or(vcas[i].volume_db);
         let silent = vidcut_core::validate::fader_silent(volume_db);
         let moved = volume_db - (own + above);
+        let restored = !silent && moved.abs() < 1e-9;
         let under = |on: &Option<String>| Vca::under(vcas, on.as_deref(), vca);
         let tracks: Vec<(String, f64)> = (p.tracks.iter())
             .filter(|t| under(&t.vca))
@@ -584,7 +585,11 @@ impl Live {
             self.player.preview_fader(&id, db)?;
         }
         for (id, db) in buses {
-            self.player.preview_bus(&id, db)?;
+            if restored {
+                self.player.clear_bus_preview(&id)?;
+            } else {
+                self.player.preview_bus(&id, db)?;
+            }
         }
         Some(true)
     }

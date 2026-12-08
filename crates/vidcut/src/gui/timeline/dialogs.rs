@@ -881,7 +881,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn landed_playhead(&mut self) -> i64 {
+    pub(crate) fn landed_playhead(&mut self) -> i64 {
         let drawn = self.drawn_playhead();
         if drawn == self.snap.timeline.position {
             self.timeline.landing = None;

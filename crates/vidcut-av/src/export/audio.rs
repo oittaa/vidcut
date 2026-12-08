@@ -2540,16 +2540,19 @@ impl Routed {
             sum.fill(0.0);
             return;
         }
-        if self.preview_db.is_some() || (self.vca_faders.is_empty() && self.vca_mutes.is_empty()) {
+        let has_fader = self.preview_db.is_none() && !self.vca_faders.is_empty();
+        if !has_fader && self.vca_mutes.is_empty() {
             scale(sum, self.gain);
             return;
         }
         let ch = self.channels.max(1);
         let n = sum.len() / ch;
-        let has_fader = !self.vca_faders.is_empty();
-        let mut vca_faders: Vec<_> = (self.vca_faders.iter())
-            .map(|c| c.values(from, n))
-            .collect();
+        let mut vca_faders: Vec<_> = match has_fader {
+            true => (self.vca_faders.iter())
+                .map(|c| c.values(from, n))
+                .collect(),
+            false => Vec::new(),
+        };
         let mut vca_mutes: Vec<_> = (self.vca_mutes.iter()).map(|c| c.values(from, n)).collect();
         let mut last = (f64::NAN, self.gain);
         for frame in sum.chunks_exact_mut(ch) {
@@ -3074,6 +3077,17 @@ impl AudioMix {
             false => decibels(db),
         };
         Ok(())
+    }
+
+    pub fn clear_bus_db(&mut self, bus: usize) {
+        let Some(b) = self.buses.get_mut(bus) else {
+            return;
+        };
+        b.preview_db = None;
+        b.gain = match b.silent || vidcut_core::validate::fader_silent(b.gain_db) {
+            true => 0.0,
+            false => decibels(b.gain_db),
+        };
     }
 
     pub fn buses(&self) -> usize {
@@ -4570,5 +4584,40 @@ mod tests {
         assert_eq!(at(500), 0.25);
         assert_eq!(at(1_500), 0.125);
         assert_eq!(at(2_500), 0.0);
+    }
+
+    #[test]
+    fn bus_preview_db_overrides_fader_while_applying_vca_mute_and_clear_restores_curve() {
+        use vidcut_core::automation::{Curve, Ramp};
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("bus_preview_vca.wav");
+        wav(&src, 2, 0.5);
+        let drop6 = -20.0 * 2.0f64.log10();
+        let strip = routed(TrackFormat::Stereo, vec![1]);
+        let buses = [
+            bus(TrackFormat::Stereo, 0.0, false, vec![]),
+            BusMix {
+                id: "B2".into(),
+                vca_faders: vec![Curve {
+                    ramp: Ramp::Fader,
+                    points: vec![(0, drop6)],
+                }],
+                vca_mutes: vec![Curve {
+                    ramp: Ramp::Step,
+                    points: vec![(0, 0.0), (1_000, 1.0), (2_000, 0.0)],
+                }],
+                ..bus(TrackFormat::Stereo, 0.0, false, vec![0])
+            },
+        ];
+        let mut mix = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0);
+        mix.arrange(&[strip], &buses, 0);
+        mix.set_bus_db(1, 0.0).unwrap();
+        let first = mix.read(2_000).unwrap();
+        mix.clear_bus_db(1);
+        let after = mix.read(1_000).unwrap();
+        let at = |buf: &[f32], s: usize| (buf[s * 2] * 1_000.0).round() / 1_000.0;
+        assert_eq!(at(&first, 500), 0.5);
+        assert_eq!(at(&first, 1_500), 0.0);
+        assert_eq!(at(&after, 500), 0.25);
     }
 }

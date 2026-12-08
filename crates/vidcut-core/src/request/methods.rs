@@ -2529,8 +2529,9 @@ pub enum Request {
     },
     /// The buses of the open timeline in their order, `B1` first: each with
     /// its id, name, format, channels, fader, mute, the buses it outputs to,
-    /// its pan into them, the audio tracks that output to it, the audio
-    /// tracks that send to it, and its VCA.
+    /// its pan into them, the audio tracks that output to it, the tracks and
+    /// buses that send to it (`sends`), its own Bus Sends (`bus_sends`), and
+    /// its VCA.
     #[serde(rename = "bus.list")]
     BusList {},
     /// Add Bus: add a bus at the end of the list, at most 256 buses with
@@ -2606,8 +2607,9 @@ pub enum Request {
         color: Option<String>,
     },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
-    /// that output to it lose that output, and the tracks lose their sends
-    /// to it. The other buses keep their ids. `B1` cannot be removed.
+    /// that output to it lose that output, and the tracks and buses that send
+    /// to it drop it from their sends (a shared send keeps its other buses).
+    /// The other buses keep their ids. `B1` cannot be removed.
     #[serde(rename = "bus.remove")]
     BusRemove {
         /// The id of the bus (`B1`).
@@ -2782,13 +2784,14 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
     },
-    /// Add a point to the automation of an audio track, as Alt+click on
-    /// its line does. A point already on that frame takes the value. With
+    /// Add a point to the automation of an audio track or VCA, as Alt+click
+    /// on its line does. A point already on that frame takes the value. With
     /// its first point, the control follows its points: in playback, in
-    /// the export and in the Mixer. Returns the point.
+    /// the export and in the Mixer. A VCA automates `fader` and `mute` only.
+    /// Returns the point.
     #[serde(rename = "automation.add")]
     AutomationAdd {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or VCA (`VCA1`).
         track: String,
         /// The control.
         param: crate::automation::Param,
@@ -2801,13 +2804,13 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<f64>,
     },
-    /// Change the points of automation of an audio track at the times
+    /// Change the points of automation of an audio track or VCA at the times
     /// `at`: their value, or `by` an amount, or `travel` on the scale of
     /// the control, or move them `shift` frames, or move one point `to` a
     /// time between the points before and after it.
     #[serde(rename = "automation.set")]
     AutomationSet {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or VCA (`VCA1`).
         track: String,
         /// The control.
         param: crate::automation::Param,
@@ -2834,12 +2837,12 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shift: Option<i64>,
     },
-    /// Remove points of automation of an audio track: those at the times
-    /// `at`, those in `range`, or all points of the control. Without
+    /// Remove points of automation of an audio track or VCA: those at the
+    /// times `at`, those in `range`, or all points of the control. Without
     /// points, the control has its own value again.
     #[serde(rename = "automation.remove")]
     AutomationRemove {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or VCA (`VCA1`).
         track: String,
         /// The control.
         param: crate::automation::Param,
@@ -2855,14 +2858,14 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         ripple: bool,
     },
-    /// Nudge a range of the automation of an audio track and the points
-    /// in it, as , and . do. A point that the range gets to moves with it
-    /// from the next frame. A point never lands on another point: it
+    /// Nudge a range of the automation of an audio track or VCA and the
+    /// points in it, as , and . do. A point that the range gets to moves
+    /// with it from the next frame. A point never lands on another point: it
     /// pushes it. The nudge stops at frame 0. Returns the moved range
     /// (`from`, `to`).
     #[serde(rename = "automation.nudge")]
     AutomationNudge {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or VCA (`VCA1`).
         track: String,
         /// The control.
         param: crate::automation::Param,
@@ -2871,14 +2874,14 @@ pub enum Request {
         /// The frames to move, later when positive.
         by: i64,
     },
-    /// Trim the line of the fader or the pan of an audio track over a
-    /// range, as a drag of the line in a range selection does. The points
-    /// in the range take `by` or `travel`. Points at its start and its end keep the
-    /// values of the line there, and points one frame inside them take
-    /// the change.
+    /// Trim the line of the fader or the pan of an audio track, or the fader
+    /// of a VCA, over a range, as a drag of the line in a range selection
+    /// does. The points in the range take `by` or `travel`. Points at its
+    /// start and its end keep the values of the line there, and points one
+    /// frame inside them take the change.
     #[serde(rename = "automation.trim")]
     AutomationTrim {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or VCA (`VCA1`).
         track: String,
         /// The control: `fader` or `pan`.
         param: crate::automation::Param,
@@ -2895,12 +2898,12 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         travel: Option<f64>,
     },
-    /// Draw points of automation of an audio track, as the Pencil does.
-    /// The points from the first to the last drawn frame go, and the
+    /// Draw points of automation of an audio track or VCA, as the Pencil
+    /// does. The points from the first to the last drawn frame go, and the
     /// drawn points take their place.
     #[serde(rename = "automation.draw")]
     AutomationDraw {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or VCA (`VCA1`).
         track: String,
         /// The control.
         param: crate::automation::Param,
@@ -2908,15 +2911,15 @@ pub enum Request {
         /// later one stays.
         points: Vec<crate::automation::Point>,
     },
-    /// Copy points of automation of an audio track, as Ctrl+C does: the
-    /// points of each control in `range`, with the values of the line at
+    /// Copy points of automation of an audio track or VCA, as Ctrl+C does:
+    /// the points of each control in `range`, with the values of the line at
     /// its start and its end, or the points of `param` at the times `at`.
-    /// Without both, all points of `param`. Returns the `track` and the copy (`automation`), with its
-    /// frames from its start. The GUI keeps the copy for
-    /// `automation.paste`.
+    /// Without both, all points of `param`. Returns the `track` and the copy
+    /// (`automation`), with its frames from its start. The GUI keeps the
+    /// copy for `automation.paste`.
     #[serde(rename = "automation.copy")]
     AutomationCopy {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or VCA (`VCA1`).
         track: String,
         /// The control that the row shows.
         param: crate::automation::Param,
@@ -2927,12 +2930,12 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<RangeSpec>,
     },
-    /// Cut points of automation of an audio track, as Ctrl+X does: copy
-    /// them as `automation.copy` does, then remove them as
+    /// Cut points of automation of an audio track or VCA, as Ctrl+X does:
+    /// copy them as `automation.copy` does, then remove them as
     /// `automation.remove` does.
     #[serde(rename = "automation.cut")]
     AutomationCut {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or VCA (`VCA1`).
         track: String,
         /// The control.
         param: crate::automation::Param,
@@ -2943,7 +2946,7 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<RangeSpec>,
     },
-    /// Paste copied automation on an audio track, as Ctrl+V does. It
+    /// Paste copied automation on an audio track or VCA, as Ctrl+V does. It
     /// writes only one control: the one that the row of the track shows.
     /// The points from the first to the last pasted frame go, and the
     /// pasted points take their place. A point one frame before them and one
@@ -2951,7 +2954,7 @@ pub enum Request {
     /// last pasted frame.
     #[serde(rename = "automation.paste")]
     AutomationPaste {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or VCA (`VCA1`).
         track: String,
         /// The time of the start of the copy. Left out, the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2966,9 +2969,9 @@ pub enum Request {
         automation: Option<crate::automation::CopiedLine>,
     },
     /// Record a pass of automation: the moves of the controls of audio
-    /// tracks while the timeline played, as the project's Mode, Touch, On
-    /// Stop and Enables write them. The Automation button must be on.
-    /// Returns the frames that each control wrote, `to` left out when it
+    /// tracks or VCAs while the timeline played, as the project's Mode,
+    /// Touch, On Stop and Enables write them. The Automation button must be
+    /// on. Returns the frames that each control wrote, `to` left out when it
     /// wrote to the end.
     #[serde(rename = "automation.record")]
     AutomationRecord {
@@ -2979,10 +2982,10 @@ pub enum Request {
         moves: Vec<crate::automation::Move>,
     },
     /// Clear Track Automation: remove all points of automation of an audio
-    /// track.
+    /// track or VCA.
     #[serde(rename = "automation.clear")]
     AutomationClear {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or VCA (`VCA1`).
         track: String,
         /// What the controls with points get.
         mode: AutomationClear,
@@ -2993,8 +2996,8 @@ pub enum Request {
         at: Option<TimeSpec>,
     },
     /// The VCAs of the open timeline in the order of their numbers: each
-    /// with its id, name, fader, mute, solo, the VCA it is on, and its
-    /// members.
+    /// with its id, name, fader, mute, solo, `automation_armed`, the VCA it
+    /// is on, and its members.
     #[serde(rename = "vca.list")]
     VcaList {},
     /// Put a strip of the open timeline on a VCA, or take it off: an audio

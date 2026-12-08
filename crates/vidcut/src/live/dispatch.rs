@@ -1948,6 +1948,9 @@ impl Live {
                         self.cue_clipboard.clear();
                     }
                 }
+                Request::AutomationRecord { .. } if !r.dry_run => {
+                    self.player.clear_previews();
+                }
                 _ => {}
             }
             let to = match &request {

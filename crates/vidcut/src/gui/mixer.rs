@@ -795,7 +795,8 @@ impl Workspace {
             let (value, fader, dragged) = row.inner;
             if let (Some(now), Some(_)) = (pass, &rec_fader) {
                 let own = dragged.map(|v| own_fader(v, fader_above));
-                self.recording.hold(&t.id, Param::Fader, now, own);
+                let src = egui::Id::unique(("mixer-fader", &t.id));
+                self.recording.hold(src, &t.id, Param::Fader, now, own);
             }
             let look = (rec_fader.as_ref())
                 .and_then(super::recording::Recorded::color)
@@ -862,7 +863,8 @@ impl Workspace {
             }
             let dragged = self.pan_controls(ui, pan);
             if let (Some(now), Some(_)) = (pass, &rec_pan) {
-                self.recording.hold(&t.id, Param::Pan, now, dragged);
+                let src = egui::Id::unique(("mixer-pan", &t.id));
+                self.recording.hold(src, &t.id, Param::Pan, now, dragged);
             }
             self.outputs_row(ui, p, Fader::Track(&t.id), &t.outputs);
             if self.mixer.options.vca {
@@ -1125,7 +1127,8 @@ impl Workspace {
             let (value, fader, dragged) = row.inner;
             if let (Some(now), Some(_)) = (pass, &rec_fader) {
                 let own = dragged.map(|val| own_fader(val, fader_above));
-                self.recording.hold(&id, Param::Fader, now, own);
+                let src = egui::Id::unique(("mixer-vca-fader", &id));
+                self.recording.hold(src, &id, Param::Fader, now, own);
             }
             let look = (rec_fader.as_ref())
                 .and_then(super::recording::Recorded::color)
@@ -1578,12 +1581,12 @@ impl Fader<'_> {
     }
 }
 
-fn shown_fader(own: f64, above: f64) -> f64 {
+pub(super) fn shown_fader(own: f64, above: f64) -> f64 {
     let range = vidcut_core::validate::FADER;
     (own + above).clamp(*range.start(), *range.end())
 }
 
-fn own_fader(shown: f64, above: f64) -> f64 {
+pub(super) fn own_fader(shown: f64, above: f64) -> f64 {
     let range = vidcut_core::validate::FADER;
     ((shown - above).clamp(*range.start(), *range.end()) * 100.0).round() / 100.0
 }

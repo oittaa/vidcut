@@ -7,11 +7,12 @@ use vidcut_core::model::{Project, Vca};
 use vidcut_core::ops::automation::{
     Lift, VCA_PARAMS, shift_range, trimmed_points, vca_own_value, vca_value_at, with_drawn_points,
 };
-use vidcut_core::request::{AutomationRow, Page};
+use vidcut_core::request::AutomationRow;
 
 use super::dialog;
-use super::mixer::{FADER_TRAVEL, fader_db, fader_px, fader_text};
+use super::mixer::{FADER_TRAVEL, fader_db, fader_px, fader_text, own_fader, shown_fader};
 use super::theme;
+use super::timeline::automation::Span;
 use super::workspace::{Workspace, dim};
 
 pub(super) const ROW_HEIGHT: f32 = 64.0;
@@ -49,20 +50,6 @@ impl TimeScale {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-struct Span {
-    vca: String,
-    param: Param,
-    from: i64,
-    to: i64,
-}
-
-impl Span {
-    fn text(&self) -> String {
-        format!("{}f..{}f", self.from, self.to)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum How {
     Point,
@@ -71,6 +58,7 @@ enum How {
     Select(i64),
     Draw,
     Group(i64, f64),
+    Whole(f64),
 }
 
 #[derive(Debug, Clone)]
@@ -98,52 +86,9 @@ impl Moving {
 
 #[derive(Debug, Clone, Default)]
 pub struct VcaTracksUi {
-    picked: Vec<(String, Param, i64)>,
-    range: Option<Span>,
     drag: Option<Moving>,
     clear: Option<(String, bool)>,
-    focus: Option<(String, Param)>,
-}
-
-impl VcaTracksUi {
-    fn unpick(&mut self) {
-        self.picked.clear();
-        self.range = None;
-    }
-
-    fn picked_on(&self, vca: &str, param: Param) -> Vec<i64> {
-        let mut frames: Vec<i64> = self
-            .picked
-            .iter()
-            .filter(|(t, p, _)| t == vca && *p == param)
-            .map(|x| x.2)
-            .collect();
-        frames.sort_unstable();
-        frames.dedup();
-        frames
-    }
-
-    fn shifted(&mut self, vca: &str, param: Param, by: i64) {
-        for (t, p, f) in &mut self.picked {
-            if t == vca && *p == param {
-                *f += by;
-            }
-        }
-        if let Some(s) = self
-            .range
-            .as_mut()
-            .filter(|s| s.vca == vca && s.param == param)
-        {
-            s.from = (s.from + by).max(0);
-            s.to = (s.to + by).max(0);
-        }
-    }
-
-    fn in_range(&self, vca: &str, param: Param, frame: f64) -> bool {
-        self.range.as_ref().is_some_and(|s| {
-            s.vca == vca && s.param == param && (s.from as f64..=s.to as f64).contains(&frame)
-        })
-    }
+    pub(super) panel_height: Option<f32>,
 }
 
 fn level(param: Param, v: f64) -> f64 {
@@ -336,7 +281,7 @@ impl Workspace {
                 None => self.automation.rows.remove(&id),
             };
         }
-        self.mixer.vca_tracks.unpick();
+        self.automation.unpick();
         Ok(())
     }
 
@@ -361,25 +306,23 @@ impl Workspace {
         });
         if clear {
             let mode = if hold { "hold" } else { "reset" };
-            let at = format!("{}f", self.snap.timeline.position);
+            let at = format!("{}f", self.landed_playhead());
             self.send(
                 "automation.clear",
                 json!({ "track": vca, "mode": mode, "at": at }),
             );
-            self.mixer.vca_tracks.picked.retain(|(t, _, _)| *t != vca);
-            self.mixer.vca_tracks.range = None;
+            self.automation.picked.retain(|(t, _, _)| *t != vca);
+            if self
+                .automation
+                .range
+                .as_ref()
+                .is_some_and(|s| s.track == vca)
+            {
+                self.automation.range = None;
+            }
         } else if open && !cancel {
             self.mixer.vca_tracks.clear = Some((vca, hold));
         }
-    }
-
-    fn vca_automation_row(&self, vca: &str) -> Option<Param> {
-        let on = self.project().is_some_and(|p| p.automation_on());
-        let shown = on && self.effects_page.page == Page::Audio;
-        shown
-            .then(|| self.automation.rows.get(vca).copied())
-            .flatten()
-            .filter(|&param| param != Param::Pan)
     }
 
     pub(super) fn vca_tracks_panel(&mut self, ui: &mut egui::Ui) {
@@ -389,15 +332,8 @@ impl Workspace {
         if !p.compound_path.is_empty() || p.vcas().is_empty() {
             return;
         }
-        self.vca_track_keys(ui, &p);
         let c = theme::colors();
-        let top = ui.min_rect().top();
-        ui.painter().hline(
-            ui.available_rect_before_wrap().x_range(),
-            top,
-            Stroke::new(1.0, c.line),
-        );
-        let left = ui.min_rect().left();
+        let left = ui.max_rect().left();
         let (header_w, scale) = match &self.timeline.layout {
             Some(layout) => (
                 (layout.lower.area.left() - left).clamp(120.0, 260.0),
@@ -414,7 +350,7 @@ impl Workspace {
                 },
             ),
         };
-        let playhead = self.snap.timeline.position as f64;
+        let playhead = self.landed_playhead() as f64;
         let playhead_color = if self.timeline.dynamic.is_some() {
             Color32::from_rgb(240, 200, 40)
         } else {
@@ -438,55 +374,6 @@ impl Workspace {
             });
     }
 
-    fn vca_track_keys(&mut self, ui: &egui::Ui, p: &Project) {
-        if ui.ctx().egui_wants_keyboard_input() {
-            return;
-        }
-        let Some((vca, param)) = self.mixer.vca_tracks.focus.clone() else {
-            return;
-        };
-        if self.vca_automation_row(&vca) != Some(param) {
-            return;
-        }
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.mixer.vca_tracks.unpick();
-            return;
-        }
-        let delete =
-            ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
-        if delete {
-            if let Some(s) = self.mixer.vca_tracks.range.take() {
-                self.send(
-                    "automation.erase",
-                    json!({ "track": s.vca, "param": s.param, "range": s.text() }),
-                );
-                self.mixer.vca_tracks.picked.clear();
-            } else {
-                let frames = self.mixer.vca_tracks.picked_on(&vca, param);
-                if !frames.is_empty() {
-                    let at: Vec<String> = frames.iter().map(|f| format!("{f}f")).collect();
-                    self.send(
-                        "automation.remove",
-                        json!({ "track": vca, "param": param, "at": at }),
-                    );
-                    self.mixer.vca_tracks.picked.clear();
-                }
-            }
-            return;
-        }
-        if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A))
-            && let Some(v) = p.vca(&vca)
-        {
-            self.mixer.vca_tracks.range = None;
-            self.mixer.vca_tracks.picked = v
-                .automation
-                .points(param)
-                .iter()
-                .map(|k| (vca.clone(), param, k.frame))
-                .collect();
-        }
-    }
-
     fn vca_track_header(&mut self, ui: &mut egui::Ui, p: &Project, v: &Vca, rect: Rect, now: f64) {
         let id = v.id();
         let c = theme::colors();
@@ -502,6 +389,10 @@ impl Workspace {
             ui.scope_id().with(("vca-header", &id)),
             Sense::click(),
         );
+        if header_resp.clicked() {
+            self.automation.unpick();
+            self.automation.focus = self.automation_row(&id).map(|param| (id.clone(), param));
+        }
         header_resp.context_menu(|ui| {
             let any = !v.automation.is_empty();
             if ui
@@ -524,7 +415,12 @@ impl Workspace {
         let fader_auto = auto(Param::Fader);
         let mute_auto = auto(Param::Mute);
         let pass = self.pass_frame();
+        let rec_fader = self.recorded_vca(p, v, Param::Fader);
         let rec_mute = self.recorded_vca(p, v, Param::Mute);
+        let fader_above = match rec_fader.as_ref().is_some_and(|r| r.trim) {
+            true => 0.0,
+            false => above.volume_db,
+        };
 
         let inner = rect.shrink2(vec2(6.0, 4.0));
         let mid_y = inner.center().y;
@@ -566,7 +462,46 @@ impl Workspace {
         let mut name_ui = ui.new_child(egui::UiBuilder::new().max_rect(name_rect));
         name_ui.add(egui::Label::new(RichText::new(v.name()).strong()).truncate());
 
-        if let Some(own) = fader_auto {
+        if let Some((frame, r)) = pass.zip(rec_fader.as_ref()) {
+            let grab = ui.make_persistent_id(("vca-held-fader", &id));
+            let own = r.value.or(fader_auto).unwrap_or(v.volume_db);
+            let shown = shown_fader(own, fader_above);
+            let mut value = ui.data(|d| d.get_temp::<f64>(grab)).unwrap_or(shown);
+            let look = r.color().or(fader_auto.map(|_| theme::AUTOMATION));
+            let resp = ui
+                .scope(|ui| {
+                    if let Some(color) = look {
+                        ui.visuals_mut().override_text_color = Some(color);
+                    }
+                    ui.put(
+                        fader_rect,
+                        egui::DragValue::new(&mut value)
+                            .range(vidcut_core::validate::FADER)
+                            .speed(0.1)
+                            .custom_formatter(|val, _| fader_text(val))
+                            .custom_parser(|text| {
+                                let number = text.trim().trim_end_matches("dB").trim();
+                                number.replace('∞', "inf").parse().ok()
+                            })
+                            .update_while_editing(false),
+                    )
+                })
+                .inner;
+            let value = (value * 10.0).round() / 10.0;
+            if resp.dragged() {
+                ui.data_mut(|d| d.insert_temp(grab, value));
+                let own = own_fader(value, fader_above);
+                self.recording
+                    .hold(grab, &id, Param::Fader, frame, Some(own));
+            } else {
+                ui.data_mut(|d| d.remove::<f64>(grab));
+                self.recording.hold(grab, &id, Param::Fader, frame, None);
+                if resp.changed() && value != shown {
+                    let own = own_fader(value, fader_above);
+                    self.recording.click(&id, Param::Fader, frame, own);
+                }
+            }
+        } else if let Some(own) = fader_auto {
             self.automated_fader(ui, fader_rect, own, above.volume_db);
         } else {
             self.vca_fader_field(ui, fader_rect, v, above.volume_db);
@@ -599,10 +534,12 @@ impl Workspace {
             }
             (None, Some(m)) => {
                 let text = RichText::new("M").small().color(theme::AUTOMATION);
-                ui.put(
-                    m_rect,
-                    egui::Button::selectable(m == 1.0 || above.muted, text),
-                );
+                ui.add_enabled_ui(false, |ui| {
+                    ui.put(
+                        m_rect,
+                        egui::Button::selectable(m == 1.0 || above.muted, text),
+                    );
+                });
             }
             (None, None) => {
                 if ui
@@ -644,7 +581,15 @@ impl Workspace {
                         Some(param) => self.automation.rows.insert(id.clone(), param),
                         None => self.automation.rows.remove(&id),
                     };
-                    self.mixer.vca_tracks.unpick();
+                    self.automation.unpick();
+                    if self
+                        .automation
+                        .focus
+                        .as_ref()
+                        .is_some_and(|(t, _)| *t == id)
+                    {
+                        self.automation.focus = chosen.map(|param| (id.clone(), param));
+                    }
                 }
                 let arm = RichText::new("Arm").small();
                 if ui.selectable_label(v.automation_armed, arm).clicked() {
@@ -682,7 +627,7 @@ impl Workspace {
         painter.rect_filled(rect, 0.0, c.panel_dark);
         painter.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, c.line));
 
-        if let Some(param) = self.vca_automation_row(&id) {
+        if let Some(param) = self.automation_row(&id) {
             self.paint_vca_automation(&painter, p, v, param, rect, scale);
             let resp = ui.interact(
                 rect,
@@ -703,6 +648,12 @@ impl Workspace {
                 self.vca_automation_hover(ui, v, param, rect, scale, pos);
             }
             self.vca_automation_pointer(ui, &resp, p, v, param, rect, scale);
+        } else {
+            let resp = ui.interact(rect, ui.scope_id().with(("vca-lane", &id)), Sense::click());
+            if resp.clicked() {
+                self.automation.unpick();
+                self.automation.focus = None;
+            }
         }
 
         let px = scale.x(playhead);
@@ -723,11 +674,10 @@ impl Workspace {
         let id = v.id();
         painter.rect_filled(rect, 0.0, Color32::from_black_alpha(90));
         if let Some(s) = self
-            .mixer
-            .vca_tracks
+            .automation
             .range
             .as_ref()
-            .filter(|s| s.vca == id && s.param == param)
+            .filter(|s| s.track == id && s.param == param)
         {
             let span = Rect::from_x_y_ranges(scale.xf(s.from)..=scale.xf(s.to), rect.y_range());
             painter.rect_filled(span, 0.0, theme::colors().accent.gamma_multiply(0.25));
@@ -776,7 +726,7 @@ impl Workspace {
             },
             _ => 0,
         };
-        let chosen = self.mixer.vca_tracks.picked_on(&id, param);
+        let chosen = self.automation.picked_on(&id, param);
         for k in &points {
             let at = point_pos(band, scale, param, k);
             if !rect.x_range().contains(at.x) {
@@ -815,14 +765,15 @@ impl Workspace {
         let segment = points
             .windows(2)
             .any(|w| (w[0].frame as f64) < frame && frame < w[1].frame as f64);
-        let free = self.mixer.vca_tracks.picked.is_empty() && self.mixer.vca_tracks.range.is_none();
+        let free = self.automation.picked.is_empty() && self.automation.range.is_none();
+        let whole = self.whole_picked_vca(v, param);
         let icon = if self.automation.pencil || (mods.alt && mods.shift) {
             egui::CursorIcon::Crosshair
         } else if near_point(band, scale, param, points, pos).is_some() {
             egui::CursorIcon::Grab
         } else if on_line
             && !param.switched()
-            && (self.mixer.vca_tracks.in_range(&id, param, frame) || (segment && free))
+            && (self.automation.in_range(&id, param, frame) || (segment && free) || whole)
         {
             egui::CursorIcon::ResizeVertical
         } else if !on_line {
@@ -831,6 +782,13 @@ impl Workspace {
             return;
         };
         ui.ctx().set_cursor_icon(icon);
+    }
+
+    fn whole_picked_vca(&self, v: &Vca, param: Param) -> bool {
+        let id = v.id();
+        let points = v.automation.points(param);
+        let picked = self.automation.picked_on(&id, param);
+        !points.is_empty() && (points.iter()).all(|k| picked.binary_search(&k.frame).is_ok())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -856,6 +814,7 @@ impl Workspace {
                 How::Select(anchor) => self.select_vca_range(ui, resp, v, scale, m, anchor),
                 How::Draw => self.draw_vca_line(ui, resp, v, rect, scale, m),
                 How::Group(..) => self.move_vca_group(ui, resp, p, v, rect, scale, m),
+                How::Whole(_) => self.trim_vca_line(ui, resp, v, rect, scale, m),
             }
             return;
         }
@@ -868,7 +827,7 @@ impl Workspace {
         else {
             return;
         };
-        self.mixer.vca_tracks.focus = Some((id.clone(), param));
+        self.automation.focus = Some((id.clone(), param));
         let band = band(rect);
         let points = v.automation.points(param);
         let hit = near_point(band, scale, param, points, pos);
@@ -877,7 +836,7 @@ impl Workspace {
 
         if self.automation.pencil || (mods.alt && mods.shift) {
             let k = drawn_point(band, scale, param, pos);
-            self.mixer.vca_tracks.unpick();
+            self.automation.unpick();
             if resp.clicked() {
                 self.send(
                     "automation.draw",
@@ -910,7 +869,7 @@ impl Workspace {
         }
         let Some(k) = hit else {
             if resp.clicked() {
-                self.mixer.vca_tracks.unpick();
+                self.automation.unpick();
             }
             let frame = scale.frame(pos.x);
             let val = shown_at(v, param, points, frame);
@@ -918,9 +877,17 @@ impl Workspace {
             if on_line
                 && resp.drag_started()
                 && !param.switched()
-                && self.mixer.vca_tracks.in_range(&id, param, frame)
+                && self.automation.in_range(&id, param, frame)
             {
                 self.mixer.vca_tracks.drag = Some(Moving::new(&id, param, How::Trim(0.0)));
+                return;
+            }
+            if on_line
+                && resp.drag_started()
+                && !param.switched()
+                && self.whole_picked_vca(v, param)
+            {
+                self.mixer.vca_tracks.drag = Some(Moving::new(&id, param, How::Whole(0.0)));
                 return;
             }
             let segment = points
@@ -930,8 +897,8 @@ impl Workspace {
                 on_line
                     && resp.drag_started()
                     && !param.switched()
-                    && self.mixer.vca_tracks.picked.is_empty()
-                    && self.mixer.vca_tracks.range.is_none()
+                    && self.automation.picked.is_empty()
+                    && self.automation.range.is_none()
             }) {
                 let ends = vec![points[i], points[i + 1]];
                 let mut m = Moving::new(&id, param, How::Line);
@@ -941,9 +908,9 @@ impl Workspace {
             }
             if resp.drag_started() && !on_line {
                 let from = scale.edge(pos.x);
-                self.mixer.vca_tracks.picked.clear();
-                self.mixer.vca_tracks.range = Some(Span {
-                    vca: id.clone(),
+                self.automation.picked.clear();
+                self.automation.range = Some(Span {
+                    track: id.clone(),
                     param,
                     from,
                     to: from,
@@ -953,25 +920,25 @@ impl Workspace {
             return;
         };
         let pick = (id.clone(), param, k.frame);
-        let group = self.mixer.vca_tracks.picked_on(&id, param);
+        let group = self.automation.picked_on(&id, param);
         if resp.drag_started() && group.len() > 1 && group.contains(&k.frame) {
             let mut m = Moving::new(&id, param, How::Group(0, 0.0));
             (m.from, m.to) = (vec![k], vec![k]);
             self.mixer.vca_tracks.drag = Some(m);
             return;
         }
-        self.mixer.vca_tracks.range = None;
+        self.automation.range = None;
         if resp.clicked() {
             match mods.command || mods.shift {
-                true if self.mixer.vca_tracks.picked.contains(&pick) => {
-                    self.mixer.vca_tracks.picked.retain(|x| *x != pick);
+                true if self.automation.picked.contains(&pick) => {
+                    self.automation.picked.retain(|x| *x != pick);
                 }
-                true => self.mixer.vca_tracks.picked.push(pick),
-                false => self.mixer.vca_tracks.picked = vec![pick],
+                true => self.automation.picked.push(pick),
+                false => self.automation.picked = vec![pick],
             }
             return;
         }
-        self.mixer.vca_tracks.picked = vec![pick];
+        self.automation.picked = vec![pick];
         let mut m = Moving::new(&id, param, How::Point);
         (m.from, m.to) = (vec![k], vec![k]);
         self.mixer.vca_tracks.drag = Some(m);
@@ -1033,7 +1000,7 @@ impl Workspace {
                 params["value"] = json!(to.value);
             }
             self.send("automation.set", params);
-            self.mixer.vca_tracks.picked = vec![(m.vca, m.param, to.frame)];
+            self.automation.picked = vec![(m.vca, m.param, to.frame)];
         }
     }
 
@@ -1092,8 +1059,8 @@ impl Workspace {
     ) {
         if let Some(now) = ui.input(|i| i.pointer.latest_pos()) {
             let f = scale.edge(now.x);
-            self.mixer.vca_tracks.range = Some(Span {
-                vca: m.vca.clone(),
+            self.automation.range = Some(Span {
+                track: m.vca.clone(),
                 param: m.param,
                 from: anchor.min(f),
                 to: anchor.max(f),
@@ -1105,22 +1072,16 @@ impl Workspace {
             return;
         }
         self.mixer.vca_tracks.drag = None;
-        let Some(s) = self
-            .mixer
-            .vca_tracks
-            .range
-            .clone()
-            .filter(|s| s.to > s.from)
-        else {
-            self.mixer.vca_tracks.range = None;
+        let Some(s) = self.automation.range.clone().filter(|s| s.to > s.from) else {
+            self.automation.range = None;
             return;
         };
-        self.mixer.vca_tracks.picked = v
+        self.automation.picked = v
             .automation
             .points(s.param)
             .iter()
             .filter(|k| (s.from..=s.to).contains(&k.frame))
-            .map(|k| (s.vca.clone(), s.param, k.frame))
+            .map(|k| (s.track.clone(), s.param, k.frame))
             .collect();
     }
 
@@ -1134,7 +1095,7 @@ impl Workspace {
         scale: TimeScale,
         mut m: Moving,
     ) {
-        let Some(s) = self.mixer.vca_tracks.range.clone() else {
+        let Some(s) = self.automation.range.clone() else {
             self.mixer.vca_tracks.drag = None;
             return;
         };
@@ -1231,7 +1192,7 @@ impl Workspace {
     ) {
         let band = band(rect);
         let points = v.automation.points(m.param);
-        let frames = self.mixer.vca_tracks.picked_on(&m.vca, m.param);
+        let frames = self.automation.picked_on(&m.vca, m.param);
         let grabbed = m.from[0];
         if let (Some(origin), Some(now)) = (
             ui.input(|i| i.pointer.press_origin()),
@@ -1296,7 +1257,56 @@ impl Workspace {
                 params["travel"] = json!(by);
             }
             self.send("automation.set", params);
-            self.mixer.vca_tracks.shifted(&m.vca, m.param, shift);
+            self.automation.shifted(&m.vca, m.param, shift);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn trim_vca_line(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        v: &Vca,
+        rect: Rect,
+        scale: TimeScale,
+        mut m: Moving,
+    ) {
+        let band = band(rect);
+        let points = v.automation.points(m.param);
+        if let (Some(origin), Some(now)) = (
+            ui.input(|i| i.pointer.press_origin()),
+            ui.input(|i| i.pointer.latest_pos()),
+        ) {
+            let frame = scale.frame(origin.x);
+            let old = shown_at(v, m.param, points, frame);
+            let travel = travel_by(ui, band, (m.param, old), (origin, now));
+            let by = within(m.param, points, travel);
+            m.how = How::Whole(by);
+            let moved: Vec<Point> = points
+                .iter()
+                .map(|k| Point {
+                    frame: k.frame,
+                    value: Lift::Travel(by).moved(m.param, k.value),
+                })
+                .collect();
+            let new = shown_at(v, m.param, &moved, frame);
+            m.shown = Some(moved);
+            tip(ui, "vca-automation-whole", value_text(m.param, new));
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
+        if !released(ui, resp) {
+            self.mixer.vca_tracks.drag = Some(m);
+            return;
+        }
+        self.mixer.vca_tracks.drag = None;
+        if let How::Whole(by) = m.how
+            && by != 0.0
+        {
+            let at: Vec<String> = points.iter().map(|k| format!("{}f", k.frame)).collect();
+            self.send(
+                "automation.set",
+                json!({ "track": m.vca, "param": m.param, "at": at, "travel": by }),
+            );
         }
     }
 }
