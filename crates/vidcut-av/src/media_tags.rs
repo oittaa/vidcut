@@ -176,6 +176,10 @@ fn map_mdta(raw: &BTreeMap<&str, String>) -> FileTags {
         out.details.insert("Angle".into(), v.clone());
     }
     if let Some(v) = raw.get("com.apple.proapps.reel") {
+        out.media.reel = Some(v.clone());
+        out.details.insert("Reel Number".into(), v.clone());
+    } else if let Some(v) = raw.get("com.apple.quicktime.reel") {
+        out.media.reel = Some(v.clone());
         out.details.insert("Reel Number".into(), v.clone());
     }
     if let Some(v) = raw.get("com.apple.proapps.scene") {
@@ -345,6 +349,7 @@ pub fn parse_ixml(xml: &str) -> FileTags {
         out.details.insert("Take".into(), v.clone());
     }
     if let Some(v) = values.get("TAPE") {
+        out.media.reel = Some(v.clone());
         out.details.insert("Sound Roll #".into(), v.clone());
     }
     if let Some(v) = values.get("PROJECT") {
@@ -459,6 +464,7 @@ mod tests {
         );
         let parsed = parse_moov(&moov);
         assert_eq!(parsed.media.camera.as_deref(), Some("A"));
+        assert_eq!(parsed.media.reel.as_deref(), Some("R001"));
         assert_eq!(parsed.media.scene.as_deref(), Some("14B"));
         assert_eq!(parsed.media.take.as_deref(), Some("5"));
         assert_eq!(parsed.media.comment.as_deref(), Some("Best take"));
@@ -567,6 +573,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert_eq!(parsed.media.scene.as_deref(), Some("12A"));
         assert_eq!(parsed.media.take.as_deref(), Some("3"));
+        assert_eq!(parsed.media.reel.as_deref(), Some("SR01"));
         assert_eq!(parsed.media.comment.as_deref(), Some("Good \"take\""));
         assert_eq!(
             parsed.details.get("Sound Roll #").map(String::as_str),

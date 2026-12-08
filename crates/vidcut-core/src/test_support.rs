@@ -322,6 +322,38 @@ impl Env for FakeEnv {
         Ok(())
     }
 
+    fn export_still_image(
+        &self,
+        _src_exr: &Path,
+        format: crate::model::StillFormat,
+        display_lut: Option<&Path>,
+        out: &Path,
+    ) -> Result<()> {
+        let tag = match display_lut {
+            Some(l) => format!("still:{}:lut={}", format.ext(), l.display()),
+            None => format!("still:{}", format.ext()),
+        };
+        self.write_file(out, tag.as_bytes())
+    }
+
+    fn import_still_image(
+        &self,
+        src_image: Option<&Path>,
+        output_lut: Option<&Path>,
+        _dest_dir: &Path,
+    ) -> Result<String> {
+        let mut seed = Vec::new();
+        if let Some(p) = src_image {
+            seed.extend_from_slice(&self.read_file(p)?);
+        } else {
+            seed.extend_from_slice(b"placeholder");
+        }
+        if let Some(l) = output_lut {
+            seed.extend_from_slice(l.to_string_lossy().as_bytes());
+        }
+        Ok(format!("{}.exr", crate::fingerprint::digest(&seed)))
+    }
+
     fn loudness(&self, plan: &RenderPlan) -> Result<Loudness> {
         let gains: Vec<f64> = plan
             .audio

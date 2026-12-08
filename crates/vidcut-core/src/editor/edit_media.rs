@@ -565,6 +565,7 @@ pub(super) fn try_edit(
                 media,
                 color,
                 camera,
+                reel,
                 created,
                 scene,
                 shot,
@@ -586,7 +587,7 @@ pub(super) fn try_edit(
                 for id in media.to_vec() {
                     pool_item(p, &id)?;
                 }
-                let notes = [camera, created, scene, shot, take, comment];
+                let notes = [camera, reel, created, scene, shot, take, comment];
                 if color.is_none()
                     && notes.iter().all(|note| note.is_none())
                     && color_space.is_none()
@@ -595,9 +596,9 @@ pub(super) fn try_edit(
                     && set.is_empty()
                 {
                     return Err(Error::usage(
-                        "give color, camera, created, scene, shot, take, comment, color_space, \
-                     input_lut, alpha_mode, or an Upscale field: upscale, sharpness or \
-                     upscaler",
+                        "give color, camera, reel, created, scene, shot, take, comment, \
+                     color_space, input_lut, alpha_mode, or an Upscale field: upscale, sharpness \
+                     or upscaler",
                     ));
                 }
                 if let Some(path) = input_lut {
@@ -615,8 +616,9 @@ pub(super) fn try_edit(
                         "{date} is not a date; give YYYY-MM-DD"
                     )));
                 }
-                let fields: [fn(&mut Media) -> &mut Option<String>; 6] = [
+                let fields: [fn(&mut Media) -> &mut Option<String>; 7] = [
                     |m| &mut m.camera,
+                    |m| &mut m.reel,
                     |m| &mut m.created,
                     |m| &mut m.scene,
                     |m| &mut m.shot,

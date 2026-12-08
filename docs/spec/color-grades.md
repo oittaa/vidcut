@@ -304,7 +304,19 @@
     - Dragging in the viewer moves the wipe split, crop box, blend or strips. Alt-dragging in Diagonal style rotates the angle.
     - `gui.wipe` sets `on`, `still`, `style`, `invert`, `position`, `angle` and `box_rect`. `gui.state` reports them.
     - Split Screen (Ctrl+Alt+W) shows Selected Clips, Versions, Versions and Original, Selected Still Images, Selected Still Grades, Selected Album, Neighbor Clips, Current Group or Highlight Modes.
+    - `Versions` shows the active clip's versions of the kind in use, up to 16 cells. `Versions and Original` puts `Original` first, followed by up to 15 versions.
+    - `Original` bypasses the clip grade, group Pre-Clip and Post-Clip grades and timeline grade while keeping sizing. Double-clicking a version cell loads it.
+    - Right-clicking the Color viewer or split screen opens the Split Screen submenu.
     - `gui.split_screen` sets `on`, `mode` and `outline`. `gui.state` reports them.
+  - Import and export of stills (pp. 3346–3347):
+    - `gallery.export` writes selected stills or an album as `<stem>.<ext>` and `<stem>.drx` sidecars. Formats are `dpx`, `cin`, `tiff`, `jpeg`, `png`, `ppm`, `bmp`, `xpm`, `exr` and `drx`.
+    - `with_display_lut` bakes the project viewer display LUT into exported image pixels while `.drx` keeps the unbaked grade.
+    - `project.set` with `use_labels_on_still_export` prefixes exported filenames with each still's label when set. `gallery.export` also accepts `prefix` and `use_labels`.
+    - `gallery.import` imports `.drx` sidecars, images, or matched pairs into a project or PowerGrade album. Imported stills get the `1.Still` still ID.
+    - `with_output_lut` applies a matching sibling LUT or an explicit `output_lut` to imported image pixels.
+    - Each `.drx` sidecar holds lossless JSON grade data. Importing an external XML `.drx` reads its `<Label>` element and uses a placeholder thumbnail when no image is paired.
+    - Still and Gallery context menus provide `Import...`, `Import With Output LUT...`, `Export...`, `Export With Display LUT...` and `Use Labels on Still Export`.
+    - Each `gallery.import` is one undo step.
 
 ### 8.32 Copying grades between clips (pp. 3361–3364, 3464)
 
@@ -565,6 +577,7 @@
   - Project Settings > Versions has New Clips, Local Versions or Remote Versions, and the ten names.
     - `project.set` sets them as `remote_versions` and `version_names`.
   - The text under a thumbnail goes from the codec to the clip name, and then to the version. `clip_label` `version` sets it.
+  - On the Color and Deliver Thumbnail timeline, a graded clip shows a rainbow outline around its clip number. A graded clip with more than one version of the kind in use shows a double rainbow outline.
   - Each version request is one undo step, also `grade.version.use` and `grade.version.copy` ([gotcha](../gotchas.md#resolves-edits)).
   - An OTIO file keeps the versions of each clip and the remote versions of its media in the metadata of vidcut.
     - An import keeps the versions and the grade of each clip. New Clips does not act on an imported clip.

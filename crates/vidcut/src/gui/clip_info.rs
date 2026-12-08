@@ -19,9 +19,10 @@ pub struct ClipInfo {
 
 type Section = (String, Vec<(String, String)>);
 
-const NOTE_ROWS: [(&str, &str); 6] = [
+const NOTE_ROWS: [(&str, &str); 7] = [
     ("Date Created", "created"),
     ("Camera", "camera"),
+    ("Reel Name", "reel"),
     ("Scene", "scene"),
     ("Shot", "shot"),
     ("Take", "take"),
@@ -257,7 +258,7 @@ fn sections(app: &Workspace, m: &Media, read: Option<&MediaDetails>) -> Vec<Sect
     }
     if m.subtitles.is_none() {
         let values = [
-            &m.created, &m.camera, &m.scene, &m.shot, &m.take, &m.comment,
+            &m.created, &m.camera, &m.reel, &m.scene, &m.shot, &m.take, &m.comment,
         ];
         for ((row, _), value) in NOTE_ROWS.iter().zip(values) {
             file.push(((*row).into(), value.clone().unwrap_or_default()));

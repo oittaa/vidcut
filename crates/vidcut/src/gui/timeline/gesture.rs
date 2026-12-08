@@ -2373,6 +2373,7 @@ mod tests {
             color: None,
             flags: Vec::new(),
             camera: None,
+            reel: None,
             created: None,
             scene: None,
             shot: None,

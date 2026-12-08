@@ -1049,6 +1049,7 @@ impl Words<'_> {
         );
         s.put("color", "Color", &raw, |m| json!(m.color));
         s.put("camera", "Camera", &text, |m| json!(m.camera));
+        s.put("reel", "Reel Name", &text, |m| json!(m.reel));
         s.put("created", "Date Created", &text, |m| json!(m.created));
         s.put("scene", "Scene", &text, |m| json!(m.scene));
         s.put("shot", "Shot", &text, |m| json!(m.shot));
@@ -1267,6 +1268,12 @@ impl Words<'_> {
         if !p["camera_raw"].is_null() {
             s.f.shown("Camera Raw", Vec::new(), Shown::of("updated"));
         }
+        s.put(
+            "use_labels_on_still_export",
+            "Use Labels on Still Export",
+            &raw,
+            |x| json!(x.use_labels_on_still_export),
+        );
         s.f.text()
     }
 

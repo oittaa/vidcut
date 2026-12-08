@@ -370,6 +370,7 @@ impl Request {
                     | Self::GradeCopy { .. }
                     | Self::GradeWindowCopy { .. }
                     | Self::GalleryGet {}
+                    | Self::GalleryExport { .. }
                     | Self::GalleryAlbumList {}
                     | Self::ColorGroupGet {}
                     | Self::GalleryMemoryList {}
@@ -477,7 +478,14 @@ impl Request {
             | Self::KeysImport { path, .. }
             | Self::PresetsExport { path, .. }
             | Self::PresetsImport { path, .. }
+            | Self::GalleryExport { path, .. }
             | Self::SubtitlesExport { out: path, .. } => vec![path],
+            Self::GalleryImport {
+                paths, output_lut, ..
+            } => paths
+                .iter_mut()
+                .chain(output_lut.iter_mut().filter(|p| !p.as_os_str().is_empty()))
+                .collect(),
             Self::SubtitlesImport { path, .. } => path.iter_mut().collect(),
             Self::TimelineIndex { out, .. } => out.iter_mut().collect(),
             Self::MarkersExport { out, .. } => vec![out],

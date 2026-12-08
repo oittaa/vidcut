@@ -513,7 +513,7 @@
     - The Alt folders of each clip start with `Ev0000`.
     - The requests take them as `alt_offset`, `reel_folders`, `clip_folders` and `version_folders`.
     - Separate Folders is grey while it is on. `separate_folders` and `commercial` refuse each other.
-    - `reel_folders` places clips with no reel name in `DefaultReelNum` ([todo](../todo/versions.md)).
+    - `reel_folders` uses each clip's media `reel` name, sanitized to one folder component. Clips with no reel name use `DefaultReelNum`.
     - The Alt folders go after the subfolder. The folder of a clip goes where Separate Folders puts its folder.
     - Each clip keeps its version in use.
   - The Custom Name takes `{source}`, the other parts of `name`, and `%` metadata tags. It is `{source}` by default.

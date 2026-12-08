@@ -672,10 +672,10 @@ pub enum Request {
         #[serde(default)]
         back: bool,
     },
-    /// Set the Clip Color, the camera name, Date Created, the scene, shot and
-    /// take, the comment, the Input Color Space, the Input LUT and the Super
-    /// Scale of media items. Their clips show the Clip Color unless they have
-    /// their own.
+    /// Set the Clip Color, the camera name, the reel name, Date Created, the
+    /// scene, shot and take, the comment, the Input Color Space, the Input LUT
+    /// and the Super Scale of media items. Their clips show the Clip Color
+    /// unless they have their own.
     #[serde(rename = "media.set")]
     MediaSet {
         media: OneOrMany<String>,
@@ -686,6 +686,10 @@ pub enum Request {
         /// number. Empty string clears it.
         #[serde(default)]
         camera: Option<String>,
+        /// The reel name, such as a camera roll or tape name. Empty string
+        /// clears it.
+        #[serde(default)]
+        reel: Option<String>,
         /// Date Created, as `YYYY-MM-DD`. Empty string clears it.
         #[serde(default)]
         created: Option<String>,
@@ -5410,6 +5414,60 @@ pub enum Request {
         stills: OneOrMany<String>,
         /// The id of the album (`a1`).
         album: String,
+    },
+    /// Export Gallery stills to disk: an image file in `format` and a matching
+    /// `.drx` grade sidecar (or `.drx` only when `format` is `drx`). `path` is
+    /// a file path for one still or a destination folder for one or more
+    /// stills. `with_display_lut` bakes the project's viewer or monitor LUT
+    /// into the exported image pixels.
+    #[serde(rename = "gallery.export")]
+    GalleryExport {
+        /// Still ids (`s1`, `pg1`). Left out, exports every still of `album`
+        /// (or of the open/first album).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stills: Option<OneOrMany<String>>,
+        /// Album to export when `stills` is empty.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        album: Option<String>,
+        /// Destination file path (for one still) or folder.
+        path: PathBuf,
+        /// Output format: `dpx`, `cin`, `tiff`, `jpeg`, `png`, `ppm`, `bmp`,
+        /// `xpm`, `exr` or `drx` (grade only). Left out, taken from `path`'s
+        /// extension or `dpx`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::StillFormat>,
+        /// Optional filename prefix when exporting to a folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prefix: Option<String>,
+        /// Include each still's label in its filename. Left out, follows the
+        /// project's `use_labels_on_still_export` setting.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        use_labels: Option<bool>,
+        /// Bake the project's viewer or monitor LUT into the exported image.
+        #[serde(default)]
+        with_display_lut: bool,
+    },
+    /// Import Gallery stills from disk into `album` (default: open album in
+    /// the GUI, else the first still album). Each path may be an image file, a
+    /// `.drx` sidecar, or both: matching stems in the same folder pair into
+    /// one still. `with_output_lut` applies a matching LUT file in the same
+    /// folder (or `output_lut`) when decoding the image. Returns the imported
+    /// still ids.
+    #[serde(rename = "gallery.import")]
+    GalleryImport {
+        /// File paths to import (`.drx`, `.dpx`, `.cin`, `.tif`, `.jpg`,
+        /// `.png`, `.ppm`, `.bmp`, `.xpm`, `.exr`).
+        paths: OneOrMany<PathBuf>,
+        /// Target still or PowerGrade album id (`a1`, `p1`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        album: Option<String>,
+        /// Apply a matching LUT file in the same folder (or `output_lut`) when
+        /// decoding imported images.
+        #[serde(default)]
+        with_output_lut: bool,
+        /// Explicit LUT file to bake into imported images.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_lut: Option<PathBuf>,
     },
     /// The still albums of the Gallery, in the order they were made. Each
     /// has its id, its name and its count of stills.

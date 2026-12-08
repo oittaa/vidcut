@@ -1,11 +1,13 @@
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use crate::editor::Env;
 use crate::error::{Error, Result};
 use crate::model::{
     Album, AlbumKind, ApplyKeys, Clip, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, Memory,
-    PowerGrades, Project, Still, StillSource, TrackKind,
+    PowerGrades, Project, Still, StillFormat, StillSidecar, StillSource, TrackKind,
 };
 use crate::request::{GradeLevel, GroupGrade};
 
@@ -313,6 +315,7 @@ pub fn grab(
                 label: String::new(),
                 picture,
                 timeline_mode: matches!(level, GradeLevel::Timeline),
+                imported: false,
             };
             match is_pg {
                 true => pg.stills.push(still),
@@ -349,10 +352,14 @@ fn remember(p: &mut Project, m: Memory) {
 }
 
 pub fn number_in(stills: &[Still], s: &Still) -> String {
+    if s.imported {
+        return "1.Still".to_string();
+    }
     let at = |id: &str| stills.iter().position(|o| o.id == id);
     let key = |o: &Still| (o.frame, at(&o.id));
     let same = |o: &&Still| {
-        (o.album == s.album && o.timeline == s.timeline)
+        !o.imported
+            && (o.album == s.album && o.timeline == s.timeline)
             && (o.track, o.shot) == (s.track, s.shot)
             && key(o) < key(s)
     };
@@ -453,6 +460,7 @@ pub fn copy_from_memory(
         label: String::new(),
         picture: m.picture,
         timeline_mode: m.timeline_mode,
+        imported: false,
     };
     match is_pg {
         true => pg.stills.push(still),
@@ -872,6 +880,374 @@ pub fn get(p: &Project, pg: &PowerGrades, stills_dir: &Path, pg_dir: &Path) -> V
         })
     }));
     json!(stills)
+}
+
+fn clean_stem(raw: &str) -> String {
+    let s: String = raw
+        .chars()
+        .map(|c| {
+            if matches!(
+                c,
+                '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*' | '\0'
+            ) || c.is_control()
+            {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let s = s
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string();
+    if s.is_empty() { "still".into() } else { s }
+}
+
+pub struct StillExportParams<'a> {
+    pub stills: &'a [String],
+    pub album: Option<&'a str>,
+    pub path: &'a Path,
+    pub format: Option<StillFormat>,
+    pub prefix: Option<&'a str>,
+    pub use_labels: Option<bool>,
+    pub with_display_lut: bool,
+}
+
+pub fn export_stills(
+    p: &Project,
+    pg: &PowerGrades,
+    env: &dyn Env,
+    params: StillExportParams<'_>,
+    dry_run: bool,
+) -> Result<Value> {
+    let targets: Vec<(&Still, bool, String)> = if !params.stills.is_empty() {
+        let mut out = Vec::with_capacity(params.stills.len());
+        for id in params.stills {
+            let (s, is_pg) = found(p, pg, id)?;
+            let num = match is_pg {
+                true => number_in(&pg.stills, s),
+                false => number_in(&p.stills, s),
+            };
+            out.push((s, is_pg, num));
+        }
+        out
+    } else {
+        let (album_id, is_pg) = album_of(p, pg, params.album)?;
+        let list = match is_pg {
+            true => &pg.stills,
+            false => &p.stills,
+        };
+        numbered_in(list, &album_id)
+            .into_iter()
+            .map(|(s, num)| (s, is_pg, num))
+            .collect()
+    };
+    if targets.is_empty() {
+        return Err(Error::invalid("no stills to export"));
+    }
+    let path_fmt = StillFormat::from_path(params.path);
+    let single_file = targets.len() == 1 && path_fmt.is_some() && !params.path.is_dir();
+    let format = params.format.or(path_fmt).unwrap_or(StillFormat::Dpx);
+    let use_labels = params
+        .use_labels
+        .unwrap_or(p.settings.use_labels_on_still_export);
+    let display_lut = params
+        .with_display_lut
+        .then(|| p.settings.viewer_lut_file())
+        .flatten();
+    let (still_dir, pg_dir) = (env.stills_dir(), env.powergrades_dir());
+    let out_dir = match single_file {
+        true => params
+            .path
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new(".")),
+        false => params.path,
+    };
+    let mut used_stems: HashSet<String> = HashSet::new();
+    let mut exported = Vec::with_capacity(targets.len());
+    for (s, is_pg, number) in targets {
+        let base_stem = if single_file {
+            params
+                .path
+                .file_stem()
+                .map(|x| x.to_string_lossy().into_owned())
+                .filter(|x| !x.is_empty())
+                .unwrap_or_else(|| clean_stem(&number))
+        } else {
+            let label = s.label.trim();
+            let prefix = params.prefix.map(str::trim).unwrap_or("");
+            if use_labels && !label.is_empty() {
+                format!("{}_{}", clean_stem(label), clean_stem(&number))
+            } else if !prefix.is_empty() {
+                format!("{}_{}", clean_stem(prefix), clean_stem(&number))
+            } else {
+                clean_stem(&number)
+            }
+        };
+        let mut stem = base_stem.clone();
+        let mut suffix = 2usize;
+        while !used_stems.insert(stem.to_ascii_lowercase()) {
+            stem = format!("{base_stem}_{suffix}");
+            suffix += 1;
+        }
+        let drx_path = out_dir.join(format!("{stem}.drx"));
+        let image_path = format
+            .is_image()
+            .then(|| out_dir.join(format!("{stem}.{}", format.ext())));
+        if !dry_run {
+            let sidecar = StillSidecar::of_still(s);
+            let bytes = serde_json::to_vec_pretty(&sidecar)
+                .map_err(|e| Error::internal(format!("serializing .drx: {e}")))?;
+            if let Some(img) = &image_path {
+                let src_dir = if is_pg { &pg_dir } else { &still_dir };
+                let src_exr = src_dir.join(&s.picture);
+                env.export_still_image(&src_exr, format, display_lut, img)?;
+            }
+            env.write_file(&drx_path, &bytes)?;
+        }
+        exported.push(json!({
+            "still": s.id,
+            "image": image_path,
+            "drx": drx_path,
+        }));
+    }
+    Ok(json!({ "exported": exported }))
+}
+
+struct ImportGroup {
+    stem: String,
+    dir: PathBuf,
+    image: Option<PathBuf>,
+    drx: Option<PathBuf>,
+}
+
+fn find_sibling_image(env: &dyn Env, dir: &Path, stem: &str) -> Option<PathBuf> {
+    for ext in StillFormat::IMAGE_EXTENSIONS {
+        let cand = dir.join(format!("{stem}.{ext}"));
+        if env.exists(&cand) {
+            return Some(cand);
+        }
+        let upper = dir.join(format!("{stem}.{}", ext.to_ascii_uppercase()));
+        if env.exists(&upper) {
+            return Some(upper);
+        }
+    }
+    None
+}
+
+fn find_sibling_lut(env: &dyn Env, dir: &Path, stem: &str) -> Option<PathBuf> {
+    for ext in crate::cube::EXTENSIONS {
+        let cand = dir.join(format!("{stem}.{ext}"));
+        if env.exists(&cand) {
+            return Some(cand);
+        }
+        let upper = dir.join(format!("{stem}.{}", ext.to_ascii_uppercase()));
+        if env.exists(&upper) {
+            return Some(upper);
+        }
+    }
+    None
+}
+
+fn validate_sidecar(sc: &mut StillSidecar, path: &Path) -> Result<()> {
+    if sc.layers == 0 {
+        return Err(Error::invalid(format!(
+            "{}: still has 0 node stack layers",
+            path.display()
+        )));
+    }
+    let f = &sc.source;
+    if !(f.first <= f.at && f.at <= f.last && f.origin.is_finite()) {
+        return Err(Error::invalid(format!(
+            "{}: still frame {} is outside {}..={}",
+            path.display(),
+            f.at,
+            f.first,
+            f.last
+        )));
+    }
+    if let Some(g) = sc.grade.as_mut() {
+        g.visit_nodes_mut(&mut |d| d.shared = None);
+        grade::checked(g).map_err(|e| {
+            Error::invalid(format!("{}: clip grade: {}", path.display(), e.message))
+        })?;
+    }
+    if let Some(g) = sc.timeline_grade.as_mut() {
+        g.visit_nodes_mut(&mut |d| d.shared = None);
+        grade::checked(g).map_err(|e| {
+            Error::invalid(format!("{}: timeline grade: {}", path.display(), e.message))
+        })?;
+        if g.is_masked() || !g.layers.is_empty() || !g.kept_layers.is_empty() {
+            return Err(Error::invalid(format!(
+                "{}: timeline grade cannot have layers or a Magic Mask",
+                path.display()
+            )));
+        }
+        if g.alpha.is_some() {
+            return Err(Error::invalid(format!(
+                "{}: timeline grade cannot have an Alpha Output",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub struct StillImportParams<'a> {
+    pub paths: &'a [PathBuf],
+    pub album: Option<&'a str>,
+    pub with_output_lut: bool,
+    pub output_lut: Option<&'a Path>,
+}
+
+pub fn import_stills(
+    p: &mut Project,
+    pg: &mut PowerGrades,
+    env: &dyn Env,
+    params: StillImportParams<'_>,
+    dry_run: bool,
+) -> Result<Value> {
+    let StillImportParams {
+        paths,
+        album,
+        with_output_lut,
+        output_lut,
+    } = params;
+    if paths.is_empty() {
+        return Err(Error::usage("give at least one file to import"));
+    }
+    let (album_id, is_pg) = album_of(p, pg, album)?;
+    if let Some(lut) = output_lut
+        && !env.exists(lut)
+    {
+        return Err(Error::not_found(format!(
+            "output LUT not found: {}",
+            lut.display()
+        )));
+    }
+    let mut groups: Vec<ImportGroup> = Vec::new();
+    let mut index: HashMap<(PathBuf, String), usize> = HashMap::new();
+    for path in paths {
+        let Some(fmt) = StillFormat::from_path(path) else {
+            return Err(Error::usage(format!(
+                "{}: unsupported still file format",
+                path.display()
+            )));
+        };
+        if !env.exists(path) {
+            return Err(Error::not_found(format!("{}: not found", path.display())));
+        }
+        let dir = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::usage(format!("{}: missing filename", path.display())))?;
+        let key = (dir.clone(), stem.to_ascii_lowercase());
+        let slot = match index.get(&key) {
+            Some(&i) => i,
+            None => {
+                let i = groups.len();
+                index.insert(key, i);
+                groups.push(ImportGroup {
+                    stem,
+                    dir,
+                    image: None,
+                    drx: None,
+                });
+                i
+            }
+        };
+        if fmt == StillFormat::Drx {
+            groups[slot].drx = Some(path.clone());
+        } else {
+            groups[slot].image = Some(path.clone());
+        }
+    }
+    let dest_dir = match is_pg {
+        true => env.powergrades_dir(),
+        false => env.stills_dir(),
+    };
+    let timeline = p.checked_out_timeline().unwrap_or_default().to_string();
+    let mut prepared = Vec::with_capacity(groups.len());
+    for g in groups {
+        let drx = g.drx.or_else(|| {
+            let sib = g.dir.join(format!("{}.drx", g.stem));
+            env.exists(&sib).then_some(sib)
+        });
+        let image = g.image.or_else(|| find_sibling_image(env, &g.dir, &g.stem));
+        let sidecar = match &drx {
+            Some(path) => {
+                let bytes = env.read_file(path)?;
+                let mut sc = StillSidecar::parse(&bytes)
+                    .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+                validate_sidecar(&mut sc, path)?;
+                Some(sc)
+            }
+            None => None,
+        };
+        let lut = output_lut.map(Path::to_path_buf).or_else(|| {
+            with_output_lut
+                .then(|| find_sibling_lut(env, &g.dir, &g.stem))
+                .flatten()
+        });
+        prepared.push((g.stem, image, lut, sidecar));
+    }
+    let mut ids = Vec::with_capacity(prepared.len());
+    for (stem, image, lut, sidecar) in prepared {
+        let picture = match dry_run {
+            true => "dry-run.exr".to_string(),
+            false => env.import_still_image(image.as_deref(), lut.as_deref(), &dest_dir)?,
+        };
+        let id = match is_pg {
+            true => pg.alloc_still_id(),
+            false => p.alloc_still_id(),
+        };
+        let (label, frame, layers, source, grade, timeline_grade, timeline_mode) = match sidecar {
+            Some(sc) => {
+                let label = if sc.label.is_empty() { stem } else { sc.label };
+                (
+                    label,
+                    sc.frame,
+                    sc.layers,
+                    sc.source,
+                    sc.grade,
+                    sc.timeline_grade,
+                    sc.timeline_mode,
+                )
+            }
+            None => (stem, 0, 1, StillSource::default(), None, None, false),
+        };
+        let still = Still {
+            id: id.clone(),
+            album: album_id.clone(),
+            clip: String::new(),
+            timeline: timeline.clone(),
+            frame,
+            track: 1,
+            shot: 1,
+            layers,
+            source,
+            grade,
+            timeline_grade,
+            label,
+            picture,
+            timeline_mode,
+            imported: true,
+        };
+        match is_pg {
+            true => pg.stills.push(still),
+            false => p.stills.push(still),
+        }
+        ids.push(id);
+    }
+    Ok(json!({ "stills": ids }))
 }
 
 #[cfg(test)]
@@ -1653,5 +2029,207 @@ mod tests {
             .map(|m| m.frame)
             .collect();
         assert_eq!(frames, vec![15, 25]);
+    }
+
+    #[test]
+    fn gallery_export_and_import_round_trip_with_labels_and_undo() {
+        let mut f = Fixture::new(&[(6.0, false)]);
+        let c = f.append("m1", 0, 60);
+        f.ok(json!({
+            "method": "grade.set",
+            "params": { "clips": [c], "node": 1, "contrast": 1.35 }
+        }));
+        f.ok(json!({ "method": "gallery.grab", "params": { "at": "5f" } }));
+        f.ok(json!({
+            "method": "gallery.label",
+            "params": { "still": "s1", "label": "Warm Look" }
+        }));
+        f.ok(json!({
+            "method": "project.set",
+            "params": { "use_labels_on_still_export": true }
+        }));
+        let dir =
+            std::env::temp_dir().join(format!("vidcut-gallery-export-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exp = f.ok(json!({
+            "method": "gallery.export",
+            "params": { "stills": "s1", "path": &dir, "format": "png" }
+        }));
+        let img = std::path::PathBuf::from(exp.result["exported"][0]["image"].as_str().unwrap());
+        let drx = std::path::PathBuf::from(exp.result["exported"][0]["drx"].as_str().unwrap());
+        assert_eq!(img, dir.join("Warm Look_1.1.1.png"));
+        assert_eq!(drx, dir.join("Warm Look_1.1.1.drx"));
+        let imp = f.ok(json!({
+            "method": "gallery.import",
+            "params": { "paths": [&img, &drx], "album": "p1" }
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
+        let imported_id = imp.result["stills"][0].as_str().unwrap().to_string();
+        let list = f.ok(json!({ "method": "gallery.get" }));
+        let got = list
+            .result
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == imported_id)
+            .unwrap();
+        assert_eq!(got["number"], "1.Still");
+        assert_eq!(got["label"], "Warm Look");
+        assert_eq!(got["album"], "p1");
+        f.ok(json!({ "method": "history.undo" }));
+        let after_undo = f.ok(json!({ "method": "gallery.get" }));
+        assert!(
+            after_undo
+                .result
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|v| v["id"] != imported_id)
+        );
+        f.ok(json!({ "method": "history.redo" }));
+        let after_redo = f.ok(json!({ "method": "gallery.get" }));
+        assert!(
+            after_redo
+                .result
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["id"] == imported_id)
+        );
+    }
+
+    #[test]
+    fn gallery_import_reads_standalone_drx_and_external_xml_label() {
+        let mut f = Fixture::new(&[(6.0, false)]);
+        let dir =
+            std::env::temp_dir().join(format!("vidcut-gallery-xml-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let xml_path = dir.join("hero_grade.drx");
+        std::fs::write(
+            &xml_path,
+            b"<SM_Still><Label>Daylight &amp; Cool</Label></SM_Still>",
+        )
+        .unwrap();
+        let imp = f.ok(json!({
+            "method": "gallery.import",
+            "params": { "paths": [&xml_path] }
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
+        let id = imp.result["stills"][0].as_str().unwrap();
+        let still = f.editor.project().still(id).unwrap();
+        assert_eq!(still.label, "Daylight & Cool");
+        assert!(still.imported);
+        assert_eq!(
+            super::number_in(&f.editor.project().stills, still),
+            "1.Still"
+        );
+    }
+
+    #[test]
+    fn gallery_export_drx_creates_parent_dir_and_strips_shared_nodes() {
+        let mut f = Fixture::new(&[(6.0, false)]);
+        let c = f.append("m1", 0, 60);
+        f.ok(json!({
+            "method": "grade.set",
+            "params": { "clips": [c], "node": 1, "contrast": 1.25 }
+        }));
+        f.ok(json!({
+            "method": "grade.share",
+            "params": { "clip": c, "node": 1 }
+        }));
+        f.ok(json!({ "method": "gallery.grab", "params": { "at": "5f" } }));
+        let root =
+            std::env::temp_dir().join(format!("vidcut-gallery-drx-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let nested = root.join("sub").join("look.drx");
+        let exp = f.ok(json!({
+            "method": "gallery.export",
+            "params": { "stills": "s1", "path": &nested, "format": "drx" }
+        }));
+        assert_eq!(exp.result["exported"][0]["image"], serde_json::Value::Null);
+        let raw = std::fs::read(&nested).unwrap();
+        let sc = crate::model::StillSidecar::parse(&raw).unwrap();
+        assert!(
+            sc.grade
+                .as_ref()
+                .unwrap()
+                .every_node()
+                .all(|d| d.shared.is_none())
+        );
+        let imp = f.ok(json!({
+            "method": "gallery.import",
+            "params": { "paths": [&nested] }
+        }));
+        let _ = std::fs::remove_dir_all(&root);
+        let id = imp.result["stills"][0].as_str().unwrap();
+        f.ok(json!({
+            "method": "gallery.apply",
+            "params": { "still": id, "clips": [c] }
+        }));
+        assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+    }
+
+    #[test]
+    fn gallery_import_rejects_malformed_drx_and_paths_mut_includes_gallery_requests() {
+        let mut f = Fixture::new(&[(6.0, false)]);
+        let dir =
+            std::env::temp_dir().join(format!("vidcut-gallery-invalid-drx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad_source = dir.join("bad_source.drx");
+        std::fs::write(
+            &bad_source,
+            r#"{"schema":"vidcut.still.v1","frame":0,"layers":1,"source":{"first":10,"last":5,"at":20,"origin":0.0}}"#,
+        )
+        .unwrap();
+        f.err(json!({
+            "method": "gallery.import",
+            "params": { "paths": [&bad_source], "album": "p1" }
+        }));
+        let bad_layers = dir.join("bad_layers.drx");
+        std::fs::write(
+            &bad_layers,
+            r#"{"schema":"vidcut.still.v1","frame":0,"layers":0,"source":{"first":0,"last":0,"at":0,"origin":0.0}}"#,
+        )
+        .unwrap();
+        f.err(json!({
+            "method": "gallery.import",
+            "params": { "paths": [&bad_layers] }
+        }));
+        let mut bad_tl = crate::model::Grade::usual(f.editor.project().frame_size());
+        bad_tl.alpha = Some(crate::model::AlphaOutput { link: None });
+        let bad_tl_path = dir.join("bad_tl.drx");
+        let bad_sc = crate::model::StillSidecar {
+            schema: crate::model::STILL_SIDECAR_SCHEMA.into(),
+            label: String::new(),
+            frame: 0,
+            layers: 1,
+            source: crate::model::StillSource::default(),
+            grade: None,
+            timeline_grade: Some(bad_tl),
+            timeline_mode: true,
+        };
+        std::fs::write(&bad_tl_path, serde_json::to_vec(&bad_sc).unwrap()).unwrap();
+        f.err(json!({
+            "method": "gallery.import",
+            "params": { "paths": [&bad_tl_path] }
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(f.editor.project().stills.is_empty());
+        assert!(f.env.powergrades.lock().unwrap().stills.is_empty());
+        let mut exp_req: crate::Request = serde_json::from_value(json!({
+            "method": "gallery.export",
+            "params": { "path": "rel/out" }
+        }))
+        .unwrap();
+        assert_eq!(exp_req.paths_mut().len(), 1);
+        let mut imp_req: crate::Request = serde_json::from_value(json!({
+            "method": "gallery.import",
+            "params": { "paths": ["a.drx", "b.png"], "output_lut": "c.cube" }
+        }))
+        .unwrap();
+        assert_eq!(imp_req.paths_mut().len(), 3);
     }
 }
