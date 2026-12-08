@@ -60,6 +60,7 @@ mod multicam;
 mod node_editor;
 mod noise;
 mod normalize;
+mod offline_ref;
 mod onscreen;
 mod path_settings;
 mod placing;

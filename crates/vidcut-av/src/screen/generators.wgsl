@@ -162,33 +162,37 @@ fn gradient_repeat(t: f32, mode: i32) -> f32 {
 fn paint_along(at: vec2<f32>) -> f32 {
     let begin = painting.line.xy;
     let way = painting.line.zw - begin;
-    let run = length(way);
+    let par = painting.space.y;
+    let wp = vec2<f32>(way.x * par, way.y);
+    let run = length(wp);
     if run <= 0.0 {
         return 0.0;
     }
     let d = at - begin;
+    let dp = vec2<f32>(d.x * par, d.y);
     switch i32(painting.how.y) {
         case 1: {
-            return abs(dot(d, way)) / (run * run);
+            return abs(dot(dp, wp)) / (run * run);
         }
         case 2: {
-            return max(abs(d.x), abs(d.y)) / run;
+            return max(abs(dp.x), abs(dp.y)) / run;
         }
         case 3: {
-            return min(abs(d.x), abs(d.y)) / run;
+            return min(abs(dp.x), abs(dp.y)) / run;
         }
         case 4: {
-            return length(d) / run;
+            return length(dp) / run;
         }
         case 5: {
-            let turn = atan2(-d.y, d.x) - atan2(-way.y, way.x);
+            let turn = atan2(-dp.y, dp.x) - atan2(-wp.y, wp.x);
             let t = turn / 6.2831853;
             return t - floor(t);
         }
         default: {
             let size = painting.more.yz;
             let span = max(size - 1.0, vec2<f32>(1.0));
-            let k = dot((at - 0.5) * size / span - begin, way) / (run * run);
+            let dlin = (at - 0.5) * size / span - begin;
+            let k = dot(vec2<f32>(dlin.x * par, dlin.y), wp) / (run * run);
             let n = length(way * span / size.x);
             return select(k, (k - 0.5 / n) / (1.0 - 1.0 / n), n > 1.0);
         }
@@ -396,7 +400,8 @@ fn escape_value(key: u32) -> f32 {
 
 @fragment
 fn fs_mandelbrot_level(in: Out) -> @location(0) vec4<f32> {
-    let d = (in.position.xy - escaping.place.xy) * escaping.how.x;
+    let dp = in.position.xy - escaping.place.xy;
+    let d = vec2<f32>(dp.x * escaping.more.z, dp.y) * escaping.how.x;
     let ct = cos(escaping.how.y);
     let st = sin(escaping.how.y);
     let c = escaping.place.zw + vec2<f32>(ct * d.x - st * d.y, st * d.x + ct * d.y);
@@ -465,7 +470,8 @@ const WAVE_HEIGHT: f32 = 0.0125;
 const DIVISOR_LEAST: f32 = 1e-37;
 
 fn ring_value(ring: vec4<f32>, at: vec2<f32>) -> f32 {
-    let u = length(at - ring.xy) * ring.z;
+    let d = at - ring.xy;
+    let u = length(vec2<f32>(d.x * rippling.how.y, d.y)) * ring.z;
     if i32(ring.w) == 1 {
         return RING_TURNS * (sqrt(u * u + RING_HEIGHT * RING_HEIGHT) - RING_HEIGHT);
     }
@@ -523,6 +529,7 @@ struct Noising {
     how: vec4<f32>,
     more: vec4<f32>,
     ramp: vec4<f32>,
+    aspect: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> noising: Noising;
@@ -534,10 +541,60 @@ const NOISE_INVERTED: i32 = 2;
 const NOISE_DETAIL_MAP: i32 = 4;
 const NOISE_LEVEL_MAP: i32 = 8;
 const NOISE_OCTAVES: i32 = 11;
-const NOISE_LAYERS: f32 = 17.0;
+const NOISE_GAIN: f32 = 0.78;
 
 fn noise_has(flag: i32) -> bool {
     return (i32(noising.more.y) & flag) != 0;
+}
+
+fn fast_noise_hash(p: vec3<i32>, octave: i32) -> u32 {
+    var h = bitcast<u32>(abs(p.x)) * 374761393u
+        + bitcast<u32>(p.y) * 668265263u
+        + bitcast<u32>(p.z) * 2246822519u
+        + u32(octave) * 3266489917u;
+    h = (h ^ (h >> 16u)) * 0x7feb352du;
+    h = (h ^ (h >> 15u)) * 0x846ca68bu;
+    return h ^ (h >> 16u);
+}
+
+fn fast_noise_slope(p: vec3<i32>, f: vec3<f32>, octave: i32) -> f32 {
+    let h = fast_noise_hash(p, octave) % 12u;
+    let u = select(f.y, f.x, h < 8u);
+    let v = select(f.z, f.y, h < 4u);
+    let a = select(u, -u, (h & 1u) != 0u);
+    let b = select(v, -v, (h & 2u) != 0u);
+    return a + b;
+}
+
+fn fast_noise_fade(t: vec3<f32>) -> vec3<f32> {
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+fn fast_noise_octave(at: vec3<f32>, octave: i32) -> f32 {
+    let cell = vec3<i32>(floor(at));
+    let f = at - floor(at);
+    let u = fast_noise_fade(f);
+    let x00 = mix(
+        fast_noise_slope(cell, f, octave),
+        fast_noise_slope(cell + vec3<i32>(1, 0, 0), f - vec3<f32>(1.0, 0.0, 0.0), octave),
+        u.x,
+    );
+    let x10 = mix(
+        fast_noise_slope(cell + vec3<i32>(0, 1, 0), f - vec3<f32>(0.0, 1.0, 0.0), octave),
+        fast_noise_slope(cell + vec3<i32>(1, 1, 0), f - vec3<f32>(1.0, 1.0, 0.0), octave),
+        u.x,
+    );
+    let x01 = mix(
+        fast_noise_slope(cell + vec3<i32>(0, 0, 1), f - vec3<f32>(0.0, 0.0, 1.0), octave),
+        fast_noise_slope(cell + vec3<i32>(1, 0, 1), f - vec3<f32>(1.0, 0.0, 1.0), octave),
+        u.x,
+    );
+    let x11 = mix(
+        fast_noise_slope(cell + vec3<i32>(0, 1, 1), f - vec3<f32>(0.0, 1.0, 1.0), octave),
+        fast_noise_slope(cell + vec3<i32>(1, 1, 1), f - vec3<f32>(1.0, 1.0, 1.0), octave),
+        u.x,
+    );
+    return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z) * NOISE_GAIN;
 }
 
 fn noise_sum(at: vec2<f32>, detail: f32) -> f32 {
@@ -549,8 +606,7 @@ fn noise_sum(at: vec2<f32>, detail: f32) -> f32 {
         if weight <= 0.0 {
             break;
         }
-        let layer = NOISE_LAYERS * f32(i);
-        var n = perlin(vec3<f32>(at * size + layer, noising.how.z * size + layer));
+        var n = fast_noise_octave(vec3<f32>(at * size, noising.how.z * 2.0 * size), i);
         if noise_has(NOISE_DISCONTINUOUS) {
             n = abs(n);
         }
@@ -562,7 +618,7 @@ fn noise_sum(at: vec2<f32>, detail: f32) -> f32 {
 }
 
 fn noise_at(at: vec2<f32>, detail: f32, level: f32) -> f32 {
-    let d = vec2<f32>(at.x - noising.place.x, noising.place.y - at.y);
+    let d = vec2<f32>((at.x - noising.place.x) * noising.aspect.x, noising.place.y - at.y);
     let c = cos(noising.how.x);
     let s = sin(noising.how.x);
     let turned = vec2<f32>(c * d.x + s * d.y, c * d.y - s * d.x);
@@ -600,5 +656,133 @@ fn fs_noise(in: Out) -> @location(0) vec4<f32> {
         }
     }
     return sum / f32(n * n);
+}
+
+struct Bitmapping {
+    how: vec4<f32>,
+    range: vec4<f32>,
+    pad: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> bitmapping: Bitmapping;
+
+const BITMAP_LUMA = vec3<f32>(0.299, 0.587, 0.114);
+
+fn bitmap_level(c: vec4<f32>, channel: i32) -> f32 {
+    switch channel {
+        case 0: { return c.r; }
+        case 1: { return c.g; }
+        case 2: { return c.b; }
+        case 3: { return c.a; }
+        case 4: { return space_hue(c.rgb).x; }
+        case 5: { return dot(c.rgb, BITMAP_LUMA); }
+        case 6: {
+            let h = space_hue(c.rgb);
+            return select(0.0, (h.y - h.z) / h.y, h.y > 0.0);
+        }
+        default: { return 0.0; }
+    }
+}
+
+@fragment
+fn fs_bitmap_mask(in: Out) -> @location(0) vec4<f32> {
+    var c = vec4<f32>(0.0);
+    if bitmapping.how.w > 0.5 {
+        let src_size = vec2<i32>(textureDimensions(blur_source));
+        let dst_size = vec2<i32>(bitmapping.pad.zw);
+        let px = vec2<i32>(in.position.xy) - vec2<i32>(bitmapping.pad.xy);
+        let off = (dst_size - src_size) / 2;
+        let at = px - off;
+        if all(at >= vec2<i32>(0)) && all(at < src_size) {
+            c = textureLoad(blur_source, at, 0);
+        }
+    }
+    let v = bitmap_level(c, i32(bitmapping.how.x + 0.5));
+    let low = bitmapping.range.x;
+    let high = bitmapping.range.y;
+    let span = high - low;
+    var m = 0.0;
+    if abs(span) > 0.0 {
+        m = (v - low) / span;
+    } else {
+        m = select(0.0, 1.0, v > low);
+    }
+    if bitmapping.how.y > 0.5 {
+        m = max(m, 0.0);
+    }
+    if bitmapping.how.z > 0.5 {
+        m = min(m, 1.0);
+    }
+    return vec4<f32>(m);
+}
+
+struct PostProcess {
+    how: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> post_process: PostProcess;
+
+fn post_toe(v: f32, a: f32, gamma: f32, slope: f32, cut: f32) -> f32 {
+    let x = abs(v);
+    let y = select(pow(max((x + a - 1.0) / a, 0.0), gamma), x / slope, x <= cut);
+    return select(y, -y, v < 0.0);
+}
+
+fn post_pow(v: f32, gamma: f32) -> f32 {
+    let y = pow(abs(v), gamma);
+    return select(y, -y, v < 0.0);
+}
+
+fn post_linearize(v: f32, curve: i32) -> f32 {
+    switch curve {
+        case 1: { return post_toe(v, 1.055, 2.4, 12.92, 0.04045); }
+        case 2: { return post_pow(v, 2.4); }
+        case 3: { return post_toe(v, 1.099, 1.0 / 0.45, 4.5, 0.081); }
+        case 4: { return post_toe(v, 1.0992968, 1.0 / 0.45, 4.5, 0.0812429); }
+        case 5, 6: { return post_pow(v, 2.6); }
+        case 7: { return post_pow(v, 563.0 / 256.0); }
+        case 8, 10: { return post_pow(v, 2.2); }
+        case 9: { return post_pow(v, 2.8); }
+        default: { return v; }
+    }
+}
+
+fn post_half(v: f32) -> f32 {
+    if !(abs(v) < 65504.0) {
+        return clamp(v, -65504.0, 65504.0);
+    }
+    if abs(v) < 6.103515625e-5 {
+        return round(v * 16777216.0) / 16777216.0;
+    }
+    let bits = bitcast<u32>(v);
+    return bitcast<f32>((bits + 0xfffu + ((bits >> 13u) & 1u)) & 0xffffe000u);
+}
+
+@fragment
+fn fs_generator_post(in: Out) -> @location(0) vec4<f32> {
+    var c = textureLoad(blur_source, vec2<i32>(in.position.xy), 0);
+    let curve = i32(post_process.how.y + 0.5);
+    if curve > 0 {
+        c = vec4<f32>(
+            post_linearize(c.r, curve),
+            post_linearize(c.g, curve),
+            post_linearize(c.b, curve),
+            c.a,
+        );
+    }
+    let depth = i32(post_process.how.x + 0.5);
+    switch depth {
+        case 1: {
+            c = round(clamp(c, vec4<f32>(0.0), vec4<f32>(1.0)) * 255.0) / 255.0;
+        }
+        case 2: {
+            c = round(clamp(c, vec4<f32>(0.0), vec4<f32>(1.0)) * 65535.0) / 65535.0;
+        }
+        case 3: {
+            c = vec4<f32>(post_half(c.r), post_half(c.g), post_half(c.b), post_half(c.a));
+        }
+        default: {}
+    }
+    return c;
 }
 

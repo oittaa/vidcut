@@ -61,6 +61,9 @@ pub fn list(p: &Project) -> Value {
             if t.automation {
                 v["automation"] = json!(true);
             }
+            if let Some(r) = &t.offline_ref {
+                v["offline_ref"] = json!(r);
+            }
             v
         })
         .collect();
@@ -328,6 +331,58 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
         }
         _ => None,
     };
+    let offline_ref = match (
+        s.offline_ref.as_deref(),
+        s.offline_offset,
+        s.offline_offset_locked,
+    ) {
+        (None, None, None) => None,
+        (Some(""), Some(_), _) | (Some(""), _, Some(_)) => {
+            return Err(Error::usage(
+                "cannot set offline offset while unlinking offline_ref",
+            ));
+        }
+        (Some(""), None, None) => Some(None),
+        (media, offset, locked) => {
+            let mut next = match media {
+                Some(id) => {
+                    let m = p
+                        .media(id)
+                        .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
+                    if m.removed {
+                        return Err(Error::invalid(format!("media {id} is removed")));
+                    }
+                    if m.matte.is_some() || m.info.video.is_none() {
+                        return Err(Error::invalid(format!(
+                            "media {id} has no video for an offline reference clip"
+                        )));
+                    }
+                    match t.offline_ref.as_ref().filter(|r| r.media == m.id) {
+                        Some(same) => same.clone(),
+                        None => crate::model::OfflineRef {
+                            media: m.id.clone(),
+                            offset: 0,
+                            offset_locked: false,
+                        },
+                    }
+                }
+                None => t
+                    .offline_ref
+                    .clone()
+                    .ok_or_else(|| Error::invalid("the timeline has no offline reference clip"))?,
+            };
+            if offset.is_some() && next.offset_locked && locked != Some(false) {
+                return Err(Error::invalid("the offline reference offset is locked"));
+            }
+            if let Some(off) = offset {
+                next.offset = off;
+            }
+            if let Some(lock) = locked {
+                next.offset_locked = lock;
+            }
+            Some(Some(next))
+        }
+    };
     let start = match &s.start_tc {
         Some(tc) => settings_with(p, after).start_frames(tc)?,
         None if rate_changes => {
@@ -357,6 +412,9 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
     if let Some(m) = &s.monitor {
         t.monitor = (m != crate::model::FIRST_BUS).then(|| m.clone());
     }
+    if let Some(or) = offline_ref {
+        t.offline_ref = or;
+    }
     if t.clip_filter.is_all() && t.render == RenderRange::Filtered {
         t.render = RenderRange::InOut;
     }
@@ -367,6 +425,9 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
         let cues = t.subtitles.iter_mut().flat_map(|s| &mut s.cues);
         cues.for_each(|c| super::conform::cue(c, r));
         super::conform::marks(&mut t.marks, r);
+        if let Some(or) = t.offline_ref.as_mut() {
+            or.offset = crate::time::rescale(or.offset, before.fps, after.fps);
+        }
     }
     p.put_timelines(all);
     Ok(())

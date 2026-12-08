@@ -449,7 +449,7 @@
   - The title bar of the Timeline Viewer shows the name of the timeline (p. 813).
   - The Source Viewer Mode menu has Source, Offline, Audio Track, Annotations and Immersive. p. 815 also names Multicam, but the menu has no such item.
   - The Multicam button of the Timeline Viewer turns the Source Viewer into a grid of angles ([§3](media-pool.md#3-media-pool-ch-34-pp-653675)).
-  - vidcut: the Source Viewer has the modes of the Cut page viewer (Source Clip, Source Tape and Multi Source) and Audio Track. The Offline, Annotations and Immersive modes are still to do ([todo](../todo/edit-page.md)).
+  - vidcut: the Source Viewer has the modes of the Cut page viewer (Source Clip, Source Tape and Multi Source), Audio Track and Offline. The Annotations and Immersive modes are still to do ([todo](../todo/edit-page.md)).
   - The Audio Track mode shows the waveform of each channel of the open clip. A line at the top shows the waveform of the whole clip (p. 815).
   - The main part of the Audio Track mode shows a zoomed part of the sound. The zoom menu at the top left of the Source Viewer sets the zoom (p. 815).
   - vidcut: the zoom menu has 0.5 s, 1 s, 2 s, 5 s, 10 s, 30 s and 1 min. The first zoom is 5 s ([todo](../todo/edit-page.md)).
@@ -460,6 +460,11 @@
   - vidcut: a click on Source Clip, Source Tape or Multi Source shows the picture again.
   - vidcut: `gui.show audio_track` turns the Audio Track mode on, and `gui.close audio_track` turns it off. `gui.audio_zoom` with `seconds` sets the zoom. `gui.state` gives both.
   - vidcut: in Single Viewer Mode, `gui.show audio_track` answers with an error. A clip with no sound stream shows that it has no sound.
+  - The Offline mode shows the timeline's linked offline reference clip synced to the timeline playhead (pp. 474–476, 815).
+  - vidcut: `timeline.set` links a video media item with `offline_ref`, shifts it with `offline_offset`, and locks the offset with `offline_offset_locked`.
+  - vidcut: the Offset field and drag adjust the frame offset when unlocked. With Lock Offset on, a drag seeks the timeline instead.
+  - vidcut: Offline Reference compares the Timeline Viewer with the linked clip in Wipe, Mix or Difference mode (`gui.offline_ref`, `gui.timeline`).
+  - vidcut: `gui.show offline` turns the Offline mode on, and `gui.close offline` turns it off. `gui.state` reports the mode and comparison state.
   - vidcut: the viewer without the focus shows the frame at its own playhead.
   - vidcut: a click on that viewer only gives it the focus. The next click acts on its controls.
   - vidcut: the Timeline Viewer shows no subtitles while the Source Viewer has the focus ([todo](../todo/edit-page.md)).
@@ -534,6 +539,13 @@
     - Thumbnail shows the color of the clip, with the In frame at its start and the Out frame at its end (p. 847).
     - A clip with no room for both shows only the In frame (p. 847).
     - None shows only the color of the clip (p. 847).
+  - Timeline Scrollbar sets the horizontal scroll bar mode under the Edit page timeline: Standard, Thumbnail or Filmstrip.
+    - Standard shows a compact thumb, zoom handles and a playhead mark.
+    - Thumbnail shows clip color blocks and the first frame of each video clip across the timeline.
+    - Filmstrip shows a continuous strip of video frames across the timeline.
+    - vidcut: `gui.timeline` sets `scrollbar_mode`, and `gui.state` reports it. Standard is the default and stays between runs.
+  - Offline Reference links a reference clip to the timeline and sets its Timeline Viewer comparison mode: Off, Wipe, Mix or Difference.
+    - vidcut: `gui.timeline` sets `offline_compare`, and `gui.offline_ref` sets `compare`, `position` and `invert`.
   - Viewer Background sets the color of the clear parts in the viewer: Checkerboard, Black, Grey or Alert Red (p. 847).
     - vidcut: Black is the default. The choice stays between runs and does not change the video scopes or exports.
   - Fixed Playhead keeps the playhead still while the tracks move under it. Free Playhead moves the playhead along the timeline (pp. 824, 847).
@@ -568,7 +580,9 @@
   - Alt and the wheel zoom. Ctrl and the wheel move along the timeline.
   - Playback > Next > Timeline Page and Playback > Previous > Timeline Page scroll one page at the zoom.
   - vidcut: the playhead moves one page too. With the fixed playhead, a middle drag across moves the playhead.
-  - With the playhead out of view, a small mark in the bottom scroll bar shows it. vidcut: the timeline has no such scroll bar ([todo](../todo/edit-page.md)).
+  - With the playhead out of view, a small mark in the bottom scroll bar shows it (pp. 824, 853).
+  - vidcut: the Edit page shows a horizontal scroll bar below the tracks in Standard, Thumbnail or Filmstrip mode.
+  - vidcut: a drag on the thumb scrolls, a drag on its edges zooms, and a click on the out-of-view playhead mark centers on it.
   - C moves the playhead to the pointer on the timeline.
   - vidcut: with C held, the playhead follows the pointer, as Skim does in the viewer.
 

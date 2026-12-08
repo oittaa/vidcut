@@ -6,10 +6,10 @@ use crate::keyframes::{
     scale_channel, split_channel, value_at, value_paired,
 };
 use crate::model::{
-    Background, Blur, Clip, ColorSpaceTransform, DaySky, Ease, Effect, EffectKeys, EffectKind,
-    EffectValue, FastNoise, FilmGrain, GaussianBlur, Glow, Keyframe, Mandelbrot, Mask, Merge,
-    MosaicBlur, Node, Pattern, PatternKind, Picture, Plasma, ShadingElement, Sharpen, TextPlus,
-    TextStroke, Title, TitleKind, TitleShadow, Tool, Vignette,
+    Background, BitmapMask, Blur, Clip, ColorSpaceTransform, DaySky, Ease, Effect, EffectKeys,
+    EffectKind, EffectValue, FastNoise, FilmGrain, GaussianBlur, Glow, Keyframe, Mandelbrot, Mask,
+    Merge, MosaicBlur, Node, Pattern, PatternKind, Picture, Plasma, ShadingElement, Sharpen,
+    TextPlus, TextStroke, Title, TitleKind, TitleShadow, Tool, Vignette,
 };
 
 type Range = (f64, f64);
@@ -302,7 +302,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 240] = [
+    pub const ALL: [EffectValue; 243] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -543,6 +543,9 @@ impl EffectValue {
         EffectValue::TextOutlineSize,
         EffectValue::SearchWidth,
         EffectValue::SearchHeight,
+        EffectValue::Low,
+        EffectValue::High,
+        EffectValue::Gradient,
     ];
 
     pub fn name(self) -> String {
@@ -1289,6 +1292,23 @@ fn mandelbrot_slot(m: &mut Mandelbrot, value: EffectValue) -> Slot<'_> {
     Some((slot.get_or_insert(usual), range))
 }
 
+fn bitmap_slot(b: &mut BitmapMask, value: EffectValue) -> Slot<'_> {
+    use EffectValue as V;
+    Some(match value {
+        V::Level => (b.level.get_or_insert(Mask::LEVEL), Mask::LEVELS),
+        V::SoftEdge => (b.soft_edge.get_or_insert(0.0), Mask::SOFT_EDGES),
+        V::Low => (
+            &mut b.range.get_or_insert(Node::MASK_RANGE)[0],
+            Node::MASK_RANGES,
+        ),
+        V::High => (
+            &mut b.range.get_or_insert(Node::MASK_RANGE)[1],
+            Node::MASK_RANGES,
+        ),
+        _ => return None,
+    })
+}
+
 fn node_slot(tool: &mut Tool, value: EffectValue) -> Slot<'_> {
     match tool {
         Tool::Blur(b) => blur_slot(b, value),
@@ -1300,6 +1320,7 @@ fn node_slot(tool: &mut Tool, value: EffectValue) -> Slot<'_> {
         Tool::Plasma(p) => plasma_slot(p, value),
         Tool::Mandelbrot(m) => mandelbrot_slot(m, value),
         Tool::DaySky(s) => sky_slot(s, value),
+        Tool::Bitmap(b) => bitmap_slot(b, value),
         t if t.is_mask() => mask_slot(t, value),
         _ => None,
     }
@@ -1357,8 +1378,20 @@ impl Keyed for Node {
             || match &self.tool {
                 Tool::TextPlus(t) => t.shading.iter().any(Keyed::has_keys),
                 Tool::Tracker(t) => t.patterns.iter().any(Keyed::has_keys),
+                Tool::Background(b) => !b.stop_keys.is_empty(),
+                Tool::FastNoise(f) => !f.stop_keys.is_empty(),
                 _ => false,
             }
+    }
+
+    fn has_key_at(&self, frame: i64) -> bool {
+        self.key_list()
+            .iter()
+            .any(|k| k.keys.iter().any(|key| key.frame == frame))
+            || self
+                .tool
+                .stop_keys()
+                .is_some_and(|keys| keys.iter().any(|k| k.frame == frame))
     }
 
     fn previewed(&self, baseline: &Self, edited: &Self, frame: i64) -> Self {
@@ -1401,6 +1434,12 @@ impl Keyed for Node {
                     *p = p.adopted(frame);
                 }
             }
+            Tool::Background(b) if !b.stop_keys.is_empty() => {
+                b.stops = b.stops_at(frame);
+            }
+            Tool::FastNoise(f) if !f.stop_keys.is_empty() => {
+                f.stops = f.stops_at(frame);
+            }
             _ => {}
         }
         n
@@ -1420,6 +1459,8 @@ impl Keyed for Node {
                     p.keys.clear();
                 }
             }
+            Tool::Background(b) => b.stop_keys.clear(),
+            Tool::FastNoise(f) => f.stop_keys.clear(),
             _ => {}
         }
         n

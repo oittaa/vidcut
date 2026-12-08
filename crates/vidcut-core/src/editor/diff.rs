@@ -784,6 +784,7 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
             i64,
             Option<crate::model::TimelineSettings>,
             Option<&'a crate::model::Grade>,
+            Option<&'a crate::model::OfflineRef>,
         ),
     }
     struct DiffSkip<'a> {
@@ -826,7 +827,14 @@ pub(super) fn diff(before: &Project, after: &Project) -> Changes {
             for t in &p.timelines {
                 m.insert(
                     t.id.as_str(),
-                    Named::Timeline(&t.name, &t.bin, t.start_tc, t.own, t.grade.as_ref()),
+                    Named::Timeline(
+                        &t.name,
+                        &t.bin,
+                        t.start_tc,
+                        t.own,
+                        t.grade.as_ref(),
+                        t.offline_ref.as_ref(),
+                    ),
                 );
             }
         }

@@ -349,7 +349,8 @@ fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
         &own,
         room,
         how,
-        (&atlas.texture, &places),
+        Some((&atlas.texture, &places)),
+        None,
         &mut enc,
     );
     on.gpu.submit([enc.finish()]);
@@ -767,4 +768,229 @@ fn gpu_cst_comp_pre_divide_post_multiply_and_clip_use_alpha() {
             pre_off[c]
         );
     }
+}
+
+fn run_grade_strip(
+    on: &super::super::Offscreen,
+    pixels: &[[f32; 4]],
+    grade: vidcut_core::model::Grade,
+) -> Vec<[f32; 4]> {
+    use crate::ffmpeg::format::Pixel;
+    use vidcut_core::model::TimelineSpace;
+
+    let w = pixels.len() as u32;
+    let h = 2;
+    let pic = Arc::new(crate::player::Picture::new(
+        rgba32_frame(w, h, |x, _| pixels[x as usize]),
+        0,
+        None,
+        None,
+    ));
+    let placed = [vec![placed_with_grade(Some(grade))]];
+    let mut screen = super::super::Screen::for_export();
+    screen.draw(
+        &on.gpu,
+        Some(&pic),
+        &[],
+        (&placed, &[], TimelineSpace::Sdr),
+        w,
+        h,
+    );
+    let out = screen
+        .encoded(
+            &on.gpu,
+            Pixel::RGBAF32LE,
+            (TimelineSpace::Sdr, TimelineSpace::Sdr),
+            super::super::Sink::Memory,
+        )
+        .expect("encoded");
+    let data = out.data(0);
+    (0..w as usize)
+        .map(|x| {
+            std::array::from_fn(|c| {
+                let off = x * 16 + c * 4;
+                f32::from_le_bytes(data[off..off + 4].try_into().unwrap())
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn bin_curve_histogram_bins_rgb_luma_hue_and_sat() {
+    let mut bytes = Vec::with_capacity(4 * 16);
+    for px in [
+        [0.0f32, 0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, 1.0],
+        [0.5, 0.5, 0.5, 1.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ] {
+        for v in px {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let bins = super::super::shots::bin_curve_histogram(&bytes, (4, 1, 64), [1, 0, 3, 1]);
+    assert_eq!(bins.rgb_y[0][127], 1.0);
+    assert_eq!(bins.rgb_y[0][64], 1.0);
+    assert_eq!(bins.rgb_y[0][0], 0.0);
+    assert_eq!(bins.hue[0], 1.0);
+    assert_eq!(bins.sat[0], 1.0);
+    assert_eq!(bins.sat[127], 1.0);
+}
+
+#[test]
+#[ignore]
+fn gpu_soft_clip_hdr_passthrough_hermite_and_channel_independence() {
+    use vidcut_core::model::{Grade, GradeTool, SoftClip};
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let xs = [-0.5f32, 0.0, 0.075, 0.5, 0.925, 1.0, 1.25, 1.5];
+    let strip: Vec<[f32; 4]> = xs.iter().map(|&x| [x, x, x, 1.0]).collect();
+
+    let mut g_pass = Grade::usual([8.0, 2.0]);
+    if let GradeTool::Corrector(c) = &mut g_pass.nodes[0].tool {
+        c.contrast = 1.0;
+    }
+    let pass = run_grade_strip(&on, &strip, g_pass);
+    for (i, &x) in xs.iter().enumerate() {
+        assert!((pass[i][0] - x).abs() < 1e-4, "pass[{i}]={}", pass[i][0]);
+    }
+
+    let mut g_ind = Grade::usual([8.0, 2.0]);
+    if let GradeTool::Corrector(c) = &mut g_ind.nodes[0].tool {
+        c.soft_clip = SoftClip {
+            low: [0.5, 0.5, 0.5],
+            low_soft: [1.0, 0.0, 0.0],
+            high: [0.5, 0.5, 0.5],
+            high_soft: [1.0, 0.0, 0.0],
+        };
+    }
+    let ind = run_grade_strip(&on, &strip, g_ind);
+    let want_r = [0.0f32, 0.0625, 0.105625, 0.5, 0.894375, 0.9375, 1.0, 1.0];
+    for i in 0..xs.len() {
+        assert!((ind[i][0] - want_r[i]).abs() < 1e-4, "r[{i}]={}", ind[i][0]);
+        assert!((ind[i][1] - xs[i]).abs() < 1e-4, "g[{i}]={}", ind[i][1]);
+        assert!((ind[i][2] - xs[i]).abs() < 1e-4, "b[{i}]={}", ind[i][2]);
+    }
+
+    let mut g_clamp = Grade::usual([8.0, 2.0]);
+    if let GradeTool::Corrector(c) = &mut g_clamp.nodes[0].tool {
+        c.soft_clip = SoftClip {
+            low: [0.8; 3],
+            low_soft: [2.0; 3],
+            high: [0.2; 3],
+            high_soft: [2.0; 3],
+        };
+    }
+    let clamped = run_grade_strip(&on, &strip, g_clamp);
+    assert!((clamped[0][0] - 0.15).abs() < 1e-4);
+    assert!((clamped[2][0] - 0.21875).abs() < 1e-4);
+    assert!((clamped[3][0] - 0.5).abs() < 1e-4);
+    assert!((clamped[4][0] - 0.78125).abs() < 1e-4);
+    assert!((clamped[7][0] - 0.85).abs() < 1e-4);
+}
+
+#[test]
+#[ignore]
+fn gpu_editable_splines_and_post_primaries_soft_clip() {
+    use vidcut_core::model::{Grade, GradeTool, SoftClip};
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let strip = [[0.5f32, 0.5, 0.5, 1.0], [0.5, 0.5, 0.5, 1.0]];
+
+    let mut g_spline = Grade::usual([2.0, 2.0]);
+    if let GradeTool::Corrector(c) = &mut g_spline.nodes[0].tool {
+        let h = vec![[[0.0, 0.0], [0.2, 0.8]], [[-0.2, -0.2], [0.0, 0.0]]];
+        c.curve_handles = [h.clone(), h.clone(), h.clone(), h];
+    }
+    let spl = run_grade_strip(&on, &strip, g_spline);
+    assert!(
+        spl[0][0] > 0.65,
+        "custom handle raised midtone: {}",
+        spl[0][0]
+    );
+
+    let mut g_order = Grade::usual([2.0, 2.0]);
+    if let GradeTool::Corrector(c) = &mut g_order.nodes[0].tool {
+        c.gain = [2.0, 2.0, 2.0, 2.0];
+        c.soft_clip = SoftClip {
+            low: [0.5; 3],
+            low_soft: [0.0; 3],
+            high: [0.5; 3],
+            high_soft: [1.0; 3],
+        };
+    }
+    let ord = run_grade_strip(&on, &strip, g_order);
+    assert!((ord[0][0] - 0.9375).abs() < 1e-3, "got {}", ord[0][0]);
+}
+
+#[test]
+#[ignore]
+fn gpu_curve_histogram_taps_node_input_and_output() {
+    use vidcut_core::model::{Grade, GradeLink, GradeNode, GradeTool, TimelineSpace};
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
+    let mut g = Grade::usual([64.0, 36.0]);
+    if let GradeTool::Corrector(c) = &mut g.nodes[0].tool {
+        c.gain = [2.5, 2.5, 2.5, 2.5];
+    }
+    let mut n2 = GradeNode::corrector(Some(GradeLink::picture(1)), [1.0, 0.0], [64.0, 36.0]);
+    if let GradeTool::Corrector(c) = &mut n2.tool {
+        c.gain = [1.6, 1.6, 1.6, 1.6];
+    }
+    g.nodes.push(n2);
+    g.output = Some(GradeLink::picture(2));
+    let pic = Arc::new(crate::player::Picture::new(
+        rgba32_frame(64, 36, |_, _| [0.2, 0.2, 0.2, 1.0]),
+        0,
+        None,
+        None,
+    ));
+    let placed = [vec![placed_with_grade(Some(g))]];
+    let mut screen = super::super::Screen::new();
+    screen.set_curve_hist(Some(super::super::CurveHistWanted {
+        of: super::super::ShotsOf::Clip(placed[0][0].clip.clone()),
+        node: 2,
+        output: false,
+    }));
+    screen.draw(
+        &on.gpu,
+        Some(&pic),
+        &[],
+        (&placed, &[], TimelineSpace::Sdr),
+        64,
+        36,
+    );
+    let hist_in = screen.curve_histogram().expect("input histogram");
+    let peak_in = hist_in.rgb_y[0]
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap()
+        .0;
+    assert!((60..=68).contains(&peak_in), "peak_in={peak_in}");
+
+    screen.set_curve_hist(Some(super::super::CurveHistWanted {
+        of: super::super::ShotsOf::Clip(placed[0][0].clip.clone()),
+        node: 2,
+        output: true,
+    }));
+    screen.draw(
+        &on.gpu,
+        Some(&pic),
+        &[],
+        (&placed, &[], TimelineSpace::Sdr),
+        64,
+        36,
+    );
+    let hist_out = screen.curve_histogram().expect("output histogram");
+    let peak_out = hist_out.rgb_y[0]
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap()
+        .0;
+    assert!((98..=106).contains(&peak_out), "peak_out={peak_out}");
 }

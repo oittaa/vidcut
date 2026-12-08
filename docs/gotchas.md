@@ -1469,11 +1469,11 @@ These facts come from measurements in Resolve Studio 21.2, by hand.
   - Where the new mask is 0 and the input mask is 1, Replace gives 0.
   - The manual says that the areas that are zero in the new mask do not change the input mask (p. 2465).
   - vidcut follows the manual: Replace gives n where n is above 0, else the input mask ([spec §8.19](spec/compositions.md#the-masks)).
-- **The Luminance and the Hue channels of an effect mask swap red and blue.**
+- **The Luminance and the Hue channels of an effect mask or Bitmap mask swap red and blue on GPU.**
   - Luminance gives 0.114 × R + 0.587 × G + 0.299 × B. These are the Rec. 601 weights with red and blue swapped.
   - Hue gives the hue of (B, G, R). Thus red gives 240° and blue gives 0°.
   - Red, Green, Blue, Alpha and Saturation give the correct values.
-  - vidcut uses the Rec. 601 luma and the true hue (`fs_picture_mask`, [spec §8.19](spec/compositions.md#the-masks)).
+  - vidcut uses the Rec. 601 luma and the true hue (`fs_picture_mask` and `fs_bitmap_mask`, [spec §8.19](spec/compositions.md#the-masks)).
 - **A mask whose input mask is deleted stops rendering.**
   - After a delete of the mask on its effect mask input, the mask and the tool after it show red names.
   - The viewer keeps the old picture. A change of the mask does not render.

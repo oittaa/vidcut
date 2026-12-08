@@ -662,3 +662,379 @@ fn merge_sinc_size_0_05_non_separable_2d_path_evaluates_full_160px_kernel_on_gpu
         );
     }
 }
+
+fn render_comp_at(
+    gpu: &super::super::Gpu,
+    comp: vidcut_core::model::Composition,
+    (width, height): (u32, u32),
+    source: i64,
+) -> crate::ffmpeg::frame::Video {
+    use crate::ffmpeg::format::Pixel;
+    use vidcut_core::model::{AlphaMode, Picture, TimelineSpace};
+
+    let pic = Arc::new(
+        crate::player::Picture::new(
+            split_rgba_frame(width, height, [0.8, 0.2, 0.4, 0.6], [0.0, 0.0, 0.0, 1.0]),
+            0,
+            None,
+            None,
+        )
+        .with_alpha_mode(AlphaMode::Straight),
+    );
+    let mut placed = placed_with_grade(None);
+    placed.source = source;
+    placed.frame = source;
+    placed.picture = Picture {
+        composition: Some(comp),
+        ..Picture::default()
+    };
+    let mut screen = super::super::Screen::for_export();
+    screen.keep_alpha(true);
+    screen.premultiply(true);
+    screen.draw(
+        gpu,
+        Some(&pic),
+        &[],
+        (&[vec![placed]], &[], TimelineSpace::Sdr),
+        width,
+        height,
+    );
+    screen
+        .encoded(
+            gpu,
+            Pixel::RGBAF32LE,
+            (TimelineSpace::Sdr, TimelineSpace::Sdr),
+            super::super::Sink::Memory,
+        )
+        .expect("encoded")
+}
+
+#[test]
+#[ignore]
+fn fast_noise_perlin_symmetry_detail_discontinuous_seethe_and_maps_on_gpu() {
+    let _guard = offscreen_test_lock();
+    let Ok(on) = super::super::offscreen() else {
+        return;
+    };
+    let make = |extra: serde_json::Value| -> crate::ffmpeg::frame::Video {
+        let mut node = serde_json::json!({
+            "name": "N",
+            "tool": "fast_noise",
+            "place": [0.0, 0.0],
+            "color1": [0.0, 0.0, 0.0, 1.0],
+            "color2": [1.0, 1.0, 1.0, 1.0]
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            node[k] = v.clone();
+        }
+        let comp = serde_json::from_value(serde_json::json!({
+            "nodes": [node, {"name": "Out", "tool": "media_out", "place": [1.0, 0.0], "input": "N"}]
+        }))
+        .unwrap();
+        render_comp_at(&on.gpu, comp, (64, 64), 0)
+    };
+    let d1 = make(serde_json::json!({"detail": 1.0}));
+    let d15 = make(serde_json::json!({"detail": 1.5}));
+    let d2 = make(serde_json::json!({"detail": 2.0}));
+    let disc = make(serde_json::json!({"detail": 1.0, "discontinuous": true}));
+    let seethe = make(serde_json::json!({"detail": 1.0, "seethe": 0.5}));
+    let hot = make(serde_json::json!({"detail": 2.0, "contrast": 4.0, "brightness": 1.0}));
+    assert!((read_rgba(&d1, 32, 32)[0] - 0.5).abs() < 1e-5);
+    assert!(read_rgba(&disc, 32, 32)[0].abs() < 1e-5);
+    for k in 1..30 {
+        let a = read_rgba(&d1, 32 + k, 32)[0] - 0.5;
+        let b = read_rgba(&d1, 32 - k, 32)[0] - 0.5;
+        assert!((a + b).abs() < 1e-4, "odd x at k={k}: {a} vs {b}");
+    }
+    let mut vals = Vec::new();
+    let mut s_vals = Vec::new();
+    let mut max_hot = 0.0_f32;
+    for y in 0..64 {
+        for x in 0..64 {
+            let v1 = read_rgba(&d1, x, y)[0];
+            let v15 = read_rgba(&d15, x, y)[0];
+            let v2 = read_rgba(&d2, x, y)[0];
+            assert!((v15 - 0.5 * (v1 + v2)).abs() < 1e-4);
+            assert!((read_rgba(&disc, x, y)[0] - (2.0 * (v1 - 0.5)).abs()).abs() < 1e-4);
+            vals.push(v1);
+            s_vals.push(read_rgba(&seethe, x, y)[0]);
+            max_hot = max_hot.max(read_rgba(&hot, x, y)[0]);
+        }
+    }
+    assert!(
+        max_hot > 1.2,
+        "expected unclamped contrast/brightness: {max_hot}"
+    );
+    let mean = |xs: &[f32]| xs.iter().sum::<f32>() / xs.len() as f32;
+    let (m0, m1) = (mean(&vals), mean(&s_vals));
+    let cov: f32 = vals
+        .iter()
+        .zip(&s_vals)
+        .map(|(a, b)| (a - m0) * (b - m1))
+        .sum();
+    let v0: f32 = vals.iter().map(|a| (a - m0).powi(2)).sum();
+    let v1: f32 = s_vals.iter().map(|b| (b - m1).powi(2)).sum();
+    let std0 = (v0 / vals.len() as f32).sqrt();
+    assert!((0.06..0.18).contains(&std0), "std0={std0}");
+    assert!(
+        (cov / (v0 * v1).sqrt()).abs() < 0.5,
+        "seethe stayed correlated"
+    );
+}
+
+#[test]
+#[ignore]
+fn fast_noise_detail_and_brightness_maps_from_bitmap_mask_on_gpu() {
+    let _guard = offscreen_test_lock();
+    let Ok(on) = super::super::offscreen() else {
+        return;
+    };
+    let map_comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+        "nodes": [
+            {"name": "In", "tool": "media_in", "place": [0.0, 0.0]},
+            {"name": "Bm", "tool": "bitmap", "place": [1.0, 0.0], "input": "In", "channel": "red"},
+            {
+                "name": "N",
+                "tool": "fast_noise",
+                "place": [2.0, 0.0],
+                "detail": 2.0,
+                "detail_map": "Bm",
+                "color1": [0.0, 0.0, 0.0, 1.0],
+                "color2": [1.0, 1.0, 1.0, 1.0]
+            },
+            {"name": "Out", "tool": "media_out", "place": [3.0, 0.0], "input": "N"}
+        ]
+    }))
+    .unwrap();
+    let mapped = render_comp_at(&on.gpu, map_comp, (64, 64), 0);
+    assert!((read_rgba(&mapped, 50, 20)[0] - 0.5).abs() < 1e-5);
+    let bright_comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+        "nodes": [
+            {"name": "In", "tool": "media_in", "place": [0.0, 0.0]},
+            {"name": "Bm", "tool": "bitmap", "place": [1.0, 0.0], "input": "In", "channel": "red"},
+            {
+                "name": "N",
+                "tool": "fast_noise",
+                "place": [2.0, 0.0],
+                "detail": 0.0,
+                "brightness_map": "Bm",
+                "color1": [0.0, 0.0, 0.0, 1.0],
+                "color2": [1.0, 1.0, 1.0, 1.0]
+            },
+            {"name": "Out", "tool": "media_out", "place": [3.0, 0.0], "input": "N"}
+        ]
+    }))
+    .unwrap();
+    let bright = render_comp_at(&on.gpu, bright_comp, (64, 64), 0);
+    assert!((read_rgba(&bright, 10, 20)[0] - 0.4).abs() < 1e-4);
+    assert!(read_rgba(&bright, 50, 20)[0].abs() < 1e-5);
+}
+
+#[test]
+#[ignore]
+fn bitmap_mask_channels_reverse_range_invert_level_and_soft_on_gpu() {
+    let _guard = offscreen_test_lock();
+    let Ok(on) = super::super::offscreen() else {
+        return;
+    };
+    let eval = |src: [f64; 4], bm: serde_json::Value| -> f32 {
+        let mut mask = serde_json::json!({"name": "Bm", "tool": "bitmap", "place": [1.0, 0.0], "input": "Src"});
+        for (k, v) in bm.as_object().unwrap() {
+            mask[k] = v.clone();
+        }
+        let comp = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {"name": "Src", "tool": "background", "place": [0.0, 0.0], "top_left": src},
+                mask,
+                {"name": "White", "tool": "background", "place": [2.0, 0.0], "top_left": [1.0, 1.0, 1.0, 1.0], "effect_mask": "Bm"},
+                {"name": "Out", "tool": "media_out", "place": [3.0, 0.0], "input": "White"}
+            ]
+        }))
+        .unwrap();
+        let out = render_comp_at(&on.gpu, comp, (16, 16), 0);
+        read_rgba(&out, 8, 8)[0]
+    };
+    let c = [0.8, 0.2, 0.4, 0.6];
+    let cases = [
+        ("red", c, 0.8_f32),
+        ("green", c, 0.2),
+        ("blue", c, 0.4),
+        ("alpha", c, 0.6),
+        ("luminance", c, 0.299 * 0.8 + 0.587 * 0.2 + 0.114 * 0.4),
+        ("saturation", c, 0.75),
+        ("coverage", c, 0.0),
+        ("hue", [1.0, 0.0, 0.0, 1.0], 0.0),
+        ("hue", [0.0, 1.0, 0.0, 1.0], 1.0 / 3.0),
+        ("hue", [0.0, 0.0, 1.0, 1.0], 2.0 / 3.0),
+    ];
+    for (ch, color, want) in cases {
+        let got = eval(color, serde_json::json!({"channel": ch}));
+        assert!((got - want).abs() < 1e-4, "{ch}: got {got} want {want}");
+    }
+    let rev = eval(
+        [0.7, 0.0, 0.0, 1.0],
+        serde_json::json!({"channel": "red", "range": [0.8, 0.2]}),
+    );
+    assert!((rev - 1.0 / 6.0).abs() < 1e-4, "rev={rev}");
+    let inv = eval(
+        [0.7, 0.0, 0.0, 1.0],
+        serde_json::json!({"channel": "red", "invert": true, "level": 0.5}),
+    );
+    assert!((inv - 0.15).abs() < 1e-4, "inv={inv}");
+    let soft_comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+        "nodes": [
+            {"name": "In", "tool": "media_in", "place": [0.0, 0.0]},
+            {"name": "Bm", "tool": "bitmap", "place": [1.0, 0.0], "input": "In", "channel": "red", "soft_edge": 0.1},
+            {"name": "White", "tool": "background", "place": [2.0, 0.0], "top_left": [1.0, 1.0, 1.0, 1.0], "effect_mask": "Bm"},
+            {"name": "Out", "tool": "media_out", "place": [3.0, 0.0], "input": "White"}
+        ]
+    }))
+    .unwrap();
+    let soft = render_comp_at(&on.gpu, soft_comp, (64, 16), 0);
+    let edge = read_rgba(&soft, 32, 8)[0];
+    assert!(edge > 0.1 && edge < 0.7, "expected softened seam: {edge}");
+}
+
+#[test]
+#[ignore]
+fn background_gradient_stop_keyframes_render_interpolated_colors_on_gpu() {
+    let _guard = offscreen_test_lock();
+    let Ok(on) = super::super::offscreen() else {
+        return;
+    };
+    let comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+        "nodes": [
+            {
+                "name": "Bg",
+                "tool": "background",
+                "place": [0.0, 0.0],
+                "fill": "gradient",
+                "stop_keys": [
+                    {
+                        "frame": 0,
+                        "stops": [
+                            {"position": 0.0, "color": [0.0, 0.0, 0.0, 1.0]},
+                            {"position": 1.0, "color": [1.0, 1.0, 1.0, 1.0]}
+                        ]
+                    },
+                    {
+                        "frame": 10,
+                        "stops": [
+                            {"position": 0.0, "color": [0.0, 0.0, 0.0, 1.0]},
+                            {"position": 0.5, "color": [1.0, 0.0, 0.0, 1.0]},
+                            {"position": 1.0, "color": [1.0, 1.0, 1.0, 1.0]}
+                        ]
+                    }
+                ]
+            },
+            {"name": "Out", "tool": "media_out", "place": [1.0, 0.0], "input": "Bg"}
+        ]
+    }))
+    .unwrap();
+    let mid = render_comp_at(&on.gpu, comp, (101, 8), 5);
+    assert_rgba(
+        read_rgba(&mid, 50, 4),
+        [2.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 1.0],
+    );
+    assert_rgba(read_rgba(&mid, 75, 4), [1.0, 0.5050505, 0.5050505, 1.0]);
+    let q = read_rgba(&mid, 25, 4);
+    assert!((q[0] - 1.0 / 3.0).abs() < 0.02 && (q[1] - 1.0 / 6.0).abs() < 0.02);
+}
+
+#[test]
+#[ignore]
+fn generator_image_tab_custom_size_aspect_depth_range_and_gamut_on_gpu() {
+    let _guard = offscreen_test_lock();
+    let Ok(on) = super::super::offscreen() else {
+        return;
+    };
+    let sized: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+        "nodes": [
+            {"name": "Bg", "tool": "background", "place": [0.0, 0.0], "top_left": [1.0, 0.0, 0.0, 1.0]},
+            {
+                "name": "Fg",
+                "tool": "background",
+                "place": [0.0, 1.0],
+                "top_left": [0.0, 1.0, 0.0, 1.0],
+                "image": {"auto_resolution": false, "width": 16, "height": 8}
+            },
+            {"name": "M", "tool": "merge", "place": [1.0, 0.0], "input": "Bg", "foreground": "Fg"},
+            {"name": "Out", "tool": "media_out", "place": [2.0, 0.0], "input": "M"}
+        ]
+    }))
+    .unwrap();
+    let out = render_comp_at(&on.gpu, sized, (32, 16), 0);
+    assert_rgba(read_rgba(&out, 7, 8), [1.0, 0.0, 0.0, 1.0]);
+    assert_rgba(read_rgba(&out, 8, 8), [0.0, 1.0, 0.0, 1.0]);
+    assert_rgba(read_rgba(&out, 23, 8), [0.0, 1.0, 0.0, 1.0]);
+    assert_rgba(read_rgba(&out, 24, 8), [1.0, 0.0, 0.0, 1.0]);
+    let par_comp: vidcut_core::model::Composition = serde_json::from_value(serde_json::json!({
+        "nodes": [
+            {
+                "name": "Bg",
+                "tool": "background",
+                "place": [0.0, 0.0],
+                "fill": "gradient",
+                "gradient_type": "radial",
+                "start": [0.5, 0.5],
+                "end": [1.0, 0.5],
+                "image": {"auto_resolution": false, "pixel_aspect": [2.0, 1.0]}
+            },
+            {"name": "Out", "tool": "media_out", "place": [1.0, 0.0], "input": "Bg"}
+        ]
+    }))
+    .unwrap();
+    let par = render_comp_at(&on.gpu, par_comp, (64, 64), 0);
+    let rx = read_rgba(&par, 32 + 10, 32)[0];
+    let ry = read_rgba(&par, 32, 32 + 20)[0];
+    assert!((rx - ry).abs() < 0.02, "par radial rx={rx} ry={ry}");
+    let one = |color: [f64; 4], image: serde_json::Value, frame: i64| -> [f32; 4] {
+        let comp = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                {"name": "Bg", "tool": "background", "place": [0.0, 0.0], "top_left": color, "image": image},
+                {"name": "Out", "tool": "media_out", "place": [1.0, 0.0], "input": "Bg"}
+            ]
+        }))
+        .unwrap();
+        let f = render_comp_at(&on.gpu, comp, (8, 8), frame);
+        read_rgba(&f, 4, 4)
+    };
+    let i8 = one(
+        [1.5, -0.5, 0.5, 1.0],
+        serde_json::json!({"depth": "int8"}),
+        0,
+    );
+    assert_rgba(i8, [1.0, 0.0, 128.0 / 255.0, 1.0]);
+    let i16 = one(
+        [1.5, -0.5, 0.5, 1.0],
+        serde_json::json!({"depth": "int16"}),
+        0,
+    );
+    assert_rgba(i16, [1.0, 0.0, 32768.0 / 65535.0, 1.0]);
+    let f16 = one(
+        [1.5, -0.5, 1.0 / 3.0, 1.0],
+        serde_json::json!({"depth": "float16"}),
+        0,
+    );
+    assert!(
+        (f16[0] - 1.5).abs() < 1e-5
+            && (f16[1] + 0.5).abs() < 1e-5
+            && (f16[2] - 0.33325195).abs() < 1e-6
+    );
+    let gated = serde_json::json!({"global_in": 5, "global_out": 10});
+    assert_rgba(
+        one([1.0, 0.0, 0.0, 1.0], gated.clone(), 4),
+        [0.0, 0.0, 0.0, 0.0],
+    );
+    assert_rgba(
+        one([1.0, 0.0, 0.0, 1.0], gated.clone(), 5),
+        [1.0, 0.0, 0.0, 1.0],
+    );
+    assert_rgba(one([1.0, 0.0, 0.0, 1.0], gated, 11), [0.0, 0.0, 0.0, 0.0]);
+    let srgb = one(
+        [0.5, 0.5, 0.5, 0.5],
+        serde_json::json!({"color_space": "srgb", "remove_curve": true}),
+        0,
+    );
+    assert_rgba(srgb, [0.214041, 0.214041, 0.214041, 0.5]);
+}

@@ -2,16 +2,17 @@ use std::collections::HashSet;
 
 use crate::effect_keys::Keyed;
 use crate::model::{
-    AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, Blur, BlurClipping,
-    BlurFilter, BorderLevel, CircleShape, Clip, ColorType, Composition, Connect, DaySky,
-    EffectKind, EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters, GradientRepeat,
-    GradientStop, GradientType, ImageEdges, ImageFormat, ImageSampling, InterpolationSpace,
-    JoinStyle, Mandelbrot, MandelbrotGradient, MappingLevel, MappingType, Mask, MaskChannel, Merge,
-    MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, NumberConnect, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle,
-    PlasmaOperation, PointOutput, Project, ReferenceTime, RotationOrder, ShadingElement,
-    ShadingMapping, SortBy, SubPixel, TextLayout, TextPlus, TextTransform, Tool, ToolType, Tracker,
-    TrackerMerge, TrackerOperation, WindowMethod,
+    AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, BitmapMask, Blur,
+    BlurClipping, BlurFilter, BorderLevel, CircleShape, Clip, ColorType, Composition, Connect,
+    DaySky, EffectKind, EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters,
+    GradientKey, GradientRepeat, GradientStop, GradientType, ImageColorSpace, ImageDepth,
+    ImageEdges, ImageFormat, ImageSampling, InterpolationSpace, JoinStyle, Mandelbrot,
+    MandelbrotGradient, MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges,
+    MergeOperator, MotionPath, Node, NoiseColoring, NumberConnect, PaintMode, PathCenter, Pattern,
+    PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput,
+    ProcessMode, Project, ReferenceTime, RotationOrder, ShadingElement, ShadingMapping, SortBy,
+    SubPixel, TextLayout, TextPlus, TextTransform, Tool, ToolType, Tracker, TrackerMerge,
+    TrackerOperation, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -567,6 +568,8 @@ impl Merge {
 
 impl ImageFormat {
     pub const PIXELS: (u32, u32) = (1, 32768);
+    pub const PIXEL_ASPECT: [f64; 2] = [1.0, 1.0];
+    pub const PIXEL_ASPECTS: (f64, f64) = (0.01, 100.0);
 
     pub fn is_usual(&self) -> bool {
         *self == Self::default()
@@ -581,6 +584,209 @@ impl ImageFormat {
             ),
         }
     }
+
+    pub fn custom_size(&self, (w, h): (f64, f64)) -> Option<(u32, u32)> {
+        if self.auto_resolution {
+            return None;
+        }
+        let base = (w.round().max(1.0) as u32, h.round().max(1.0) as u32);
+        let to = (
+            self.width.unwrap_or(base.0).max(1),
+            self.height.unwrap_or(base.1).max(1),
+        );
+        (to != base).then_some(to)
+    }
+
+    pub fn aspect(&self) -> [f64; 2] {
+        match self.auto_resolution {
+            true => Self::PIXEL_ASPECT,
+            false => self.pixel_aspect.unwrap_or(Self::PIXEL_ASPECT),
+        }
+    }
+
+    pub fn aspect_ratio(&self) -> f64 {
+        let [x, y] = self.aspect();
+        x / y
+    }
+
+    pub fn process(&self) -> ProcessMode {
+        self.process_mode.unwrap_or_default()
+    }
+
+    pub fn depth(&self) -> ImageDepth {
+        self.depth.unwrap_or_default()
+    }
+
+    pub fn space(&self) -> ImageColorSpace {
+        self.color_space.unwrap_or_default()
+    }
+
+    pub fn active_at(&self, frame: i64) -> bool {
+        self.global_in.is_none_or(|lo| frame >= lo) && self.global_out.is_none_or(|hi| frame <= hi)
+    }
+
+    pub fn has_frame_range(&self) -> bool {
+        self.global_in.is_some() || self.global_out.is_some()
+    }
+}
+
+impl ProcessMode {
+    pub const ALL: [ProcessMode; 5] = [
+        ProcessMode::FullFrames,
+        ProcessMode::NtscFields,
+        ProcessMode::PalHdFields,
+        ProcessMode::PalHdFieldsReversed,
+        ProcessMode::NtscFieldsReversed,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ProcessMode::FullFrames => "Full Frames",
+            ProcessMode::NtscFields => "NTSC Fields",
+            ProcessMode::PalHdFields => "PAL/HD Fields",
+            ProcessMode::PalHdFieldsReversed => "PAL/HD Fields (Reversed)",
+            ProcessMode::NtscFieldsReversed => "NTSC Fields (Reversed)",
+        }
+    }
+}
+
+impl ImageDepth {
+    pub const ALL: [ImageDepth; 5] = [
+        ImageDepth::Default,
+        ImageDepth::Int8,
+        ImageDepth::Int16,
+        ImageDepth::Float16,
+        ImageDepth::Float32,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ImageDepth::Default => "Default",
+            ImageDepth::Int8 => "8bit int",
+            ImageDepth::Int16 => "16bit int",
+            ImageDepth::Float16 => "16bit float",
+            ImageDepth::Float32 => "32bit float",
+        }
+    }
+}
+
+impl ImageColorSpace {
+    pub const ALL: [ImageColorSpace; 12] = [
+        ImageColorSpace::NoChange,
+        ImageColorSpace::Srgb,
+        ImageColorSpace::Rec709Display,
+        ImageColorSpace::Rec709Scene,
+        ImageColorSpace::Rec2020,
+        ImageColorSpace::P3D65,
+        ImageColorSpace::P3Dci,
+        ImageColorSpace::AdobeRgb,
+        ImageColorSpace::Ntsc,
+        ImageColorSpace::Pal,
+        ImageColorSpace::SmpteC,
+        ImageColorSpace::Linear,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ImageColorSpace::NoChange => "No Change",
+            ImageColorSpace::Srgb => "sRGB",
+            ImageColorSpace::Rec709Display => "Rec.709 (display)",
+            ImageColorSpace::Rec709Scene => "Rec.709 (scene)",
+            ImageColorSpace::Rec2020 => "Rec.2020",
+            ImageColorSpace::P3D65 => "P3-D65",
+            ImageColorSpace::P3Dci => "P3-DCI",
+            ImageColorSpace::AdobeRgb => "Adobe RGB",
+            ImageColorSpace::Ntsc => "NTSC (1953)",
+            ImageColorSpace::Pal => "PAL/SECAM (EBU)",
+            ImageColorSpace::SmpteC => "SMPTE-C",
+            ImageColorSpace::Linear => "Linear",
+        }
+    }
+
+    pub fn has_curve(self) -> bool {
+        !matches!(self, ImageColorSpace::NoChange | ImageColorSpace::Linear)
+    }
+}
+
+impl BitmapMask {
+    pub fn level(&self) -> f64 {
+        self.level.unwrap_or(Mask::LEVEL)
+    }
+
+    pub fn soft(&self) -> f64 {
+        self.soft_edge.unwrap_or(0.0)
+    }
+
+    pub fn filter(&self) -> BlurFilter {
+        self.filter.unwrap_or_default()
+    }
+
+    pub fn passes(&self) -> u32 {
+        self.passes.unwrap_or(Blur::PASSES)
+    }
+
+    pub fn paint(&self) -> PaintMode {
+        self.paint_mode.unwrap_or_default()
+    }
+
+    pub fn channel(&self) -> MaskChannel {
+        self.channel.unwrap_or_default()
+    }
+
+    pub fn range(&self) -> [f64; 2] {
+        self.range.unwrap_or(Node::MASK_RANGE)
+    }
+
+    pub fn clip(&self) -> [bool; 2] {
+        self.clip.unwrap_or([true; 2])
+    }
+
+    pub fn clipping(&self) -> BlurClipping {
+        self.clipping.unwrap_or(BlurClipping::None)
+    }
+}
+
+pub fn interpolate_stops(a: &[GradientStop], b: &[GradientStop], t: f64) -> Vec<GradientStop> {
+    if a.is_empty() {
+        return b.to_vec();
+    }
+    if b.is_empty() {
+        return a.to_vec();
+    }
+    let count = a.len().max(b.len());
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let sa = a[i.min(a.len() - 1)];
+        let sb = b[i.min(b.len() - 1)];
+        let position = (sa.position + (sb.position - sa.position) * t).clamp(0.0, 1.0);
+        let color = std::array::from_fn(|c| sa.color[c] + (sb.color[c] - sa.color[c]) * t);
+        out.push(GradientStop { position, color });
+    }
+    out.sort_by(|x, y| x.position.total_cmp(&y.position));
+    out
+}
+
+pub fn gradient_stops_at(
+    keys: &[GradientKey],
+    plain: &[GradientStop],
+    frame: f64,
+) -> Vec<GradientStop> {
+    let Some(first) = keys.first() else {
+        return plain.to_vec();
+    };
+    if frame <= first.frame as f64 {
+        return first.stops.clone();
+    }
+    let Some(last) = keys.last() else {
+        return plain.to_vec();
+    };
+    if frame >= last.frame as f64 {
+        return last.stops.clone();
+    }
+    let i = keys.partition_point(|k| k.frame as f64 <= frame);
+    let (a, b) = (&keys[i - 1], &keys[i]);
+    let t = crate::keyframes::ease_factor([a.frame, b.frame], [a.ease, b.ease], frame);
+    interpolate_stops(&a.stops, &b.stops, t)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -712,6 +918,10 @@ impl Background {
         }
     }
 
+    pub fn stops_at(&self, frame: f64) -> Vec<GradientStop> {
+        gradient_stops_at(&self.stop_keys, self.colors(), frame)
+    }
+
     pub fn shift(&self) -> f64 {
         self.offset.unwrap_or(0.0)
     }
@@ -768,6 +978,7 @@ impl Default for FastNoise {
             color1: None,
             color2: None,
             stops: Vec::new(),
+            stop_keys: Vec::new(),
             interpolation_space: None,
             offset: None,
             repeat: None,
@@ -838,6 +1049,10 @@ impl FastNoise {
             true => &Background::STOPS_USUAL,
             false => &self.stops,
         }
+    }
+
+    pub fn stops_at(&self, frame: f64) -> Vec<GradientStop> {
+        gradient_stops_at(&self.stop_keys, self.colors(), frame)
     }
 
     pub fn shift(&self) -> f64 {
@@ -2320,7 +2535,7 @@ impl Mask {
 }
 
 impl Tool {
-    pub const MASKS: [&'static str; 3] = ["ellipse", "rectangle", "polygon"];
+    pub const MASKS: [&'static str; 4] = ["ellipse", "rectangle", "polygon", "bitmap"];
 
     pub fn base(&self) -> &'static str {
         match self {
@@ -2339,6 +2554,7 @@ impl Tool {
             Tool::Ellipse(_) => "Ellipse",
             Tool::Rectangle(_) => "Rectangle",
             Tool::Polygon(_) => "Polygon",
+            Tool::Bitmap(_) => "Bitmap",
             Tool::Tracker(_) => "Tracker",
             Tool::Merge(_) => "Merge",
             Tool::TextPlus(_) => "Text",
@@ -2359,6 +2575,7 @@ impl Tool {
             Tool::Ellipse(_) => "Ellipse",
             Tool::Rectangle(_) => "Rectangle",
             Tool::Polygon(_) => "Polygon",
+            Tool::Bitmap(_) => "Bitmap",
             Tool::Tracker(_) => "Tracker",
             Tool::Merge(_) => "Merge",
             Tool::TextPlus(_) => "Text+",
@@ -2371,7 +2588,40 @@ impl Tool {
     }
 
     pub fn is_mask(&self) -> bool {
-        self.mask().is_some()
+        self.mask().is_some() || matches!(self, Tool::Bitmap(_))
+    }
+
+    pub fn bitmap(&self) -> Option<&BitmapMask> {
+        match self {
+            Tool::Bitmap(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    pub fn bitmap_mut(&mut self) -> Option<&mut BitmapMask> {
+        match self {
+            Tool::Bitmap(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    pub fn image(&self) -> Option<&ImageFormat> {
+        match self {
+            Tool::Background(b) => Some(&b.image),
+            Tool::FastNoise(f) => Some(&f.image),
+            Tool::Plasma(p) => Some(&p.image),
+            Tool::Mandelbrot(m) => Some(&m.image),
+            Tool::DaySky(s) => Some(&s.image),
+            _ => None,
+        }
+    }
+
+    pub fn stop_keys(&self) -> Option<&[GradientKey]> {
+        match self {
+            Tool::Background(b) => Some(&b.stop_keys),
+            Tool::FastNoise(f) => Some(&f.stop_keys),
+            _ => None,
+        }
     }
 
     pub fn works(&self) -> bool {
@@ -2394,7 +2644,9 @@ impl Tool {
         match self {
             Tool::MediaIn => &[NodeInput::EffectMask],
             Tool::MediaOut => &[NodeInput::Input],
-            Tool::Blur(_) | Tool::Effect(_) => &[NodeInput::Input, NodeInput::EffectMask],
+            Tool::Blur(_) | Tool::Effect(_) | Tool::Bitmap(_) => {
+                &[NodeInput::Input, NodeInput::EffectMask]
+            }
             Tool::Tracker(_) | Tool::Merge(_) => &[
                 NodeInput::Input,
                 NodeInput::Foreground,
@@ -2560,6 +2812,7 @@ impl Tool {
                 points: m.points.clone(),
                 ..Mask::default()
             }),
+            Tool::Bitmap(_) => Tool::Bitmap(BitmapMask::default()),
             Tool::Tracker(t) => Tool::Tracker(Tracker {
                 made: t.made,
                 ..Tracker::of(
@@ -3103,10 +3356,12 @@ impl Composition {
             seen[i] = true;
             stack.push((i, true));
             let mask = self.mask_picture(&self.nodes[i]).map(|m| m.name.as_str());
+            let bitmaps = self.bitmap_mask_pictures(&self.nodes[i]);
             let from = self.nodes[i]
                 .pictures()
                 .flatten()
                 .chain(mask)
+                .chain(bitmaps)
                 .filter_map(|n| self.index(n));
             for j in from.collect::<Vec<_>>().into_iter().rev() {
                 uses[j] += 1;
@@ -3122,6 +3377,28 @@ impl Composition {
         }
         self.node(node.effect_mask.as_deref()?)
             .filter(|m| !m.tool.is_mask())
+    }
+
+    pub fn bitmap_mask_pictures(&self, node: &Node) -> Vec<&str> {
+        let mut out = Vec::new();
+        for input in [
+            NodeInput::EffectMask,
+            NodeInput::DetailMap,
+            NodeInput::BrightnessMap,
+        ] {
+            if !node.tool.takes(input) {
+                continue;
+            }
+            for m in self.masks_on(node, input) {
+                if !m.pass_through
+                    && m.tool.bitmap().is_some()
+                    && let Some(src) = m.input.as_deref()
+                {
+                    out.push(src);
+                }
+            }
+        }
+        out
     }
 
     pub fn masks_on(&self, node: &Node, input: NodeInput) -> Vec<&Node> {
@@ -3169,15 +3446,16 @@ impl Composition {
             Tool::FastNoise(f) => {
                 !n.pass_through
                     && (f.seethe_rate.is_some_and(|r| r != 0.0)
-                        || !n.keys_of(EffectValue::SeetheRate).is_empty())
+                        || !n.keys_of(EffectValue::SeetheRate).is_empty()
+                        || f.image.has_frame_range())
             }
-            _ => false,
+            t => !n.pass_through && t.image().is_some_and(ImageFormat::has_frame_range),
         })
     }
 }
 
 impl ToolType {
-    pub const ADDED: [ToolType; 19] = [
+    pub const ADDED: [ToolType; 20] = [
         ToolType::Blur,
         ToolType::GaussianBlur,
         ToolType::MosaicBlur,
@@ -3189,6 +3467,7 @@ impl ToolType {
         ToolType::Ellipse,
         ToolType::Rectangle,
         ToolType::Polygon,
+        ToolType::Bitmap,
         ToolType::Tracker,
         ToolType::Merge,
         ToolType::TextPlus,
@@ -3213,6 +3492,7 @@ impl ToolType {
             ToolType::Ellipse => Tool::Ellipse(Mask::default()),
             ToolType::Rectangle => Tool::Rectangle(Mask::default()),
             ToolType::Polygon => Tool::Polygon(Mask::default()),
+            ToolType::Bitmap => Tool::Bitmap(BitmapMask::default()),
             ToolType::Tracker => Tool::Tracker(Tracker::made()),
             ToolType::Merge => Tool::Merge(Merge::default()),
             ToolType::TextPlus => Tool::TextPlus(Box::default()),

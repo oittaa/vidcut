@@ -161,6 +161,8 @@ pub enum Tool {
     Rectangle(Mask),
     /// A mask with straight sides through its `points`.
     Polygon(Mask),
+    /// A mask made from one channel of the picture on its `input`.
+    Bitmap(BitmapMask),
     /// A tracker: the place of the thing in each of its patterns on each
     /// frame. The center of a node can follow a pattern (`connect`). The
     /// picture on its `input` goes on as it comes in.
@@ -797,6 +799,10 @@ pub struct Background {
     /// 0 and white at 1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stops: Vec<GradientStop>,
+    /// Keyframes of the gradient `stops`, on frames of the composition.
+    /// Left out when the gradient is not keyed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stop_keys: Vec<GradientKey>,
     /// How a `gradient` blends the colors between two stops. Usual: `rgb`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpolation_space: Option<InterpolationSpace>,
@@ -1146,6 +1152,20 @@ pub struct GradientStop {
     pub color: [f64; 4],
 }
 
+/// A keyframe of the color stops of a gradient, on a frame of the
+/// composition. Between two keyframes, stops interpolate stop by stop; a
+/// shorter list is padded by repeating its last stop.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct GradientKey {
+    /// The frame of the composition.
+    pub frame: i64,
+    /// The stops on this frame, from 2 to 64 stops.
+    pub stops: Vec<GradientStop>,
+    /// How the blend enters or leaves this keyframe. Left out when linear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ease: Option<Ease>,
+}
+
 /// The picture of a `fast_noise` node: smooth noise, colored by two colors
 /// or by a gradient. Its level is 0.5 with no noise, or 0 with
 /// `discontinuous`, and it is not clamped.
@@ -1212,6 +1232,10 @@ pub struct FastNoise {
     /// stops. Left out, black at 0 and white at 1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stops: Vec<GradientStop>,
+    /// Keyframes of the gradient `stops`, on frames of the composition.
+    /// Left out when the gradient is not keyed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stop_keys: Vec<GradientKey>,
     /// How `gradient` blends the colors between two stops. Usual: `rgb`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interpolation_space: Option<InterpolationSpace>,
@@ -1241,11 +1265,12 @@ pub enum NoiseColoring {
     Gradient,
 }
 
-/// The size of the picture that a node makes. A field left out is at its
-/// usual value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// The size, pixel shape, bit depth, active frame range and color space of
+/// the picture that a node makes. A field left out is at its usual value.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ImageFormat {
-    /// On, the picture has the size of the clip's own picture. Usual: on.
+    /// On, the picture has the size and square pixel aspect of the clip's
+    /// own picture. Usual: on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub auto_resolution: bool,
     /// Without `auto_resolution`, the width in pixels, from 1 to 32768.
@@ -1256,6 +1281,31 @@ pub struct ImageFormat {
     /// Usual: the height of the clip's own picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    /// Without `auto_resolution`, the pixel aspect `[x, y]`, each from 0.01
+    /// to 100. Usual: `[1, 1]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pixel_aspect: Option<[f64; 2]>,
+    /// Field handling of the picture. Usual: `full_frames`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_mode: Option<ProcessMode>,
+    /// Bit depth and quantization of the output picture. Usual: `default`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<ImageDepth>,
+    /// First composition frame on which the generator produces a picture,
+    /// inclusive. Left out, active on all frames up to `global_out`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub global_in: Option<i64>,
+    /// Last composition frame on which the generator produces a picture,
+    /// inclusive. Left out, active on all frames from `global_in`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub global_out: Option<i64>,
+    /// The color space tag of the picture. Usual: `no_change`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_space: Option<ImageColorSpace>,
+    /// On, applies the inverse transfer curve of `color_space` to RGB.
+    /// Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remove_curve: bool,
 }
 
 impl Default for ImageFormat {
@@ -1264,8 +1314,80 @@ impl Default for ImageFormat {
             auto_resolution: true,
             width: None,
             height: None,
+            pixel_aspect: None,
+            process_mode: None,
+            depth: None,
+            global_in: None,
+            global_out: None,
+            color_space: None,
+            remove_curve: false,
         }
     }
+}
+
+/// Field handling for a generator's picture.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcessMode {
+    /// Progressive full frames.
+    #[default]
+    FullFrames,
+    /// NTSC interlaced fields.
+    NtscFields,
+    /// PAL or HD interlaced fields.
+    PalHdFields,
+    /// PAL or HD interlaced fields, reversed order.
+    PalHdFieldsReversed,
+    /// NTSC interlaced fields, reversed order.
+    NtscFieldsReversed,
+}
+
+/// Bit depth of a generator's picture.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageDepth {
+    /// Composition default: 32-bit floating point, unclamped.
+    #[default]
+    Default,
+    /// 8-bit unsigned integer: clamped to `[0, 1]` and quantized in `1/255` steps.
+    Int8,
+    /// 16-bit unsigned integer: clamped to `[0, 1]` and quantized in `1/65535` steps.
+    Int16,
+    /// 16-bit floating point: unclamped, rounded to nearest half float.
+    Float16,
+    /// 32-bit floating point, unclamped.
+    Float32,
+}
+
+/// Color space metadata and transfer curve for a generator's picture.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageColorSpace {
+    /// Keep the composition color space without changing pixel values.
+    #[default]
+    NoChange,
+    /// sRGB (IEC 61966-2-1).
+    Srgb,
+    /// Rec. 709 display (gamma 2.4).
+    Rec709Display,
+    /// Rec. 709 scene transfer curve.
+    Rec709Scene,
+    /// Rec. 2020 transfer curve.
+    Rec2020,
+    /// P3-D65 (gamma 2.6).
+    P3D65,
+    /// P3-DCI (gamma 2.6).
+    P3Dci,
+    /// Adobe RGB (gamma 2.19921875).
+    AdobeRgb,
+    /// NTSC 1953 (gamma 2.2).
+    Ntsc,
+    /// PAL/SECAM EBU (gamma 2.8).
+    Pal,
+    /// SMPTE-C (gamma 2.2).
+    SmpteC,
+    /// Linear light (no transfer curve).
+    Linear,
 }
 
 /// The text of a `text_plus` node and how it lies on the picture. S is its
@@ -1977,6 +2099,7 @@ pub enum ToolType {
     Ellipse,
     Rectangle,
     Polygon,
+    Bitmap,
     Tracker,
     Merge,
     TextPlus,
@@ -2170,6 +2293,49 @@ pub struct Mask {
     /// covers nothing. Usual: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<[f64; 2]>,
+}
+
+/// A mask made from one channel of the picture on its `input`. It feeds any
+/// mask input or map input of a composition node. A field left out is at its
+/// usual value. Its numbers can have keyframes, in the `keys` of its node.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BitmapMask {
+    /// How strong the mask is, from 0 to 1. Applied after `invert`. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<f64>,
+    /// How soft its edge is, from 0 to 1: a blur of the mask by its
+    /// `filter`. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soft_edge: Option<f64>,
+    /// How the soft edge blurs the mask. Usual: `fast_gaussian`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<BlurFilter>,
+    /// How many boxes a `multi_box` soft edge uses, from 1 to 64. Usual: 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passes: Option<u32>,
+    /// How its own mask joins the masks on its effect mask input. With
+    /// nothing on that input, the mask is its own mask. Usual: `merge`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paint_mode: Option<PaintMode>,
+    /// On, the mask becomes `1 - m` before `level`. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invert: bool,
+    /// The channel of the picture on its `input` that gives the mask.
+    /// Usual: `alpha`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<MaskChannel>,
+    /// `[low, high]`, each from -1000000 to 1000000. The mask is
+    /// `(v - low) / (high - low)`. When `low` is above `high`, the ramp
+    /// reverses. Equal values give a hard step at `low`. Usual: `[0, 1]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[f64; 2]>,
+    /// `[black, white]`. Black on keeps the mask at 0 at least; white on
+    /// keeps it at 1 at most. Usual: both on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<[bool; 2]>,
+    /// Where it is made: `none` or `frame`. Usual: `none`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clipping: Option<BlurClipping>,
 }
 
 /// How a mask joins its own mask n with the masks i on its effect mask

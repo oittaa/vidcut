@@ -1193,6 +1193,8 @@ impl Workspace {
             selection_follows_playhead: o.selection_follows_playhead,
             flag_color: o.flag_color.clone(),
             hidden_flags: o.hidden_flags.clone(),
+            scrollbar_mode: o.scrollbar_mode,
+            offline_compare: self.offline_ref.compare,
         }
     }
 

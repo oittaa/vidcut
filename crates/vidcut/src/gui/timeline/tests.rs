@@ -274,4 +274,20 @@ mod suite {
             )
         );
     }
+
+    #[test]
+    fn timeline_options_round_trip_scrollbar_mode_and_offline_compare() {
+        use super::super::Options;
+        use vidcut_core::request::{OfflineCompare, ScrollbarMode};
+
+        let opts = Options {
+            scrollbar_mode: ScrollbarMode::Filmstrip,
+            offline_compare: OfflineCompare::Difference,
+            ..Options::default()
+        };
+        let raw = serde_json::to_string(&opts).unwrap();
+        let back: Options = serde_json::from_str(&raw).unwrap();
+        assert_eq!(back.scrollbar_mode, ScrollbarMode::Filmstrip);
+        assert_eq!(back.offline_compare, OfflineCompare::Difference);
+    }
 }

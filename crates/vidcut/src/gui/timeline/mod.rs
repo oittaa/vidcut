@@ -11,6 +11,7 @@ mod headers;
 mod menus;
 pub mod paint;
 mod pane;
+mod scrollbar;
 pub mod smart;
 pub mod stacked;
 pub mod takes;
@@ -127,6 +128,8 @@ pub struct Options {
     pub selection_follows_playhead: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
+    pub scrollbar_mode: vidcut_core::request::ScrollbarMode,
+    pub offline_compare: vidcut_core::request::OfflineCompare,
 }
 
 impl Default for Options {
@@ -164,6 +167,8 @@ impl Default for Options {
             selection_follows_playhead: false,
             flag_color: ops::MARKER_COLORS[0].to_string(),
             hidden_flags: Vec::new(),
+            scrollbar_mode: vidcut_core::request::ScrollbarMode::Standard,
+            offline_compare: vidcut_core::request::OfflineCompare::Off,
         }
     }
 }
@@ -228,6 +233,7 @@ pub struct TimelineView {
     pub epoch: Instant,
     pub snap_flipped: bool,
     pub scroll: f64,
+    pub last_playhead: Option<i64>,
     pub rows_lift: f32,
     pub heights: HashMap<String, view::TrackHeights>,
     pub resizing: Option<(String, f32)>,
@@ -318,6 +324,7 @@ impl Default for TimelineView {
             epoch: Instant::now(),
             snap_flipped: false,
             scroll: 0.0,
+            last_playhead: None,
             rows_lift: 0.0,
             heights: HashMap::new(),
             resizing: None,

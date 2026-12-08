@@ -1,6 +1,6 @@
 use crate::model::{
-    BlurClipping, BlurFilter, Border, Composition, EffectMask, EffectMaskShape, FillMethod,
-    JoinStyle, Mask, MaskChannel, Node, PaintMode, PointOutput, Tool,
+    BitmapMask, BlurClipping, BlurFilter, Border, Composition, EffectMask, EffectMaskShape,
+    FillMethod, JoinStyle, Mask, MaskChannel, Node, PaintMode, PointOutput, Tool,
 };
 use crate::motion::{Area, FollowedPath};
 
@@ -138,9 +138,18 @@ impl Figure {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bitmaping {
+    pub from: Option<usize>,
+    pub channel: MaskChannel,
+    pub range: [f64; 2],
+    pub clip: [bool; 2],
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shaping {
     pub figures: Vec<Figure>,
+    pub bitmap: Option<Bitmaping>,
     pub border: f64,
     pub solid: bool,
     pub level: f64,
@@ -255,6 +264,7 @@ impl Shaping {
                 .iter()
                 .map(|b| Self::figure(m, tool, b, (w, h)))
                 .collect(),
+            bitmap: None,
             border: m.border() * w / 2.0,
             solid: m.solid,
             level: m.level(),
@@ -269,6 +279,37 @@ impl Shaping {
         }
     }
 
+    pub fn of_bitmap(b: &BitmapMask, from: Option<usize>, w: f64) -> Self {
+        let s = b.soft();
+        let soft = (s > 0.0).then(|| match boxes_of(b.filter(), b.passes()) {
+            Some(count) => Softening::Boxes {
+                width: box_width(Mask::SOFT_BOXES * s * w, count),
+                count,
+            },
+            None => Softening::Gaussian(match b.filter() {
+                BlurFilter::Gaussian => Mask::SOFT_GAUSSIAN * s * w,
+                _ => Mask::SOFT * s * w,
+            }),
+        });
+        Self {
+            figures: Vec::new(),
+            bitmap: Some(Bitmaping {
+                from,
+                channel: b.channel(),
+                range: b.range(),
+                clip: b.clip(),
+            }),
+            border: 0.0,
+            solid: true,
+            level: b.level(),
+            invert: b.invert,
+            soft,
+            beyond: b.clipping() == BlurClipping::None,
+            paint: b.paint(),
+            join: JoinStyle::Rounded,
+        }
+    }
+
     pub fn of_effect_mask(
         m: &EffectMask,
         follow: Option<&FollowedPath>,
@@ -278,6 +319,7 @@ impl Shaping {
         let soft = (m.soft > 0.0).then_some(Softening::Gaussian(Mask::SOFT_GAUSSIAN * m.soft * w));
         let empty = || Self {
             figures: Vec::new(),
+            bitmap: None,
             border: 0.0,
             solid: true,
             level: 1.0,
@@ -325,6 +367,7 @@ impl Shaping {
         };
         Self {
             figures: vec![Figure { outline, middle }],
+            bitmap: None,
             border: 0.0,
             solid: true,
             level: 1.0,

@@ -393,3 +393,77 @@ fn gain_keys_at_elastic_wave_off_use_clip_content_origin() {
     assert!((keyed.gain(keyed.at) - 1.0).abs() < 1e-4);
     assert!((keyed.gain(keyed.at + 20.0 * keyed.per_frame) - 0.1).abs() < 1e-4);
 }
+
+#[test]
+fn flatten_led_prerolls_track_plugin_strictly_under_one_second_across_fps() {
+    let mut f = fixture();
+    f.append("m1", 0, 21);
+    let mut p = f.editor.project().clone();
+    p.settings.fps = crate::time::Rational::new(24, 1).unwrap();
+    let plug =
+        crate::model::AudioPlugin::new(crate::model::PluginFormat::Clap, "test.echo", "Echo");
+    p.track_mut("A1")
+        .unwrap()
+        .inserts
+        .push(crate::model::Insert::Plugin(plug));
+
+    let hit_24 = flatten_led(&p, 43, 80).unwrap();
+    assert_eq!(hit_24.lead, 23);
+    assert_eq!(hit_24.audio.len(), 1);
+    assert_eq!(hit_24.strips.len(), 1);
+    let miss_24 = flatten_led(&p, 44, 80).unwrap();
+    assert_eq!(miss_24.lead, 0);
+    assert!(miss_24.audio.is_empty());
+
+    p.settings.fps = crate::time::Rational::new(30, 1).unwrap();
+    let hit_30 = flatten_led(&p, 49, 80).unwrap();
+    assert_eq!(hit_30.lead, 29);
+    assert_eq!(hit_30.audio.len(), 1);
+    let miss_30 = flatten_led(&p, 50, 80).unwrap();
+    assert_eq!(miss_30.lead, 0);
+    assert!(miss_30.audio.is_empty());
+}
+
+#[test]
+fn flatten_led_prerolls_bus_plugin_when_source_clip_ends_before_mark_in() {
+    let mut f = fixture();
+    f.append("m1", 0, 21);
+    let mut p = f.editor.project().clone();
+    p.settings.fps = crate::time::Rational::new(24, 1).unwrap();
+    let plug =
+        crate::model::AudioPlugin::new(crate::model::PluginFormat::Clap, "test.echo", "Echo");
+    p.buses_mut().unwrap()[0]
+        .inserts
+        .push(crate::model::Insert::Plugin(plug));
+
+    let plan = flatten_led(&p, 40, 80).unwrap();
+    assert_eq!(plan.lead, 23);
+    assert_eq!(plan.audio.len(), 1);
+    assert_eq!(plan.strips.len(), 1);
+    assert_eq!(plan.buses[0].inserts.len(), 1);
+}
+
+#[test]
+fn flatten_led_prerolls_clip_plugin_only_when_clip_spans_mark_in() {
+    let mut f = fixture();
+    f.append("m1", 0, 80);
+    let mut p = f.editor.project().clone();
+    p.settings.fps = crate::time::Rational::new(24, 1).unwrap();
+    let plug =
+        crate::model::AudioPlugin::new(crate::model::PluginFormat::Clap, "test.echo", "Echo");
+    p.track_mut("A1").unwrap().clips[0]
+        .audio
+        .as_mut()
+        .unwrap()
+        .plugins
+        .push(plug);
+
+    let spanning = flatten_led(&p, 40, 80).unwrap();
+    assert_eq!(spanning.lead, 23);
+    let short_head = flatten_led(&p, 10, 80).unwrap();
+    assert_eq!(short_head.lead, 10);
+
+    p.track_mut("A1").unwrap().clips[0].duration = 25;
+    let ended = flatten_led(&p, 40, 80).unwrap();
+    assert_eq!(ended.lead, 0);
+}

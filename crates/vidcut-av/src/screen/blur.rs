@@ -208,6 +208,7 @@ pub(super) struct Pipes {
     grain: wgpu::RenderPipeline,
     boxes: wgpu::RenderPipeline,
     shape: wgpu::RenderPipeline,
+    bitmap_mask: wgpu::RenderPipeline,
     mask_join: wgpu::RenderPipeline,
     picture_mask: wgpu::RenderPipeline,
     masked: wgpu::RenderPipeline,
@@ -223,6 +224,7 @@ pub(super) struct Pipes {
     sky_tone: wgpu::RenderPipeline,
     sky_light: wgpu::ComputePipeline,
     sky_light_sum: wgpu::ComputePipeline,
+    generator_post: wgpu::RenderPipeline,
     grade: wgpu::RenderPipeline,
     grade_stats: wgpu::RenderPipeline,
     grade_coef: wgpu::RenderPipeline,
@@ -364,6 +366,7 @@ impl Pipes {
             grain: pipeline(&plain, "fs_grain"),
             boxes: pipeline(&plain, "fs_boxes"),
             shape: pipeline(&read_pipe, "fs_shape"),
+            bitmap_mask: pipeline(&plain, "fs_bitmap_mask"),
             mask_join: pipeline(&plain, "fs_mask_join"),
             picture_mask: pipeline(&plain, "fs_picture_mask"),
             masked: pipeline(&plain, "fs_masked"),
@@ -379,6 +382,7 @@ impl Pipes {
             sky_tone: pipeline(&read_pipe, "fs_sky_tone"),
             sky_light: computing("cs_sky_light"),
             sky_light_sum: computing("cs_sky_light_sum"),
+            generator_post: pipeline(&plain, "fs_generator_post"),
             grade: pipeline(&plain, "fs_grade"),
             grade_stats: pipeline(&plain, "fs_grade_stats"),
             grade_coef: pipeline(&plain, "fs_grade_coef"),
@@ -554,6 +558,7 @@ struct Worked {
 pub(super) struct Blurred {
     size: (u32, u32),
     scratch: Option<[Texture; 2]>,
+    sized_scratch: Option<[Texture; 2]>,
     registers: Vec<Texture>,
     layers: Vec<Option<Texture>>,
     masks: Vec<Option<Texture>>,
@@ -565,6 +570,7 @@ impl Blurred {
         if self.size != size {
             self.size = size;
             self.scratch = None;
+            self.sized_scratch = None;
             self.registers.clear();
             self.worked = Worked::default();
             self.layers.clear();
@@ -645,7 +651,7 @@ impl Blurred {
         );
         effects_into(
             gpu,
-            (canvas, None),
+            (canvas, &|_| None),
             (scratch, &mut self.worked),
             effects,
             encoder,
@@ -682,7 +688,13 @@ impl Blurred {
             .unwrap_or(effects.len());
         let (ofx, graded) = effects.split_at(first);
         if !ofx.is_empty() {
-            effects_into(gpu, (adj, None), (scratch, &mut self.worked), ofx, encoder);
+            effects_into(
+                gpu,
+                (adj, &|_| None),
+                (scratch, &mut self.worked),
+                ofx,
+                encoder,
+            );
         }
         if let Some(dst) = shot {
             encoder.copy_texture_to_texture(
@@ -694,7 +706,7 @@ impl Blurred {
         if !graded.is_empty() {
             effects_into(
                 gpu,
-                (adj, None),
+                (adj, &|_| None),
                 (scratch, &mut self.worked),
                 graded,
                 encoder,
@@ -714,7 +726,8 @@ impl Blurred {
             .scratch
             .get_or_insert_with(|| [Texture::new(gpu, size), Texture::new(gpu, size)]);
         let on = (canvas, &mut self.registers);
-        run(gpu, on, (scratch, &mut self.worked), program, encoder);
+        let room = (&*scratch, &mut self.sized_scratch, &mut self.worked);
+        run(gpu, on, room, program, encoder);
     }
 
     pub(super) fn worked(
@@ -730,7 +743,7 @@ impl Blurred {
             .get_or_insert_with(|| [Texture::new(gpu, size), Texture::new(gpu, size)]);
         effects_into(
             gpu,
-            (canvas, None),
+            (canvas, &|_| None),
             (scratch, &mut self.worked),
             works,
             encoder,
@@ -802,7 +815,7 @@ impl Blurred {
             .get_or_insert_with(|| [Texture::new(gpu, size), Texture::new(gpu, size)]);
         effects_into(
             gpu,
-            (own, None),
+            (own, &|_| None),
             (scratch, &mut self.worked),
             effects,
             encoder,
@@ -873,7 +886,7 @@ impl Blurred {
             .get_or_insert_with(|| [Texture::new(gpu, size), Texture::new(gpu, size)]);
         effects_into(
             gpu,
-            (mask, None),
+            (mask, &|_| None),
             (scratch, &mut self.worked),
             effects,
             encoder,
@@ -893,7 +906,13 @@ impl Blurred {
             own.texture.as_image_copy(),
             own.texture.size(),
         );
-        effects_into(gpu, (own, None), (scratch, &mut self.worked), live, encoder);
+        effects_into(
+            gpu,
+            (own, &|_| None),
+            (scratch, &mut self.worked),
+            live,
+            encoder,
+        );
         (&own.view, &own.view, 3.0)
     }
 }
@@ -1110,9 +1129,9 @@ fn gaussian_ways(sigma: f64) -> Vec<(Pass, bool)> {
         .collect()
 }
 
-fn effects_into(
+fn effects_into<'b>(
     gpu: &Gpu,
-    (own, picture): (&Texture, Option<&wgpu::TextureView>),
+    (own, resolve): (&Texture, &dyn Fn(usize) -> Option<&'b Texture>),
     (scratch, worked): (&[Texture; 2], &mut Worked),
     effects: &[Working],
     encoder: &mut wgpu::CommandEncoder,
@@ -1125,7 +1144,7 @@ fn effects_into(
             false => {
                 let room = mask_room(gpu, &mut worked.masks, size);
                 let made = (scratch, room, &mut worked.padded, &mut worked.storage);
-                Some(mask_made(gpu, made, (&effect.masks, picture), encoder))
+                Some(mask_made(gpu, made, (&effect.masks, resolve), encoder))
             }
         };
         let mut from = &own.view;
