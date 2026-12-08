@@ -17,6 +17,7 @@
 - Keyframes on the Angle and the Border of an Edge Wipe.
 - Reset of the Dialogue Leveler section.
 - The keyframe tracks inside a corrector track.
+- Project-wide Data Burn-In overlays (timecode and metadata text).
 - The timeline filters for node colors, keywords, people, stereo clips, HDR grades, noise reduction and Smart Filters.
 - In the Thumbnail timeline: a frame picked by a drag and Update All Thumbnails.
 - Don't show until next copy in Paste Attributes.

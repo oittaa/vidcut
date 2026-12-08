@@ -608,6 +608,7 @@ impl Workspace {
                     }
                 }
                 live::GuiChange::ReviewBeforeUpload(on) => self.export.review_before_upload = on,
+                live::GuiChange::ApproveReview(job) => self.approve_review(job.as_deref())?,
                 live::GuiChange::RefreshQueue => self.export.refresh_wanted = true,
                 live::GuiChange::RevealJob(job) => self.reveal_queue_job(&job)?,
                 live::GuiChange::Clips(on) => self.export.hide_clips = !on,
@@ -970,6 +971,16 @@ impl Workspace {
             job_details: self.export.job_details,
             show_all_projects: self.export.show_all_projects,
             review_before_upload: self.export.review_before_upload,
+            pending_review: self
+                .export
+                .pending_review
+                .iter()
+                .map(|r| crate::live::PendingReview {
+                    job: r.job.clone(),
+                    title: r.title.clone(),
+                    outputs: r.outputs.clone(),
+                })
+                .collect(),
             media_storage: self
                 .export
                 .media_storage

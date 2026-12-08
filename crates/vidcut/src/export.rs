@@ -28,7 +28,7 @@ use vidcut_core::{Error, ErrorCode, Project, Result};
 use crate::bundle;
 use crate::paths::{cache_dir, config_dir};
 
-fn read_preset_file(path: &Path) -> Result<Preset> {
+fn read_preset_file_as(path: &Path, name_override: Option<&str>) -> Result<Preset> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
     let mut value: toml::Table =
@@ -37,18 +37,56 @@ fn read_preset_file(path: &Path) -> Result<Preset> {
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    value
-        .entry("name")
-        .or_insert_with(|| toml::Value::String(stem.clone()));
-    value
-        .entry("title")
-        .or_insert_with(|| toml::Value::String(stem.clone()));
+    let resolved_name = match name_override {
+        Some(n) => {
+            let trimmed = n.trim();
+            if trimmed.is_empty() {
+                return Err(Error::usage("a preset needs a name"));
+            }
+            trimmed.to_string()
+        }
+        None => match value.get("name") {
+            Some(toml::Value::String(s)) => {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    return Err(Error::usage("a preset needs a name"));
+                }
+                trimmed.to_string()
+            }
+            Some(_) => {
+                return Err(Error::usage(format!(
+                    "{}: name must be a string",
+                    path.display()
+                )));
+            }
+            None => {
+                let trimmed = stem.trim();
+                if trimmed.is_empty() {
+                    return Err(Error::usage("a preset needs a name"));
+                }
+                trimmed.to_string()
+            }
+        },
+    };
+    value.insert("name".into(), toml::Value::String(resolved_name.clone()));
+    let title_blank = match value.get("title") {
+        None => true,
+        Some(toml::Value::String(s)) => s.trim().is_empty(),
+        Some(_) => false,
+    };
+    if title_blank {
+        value.insert("title".into(), toml::Value::String(resolved_name));
+    }
     let preset: Preset = toml::Value::Table(value)
         .try_into()
         .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
     validate(&preset.settings)
         .map_err(|e| Error::usage(format!("{}: {}", path.display(), e.message)))?;
     Ok(preset)
+}
+
+fn read_preset_file(path: &Path) -> Result<Preset> {
+    read_preset_file_as(path, None)
 }
 
 pub fn presets() -> Result<Vec<Preset>> {
@@ -199,20 +237,7 @@ fn import_preset_into(
     overwrite: bool,
     dry_run: bool,
 ) -> Result<Value> {
-    let mut p = read_preset_file(path)?;
-    if let Some(n) = name {
-        let trimmed = n.trim();
-        if trimmed.is_empty() {
-            return Err(Error::usage("a preset needs a name"));
-        }
-        p.name = trimmed.into();
-        if p.title.trim().is_empty() {
-            p.title = trimmed.into();
-        }
-    }
-    if p.name.trim().is_empty() {
-        return Err(Error::usage("a preset needs a name"));
-    }
+    let p = read_preset_file_as(path, name)?;
     let dest = preset_file_in(dir, &p.name);
     let builtin = builtin_presets().iter().any(|b| b.name == p.name);
     if (dest.exists() || builtin) && !overwrite {
@@ -1143,6 +1168,102 @@ fn single_paths(
         stem,
         suffix,
     }
+}
+
+pub fn resolved_job_target(
+    params: &ExportParams,
+    timeline_id: &str,
+    timeline_name: Option<&str>,
+    project: Option<&Project>,
+    recorded: Option<&[PathBuf]>,
+) -> (PathBuf, bool) {
+    if let Some(first) = recorded.and_then(|r| r.first()) {
+        return (first.clone(), first.is_dir());
+    }
+    if params.per_clip {
+        let mut dir = params.output.clone();
+        let plain_root = params.source_levels == 0
+            && !params.separate_folders
+            && !params.commercial
+            && !params.reel_folders
+            && !params.clip_folders
+            && !params.version_folders;
+        if plain_root
+            && let Some(sub) = params
+                .subfolder
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            dir = dir.join(sub);
+        }
+        return (dir, true);
+    }
+    let tl = project.and_then(|p| p.timelines.iter().find(|t| t.id == timeline_id));
+    let (width, height, fps) = match (tl.and_then(|t| t.own.as_ref()), project) {
+        (Some(own), _) => (own.width, own.height, own.fps),
+        (None, Some(p)) => (p.width(), p.height(), p.fps()),
+        (None, None) => (
+            1920,
+            1080,
+            vidcut_core::time::Rational::new(24, 1).expect("24/1"),
+        ),
+    };
+    let tl_title = timeline_name
+        .or_else(|| tl.map(|t| t.name.as_str()))
+        .unwrap_or("Timeline 1");
+    let fallback_settings = || ExportSettings {
+        container: Container::Mp4,
+        video: None,
+        audio: None,
+        declick: false,
+        render_speed: None,
+    };
+    let mut settings = match (&params.settings, &params.preset) {
+        (Some(s), None) => s.clone(),
+        (None, Some(name)) => preset(name)
+            .map(|p| p.settings_for((width, height)))
+            .unwrap_or_else(|_| fallback_settings()),
+        _ => preset(usual_preset(params))
+            .map(|p| p.settings_for((width, height)))
+            .unwrap_or_else(|_| fallback_settings()),
+    };
+    let _ = apply_overrides(&mut settings, &params.set);
+    if let Some(enc) = params.encoder
+        && let Some(v) = settings.video.as_mut()
+    {
+        v.encoder = enc;
+    }
+    if let Some(c) = params
+        .output
+        .extension()
+        .and_then(|e| e.to_str())
+        .and_then(Container::from_extension)
+    {
+        settings.container = c;
+    }
+    if params.audio_only || settings.container.audio_only() {
+        settings.video = None;
+    }
+    let (out_w, out_h) = settings
+        .video
+        .as_ref()
+        .map_or((width, height), |v| v.written_size((width, height)));
+    let codec_title = settings.video.as_ref().map_or("Audio", |v| v.codec.title());
+    let format_name = settings.container.extension().to_ascii_uppercase();
+    let tags = NameTags {
+        timeline: tl_title,
+        width: out_w,
+        height: out_h,
+        fps,
+        codec: codec_title,
+        format: &format_name,
+        source: None,
+        clip: None,
+        version: None,
+        index: None,
+    };
+    (single_paths(params, &settings, &tags).output, false)
 }
 
 pub fn kept_levels(dir: &Path, levels: u32, from: LevelsFrom) -> Result<PathBuf> {
@@ -3751,5 +3872,66 @@ mod tests {
         assert!(clean.get("burned_in").is_none());
         assert_eq!(burned["data_burn_in"], json!("same_as_project"));
         assert_eq!(burned["burned_in"]["cues"], json!(1));
+    }
+
+    #[test]
+    fn import_preset_defaults_title_to_name_override_and_trims_file_name() {
+        let dir = TempDir::new("preset-import-title");
+        let presets_dir = dir.0.join("presets");
+        let minimal = dir.0.join("old-stem.toml");
+        std::fs::write(
+            &minimal,
+            "[settings]\ncontainer = \"mp4\"\n[settings.video]\ncodec = \"h264\"\n",
+        )
+        .unwrap();
+        let renamed =
+            import_preset_into(&presets_dir, &minimal, Some("  web-copy  "), false, false).unwrap();
+        assert_eq!(renamed["preset"]["name"], json!("web-copy"));
+        assert_eq!(renamed["preset"]["title"], json!("web-copy"));
+
+        let explicit = dir.0.join("explicit.toml");
+        std::fs::write(
+            &explicit,
+            "name = \"  padded-name  \"\ntitle = \"Client Delivery\"\n[settings]\ncontainer = \"mp4\"\n[settings.video]\ncodec = \"h264\"\n",
+        )
+        .unwrap();
+        let trimmed = import_preset_into(&presets_dir, &explicit, None, false, false).unwrap();
+        assert_eq!(trimmed["preset"]["name"], json!("padded-name"));
+        assert_eq!(trimmed["preset"]["title"], json!("Client Delivery"));
+        assert!(presets_dir.join("padded-name.toml").is_file());
+    }
+
+    #[test]
+    fn resolved_job_target_resolves_recorded_single_and_per_clip_paths() {
+        let dir = TempDir::new("job-target");
+        let p = named_24fps_project("Main Cut");
+        let single: ExportParams = serde_json::from_value(json!({
+            "output": dir.0.join("draft.mov"),
+            "preset": "h264-master",
+            "timeline_name": true,
+            "suffix": "_v2",
+            "subfolder": "deliver/day1"
+        }))
+        .unwrap();
+        let (path, is_dir) = resolved_job_target(&single, "t1", None, Some(&p), None);
+        assert!(!is_dir);
+        assert_eq!(path, dir.0.join("deliver/day1/Main Cut_v2.mov"));
+
+        let recorded = vec![dir.0.join("actual/rendered.mov")];
+        let (rec_path, rec_dir) =
+            resolved_job_target(&single, "t1", None, Some(&p), Some(&recorded));
+        assert!(!rec_dir);
+        assert_eq!(rec_path, dir.0.join("actual/rendered.mov"));
+
+        let per_clip: ExportParams = serde_json::from_value(json!({
+            "output": dir.0.join("uncreated-clips"),
+            "preset": "h264-master",
+            "per_clip": true,
+            "subfolder": "vfx"
+        }))
+        .unwrap();
+        let (clip_dir, clip_is_dir) = resolved_job_target(&per_clip, "t1", None, Some(&p), None);
+        assert!(clip_is_dir);
+        assert_eq!(clip_dir, dir.0.join("uncreated-clips/vfx"));
     }
 }

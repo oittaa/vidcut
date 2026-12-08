@@ -597,10 +597,7 @@ fn lossy(a: AudioCodec) -> bool {
 }
 
 fn usual_bitrate(a: AudioCodec) -> u64 {
-    match a {
-        AudioCodec::Aac => AAC_BITRATE,
-        _ => 256_000,
-    }
+    a.default_bitrate().unwrap_or(AAC_BITRATE)
 }
 
 fn fit_codecs(s: &mut ExportSettings) {
@@ -707,6 +704,49 @@ pub(super) fn clock(secs: f64) -> String {
         format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
     } else {
         format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+pub(super) fn foreign_job_target(
+    other: &crate::queue::ProjectQueue,
+    j: &vidcut_core::model::RenderJob,
+) -> (PathBuf, bool) {
+    let mut params = j.export.clone();
+    if params.output.is_relative()
+        && let Some(dir) = other.project.parent()
+    {
+        params.output = dir.join(&params.output);
+    }
+    let tl = other.timelines.get(&j.timeline).map(String::as_str);
+    crate::export::resolved_job_target(&params, &j.timeline, tl, None, None)
+}
+
+pub(super) fn show_location(path: &Path, is_dir: bool) {
+    if is_dir && !path.is_dir() {
+        let target = path.ancestors().find(|a| a.is_dir()).unwrap_or(path);
+        super::file_manager::show(target);
+    } else {
+        super::file_manager::show(path);
+    }
+}
+
+pub(super) fn approve_pending_reviews(
+    pending: &mut Vec<ReviewJob>,
+    job: Option<&str>,
+) -> std::result::Result<(), String> {
+    match job {
+        None => {
+            pending.clear();
+            Ok(())
+        }
+        Some(id) => {
+            let before = pending.len();
+            pending.retain(|r| r.job != id);
+            if pending.len() == before {
+                return Err(format!("no pending review for {id}"));
+            }
+            Ok(())
+        }
     }
 }
 
@@ -1214,8 +1254,8 @@ impl Workspace {
         self.export.media_storage = Some(MediaStorage::open(folder, selected));
     }
 
-    pub(super) fn reveal_path(&mut self, path: &Path) {
-        let (folder, selected) = if path.is_dir() {
+    pub(super) fn reveal_target(&mut self, path: &Path, is_dir: bool) {
+        let (folder, selected) = if is_dir || path.is_dir() {
             (path.to_path_buf(), None)
         } else {
             let dir = path
@@ -1227,16 +1267,47 @@ impl Workspace {
         self.open_media_storage(folder, selected);
     }
 
+    pub(super) fn reveal_path(&mut self, path: &Path) {
+        self.reveal_target(path, path.is_dir());
+    }
+
+    pub(super) fn queue_job_target(&self, j: &vidcut_core::model::RenderJob) -> (PathBuf, bool) {
+        let recorded: Option<Vec<PathBuf>> = self
+            .snap
+            .jobs
+            .iter()
+            .rev()
+            .find(|info| info.render.as_deref() == Some(j.id.as_str()) && !info.outputs.is_empty())
+            .map(|info| info.outputs.iter().map(|o| o.path.clone()).collect());
+        let mut params = j.export.clone();
+        if params.output.is_relative()
+            && let Some(dir) = self.project_folder()
+        {
+            params.output = dir.join(&params.output);
+        }
+        crate::export::resolved_job_target(
+            &params,
+            &j.timeline,
+            None,
+            self.project(),
+            recorded.as_deref(),
+        )
+    }
+
     pub(super) fn reveal_queue_job(&mut self, job: &str) -> std::result::Result<(), String> {
         let Some(p) = self.project() else {
             return Err("Open a project first".into());
         };
-        let Some(j) = p.queue.iter().find(|j| j.id == job) else {
+        let Some(j) = p.queue.iter().find(|j| j.id == job).cloned() else {
             return Err(format!("no render job {job}"));
         };
-        let path = j.export.output.clone();
-        self.reveal_path(&path);
+        let (path, is_dir) = self.queue_job_target(&j);
+        self.reveal_target(&path, is_dir);
         Ok(())
+    }
+
+    pub(super) fn approve_review(&mut self, job: Option<&str>) -> std::result::Result<(), String> {
+        approve_pending_reviews(&mut self.export.pending_review, job)
     }
 
     fn review_window(&mut self, ctx: &egui::Context) {
@@ -1798,14 +1869,20 @@ impl Workspace {
         d.planned = Some((params.clone(), rev));
         match local {
             Err(e) => d.plan_result = Some(Err(e)),
-            Ok(()) => d.plan = Some(Ask::send(&self.live, ctx, "export.plan", params)),
+            Ok(()) => {
+                d.plan_result = None;
+                d.plan = Some(Ask::send(&self.live, ctx, "export.plan", params));
+            }
         }
     }
 
+    pub(super) fn plan_fresh(&self, d: &Render) -> bool {
+        d.plan.is_none()
+            && d.planned.as_ref() == Some(&(d.params(), self.project().map_or(0, |p| p.rev)))
+    }
+
     pub(super) fn plan_ready(&self, d: &Render) -> bool {
-        matches!(d.plan_result, Some(Ok(_)))
-            && d.planned == Some((d.params(), self.project().map_or(0, |p| p.rev)))
-            && self.export.starting.is_none()
+        self.plan_fresh(d) && matches!(d.plan_result, Some(Ok(_))) && self.export.starting.is_none()
     }
 
     pub(super) fn save_preset_form(
@@ -4738,5 +4815,28 @@ mod tests {
         );
         assert_eq!(storage.selected.as_deref(), Some(target.as_path()));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn approve_pending_reviews_approves_one_rejects_unknown_and_clears_all() {
+        let mut pending = vec![
+            super::ReviewJob {
+                job: "r1".into(),
+                title: "Job 1".into(),
+                outputs: vec![std::path::PathBuf::from("a.mov")],
+            },
+            super::ReviewJob {
+                job: "r2".into(),
+                title: "Job 2".into(),
+                outputs: vec![std::path::PathBuf::from("b.mov")],
+            },
+        ];
+        assert!(super::approve_pending_reviews(&mut pending, Some("r9")).is_err());
+        assert_eq!(pending.len(), 2);
+        super::approve_pending_reviews(&mut pending, Some("r1")).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].job, "r2");
+        super::approve_pending_reviews(&mut pending, None).unwrap();
+        assert!(pending.is_empty());
     }
 }

@@ -7503,6 +7503,10 @@ pub enum Request {
         /// out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         review_before_upload: Option<bool>,
+        /// Approve a pending Review Before Upload job by id (`r1`), or `""` to
+        /// approve and close all pending reviews. Left out, nothing changes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approve_review: Option<String>,
         /// Reload the render queue and other projects' queues from disk.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         refresh_queue: Option<bool>,

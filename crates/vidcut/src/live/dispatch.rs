@@ -837,6 +837,7 @@ impl Live {
                 edit_job,
                 show_all_projects,
                 review_before_upload,
+                approve_review,
                 refresh_queue,
                 reveal_job,
                 group,
@@ -871,6 +872,11 @@ impl Live {
                 changes.push(GuiChange::Page(page));
                 if let Some(job) = edit_job {
                     changes.push(GuiChange::EditJob(Some(job).filter(|j| !j.is_empty())));
+                }
+                if let Some(job) = approve_review {
+                    changes.push(GuiChange::ApproveReview(
+                        Some(job).filter(|j| !j.is_empty()),
+                    ));
                 }
                 if let Some(job) = reveal_job {
                     changes.push(GuiChange::RevealJob(job));

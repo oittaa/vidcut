@@ -237,6 +237,15 @@ impl AudioCodec {
         Self::PcmS16,
         Self::PcmS24,
     ];
+
+    pub const fn default_bitrate(self) -> Option<u64> {
+        match self {
+            Self::Aac => Some(AAC_BITRATE),
+            Self::Opus => Some(OPUS_BITRATE),
+            Self::Mp3 => Some(MP3_BITRATE),
+            Self::Flac | Self::PcmS16 | Self::PcmS24 => None,
+        }
+    }
 }
 
 /// The output's dynamic range (`video.hdr`, decision D44).
@@ -1384,10 +1393,10 @@ fn estimated_audio_bytes(
                 AudioCodec::PcmS24 => sr * ch * 3.0 * secs,
                 AudioCodec::Flac => sr * ch * 2.0 * 0.60 * secs,
                 AudioCodec::Aac | AudioCodec::Opus | AudioCodec::Mp3 => {
-                    let bps = a.bitrate.unwrap_or(match a.codec {
-                        AudioCodec::Aac => AAC_BITRATE,
-                        _ => 256_000,
-                    }) as f64;
+                    let bps = a
+                        .bitrate
+                        .or_else(|| a.codec.default_bitrate())
+                        .unwrap_or(AAC_BITRATE) as f64;
                     bps * secs / 8.0
                 }
             }
@@ -1491,6 +1500,8 @@ fn video(codec: VideoCodec, quality: Option<u32>) -> VideoSettings {
 }
 
 pub const AAC_BITRATE: u64 = 320_000;
+pub const OPUS_BITRATE: u64 = 160_000;
+pub const MP3_BITRATE: u64 = 320_000;
 pub const AAC_BITRATES: std::ops::RangeInclusive<u64> = 96_000..=320_000;
 pub const AAC_RATES: [u32; 2] = [44_100, 48_000];
 
@@ -2373,6 +2384,57 @@ mod tests {
             serde_json::to_string(&clean)
                 .unwrap()
                 .contains(r#""data_burn_in":"none""#)
+        );
+    }
+
+    #[test]
+    fn estimated_audio_bytes_uses_codec_default_bitrates_for_aac_opus_and_mp3() {
+        let fps = crate::time::Rational::new(24, 1).unwrap();
+        let make = |container: Container, codec: AudioCodec| ExportSettings {
+            container,
+            video: None,
+            audio: Some(AudioSettings {
+                codec,
+                bitrate: None,
+                sample_rate: Some(48_000),
+                tracks: Vec::new(),
+                loudness: None,
+            }),
+            declick: false,
+            render_speed: None,
+        };
+        assert_eq!(
+            estimated_size_bytes(
+                &make(Container::Ogg, AudioCodec::Opus),
+                (1920, 1080),
+                fps,
+                240,
+                48_000,
+                &[2]
+            ),
+            205_096
+        );
+        assert_eq!(
+            estimated_size_bytes(
+                &make(Container::Mp3, AudioCodec::Mp3),
+                (1920, 1080),
+                fps,
+                240,
+                48_000,
+                &[2]
+            ),
+            406_096
+        );
+        assert_eq!(
+            estimated_size_bytes(
+                &make(Container::M4a, AudioCodec::Aac),
+                (1920, 1080),
+                fps,
+                240,
+                48_000,
+                &[2]
+            ),
+            406_096
         );
     }
 }

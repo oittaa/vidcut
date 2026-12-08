@@ -498,6 +498,7 @@
     - Show All Projects reads saved queues from other known projects on disk (`render.list` with `all_projects`, `gui.page` with `show_all_projects`).
     - Refresh reloads the render queue, other projects' queues and the current plan (`gui.page` with `refresh_queue`).
     - Review Before Upload opens a review window when a render queue job completes (`gui.page` with `review_before_upload`).
+      - `gui.state` lists pending items in `pending_review`. `gui.page` with `approve_review` approves one job id or clears all with `""`.
   - The right-click menu of a job has Reveal in Media Storage, Open File Location and Clear Render Status.
     - Reveal in Media Storage opens the Media Storage browser at the output folder with the file selected (`gui.page` with `reveal_job`, `gui.show` with `media_storage`).
   - With Individual clips, the Video tab adds Render Timeline Effects (`timeline_effects`) and Render at Source Resolution (`source_resolution`).
@@ -542,7 +543,7 @@
   - `render_speed` of the settings takes each number from 1. Left out, it is Maximum.
   - `more_outputs` of `render.add`, `render.update`, `export.start` and `export.plan` holds the additional outputs. Each has `container`, `codec`, `encoder`, `profile`, `folder` and `data_burn_in`.
   - The Render Settings have the menu item, the tabs and the rows of the Deliver page. The pencil of a job loads its additional outputs.
-  - Each additional output has a Data Burn-In row: `Same as Project` (`same_as_project`, default) or `None` (`none`).
+  - Each additional output has a Data Burn-In row: `Same as Project` (`same_as_project`, default) or `None` (`none`). In vidcut, this controls burned-in subtitles.
   - Type shows for ProRes. It also shows for DNxHR, TIFF and OpenEXR, the other formats with fixed profiles.
   - With additional outputs, the Format menu of tab 1 has only the formats that hold video. The Preset menu greys the presets with no video.
   - An additional output gets the audio of output 1 when its format takes that codec, else no audio.

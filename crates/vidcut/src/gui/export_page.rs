@@ -562,15 +562,8 @@ impl Workspace {
         {
             return 0;
         }
-        if let Some(Ok(plan)) = &d.plan_result
-            && let Some(bytes) = plan["estimated_bytes"].as_u64()
-        {
+        if let Some(bytes) = plan_estimated_bytes(self.plan_fresh(d), d.plan_result.as_ref()) {
             return bytes;
-        }
-        if let Some(Err(msg)) = &d.plan_result
-            && (msg.contains("no clips") || msg.contains("nothing to export"))
-        {
-            return 0;
         }
         let frames = (b - a).max(0);
         if frames == 0 {
@@ -1118,8 +1111,8 @@ impl Workspace {
                     });
                 }
                 let mut open_project: Option<std::path::PathBuf> = None;
-                let mut other_reveal: Option<std::path::PathBuf> = None;
-                let mut other_show: Option<std::path::PathBuf> = None;
+                let mut other_reveal: Option<(std::path::PathBuf, bool)> = None;
+                let mut other_show: Option<(std::path::PathBuf, bool)> = None;
                 if self.export.show_all_projects {
                     let others = self.export.other_queues.clone();
                     for other in &others {
@@ -1187,11 +1180,12 @@ impl Workspace {
                             });
                             row.response.context_menu(|ui| {
                                 if ui.button("Reveal in Media Storage").clicked() {
-                                    other_reveal = Some(j.export.output.clone());
+                                    other_reveal =
+                                        Some(super::export::foreign_job_target(other, j));
                                     ui.close();
                                 }
                                 if ui.button("Open File Location").clicked() {
-                                    other_show = Some(j.export.output.clone());
+                                    other_show = Some(super::export::foreign_job_target(other, j));
                                     ui.close();
                                 }
                             });
@@ -1205,11 +1199,11 @@ impl Workspace {
                 if let Some(path) = open_project {
                     self.send("project.open", json!({ "path": path }));
                 }
-                if let Some(path) = other_reveal {
-                    self.reveal_path(&path);
+                if let Some((path, is_dir)) = other_reveal {
+                    self.reveal_target(&path, is_dir);
                 }
-                if let Some(path) = other_show {
-                    super::file_manager::show(&path);
+                if let Some((path, is_dir)) = other_show {
+                    super::export::show_location(&path, is_dir);
                 }
             });
         if let Some((i, keys)) = picked {
@@ -1228,12 +1222,14 @@ impl Workspace {
             Some((job, QueueAction::Edit)) => self.pencil(&job),
             Some((job, QueueAction::Reveal)) => {
                 if let Some(j) = queue.iter().find(|j| j.id == job) {
-                    self.reveal_path(&j.export.output);
+                    let (path, is_dir) = self.queue_job_target(j);
+                    self.reveal_target(&path, is_dir);
                 }
             }
             Some((job, QueueAction::Show)) => {
                 if let Some(j) = queue.iter().find(|j| j.id == job) {
-                    super::file_manager::show(&j.export.output);
+                    let (path, is_dir) = self.queue_job_target(j);
+                    super::export::show_location(&path, is_dir);
                 }
             }
             Some((job, QueueAction::ClearStatus)) => {
@@ -1703,4 +1699,44 @@ fn ask_replace(ctx: &egui::Context, existing: &[String]) -> Option<bool> {
         answer = Some(false);
     }
     answer
+}
+
+fn plan_estimated_bytes(
+    fresh: bool,
+    plan_result: Option<&std::result::Result<serde_json::Value, String>>,
+) -> Option<u64> {
+    if !fresh {
+        return None;
+    }
+    match plan_result {
+        Some(Ok(plan)) => plan["estimated_bytes"].as_u64(),
+        Some(Err(msg)) if msg.contains("no clip") || msg.contains("nothing to export") => Some(0),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::plan_estimated_bytes;
+
+    #[test]
+    fn plan_estimated_bytes_ignores_stale_plan_and_handles_singular_no_clip() {
+        let ok = Ok(json!({ "estimated_bytes": 12_345 }));
+        assert_eq!(plan_estimated_bytes(false, Some(&ok)), None);
+        assert_eq!(plan_estimated_bytes(true, Some(&ok)), Some(12_345));
+
+        let filtered: std::result::Result<serde_json::Value, String> =
+            Err("no clip in the range meets the clip filter".into());
+        assert_eq!(plan_estimated_bytes(false, Some(&filtered)), None);
+        assert_eq!(plan_estimated_bytes(true, Some(&filtered)), Some(0));
+
+        let empty_range: std::result::Result<serde_json::Value, String> =
+            Err("nothing to export in 0..0".into());
+        assert_eq!(plan_estimated_bytes(true, Some(&empty_range)), Some(0));
+
+        let other: std::result::Result<serde_json::Value, String> = Err("Choose a location".into());
+        assert_eq!(plan_estimated_bytes(true, Some(&other)), None);
+    }
 }
