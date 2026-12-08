@@ -743,7 +743,7 @@ fn shading_applied(s: &mut ShadingElement, left: &mut NodeChange) -> Result<()> 
                extend_vertical, round, softness_x, softness_y, softness_glow, softness_blend,
                color_type, mapping_level, mapping_angle, mapping_size, mapping_aspect,
                shading_mapping, image_sampling, image_edges, priority;
-        taken: outside_only, stops
+        taken: outside_only, softness_on_fill, stops
     );
     take_fields!(left => s; map:
         element_name => name, shading_offset => offset, shading_offset_z => offset_z,
@@ -1467,5 +1467,55 @@ mod tests {
         let p = &t.patterns[1];
         let got = (p.select_time, p.placed, p.tracked_center);
         assert_eq!(got, (Some(20), true, Some([0.75, 0.75])));
+    }
+
+    #[test]
+    fn shading_element_softness_on_fill_defaults_off_and_omits_false() {
+        let t = crate::model::TextPlus::default();
+        let e = t.element(1);
+        assert!(!e.softness_on_fill);
+        assert!(e.plain());
+        let json = serde_json::to_value(&e).unwrap();
+        assert!(json.get("softness_on_fill").is_none());
+    }
+
+    #[test]
+    fn comp_set_toggles_softness_on_fill_on_shading_element() {
+        use serde_json::json;
+        let mut f = crate::test_support::Fixture::new(&[(2.0, false)]);
+        let clip = f.append("m1", 0, 24);
+        let added = f.ok(json!({
+            "method": "comp.add",
+            "params": {"clip": clip, "tool": "text_plus"}
+        }));
+        let name = added.result["node"].as_str().unwrap().to_string();
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {"clip": clip, "node": name, "element": 1, "softness_on_fill": true}
+        }));
+        let node = |f: &crate::test_support::Fixture| {
+            let p = f.editor.project();
+            let comp = p
+                .clip(&clip)
+                .unwrap()
+                .picture
+                .as_ref()
+                .unwrap()
+                .composition
+                .as_ref()
+                .unwrap();
+            let Tool::TextPlus(t) = &comp.node(&name).unwrap().tool else {
+                panic!("not text+");
+            };
+            (**t).clone()
+        };
+        assert!(node(&f).element(1).softness_on_fill);
+        assert_eq!(node(&f).shading.len(), 1);
+        f.ok(json!({
+            "method": "comp.set",
+            "params": {"clip": clip, "node": name, "element": 1, "softness_on_fill": false}
+        }));
+        assert!(!node(&f).element(1).softness_on_fill);
+        assert!(node(&f).shading.is_empty());
     }
 }

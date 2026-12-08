@@ -1836,7 +1836,9 @@ The draw:
     - The key holds an image as a `Tint` with an `Imaged`: Shading Mapping, Image Edges and Image Sampling.
     - The `Op::Text` of an element with an image reads the register of the node on its color image input. `Inking` marks these elements in `images`.
       - An image element with no node on its input takes the Solid type. Thus it draws in its Color.
-    - `softened` gives an image layer its colors before the blur. `fs_image_fill` reads the picture at the places in the layer.
+    - With `softness_on_fill` on, `softened` gives an image layer its colors before the blur. `fs_image_fill` reads the picture at the places in the layer.
+    - With `softness_on_fill` off and softness above 0, `unmasked_image` writes picture places across the blur reach.
+    - `softened` then blurs only the sharp alpha, and `fs_soft_over` multiplies the sharp fill by that alpha.
       - Pixel blends four pixels. None takes the nearest pixel. Area takes the mean of a grid of blends over a box.
       - The box has the sides of the picture. It holds the picture under the pixel: the steps to the next pixel across and down.
       - The grid has at most `IMAGE_AREA_MOST` blends on each side.
