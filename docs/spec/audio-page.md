@@ -29,12 +29,13 @@ The Audio page follows the Fairlight page of the manual.
   - A drag below the last row puts the clip on a new audio track.
   - The Timeline Options, Timeline Actions and Edit Actions menus and the tools of the Cut page are at the left of the ruler.
 - **Track header** (pp. 3752–3753):
-  - vidcut: it has the track number, the name, Lock, Solo, Mute, the fader value and a meter.
+  - vidcut: it has the track number, the name, Lock, Solo, Mute, the fader value, Bus Outputs and a meter.
   - It shows the type of the track, as on the Edit page (§6).
   - Its Solo button acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9).
   - vidcut: the fader value is the fader of the Mixer, in dB. A drag up or right raises it. A typed value sets it.
+  - vidcut: Bus Outputs shows the assigned buses and opens a menu of the buses and Bus Assign.
   - vidcut: a click on the header makes the track the target of the edit functions.
-  - Its right-click menu has Add Audio Track, Delete Track and Change Track Type to (§6).
+  - Its right-click menu has Add Audio Track, Clear Track Automation, Bus Outputs, Change Track Type to and Delete Track (§6).
 
 ### 9.2 Buses (pp. 3802, 3810, 3812, 3813, 3930, 3938, 3952, 3953, 3960, 4124)
 
@@ -84,11 +85,14 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: the menu has a box for each bus. A click on a box adds the bus or removes it. The menu of a bus does not list that bus.
   - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track, a bus or a VCA (§9.3). `bus.set` keeps the level of a bus.
   - vidcut: a compound clip that is open shows no bus strips, no Bus Outputs and no Bus Sends.
-- **Bus Outputs** (pp. 3802, 3813):
+- **Bus Outputs and Bus Assign** (pp. 3802, 3813–3814):
   - An audio track outputs to 10 buses at most (p. 3802).
   - `track.set` with `outputs` sets them, and `track.list` gives them.
   - A track with no outputs and no sends is not heard.
   - A track inside a compound clip goes to the track that holds the clip. Its own outputs have no effect.
+  - vidcut: Audio > Bus Assign, the Audio page toolbar, the `bus_assign` shortcut and `gui.show` with `bus_assign` open the Bus Assign window.
+  - vidcut: the Bus Assign window picks Out or Send for a bus, switches between List and Icon views, and toggles tracks or buses at once.
+  - vidcut: Assign All and Unassign All in Bus Assign apply all eligible tracks and non-cyclic bus outputs in one undo step.
 - **Bus Sends** (pp. 3802, 3812, 3938, 3952, 3953):
   - A Bus Send gives the sound of a track to a bus, with a level and a pan of its own (p. 3952).
   - An audio track sends to 10 buses at most, in addition to its 10 outputs (p. 3802).
@@ -101,7 +105,8 @@ The Audio page follows the Fairlight page of the manual.
     - Escape after it closes the menu, with no send.
     - The window "Bus Sends - Audio 1" shows that send as one block, with the names of its buses, for example "Bus 3 + Bus 4".
     - One Ctrl+Z removes that send from all its buses.
-    - vidcut: Ctrl+Click acts as a click. A send goes to one bus only ([todo](../todo/audio-page.md)).
+    - vidcut: Ctrl+Click ticks buses and keeps the menu open. A click then creates one send per bus in one undo step.
+    - vidcut: Escape closes the menu with no send. Each send targets one bus ([todo](../todo/audio-page.md)).
   - vidcut: `track.set` refuses an output to a bus that the track sends to.
   - The Mixer shows each send as a rectangle with the name of its bus. The sends are in the order made.
   - The "v" menu of a send has Remove Bus Send, then the buses. The bus of the send has a tick. The other buses are grey.
@@ -145,11 +150,13 @@ The Audio page follows the Fairlight page of the manual.
   - A bus also has Bus Sends. vidcut: a bus has no Bus Sends yet ([todo](../todo/audio-page.md)).
     - A Stereo bus sent to a Mono bus gives each channel at -3 dB.
     - A bus that sends to another bus shows a Pan in the Mixer.
-  - vidcut: the Sends row of a track strip has a button for each send, with the name of its bus, and the plus menu.
-  - vidcut: the menu of a send has Mute, Pre, Level, Pan and Remove Bus Send. A send that is muted, or at -inf, is dim.
-  - vidcut: the menu of a send stays open on a click inside it. A click outside it, or Remove Bus Send, closes it.
+  - vidcut: the Sends row of a track strip has a button and options menu for each send, plus the plus menu.
+  - vidcut: a click on a send button, Bus Sends in its menu, or `gui.show` with `bus_sends` and `track` opens the Bus Sends window.
+  - vidcut: the Bus Sends window shows Mute, Pre, Send Level, Pan and Remove for each send of the track, plus Add Send.
+  - vidcut: the menu of a send has Mute, Pre, Level, Pan, Bus Sends, Remove Bus Send and the list of the buses.
+  - vidcut: the bus of the send has a tick, and the other buses are grey. A send that is muted, or at -inf, is dim.
+  - vidcut: the menu of a send stays open on a click inside it. A click outside it, Bus Sends or Remove Bus Send closes it.
   - vidcut: a value typed in Level or Pan goes in when the field loses focus, as one request.
-  - vidcut: the menu has no list of the buses. There is no Bus Sends window yet ([todo](../todo/audio-page.md)).
   - vidcut: the hover text of the button gives the name of the bus and the level. The level is not in the button yet.
   - vidcut: Normalize Audio Levels measures a clip alone: without the buses, the outputs and the sends of its track.
 - **Bus to bus** (pp. 3802, 3930):
