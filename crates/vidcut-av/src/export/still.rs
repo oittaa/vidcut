@@ -521,16 +521,19 @@ fn decode_cin_floats(path: &Path) -> Result<(u32, u32, Vec<f32>)> {
     let count = (w as usize)
         .checked_mul(h as usize)
         .ok_or_else(|| Error::Invalid(format!("{}: Cineon dimensions overflow", path.display())))?;
+    let rgba_len = count
+        .checked_mul(4)
+        .ok_or_else(|| Error::Invalid(format!("{}: Cineon dimensions overflow", path.display())))?;
     let data = &bytes[offset..];
-    let mut rgba = Vec::with_capacity(count * 4);
     if bits == 10 && matches!(packing, 5 | 6) {
-        if data.len() < count * 4 {
+        if data.len() < rgba_len {
             return Err(Error::Invalid(format!(
                 "{}: truncated Cineon pixel data",
                 path.display()
             )));
         }
-        for chunk in data[..count * 4].as_chunks::<4>().0 {
+        let mut rgba = Vec::with_capacity(rgba_len);
+        for chunk in data[..rgba_len].as_chunks::<4>().0 {
             let word = if be {
                 u32::from_be_bytes(*chunk)
             } else {
@@ -549,8 +552,12 @@ fn decode_cin_floats(path: &Path) -> Result<(u32, u32, Vec<f32>)> {
         }
         return Ok((w, h, rgba));
     }
-    if bits == 8 && packing == 0 && data.len() >= count * 3 {
-        for chunk in data[..count * 3].as_chunks::<3>().0 {
+    let rgb_len = count
+        .checked_mul(3)
+        .ok_or_else(|| Error::Invalid(format!("{}: Cineon dimensions overflow", path.display())))?;
+    if bits == 8 && packing == 0 && data.len() >= rgb_len {
+        let mut rgba = Vec::with_capacity(rgba_len);
+        for chunk in data[..rgb_len].as_chunks::<3>().0 {
             rgba.extend_from_slice(&[
                 f32::from(chunk[0]) / 255.0,
                 f32::from(chunk[1]) / 255.0,
@@ -759,19 +766,41 @@ fn decode_xpm_floats(path: &Path) -> Result<(u32, u32, Vec<f32>)> {
         )));
     }
     let (w, h, ncolors, cpp) = (nums[0], nums[1], nums[2], nums[3]);
-    if strings.len() < 1 + ncolors + h {
+    let w_u32 = u32::try_from(w)
+        .map_err(|_| Error::Invalid(format!("{}: XPM width overflow", path.display())))?;
+    let h_u32 = u32::try_from(h)
+        .map_err(|_| Error::Invalid(format!("{}: XPM height overflow", path.display())))?;
+    let needed = 1usize
+        .checked_add(ncolors)
+        .and_then(|n| n.checked_add(h))
+        .ok_or_else(|| Error::Invalid(format!("{}: XPM header overflow", path.display())))?;
+    let rgba_len = w
+        .checked_mul(h)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| Error::Invalid(format!("{}: XPM dimensions overflow", path.display())))?;
+    let min_row_bytes = w
+        .checked_mul(cpp)
+        .ok_or_else(|| Error::Invalid(format!("{}: XPM row width overflow", path.display())))?;
+    if strings.len() < needed {
         return Err(Error::Invalid(format!(
             "{}: truncated XPM image",
             path.display()
         )));
     }
+    if strings[1 + ncolors..needed]
+        .iter()
+        .any(|r| r.len() < min_row_bytes)
+    {
+        return Err(Error::Invalid(format!("{}: short XPM row", path.display())));
+    }
     let mut palette: HashMap<String, [f32; 3]> = HashMap::with_capacity(ncolors);
     for entry in &strings[1..1 + ncolors] {
-        if entry.len() < cpp {
+        let Some((end, ch)) = entry.char_indices().nth(cpp - 1) else {
             continue;
-        }
-        let key = entry[..cpp].to_string();
-        let rest: Vec<&str> = entry[cpp..].split_whitespace().collect();
+        };
+        let cut = end + ch.len_utf8();
+        let key = entry[..cut].to_string();
+        let rest: Vec<&str> = entry[cut..].split_whitespace().collect();
         let mut color = [0.0f32; 3];
         let mut i = 0;
         while i + 1 < rest.len() {
@@ -794,18 +823,22 @@ fn decode_xpm_floats(path: &Path) -> Result<(u32, u32, Vec<f32>)> {
         }
         palette.insert(key, color);
     }
-    let mut rgba = Vec::with_capacity(w * h * 4);
+    let mut rgba = Vec::with_capacity(rgba_len);
     for row in &strings[1 + ncolors..1 + ncolors + h] {
-        if row.len() < w * cpp {
-            return Err(Error::Invalid(format!("{}: short XPM row", path.display())));
-        }
-        for x in 0..w {
-            let key = &row[x * cpp..(x + 1) * cpp];
-            let [r, g, b] = palette.get(key).copied().unwrap_or([0.0, 0.0, 0.0]);
+        let mut iter = row.chars();
+        for _ in 0..w {
+            let mut key = String::with_capacity(cpp);
+            for _ in 0..cpp {
+                let Some(ch) = iter.next() else {
+                    return Err(Error::Invalid(format!("{}: short XPM row", path.display())));
+                };
+                key.push(ch);
+            }
+            let [r, g, b] = palette.get(&key).copied().unwrap_or([0.0, 0.0, 0.0]);
             rgba.extend_from_slice(&[r, g, b, 1.0]);
         }
     }
-    Ok((w as u32, h as u32, rgba))
+    Ok((w_u32, h_u32, rgba))
 }
 
 fn decode_ffmpeg_floats(path: &Path) -> Result<(u32, u32, Vec<f32>)> {
@@ -1118,5 +1151,34 @@ mod tests {
         let blank = import_still_image(None, None, &dest).unwrap();
         let (pw, ph, _) = exr_floats(&dest.join(&blank)).unwrap();
         assert_eq!((pw, ph), (160, 90));
+    }
+
+    #[test]
+    fn decode_xpm_and_cin_handle_utf8_and_reject_overflow_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let utf8_xpm = dir.path().join("utf8.xpm");
+        std::fs::write(
+            &utf8_xpm,
+            "\"2 1 2 1\",\n\"é c #FF0000\",\n\"ß c #0000FF\",\n\"éß\"\n",
+        )
+        .unwrap();
+        let (w, h, rgba) = decode_xpm_floats(&utf8_xpm).unwrap();
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(&rgba[0..4], &[1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(&rgba[4..8], &[0.0, 0.0, 1.0, 1.0]);
+        let short_utf8 = dir.path().join("short.xpm");
+        std::fs::write(&short_utf8, "\"2 1 1 2\",\n\"éa c #FFFFFF\",\n\"é\"\n").unwrap();
+        assert!(decode_xpm_floats(&short_utf8).is_err());
+        let bad_cin = dir.path().join("overflow.cin");
+        let mut header = vec![0u8; 712];
+        header[0..4].copy_from_slice(&0x802A_5FD7u32.to_be_bytes());
+        header[4..8].copy_from_slice(&712u32.to_be_bytes());
+        header[193] = 3;
+        header[198] = 10;
+        header[200..204].copy_from_slice(&0x4000_0000u32.to_be_bytes());
+        header[204..208].copy_from_slice(&4u32.to_be_bytes());
+        header[681] = 5;
+        std::fs::write(&bad_cin, &header).unwrap();
+        assert!(decode_cin_floats(&bad_cin).is_err());
     }
 }

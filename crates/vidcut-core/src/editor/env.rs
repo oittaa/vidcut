@@ -97,6 +97,10 @@ pub trait Env {
     }
 
     fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| Error::new(ErrorCode::Export, format!("{}: {e}", parent.display())))?;
+        }
         crate::temp::write(path, bytes)
             .map_err(|e| Error::new(ErrorCode::Export, format!("{}: {e}", path.display())))
     }

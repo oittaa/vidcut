@@ -1052,6 +1052,50 @@ fn find_sibling_lut(env: &dyn Env, dir: &Path, stem: &str) -> Option<PathBuf> {
     None
 }
 
+fn validate_sidecar(sc: &mut StillSidecar, path: &Path) -> Result<()> {
+    if sc.layers == 0 {
+        return Err(Error::invalid(format!(
+            "{}: still has 0 node stack layers",
+            path.display()
+        )));
+    }
+    let f = &sc.source;
+    if !(f.first <= f.at && f.at <= f.last && f.origin.is_finite()) {
+        return Err(Error::invalid(format!(
+            "{}: still frame {} is outside {}..={}",
+            path.display(),
+            f.at,
+            f.first,
+            f.last
+        )));
+    }
+    if let Some(g) = sc.grade.as_mut() {
+        g.visit_nodes_mut(&mut |d| d.shared = None);
+        grade::checked(g).map_err(|e| {
+            Error::invalid(format!("{}: clip grade: {}", path.display(), e.message))
+        })?;
+    }
+    if let Some(g) = sc.timeline_grade.as_mut() {
+        g.visit_nodes_mut(&mut |d| d.shared = None);
+        grade::checked(g).map_err(|e| {
+            Error::invalid(format!("{}: timeline grade: {}", path.display(), e.message))
+        })?;
+        if g.is_masked() || !g.layers.is_empty() || !g.kept_layers.is_empty() {
+            return Err(Error::invalid(format!(
+                "{}: timeline grade cannot have layers or a Magic Mask",
+                path.display()
+            )));
+        }
+        if g.alpha.is_some() {
+            return Err(Error::invalid(format!(
+                "{}: timeline grade cannot have an Alpha Output",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub struct StillImportParams<'a> {
     pub paths: &'a [PathBuf],
     pub album: Option<&'a str>,
@@ -1131,7 +1175,7 @@ pub fn import_stills(
         false => env.stills_dir(),
     };
     let timeline = p.checked_out_timeline().unwrap_or_default().to_string();
-    let mut ids = Vec::with_capacity(groups.len());
+    let mut prepared = Vec::with_capacity(groups.len());
     for g in groups {
         let drx = g.drx.or_else(|| {
             let sib = g.dir.join(format!("{}.drx", g.stem));
@@ -1141,10 +1185,10 @@ pub fn import_stills(
         let sidecar = match &drx {
             Some(path) => {
                 let bytes = env.read_file(path)?;
-                Some(
-                    StillSidecar::parse(&bytes)
-                        .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?,
-                )
+                let mut sc = StillSidecar::parse(&bytes)
+                    .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+                validate_sidecar(&mut sc, path)?;
+                Some(sc)
             }
             None => None,
         };
@@ -1153,6 +1197,10 @@ pub fn import_stills(
                 .then(|| find_sibling_lut(env, &g.dir, &g.stem))
                 .flatten()
         });
+        prepared.push((g.stem, image, lut, sidecar));
+    }
+    let mut ids = Vec::with_capacity(prepared.len());
+    for (stem, image, lut, sidecar) in prepared {
         let picture = match dry_run {
             true => "dry-run.exr".to_string(),
             false => env.import_still_image(image.as_deref(), lut.as_deref(), &dest_dir)?,
@@ -1163,30 +1211,18 @@ pub fn import_stills(
         };
         let (label, frame, layers, source, grade, timeline_grade, timeline_mode) = match sidecar {
             Some(sc) => {
-                let label = if sc.label.is_empty() {
-                    g.stem.clone()
-                } else {
-                    sc.label
-                };
+                let label = if sc.label.is_empty() { stem } else { sc.label };
                 (
                     label,
                     sc.frame,
-                    sc.layers.max(1),
+                    sc.layers,
                     sc.source,
                     sc.grade,
                     sc.timeline_grade,
                     sc.timeline_mode,
                 )
             }
-            None => (
-                g.stem.clone(),
-                0,
-                1,
-                StillSource::default(),
-                None,
-                None,
-                false,
-            ),
+            None => (stem, 0, 1, StillSource::default(), None, None, false),
         };
         let still = Still {
             id: id.clone(),
@@ -2089,5 +2125,111 @@ mod tests {
             super::number_in(&f.editor.project().stills, still),
             "1.Still"
         );
+    }
+
+    #[test]
+    fn gallery_export_drx_creates_parent_dir_and_strips_shared_nodes() {
+        let mut f = Fixture::new(&[(6.0, false)]);
+        let c = f.append("m1", 0, 60);
+        f.ok(json!({
+            "method": "grade.set",
+            "params": { "clips": [c], "node": 1, "contrast": 1.25 }
+        }));
+        f.ok(json!({
+            "method": "grade.share",
+            "params": { "clip": c, "node": 1 }
+        }));
+        f.ok(json!({ "method": "gallery.grab", "params": { "at": "5f" } }));
+        let root =
+            std::env::temp_dir().join(format!("vidcut-gallery-drx-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let nested = root.join("sub").join("look.drx");
+        let exp = f.ok(json!({
+            "method": "gallery.export",
+            "params": { "stills": "s1", "path": &nested, "format": "drx" }
+        }));
+        assert_eq!(exp.result["exported"][0]["image"], serde_json::Value::Null);
+        let raw = std::fs::read(&nested).unwrap();
+        let sc = crate::model::StillSidecar::parse(&raw).unwrap();
+        assert!(
+            sc.grade
+                .as_ref()
+                .unwrap()
+                .every_node()
+                .all(|d| d.shared.is_none())
+        );
+        let imp = f.ok(json!({
+            "method": "gallery.import",
+            "params": { "paths": [&nested] }
+        }));
+        let _ = std::fs::remove_dir_all(&root);
+        let id = imp.result["stills"][0].as_str().unwrap();
+        f.ok(json!({
+            "method": "gallery.apply",
+            "params": { "still": id, "clips": [c] }
+        }));
+        assert!(crate::validate::everywhere(f.editor.project()).is_empty());
+    }
+
+    #[test]
+    fn gallery_import_rejects_malformed_drx_and_paths_mut_includes_gallery_requests() {
+        let mut f = Fixture::new(&[(6.0, false)]);
+        let dir =
+            std::env::temp_dir().join(format!("vidcut-gallery-invalid-drx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad_source = dir.join("bad_source.drx");
+        std::fs::write(
+            &bad_source,
+            r#"{"schema":"vidcut.still.v1","frame":0,"layers":1,"source":{"first":10,"last":5,"at":20,"origin":0.0}}"#,
+        )
+        .unwrap();
+        f.err(json!({
+            "method": "gallery.import",
+            "params": { "paths": [&bad_source], "album": "p1" }
+        }));
+        let bad_layers = dir.join("bad_layers.drx");
+        std::fs::write(
+            &bad_layers,
+            r#"{"schema":"vidcut.still.v1","frame":0,"layers":0,"source":{"first":0,"last":0,"at":0,"origin":0.0}}"#,
+        )
+        .unwrap();
+        f.err(json!({
+            "method": "gallery.import",
+            "params": { "paths": [&bad_layers] }
+        }));
+        let mut bad_tl = crate::model::Grade::usual(f.editor.project().frame_size());
+        bad_tl.alpha = Some(crate::model::AlphaOutput { link: None });
+        let bad_tl_path = dir.join("bad_tl.drx");
+        let bad_sc = crate::model::StillSidecar {
+            schema: crate::model::STILL_SIDECAR_SCHEMA.into(),
+            label: String::new(),
+            frame: 0,
+            layers: 1,
+            source: crate::model::StillSource::default(),
+            grade: None,
+            timeline_grade: Some(bad_tl),
+            timeline_mode: true,
+        };
+        std::fs::write(&bad_tl_path, serde_json::to_vec(&bad_sc).unwrap()).unwrap();
+        f.err(json!({
+            "method": "gallery.import",
+            "params": { "paths": [&bad_tl_path] }
+        }));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(f.editor.project().stills.is_empty());
+        assert!(f.env.powergrades.lock().unwrap().stills.is_empty());
+        let mut exp_req: crate::Request = serde_json::from_value(json!({
+            "method": "gallery.export",
+            "params": { "path": "rel/out" }
+        }))
+        .unwrap();
+        assert_eq!(exp_req.paths_mut().len(), 1);
+        let mut imp_req: crate::Request = serde_json::from_value(json!({
+            "method": "gallery.import",
+            "params": { "paths": ["a.drx", "b.png"], "output_lut": "c.cube" }
+        }))
+        .unwrap();
+        assert_eq!(imp_req.paths_mut().len(), 3);
     }
 }

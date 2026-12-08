@@ -585,11 +585,8 @@ pub struct StillSidecar {
     pub schema: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
-    #[serde(default)]
     pub frame: i64,
-    #[serde(default = "one_layer")]
     pub layers: usize,
-    #[serde(default)]
     pub source: StillSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade: Option<Grade>,
@@ -599,8 +596,11 @@ pub struct StillSidecar {
     pub timeline_mode: bool,
 }
 
-fn one_layer() -> usize {
-    1
+fn unshared(grade: &Option<Grade>) -> Option<Grade> {
+    grade.clone().map(|mut g| {
+        g.visit_nodes_mut(&mut |d| d.shared = None);
+        g
+    })
 }
 
 impl Default for StillSource {
@@ -622,8 +622,8 @@ impl StillSidecar {
             frame: s.frame,
             layers: s.layers.max(1),
             source: s.source,
-            grade: s.grade.clone(),
-            timeline_grade: s.timeline_grade.clone(),
+            grade: unshared(&s.grade),
+            timeline_grade: unshared(&s.timeline_grade),
             timeline_mode: s.timeline_mode,
         }
     }
