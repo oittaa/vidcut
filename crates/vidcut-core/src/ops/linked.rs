@@ -235,11 +235,15 @@ fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
         };
         if k.multicam {
             let layout = crate::multicam::audio_layout(p, k);
-            let skip = usize::from(!c.video);
+            let lead = if c.video {
+                0
+            } else {
+                src.lead_sound.min(layout.len().saturating_sub(1))
+            };
             let parts = layout
                 .into_iter()
                 .enumerate()
-                .skip(skip)
+                .filter(|&(row, _)| c.video || row != lead)
                 .map(|(row, mt)| {
                     let mut clip = sound_of(c, None);
                     clip.angle = mt.angle.or(c.angle);
@@ -251,7 +255,7 @@ fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
                     }
                 })
                 .collect();
-            return (0, parts);
+            return (lead, parts);
         }
         let heard = c.video && k.has_sound();
         let parts = heard.then(|| Part {

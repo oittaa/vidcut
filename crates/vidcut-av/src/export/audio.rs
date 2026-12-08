@@ -477,7 +477,7 @@ fn add_converted(from: &[f32], ins: usize, into: &mut [f32], outs: usize, m: Opt
 
 fn heard_matrix(heard: &Heard, ins: usize, out: &ffi::AVChannelLayout) -> Option<Vec<f64>> {
     let outs = usize::try_from(out.nb_channels).ok()?;
-    let one = heard.channels.len() == 1 && heard.format.spreads_mono();
+    let one = heard.slots.is_empty() && heard.channels.len() == 1 && heard.format.spreads_mono();
     let spoken = if one {
         vec![ffi::AV_CH_FRONT_CENTER]
     } else {
@@ -489,7 +489,11 @@ fn heard_matrix(heard: &Heard, ins: usize, out: &ffi::AVChannelLayout) -> Option
         downmix(&spoken, out)?
     };
     let mut m = vec![0.0; outs * ins.max(1)];
-    for (&ch, weights) in heard.channels.iter().zip(&columns) {
+    for (i, &ch) in heard.channels.iter().enumerate() {
+        let slot = heard.slots.get(i).copied().unwrap_or(i as u32) as usize;
+        let Some(weights) = columns.get(slot) else {
+            continue;
+        };
         let ch = ch as usize;
         if ch >= ins {
             continue;
@@ -3343,5 +3347,26 @@ mod tests {
             got[1].extend_from_slice(&part[1]);
         }
         assert_eq!(got, whole);
+    }
+
+    #[test]
+    fn heard_matrix_routes_multistream_slots_independently() {
+        let mut out: ffi::AVChannelLayout = unsafe { std::mem::zeroed() };
+        unsafe { ffi::av_channel_layout_from_mask(&mut out, super::channel_layout(2).bits()) };
+        let adaptive_slot1 = super::Heard {
+            channels: vec![0],
+            format: TrackFormat::Adaptive(2),
+            slots: vec![1],
+        };
+        let m1 = super::heard_matrix(&adaptive_slot1, 1, &out).unwrap();
+        assert_eq!(m1, vec![0.0, 1.0]);
+        let stereo_slot0 = super::Heard {
+            channels: vec![0],
+            format: TrackFormat::Stereo,
+            slots: vec![0],
+        };
+        let m0 = super::heard_matrix(&stereo_slot0, 1, &out).unwrap();
+        assert_eq!(m0, vec![1.0, 0.0]);
+        unsafe { ffi::av_channel_layout_uninit(&mut out) };
     }
 }

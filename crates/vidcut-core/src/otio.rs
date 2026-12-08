@@ -1834,6 +1834,7 @@ pub struct ImportedClip {
     pub retime: crate::model::ClipRetime,
     pub color: Option<String>,
     pub own_color: Option<Option<String>>,
+    pub markers: Vec<ImportedMarker>,
     pub layer: usize,
 }
 
@@ -1946,6 +1947,7 @@ impl ImportedClip {
             retime: crate::model::ClipRetime::Project,
             color: clip_color(item),
             own_color: kept_color(item),
+            markers: own_clip_markers(item, fps),
         }
     }
 }
@@ -2669,8 +2671,9 @@ fn marker(k: &Value, at: i64, fps: Rational) -> ImportedMarker {
     }
 }
 
-fn clip_markers(item: &Value, start: i64, len: i64, fps: Rational, out: &mut Vec<ImportedMarker>) {
+fn own_clip_markers(item: &Value, fps: Rational) -> Vec<ImportedMarker> {
     let source = time(&item["source_range"]["start_time"]);
+    let mut out = Vec::new();
     for k in item["markers"].as_array().into_iter().flatten() {
         let Some(t) = time(&k["marked_range"]["start_time"]) else {
             continue;
@@ -2679,10 +2682,9 @@ fn clip_markers(item: &Value, start: i64, len: i64, fps: Rational, out: &mut Vec
             Some(s) => between(s, t, fps),
             None => frames(t.0, t.1, fps),
         };
-        if (0..len).contains(&offset) {
-            out.push(marker(k, start + offset, fps));
-        }
+        out.push(marker(k, offset, fps));
     }
+    out
 }
 
 pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
@@ -2733,7 +2735,6 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                 our_skip(&mut speed, item);
             }
             if block {
-                clip_markers(item, start, len, fps, &mut markers);
                 keys[i] = Some(clips.len());
                 let mut c = ImportedClip::block(clips.len(), &id, item, (start, len), fps);
                 c.effects = effects;
@@ -2788,7 +2789,6 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                     let (source_in, source_rest, counted) =
                         source_start(meta, (at, counted), first, speed.as_ref());
                     let retime = picture::take_retime(&mut effects);
-                    clip_markers(item, start, len, fps, &mut markers);
                     keys[i] = Some(clips.len());
                     let c = ImportedClip {
                         media_id: our_str(item, "media"),
@@ -2833,7 +2833,6 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                     our_skip(&mut speed, item);
                 }
                 if block {
-                    clip_markers(item, start, len, fps, &mut markers);
                     keys[i] = Some(clips.len());
                     let mut c = ImportedClip::block(clips.len(), &id, item, (start, len), fps);
                     c.video = false;
@@ -2868,7 +2867,6 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                         continue;
                     }
                 };
-                clip_markers(item, start, len, fps, &mut markers);
                 let meta = &item["metadata"][VIDCUT];
                 let gain_keys =
                     our_keys(meta, "gain_keys").unwrap_or_else(|| effects::gain_keys(item));

@@ -1364,7 +1364,7 @@ Import:
   - A clip in reverse or with speed keyframes gets the `phase` only from the `vidcut` metadata.
 - Each track of the file is one track: the video tracks become V1, V2, …, and the audio tracks A1, A2, ….
 - A file with no audio tracks gives each picture clip its linked sound clips (`linked::with_sound`).
-- Names other than the defaults (`default_track_name`) name tracks. Markers on clips, tracks and the stack become timeline markers.
+- Names other than the defaults (`default_track_name`) name tracks. Markers on tracks and the stack become timeline markers; markers on clips become `Clip::markers`.
 - Nested tracks, unknown items, clips with no reference and clips that overlap are left out, with a warning.
 - A clip with no media on its track comes from two items (`plain_reference`, [spec D40](../spec/interchange.md#decisions)):
   - a multicam `Stack` with no angle of vidcut;

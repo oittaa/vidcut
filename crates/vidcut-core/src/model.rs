@@ -4375,8 +4375,9 @@ pub struct Clip {
     /// track. Left out for other clips or when all channels of its angle play.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sound_channels: Vec<u32>,
-    /// Clip markers stored directly on this clip, in source frames from the
-    /// start of its media. Left out when empty.
+    /// Clip markers stored directly on this clip, with `at` and `duration` in
+    /// the clip's host timeline or compound frame rate (matching `source_in`).
+    /// Left out when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub markers: Vec<Marker>,
 }

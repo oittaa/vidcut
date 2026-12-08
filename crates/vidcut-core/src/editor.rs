@@ -3772,10 +3772,11 @@ fn source_parts(p: &Project, s: &Source) -> (bool, usize) {
         return (true, 0);
     }
     if let Some(k) = s.compound.as_deref().and_then(|id| p.compound(id)) {
-        return (
-            k.has_picture() || !k.has_sound(),
-            usize::from(k.has_sound()),
-        );
+        let audio = match k.multicam {
+            true => crate::multicam::audio_layout(p, k).len(),
+            false => usize::from(k.has_sound()),
+        };
+        return (k.has_picture() || audio == 0, audio);
     }
     p.media(&s.media).map_or((false, 0), |m| {
         (m.info.video.is_some(), m.info.sound_tracks().len())
@@ -10035,6 +10036,10 @@ fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
         if scaled {
             c.gain_keys = crate::keyframes::scaled(&c.gain_keys, conv, ratio);
             c.pan_keys = crate::keyframes::scaled(&c.pan_keys, conv, ratio);
+            for k in &mut c.markers {
+                k.at = conv(k.at);
+                k.duration = conv(k.duration).max(1);
+            }
             if let Some(picture) = c.picture.as_mut() {
                 picture.scale_times(&conv, &|_| ratio);
             }
@@ -10283,6 +10288,25 @@ fn place_imported(
     let mut clips = Vec::new();
     let mut made: HashMap<usize, (String, String)> = HashMap::new();
     let mut links = ops::linked::Relink::new(p);
+    let mut used_markers: HashSet<String> = HashSet::new();
+    if keep_ids {
+        used_markers.extend(p.markers.iter().map(|k| k.id.clone()));
+    }
+    let mut clip_markers = |p: &mut Project, source_in: i64, list: &[otio::ImportedMarker]| {
+        list.iter()
+            .map(|k| crate::model::Marker {
+                id: match &k.id {
+                    Some(id) if keep_ids && used_markers.insert(id.clone()) => id.clone(),
+                    _ => p.alloc_marker_id(),
+                },
+                at: (source_in + k.at).max(0),
+                duration: k.duration,
+                name: k.name.clone(),
+                color: k.color.clone(),
+                note: k.note.clone(),
+            })
+            .collect::<Vec<_>>()
+    };
     for c in &t.clips {
         if c.is_block() {
             let (start, end) = (offset + c.start, offset + c.end());
@@ -10342,7 +10366,7 @@ fn place_imported(
                 rendered: false,
                 grade_modified: None,
                 sound_channels: c.sound_channels.clone(),
-                markers: Vec::new(),
+                markers: clip_markers(p, source_in, &c.markers),
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -10517,7 +10541,7 @@ fn place_imported(
             rendered: false,
             grade_modified: None,
             sound_channels: Vec::new(),
-            markers: Vec::new(),
+            markers: clip_markers(p, source_in, &c.markers),
         };
         put_imported(p, &track_of(&c.track), c.layer, clip);
         placed.insert(track_of(&c.track));
@@ -10748,7 +10772,7 @@ fn unpack_compound(
     let tracks: Vec<Track> = inner
         .tracks
         .into_iter()
-        .filter(|tr| !tr.clips.is_empty())
+        .filter(|tr| k.multicam || !tr.clips.is_empty())
         .collect();
     let inner_end = ops::compound::end_of(&tracks);
     if let Some(target) = p.compound_mut(cid) {
