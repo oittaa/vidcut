@@ -5952,11 +5952,11 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
         .clip(clip)
         .ok_or_else(|| Error::not_found(format!("no clip {clip}")))?
         .clone();
+    let parts: Vec<String> = std::iter::once(c.id.clone()).chain(p.tied(&c.id)).collect();
     let owner = p
         .tracks
         .iter()
-        .position(|t| t.clips.iter().any(|x| x.id == c.id));
-    let parts: Vec<String> = std::iter::once(c.id.clone()).chain(p.tied(&c.id)).collect();
+        .position(|t| t.kind == TrackKind::Video && t.clips.iter().any(|x| parts.contains(&x.id)));
     let mut alone = p.clone();
     if opts.source_resolution
         && let Some(v) = p.media(&c.media).and_then(|m| m.info.video.as_ref())
@@ -5975,7 +5975,17 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
                     && x.start < c.end()
                     && x.end() > c.start)
         });
-        t.transitions.clear();
+        if upper_video {
+            let kept: HashSet<&str> = t.clips.iter().map(|x| x.id.as_str()).collect();
+            let has = |id: &Option<String>| id.as_deref().is_some_and(|id| kept.contains(id));
+            t.transitions.retain(|tr| {
+                (tr.from.is_none() || has(&tr.from))
+                    && (tr.to.is_none() || has(&tr.to))
+                    && (has(&tr.from) || has(&tr.to))
+            });
+        } else {
+            t.transitions.clear();
+        }
     }
     let (rates, fields) = own_rates(p, &c).unwrap_or_default();
     if let Some(r) = rates {
@@ -7647,5 +7657,41 @@ mod tests {
             vec!["m1@0+12", "adjustment+24 over m1@12+24", "m1@36+12"]
         );
         assert!(on.timeline_grade.is_some());
+    }
+
+    #[test]
+    fn flatten_clip_with_timeline_effects_keeps_upper_transitions_from_linked_audio() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let _v = f.append("m1", 0, 48);
+        let a = f.editor.project().track("A1").unwrap().clips[0].id.clone();
+        req(&mut f, "track.add", json!({"kind": "video"}));
+        req(
+            &mut f,
+            "adjustment.add",
+            json!({"track": "V2", "at": "12f", "duration": "24f"}),
+        );
+        req(
+            &mut f,
+            "edit.dissolve",
+            json!({"track": "V2", "at": 12, "before": 0, "after": 6}),
+        );
+        let plan = flatten_clip_with(
+            f.editor.project(),
+            &a,
+            ClipExport {
+                timeline_effects: true,
+                source_resolution: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            shown(&plan),
+            vec![
+                "m1@0+12",
+                "adjustment+6 at 0/6 over m1@12+6",
+                "adjustment+18 over m1@18+18",
+                "m1@36+12",
+            ]
+        );
     }
 }

@@ -769,16 +769,18 @@ impl Render {
         self.version_folders = e.version_folders;
         self.source_levels = e.source_levels;
         self.levels_from = e.levels_from;
-        match (
-            e.per_clip,
-            e.timeline_name && e.output.extension().is_none(),
-        ) {
+        let known_ext = ext.and_then(Container::from_extension);
+        match (e.per_clip, e.timeline_name && known_ext.is_none()) {
             (true, _) | (false, true) => self.folder = e.output.display().to_string(),
             (false, false) => {
-                if !e.timeline_name
-                    && let Some(stem) = e.output.file_stem()
-                {
-                    self.name = stem.to_string_lossy().into_owned();
+                if !e.timeline_name {
+                    let stem = match known_ext {
+                        Some(_) => e.output.file_stem(),
+                        None => e.output.file_name(),
+                    };
+                    if let Some(stem) = stem {
+                        self.name = stem.to_string_lossy().into_owned();
+                    }
                 }
                 if let Some(folder) = e.output.parent() {
                     self.folder = folder.display().to_string();
@@ -822,9 +824,9 @@ impl Render {
             (true, _, _) => folder,
             (false, true, _) => {
                 let stem = if self.timeline.trim().is_empty() {
-                    "Timeline"
+                    "Timeline".to_string()
                 } else {
-                    self.timeline.trim()
+                    crate::export::sanitize(self.timeline.trim())
                 };
                 folder.join(format!("{stem}.{}", self.settings.container.extension()))
             }
@@ -4170,5 +4172,40 @@ mod tests {
         assert_eq!(out["source_resolution"], json!(true));
         assert_eq!(out["commercial"], json!(true));
         assert_eq!(out["reel_folders"], json!(true));
+    }
+
+    #[test]
+    fn render_output_sanitizes_timeline_name_and_load_job_keeps_dotted_dir() {
+        let preset = super::PresetInfo {
+            name: "h264-master".into(),
+            title: "H.264 Master".into(),
+            description: String::new(),
+            quick_export: true,
+            family: None,
+            turns: false,
+            user: false,
+            settings: vidcut_core::export::builtin_presets()
+                .into_iter()
+                .find(|p| p.name == "h264-master")
+                .unwrap()
+                .settings,
+            unavailable: None,
+        };
+        let mut r = super::Render::new(&preset, "out".into(), "renders".into());
+        r.timeline = "Act 1/Scene:2".into();
+        r.timeline_name = true;
+        assert_eq!(
+            r.output(),
+            std::path::PathBuf::from("renders/Act 1_Scene_2.mov")
+        );
+
+        let job: vidcut_core::request::ExportParams = serde_json::from_value(json!({
+            "output": "renders/v1.2",
+            "preset": "h264-master",
+            "timeline_name": true,
+        }))
+        .unwrap();
+        r.load_job(&preset, &job, None).unwrap();
+        assert_eq!(r.folder, "renders/v1.2");
     }
 }

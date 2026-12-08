@@ -730,7 +730,7 @@ Voice Isolation:
   - `Render::more` holds the additional outputs, and `Render::output_tab` the open tab. `more_tab` draws the rows of an additional output.
   - The plan on the page counts and lists the files of all outputs, with the additional outputs after their output.
   - The default type of ProRes, DNxHR, TIFF and OpenEXR comes from `VideoCodec::fixed_profile`, not from the plan. Why: the label stays the same while a plan runs or fails. The encoders use the same default (`VideoSettings::named_profile`).
-  - Before Add or Update Job, `start_render` checks the paths with `written_twice`. Two equal paths show the prompt `ask_duplicate_paths`, and nothing is sent.
+  - Before Add or Update Job, `start_render` checks the paths with `written_twice_in`. Two equal paths show the prompt `ask_duplicate_paths`, and nothing is sent.
   - The page shows `export.plan` as the params change, and the export as a shell command.
   - The range comes from the `RenderRange` of the open timeline. `in_out` sends `in..out`, with `start` or `end` in place of a mark that is not set.
   - `filtered` sends `in..out` too. Its pick sets the marks at the span of the clips that meet the filter (`ops::clip_filter::span`).

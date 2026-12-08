@@ -703,32 +703,33 @@ pub struct Prepared {
 
 const DEFAULT_REEL: &str = "DefaultReelNum";
 
-fn sanitize(name: &str) -> String {
+fn bad_filename_char(c: char) -> bool {
+    matches!(
+        c,
+        '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*' | '\0'
+    ) || c.is_control()
+}
+
+pub fn sanitize(name: &str) -> String {
     let s: String = name
         .chars()
-        .map(|c| {
-            if c == '/' || c == '\\' || c == '\0' || c.is_control() {
-                '_'
-            } else {
-                c
-            }
-        })
+        .map(|c| if bad_filename_char(c) { '_' } else { c })
         .collect();
-    let s = s.trim().trim_start_matches('.').to_string();
+    let s = s
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string();
     if s.is_empty() { "clip".into() } else { s }
 }
 
 fn sanitize_suffix(suffix: &str) -> String {
-    suffix
+    let s: String = suffix
         .chars()
-        .map(|c| {
-            if c == '/' || c == '\\' || c == '\0' || c.is_control() {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect()
+        .map(|c| if bad_filename_char(c) { '_' } else { c })
+        .collect();
+    s.trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string()
 }
 
 struct NameTags<'a> {
@@ -742,6 +743,18 @@ struct NameTags<'a> {
     clip: Option<&'a str>,
     version: Option<&'a str>,
     index: Option<usize>,
+}
+
+fn match_percent_tag<'a>(rest: &str, table: &[(&str, &'a str); 9]) -> Option<(usize, &'a str)> {
+    table.iter().find_map(|&(key, val)| {
+        let tail = rest.get(key.len()..)?;
+        let prefix = rest.get(..key.len())?;
+        let boundary = tail
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_ascii_alphanumeric());
+        (prefix.eq_ignore_ascii_case(key) && boundary).then_some((key.len(), val))
+    })
 }
 
 fn expand_tags(text: &str, tags: &NameTags<'_>) -> String {
@@ -767,16 +780,7 @@ fn expand_tags(text: &str, tags: &NameTags<'_>) -> String {
     while let Some(at) = rest.find('%') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let matched = table.iter().find_map(|&(key, val)| {
-            let tail = rest.get(key.len()..)?;
-            let prefix = rest.get(..key.len())?;
-            let boundary = tail
-                .chars()
-                .next()
-                .is_none_or(|c| !c.is_ascii_alphanumeric());
-            (prefix.eq_ignore_ascii_case(key) && boundary).then_some((key.len(), val))
-        });
-        match matched {
+        match match_percent_tag(rest, &table) {
             Some((len, val)) => {
                 out.push_str(val);
                 rest = &rest[len..];
@@ -812,20 +816,66 @@ struct ClipName<'a> {
 }
 
 fn file_name(template: &str, c: &ClipName, source: &str, tags: &NameTags<'_>) -> String {
-    let mut s = template
-        .replace("{source}", source)
-        .replace("{name}", c.name)
-        .replace("{clip}", c.clip)
-        .replace("{media}", c.media)
-        .replace("{index}", &c.index.to_string());
-    while let Some(start) = s.find("{index:0") {
-        let Some(end) = s[start..].find('}') else {
-            break;
-        };
-        let width: usize = s[start + 8..start + end].parse().unwrap_or(1);
-        s.replace_range(start..start + end + 1, &padded_frame(c.index as u64, width));
+    let resolution = format!("{}x{}", tags.width, tags.height);
+    let rate = tags.fps.decimal();
+    let index = c.index.to_string();
+    let tag_index = tags.index.map(|n| n.to_string()).unwrap_or_default();
+    let table: [(&str, &str); 9] = [
+        ("%Timeline Index", &tag_index),
+        ("%Timeline Name", tags.timeline),
+        ("%Version Name", tags.version.unwrap_or_default()),
+        ("%Source Name", tags.source.unwrap_or_default()),
+        ("%Video Codec", tags.codec),
+        ("%Frame Rate", &rate),
+        ("%Resolution", &resolution),
+        ("%Clip Name", tags.clip.unwrap_or_default()),
+        ("%Format", tags.format),
+    ];
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(at) = rest.find(['{', '%']) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if rest.starts_with('%') {
+            match match_percent_tag(rest, &table) {
+                Some((len, val)) => {
+                    out.push_str(val);
+                    rest = &rest[len..];
+                }
+                None => {
+                    out.push('%');
+                    rest = &rest[1..];
+                }
+            }
+            continue;
+        }
+        let brace = [
+            ("{source}", source),
+            ("{name}", c.name),
+            ("{clip}", c.clip),
+            ("{media}", c.media),
+            ("{index}", &index),
+        ]
+        .into_iter()
+        .find(|&(key, _)| rest.starts_with(key));
+        if let Some((key, val)) = brace {
+            out.push_str(val);
+            rest = &rest[key.len()..];
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("{index:0")
+            && let Some(end) = after.find('}')
+        {
+            let width: usize = after[..end].parse().unwrap_or(1);
+            out.push_str(&padded_frame(c.index as u64, width));
+            rest = &after[end + 1..];
+            continue;
+        }
+        out.push('{');
+        rest = &rest[1..];
     }
-    expand_tags(&s, tags)
+    out.push_str(rest);
+    out
 }
 
 fn clip_path(
@@ -928,7 +978,7 @@ fn single_paths(
 ) -> SinglePaths {
     let raw_ext = params.output.extension().and_then(|e| e.to_str());
     let known_ext = raw_ext.and_then(Container::from_extension);
-    let as_dir = params.timeline_name && raw_ext.is_none();
+    let as_dir = params.timeline_name && known_ext.is_none();
     let base_dir = if as_dir {
         params.output.clone()
     } else {
@@ -940,10 +990,17 @@ fn single_paths(
     };
     let orig_stem = if as_dir {
         String::new()
-    } else {
+    } else if known_ext.is_some() {
         params
             .output
             .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        params
+            .output
+            .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned()
@@ -1099,19 +1156,43 @@ fn check_clip_names(params: &ExportParams) -> Result<()> {
 }
 
 pub fn refuse_written_twice(params: &ExportParams) -> Result<()> {
-    let base = if params.timeline_name && params.output.extension().is_none() {
-        let ext = params
-            .settings
-            .as_ref()
-            .map(|s| s.container.extension())
-            .unwrap_or_else(|| {
-                params
-                    .preset
-                    .as_deref()
-                    .and_then(|n| preset(n).ok())
-                    .map_or("mov", |p| p.settings.container.extension())
-            });
+    if params.more_outputs.is_empty() {
+        return Ok(());
+    }
+    let known_ext = params
+        .output
+        .extension()
+        .and_then(|e| e.to_str())
+        .and_then(Container::from_extension);
+    let mut settings = match (&params.settings, &params.preset) {
+        (Some(s), None) => Some(s.clone()),
+        (None, Some(n)) => preset(n).ok().map(|p| p.settings),
+        (None, None) => preset(usual_preset(params)).ok().map(|p| p.settings),
+        (Some(_), Some(_)) => None,
+    };
+    if let Some(s) = settings.as_mut() {
+        let _ = apply_overrides(s, &params.set);
+        if !params.per_clip
+            && let Some(c) = known_ext
+        {
+            s.container = c;
+        }
+    }
+    let ext = settings.as_ref().map_or("mov", |s| s.container.extension());
+    let has_tag = params
+        .output
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().contains('%'));
+    let base = if !params.per_clip && params.timeline_name && known_ext.is_none() {
         params.output.join(format!("timeline.{ext}"))
+    } else if !params.per_clip
+        && known_ext.is_none()
+        && (params.suffix.is_some() || params.subfolder.is_some() || has_tag)
+    {
+        let mut name = params.output.file_name().unwrap_or_default().to_os_string();
+        name.push(".");
+        name.push(ext);
+        params.output.with_file_name(name)
     } else {
         params.output.clone()
     };
@@ -1272,6 +1353,7 @@ pub fn prepare(
         (None, None) => {
             let ext = params.output.extension().and_then(|e| e.to_str());
             if !params.per_clip
+                && !params.timeline_name
                 && let Some(ext) = ext.filter(|e| Container::from_extension(e).is_none())
             {
                 return Err(Error::usage(format!(
@@ -3207,5 +3289,74 @@ mod tests {
         }))
         .unwrap();
         assert!(prepare(&p, &reel_without_commercial, None, &dir.0).is_err());
+    }
+
+    #[test]
+    fn sanitize_and_suffix_strip_windows_reserved_chars_and_trailing_dots() {
+        assert_eq!(sanitize("C: Master/1*?. "), "C_ Master_1__");
+        assert_eq!(sanitize_suffix(":v2. "), "_v2");
+        assert_eq!(sanitize_suffix(":v2?"), "_v2_");
+    }
+
+    #[test]
+    fn single_clip_keeps_dotted_dir_and_dotted_extensionless_stem() {
+        let dir = TempDir::new("dotted-paths");
+        let p = named_24fps_project("Reel A");
+        let dotted_dir = dir.0.join("v1.2");
+        let tl_params: ExportParams = serde_json::from_value(json!({
+            "output": dotted_dir,
+            "timeline_name": true,
+            "overwrite": true,
+        }))
+        .unwrap();
+        let tl_prep = prepare(&p, &tl_params, None, &dir.0).unwrap();
+        assert_eq!(tl_prep.outputs[0].path, dotted_dir.join("Reel A.mov"));
+
+        let ep_params: ExportParams = serde_json::from_value(json!({
+            "output": dir.0.join("Episode 1.2"),
+            "preset": "h264-master",
+            "suffix": "_v2",
+            "overwrite": true,
+        }))
+        .unwrap();
+        let ep_prep = prepare(&p, &ep_params, None, &dir.0).unwrap();
+        assert_eq!(ep_prep.outputs[0].path, dir.0.join("Episode 1.2_v2.mov"));
+    }
+
+    #[test]
+    fn refuse_written_twice_respects_set_container_and_extensionless_suffix() {
+        let dir = TempDir::new("refuse-twice-set");
+        let params: ExportParams = serde_json::from_value(json!({
+            "output": dir.0.join("Episode 1.2"),
+            "preset": "h264-master",
+            "set": ["container=mp4"],
+            "suffix": "_v2",
+            "more_outputs": [
+                {"container": "mp4", "codec": "h264"},
+            ],
+        }))
+        .unwrap();
+        assert!(refuse_written_twice(&params).is_err());
+    }
+
+    #[test]
+    fn per_clip_template_expands_braces_and_percent_tags_in_one_pass() {
+        let dir = TempDir::new("single-pass-tags");
+        let mut p = named_24fps_project("Show");
+        p.media[0].path = PathBuf::from("/media/shot_%Resolution_{name}.mov");
+        let params: ExportParams = serde_json::from_value(json!({
+            "output": dir.0,
+            "preset": "h264-master",
+            "per_clip": true,
+            "no_frame_count": true,
+            "name": "{source}_%Format",
+            "overwrite": true,
+        }))
+        .unwrap();
+        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        assert_eq!(
+            prepared.outputs[0].path,
+            dir.0.join("shot_%Resolution_{name}_MOV.mov")
+        );
     }
 }
