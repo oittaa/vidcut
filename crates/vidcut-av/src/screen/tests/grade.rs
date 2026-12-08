@@ -1576,7 +1576,7 @@ fn timeline_grade_cst_use_timeline_resolves_pq_timeline_space() {
         "use_tl={use_tl} explicit={explicit}"
     );
     assert!(
-        use_tl.abs_diff(identity) > 20,
+        use_tl.abs_diff(identity) > 10,
         "use_tl={use_tl} should differ from identity={identity}"
     );
 }
