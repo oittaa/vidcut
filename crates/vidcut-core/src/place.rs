@@ -16,11 +16,13 @@ pub use framing::{
     crop_unit, detail, fills, fit, fitted, map_of, mapped, mapped_rect, no_bars, no_bars_at,
     rounded_place, upright_fit, upright_pixels, whole_frame,
 };
-pub use masks::{Boxing, Figure, MaskBase, Masks, Outline, Picturing, Shaping, Softening, turned};
+pub use masks::{
+    Bitmaping, Boxing, Figure, MaskBase, Masks, Outline, Picturing, Shaping, Softening, turned,
+};
 pub use mix::{Mix, MixPart, Mixes, OuterMix};
 pub use nodes::{
-    Escaping, Fold, FoldStep, Inking, Lookup, MAX_FOLDS, Making, Merging, Noising, Op, Painting,
-    Program, Ring, Rippling, Skying, Stage,
+    Escaping, Fold, FoldStep, GeneratorPost, Inking, Lookup, MAX_FOLDS, Making, Merging, Noising,
+    Op, Painting, Program, Ring, Rippling, Skying, Stage,
 };
 pub use tracker::{number_output, point_output};
 pub use transform::{

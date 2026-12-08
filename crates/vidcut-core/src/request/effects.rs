@@ -6,13 +6,13 @@ use crate::model::{
     Border, BorderLevel, CellShape, CircleShape, ColorType, CompositeMode, Connect, CurvePoint,
     DynamicZoom, Ease, EffectMaskShape, FillMethod, FilterMethod, FindValues, FitCharacters,
     GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop, GradientType, GrainComposite,
-    GrainPreset, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, MandelbrotGradient,
-    MappingLevel, MappingType, MaskChannel, MergeEdges, MergeOperator, NoiseColoring,
-    NumberConnect, PaintMode, PathCenter, PatternChannel, PivotType, PlasmaOperation,
-    ReferenceTime, RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode,
-    Stabilizing, SubPixel, TextLayout, TrackerMerge, TrackerOperation, TransformGamma,
-    TransformGamutMapping, TransformSpace, TransformToneMapping, VignetteMode, VignetteShape,
-    WindowMethod, ZoomBox,
+    GrainPreset, ImageColorSpace, ImageDepth, ImageEdges, ImageSampling, InterpolationSpace,
+    JoinStyle, MandelbrotGradient, MappingLevel, MappingType, MaskChannel, MergeEdges,
+    MergeOperator, NoiseColoring, NumberConnect, PaintMode, PathCenter, PatternChannel, PivotType,
+    PlasmaOperation, ProcessMode, ReferenceTime, RotationOrder, ShadingMapping, SortBy,
+    Stabilization, StabilizeMode, Stabilizing, SubPixel, TextLayout, TrackerMerge,
+    TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping,
+    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 
 use super::*;
@@ -168,14 +168,16 @@ patch_struct! {
         /// outside the masks, it is clear. With no mask, and on a `tracker`, it
         /// changes nothing.
         multiply_by_mask: bool,
-        /// With a picture on the effect mask input of a tool: the channel of
-        /// the picture that gives the mask.
+        /// The channel of a picture on the effect mask input of a tool, or on
+        /// the `input` of a `bitmap` mask, that gives the mask.
         mask_channel: MaskChannel,
-        /// With a picture on the effect mask input of a tool: `[low, high]`,
-        /// low at most high. The mask is (level - low) / (high - low).
+        /// `[low, high]` for a picture mask or a `bitmap` mask. On a picture
+        /// mask, low is at most high; on a `bitmap` mask, low above high
+        /// reverses the ramp. The mask is `(level - low) / (high - low)`.
         mask_range: [f64; 2],
-        /// With a picture on the effect mask input of a tool: `[black, white]`.
-        /// White on keeps the mask at 1 at most.
+        /// `[black, white]` for a picture mask or a `bitmap` mask. Black on
+        /// keeps a `bitmap` mask at 0 at least; white on keeps it at 1 at
+        /// most.
         mask_clip: [bool; 2],
         /// Its place in the node editor, `[x, y]` in node widths and heights.
         place: [f64; 2],
@@ -645,8 +647,9 @@ patch_struct! {
         /// The samples of the gradient of a `background` or a `fast_noise` in
         /// each pixel.
         sub_pixel: SubPixel,
-        /// The size of the picture of a `background` or a `fast_noise`. Each
-        /// value given replaces its own.
+        /// The Image tab settings of a generator (`background`, `fast_noise`,
+        /// `plasma`, `mandelbrot` or `day_sky`). Each value given replaces its
+        /// own.
         image: ImageChange,
         /// On, a `fast_noise` has hard lines along some of its contours.
         discontinuous: bool,
@@ -820,14 +823,43 @@ patch_struct! {
         values: KindChange,
     }
 
-    /// A change to the size of the picture that a node makes.
+    /// A change to the Image tab settings of a generator node.
     pub struct ImageChange {
-        /// On, the picture has the size of the clip's own picture.
+        /// On, the picture has the size and square pixel aspect of the clip's
+        /// own picture.
         auto_resolution: bool,
         /// Without `auto_resolution`, the width in pixels, from 1 to 32768.
         width: u32,
         /// Without `auto_resolution`, the height in pixels, from 1 to 32768.
         height: u32,
+        /// Without `auto_resolution`, the pixel aspect `[x, y]`, each from
+        /// 0.01 to 100.
+        pixel_aspect: [f64; 2],
+        /// Field handling of the picture.
+        process_mode: ProcessMode,
+        /// Bit depth and quantization of the output picture.
+        depth: ImageDepth,
+        /// The color space tag of the picture.
+        color_space: ImageColorSpace,
+        /// On, applies the inverse transfer curve of `color_space` to RGB.
+        remove_curve: bool,
+        ;
+        /// First composition frame on which the generator produces a picture,
+        /// inclusive; null removes the lower bound.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        global_in: Option<Option<i64>>,
+        /// Last composition frame on which the generator produces a picture,
+        /// inclusive; null removes the upper bound.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        global_out: Option<Option<i64>>,
     }
 }
 

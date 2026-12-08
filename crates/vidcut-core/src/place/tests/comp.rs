@@ -497,3 +497,106 @@ fn flattened_outer_merge_with_inner_edges_chain_keeps_folds_on_custom_register()
     assert_eq!(fold.steps[0].edges, MergeEdges::Wrap);
     assert_ne!(sizes[fg_stage.to - 1], (512, 256));
 }
+
+#[test]
+fn custom_size_generator_in_merge_centers_foreground_and_keeps_background_size() {
+    let comp: Composition = serde_json::from_value(serde_json::json!({
+        "nodes": [
+            {"name": "Bg", "tool": "background", "place": [0.0, 0.0]},
+            {
+                "name": "Fg",
+                "tool": "background",
+                "place": [0.0, 1.0],
+                "image": {"auto_resolution": false, "width": 64, "height": 32}
+            },
+            {"name": "Merge1", "tool": "merge", "place": [1.0, 0.0], "input": "Bg", "foreground": "Fg"},
+            {"name": "MediaOut1", "tool": "media_out", "place": [2.0, 0.0], "input": "Merge1"}
+        ]
+    }))
+    .unwrap();
+    let program = composed(&comp, (512.0, 256.0), (0, 0.0), &[]);
+    let sizes = program.register_sizes((512, 256));
+    let merge = program
+        .stages
+        .iter()
+        .find(|s| matches!(&s.op, Op::Merge(_)))
+        .expect("merge stage");
+    let Op::Merge(m) = &merge.op else {
+        panic!("not merge");
+    };
+    assert_eq!(sizes[merge.from[1] - 1], (64, 32));
+    assert_eq!(sizes[merge.to - 1], (512, 256));
+    assert_eq!(
+        m.back,
+        Some(crate::place::Lookup::affine([
+            1.0, 0.0, -224.0, 0.0, 1.0, -112.0
+        ]))
+    );
+}
+
+#[test]
+fn generator_global_in_out_omits_stage_outside_active_frames() {
+    let comp: Composition = serde_json::from_value(serde_json::json!({
+        "nodes": [
+            {
+                "name": "Bg",
+                "tool": "background",
+                "place": [0.0, 0.0],
+                "image": {"global_in": 5, "global_out": 10}
+            },
+            {"name": "MediaOut1", "tool": "media_out", "place": [1.0, 0.0], "input": "Bg"}
+        ]
+    }))
+    .unwrap();
+    assert_eq!(
+        composed(&comp, (64.0, 64.0), (4, 4.0), &[]),
+        crate::place::Program::clear()
+    );
+    assert_eq!(
+        composed(&comp, (64.0, 64.0), (11, 11.0), &[]),
+        crate::place::Program::clear()
+    );
+    for frame in [5, 10] {
+        let p = composed(&comp, (64.0, 64.0), (frame, frame as f64), &[]);
+        assert!(p.stages.iter().any(|s| matches!(s.op, Op::Make(_, _))));
+    }
+}
+
+#[test]
+fn bitmap_mask_orders_input_picture_before_consumer_and_passes_register() {
+    let comp: Composition = serde_json::from_value(serde_json::json!({
+        "nodes": [
+            {"name": "Src", "tool": "background", "place": [0.0, 1.0], "top_left": [0.7, 0.0, 0.0, 1.0]},
+            {"name": "Bm", "tool": "bitmap", "place": [1.0, 1.0], "input": "Src", "channel": "red"},
+            {"name": "Noise", "tool": "fast_noise", "place": [2.0, 0.0], "detail_map": "Bm"},
+            {"name": "MediaOut1", "tool": "media_out", "place": [3.0, 0.0], "input": "Noise"}
+        ]
+    }))
+    .unwrap();
+    let program = composed(&comp, (64.0, 64.0), (0, 0.0), &[]);
+    let src_stage = program
+        .stages
+        .iter()
+        .position(|s| matches!(s.op, Op::Make(ref m, _) if matches!(**m, crate::place::Making::Background(_))))
+        .expect("src bg");
+    let map_merge = program
+        .stages
+        .iter()
+        .position(|s| matches!(&s.op, Op::Merge(m) if m.masks.shapes.iter().any(|sh| sh.bitmap.is_some())))
+        .expect("bitmap merge");
+    let noise_stage = program
+        .stages
+        .iter()
+        .position(
+            |s| matches!(s.op, Op::Make(ref m, _) if matches!(**m, crate::place::Making::Noise(_))),
+        )
+        .expect("noise");
+    assert!(src_stage < map_merge && map_merge < noise_stage);
+    let Op::Merge(m) = &program.stages[map_merge].op else {
+        panic!("merge");
+    };
+    assert_eq!(
+        m.masks.shapes[0].bitmap.unwrap().from,
+        Some(program.stages[src_stage].to)
+    );
+}
