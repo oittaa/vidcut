@@ -2309,6 +2309,19 @@ fn image_codes(i: Imaged) -> [f64; 2] {
     [edges, sampling]
 }
 
+fn image_fill_bytes(image: Imaged, unmasked: bool, within: [u32; 4]) -> Vec<u8> {
+    let [edges, sampling] = image_codes(image);
+    let mut bytes = float_bytes(&[edges, sampling, flag(unmasked), 0.0]);
+    bytes.extend(within.iter().flat_map(|v| v.to_le_bytes()));
+    bytes
+}
+
+fn soft_over_bytes(gain: f64, blend: f64, unmasked: bool, at: [u32; 4]) -> Vec<u8> {
+    let mut bytes = float_bytes(&[gain, blend, flag(unmasked), 0.0]);
+    bytes.extend(at.iter().flat_map(|v| v.to_le_bytes()));
+    bytes
+}
+
 struct SoftOutput {
     back: Option<Texture>,
     at: (u32, u32),
@@ -2363,15 +2376,16 @@ fn soft_composite_into(
                 region,
             );
             offset += u64::from(row) * u64::from(inked.height);
+            let [across, down, gain, blend] = inked.soft;
+            let unmasked =
+                inked.image.is_some_and(|(_, i)| !i.soft_fill) && (across > 0.0 || down > 0.0);
             let start = match (inked.image, colored) {
                 (Some((k, image)), Some(colored)) => {
                     let Some(picture) = pictures.get(k).copied().flatten() else {
                         continue;
                     };
-                    let [edges, sampling] = image_codes(image);
-                    let mut bytes = float_bytes(&[edges, sampling, 0.0, 0.0]);
                     let within = [0, 0, inked.width, inked.height];
-                    bytes.extend(within.iter().flat_map(|v| v.to_le_bytes()));
+                    let bytes = image_fill_bytes(image, unmasked, within);
                     let views = Views {
                         source: &sharp.view,
                         start: &sharp.view,
@@ -2385,7 +2399,6 @@ fn soft_composite_into(
                 }
                 _ => sharp,
             };
-            let [across, down, gain, blend] = inked.soft;
             let ways: Vec<(Pass, bool)> = (passes([across; 4]).into_iter())
                 .map(|p| (p, false))
                 .chain(passes([down; 4]).into_iter().map(|p| (p, true)))
@@ -2396,8 +2409,9 @@ fn soft_composite_into(
                 inked.width,
                 inked.height,
             ];
+            let blur_in = if unmasked { sharp } else { start };
             let blurred = match ways.is_empty() {
-                true => start,
+                true => blur_in,
                 false => {
                     drop(begin(
                         encoder,
@@ -2405,7 +2419,7 @@ fn soft_composite_into(
                         Some(wgpu::Color::TRANSPARENT),
                     ));
                     encoder.copy_texture_to_texture(
-                        start.texture.as_image_copy(),
+                        blur_in.texture.as_image_copy(),
                         pair[0].texture.as_image_copy(),
                         region,
                     );
@@ -2414,13 +2428,12 @@ fn soft_composite_into(
                     blurred_between(gpu, (&ways, BORDER_BLACK), none, between, encoder)
                 }
             };
-            let mut bytes = float_bytes(&[gain, blend, 0.0, 0.0]);
-            bytes.extend(at.iter().flat_map(|v| v.to_le_bytes()));
+            let bytes = soft_over_bytes(gain, blend, unmasked, at);
             let views = Views {
                 source: &blurred.view,
                 start: &start.view,
                 second: &back.view,
-                mask: &back.view,
+                mask: if unmasked { &sharp.view } else { &back.view },
                 cells: None,
             };
             let step = (&gpu.blur().soft_over, &bytes[..]);
@@ -4855,5 +4868,31 @@ mod tests {
         let got: [f32; 4] =
             std::array::from_fn(|i| f32::from_le_bytes(dst[4 * i..4 * i + 4].try_into().unwrap()));
         assert_eq!(got, [-0.25, 0.5, 1.5, 1.0]);
+    }
+
+    #[test]
+    fn image_fill_and_soft_over_bytes_pack_unmasked_flag() {
+        use crate::burn::Imaged;
+        use vidcut_core::model::{ImageEdges, ImageSampling, ShadingMapping};
+
+        let f = |b: &[u8], k: usize| f32::from_le_bytes(b[4 * k..4 * k + 4].try_into().unwrap());
+        let img = Imaged {
+            fit: ShadingMapping::MaintainAspect,
+            edges: ImageEdges::Wrap,
+            sampling: ImageSampling::Pixel,
+            soft_fill: false,
+        };
+        let off = super::image_fill_bytes(img, true, [0, 0, 64, 32]);
+        let on = super::image_fill_bytes(img, false, [0, 0, 64, 32]);
+        assert_eq!((f(&off, 2), f(&on, 2)), (1.0, 0.0));
+        let over_off = super::soft_over_bytes(2.0, 0.5, true, [10, 20, 64, 32]);
+        let over_on = super::soft_over_bytes(2.0, 0.5, false, [10, 20, 64, 32]);
+        assert_eq!(
+            (
+                [f(&over_off, 0), f(&over_off, 1), f(&over_off, 2)],
+                [f(&over_on, 0), f(&over_on, 1), f(&over_on, 2)],
+            ),
+            ([2.0, 0.5, 1.0], [2.0, 0.5, 0.0])
+        );
     }
 }

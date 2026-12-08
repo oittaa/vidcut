@@ -10953,6 +10953,10 @@ pub struct ShadingElement {
     /// fills the rest. It has no effect without softness. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub softness_blend: Option<f64>,
+    /// On, softness blurs the picture of an `image` element with its alpha.
+    /// Off, the sharp picture shows under the blurred alpha. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub softness_on_fill: bool,
     /// How far it moves, `[x, y]` in units of S × W, up, each from -1000000
     /// to 1000000. It turns and sizes with the text. Usual: `[0.05, -0.05]`
     /// for element 3, else `[0, 0]`.
