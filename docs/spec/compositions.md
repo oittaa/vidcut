@@ -181,7 +181,7 @@ The transform of the foreground (pp. 2213, 2218):
     - vidcut: Duplicate and Mirror on B act by the same rule.
     - vidcut: when the outer two of three chained Merges have Edges other than Canvas, the inner one draws its picture first.
   - vidcut: the background of A goes through the transform of B, with the filter and the Edges of B.
-  - vidcut: a picture with Flatten Transform on ends at the frame of its node ([todo](../todo/title-nodes.md)).
+  - vidcut: with Flatten Transform on, A draws the pixel box that B reads, keeping A's picture outside its frame.
   - vidcut: a node joins its transform only when each node that takes its picture moves it.
   - vidcut: a node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture.
   - vidcut: with a turn, the read through the joined transforms has the two steps below.
