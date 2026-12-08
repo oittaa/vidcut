@@ -453,6 +453,7 @@ impl Workspace {
             GuiPanel::Metadata => self.show_metadata_strip(true),
             GuiPanel::ClipInfo => self.open_clip_info(None),
             GuiPanel::ManageRenderCache => self.open_cache_manager(ctx),
+            GuiPanel::MediaStorage => self.open_media_storage(self.export_folder(), None),
             GuiPanel::Transform => self.show_picture_tool(PictureTool::Transform),
             GuiPanel::Crop => self.show_picture_tool(PictureTool::Crop),
             GuiPanel::DynamicZoom => self.show_picture_tool(PictureTool::DynamicZoom),
@@ -600,6 +601,15 @@ impl Workspace {
                 live::GuiChange::ShowStrokes(on) => self.effects_page.mask.hide_strokes = !on,
                 live::GuiChange::QueueJobs(jobs) => self.select_queue_jobs(jobs)?,
                 live::GuiChange::JobDetails(on) => self.export.job_details = on,
+                live::GuiChange::ShowAllProjects(on) => {
+                    self.export.show_all_projects = on;
+                    if on {
+                        self.export.refresh_wanted = true;
+                    }
+                }
+                live::GuiChange::ReviewBeforeUpload(on) => self.export.review_before_upload = on,
+                live::GuiChange::RefreshQueue => self.export.refresh_wanted = true,
+                live::GuiChange::RevealJob(job) => self.reveal_queue_job(&job)?,
                 live::GuiChange::Clips(on) => self.export.hide_clips = !on,
                 live::GuiChange::ClipLabel(label) => self.export.clip_label = label,
                 live::GuiChange::EditJob(job) => self.set_edit_job(job)?,
@@ -724,6 +734,7 @@ impl Workspace {
             GuiPanel::Metadata => self.show_metadata_strip(false),
             GuiPanel::ClipInfo => self.clip_info.open = false,
             GuiPanel::ManageRenderCache => self.cache_manager.open = false,
+            GuiPanel::MediaStorage => self.export.media_storage = None,
             GuiPanel::Transform | GuiPanel::Crop | GuiPanel::DynamicZoom => {
                 let tool = match panel {
                     GuiPanel::Crop => PictureTool::Crop,
@@ -833,6 +844,7 @@ impl Workspace {
             (GuiPanel::Metadata, self.metadata_strip),
             (GuiPanel::ClipInfo, self.clip_info.open),
             (GuiPanel::ManageRenderCache, self.cache_manager.open),
+            (GuiPanel::MediaStorage, self.export.media_storage.is_some()),
             (GuiPanel::Transform, tool == Some(PictureTool::Transform)),
             (GuiPanel::Crop, tool == Some(PictureTool::Crop)),
             (
@@ -956,6 +968,13 @@ impl Workspace {
             hidden_overlay: (self.timeline.picture_grab.hidden()).and_then(Overlay::panel),
             jobs: self.export.selected.clone(),
             job_details: self.export.job_details,
+            show_all_projects: self.export.show_all_projects,
+            review_before_upload: self.export.review_before_upload,
+            media_storage: self
+                .export
+                .media_storage
+                .as_ref()
+                .map(|m| m.selected.clone().unwrap_or_else(|| m.folder.clone())),
             clips: !self.export.hide_clips,
             clip_label: self.export.clip_label,
             edit_job: self.export.editing.clone(),

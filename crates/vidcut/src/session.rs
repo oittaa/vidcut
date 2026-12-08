@@ -215,6 +215,26 @@ pub fn run_with(
             dry_run: envelope.dry_run,
         })?),
         Request::PresetsDelete { name } => answer(export::delete_preset(name, envelope.dry_run)?),
+        Request::PresetsExport {
+            name,
+            path,
+            overwrite,
+        } => answer(export::export_preset(
+            name,
+            path,
+            *overwrite,
+            envelope.dry_run,
+        )?),
+        Request::PresetsImport {
+            path,
+            name,
+            overwrite,
+        } => answer(export::import_preset(
+            path,
+            name.as_deref(),
+            *overwrite,
+            envelope.dry_run,
+        )?),
         Request::LooksList { kind } => answer(list_looks(*kind)),
         Request::LutsList {} => {
             let folders = crate::preferences::load()?.luts.folders;
@@ -542,6 +562,7 @@ pub fn run_with(
             r
         }
         Request::ExportPlan(_)
+        | Request::RenderList { all_projects: true }
         | Request::FrameRender { .. }
         | Request::FrameScope { .. }
         | Request::StoryboardRender { .. }
@@ -839,6 +860,7 @@ pub fn render(
                 Ok(())
             })?
         }
+        Request::RenderList { all_projects: true } => answer(crate::queue::list_all(project, path)),
         Request::FrameRender {
             at,
             out,

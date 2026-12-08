@@ -6237,9 +6237,14 @@ pub enum Request {
         export: ExportParams,
     },
     /// The jobs of the render queue, from the top: the `id`, `timeline`,
-    /// `export` and `status` of each.
+    /// `export` and `status` of each. With `all_projects`, also lists queued
+    /// jobs from other known projects.
     #[serde(rename = "render.list")]
-    RenderList {},
+    RenderList {
+        /// Include render queue jobs from other known projects.
+        #[serde(default)]
+        all_projects: bool,
+    },
     /// Render jobs of the render queue, one after the other from the top.
     /// Each render is a job of `jobs.*`. Its result becomes the `status` of
     /// its queue job. With a running GUI, it returns at once with `started`:
@@ -6388,6 +6393,32 @@ pub enum Request {
     /// Delete a user preset.
     #[serde(rename = "presets.delete")]
     PresetsDelete { name: String },
+    /// Export a render preset (built-in or user) to a TOML file. Refuses an
+    /// existing file unless `overwrite` is set.
+    #[serde(rename = "presets.export")]
+    PresetsExport {
+        /// Preset name, as `presets.list` gives it.
+        name: String,
+        /// Destination `.toml` file path.
+        path: PathBuf,
+        /// Replace an existing file at `path`.
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Import a render preset from a TOML file (as `presets.export` writes it)
+    /// into the user presets folder.
+    #[serde(rename = "presets.import")]
+    PresetsImport {
+        /// Source `.toml` file path.
+        path: PathBuf,
+        /// Override the preset name. Left out, uses the file's `name` field or
+        /// its file stem.
+        #[serde(default)]
+        name: Option<String>,
+        /// Replace a user preset of that name (or shadow a built-in one).
+        #[serde(default)]
+        overwrite: bool,
+    },
     /// Looks: named styles for subtitle tracks and titles, built in and
     /// yours, `kind`'s only if given. A look file that can't be read is left
     /// out and listed in `refused` with why.
@@ -7464,6 +7495,20 @@ pub enum Request {
         /// out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         edit_job: Option<String>,
+        /// Show render queue jobs from all known projects on the `export`
+        /// page. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        show_all_projects: Option<bool>,
+        /// Pause completed render queue jobs for review before upload. Left
+        /// out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        review_before_upload: Option<bool>,
+        /// Reload the render queue and other projects' queues from disk.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refresh_queue: Option<bool>,
+        /// Open Media Storage at this render queue job's output (`r1`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reveal_job: Option<String>,
         /// The current color group of the `color` page (`cg1`). Add into
         /// Current Group puts clips in it. A move of the playhead onto a
         /// clip of another group makes that group current. Left out, it

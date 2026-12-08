@@ -150,3 +150,147 @@ pub fn status(result: &Result<vidcut_core::Response>, seconds: f64) -> RenderSta
         },
     }
 }
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ProjectQueue {
+    pub project: PathBuf,
+    pub name: String,
+    pub timelines: std::collections::HashMap<String, String>,
+    pub jobs: Vec<vidcut_core::model::RenderJob>,
+}
+
+fn project_label(path: &Path) -> String {
+    path.file_stem()
+        .map_or_else(|| "project".into(), |s| s.to_string_lossy().into_owned())
+}
+
+fn timeline_names(p: &Project) -> std::collections::HashMap<String, String> {
+    p.timelines
+        .iter()
+        .map(|t| (t.id.clone(), t.name.clone()))
+        .collect()
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    vidcut_core::dirs::canonical(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn candidate_projects(current: &Path) -> Vec<PathBuf> {
+    let mut out = crate::render_caches::known_projects();
+    if let Ok(text) = std::fs::read_to_string(crate::paths::state_dir().join("recent.json"))
+        && let Ok(recent) = serde_json::from_str::<Vec<PathBuf>>(&text)
+    {
+        out.extend(recent);
+    }
+    if let Some(dir) = current.parent()
+        && let Ok(entries) = std::fs::read_dir(dir)
+    {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file()
+                && p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("vidcut"))
+            {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+pub fn all_project_queues(
+    current: &Project,
+    current_path: &Path,
+    others: &[PathBuf],
+) -> Vec<ProjectQueue> {
+    let cur_key = canonical(current_path);
+    let mut seen = vec![cur_key.clone()];
+    let mut queues = vec![ProjectQueue {
+        project: cur_key,
+        name: project_label(current_path),
+        timelines: timeline_names(current),
+        jobs: current.queue.clone(),
+    }];
+    let mut extra = Vec::new();
+    for path in others {
+        if !path.is_file() {
+            continue;
+        }
+        let key = canonical(path);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key.clone());
+        let Ok(store) = vidcut_core::Store::open(path) else {
+            continue;
+        };
+        let Ok(editor) = store.load_project() else {
+            continue;
+        };
+        let proj = editor.project();
+        if proj.queue.is_empty() {
+            continue;
+        }
+        extra.push(ProjectQueue {
+            project: key,
+            name: project_label(path),
+            timelines: timeline_names(proj),
+            jobs: proj.queue.clone(),
+        });
+    }
+    extra.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.project.cmp(&b.project)));
+    queues.extend(extra);
+    queues
+}
+
+pub fn list_all(current: &Project, current_path: &Path) -> Value {
+    let others = candidate_projects(current_path);
+    let projects = all_project_queues(current, current_path, &others);
+    json!({
+        "jobs": current.queue,
+        "projects": projects,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_core::model::RenderJob;
+
+    fn job(id: &str, out: &str) -> RenderJob {
+        RenderJob {
+            id: id.into(),
+            name: None,
+            timeline: "t1".into(),
+            export: serde_json::from_value(json!({ "output": out })).unwrap(),
+            status: None,
+        }
+    }
+
+    #[test]
+    fn all_project_queues_lists_current_first_then_other_projects_with_jobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let a_path = dir.path().join("alpha.vidcut");
+        let b_path = dir.path().join("beta.vidcut");
+        let empty_path = dir.path().join("empty.vidcut");
+
+        let mut a = Project::new(Default::default());
+        a.queue.push(job("r1", "alpha.mp4"));
+        vidcut_core::Store::create(&a_path, &a).unwrap();
+
+        let mut b = Project::new(Default::default());
+        b.queue.push(job("r1", "beta.mp4"));
+        vidcut_core::Store::create(&b_path, &b).unwrap();
+
+        let empty = Project::new(Default::default());
+        vidcut_core::Store::create(&empty_path, &empty).unwrap();
+
+        let listed = all_project_queues(&a, &a_path, &[a_path.clone(), b_path.clone(), empty_path]);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].name, "alpha");
+        assert_eq!(listed[0].jobs[0].export.output, PathBuf::from("alpha.mp4"));
+        assert_eq!(listed[1].name, "beta");
+        assert_eq!(listed[1].jobs[0].export.output, PathBuf::from("beta.mp4"));
+    }
+}

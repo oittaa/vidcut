@@ -2266,6 +2266,8 @@ mod tests {
                 start_time: 0.0,
                 video: Some(VideoInfo {
                     codec: "h264".into(),
+                    profile: None,
+                    level: None,
                     width: 320,
                     height: 180,
                     sar: [1, 1],

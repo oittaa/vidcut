@@ -2010,6 +2010,19 @@ fn draw_with(
     let titles = subtitles
         .shown_at(config.fps, config.size, config.timeline_height, ready.j)
         .0;
+    let split = !titles.is_empty() && drawer.has_clean_more();
+    let mut more: Vec<Option<frame::Video>> = vec![None; drawer.more_len()];
+    if split {
+        drawer.draw_scene(
+            &ready.picture,
+            &[],
+            (&ready.placed, &ready.kernels, config.timeline),
+            config.size,
+        );
+        for (i, frame) in drawer.more_frames_matching(config.timeline, false)? {
+            more[i] = Some(frame);
+        }
+    }
     let mut out = drawer.frame(
         &ready.picture,
         &titles,
@@ -2017,7 +2030,15 @@ fn draw_with(
         config.size,
         (config.out.0, (config.timeline, config.out.1)),
     )?;
-    let mut more = drawer.more_frames(config.timeline)?;
+    for (i, frame) in drawer.more_frames_matching(config.timeline, true)? {
+        more[i] = Some(frame);
+    }
+    if !split {
+        for (i, frame) in drawer.more_frames_matching(config.timeline, false)? {
+            more[i] = Some(frame);
+        }
+    }
+    let mut more: Vec<frame::Video> = more.into_iter().map(|f| f.expect("drawn")).collect();
     let (like, light) = (ready.dolby_vision.as_ref(), ready.light.as_ref());
     dress(&mut out, config.kept, like, light)?;
     for (f, &dynamic) in more.iter_mut().zip(&config.more_kept) {
@@ -2059,6 +2080,7 @@ pub(crate) struct MoreOut {
     pub(crate) alpha: Option<AlphaOut>,
     pub(crate) handoff: Option<Handoff>,
     pub(crate) dynamic: crate::hdr::Dynamic,
+    pub(crate) burn_in: bool,
 }
 
 struct DrawnMore {
@@ -2067,6 +2089,7 @@ struct DrawnMore {
     encoder: Option<Handoff>,
     writing: crate::screen::Writing,
     through_memory: Option<String>,
+    burn_in: bool,
 }
 
 pub(crate) enum Handoff {
@@ -2137,8 +2160,30 @@ impl Drawer {
                 encoder: m.handoff,
                 writing: crate::screen::Writing::new(m.alpha, m.written),
                 through_memory: None,
+                burn_in: m.burn_in,
             })
             .collect();
+    }
+
+    pub(crate) fn has_clean_more(&self) -> bool {
+        self.more.iter().any(|m| !m.burn_in)
+    }
+
+    pub(crate) fn more_len(&self) -> usize {
+        self.more.len()
+    }
+
+    pub(crate) fn draw_scene(
+        &mut self,
+        picture: &std::sync::Arc<crate::player::Picture>,
+        titles: &[crate::player::TitleOver],
+        layers: crate::screen::Layers<'_>,
+        (w, h): (u32, u32),
+    ) {
+        let clock = Instant::now();
+        self.screen
+            .draw_pending(&self.on.gpu, Some(picture), titles, layers, w, h);
+        self.spent.0 += clock.elapsed();
     }
 
     pub(crate) fn keeps(&self) -> crate::hw::GpuPictures {
@@ -2192,22 +2237,31 @@ impl Drawer {
         to.made(&self.on.gpu, &mut self.screen, pixel, colors)
     }
 
-    pub(crate) fn more_frames(&mut self, timeline: TimelineSpace) -> Result<Vec<frame::Video>> {
+    pub(crate) fn more_frames_matching(
+        &mut self,
+        timeline: TimelineSpace,
+        burn_in: bool,
+    ) -> Result<Vec<(usize, frame::Video)>> {
         let clock = Instant::now();
         let (gpu, screen, defer_memory) = (&self.on.gpu, &mut self.screen, self.defer_memory);
-        let out = (self.more.iter_mut())
-            .map(|m| {
-                let to = Planes {
-                    writing: Some(&mut m.writing),
-                    encoder: m.encoder.as_ref(),
-                    defer_memory,
-                    through_memory: &mut m.through_memory,
-                };
-                to.made(gpu, screen, m.pixel, (timeline, m.target))
-            })
-            .collect();
+        let mut out = Vec::new();
+        for (i, m) in self.more.iter_mut().enumerate() {
+            if m.burn_in != burn_in {
+                continue;
+            }
+            let to = Planes {
+                writing: Some(&mut m.writing),
+                encoder: m.encoder.as_ref(),
+                defer_memory,
+                through_memory: &mut m.through_memory,
+            };
+            out.push((i, to.made(gpu, screen, m.pixel, (timeline, m.target))?));
+        }
+        if !out.is_empty() {
+            screen.flush_pending(gpu);
+        }
         self.spent.1 += clock.elapsed();
-        out
+        Ok(out)
     }
 
     pub(crate) fn more_through_memory(&self) -> Vec<Option<String>> {

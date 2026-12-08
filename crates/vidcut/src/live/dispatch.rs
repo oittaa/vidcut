@@ -835,6 +835,10 @@ impl Live {
                 clips,
                 clip_label,
                 edit_job,
+                show_all_projects,
+                review_before_upload,
+                refresh_queue,
+                reveal_job,
                 group,
             } => {
                 let mut changes: Vec<GuiChange> = (grade.map(GuiChange::Grade).into_iter())
@@ -853,6 +857,13 @@ impl Live {
                     .chain(show_strokes.map(GuiChange::ShowStrokes))
                     .chain(jobs.map(GuiChange::QueueJobs))
                     .chain(job_details.map(GuiChange::JobDetails))
+                    .chain(show_all_projects.map(GuiChange::ShowAllProjects))
+                    .chain(review_before_upload.map(GuiChange::ReviewBeforeUpload))
+                    .chain(
+                        refresh_queue
+                            .filter(|&on| on)
+                            .map(|_| GuiChange::RefreshQueue),
+                    )
                     .chain(clips.map(GuiChange::Clips))
                     .chain(clip_label.map(GuiChange::ClipLabel))
                     .chain(group.map(GuiChange::ColorGroup))
@@ -860,6 +871,9 @@ impl Live {
                 changes.push(GuiChange::Page(page));
                 if let Some(job) = edit_job {
                     changes.push(GuiChange::EditJob(Some(job).filter(|j| !j.is_empty())));
+                }
+                if let Some(job) = reveal_job {
+                    changes.push(GuiChange::RevealJob(job));
                 }
                 self.gui_change(changes, |s| json!(s))
             }
@@ -1140,6 +1154,7 @@ impl Live {
             },
             Request::ExportStart(_)
             | Request::ExportPlan(_)
+            | Request::RenderList { all_projects: true }
             | Request::FrameRender { .. }
             | Request::FrameScope { .. }
             | Request::StoryboardRender { .. }

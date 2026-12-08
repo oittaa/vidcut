@@ -467,8 +467,12 @@
   - On the Cut page, I and O switch Entire Timeline to In/Out Range, in one undo step with the mark.
   - On the Cut page, Alt+X with In/Out Range sets Entire Timeline, which clears the marks.
   - After a render of the open timeline, the playhead goes to the first frame of the range that the job rendered.
+  - The Render Settings show Estimated File Size above Add to Render Queue. It shows `0.00 MB` when the range or filter leaves no clips.
+  - `export.plan` returns `estimated_bytes` on each output, on each additional output, and as a total.
+  - The Render Settings `...` menu has Save As New Preset, Update Current Preset, Import Preset, Export Preset, Delete Preset and Create Additional Video Output.
+  - `presets.export` writes a preset to a `.toml` file. `presets.import` validates a `.toml` preset file and saves it as a user preset.
   - The Render Settings also show the live plan and the export as a shell command.
-  - The queue is `render.add`, `render.update`, `render.start`, `render.remove`, `render.move`, `render.rename`, `render.clear` and `render.clear_status`. The project file keeps it.
+  - The queue is `render.add`, `render.update`, `render.list`, `render.start`, `render.remove`, `render.move`, `render.rename`, `render.clear` and `render.clear_status`. The project file keeps it.
   - Each change of the queue is an undo step. These are Add, Update Job, the X, a drag, a new name, Clear Rendered, Clear All and Clear Status.
   - The status that a render records is not an undo step.
   - On the page, Undo, Redo, History and Ctrl+Z work.
@@ -490,7 +494,12 @@
   - Update Job changes the edited job, then edits the other job. Discard Changes edits the other job. Cancel keeps the edit.
   - While jobs render, the pencils are greyed, and `edit_job` refuses a job. A job that is removed, or that starts to render, is not edited.
   - Before the Render Settings are ready, `edit_job` waits for them. A switch to another page ends the wait.
-  - The right-click menu has no Reveal in Media Storage.
+  - The Render Queue `...` menu has Show All Projects, Refresh, Show Job Details, Review Before Upload, Clear Rendered and Clear All.
+    - Show All Projects reads saved queues from other known projects on disk (`render.list` with `all_projects`, `gui.page` with `show_all_projects`).
+    - Refresh reloads the render queue, other projects' queues and the current plan (`gui.page` with `refresh_queue`).
+    - Review Before Upload opens a review window when a render queue job completes (`gui.page` with `review_before_upload`).
+  - The right-click menu of a job has Reveal in Media Storage, Open File Location and Clear Render Status.
+    - Reveal in Media Storage opens the Media Storage browser at the output folder with the file selected (`gui.page` with `reveal_job`, `gui.show` with `media_storage`).
   - With Individual clips, the Video tab adds Render Timeline Effects (`timeline_effects`) and Render at Source Resolution (`source_resolution`).
     - `timeline_effects` bakes overlapping adjustment clips, titles and generators on enabled video tracks above the clip. Timeline grades and the output LUT follow Enable Flat Pass.
     - `source_resolution` renders each clip at its source display size, with Edit Sizing inside that frame, and ignores custom output width and height.
@@ -531,15 +540,15 @@
   - `start_tc` overrides the timeline start timecode for single-clip timecodes and image-sequence frame counts. An In/Out range adds its offset from the timeline start.
   - Render Speed limits the export to that number of frames in each second. Maximum gives no limit. The menu has the numbers of the Deliver page.
   - `render_speed` of the settings takes each number from 1. Left out, it is Maximum.
-  - `more_outputs` of `render.add`, `render.update`, `export.start` and `export.plan` holds the additional outputs. Each has `container`, `codec`, `encoder`, `profile` and `folder`.
+  - `more_outputs` of `render.add`, `render.update`, `export.start` and `export.plan` holds the additional outputs. Each has `container`, `codec`, `encoder`, `profile`, `folder` and `data_burn_in`.
   - The Render Settings have the menu item, the tabs and the rows of the Deliver page. The pencil of a job loads its additional outputs.
-  - An additional output has no Data burn-in row ([gaps](../todo/gaps.md)).
+  - Each additional output has a Data Burn-In row: `Same as Project` (`same_as_project`, default) or `None` (`none`).
   - Type shows for ProRes. It also shows for DNxHR, TIFF and OpenEXR, the other formats with fixed profiles.
   - With additional outputs, the Format menu of tab 1 has only the formats that hold video. The Preset menu greys the presets with no video.
   - An additional output gets the audio of output 1 when its format takes that codec, else no audio.
   - An additional output gets the `quality` of output 1. With a `bitrate` on output 1, it gets no bit rate.
   - Its codec then gives its default quality.
-  - An additional output gets the subtitle streams of output 1. Burned-in subtitles are in the picture of each output.
+  - An additional output gets the subtitle streams of output 1. With `data_burn_in` set to `none`, it omits burned-in subtitles from its picture.
   - `render.add`, `render.update` and `export.start` refuse two outputs with the same path. `export.plan` gives the note `written_twice`.
   - The text of the prompt has no "Please".
   - Additional outputs refuse Individual clips, two runs of the encoder and `video.bypass_reencode`.
@@ -555,7 +564,7 @@
   - A change of the grade makes the picture again. A compound clip has no picture.
   - Under each picture is the codec of the clip, its name, or the version of its grade ([§8.36](color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
     - A double-click on that text changes it for all clips. `clip_label` of `gui.page` sets it.
-  - The codec is the one that the media pool shows. A compound clip shows "Compound Clip".
+  - The codec shows the formatted display name with profile and level, such as "H.264 High L4.0", "Apple ProRes 422" or "EXR". A compound clip shows "Compound Clip".
   - The clip at the playhead has an orange outline. Of two clips there, the clip of the top track has it.
   - The text under the clip at the playhead is white. The text under the other clips is grey.
   - The clip at the playhead is always selected. Other clips are selected with it.

@@ -44,6 +44,9 @@ flowchart TD
   - The GUI applies it with `PresetInfo::on` before the Export page loads a preset. Why: the form shows the size that the file gets.
   - A preset's name is any text that is not empty. The file holds the name.
   - The file name is the preset's name when that name is short, lowercase ASCII and safe on each system (`user_preset_path`). Otherwise it is a digest of the name. Why: two names that differ only in case stay two files.
+  - `export::export_preset` writes any preset to a TOML file. `export::import_preset` parses and validates a TOML file (`read_preset_file`) and saves it as a user preset.
+  - `estimated_size_bytes` estimates output bytes from codec, bitrate or quality, dimensions, frame rate, audio tracks and container overhead. `format_file_size` formats bytes as MB or GB.
+  - `VideoInfo::codec_display` (`format_codec_display`) formats probed `VideoInfo.profile` and `VideoInfo.level` into names such as "H.264 High L4.0" and "Apple ProRes 422".
 - **Range:** the range given, else In to Out when both marks are set, else the whole timeline ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
 - **Plans:** `render::flatten` over the range. With `per_clip`, one `render::flatten_clip_with` for each clip.
   - `render::flatten_clip_with` takes `ClipExport`. With `source_resolution`, it calls `Project::set_open_size` with the media display size. With `timeline_effects`, it keeps overlapping adjustment clips, titles and generators on enabled tracks above the clip.
@@ -280,7 +283,7 @@ One render writes all outputs:
   - Each has its own hardware frames (`Handoff`). Why: two encoders cannot share one frames pool.
   - An additional output encodes in one pass. `encode` refuses additional outputs when output 1 encodes two runs.
 - `VideoFrames::also` gives the `MoreOut` of each additional output to the `Drawer`. The picture is drawn once.
-- `Drawer::more_frames` then calls `Screen::encoded_in` once for each additional output, with its pixel format, its HDR target, its written size and its sink.
+- `Drawer::more_frames_matching` then calls `Screen::encoded_in` once for each additional output, with its pixel format, its HDR target, its written size and its sink.
   - Each output has its own `Writing`: the alpha layout, the written size, the scaled picture and the `Encoded` buffers.
   - Why: the buffers of one output are not made again for each frame of another output.
 - `VideoFrames` keeps the dynamic metadata of all outputs. `dress` gives each frame only the HDR10+ and Dolby Vision of its own output.
@@ -739,7 +742,9 @@ Voice Isolation:
   - The presets of one `family` are one item. The first of them with `quick_export` gives the item, and its Resolution menu lists all of them.
 - The Export page ([spec §10.1](../spec/export.md#101-export-page-pp-41034132)) draws its panels in `export_page_ui`.
   - The render settings (`Render`) start from a preset. They send the changes as `set` overrides, with per-clip names and `overwrite`.
-  - `Render::more` holds the additional outputs, and `Render::output_tab` the open tab. `more_tab` draws the rows of an additional output.
+  - `Render::more` holds the additional outputs, and `Render::output_tab` the open tab. `more_tab` draws the rows of an additional output, including `DataBurnIn`.
+  - When burned-in subtitles are active and an additional output sets `DataBurnIn::None`, `draw_with` draws a clean pass for `Drawer::more_frames_matching` before the burned-in pass.
+  - `PresetTransfer` handles asynchronous preset update, import and export dialogs on the Export page.
   - The plan on the page counts and lists the files of all outputs, with the additional outputs after their output.
   - The default type of ProRes, DNxHR, TIFF and OpenEXR comes from `VideoCodec::fixed_profile`, not from the plan. Why: the label stays the same while a plan runs or fails. The encoders use the same default (`VideoSettings::named_profile`).
   - Before Add or Update Job, `start_render` checks the paths with `written_twice_in`. Two equal paths show the prompt `ask_duplicate_paths`, and nothing is sent.
@@ -778,6 +783,8 @@ Voice Isolation:
 The render queue:
 
 - `Project.queue` holds the jobs (`RenderJob`) in the project file. Thus a job and its status stay after a quit.
+- `queue::list_all` and `queue::all_project_queues` scan known projects (`render_caches::known_projects`), recent projects and sibling `.vidcut` files for Show All Projects (`ProjectQueue`).
+- `ReviewJob` tracks completed queue jobs when `ExportUi.review_before_upload` is on. `MediaStorage` browses a job's output folder for Reveal in Media Storage.
 - `render.add` keeps the open timeline and the export params of the job (`ops::render::add`). It fixes the range in frames. Why: a later change of the marks does not change a job.
   - With `per_clip`, it also changes `clip_filter` into the `clips` that meet it. Why: a later change of a clip does not change a job.
 - `render.update` gives a job new export params in the same way (`ops::render::update`). `Live` and the headless session check its files as they check those of `render.add`.

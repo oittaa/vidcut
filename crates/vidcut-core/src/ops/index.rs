@@ -395,7 +395,7 @@ fn clip_row(p: &Project, t: &Track, c: &Clip) -> IndexRow {
         let (lo, hi) = c.shown();
         let video = m.info.video.as_ref();
         let length = p.clip_frames(m);
-        let codec = video.map(|v| v.codec.clone()).unwrap_or_default();
+        let codec = video.map(|v| v.codec_display()).unwrap_or_default();
         let resolution = (t.kind == TrackKind::Video)
             .then(|| video.map(|v| format!("{}x{}", v.width, v.height)))
             .flatten()

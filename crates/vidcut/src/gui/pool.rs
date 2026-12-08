@@ -2097,7 +2097,7 @@ impl Workspace {
                     ui.label(text);
                 }
                 None => {
-                    ui.label(video.map_or("-", |v| v.codec.as_str()));
+                    ui.label(video.map_or_else(|| "-".to_string(), |v| v.codec_display()));
                 }
             },
             6 => {
