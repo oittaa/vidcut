@@ -14163,6 +14163,7 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
         automation_on_stop,
         use_proxies,
         timeline_colors,
+        output_colors,
         scaling,
         retime,
         upscaler,

@@ -410,6 +410,9 @@ impl Workspace {
             GuiPanel::Jobs => self.export.show_jobs = true,
             GuiPanel::Mixer => self.show_mixer = true,
             GuiPanel::BusFormat => self.open_bus_format(),
+            GuiPanel::BusAssign => {
+                let _ = self.open_bus_assign();
+            }
             GuiPanel::KeyframeTray => self.key_tray = true,
             GuiPanel::Preferences => self.open_preferences(ctx),
             GuiPanel::KeyboardCustomization => self.preferences.keys_open = true,
@@ -465,6 +468,7 @@ impl Workspace {
             GuiPanel::Equalizer
             | GuiPanel::Dynamics
             | GuiPanel::PathSettings
+            | GuiPanel::BusSends
             | GuiPanel::Pan
             | GuiPanel::DialogueLeveler
             | GuiPanel::Insert
@@ -543,10 +547,12 @@ impl Workspace {
                 live::GuiChange::Workspace(s) => self.set_screens(s, ctx)?,
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
+                live::GuiChange::Show(GuiPanel::BusAssign) => self.open_bus_assign()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
                 live::GuiChange::Equalizer(track) => self.open_track_equalizer(&track)?,
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
                 live::GuiChange::PathSettings(track) => self.open_path_settings(&track)?,
+                live::GuiChange::BusSends(track) => self.open_bus_sends(&track)?,
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
                 live::GuiChange::Insert(track, n, native) => self.open_insert(&track, n, native)?,
@@ -663,6 +669,7 @@ impl Workspace {
             GuiPanel::Jobs => self.export.show_jobs = false,
             GuiPanel::Mixer => self.show_mixer = false,
             GuiPanel::BusFormat => self.mixer.bus_format = None,
+            GuiPanel::BusAssign => self.close_bus_assign(),
             GuiPanel::KeyframeTray => self.key_tray = false,
             GuiPanel::Preferences => self.preferences.open = false,
             GuiPanel::KeyboardCustomization => self.preferences.keys_open = false,
@@ -725,6 +732,7 @@ impl Workspace {
             GuiPanel::Equalizer => self.close_track_equalizer(),
             GuiPanel::Dynamics => self.close_track_dynamics(),
             GuiPanel::PathSettings => self.close_path_settings(),
+            GuiPanel::BusSends => self.close_bus_sends(),
             GuiPanel::Pan => self.close_track_pan(),
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
             GuiPanel::Insert => self.close_insert(),
@@ -765,6 +773,7 @@ impl Workspace {
             (GuiPanel::Jobs, self.export.show_jobs),
             (GuiPanel::Mixer, audio.map_or(self.show_mixer, |a| a.mixer)),
             (GuiPanel::BusFormat, self.mixer.bus_format.is_some()),
+            (GuiPanel::BusAssign, self.bus_assign_open()),
             (GuiPanel::KeyframeTray, self.key_tray),
             (GuiPanel::Preferences, self.preferences.open),
             (GuiPanel::KeyboardCustomization, self.preferences.keys_open),
@@ -833,6 +842,7 @@ impl Workspace {
             (GuiPanel::Equalizer, self.track_equalizer_open()),
             (GuiPanel::Dynamics, self.track_dynamics_open()),
             (GuiPanel::PathSettings, self.path_settings_open()),
+            (GuiPanel::BusSends, self.bus_sends_open()),
             (GuiPanel::Pan, self.track_pan_open()),
             (GuiPanel::DialogueLeveler, self.track_leveler_open()),
             (GuiPanel::Insert, self.insert_open()),
@@ -2603,6 +2613,9 @@ impl Workspace {
         {
             self.toggle_duck(&track);
         }
+        if fired.pressed(Action::BusAssign) {
+            let _ = self.open_bus_assign();
+        }
         if fired.pressed(Action::PictureOff) && !self.snap.selection.clips.is_empty() {
             let enabled = self
                 .project()
@@ -3166,6 +3179,8 @@ impl Workspace {
         self.ducking_windows(&ctx);
         self.track_dynamics_window(&ctx);
         self.path_settings_window(&ctx);
+        self.bus_assign_window(&ctx);
+        self.bus_sends_window(&ctx);
         self.track_equalizer_window(&ctx);
         self.track_pan_window(&ctx);
         self.track_leveler_window(&ctx);

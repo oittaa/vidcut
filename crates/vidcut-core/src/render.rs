@@ -10,10 +10,10 @@ use crate::error::{Error, Result};
 use crate::generators::{Axis, Pattern};
 use crate::model::{
     AlphaMode, BusSend, Chart, Clip, ClipCache, ClipRetime, ClipScaling, ColorSpace, CompositeMode,
-    Compound, DuckDetect, Generator, Grade, GradeWindow, Gradient, Keyframe, Media, MediaUpscale,
-    Node, PathFollow, Picture, PictureTransition, Project, PushPreset, Retime, Section, Settings,
-    SlidePreset, SmoothMode, TimelineColors, TimelineSpace, Title, Tool, Track, TrackFormat,
-    TrackKind, Transition, Upscale, VcaLevel, WindowTrack,
+    Compound, DuckDetect, Generator, Grade, GradeWindow, Gradient, Hdr, Keyframe, Media,
+    MediaUpscale, Node, PathFollow, Picture, PictureTransition, Project, PushPreset, Retime,
+    Section, Settings, SlidePreset, SmoothMode, TimelineColors, TimelineSpace, Title, Tool, Track,
+    TrackFormat, TrackKind, Transition, Upscale, VcaLevel, WindowTrack,
 };
 use crate::motion::{FollowPose, FollowedPath};
 use crate::otio::transitions;
@@ -62,6 +62,10 @@ pub struct RenderPlan {
     /// (decision D50). Left out in SDR.
     #[serde(default, skip_serializing_if = "TimelineSpace::is_sdr")]
     pub colors: TimelineSpace,
+    /// The output color space of exports, when it differs from the timeline.
+    /// Left out when exports follow the timeline color space.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_colors: Option<TimelineSpace>,
     /// The `.cube`, `.vlt`, `.clf` or `.xml` file that the whole frame goes
     /// through after its subtitles, before the output's colors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,11 +85,20 @@ pub struct RenderPlan {
 pub fn timeline_colors(p: &Project) -> TimelineSpace {
     match p.timeline_colors() {
         TimelineColors::Sdr => TimelineSpace::Sdr,
+        TimelineColors::P3D65 => TimelineSpace::P3D65,
+        TimelineColors::P3D65Gamma24 => TimelineSpace::P3D65Gamma24,
+        TimelineColors::P3Dci => TimelineSpace::P3Dci,
+        TimelineColors::P3D60 => TimelineSpace::P3D60,
+        TimelineColors::Rec2020 => TimelineSpace::Rec2020,
         TimelineColors::Pq => TimelineSpace::Pq,
         TimelineColors::Hlg => TimelineSpace::Hlg,
         TimelineColors::DaVinciWideGamut => TimelineSpace::DaVinciWideGamut,
         TimelineColors::Auto => auto_colors(p),
     }
+}
+
+pub fn output_colors(p: &Project) -> Option<TimelineSpace> {
+    p.output_colors().space()
 }
 
 fn may_be_hdr(p: &Project) -> bool {
@@ -2893,6 +2906,20 @@ impl RenderPlan {
         self.fps.frame_to_sample(self.frames, self.sample_rate)
     }
 
+    pub fn output_space(&self, hdr: Option<Hdr>) -> TimelineSpace {
+        match hdr {
+            Some(h) => TimelineSpace::from_hdr(Some(h)),
+            None => {
+                let target = self.output_colors.unwrap_or(self.colors);
+                if target.is_sdr_range() {
+                    target
+                } else {
+                    TimelineSpace::Sdr
+                }
+            }
+        }
+    }
+
     pub fn force_highest_raw_quality(&mut self) {
         for piece in &mut self.video {
             piece.force_highest_raw_quality();
@@ -4674,6 +4701,7 @@ pub fn flatten_video_in_colors(
             lead: 0,
             name: "timeline".into(),
             colors,
+            output_colors: output_colors(p),
             output_lut: s.output_lut.clone(),
             timeline_grade,
             fields: false,
@@ -4837,6 +4865,7 @@ fn plan_lanes(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec
             lead,
             name: "timeline".into(),
             colors: TimelineSpace::Sdr,
+            output_colors: output_colors(p),
             output_lut: s.output_lut.clone(),
             timeline_grade,
             fields: false,
@@ -6065,6 +6094,7 @@ fn alone(
     plan.buses.clear();
     plan.bus = 0;
     plan.colors = timeline_colors(p);
+    plan.output_colors = output_colors(p);
     Ok(plan)
 }
 
@@ -6130,6 +6160,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
         g.map_key_frames(|f| r.frame(f));
     }
     plan.colors = timeline_colors(p);
+    plan.output_colors = output_colors(p);
     plan.fields = fields;
     plan.name = c
         .name
@@ -6187,6 +6218,7 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
         .push(clip);
     let mut plan = flatten(&alone, a, b)?;
     plan.colors = timeline_colors(p);
+    plan.output_colors = output_colors(p);
     plan.timeline_grade = None;
     plan.name = crate::generators::name(generator).to_string();
     Ok(plan)
@@ -6474,6 +6506,7 @@ fn tape_plan(
         lead: 0,
         name: "tape".into(),
         colors: TimelineSpace::Sdr,
+        output_colors: None,
         output_lut: None,
         timeline_grade: None,
         fields: false,
@@ -6531,6 +6564,7 @@ pub fn places_sound(p: &Project, rows: &[crate::model::GroupRow]) -> Result<Rend
         lead: 0,
         name: "places".into(),
         colors: TimelineSpace::Sdr,
+        output_colors: None,
         output_lut: None,
         timeline_grade: None,
         fields: false,
@@ -7634,6 +7668,46 @@ mod tests {
         );
         let own = flatten(f.editor.project(), 0, 30).unwrap();
         assert_eq!(own.colors, TimelineSpace::DaVinciWideGamut);
+    }
+
+    #[test]
+    fn p3_and_rec2020_timeline_and_output_colors_round_trip() {
+        let mut f = fixture();
+        f.append("m1", 0, 30);
+        for (wire, space) in [
+            ("p3_d65", TimelineSpace::P3D65),
+            ("p3_d65_gamma24", TimelineSpace::P3D65Gamma24),
+            ("p3_dci", TimelineSpace::P3Dci),
+            ("p3_d60", TimelineSpace::P3D60),
+            ("rec2020", TimelineSpace::Rec2020),
+        ] {
+            req(&mut f, "project.set", json!({"timeline_colors": wire}));
+            let plan = flatten(f.editor.project(), 0, 30).unwrap();
+            assert_eq!(plan.colors, space);
+            assert_eq!(plan.output_colors, None);
+            assert_eq!(plan.output_space(None), space);
+            assert_eq!(serde_json::to_value(&plan).unwrap()["colors"], json!(wire));
+        }
+        req(
+            &mut f,
+            "project.set",
+            json!({"timeline_colors": "rec2020", "output_colors": "sdr"}),
+        );
+        let plan = flatten(f.editor.project(), 0, 30).unwrap();
+        assert_eq!(plan.colors, TimelineSpace::Rec2020);
+        assert_eq!(plan.output_colors, Some(TimelineSpace::Sdr));
+        assert_eq!(plan.output_space(None), TimelineSpace::Sdr);
+        assert_eq!(plan.output_space(Some(Hdr::Pq)), TimelineSpace::Pq);
+        let tid = f.editor.project().timelines[0].id.clone();
+        req(
+            &mut f,
+            "timeline.set",
+            json!({"timeline": tid, "own": {"timeline_colors": "sdr", "output_colors": "p3_dci"}}),
+        );
+        let own = flatten(f.editor.project(), 0, 30).unwrap();
+        assert_eq!(own.colors, TimelineSpace::Sdr);
+        assert_eq!(own.output_colors, Some(TimelineSpace::P3Dci));
+        assert_eq!(own.output_space(None), TimelineSpace::P3Dci);
     }
 
     #[test]

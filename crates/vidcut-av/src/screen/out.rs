@@ -314,15 +314,25 @@ fn params(layout: &Layout, plane: &Plane, (from, to): (TimelineSpace, TimelineSp
     let colors = crate::color::timeline_shader(from);
     let g = crate::color::output_gamut(from, to);
     let (kr, kb) = match to {
-        TimelineSpace::Pq | TimelineSpace::Hlg => (0.2627, 0.0593),
-        TimelineSpace::Sdr | TimelineSpace::DaVinciWideGamut => (0.2126, 0.0722),
+        TimelineSpace::Rec2020 | TimelineSpace::Pq | TimelineSpace::Hlg => (0.2627, 0.0593),
+        TimelineSpace::Sdr
+        | TimelineSpace::P3D65
+        | TimelineSpace::P3D65Gamma24
+        | TimelineSpace::P3Dci
+        | TimelineSpace::P3D60
+        | TimelineSpace::DaVinciWideGamut => (0.2126, 0.0722),
+    };
+    let encode_nits = if from.is_sdr_range() && to.hdr().is_some() {
+        vidcut_core::color_spaces::SDR_PEAK
+    } else {
+        crate::color::REFERENCE_WHITE
     };
     let floats: [[f64; 4]; 5] = [
         colors.tone,
         [g[0][0], g[0][1], g[0][2], 0.0],
         [g[1][0], g[1][1], g[1][2], 0.0],
         [g[2][0], g[2][1], g[2][2], 0.0],
-        [kr, kb, colors.linear_scale, 0.0],
+        [kr, kb, colors.linear_scale, encode_nits],
     ];
     let site = output_site(plane);
     let words: [[u32; 4]; 2] = [
@@ -334,13 +344,18 @@ fn params(layout: &Layout, plane: &Plane, (from, to): (TimelineSpace, TimelineSp
         ],
         [plane.kind, plane.sub.0, plane.sub.1, top_of(plane.format)],
     ];
+    let same = u32::from(from == to);
     floats
         .iter()
         .flatten()
         .flat_map(|v| (*v as f32).to_le_bytes())
         .chain(words.iter().flatten().flat_map(|v| v.to_le_bytes()))
         .chain(site.iter().flat_map(|v| (*v as f32).to_le_bytes()))
-        .chain([layout.alpha, 0, 0, 0].iter().flat_map(|v| v.to_le_bytes()))
+        .chain(
+            [layout.alpha, same, 0, 0]
+                .iter()
+                .flat_map(|v| v.to_le_bytes()),
+        )
         .collect()
 }
 
@@ -1459,5 +1474,159 @@ mod tests {
                 up_bytes: 0,
             }
         );
+    }
+
+    fn solid_float_picture(
+        left: [f32; 3],
+        right: [f32; 3],
+        space: vidcut_core::model::TimelineSpace,
+    ) -> std::sync::Arc<crate::player::Picture> {
+        let mut f = crate::ffmpeg::frame::Video::new(Pixel::RGBAF32LE, 4, 2);
+        let stride = f.stride(0);
+        for y in 0..2usize {
+            let row = &mut f.data_mut(0)[y * stride..y * stride + 64];
+            for x in 0..4usize {
+                let px = if x < 2 { left } else { right };
+                for (c, v) in [px[0], px[1], px[2], 1.0f32].into_iter().enumerate() {
+                    row[x * 16 + c * 4..x * 16 + c * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        crate::screen::held::tag(&mut f, space);
+        std::sync::Arc::new(
+            crate::player::Picture::new(f, 0, None, None)
+                .with_alpha_mode(vidcut_core::model::AlphaMode::Straight),
+        )
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_rec2020_timeline_cdl_to_rec709_output_preserves_unclamped_floats() {
+        use vidcut_core::model::{Grade, GradeTool, TimelineSpace};
+
+        crate::init();
+        let _lock = crate::screen::tests::offscreen_test_lock();
+        let gpu = crate::screen::offscreen().expect("offscreen GPU");
+        let mut screen = crate::screen::Screen::for_export();
+        let (src_rgb, super_rgb) = ([0.2f32, 0.95, 0.15], [1.1f32, 1.5, 1.8]);
+        let pic = solid_float_picture(src_rgb, super_rgb, TimelineSpace::Sdr);
+        let mut grade = Grade::usual([4.0, 2.0]);
+        if let GradeTool::Corrector(c) = &mut grade.nodes[0].tool {
+            c.gain = [1.15, 1.05, 0.9, 1.0];
+            c.lum_mix = 0.0;
+        }
+        let placed = [vec![vidcut_core::render::Placed {
+            clip: "c1".into(),
+            picture: vidcut_core::model::Picture {
+                grade: Some(grade),
+                ..Default::default()
+            },
+            mapped: None,
+            run: None,
+            source: 0,
+            frame: 0,
+            start: 0,
+            ready: true,
+            ramp: None,
+            crossing: false,
+            moving: None,
+            clock: Default::default(),
+            adjustment: false,
+            overlay: None,
+            mattes: Vec::new(),
+            follow: None,
+            effect_follows: Vec::new(),
+        }]];
+        screen.draw(
+            &gpu.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Rec2020),
+            4,
+            2,
+        );
+        let out = screen
+            .encoded(
+                &gpu.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Rec2020, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encode");
+        let read_px = |x: usize| -> [f32; 3] {
+            let row = &out.data(0)[x * 16..x * 16 + 12];
+            [
+                f32::from_le_bytes(row[0..4].try_into().unwrap()),
+                f32::from_le_bytes(row[4..8].try_into().unwrap()),
+                f32::from_le_bytes(row[8..12].try_into().unwrap()),
+            ]
+        };
+        for (x, want) in [
+            (0, [0.471_613f64, 0.993_240, -0.210_449]),
+            (2, [1.427_503f64, 1.563_606, 1.596_327]),
+        ] {
+            let got = read_px(x);
+            for c in 0..3 {
+                assert!(
+                    (f64::from(got[c]) - want[c]).abs() < 1e-4,
+                    "x={x} c={c} got={got:?} want={want:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_p3_dci_and_rec709_to_pq_match_exact_curves() {
+        use vidcut_core::model::TimelineSpace;
+
+        crate::init();
+        let _lock = crate::screen::tests::offscreen_test_lock();
+        let gpu = crate::screen::offscreen().expect("offscreen GPU");
+        let mut screen = crate::screen::Screen::for_export();
+        let run = |screen: &mut crate::screen::Screen,
+                   px: [f32; 3],
+                   tl: TimelineSpace,
+                   out_space: TimelineSpace| {
+            let pic = solid_float_picture(px, px, TimelineSpace::Sdr);
+            screen.draw(&gpu.gpu, Some(&pic), &[], (&[], &[], tl), 4, 2);
+            let out = screen
+                .encoded(
+                    &gpu.gpu,
+                    Pixel::RGBAF32LE,
+                    (tl, out_space),
+                    super::Sink::Memory,
+                )
+                .expect("encode");
+            let row = &out.data(0)[0..12];
+            [
+                f32::from_le_bytes(row[0..4].try_into().unwrap()),
+                f32::from_le_bytes(row[4..8].try_into().unwrap()),
+                f32::from_le_bytes(row[8..12].try_into().unwrap()),
+            ]
+        };
+        let dci = run(
+            &mut screen,
+            [0.5, 0.5, 0.5],
+            TimelineSpace::P3Dci,
+            TimelineSpace::P3Dci,
+        );
+        let pq_w = run(
+            &mut screen,
+            [1.0, 1.0, 1.0],
+            TimelineSpace::Sdr,
+            TimelineSpace::Pq,
+        );
+        let pq_m = run(
+            &mut screen,
+            [0.5, 0.5, 0.5],
+            TimelineSpace::Sdr,
+            TimelineSpace::Pq,
+        );
+        for c in 0..3 {
+            assert!((f64::from(dci[c]) - 0.527_383).abs() < 1e-4, "{dci:?}");
+            assert!((f64::from(pq_w[c]) - 0.508_078).abs() < 1e-4, "{pq_w:?}");
+            assert!((f64::from(pq_m[c]) - 0.352_352).abs() < 1e-4, "{pq_m:?}");
+        }
     }
 }

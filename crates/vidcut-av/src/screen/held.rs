@@ -332,6 +332,11 @@ pub(crate) fn tag(f: &mut frame::Video, space: TimelineSpace) {
     use ffmpeg::util::color::{Primaries, Range, Space, TransferCharacteristic};
     let (primaries, transfer) = match space {
         TimelineSpace::Sdr => (Primaries::BT709, TransferCharacteristic::BT709),
+        TimelineSpace::P3D65 => (Primaries::SMPTE432, TransferCharacteristic::SMPTE428),
+        TimelineSpace::P3D65Gamma24 => (Primaries::SMPTE432, TransferCharacteristic::Unspecified),
+        TimelineSpace::P3Dci => (Primaries::SMPTE431, TransferCharacteristic::SMPTE428),
+        TimelineSpace::P3D60 => (Primaries::Unspecified, TransferCharacteristic::SMPTE428),
+        TimelineSpace::Rec2020 => (Primaries::BT2020, TransferCharacteristic::Unspecified),
         TimelineSpace::Pq => (Primaries::BT2020, TransferCharacteristic::SMPTE2084),
         TimelineSpace::Hlg => (Primaries::BT2020, TransferCharacteristic::ARIB_STD_B67),
         TimelineSpace::DaVinciWideGamut => {
