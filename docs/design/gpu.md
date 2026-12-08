@@ -114,6 +114,9 @@ The draw:
   - Why: a plane of one byte a texel is three times as wide as the picture. A wide picture then goes past the texture size limit of the GPU.
 - `held::Pipes` unpacks 16-bit RGB into `Rgba16Unorm` to keep each value exact, and float RGB into `Rgba32Float` (`Depth`). A device without `TEXTURE_FORMAT_16BIT_NORM` takes `Rgba32Float`.
 - It mixes the dissolves, the wipes, the composite modes, the placed pictures, the titles and the subtitles.
+- `Gpu` packs per-draw uniform data into a circular dynamic-offset ring (`UniformRing`, `RingCursor`, `UNIFORM_RING_BYTES`), and `blur::Pipes` keeps its own ring (`BLUR_RING_BYTES`).
+  - A ring wraps to offset 0 once active draws finish (`UniformBatch`) without allocating a new buffer. It grows only when one batch fills it.
+  - Bounded `Lru` caches reuse bind groups across draws (`PICTURE_BINDS_KEPT`, `LETTERING_BINDS_KEPT`, `MOVING_BINDS_KEPT`, `STEP_BINDS_KEPT`, `COMPUTE_BINDS_KEPT`, `SHARPEN_BINDS_KEPT`, `VIGNETTE_BINDS_KEPT`, `HELD_BINDS_KEPT`, `LIGHT_BINDS_KEPT`).
 - `export::video::Drawer` draws for the export, proxies, thumbnails and the AI inputs.
   - All of them share one wgpu device (`screen::offscreen`). It is on the GPU in use (`gpus::in_use`).
     - Why: the frames of the decoder stay on the GPU only when the draw is on the same GPU.
