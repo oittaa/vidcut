@@ -1720,7 +1720,13 @@ fn project_change(a: &mut Project, b: &mut Project) -> Option<Change> {
     let mut media = (take(&mut a.media), take(&mut b.media));
     let (mut tl_a, mut k_a) = a.take_sheets();
     let (mut tl_b, mut k_b) = b.take_sheets();
-    let rest = Change::between(&to_json(a), &to_json(b));
+    let mut stills = (take(&mut a.stills), take(&mut b.stills));
+    let mut shared_nodes = (take(&mut a.shared_nodes), take(&mut b.shared_nodes));
+    let mut memories = (take(&mut a.memories), take(&mut b.memories));
+    let mut color_groups = (take(&mut a.color_groups), take(&mut b.color_groups));
+    let mut groups = (take(&mut a.groups), take(&mut b.groups));
+    let mut queue = (take(&mut a.queue), take(&mut b.queue));
+    let rest = leaf(a, b);
     let lists = [
         (
             "media",
@@ -1740,8 +1746,46 @@ fn project_change(a: &mut Project, b: &mut Project) -> Option<Change> {
                 Change::of_items(a, b, |k| &k.id, compound_change)
             }),
         ),
+        (
+            "stills",
+            listed_vec(&mut stills.0, &mut stills.1, |a, b| {
+                Change::of_items(a, b, |s| &s.id, leaf)
+            }),
+        ),
+        (
+            "shared_nodes",
+            listed_vec(&mut shared_nodes.0, &mut shared_nodes.1, leaf),
+        ),
+        (
+            "memories",
+            listed_vec(&mut memories.0, &mut memories.1, leaf),
+        ),
+        (
+            "color_groups",
+            listed_vec(&mut color_groups.0, &mut color_groups.1, |a, b| {
+                Change::of_items(a, b, |g| &g.id, leaf)
+            }),
+        ),
+        (
+            "groups",
+            listed_vec(&mut groups.0, &mut groups.1, |a, b| {
+                Change::of_items(a, b, |g| &g.id, leaf)
+            }),
+        ),
+        (
+            "queue",
+            listed_vec(&mut queue.0, &mut queue.1, |a, b| {
+                Change::of_items(a, b, |j| &j.id, leaf)
+            }),
+        ),
     ];
     (a.media, b.media) = media;
+    (a.stills, b.stills) = stills;
+    (a.shared_nodes, b.shared_nodes) = shared_nodes;
+    (a.memories, b.memories) = memories;
+    (a.color_groups, b.color_groups) = color_groups;
+    (a.groups, b.groups) = groups;
+    (a.queue, b.queue) = queue;
     a.put_sheets(tl_a, k_a);
     b.put_sheets(tl_b, k_b);
     joined(rest, lists)
@@ -1849,7 +1893,7 @@ fn timeline_change(a: &mut Timeline, b: &mut Timeline) -> Option<Change> {
         (take(&mut a.markers), take(&mut b.markers)),
         (take(&mut a.subtitles), take(&mut b.subtitles)),
     );
-    let rest = Change::between(&to_value(&*a), &to_value(&*b));
+    let rest = leaf(a, b);
     let out = tracks_markers_change(
         (&mut tracks.0, &mut tracks.1),
         (&mut markers.0, &mut markers.1),
@@ -1872,7 +1916,7 @@ fn compound_change(a: &mut Compound, b: &mut Compound) -> Option<Change> {
         (take(&mut a.tracks), take(&mut b.tracks)),
         (take(&mut a.markers), take(&mut b.markers)),
     );
-    let rest = Change::between(&to_value(&*a), &to_value(&*b));
+    let rest = leaf(a, b);
     let out = tracks_markers_change(
         (&mut tracks.0, &mut tracks.1),
         (&mut markers.0, &mut markers.1),
@@ -1894,7 +1938,7 @@ fn track_change(a: &mut Track, b: &mut Track) -> Option<Change> {
         (take(&mut a.clips), take(&mut b.clips)),
         (take(&mut a.transitions), take(&mut b.transitions)),
     );
-    let rest = Change::between(&to_value(&*a), &to_value(&*b));
+    let rest = leaf(a, b);
     let transitions_change = listed_vec(&mut transitions.0, &mut transitions.1, |a, b| {
         Change::of_items(a, b, |x| &x.id, leaf)
     });
@@ -1918,7 +1962,7 @@ fn subtitle_track_change(a: &mut SubtitleTrack, b: &mut SubtitleTrack) -> Option
         return None;
     }
     let mut cues = (take(&mut a.cues), take(&mut b.cues));
-    let rest = Change::between(&to_value(&*a), &to_value(&*b));
+    let rest = leaf(a, b);
     let lists = [(
         "cues",
         diff_vec(&mut cues.0, &mut cues.1, |a, b| {
@@ -1997,9 +2041,36 @@ fn undo_step(p: &mut Project, change: &Change, forward: bool) -> std::result::Re
     let (mut timelines, mut compounds) = p.take_sheets();
     let mut stepped = Ok(());
     if !rest.is_empty() {
-        let kept = std::mem::take(&mut p.media);
+        let kept_media = std::mem::take(&mut p.media);
+        let kept_stills = (!rest.contains_key("stills")).then(|| std::mem::take(&mut p.stills));
+        let kept_shared =
+            (!rest.contains_key("shared_nodes")).then(|| std::mem::take(&mut p.shared_nodes));
+        let kept_memories =
+            (!rest.contains_key("memories")).then(|| std::mem::take(&mut p.memories));
+        let kept_color_groups =
+            (!rest.contains_key("color_groups")).then(|| std::mem::take(&mut p.color_groups));
+        let kept_groups = (!rest.contains_key("groups")).then(|| std::mem::take(&mut p.groups));
+        let kept_queue = (!rest.contains_key("queue")).then(|| std::mem::take(&mut p.queue));
         stepped = apply_json(p, &Change::Fields(rest), forward);
-        p.media = kept;
+        p.media = kept_media;
+        if let Some(v) = kept_stills {
+            p.stills = v;
+        }
+        if let Some(v) = kept_shared {
+            p.shared_nodes = v;
+        }
+        if let Some(v) = kept_memories {
+            p.memories = v;
+        }
+        if let Some(v) = kept_color_groups {
+            p.color_groups = v;
+        }
+        if let Some(v) = kept_groups {
+            p.groups = v;
+        }
+        if let Some(v) = kept_queue {
+            p.queue = v;
+        }
     }
     for (name, c) in lists {
         if stepped.is_err() {
@@ -3180,20 +3251,27 @@ fn resolve_follow_set(
     })
 }
 
-fn resolve_mask_set(
+fn resolve_follow_opt(
     p: &Project,
-    m: &crate::request::EffectMaskSet,
+    follow: &Option<Option<Box<crate::request::PathFollowSet>>>,
     playhead: Option<i64>,
-) -> Result<ops::motion::EffectMaskPatch> {
-    let follow = m
-        .follow
+) -> Result<Option<Option<ops::motion::PathFollowPatch>>> {
+    follow
         .as_ref()
         .map(|o| {
             o.as_deref()
                 .map(|s| resolve_follow_set(p, s, playhead))
                 .transpose()
         })
-        .transpose()?;
+        .transpose()
+}
+
+fn resolve_mask_set(
+    p: &Project,
+    m: &crate::request::EffectMaskSet,
+    playhead: Option<i64>,
+) -> Result<ops::motion::EffectMaskPatch> {
+    let follow = resolve_follow_opt(p, &m.follow, playhead)?;
     Ok(ops::motion::EffectMaskPatch {
         on: m.on,
         shape: m.shape,
@@ -3305,6 +3383,117 @@ fn gallery_keys(
         _ => None,
     };
     Ok((keys, at))
+}
+
+trait GradeRef {
+    fn grade_ref(&self) -> (&Option<ClipRef>, GradeTarget);
+}
+
+macro_rules! impl_grade_ref {
+    ($($ty:ty => |$s:ident| ($clip:expr, $tl:expr, $layer:expr, $group:expr)),+ $(,)?) => {
+        $(
+            impl GradeRef for $ty {
+                fn grade_ref(&self) -> (&Option<ClipRef>, GradeTarget) {
+                    let $s = self;
+                    ($clip, ($tl, $layer, $group))
+                }
+            }
+        )+
+    };
+}
+
+impl_grade_ref! {
+    crate::request::GradeTarget => |s| (&s.clip, s.timeline, s.layer, s.group),
+    crate::request::GradeTimelineTarget => |s| (&s.clip, s.timeline, s.layer, None),
+    crate::request::GradeKeysTarget => |s| (&s.clip, s.timeline, s.layer, None),
+    crate::request::GradeClipTarget => |s| (&s.clip, false, s.layer, None),
+    crate::request::GradeMaskTarget => |s| (&s.clip, false, s.layer, None),
+    crate::request::GradeGroupTarget => |s| (&s.clip, false, s.layer, s.group),
+}
+
+fn target_of(
+    p: &Project,
+    target: &impl GradeRef,
+    playhead: Option<i64>,
+) -> Result<ops::grade::GradeOf> {
+    let (clip, spec) = target.grade_ref();
+    grade_of(p, clip, spec, playhead)
+}
+
+fn targets_of(
+    p: &mut Project,
+    target: &crate::request::GradeTargets,
+    playhead: Option<i64>,
+) -> Result<Vec<ops::grade::GradeOf>> {
+    grades_of(
+        p,
+        &target.clips,
+        (target.timeline, target.layer, target.group),
+        playhead,
+    )
+}
+
+fn parakeet_asked(
+    language: Option<String>,
+    download: bool,
+    find: Option<FindSpeech>,
+    sound_db: Option<f64>,
+) -> transcript::Asked {
+    crate::request::SpeechParams {
+        model: Some(SpeechModel::ParakeetUltra),
+        language,
+        download,
+        find,
+        sound_db,
+        ..Default::default()
+    }
+    .to_asked()
+}
+
+fn keys_sizing(
+    p: &Project,
+    target: &crate::request::GradeKeysTarget,
+    node: Option<u32>,
+    playhead: Option<i64>,
+) -> Result<String> {
+    sizing_clip(
+        p,
+        &target.clip,
+        (target.timeline, target.layer, node, target.window),
+        playhead,
+    )
+}
+
+fn hear_speech(
+    p: &Project,
+    env: &dyn Env,
+    span: (i64, i64),
+    heard: &[String],
+    asked: &transcript::Asked,
+    hear: Option<HearFrom>,
+) -> Result<(Arc<Speech>, Value, HearFrom)> {
+    let from = hearing(hear, asked)?;
+    let (speech, media) = match from {
+        HearFrom::Media | HearFrom::Transcript => {
+            let (s, media, _) = clip_speech(p, env, span, heard, asked, reuse(from), None)?;
+            (Arc::new(s), json!(media))
+        }
+        HearFrom::Mix => (
+            env.transcribe(&sound_plan(p, span.0, span.1, heard)?, asked)?,
+            Value::Null,
+        ),
+    };
+    Ok((speech, media, from))
+}
+
+fn keyframe_target(
+    p: &Project,
+    target: &crate::request::KeyframesPick,
+    playhead: Option<i64>,
+) -> Result<(Vec<String>, ops::keyframes::Pick)> {
+    let ids = key_holders(p, &target.clips.to_vec(), playhead, target.param)?;
+    let pick = key_pick(p, &target.frames, &target.at, playhead)?;
+    Ok((ids, pick))
 }
 
 fn grades_of(
@@ -6129,10 +6318,7 @@ fn edited(
             json!({ "at": at, "clips": added })
         }
         Request::KeyframesSet {
-            clips,
-            param,
-            frames,
-            at,
+            target,
             value,
             by,
             ease,
@@ -6141,8 +6327,7 @@ fn edited(
             in_handle,
             out_handle,
         } => {
-            let ids = key_holders(p, &clips.to_vec(), playhead, *param)?;
-            let pick = key_pick(p, frames, at, playhead)?;
+            let (ids, pick) = keyframe_target(p, target, playhead)?;
             let change = ops::keyframes::KeyChange {
                 value: *value,
                 by: *by,
@@ -6152,36 +6337,22 @@ fn edited(
                 in_handle: *in_handle,
                 out_handle: *out_handle,
             };
-            ops::keyframes::on_line(p, &ids, *param, |p, param| {
+            ops::keyframes::on_line(p, &ids, target.param, |p, param| {
                 ops::keyframes::set(p, &ids, param, &pick, &change)
             })?;
             Value::Null
         }
-        Request::KeyframesMove {
-            clips,
-            param,
-            frames,
-            at,
-            by,
-            to,
-        } => {
-            let ids = key_holders(p, &clips.to_vec(), playhead, *param)?;
-            let pick = key_pick(p, frames, at, playhead)?;
+        Request::KeyframesMove { target, by, to } => {
+            let (ids, pick) = keyframe_target(p, target, playhead)?;
             let to = to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
-            ops::keyframes::on_line(p, &ids, *param, |p, param| {
+            ops::keyframes::on_line(p, &ids, target.param, |p, param| {
                 ops::keyframes::shift(p, &ids, param, &pick, *by, to)
             })?;
             Value::Null
         }
-        Request::KeyframesRemove {
-            clips,
-            param,
-            frames,
-            at,
-        } => {
-            let ids = key_holders(p, &clips.to_vec(), playhead, *param)?;
-            let pick = key_pick(p, frames, at, playhead)?;
-            ops::keyframes::on_line(p, &ids, *param, |p, param| {
+        Request::KeyframesRemove { target } => {
+            let (ids, pick) = keyframe_target(p, target, playhead)?;
+            ops::keyframes::on_line(p, &ids, target.param, |p, param| {
                 ops::keyframes::remove(p, &ids, param, &pick)
             })?;
             Value::Null
@@ -7098,44 +7269,33 @@ fn edited(
                 ops::titles::add(p, track.as_deref(), start, frames, &title, faded, *gap)?;
             json!({ "clip": id, "track": track })
         }
-        Request::TitlesSet {
-            clip,
-            text,
-            kind,
-            align,
-            anchor,
-            style,
-            position,
-            zoom,
-            zoom_link,
-            rotation,
-            look,
-            line,
-            at,
-        } => {
+        Request::TitlesSet { clip, at, change } => {
             let id = resolve_clip(p, clip, playhead)?;
-            let at = match at {
-                Some(t) => Some(resolve(p, t, playhead)?),
-                None => playhead,
-            };
+            let at = time_or_playhead(p, at.as_ref(), playhead)?;
             let change = ops::titles::TitleChange {
-                text: text.clone(),
-                kind: *kind,
-                align: *align,
-                anchor: *anchor,
-                style: style.clone(),
-                position: position.as_deref().map(ops::titles::position).transpose()?,
-                zoom: zoom
+                text: change.text.clone(),
+                kind: change.kind,
+                align: change.align,
+                anchor: change.anchor,
+                style: change.style.clone(),
+                position: change
+                    .position
+                    .as_deref()
+                    .map(ops::titles::position)
+                    .transpose()?,
+                zoom: change
+                    .zoom
                     .as_ref()
                     .map(|z| ops::picture::zoom(&z.to_vec(), "title"))
                     .transpose()?,
-                zoom_link: *zoom_link,
-                rotation: *rotation,
-                look: look
+                zoom_link: change.zoom_link,
+                rotation: change.rotation,
+                look: change
+                    .look
                     .as_deref()
                     .map(|l| crate::looks::title_look(env, l))
                     .transpose()?,
-                line: *line,
+                line: change.line,
             };
             ops::titles::set(p, &id, &change, at)?;
             Value::Null
@@ -7187,73 +7347,46 @@ fn edited(
                 ops::titles::add_adjustment(p, track.as_deref(), start, frames, *gap)?;
             json!({ "clip": id, "track": track })
         }
-        Request::PictureSet {
-            clips,
-            position,
-            zoom,
-            zoom_link,
-            rotation,
-            anchor,
-            pitch,
-            yaw,
-            flip_horizontal,
-            flip_vertical,
-            transform_off,
-            crop_off,
-            crop_left,
-            crop_right,
-            crop_top,
-            crop_bottom,
-            crop_softness,
-            composite_mode,
-            opacity,
-            scaling,
-            at,
-            dynamic_zoom,
-            stabilization,
-            follow,
-        } => {
+        Request::PictureSet { clips, at, change } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            let at = match at {
-                Some(t) => Some(resolve(p, t, playhead)?),
-                None => playhead,
-            };
-            let follow = follow
-                .as_ref()
-                .map(|o| {
-                    o.as_deref()
-                        .map(|s| resolve_follow_set(p, s, playhead))
-                        .transpose()
-                })
-                .transpose()?;
+            let at = time_or_playhead(p, at.as_ref(), playhead)?;
+            let follow = resolve_follow_opt(p, &change.follow, playhead)?;
             let change = ops::picture::PictureChange {
-                dynamic_zoom: *dynamic_zoom,
-                stabilization: *stabilization,
-                position: position
+                dynamic_zoom: change.dynamic_zoom,
+                stabilization: change.stabilization,
+                position: change
+                    .position
                     .as_deref()
                     .map(|at| ops::picture::point("position", at))
                     .transpose()?,
-                zoom: zoom
+                zoom: change
+                    .zoom
                     .as_ref()
                     .map(|z| ops::picture::zoom(&z.to_vec(), "picture"))
                     .transpose()?,
-                zoom_link: *zoom_link,
-                rotation: *rotation,
-                anchor: anchor
+                zoom_link: change.zoom_link,
+                rotation: change.rotation,
+                anchor: change
+                    .anchor
                     .as_deref()
                     .map(|at| ops::picture::point("anchor", at))
                     .transpose()?,
-                pitch: *pitch,
-                yaw: *yaw,
-                flip_horizontal: *flip_horizontal,
-                flip_vertical: *flip_vertical,
-                transform_off: *transform_off,
-                crop: [*crop_left, *crop_right, *crop_top, *crop_bottom],
-                crop_off: *crop_off,
-                crop_softness: *crop_softness,
-                composite_mode: *composite_mode,
-                opacity: *opacity,
-                scaling: *scaling,
+                pitch: change.pitch,
+                yaw: change.yaw,
+                flip_horizontal: change.flip_horizontal,
+                flip_vertical: change.flip_vertical,
+                transform_off: change.transform_off,
+                crop: [
+                    change.crop_left,
+                    change.crop_right,
+                    change.crop_top,
+                    change.crop_bottom,
+                ],
+                crop_off: change.crop_off,
+                crop_softness: change.crop_softness,
+                composite_mode: change.composite_mode,
+                opacity: change.opacity,
+                scaling: change.scaling,
                 follow,
             };
             ops::picture::set(p, &ids, &change, at)?;
@@ -7297,25 +7430,19 @@ fn edited(
             raw_sidecar(p, &id, *action, env, dry_run)?
         }
         Request::GradeSet {
-            clips,
-            timeline,
-            layer,
-            group,
+            target,
             node,
             at,
             node_change,
             change,
         } => {
-            let of = grades_of(p, clips, (*timeline, *layer, *group), playhead)?;
+            let of = targets_of(p, target, playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             ops::grade::set(p, &of, node.unwrap_or(1), (change, node_change), at)?;
             Value::Null
         }
         Request::GradeClear {
-            clips,
-            timeline,
-            layer,
-            group,
+            target,
             node,
             keep_nodes,
             all_layers,
@@ -7328,14 +7455,19 @@ fn edited(
                     "the `tracker` palette has no values to clear: grade.window.track.clear takes off a track",
                 ));
             }
+            let extra = target.timeline
+                || target.layer.is_some()
+                || target.group.is_some()
+                || *keep_nodes
+                || *all_layers
+                || *auto_color;
             if *palette == Some(crate::request::GradePalette::Sizing) {
-                let others = *timeline || *keep_nodes || *all_layers || *auto_color;
-                if others || layer.is_some() || group.is_some() || node.is_some() {
+                if extra || node.is_some() {
                     return Err(Error::usage(
                         "the `sizing` palette takes only `clips` and `at`",
                     ));
                 }
-                let of = grades_of(p, clips, (false, None, None), playhead)?;
+                let of = grades_of(p, &target.clips, (false, None, None), playhead)?;
                 let at = time_or_playhead(p, at.as_ref(), playhead)?;
                 for one in &of {
                     if let ops::grade::GradeOf::Clip(id, _) = one {
@@ -7345,28 +7477,27 @@ fn edited(
                 return Ok(Value::Null);
             }
             if *palette == Some(crate::request::GradePalette::CameraRaw) {
-                let others = *timeline || *keep_nodes || *all_layers || *auto_color;
-                if others || layer.is_some() || group.is_some() || node.is_some() {
+                if extra || node.is_some() {
                     return Err(Error::usage("the `camera_raw` palette takes only `clips`"));
                 }
-                let ids = raw_targets(p, clips.as_ref(), playhead)?;
+                let ids = raw_targets(p, target.clips.as_ref(), playhead)?;
                 for id in &ids {
                     raw_reset_clip(p, id)?;
                 }
                 return Ok(Value::Null);
             }
             if *all_layers {
-                let others = *timeline || node.is_some() || *keep_nodes || *auto_color;
-                if others || layer.is_some() || group.is_some() {
+                let others = target.timeline || node.is_some() || *keep_nodes || *auto_color;
+                if others || target.layer.is_some() || target.group.is_some() {
                     return Err(Error::usage(
                         "`all_layers` goes alone: not with `timeline`, `group`, `node`, `keep_nodes`, `layer` or `auto_color`",
                     ));
                 }
-                let of = grades_of(p, clips, (false, None, None), playhead)?;
+                let of = grades_of(p, &target.clips, (false, None, None), playhead)?;
                 ops::grade::clear_layers(p, &of)?;
                 return Ok(Value::Null);
             }
-            let of = grades_of(p, clips, (*timeline, *layer, *group), playhead)?;
+            let of = targets_of(p, target, playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             match auto_color {
                 true => ops::grade::auto_color_removed(p, &of, (*node, *palette), at)?,
@@ -7375,16 +7506,13 @@ fn edited(
             Value::Null
         }
         Request::GradePrinter {
-            clips,
-            timeline,
-            layer,
-            group,
+            target,
             node,
             at,
             color,
             points,
         } => {
-            let of = grades_of(p, clips, (*timeline, *layer, *group), playhead)?;
+            let of = targets_of(p, target, playhead)?;
             let lights = env.printer_lights();
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             let n = (node.unwrap_or(1), at);
@@ -7392,14 +7520,12 @@ fn edited(
             Value::Null
         }
         Request::GradeAutoColor {
-            clip,
-            layer,
-            group,
+            target,
             node,
             at,
             tool,
         } => {
-            let of = grade_of(p, clip, (false, *layer, *group), playhead)?;
+            let of = target_of(p, target, playhead)?;
             let n = node.unwrap_or(1);
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             let legacy = !*tool && env.printer_lights().use_legacy_auto_color;
@@ -7408,9 +7534,7 @@ fn edited(
             Value::Null
         }
         Request::GradeQualifierPick {
-            clip,
-            layer,
-            group,
+            target,
             node,
             at,
             place,
@@ -7431,7 +7555,7 @@ fn edited(
             {
                 return Err(Error::usage("`place` is from 0 to 1 across and down"));
             }
-            let of = grade_of(p, clip, (false, *layer, *group), playhead)?;
+            let of = target_of(p, target, playhead)?;
             let n = node.unwrap_or(1);
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             let plan = pick_plan(p, &of, n, at)?;
@@ -7440,17 +7564,14 @@ fn edited(
             Value::Null
         }
         Request::GradeAdd {
-            clip,
-            timeline,
-            layer,
-            group,
+            target,
             add,
             node,
             place,
             window,
             matte,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = target_of(p, target, playhead)?;
             let matte = (matte.as_deref())
                 .map(|m| ops::grade_mattes::node_of(p, &of, m))
                 .transpose()?;
@@ -7749,97 +7870,68 @@ fn edited(
             Value::Null
         }
         Request::GradeRemove {
-            clip,
-            timeline,
-            layer,
-            group,
+            target,
             node,
             extract,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = target_of(p, target, playhead)?;
             ops::grade::remove(p, &of, *node, *extract)?;
             Value::Null
         }
         Request::GradeConnect {
-            clip,
-            timeline,
-            layer,
-            group,
+            target,
             node,
             input,
             from,
             key,
             output,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = target_of(p, target, playhead)?;
             ops::grade::connect(p, &of, (*node, *input), (*from, *key, *output))?;
             Value::Null
         }
-        Request::GradeInputRemove {
-            clip,
-            timeline,
-            layer,
-            group,
-            node,
-        } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+        Request::GradeInputRemove { target, node } => {
+            let of = target_of(p, target, playhead)?;
             ops::grade::remove_input(p, &of, *node)?;
             Value::Null
         }
-        Request::GradeAlphaAdd { clip, layer } => {
-            let of = grade_of(p, clip, (false, *layer, None), playhead)?;
+        Request::GradeAlphaAdd { target } => {
+            let of = target_of(p, target, playhead)?;
             ops::grade::alpha_output(p, &of, true)?;
             Value::Null
         }
-        Request::GradeAlphaRemove { clip, layer } => {
-            let of = grade_of(p, clip, (false, *layer, None), playhead)?;
+        Request::GradeAlphaRemove { target } => {
+            let of = target_of(p, target, playhead)?;
             ops::grade::alpha_output(p, &of, false)?;
             Value::Null
         }
         Request::GradePaste {
-            clips,
-            timeline,
-            layer,
-            group,
+            target,
             node,
             settings,
         } => {
-            let of = grades_of(p, clips, (*timeline, *layer, *group), playhead)?;
+            let of = targets_of(p, target, playhead)?;
             let settings = settings
                 .as_ref()
                 .ok_or_else(|| Error::usage("give `settings`: the clipboard has no node"))?;
             ops::grade::paste(p, &of, *node, settings)?;
             Value::Null
         }
-        Request::GradeShare {
-            clip,
-            timeline,
-            layer,
-            group,
-            node,
-        } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+        Request::GradeShare { target, node } => {
+            let of = target_of(p, target, playhead)?;
             json!({ "shared": ops::shared::share(p, &of, *node)? })
         }
-        Request::GradeUnshare {
-            clip,
-            timeline,
-            layer,
-            node,
-        } => {
-            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+        Request::GradeUnshare { target, node } => {
+            let of = target_of(p, target, playhead)?;
             ops::shared::unshare(p, &of, *node)?;
             Value::Null
         }
         Request::GradeSharedAdd {
-            clip,
-            timeline,
-            layer,
-            group,
+            target,
             node,
             shared,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = target_of(p, target, playhead)?;
             json!({ "node": ops::shared::add(p, &of, *node, *shared)? })
         }
         Request::GradeSharedDelete { shared } => {
@@ -7957,69 +8049,41 @@ fn edited(
             ops::grade::apply(p, &grade, &to)?;
             json!({ "clips": to })
         }
-        Request::GradeCleanup {
-            clip,
-            timeline,
-            layer,
-            group,
-            area,
-        } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+        Request::GradeCleanup { target, area } => {
+            let of = target_of(p, target, playhead)?;
             ops::grade::cleanup(p, &of, *area)?;
             Value::Null
         }
-        Request::GradeSwap {
-            clip,
-            timeline,
-            layer,
-            group,
-            node,
-            with,
-        } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+        Request::GradeSwap { target, node, with } => {
+            let of = target_of(p, target, playhead)?;
             ops::grade::swap(p, &of, *node, *with)?;
             Value::Null
         }
-        Request::GradeSizingSet {
-            clip,
-            at,
-            pan,
-            tilt,
-            zoom,
-            rotate,
-            width,
-            height,
-            flip_horizontal,
-            flip_vertical,
-        } => {
+        Request::GradeSizingSet { clip, at, change } => {
             let id = sizing_clip(p, clip, (false, None, None, None), playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             let change = ops::input_sizing::SizingChange {
-                pan: *pan,
-                tilt: *tilt,
-                zoom: *zoom,
-                rotate: *rotate,
-                width: *width,
-                height: *height,
-                flip_horizontal: *flip_horizontal,
-                flip_vertical: *flip_vertical,
+                pan: change.pan,
+                tilt: change.tilt,
+                zoom: change.zoom,
+                rotate: change.rotate,
+                width: change.width,
+                height: change.height,
+                flip_horizontal: change.flip_horizontal,
+                flip_vertical: change.flip_vertical,
             };
             ops::input_sizing::set(p, &id, at, &change)?;
             Value::Null
         }
         Request::GradeKeysAdd {
-            clip,
-            timeline,
-            layer,
+            target,
             node,
-            window,
-            sizing,
             at,
             kind,
             edl,
         } => {
-            if *sizing {
-                let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+            if target.sizing {
+                let id = keys_sizing(p, target, *node, playhead)?;
                 if *edl {
                     return Err(Error::usage("`edl` takes no `sizing`"));
                 }
@@ -8027,8 +8091,8 @@ fn edited(
                     .ok_or_else(|| Error::usage("give `at`: there is no playhead"))?;
                 return ops::input_sizing::add_key(p, &id, at, *kind);
             }
-            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
-            if *edl && window.is_some() {
+            let of = target_of(p, target, playhead)?;
+            if *edl && target.window.is_some() {
                 return Err(Error::usage("`edl` takes no `window`"));
             }
             if *edl {
@@ -8044,15 +8108,11 @@ fn edited(
             }
             let at = time_or_playhead(p, at.as_ref(), playhead)?
                 .ok_or_else(|| Error::usage("give `at`: there is no playhead"))?;
-            ops::grade_keys::add(p, &of, (*node, *window), at, *kind)?
+            ops::grade_keys::add(p, &of, (*node, target.window), at, *kind)?
         }
         Request::GradeKeysSet {
-            clip,
-            timeline,
-            layer,
+            target,
             node,
-            window,
-            sizing,
             frames,
             at,
             kind,
@@ -8065,25 +8125,21 @@ fn edited(
                 start: *start,
                 end: *end,
             };
-            match sizing {
+            match target.sizing {
                 true => {
-                    let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+                    let id = keys_sizing(p, target, *node, playhead)?;
                     ops::input_sizing::set_keys(p, &id, &pick, &change)?;
                 }
                 false => {
-                    let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
-                    ops::grade_keys::set(p, &of, (*node, *window), &pick, &change)?;
+                    let of = target_of(p, target, playhead)?;
+                    ops::grade_keys::set(p, &of, (*node, target.window), &pick, &change)?;
                 }
             }
             Value::Null
         }
         Request::GradeKeysMove {
-            clip,
-            timeline,
-            layer,
+            target,
             node,
-            window,
-            sizing,
             frames,
             at,
             by,
@@ -8091,31 +8147,27 @@ fn edited(
         } => {
             let pick = key_pick(p, frames, at, playhead)?;
             let to = to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
-            match sizing {
+            match target.sizing {
                 true => {
-                    let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+                    let id = keys_sizing(p, target, *node, playhead)?;
                     ops::input_sizing::shift_keys(p, &id, &pick, (*by, to))?;
                 }
                 false => {
-                    let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
-                    ops::grade_keys::shift(p, &of, (*node, *window), &pick, (*by, to))?;
+                    let of = target_of(p, target, playhead)?;
+                    ops::grade_keys::shift(p, &of, (*node, target.window), &pick, (*by, to))?;
                 }
             }
             Value::Null
         }
         Request::GradeKeysRemove {
-            clip,
-            timeline,
-            layer,
+            target,
             node,
-            window,
-            sizing,
             frames,
             at,
             edl,
         } => {
-            if *sizing {
-                let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+            if target.sizing {
+                let id = keys_sizing(p, target, *node, playhead)?;
                 if *edl {
                     return Err(Error::usage("`edl` takes no `sizing`"));
                 }
@@ -8123,86 +8175,56 @@ fn edited(
                 ops::input_sizing::remove_keys(p, &id, &pick)?;
                 return Ok(Value::Null);
             }
-            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            let of = target_of(p, target, playhead)?;
             if *edl {
-                if frames.is_some() || at.is_some() || window.is_some() {
+                if frames.is_some() || at.is_some() || target.window.is_some() {
                     return Err(Error::usage("`edl` takes no `frames`, `at` or `window`"));
                 }
                 ops::grade_keys::remove_marks(p, &of, *node)?;
                 return Ok(Value::Null);
             }
             let pick = key_pick(p, frames, at, playhead)?;
-            ops::grade_keys::remove(p, &of, (*node, *window), &pick)?;
+            ops::grade_keys::remove(p, &of, (*node, target.window), &pick)?;
             Value::Null
         }
         Request::GradeWindowAdd {
-            clip,
-            timeline,
-            layer,
-            group,
+            target,
             node,
             shape,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = target_of(p, target, playhead)?;
             let window = ops::grade_windows::add(p, &of, *node, *shape)?;
             json!({ "window": window })
         }
         Request::GradeWindowSet {
-            clip,
-            timeline,
-            layer,
-            group,
+            target,
             node,
             window,
-            on,
-            name,
-            invert,
-            mask,
-            size,
-            aspect,
-            pan,
-            tilt,
-            rotate,
-            opacity,
-            soft,
-            inside,
-            outside,
-            points,
-            inner,
-            outer,
-            auto_key,
-            follow,
             at,
             frame_mode,
+            change,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = target_of(p, target, playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
-            let follow = follow
-                .as_ref()
-                .map(|o| {
-                    o.as_deref()
-                        .map(|s| resolve_follow_set(p, s, playhead))
-                        .transpose()
-                })
-                .transpose()?;
+            let follow = resolve_follow_opt(p, &change.follow, playhead)?;
             let change = ops::grade_windows::WindowChange {
-                on: *on,
-                name: name.clone(),
-                invert: *invert,
-                mask: *mask,
-                size: *size,
-                aspect: *aspect,
-                pan: *pan,
-                tilt: *tilt,
-                rotate: *rotate,
-                opacity: *opacity,
-                soft: soft.clone(),
-                inside: *inside,
-                outside: *outside,
-                points: points.clone(),
-                inner: inner.clone(),
-                outer: outer.clone(),
-                auto_key: *auto_key,
+                on: change.on,
+                name: change.name.clone(),
+                invert: change.invert,
+                mask: change.mask,
+                size: change.size,
+                aspect: change.aspect,
+                pan: change.pan,
+                tilt: change.tilt,
+                rotate: change.rotate,
+                opacity: change.opacity,
+                soft: change.soft.clone(),
+                inside: change.inside,
+                outside: change.outside,
+                points: change.points.clone(),
+                inner: change.inner.clone(),
+                outer: change.outer.clone(),
+                auto_key: change.auto_key,
                 follow,
             };
             match frame_mode {
@@ -8212,64 +8234,53 @@ fn edited(
             Value::Null
         }
         Request::GradeWindowRemove {
-            clip,
-            timeline,
-            layer,
-            group,
+            target,
             node,
             window,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = target_of(p, target, playhead)?;
             ops::grade_windows::remove(p, &of, *node, *window)?;
             Value::Null
         }
         Request::GradeWindowTrackSet {
-            clip,
-            timeline,
-            layer,
+            target,
             node,
             window,
             track,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            let of = target_of(p, target, playhead)?;
             ops::grade_windows::track(p, &of, (*node, *window), Some(track))?;
             Value::Null
         }
         Request::GradeWindowMoveAdd {
-            clip,
-            timeline,
-            layer,
+            target,
             node,
             window,
             at,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            let of = target_of(p, target, playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             ops::grade_windows::move_add(p, &of, (*node, *window), at)?;
             Value::Null
         }
         Request::GradeWindowMoveRemove {
-            clip,
-            timeline,
-            layer,
+            target,
             node,
             window,
             at,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            let of = target_of(p, target, playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             ops::grade_windows::move_remove(p, &of, (*node, *window), at)?;
             Value::Null
         }
         Request::GradeWindowTrackClear {
-            clip,
-            timeline,
-            layer,
+            target,
             node,
             window,
             frames,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            let of = target_of(p, target, playhead)?;
             match frames {
                 Some(f) => ops::grade_windows::track_cut(p, &of, (*node, *window), *f)?,
                 None => ops::grade_windows::track(p, &of, (*node, *window), None)?,
@@ -8284,14 +8295,11 @@ fn edited(
             false => window_tracked(p, request, env, playhead)?,
         },
         Request::GradeWindowConvert {
-            clip,
-            timeline,
-            layer,
-            group,
+            target,
             node,
             window,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = target_of(p, target, playhead)?;
             json!({ "window": ops::grade_windows::convert(p, &of, *node, *window)? })
         }
         Request::GradeMaskClick { .. }
@@ -8332,17 +8340,14 @@ fn edited(
             json!({ "frames": frames })
         }
         Request::GradeWindowPaste {
-            clip,
-            timeline,
-            layer,
-            group,
+            target,
             node,
             window,
             append,
             settings,
             at,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = target_of(p, target, playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             let copied = settings.as_ref().ok_or_else(|| {
                 Error::usage("give `settings`, a window from `grade.window.copy`")
@@ -8767,24 +8772,13 @@ fn edited(
         Request::SubtitlesTranscribe {
             range,
             tracks,
-            model,
-            model_file,
-            vad_file,
-            language,
             track,
             look,
             chars,
             lines,
             gap,
             hear,
-            download,
-            find,
-            sound_db,
-            speakers,
-            speaker_model,
-            send,
-            xai,
-            google,
+            speech,
         } => {
             let looked = look
                 .as_deref()
@@ -8806,20 +8800,7 @@ fn edited(
             }
             let (a, b) = transcribed_range(p, range.as_ref(), playhead)?;
             let heard = heard_tracks(p, tracks.as_deref())?;
-            let asked = transcript::Asked {
-                model: model.unwrap_or_default(),
-                model_file: model_file.clone(),
-                vad_file: vad_file.clone(),
-                language: language.clone(),
-                download: *download,
-                find: *find,
-                sound_db: *sound_db,
-                speakers: *speakers,
-                speaker_model: *speaker_model,
-                send: *send,
-                xai: xai.clone(),
-                google: google.clone(),
-            };
+            let asked = speech.to_asked();
             let part = a > 0 || b < p.end();
             let from = match hear {
                 None if part => HearFrom::Mix,
@@ -9056,32 +9037,8 @@ fn edited(
                 (lo.min(c.start), hi.max(c.end()))
             });
             let heard = heard_tracks(p, tracks.as_deref())?;
-            let asked = transcript::Asked {
-                model: SpeechModel::ParakeetUltra,
-                model_file: None,
-                vad_file: None,
-                language: language.clone(),
-                download: *download,
-                find: *find,
-                sound_db: *sound_db,
-                speakers: false,
-                speaker_model: Default::default(),
-                send: false,
-                xai: None,
-                google: None,
-            };
-            let from = hearing(*hear, &asked)?;
-            let (speech, media) = match from {
-                HearFrom::Media | HearFrom::Transcript => {
-                    let (s, media, _) =
-                        clip_speech(p, env, (a, b), &heard, &asked, reuse(from), None)?;
-                    (Arc::new(s), json!(media))
-                }
-                HearFrom::Mix => (
-                    env.transcribe(&sound_plan(p, a, b, &heard)?, &asked)?,
-                    Value::Null,
-                ),
-            };
+            let asked = parakeet_asked(language.clone(), *download, *find, *sound_db);
+            let (speech, media, from) = hear_speech(p, env, (a, b), &heard, &asked, *hear)?;
             let (words, matched, unmatched) = time_words(p, ti, &which, &speech.said, a);
             json!({
                 "track": p.subtitles[ti].id,
@@ -9437,39 +9394,15 @@ fn edited(
         Request::MediaTranscribe {
             media,
             stream,
-            model,
-            model_file,
-            vad_file,
-            language,
-            download,
-            find,
-            sound_db,
+            speech,
             again,
-            speakers,
-            speaker_model,
-            send,
-            xai,
-            google,
         } => {
             let mut sp = p.speakers.clone();
             let ask = MediaTranscribeParams {
                 media,
                 stream: *stream,
                 again: *again,
-                asked: transcript::Asked {
-                    model: model.unwrap_or_default(),
-                    model_file: model_file.clone(),
-                    vad_file: vad_file.clone(),
-                    language: language.clone(),
-                    download: *download,
-                    find: *find,
-                    sound_db: *sound_db,
-                    speakers: *speakers,
-                    speaker_model: *speaker_model,
-                    send: *send,
-                    xai: xai.clone(),
-                    google: google.clone(),
-                },
+                asked: speech.to_asked(),
             };
             let out = run_media_transcribe(p, Some(&mut sp), env, &ask)?;
             p.speakers = sp;
@@ -11889,9 +11822,7 @@ pub fn auto_color_looks(
     use_legacy: bool,
 ) -> Vec<(RenderPlan, bool)> {
     let Request::GradeAutoColor {
-        clip,
-        layer,
-        group,
+        target,
         node,
         at,
         tool,
@@ -11899,7 +11830,7 @@ pub fn auto_color_looks(
     else {
         return Vec::new();
     };
-    let of = grade_of(p, clip, (false, *layer, *group), playhead);
+    let of = target_of(p, target, playhead);
     let at = time_or_playhead(p, at.as_ref(), playhead);
     let legacy = !*tool && use_legacy;
     let plan = of.and_then(|of| auto_color_plan(p, &of, (node.unwrap_or(1), legacy), at?));
@@ -11912,17 +11843,12 @@ pub fn qualifier_pick_looks(
     playhead: Option<i64>,
 ) -> Vec<RenderPlan> {
     let Request::GradeQualifierPick {
-        clip,
-        layer,
-        group,
-        node,
-        at,
-        ..
+        target, node, at, ..
     } = request
     else {
         return Vec::new();
     };
-    let of = grade_of(p, clip, (false, *layer, *group), playhead);
+    let of = target_of(p, target, playhead);
     let at = time_or_playhead(p, at.as_ref(), playhead);
     let plan = of.and_then(|of| pick_plan(p, &of, node.unwrap_or(1), at?));
     plan.into_iter().collect()
@@ -12427,24 +12353,22 @@ struct MaskEdit {
 
 fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<MaskEdit> {
     use ops::grade_masks::{ClickChange, click_changed, click_removed, clicked, mask_of};
-    let opened = |clip: &Option<ClipRef>, layer: &Option<usize>, node: &Option<u32>| {
-        let of = grade_of(p, clip, (false, *layer, None), playhead)?;
-        let n = node.unwrap_or(1);
+    let opened = |target: &crate::request::GradeMaskTarget| {
+        let of = target_of(p, target, playhead)?;
+        let n = target.node.unwrap_or(1);
         let mask = mask_of(p, &of, n)?;
         Ok::<_, Error>((of, n, mask))
     };
     let (of, n, mut mask, touched, out, download) = match request {
         Request::GradeMaskClick {
-            clip,
-            layer,
-            node,
+            target,
             at,
             place,
             negative,
             subject,
             download,
         } => {
-            let (of, n, mut mask) = opened(clip, layer, node)?;
+            let (of, n, mut mask) = opened(target)?;
             let t = time_or_playhead(p, at.as_ref(), playhead)?.ok_or_else(|| {
                 Error::usage("grade.mask.click needs `at` (--at): there is no playhead")
             })?;
@@ -12454,15 +12378,13 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             (of, n, mask, vec![(frame, s)], out, *download)
         }
         Request::GradeMaskPaint {
-            clip,
-            layer,
-            node,
+            target,
             at,
             points,
             width,
             subtract,
         } => {
-            let (of, n, mut mask) = opened(clip, layer, node)?;
+            let (of, n, mut mask) = opened(target)?;
             if mask.clicks.is_empty() {
                 return Err(Error::invalid(format!(
                     "the Magic Mask of node {n} has no click: click first"
@@ -12492,43 +12414,29 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             (of, n, mask, Vec::new(), out, false)
         }
         Request::GradeMaskSet {
-            clip,
-            layer,
-            node,
+            target,
             reset,
-            invert,
-            quality,
-            mode,
-            shape,
-            radius,
-            iterations,
-            blur_radius,
-            in_out_ratio,
-            black_clip,
-            white_clip,
-            click,
-            on,
-            place,
-            negative,
+            change: set,
             download,
         } => {
-            let (of, n, mut mask) = opened(clip, layer, node)?;
+            let (of, n, mut mask) = opened(target)?;
             let change = ClickChange {
-                on: *on,
-                place: *place,
-                negative: *negative,
+                on: set.on,
+                place: set.place,
+                negative: set.negative,
             };
             let finesse = ops::grade_masks::FinesseChange {
-                mode: *mode,
-                shape: *shape,
-                radius: *radius,
-                iterations: *iterations,
-                blur_radius: *blur_radius,
-                in_out_ratio: *in_out_ratio,
-                black_clip: *black_clip,
-                white_clip: *white_clip,
+                mode: set.mode,
+                shape: set.shape,
+                radius: set.radius,
+                iterations: set.iterations,
+                blur_radius: set.blur_radius,
+                in_out_ratio: set.in_out_ratio,
+                black_clip: set.black_clip,
+                white_clip: set.white_clip,
             };
-            let settings = *reset || invert.is_some() || quality.is_some() || !finesse.is_empty();
+            let settings =
+                *reset || set.invert.is_some() || set.quality.is_some() || !finesse.is_empty();
             if settings && mask.clicks.is_empty() {
                 return Err(Error::invalid(format!(
                     "the Magic Mask of node {n} has no click: click first"
@@ -12539,14 +12447,16 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
                 mask.current = None;
                 mask.maps.clear();
             }
-            if let Some(v) = invert {
-                mask.invert = *v;
+            if let Some(v) = set.invert {
+                mask.invert = v;
             }
             mask.finesse = ops::grade_masks::finessed(mask.finesse, &finesse)?;
-            let quality = quality.or(reset.then_some(crate::model::MaskQuality::Faster));
+            let quality = set
+                .quality
+                .or(reset.then_some(crate::model::MaskQuality::Faster));
             let other = quality.filter(|q| *q != mask.quality);
-            let mut touched = match click {
-                Some(k) => vec![click_changed(&mut mask, *k, &change)?],
+            let mut touched = match set.click {
+                Some(k) => vec![click_changed(&mut mask, k, &change)?],
                 None if change != ClickChange::default() => {
                     return Err(Error::usage("`on`, `place` and `negative` need `click`"));
                 }
@@ -12570,16 +12480,14 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             (of, n, mask, touched, Value::Null, *download)
         }
         Request::GradeMaskClear {
-            clip,
-            layer,
-            node,
+            target,
             click,
             at,
             from,
             to,
             download,
         } => {
-            let (of, n, mut mask) = opened(clip, layer, node)?;
+            let (of, n, mut mask) = opened(target)?;
             let range = match (from, to) {
                 (Some(a), Some(b)) => Some((a, b)),
                 (None, None) => None,
@@ -12741,9 +12649,7 @@ struct TrackEdit {
 
 fn mask_track(p: &Project, request: &Request, playhead: Option<i64>) -> Result<TrackEdit> {
     let Request::GradeMaskTrack {
-        clip,
-        layer,
-        node,
+        target,
         way,
         length,
         download,
@@ -12751,8 +12657,8 @@ fn mask_track(p: &Project, request: &Request, playhead: Option<i64>) -> Result<T
     else {
         return Err(Error::invalid("not a grade.mask.track request"));
     };
-    let of = grade_of(p, clip, (false, *layer, None), playhead)?;
-    let n = node.unwrap_or(1);
+    let of = target_of(p, target, playhead)?;
+    let n = target.node.unwrap_or(1);
     let mut mask = ops::grade_masks::mask_of(p, &of, n)?;
     let size = crate::masks::Size::of(mask.quality);
     let frame = mask.reference.ok_or_else(|| {
@@ -12924,9 +12830,11 @@ fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Vec<TrackNeed
                 continue;
             };
             let request = Request::GradeMaskTrack {
-                clip: Some(id.clone()),
-                layer: Some(layer),
-                node: Some(node),
+                target: crate::request::GradeMaskTarget {
+                    clip: Some(id.clone()),
+                    layer: Some(layer),
+                    node: Some(node),
+                },
                 way,
                 length: Some(length),
                 download,
@@ -13881,18 +13789,28 @@ fn set_drop_frame(p: &mut Project, on: bool) -> Result<()> {
     Ok(())
 }
 
+fn require_no_timelines(p: &Project, what: &str) -> Result<()> {
+    if !p.compound_path.is_empty() {
+        return Err(Error::invalid(format!(
+            "close the open compound clip before changing the project {what}"
+        )));
+    }
+    if !p.timelines.is_empty() {
+        return Err(Error::invalid(format!(
+            "the project {what} can only change while the project has no timelines"
+        )));
+    }
+    Ok(())
+}
+
 fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
+    macro_rules! set_opt {
+        ($($field:ident),+ $(,)?) => {
+            $(if let Some(v) = set.$field { p.settings.$field = v; })+
+        };
+    }
     if let Some(fps) = set.fps.filter(|&f| f != p.settings.fps) {
-        if !p.compound_path.is_empty() {
-            return Err(Error::invalid(
-                "close the open compound clip before changing the project frame rate",
-            ));
-        }
-        if !p.timelines.is_empty() {
-            return Err(Error::invalid(
-                "the project frame rate can only change while the project has no timelines",
-            ));
-        }
+        require_no_timelines(p, "frame rate")?;
         let rate = p.settings.fps;
         p.settings.set_fps(fps);
         groups_to_rate(p, rate);
@@ -13918,68 +13836,39 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
         }
         p.settings.channels = ch;
     }
-    if let Some(l) = set.position_lock {
-        p.settings.position_lock = l;
-    }
-    if let Some(r) = set.ripple_on {
-        p.settings.ripple_on = r;
-    }
-    if let Some(on) = set.automation_follows_edit {
-        p.settings.automation_follows_edit = on;
-    }
-    if let Some(m) = set.automation_mode {
-        p.settings.automation_mode = m;
-    }
-    if let Some(t) = set.automation_touch {
-        p.settings.automation_touch = t;
-    }
-    if let Some(s) = set.automation_on_stop {
-        p.settings.automation_on_stop = s;
-    }
+    set_opt!(
+        position_lock,
+        ripple_on,
+        automation_follows_edit,
+        automation_mode,
+        automation_touch,
+        automation_on_stop,
+        use_proxies,
+        timeline_colors,
+        scaling,
+        retime,
+        upscaler,
+        render_cache,
+        remote_versions,
+        loudness_scale,
+    );
     if let Some(list) = &set.automation_enables {
         p.settings.automation_enables = (crate::automation::Param::ALL.into_iter())
             .filter(|x| list.contains(x))
             .collect();
     }
     if let Some(d) = set.drop_frame.filter(|&d| d != p.settings.drop_frame) {
-        if !p.compound_path.is_empty() {
-            return Err(Error::invalid(
-                "close the open compound clip before changing the project drop-frame",
-            ));
-        }
-        if !p.timelines.is_empty() {
-            return Err(Error::invalid(
-                "the project drop-frame can only change while the project has no timelines",
-            ));
-        }
+        require_no_timelines(p, "drop-frame")?;
         set_drop_frame(p, d)?;
     }
-    if let Some(on) = set.use_proxies {
-        p.settings.use_proxies = on;
-    }
-    if let Some(colors) = set.timeline_colors {
-        p.settings.timeline_colors = colors;
-    }
-    if let Some(scaling) = set.scaling {
-        p.settings.scaling = scaling;
-    }
-    if let Some(retime) = set.retime {
-        p.settings.retime = retime;
-    }
-    if let Some(upscaler) = set.upscaler {
-        p.settings.upscaler = upscaler;
-    }
-    if let Some(mode) = set.render_cache {
-        p.settings.render_cache = mode;
-    }
-    if let Some(path) = &set.input_lut {
-        p.settings.input_lut = checked_lut(env, path)?;
-    }
-    if let Some(path) = &set.output_lut {
-        p.settings.output_lut = checked_lut(env, path)?;
-    }
-    if let Some(path) = &set.video_monitor_lut {
-        p.settings.video_monitor_lut = checked_lut(env, path)?;
+    for (src, dst) in [
+        (&set.input_lut, &mut p.settings.input_lut),
+        (&set.output_lut, &mut p.settings.output_lut),
+        (&set.video_monitor_lut, &mut p.settings.video_monitor_lut),
+    ] {
+        if let Some(path) = src {
+            *dst = checked_lut(env, path)?;
+        }
     }
     let viewer = (set.color_viewer_lut.as_deref(), set.color_viewer_follows);
     if let Some(lut) = monitor_lut(env, viewer, ("color_viewer_lut", "color_viewer_follows"))? {
@@ -14026,9 +13915,6 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
         }
         p.settings.version_names = names;
     }
-    if let Some(on) = set.remote_versions {
-        p.settings.remote_versions = on;
-    }
     if let Some(names) = &set.node_stack_layers {
         let most = ops::grade::NODE_STACK_LAYERS;
         if names.is_empty() || names.len() > most {
@@ -14055,9 +13941,6 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
             )));
         }
         p.settings.target_loudness = target;
-    }
-    if let Some(scale) = set.loudness_scale {
-        p.settings.loudness_scale = scale;
     }
     if let Some(fillers) = &set.fillers {
         crate::preferences::set_fillers(&mut p.settings.fillers, fillers)?;
@@ -14624,19 +14507,13 @@ pub fn query(
         Request::BinsList {} => json!(p.bins),
         Request::TimelineList {} => ops::timelines::list(p),
         Request::RenderList {} => ops::render::list(p),
-        Request::GradeCopy {
-            clip,
-            timeline,
-            layer,
-            group,
-            node,
-        } => match node {
+        Request::GradeCopy { target, node } => match node {
             Some(n) => {
-                let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+                let of = target_of(p, target, playhead)?;
                 json!({ "settings": ops::grade::copy(p, &of, *n)? })
             }
             None => {
-                let r = match (clip, timeline, layer, group) {
+                let r = match (&target.clip, target.timeline, target.layer, target.group) {
                     (Some(r), false, None, None) => r,
                     _ => {
                         return Err(Error::usage(
@@ -14649,15 +14526,12 @@ pub fn query(
             }
         },
         Request::GradeWindowCopy {
-            clip,
-            timeline,
-            layer,
-            group,
+            target,
             node,
             window,
             at,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = target_of(p, target, playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
             json!({ "settings": ops::grade_windows::copy(p, &of, (*node, *window), at)? })
         }
@@ -14665,14 +14539,8 @@ pub fn query(
             let id = raw_target(p, clip.as_ref(), playhead)?;
             raw_get_clip(p, &id)?
         }
-        Request::GradeGet {
-            clip,
-            timeline,
-            layer,
-            group,
-            at,
-        } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+        Request::GradeGet { target, at } => {
+            let of = target_of(p, target, playhead)?;
             let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
             ops::grade::get(p, &of, at)?
         }
@@ -14801,38 +14669,14 @@ pub fn query(
         Request::MediaTranscribe {
             media,
             stream,
-            model,
-            model_file,
-            vad_file,
-            language,
-            download,
-            find,
-            sound_db,
+            speech,
             again,
-            speakers,
-            speaker_model,
-            send,
-            xai,
-            google,
         } => {
             let ask = MediaTranscribeParams {
                 media,
                 stream: *stream,
                 again: *again,
-                asked: transcript::Asked {
-                    model: model.unwrap_or_default(),
-                    model_file: model_file.clone(),
-                    vad_file: vad_file.clone(),
-                    language: language.clone(),
-                    download: *download,
-                    find: *find,
-                    sound_db: *sound_db,
-                    speakers: *speakers,
-                    speaker_model: *speaker_model,
-                    send: *send,
-                    xai: xai.clone(),
-                    google: google.clone(),
-                },
+                asked: speech.to_asked(),
             };
             run_media_transcribe(p, None, env, &ask)?
         }
@@ -14842,18 +14686,7 @@ pub fn query(
             clips,
             range,
             tracks,
-            model,
-            model_file,
-            vad_file,
-            language,
-            download,
-            find,
-            sound_db,
-            speakers,
-            speaker_model,
-            send,
-            xai,
-            google,
+            speech,
         } => {
             if media.is_some() || clips.is_some() {
                 if range.is_some() || tracks.is_some() {
@@ -14886,9 +14719,9 @@ pub fn query(
                                 m.id
                             ))
                         })?;
-                    let speech = &chosen.speech;
-                    let timed = transcript::spoken(speech).map_err(Error::invalid)?;
-                    let tongue = filler_language(language, speech);
+                    let speech_out = &chosen.speech;
+                    let timed = transcript::spoken(speech_out).map_err(Error::invalid)?;
+                    let tongue = filler_language(&speech.language, speech_out);
                     let (fillers, fillers_from) = filler_words(p, env, tongue.as_deref());
                     let placed: Vec<_> = (target.spans(p)?.iter())
                         .flat_map(|span| analysis::words_in(span, &timed, m.skipped()))
@@ -14899,7 +14732,7 @@ pub fn query(
                             let w = &timed[i];
                             let mut v = word_json(w, a, b, &fillers);
                             v["file_time"] = json!([w.start, w.end]);
-                            let run = speech.speakers.as_deref();
+                            let run = speech_out.speakers.as_deref();
                             if let Some(person) = p.speakers.word(&m.id, stream, run, w) {
                                 if let Some(n) = w.speaker {
                                     v["speaker"] = json!(n);
@@ -14916,8 +14749,8 @@ pub fn query(
                             "media": m.id,
                             "stream": stream,
                             "words": words,
-                            "model": speech.model,
-                            "language": speech.language,
+                            "model": speech_out.model,
+                            "language": speech_out.language,
                             "filler_language": tongue,
                             "filler_words": fillers,
                             "fillers_from": fillers_from,
@@ -14931,20 +14764,7 @@ pub fn query(
             }
             let (a, b) = transcribed_range(p, range.as_ref(), playhead)?;
             let heard = heard_tracks(p, tracks.as_deref())?;
-            let asked = transcript::Asked {
-                model: model.unwrap_or_default(),
-                model_file: model_file.clone(),
-                vad_file: vad_file.clone(),
-                language: language.clone(),
-                download: *download,
-                find: *find,
-                sound_db: *sound_db,
-                speakers: *speakers,
-                speaker_model: *speaker_model,
-                send: *send,
-                xai: xai.clone(),
-                google: google.clone(),
-            };
+            let asked = speech.to_asked();
             upload_check(&asked, &[((b - a) as f64 / p.fps().as_f64(), 1)], "The mix")?;
             let speech = env.transcribe(&sound_plan(p, a, b, &heard)?, &asked)?;
             let timed = transcript::spoken(&speech).map_err(Error::invalid)?;
@@ -16156,20 +15976,7 @@ fn time_from_kept(p: &mut Project, env: &dyn Env, id: &str) -> Result<()> {
         (c.start, c.end())
     };
     let heard = heard_tracks(p, None)?;
-    let asked = transcript::Asked {
-        model: SpeechModel::ParakeetUltra,
-        model_file: None,
-        vad_file: None,
-        language: None,
-        download: false,
-        find: None,
-        sound_db: None,
-        speakers: false,
-        speaker_model: Default::default(),
-        send: false,
-        xai: None,
-        google: None,
-    };
+    let asked = parakeet_asked(None, false, None, None);
     let Ok((speech, _, _)) = clip_speech(p, env, (a, b), &heard, &asked, Reuse::Made, None) else {
         return Ok(());
     };
@@ -16242,32 +16049,8 @@ fn retime_subtitles(p: &mut Project, env: &dyn Env, r: &Retime<'_>) -> Result<Va
     let mut words = Value::Null;
     let mut chosen_errors = None;
     let plan = if r.words {
-        let asked = transcript::Asked {
-            model: SpeechModel::ParakeetUltra,
-            model_file: None,
-            vad_file: None,
-            language: r.language.cloned(),
-            download: r.download,
-            find: r.find,
-            sound_db: r.sound_db,
-            speakers: false,
-            speaker_model: Default::default(),
-            send: false,
-            xai: None,
-            google: None,
-        };
-        let from = hearing(r.hear, &asked)?;
-        let (heard, media) = match from {
-            HearFrom::Media | HearFrom::Transcript => {
-                let (s, media, _) =
-                    clip_speech(p, env, (0, p.end()), &heard, &asked, reuse(from), None)?;
-                (Arc::new(s), json!(media))
-            }
-            HearFrom::Mix => (
-                env.transcribe(&sound_plan(p, 0, p.end(), &heard)?, &asked)?,
-                Value::Null,
-            ),
-        };
+        let asked = parakeet_asked(r.language.cloned(), r.download, r.find, r.sound_db);
+        let (heard, media, _) = hear_speech(p, env, (0, p.end()), &heard, &asked, r.hear)?;
         warnings.extend(heard.warnings.iter().cloned());
         let texts: Vec<String> = p.subtitles[ti]
             .cues
@@ -16985,6 +16768,161 @@ mod tests {
         assert_eq!(
             serde_json::to_value(change).unwrap(),
             serde_json::json!({"fields": {"at": {"set": {"was": 10, "is": 25}}}})
+        );
+    }
+
+    #[test]
+    fn project_change_diffs_marker_and_still_and_round_trips() {
+        use super::{project_change, to_json, undo_step};
+        use crate::model::{
+            ColorGroup, GradeNode, Project, Settings, SharedNode, Still, StillSource,
+        };
+
+        let mut base = Project::new(Settings::default());
+        let tl = base.new_timeline("T1".into(), String::new());
+        base.add_timeline(tl);
+        base.stills.push(Still {
+            id: "s1".into(),
+            album: "a1".into(),
+            clip: "c1".into(),
+            timeline: "t1".into(),
+            frame: 0,
+            track: 1,
+            shot: 1,
+            layers: 1,
+            source: StillSource {
+                first: 0,
+                last: 24,
+                at: 0,
+                origin: 0.0,
+            },
+            grade: None,
+            timeline_grade: None,
+            label: "look".into(),
+            picture: "s1.exr".into(),
+        });
+        base.shared_nodes.push(SharedNode {
+            number: 1,
+            node: GradeNode::corrector(None, [0.0, 0.0], [1920.0, 1080.0]).shared_part(),
+        });
+        base.color_groups.push(ColorGroup {
+            id: "cg1".into(),
+            name: "G1".into(),
+            pre: None,
+            post: None,
+            versions: None,
+        });
+
+        let mut edited = base.clone();
+        edited.markers.push(Marker {
+            id: "k1".into(),
+            at: 12,
+            duration: 1,
+            name: "m".into(),
+            color: "blue".into(),
+            note: String::new(),
+            keywords: Vec::new(),
+        });
+        edited.next_id.marker += 1;
+        edited.stills[0].label = "warm".into();
+
+        let actual = project_change(&mut base, &mut edited).unwrap();
+        let val = serde_json::to_value(&actual).unwrap();
+        assert_eq!(
+            val["fields"]["stills"]["items"]["changed"]["s1"]["fields"]["label"],
+            serde_json::json!({"set": {"was": "look", "is": "warm"}})
+        );
+        assert!(val["fields"].get("shared_nodes").is_none());
+        assert!(val["fields"].get("color_groups").is_none());
+
+        let mut round_trip = edited.clone();
+        undo_step(&mut round_trip, &actual, false).unwrap();
+        assert_eq!(to_json(&round_trip), to_json(&base));
+        undo_step(&mut round_trip, &actual, true).unwrap();
+        assert_eq!(to_json(&round_trip), to_json(&edited));
+    }
+
+    #[test]
+    fn project_set_applies_plain_options() {
+        use super::project_set;
+        use crate::model::{LoudnessScale, Project, Scaling, Settings};
+        use crate::request::ProjectSet;
+        use crate::test_support::FakeEnv;
+
+        let mut p = Project::new(Settings::default());
+        let set = ProjectSet {
+            ripple_on: Some(true),
+            position_lock: Some(true),
+            scaling: Some(Scaling::Fill),
+            loudness_scale: Some(LoudnessScale::Ebu18),
+            ..Default::default()
+        };
+        project_set(&mut p, &set, &FakeEnv::default()).unwrap();
+        assert!(p.settings.ripple_on);
+        assert!(p.settings.position_lock);
+        assert_eq!(p.settings.scaling, Scaling::Fill);
+        assert_eq!(p.settings.loudness_scale, LoudnessScale::Ebu18);
+    }
+
+    #[test]
+    fn grade_link_made_only_edit_produces_change_and_round_trips() {
+        use super::{changed, to_json, undo_step};
+        use crate::model::{Grade, GradeLink, Project, Settings};
+
+        let mut before = Project::new(Settings::default());
+        let mut tl = before.new_timeline("T1".into(), String::new());
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        g.output = Some(GradeLink {
+            made: 1,
+            ..GradeLink::picture(1)
+        });
+        tl.grade = Some(g);
+        before.add_timeline(tl);
+
+        let mut after = before.clone();
+        after.timeline_mut().unwrap().grade.as_mut().unwrap().output = Some(GradeLink {
+            made: 2,
+            ..GradeLink::picture(1)
+        });
+
+        let diff = changed(&mut before, &mut after).unwrap();
+        let val = serde_json::to_value(&diff).unwrap();
+        assert_eq!(
+            val["fields"]["timelines"]["items"]["changed"]["t1"]["fields"]["grade"]["fields"]["output"]
+                ["fields"]["made"],
+            serde_json::json!({"set": {"was": 1, "is": 2}})
+        );
+
+        let mut round_trip = after.clone();
+        undo_step(&mut round_trip, &diff, false).unwrap();
+        assert_eq!(to_json(&round_trip), to_json(&before));
+        undo_step(&mut round_trip, &diff, true).unwrap();
+        assert_eq!(to_json(&round_trip), to_json(&after));
+    }
+
+    #[test]
+    fn project_set_rejects_fps_change_when_timelines_exist() {
+        use super::project_set;
+        use crate::model::{Project, Settings};
+        use crate::request::ProjectSet;
+        use crate::test_support::FakeEnv;
+        use crate::time::Rational;
+
+        let mut p = Project::new(Settings::default());
+        let tl = p.new_timeline("T1".into(), String::new());
+        p.add_timeline(tl);
+        let err = project_set(
+            &mut p,
+            &ProjectSet {
+                fps: Some(Rational::new(24, 1).unwrap()),
+                ..Default::default()
+            },
+            &FakeEnv::default(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.message,
+            "the project frame rate can only change while the project has no timelines"
         );
     }
 }

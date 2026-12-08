@@ -140,6 +140,14 @@ impl Change {
         let items = Items::build(&ra, &rb, removed, added, |id| {
             each(&mut a[at_a[id]], &mut b[at_b[id]])
         });
+        if items.removed.is_empty()
+            && items.added.is_empty()
+            && items.order.is_none()
+            && items.runs.is_empty()
+            && items.changed.is_empty()
+        {
+            return None;
+        }
         Some(Self::Items(Box::new(items)))
     }
 

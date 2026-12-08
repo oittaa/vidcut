@@ -28,6 +28,49 @@ use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
 
 pub type ClipRef = String;
 
+macro_rules! patch_struct {
+    (
+        @emit [$serde_opt:meta]
+        $(
+            $(#[$meta:meta])*
+            pub struct $name:ident {
+                $(
+                    $(#[$fmeta:meta])*
+                    $field:ident: $ty:ty,
+                )*
+                $(;
+                    $(
+                        $(#[$emeta:meta])*
+                        $efield:ident: $ety:ty,
+                    )*
+                )?
+            }
+        )+
+    ) => {
+        $(
+            #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+            $(#[$meta])*
+            pub struct $name {
+                $(
+                    $(#[$fmeta])*
+                    #[$serde_opt]
+                    pub $field: Option<$ty>,
+                )*
+                $($(
+                    $(#[$emeta])*
+                    pub $efield: $ety,
+                )*)?
+            }
+        )+
+    };
+    (default: $($body:tt)+) => {
+        patch_struct! { @emit [serde(default)] $($body)+ }
+    };
+    ($($body:tt)+) => {
+        patch_struct! { @emit [serde(default, skip_serializing_if = "Option::is_none")] $($body)+ }
+    };
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]
 pub enum Request {
@@ -418,61 +461,8 @@ pub enum Request {
         media: OneOrMany<String>,
         #[serde(default)]
         stream: u32,
-        /// Default: `parakeet-ultra`.
-        #[serde(default)]
-        model: Option<SpeechModel>,
-        /// A transcribe.cpp GGUF model file to use instead of `model`'s.
-        #[serde(default)]
-        model_file: Option<PathBuf>,
-        /// A Silero VAD model file (GGUF, or whisper.cpp's `.bin`) to find
-        /// the speech with, instead of the one built into vidcut.
-        #[serde(default)]
-        vad_file: Option<PathBuf>,
-        /// The language spoken, as a code such as `en` or `fi`. Default: the
-        /// model tells it from the longest stretch of speech.
-        #[serde(default)]
-        language: Option<String>,
-        /// Download the model files this computer doesn't have yet from
-        /// Hugging Face, each checked against its SHA-256. Without it, a
-        /// missing file is an error that says what would be downloaded.
-        #[serde(default)]
-        download: bool,
-        /// How the speech to hear is found: `sound` (the default), everything
-        /// louder than `sound_db`; `voice`, the built-in voice-activity
-        /// model, which misses singing, speech over music and shouts such as
-        /// a countdown; or `none`, all of the audio. Words kept for a file are used again only when they
-        /// were found the same way, at the same `sound_db`; without `find`,
-        /// either way does.
-        #[serde(default)]
-        find: Option<FindSpeech>,
-        /// For `find: sound`: sound quieter than this, in dBFS, for half a
-        /// second or more is silence and isn't heard. Default: -40.
-        #[serde(default)]
-        sound_db: Option<f64>,
-        /// Give each word its speaker. On this computer, in English and
-        /// Chinese MOSS-Transcribe-Diarize tells them apart, else NVIDIA's
-        /// Sortformer, in each file; with `xai`, one numbering across every
-        /// file heard; with `google`, the same as far as its limit
-        /// (`models.list`), past that this computer's. The project names them
-        /// (`speakers.set`).
-        #[serde(default)]
-        speakers: bool,
-        /// With `speakers` on this computer, the model that tells them
-        /// apart: `moss` (English and Chinese), `sortformer` (any
-        /// language, up to 4), or `auto`, by the language (the default).
-        #[serde(default)]
-        speaker_model: SpeakerModel,
-        /// With the `xai` or `google` model: send the audio to that company.
-        /// Without it nothing is uploaded, and the error gives the
-        /// duration, the size and the estimated cost.
-        #[serde(default)]
-        send: bool,
-        /// xAI's options, for the `xai` model.
-        #[serde(default)]
-        xai: Option<XaiOptions>,
-        /// Gemini's options, for the `google` model.
-        #[serde(default)]
-        google: Option<GoogleOptions>,
+        #[serde(flatten)]
+        speech: Box<SpeechParams>,
         /// Hear media again that have a transcript made the same way, replacing it.
         #[serde(default)]
         again: bool,
@@ -1068,61 +1058,8 @@ pub enum Request {
         /// the soloed ones.
         #[serde(default)]
         tracks: Option<Vec<String>>,
-        /// Default: `parakeet-ultra`.
-        #[serde(default)]
-        model: Option<SpeechModel>,
-        /// A transcribe.cpp GGUF model file to use instead of `model`'s.
-        #[serde(default)]
-        model_file: Option<PathBuf>,
-        /// A Silero VAD model file (GGUF, or whisper.cpp's `.bin`) to find
-        /// the speech with, instead of the one built into vidcut.
-        #[serde(default)]
-        vad_file: Option<PathBuf>,
-        /// The language spoken, as a code such as `en` or `fi`. Default: the
-        /// model tells it from the longest stretch of speech.
-        #[serde(default)]
-        language: Option<String>,
-        /// Download the model files this computer doesn't have yet from
-        /// Hugging Face, each checked against its SHA-256. Without it, a
-        /// missing file is an error that says what would be downloaded.
-        #[serde(default)]
-        download: bool,
-        /// How the speech to hear is found: `sound` (the default), everything
-        /// louder than `sound_db`; `voice`, the built-in voice-activity
-        /// model, which misses singing, speech over music and shouts such as
-        /// a countdown; or `none`, all of the audio. Words kept for a file are used again only when they
-        /// were found the same way, at the same `sound_db`; without `find`,
-        /// either way does.
-        #[serde(default)]
-        find: Option<FindSpeech>,
-        /// For `find: sound`: sound quieter than this, in dBFS, for half a
-        /// second or more is silence and isn't heard. Default: -40.
-        #[serde(default)]
-        sound_db: Option<f64>,
-        /// Give each word its speaker. On this computer, in English and
-        /// Chinese MOSS-Transcribe-Diarize tells them apart, else NVIDIA's
-        /// Sortformer, in each file; with `xai`, one numbering across every
-        /// file heard; with `google`, the same as far as its limit
-        /// (`models.list`), past that this computer's. The project names them
-        /// (`speakers.set`).
-        #[serde(default)]
-        speakers: bool,
-        /// With `speakers` on this computer, the model that tells them
-        /// apart: `moss` (English and Chinese), `sortformer` (any
-        /// language, up to 4), or `auto`, by the language (the default).
-        #[serde(default)]
-        speaker_model: SpeakerModel,
-        /// With the `xai` or `google` model: send the audio to that company.
-        /// Without it nothing is uploaded, and the error gives the
-        /// duration, the size and the estimated cost.
-        #[serde(default)]
-        send: bool,
-        /// xAI's options, for the `xai` model.
-        #[serde(default)]
-        xai: Option<XaiOptions>,
-        /// Gemini's options, for the `google` model.
-        #[serde(default)]
-        google: Option<GoogleOptions>,
+        #[serde(flatten)]
+        speech: Box<SpeechParams>,
     },
     /// Import an OpenTimelineIO timeline: an `.otio` file, an `.otioz` bundle
     /// (its media are unpacked first) or an `.otiod` bundle folder, as other
@@ -3343,13 +3280,8 @@ pub enum Request {
     /// keyframe's ease none of the four.
     #[serde(rename = "keyframes.set")]
     KeyframesSet {
-        clips: OneOrMany<ClipRef>,
-        #[serde(default)]
-        param: KeyParam,
-        #[serde(default)]
-        frames: Option<OneOrMany<i64>>,
-        #[serde(default)]
-        at: Option<OneOrMany<TimeSpec>>,
+        #[serde(flatten)]
+        target: KeyframesPick,
         /// The new value. A number, or two numbers for position, zoom and
         /// the anchor point.
         #[serde(default)]
@@ -3406,13 +3338,8 @@ pub enum Request {
     /// whole source frame, and two cannot share one.
     #[serde(rename = "keyframes.move")]
     KeyframesMove {
-        clips: OneOrMany<ClipRef>,
-        #[serde(default)]
-        param: KeyParam,
-        #[serde(default)]
-        frames: Option<OneOrMany<i64>>,
-        #[serde(default)]
-        at: Option<OneOrMany<TimeSpec>>,
+        #[serde(flatten)]
+        target: KeyframesPick,
         /// Timeline frames. Negative moves them earlier.
         #[serde(default)]
         by: Option<i64>,
@@ -3425,13 +3352,8 @@ pub enum Request {
     /// keyframe returns.
     #[serde(rename = "keyframes.remove")]
     KeyframesRemove {
-        clips: OneOrMany<ClipRef>,
-        #[serde(default)]
-        param: KeyParam,
-        #[serde(default)]
-        frames: Option<OneOrMany<i64>>,
-        #[serde(default)]
-        at: Option<OneOrMany<TimeSpec>>,
+        #[serde(flatten)]
+        target: KeyframesPick,
     },
     /// Copy keyframes of `clip` (Ctrl+C in the Keyframes tab): returns them
     /// as `keyframes`, ready for `keyframes.paste`. The GUI also keeps them
@@ -3881,20 +3803,6 @@ pub enum Request {
         /// the soloed ones.
         #[serde(default)]
         tracks: Option<Vec<String>>,
-        /// Default: `parakeet-ultra`.
-        #[serde(default)]
-        model: Option<SpeechModel>,
-        /// A transcribe.cpp GGUF model file to use instead of `model`'s.
-        #[serde(default)]
-        model_file: Option<PathBuf>,
-        /// A Silero VAD model file (GGUF, or whisper.cpp's `.bin`) to find
-        /// the speech with, instead of the one built into vidcut.
-        #[serde(default)]
-        vad_file: Option<PathBuf>,
-        /// The language spoken, as a code such as `en` or `fi`. Default: the
-        /// model tells it from the longest stretch of speech.
-        #[serde(default)]
-        language: Option<String>,
         /// The subtitle track for the cues. Default: a new one with `look`,
         /// else the highest one, or a new one when there is none.
         #[serde(default)]
@@ -3930,48 +3838,8 @@ pub enum Request {
         /// long recording is all that is heard.
         #[serde(default)]
         hear: Option<HearFrom>,
-        /// Download what this computer doesn't have yet: transcribe.cpp's
-        /// library, Silero VAD and the model, each checked against its
-        /// SHA-256. Without it, a missing one is an error that says what
-        /// would be downloaded.
-        #[serde(default)]
-        download: bool,
-        /// How the speech to hear is found: `sound` (the default), everything
-        /// louder than `sound_db`; `voice`, the built-in voice-activity
-        /// model, which misses singing, speech over music and shouts such as
-        /// a countdown; or `none`, all of the audio. Words kept for a file are used again only when they
-        /// were found the same way, at the same `sound_db`; without `find`,
-        /// either way does.
-        #[serde(default)]
-        find: Option<FindSpeech>,
-        /// For `find: sound`: sound quieter than this, in dBFS, for half a
-        /// second or more is silence and isn't heard. Default: -40.
-        #[serde(default)]
-        sound_db: Option<f64>,
-        /// Give each word its speaker. On this computer, in English and
-        /// Chinese MOSS-Transcribe-Diarize tells them apart, else NVIDIA's
-        /// Sortformer, in each file; with `xai`, one numbering across every
-        /// file heard; with `google`, the same as far as its limit
-        /// (`models.list`), past that this computer's. The project names them
-        /// (`speakers.set`).
-        #[serde(default)]
-        speakers: bool,
-        /// With `speakers` on this computer, the model that tells them
-        /// apart: `moss` (English and Chinese), `sortformer` (any
-        /// language, up to 4), or `auto`, by the language (the default).
-        #[serde(default)]
-        speaker_model: SpeakerModel,
-        /// With the `xai` or `google` model: send the audio to that company.
-        /// Without it nothing is uploaded, and the error gives the
-        /// duration, the size and the estimated cost.
-        #[serde(default)]
-        send: bool,
-        /// xAI's options, for the `xai` model.
-        #[serde(default)]
-        xai: Option<XaiOptions>,
-        /// Gemini's options, for the `google` model.
-        #[serde(default)]
-        google: Option<GoogleOptions>,
+        #[serde(flatten)]
+        speech: Box<SpeechParams>,
     },
     /// Re-time a subtitle track to the timeline's speech. Where the built-in
     /// voice-activity model hears speech is lined up with where the cues
@@ -4193,47 +4061,12 @@ pub enum Request {
     #[serde(rename = "titles.set")]
     TitlesSet {
         clip: ClipRef,
-        #[serde(default)]
-        text: Option<String>,
-        #[serde(default)]
-        kind: Option<TitleKind>,
-        #[serde(default)]
-        align: Option<TitleAlign>,
-        /// The point that goes to its `position`, as in `titles.add`. On a
-        /// lower third, this is the lower line's, or the one that `line` names.
-        #[serde(default)]
-        anchor: Option<TitleAnchor>,
-        #[serde(default)]
-        style: Option<TitleStyle>,
-        /// `[x, y]` as fractions of the picture, from -4 to 4 across and
-        /// from -3 to 5 down, or `[]` for the kind's usual place.
-        #[serde(default)]
-        position: Option<Vec<f64>>,
-        /// How much larger its text is drawn, from 1/4 to 4: one number for
-        /// both ways, or `[x, y]` across and down. 1 for the usual size.
-        #[serde(default)]
-        zoom: Option<OneOrMany<f64>>,
-        /// The Zoom link: on or off. Off, Zoom X and Zoom Y change apart in
-        /// the Title section. It changes no zoom.
-        #[serde(default)]
-        zoom_link: Option<bool>,
-        /// Degrees turned counterclockwise; 0 for none.
-        #[serde(default)]
-        rotation: Option<f64>,
-        /// A title look's name, built in or yours (`looks.list`). Its
-        /// opacity goes to the clip's Composite.
-        #[serde(default)]
-        look: Option<String>,
-        /// The line of a lower third that takes `anchor`, `position`, `zoom`,
-        /// `zoom_link` and `rotation`. The two lines then go apart. Without it, the two
-        /// lines take `position`, `zoom` and `rotation` together until they
-        /// go apart, then the lower line alone. Not with `kind` or `look`.
-        #[serde(default)]
-        line: Option<LowerThirdLine>,
         /// The frame of a value with keyframes: the new number goes on a
         /// keyframe there. Usual: the playhead.
         #[serde(default)]
         at: Option<TimeSpec>,
+        #[serde(flatten)]
+        change: Box<TitlesChange>,
     },
 
     /// Generator clips with their times in frames: every video track's, or
@@ -4333,112 +4166,13 @@ pub enum Request {
     #[serde(rename = "picture.set")]
     PictureSet {
         clips: OneOrMany<ClipRef>,
-        /// Where the middle of the whole picture goes before the zoom and
-        /// the rotation, `[x, y]`, each from -3.5 to 4.5, or `[]` for the
-        /// middle of the frame, `[0.5, 0.5]`. Each 1 from there moves the
-        /// picture by its own width or height as its scaling maps it, before
-        /// the zoom, with Y down.
-        #[serde(default)]
-        position: Option<Vec<f64>>,
-        /// How much larger it is drawn about its anchor, from 0 to 100: one
-        /// number for both ways, or `[x, y]` across and down. 1 for its
-        /// usual size.
-        #[serde(default)]
-        zoom: Option<OneOrMany<f64>>,
-        /// The Zoom link: on or off. Off, Zoom X and Zoom Y change apart in
-        /// the Inspector. It changes no zoom.
-        #[serde(default)]
-        zoom_link: Option<bool>,
-        /// Degrees turned counterclockwise about its anchor, from -100000
-        /// to 100000; 0 for none.
-        #[serde(default)]
-        rotation: Option<f64>,
-        /// The point of the picture that the zoom and the rotation work
-        /// about, `[x, y]` as fractions of the picture from its top left, as
-        /// it shows after the flips, each from -3.5 to 4.5, or `[]` for the
-        /// middle.
-        #[serde(default)]
-        anchor: Option<Vec<f64>>,
-        /// Pitch about the middle of the picture, in its own axes, before
-        /// the zoom and the rotation, from -1.5 to 1.5. Positive puts the
-        /// top farther away. 0 for none.
-        #[serde(default)]
-        pitch: Option<f64>,
-        /// Yaw about the middle of the picture, in its own axes, before
-        /// the zoom and the rotation, from -1.5 to 1.5. Positive puts the
-        /// left closer. 0 for none.
-        #[serde(default)]
-        yaw: Option<f64>,
-        /// Mirrored left to right.
-        #[serde(default)]
-        flip_horizontal: Option<bool>,
-        /// Mirrored top to bottom.
-        #[serde(default)]
-        flip_vertical: Option<bool>,
-        /// True turns the transform off: the position, zoom, rotation,
-        /// anchor, pitch, yaw and flips stay and do nothing. False turns
-        /// it on again.
-        #[serde(default)]
-        transform_off: Option<bool>,
-        /// True turns the crop off: the crop and its softness stay and do
-        /// nothing. False turns it on again.
-        #[serde(default)]
-        crop_off: Option<bool>,
-        /// What is cut off its left side, as a fraction of its width, from
-        /// 0 to 1. When it meets `crop_right`, the picture does not show.
-        #[serde(default)]
-        crop_left: Option<f64>,
-        /// What is cut off its right side, as a fraction of its width.
-        #[serde(default)]
-        crop_right: Option<f64>,
-        /// What is cut off its top, as a fraction of its height, from 0 to
-        /// 1. When it meets `crop_bottom`, the picture does not show.
-        #[serde(default)]
-        crop_top: Option<f64>,
-        /// What is cut off its bottom, as a fraction of its height.
-        #[serde(default)]
-        crop_bottom: Option<f64>,
-        /// How soft the edges of the crop are, from -100 to 100; 0 for
-        /// hard edges. Above 0, each cropped edge fades out over what it
-        /// cuts off. Below 0, all four edges fade in over the picture.
-        #[serde(default)]
-        crop_softness: Option<f64>,
-        /// How it mixes with the tracks below; `normal` for its usual mix.
-        #[serde(default)]
-        composite_mode: Option<CompositeMode>,
-        /// How much of it shows over the tracks below, from 0 (none) to 1
-        /// (all of it).
-        #[serde(default)]
-        opacity: Option<f64>,
-        /// How it goes into the frame before its crop and its transform:
-        /// `project` (the scaling of the timeline), `crop` (at its own
-        /// size), `fit`, `fill` or `stretch`.
-        #[serde(default)]
-        scaling: Option<crate::model::ClipScaling>,
         /// Where a change of a value that has keyframes goes, as a
         /// keyframe: the playhead by default (decision D75). A value with
         /// no keyframes ignores it.
         #[serde(default)]
         at: Option<TimeSpec>,
-        /// A slow push or pull and pan across the clip, from a start box to
-        /// an end box; null takes it off. `{}` turns it on as it starts.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        dynamic_zoom: Option<Option<DynamicZoomSet>>,
-        /// The values of the stabilization and its switch. A new value
-        /// changes the picture only when `picture.stabilize` runs again.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        stabilization: Option<StabilizationSet>,
-        /// Follow a tracked motion path on another clip; null takes it off.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        follow: Option<Option<Box<PathFollowSet>>>,
+        #[serde(flatten)]
+        change: Box<PictureChange>,
     },
     /// Analyze the motion of the camera in a clip (`c3`, or `V2@15s`) and
     /// steady its picture. Each value given replaces its own first. The
@@ -4590,19 +4324,8 @@ pub enum Request {
     /// ones too, their keyframes, and the node whose picture goes out.
     #[serde(rename = "grade.get")]
     GradeGet {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         /// With `at`, each corrector gives the values that the picture gets
         /// at that time, and no keyframes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4625,19 +4348,8 @@ pub enum Request {
     /// keyframes: its values are the same on each frame of each clip.
     #[serde(rename = "grade.set")]
     GradeSet {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clips: Option<OneOrMany<ClipRef>>,
-        /// The timeline grade of the open timeline, in place of clips.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTargets,
         /// The number of the node, from 1. Left out: node 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
@@ -4660,19 +4372,8 @@ pub enum Request {
     /// Magic Mask of the node. Each acts on one node stack layer.
     #[serde(rename = "grade.clear")]
     GradeClear {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clips: Option<OneOrMany<ClipRef>>,
-        /// The timeline grade of the open timeline, in place of clips.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTargets,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -4703,19 +4404,8 @@ pub enum Request {
     /// `grade.set` changes the values.
     #[serde(rename = "grade.printer")]
     GradePrinter {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clips: Option<OneOrMany<ClipRef>>,
-        /// The timeline grade of the open timeline, in place of clips.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTargets,
         /// The number of the corrector, from 1. Left out: node 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
@@ -4738,16 +4428,8 @@ pub enum Request {
     /// and on, and `grade.clear` with `auto_color` removes it.
     #[serde(rename = "grade.auto_color")]
     GradeAutoColor {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeGroupTarget,
         /// The number of the corrector, from 1. Left out: node 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
@@ -4765,16 +4447,8 @@ pub enum Request {
     /// Undo takes the change back.
     #[serde(rename = "grade.qualifier.pick")]
     GradeQualifierPick {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeGroupTarget,
         /// The number of the corrector, from 1. Left out: node 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
@@ -4799,19 +4473,8 @@ pub enum Request {
     /// `made` of a link says. Returns the `node` number of the new node.
     #[serde(rename = "grade.add")]
     GradeAdd {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         add: GradeAdd,
         /// The node it goes beside: for `serial`, `before`, `parallel`,
         /// `layer`, `outside`, `splitter_combiner` and `matte`.
@@ -4839,19 +4502,8 @@ pub enum Request {
     /// picture takes the picture that came into it.
     #[serde(rename = "grade.remove")]
     GradeRemove {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         node: u32,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         extract: bool,
@@ -4869,19 +4521,8 @@ pub enum Request {
     /// Alpha Output of a clip grade (`grade.alpha.add`).
     #[serde(rename = "grade.connect")]
     GradeConnect {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         node: u32,
         /// The input of `node`, from 0. Left out: input 0 of a corrector or
         /// of the output, and a new input of a mixer.
@@ -4905,19 +4546,8 @@ pub enum Request {
     /// A mixer with each input linked, or with one input, stays as it is.
     #[serde(rename = "grade.input.remove")]
     GradeInputRemove {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         node: u32,
     },
     /// Add an Alpha Output to the grade of a clip (Add Alpha Output). Then
@@ -4925,23 +4555,15 @@ pub enum Request {
     /// to it. A grade with an Alpha Output is an error.
     #[serde(rename = "grade.alpha.add")]
     GradeAlphaAdd {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
+        #[serde(flatten)]
+        target: GradeClipTarget,
     },
     /// Remove the Alpha Output of the grade of a clip, with its link
     /// (Remove Alpha Output). A grade with no Alpha Output is an error.
     #[serde(rename = "grade.alpha.remove")]
     GradeAlphaRemove {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
+        #[serde(flatten)]
+        target: GradeClipTarget,
     },
     /// Copy the settings of a corrector of the grade of a clip, or with
     /// `timeline` of the timeline grade (Ctrl+C on the Color page): its
@@ -4952,19 +4574,8 @@ pub enum Request {
     /// `grade.apply`. The GUI also keeps them on its clipboard.
     #[serde(rename = "grade.copy")]
     GradeCopy {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
     },
@@ -5005,19 +4616,8 @@ pub enum Request {
     /// clip. Default: the GUI's clipboard.
     #[serde(rename = "grade.paste")]
     GradePaste {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clips: Option<OneOrMany<ClipRef>>,
-        /// The timeline grade of the open timeline, in place of clips.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTargets,
         node: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         settings: Option<CopiedNode>,
@@ -5030,19 +4630,8 @@ pub enum Request {
     /// the new shared node.
     #[serde(rename = "grade.share")]
     GradeShare {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         node: u32,
     },
     /// Make a copy of a shared node in the grade of a clip, or in the
@@ -5050,34 +4639,16 @@ pub enum Request {
     /// its settings and its lock, and its label goes.
     #[serde(rename = "grade.unshare")]
     GradeUnshare {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
+        #[serde(flatten)]
+        target: GradeTimelineTarget,
         node: u32,
     },
     /// Add a copy of shared node `shared` to a grade, after `node`, as
     /// `grade.add` with `serial` does. Returns the `node` number of the copy.
     #[serde(rename = "grade.shared.add")]
     GradeSharedAdd {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         node: u32,
         shared: u64,
     },
@@ -5133,19 +4704,8 @@ pub enum Request {
     /// not reach the output go in a row below.
     #[serde(rename = "grade.cleanup")]
     GradeCleanup {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         /// The area for the places of the nodes, `[[x, y], [x, y]]` from
         /// its top left to its bottom right, in node places. The columns go
         /// evenly from its left to its right, and the rows from its top to
@@ -5161,19 +4721,8 @@ pub enum Request {
     /// links stay.
     #[serde(rename = "grade.swap")]
     GradeSwap {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         node: u32,
         with: u32,
     },
@@ -5189,30 +4738,8 @@ pub enum Request {
         /// Left out: the playhead. Needed with keyframes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
-        /// How far the picture moves to the right, in widths of the frame,
-        /// from -4 to 4.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pan: Option<f64>,
-        /// How far the picture moves up, in heights of the frame, from -4 to
-        /// 4.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tilt: Option<f64>,
-        /// From 0.25 to 4, about the middle of the frame.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        zoom: Option<f64>,
-        /// Degrees clockwise about the middle of the frame.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        rotate: Option<f64>,
-        /// From 0.25 to 4.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        width: Option<f64>,
-        /// From 0.25 to 4.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        height: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        flip_horizontal: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        flip_vertical: Option<bool>,
+        #[serde(flatten)]
+        change: GradeSizingChange,
     },
     /// Add a keyframe at `at` to a corrector or a key mixer of the grade of
     /// a clip, or with `timeline` of the timeline grade. On a clip, it goes
@@ -5226,29 +4753,12 @@ pub enum Request {
     /// `frames` of the marks.
     #[serde(rename = "grade.keys.add")]
     GradeKeysAdd {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
+        #[serde(flatten)]
+        target: GradeKeysTarget,
         /// The number of the corrector or the key mixer, from 1. Left out:
         /// each corrector and each key mixer.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
-        /// With `node`: only the keyframes of this window of the node, in
-        /// its own track. Left out: the keyframes of the node and of each of
-        /// its windows.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        window: Option<usize>,
-        /// The Input Sizing keyframes of the clip, in the Sizing track, in
-        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
-        /// `node` or `window`.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        sizing: bool,
         /// Left out: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
@@ -5269,27 +4779,10 @@ pub enum Request {
     /// mixer change.
     #[serde(rename = "grade.keys.set")]
     GradeKeysSet {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
+        #[serde(flatten)]
+        target: GradeKeysTarget,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
-        /// With `node`: only the keyframes of this window of the node, in
-        /// its own track. Left out: the keyframes of the node and of each of
-        /// its windows.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        window: Option<usize>,
-        /// The Input Sizing keyframes of the clip, in the Sizing track, in
-        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
-        /// `node` or `window`.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5313,27 +4806,10 @@ pub enum Request {
     /// at most.
     #[serde(rename = "grade.keys.move")]
     GradeKeysMove {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
+        #[serde(flatten)]
+        target: GradeKeysTarget,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
-        /// With `node`: only the keyframes of this window of the node, in
-        /// its own track. Left out: the keyframes of the node and of each of
-        /// its windows.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        window: Option<usize>,
-        /// The Input Sizing keyframes of the clip, in the Sizing track, in
-        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
-        /// `node` or `window`.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5353,27 +4829,10 @@ pub enum Request {
     /// node has its own values.
     #[serde(rename = "grade.keys.remove")]
     GradeKeysRemove {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
+        #[serde(flatten)]
+        target: GradeKeysTarget,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
-        /// With `node`: only the keyframes of this window of the node, in
-        /// its own track. Left out: the keyframes of the node and of each of
-        /// its windows.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        window: Option<usize>,
-        /// The Input Sizing keyframes of the clip, in the Sizing track, in
-        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
-        /// `node` or `window`.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5390,19 +4849,8 @@ pub enum Request {
     /// window list. Returns its `window` number, from 0.
     #[serde(rename = "grade.window.add")]
     GradeWindowAdd {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         /// The number of the corrector, from 1.
         node: u32,
         shape: WindowKind,
@@ -5415,19 +4863,8 @@ pub enum Request {
     /// the first frame of the clip.
     #[serde(rename = "grade.window.set")]
     GradeWindowSet {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         /// The number of the corrector, from 1.
         node: u32,
         /// The number of the window in the window list, from 0.
@@ -5442,64 +4879,8 @@ pub enum Request {
         /// all frames, as in Clip mode.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         frame_mode: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        on: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        invert: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        mask: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        size: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        aspect: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pan: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tilt: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        rotate: Option<f64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        opacity: Option<f64>,
-        /// One value for a circle, a curve or a gradient. Four for a linear
-        /// window: left, top, right and bottom.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        soft: Option<Vec<f64>>,
-        /// A polygon or a curve only.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        inside: Option<f64>,
-        /// A polygon or a curve only.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        outside: Option<f64>,
-        /// The corners of a polygon, 3 to 128. The four corners of a
-        /// linear window: bottom left, top left, top right, bottom right.
-        /// Three for each point of a curve: the in handle, the point and
-        /// the out handle.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        points: Option<Vec<[f64; 2]>>,
-        /// A curve only: the inner softness point of each point, as a move
-        /// from that point. `inside` puts them back on an even edge, and so
-        /// does a new number of `points` without `inner`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        inner: Option<Vec<[f64; 2]>>,
-        /// A curve only: the outer softness point of each point, as
-        /// `inner`. `outside` puts them back on an even edge.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        outer: Option<Vec<[f64; 2]>>,
-        /// Auto-Keyframe of the window: on, a change on a frame where the
-        /// window has no keyframe first adds a Dynamic keyframe there. Not
-        /// with `frame_mode`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        auto_key: Option<bool>,
-        /// Follow a tracked motion path on this clip or another clip; null
-        /// takes it off. Not on a gradient window, and not with `frame_mode`.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        follow: Option<Option<Box<PathFollowSet>>>,
+        #[serde(flatten)]
+        change: Box<GradeWindowChange>,
     },
     /// Turn a circle, a linear window or a polygon of a corrector into a
     /// curve of the same shape, with no softness. The curve goes last in
@@ -5507,19 +4888,8 @@ pub enum Request {
     /// first windows turns off. Returns the `window` number of the curve.
     #[serde(rename = "grade.window.convert")]
     GradeWindowConvert {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         /// The number of the corrector, from 1.
         node: u32,
         /// The number of the window in the window list, from 0.
@@ -5531,19 +4901,8 @@ pub enum Request {
     /// `grade.window.paste`. The GUI also keeps it on its clipboard.
     #[serde(rename = "grade.window.copy")]
     GradeWindowCopy {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         /// The number of the corrector, from 1.
         node: u32,
         /// The number of the window in the window list, from 0.
@@ -5562,19 +4921,8 @@ pub enum Request {
     /// clipboard.
     #[serde(rename = "grade.window.paste")]
     GradeWindowPaste {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         /// The number of the corrector, from 1.
         node: u32,
         /// The window that takes the copy, from 0. Needed without
@@ -5595,19 +4943,8 @@ pub enum Request {
     /// windows after it move up. The first windows of a corrector stay.
     #[serde(rename = "grade.window.remove")]
     GradeWindowRemove {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
+        #[serde(flatten)]
+        target: GradeTarget,
         /// The number of the corrector, from 1.
         node: u32,
         /// The number of the window in the window list, from 0.
@@ -5621,15 +4958,8 @@ pub enum Request {
     /// A gradient window takes no track.
     #[serde(rename = "grade.window.track.set")]
     GradeWindowTrackSet {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
+        #[serde(flatten)]
+        target: GradeTimelineTarget,
         /// The number of the corrector, from 1.
         node: u32,
         /// The number of the window in the window list, from 0.
@@ -5642,15 +4972,8 @@ pub enum Request {
     /// keyframe also gets one on the first frame of the clip.
     #[serde(rename = "grade.window.move.add")]
     GradeWindowMoveAdd {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
+        #[serde(flatten)]
+        target: GradeTimelineTarget,
         /// The number of the corrector, from 1.
         node: u32,
         /// The number of the window in the window list, from 0.
@@ -5663,15 +4986,8 @@ pub enum Request {
     /// values then blend between the keyframes that stay.
     #[serde(rename = "grade.window.move.remove")]
     GradeWindowMoveRemove {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
+        #[serde(flatten)]
+        target: GradeTimelineTarget,
         /// The number of the corrector, from 1.
         node: u32,
         /// The number of the window in the window list, from 0.
@@ -5689,15 +5005,8 @@ pub enum Request {
     /// goes.
     #[serde(rename = "grade.window.track.clear")]
     GradeWindowTrackClear {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The timeline grade of the open timeline, in place of a clip.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        timeline: bool,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
+        #[serde(flatten)]
+        target: GradeTimelineTarget,
         /// The number of the corrector, from 1.
         node: u32,
         /// The number of the window in the window list, from 0.
@@ -5758,15 +5067,8 @@ pub enum Request {
     /// Returns the `subject` and the number of the `click`.
     #[serde(rename = "grade.mask.click")]
     GradeMaskClick {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The number of the corrector, from 1. Left out: node 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
+        #[serde(flatten)]
+        target: GradeMaskTarget,
         /// The frame of the click. Left out: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
@@ -5795,15 +5097,8 @@ pub enum Request {
     /// number of the `stroke`.
     #[serde(rename = "grade.mask.paint")]
     GradeMaskPaint {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The number of the corrector, from 1. Left out: node 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
+        #[serde(flatten)]
+        target: GradeMaskTarget,
         /// The frame of the stroke. Left out: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
@@ -5827,64 +5122,15 @@ pub enum Request {
     /// the masks and the tracks.
     #[serde(rename = "grade.mask.set")]
     GradeMaskSet {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The number of the corrector, from 1. Left out: node 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
+        #[serde(flatten)]
+        target: GradeMaskTarget,
         /// Reset the Mask Settings: Quality `faster` and the usual Matte
         /// Finesse. All the tracked frames need a track again, also when no
         /// value changes. The other values of the request then apply.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reset: bool,
-        /// Invert Mask: the mask is where the subjects are not.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        invert: Option<bool>,
-        /// Quality: `faster` gives a looser mask quickly, `better` more
-        /// detail.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        quality: Option<crate::model::MaskQuality>,
-        /// Matte Finesse Mode: `shrink`, `grow`, `opening` or `closing`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        mode: Option<crate::model::MorphMode>,
-        /// Matte Finesse Shape: `square`, `circle` or `diamond`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        shape: Option<crate::model::MorphShape>,
-        /// Matte Finesse Radius, from 0 to 5.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        radius: Option<u32>,
-        /// Matte Finesse Iterations, from 1 to 30.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        iterations: Option<u32>,
-        /// Matte Finesse Blur Radius, from 0 to 2000, in steps of 0.1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        blur_radius: Option<f64>,
-        /// Matte Finesse In/Out Ratio, from -100 to 100, in steps of 0.1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        in_out_ratio: Option<f64>,
-        /// Matte Finesse Black Clip, from 0 to 100, in steps of 0.1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        black_clip: Option<f64>,
-        /// Matte Finesse White Clip, from 0 to 100, in steps of 0.1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        white_clip: Option<f64>,
-        /// The number of the click that changes, from 1, in the order of the
-        /// clicks.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        click: Option<usize>,
-        /// With `click`: the click on or off.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        on: Option<bool>,
-        /// With `click`: the new place of the click, `[x, y]`, from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        place: Option<[f64; 2]>,
-        /// With `click`: a negative or a positive click.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        negative: Option<bool>,
+        #[serde(flatten)]
+        change: Box<GradeMaskChange>,
         /// Download the model of the Quality when it is not on this
         /// computer, checked against its SHA-256.
         #[serde(default)]
@@ -5898,15 +5144,8 @@ pub enum Request {
     /// and Invert Mask, Quality and the Matte Finesse stay.
     #[serde(rename = "grade.mask.clear")]
     GradeMaskClear {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The number of the corrector, from 1. Left out: node 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
+        #[serde(flatten)]
+        target: GradeMaskTarget,
         /// The number of the click to delete, from 1. Left out: all the
         /// clicks.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5943,15 +5182,8 @@ pub enum Request {
     /// `maps`.
     #[serde(rename = "grade.mask.track")]
     GradeMaskTrack {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The number of the corrector, from 1. Left out: node 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
+        #[serde(flatten)]
+        target: GradeMaskTarget,
         /// The ways the track goes from the reference frame. Usual: `both`.
         #[serde(default)]
         way: TrackWay,
@@ -8436,361 +7668,647 @@ pub enum Request {
     },
 }
 
-/// The values of a primary correction to change. Each value given replaces
-/// its own.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct GradeChange {
-    /// Lift of red, green, blue and the master.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lift: Option<[f64; 4]>,
-    /// Gamma of red, green, blue and the master.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gamma: Option<[f64; 4]>,
-    /// Gain of red, green, blue and the master.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gain: Option<[f64; 4]>,
-    /// Offset of red, green and blue. 25 for none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub offset: Option<[f64; 3]>,
-    /// Contrast about the pivot, from 0 to 2. 1 for none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub contrast: Option<f64>,
-    /// The pivot of the contrast, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pivot: Option<f64>,
-    /// Saturation, from 0 to 100. 50 for none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub saturation: Option<f64>,
-    /// Hue, from 0 to 100. 50 for none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hue: Option<f64>,
-    /// How much the luma stays, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lum_mix: Option<f64>,
-    /// Temp, from -4000 to 4000. 0 for none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub temp: Option<f64>,
-    /// Tint, from -100 to 100. 0 for none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tint: Option<f64>,
-    /// Color Boost, from -100 to 100. 0 for none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color_boost: Option<f64>,
-    /// Shadows, from -100 to 100. 0 for none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shadows: Option<f64>,
-    /// Highlights, from -100 to 100. 0 for none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub highlights: Option<f64>,
-    /// Midtone Detail, from -100 to 100. 0 for none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub midtone_detail: Option<f64>,
-    /// The Log Shadow wheel, red, green and blue.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub log_shadow: Option<[f64; 3]>,
-    /// The Log Midtone wheel, red, green and blue.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub log_midtone: Option<[f64; 3]>,
-    /// The Log Highlight wheel, red, green and blue.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub log_highlight: Option<[f64; 3]>,
-    /// Where the Log Shadow range ends, above 0 and below the high range.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub low_range: Option<f64>,
-    /// Where the Log Highlight range starts, below 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub high_range: Option<f64>,
-    /// The Custom curves of red, green, blue and luma. Each curve is a list
-    /// of points `[input, output]`, from 0 to 1, with inputs that go up. A
-    /// curve has 2 points at least: the black point and the white point.
-    /// It has 1024 points at most.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub curves: Option<crate::model::CustomCurves>,
-    /// The Intensity of each Custom curve, red, green, blue and luma, from 0
-    /// to 100. 100 for the whole curve.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub curve_intensity: Option<[f64; 4]>,
-    /// The Hue vs Hue curve: points `[hue, rotate]`, with hues from 0 to
-    /// below 1 that go up (0 red, 1/6 yellow, 1/3 green, 1/2 cyan, 2/3 blue,
-    /// 5/6 magenta) and rotates from -180 to 180 degrees. `[]` for no point.
-    /// It has 1024 points at most, as each curve below.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hue_vs_hue: Option<Vec<[f64; 2]>>,
-    /// The Hue vs Sat curve: points `[hue, saturation]`, with gains from 0
-    /// to 2. `[]` for no point.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hue_vs_sat: Option<Vec<[f64; 2]>>,
-    /// The Hue vs Lum curve: points `[hue, lum]`, with gains of the luma
-    /// from 0 to 2. `[]` for no point.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hue_vs_lum: Option<Vec<[f64; 2]>>,
-    /// The Lum vs Sat curve: points `[luma, saturation]`, with lumas from 0
-    /// to 1 that go up, the first at 0 and the last at 1, and gains from 0
-    /// to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lum_vs_sat: Option<Vec<[f64; 2]>>,
-    /// The Sat vs Sat curve: points `[saturation, gain]`, with saturations
-    /// from 0 to 1 that go up, the first at 0 and the last at 1, and gains
-    /// from 0 to 2. A primary or a secondary color has the saturation 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sat_vs_sat: Option<Vec<[f64; 2]>>,
-    /// The Sat vs Lum curve: points `[saturation, lum]`, as `sat_vs_sat`,
-    /// with gains of the luma from 0 to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sat_vs_lum: Option<Vec<[f64; 2]>>,
-    /// The Auto Color tool of the corrector changes the picture (true), or
-    /// keeps its values and does nothing (false). The corrector needs the
-    /// tool (`grade.auto_color` with `tool`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_color_on: Option<bool>,
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct KeyframesPick {
+    pub clips: OneOrMany<ClipRef>,
+    #[serde(default)]
+    pub param: KeyParam,
+    #[serde(default)]
+    pub frames: Option<OneOrMany<i64>>,
+    #[serde(default)]
+    pub at: Option<OneOrMany<TimeSpec>>,
 }
 
-/// What changes on a node of a grade, apart from the values of a corrector.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct GradeNodeChange {
-    /// Off, a corrector passes on the picture that comes into it, and a
-    /// layer mixer mixes in `normal`. A parallel mixer mixes the same way
-    /// off and on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// Its place in the node editor, `[x, y]` in node widths across and
-    /// node heights down.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub place: Option<[f64; 2]>,
-    /// The composite mode of a layer mixer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<BlendMode>,
-    /// A mixer becomes this kind of mixer. A layer mixer starts at `normal`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mixer: Option<GradeMixer>,
-    /// The label above it in the node editor. An empty text removes it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-    /// The gain of the key that a corrector or a key mixer gives out, from
-    /// 0 to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key_gain: Option<f64>,
-    /// The offset of the key that a corrector or a key mixer gives out,
-    /// from -1 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key_offset: Option<f64>,
-    /// The key that a corrector or a key mixer gives out is turned over: 1
-    /// minus it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key_invert: Option<bool>,
-    /// The key that comes into a corrector is turned over: 1 minus it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key_input_invert: Option<bool>,
-    /// The key that comes into a corrector adds to the key of its windows.
-    /// Off, it is Matte: the key is where both keys are.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key_input_mask: Option<bool>,
-    /// The gain of the key that comes into a corrector, from 0 to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key_input_gain: Option<f64>,
-    /// The offset of the key that comes into a corrector, from -1 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key_input_offset: Option<f64>,
-    /// The blur of the key that comes into a corrector, from -1 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key_input_blur: Option<f64>,
-    /// The ratio of the blur of the key that comes into a corrector, from
-    /// -1 to 1. Above 0 the blur is less high, and below 0 less wide.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key_input_blur_ratio: Option<f64>,
-    /// The mode of the qualifier of a corrector: `hsl`, `rgb`, `lum` or
-    /// `3d`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_mode: Option<crate::model::QualifierMode>,
-    /// The Hue Center of the HSL qualifier of a corrector, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_hue_center: Option<f64>,
-    /// The Hue Width of the HSL qualifier, from 0 to 100. A width below half
-    /// the Hue Soft lowers the Hue Soft to 2 times the width.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_hue_width: Option<f64>,
-    /// The Hue Soft of the HSL qualifier, from 0 to 100. A soft above 2
-    /// times the Hue Width raises the Hue Width to half the soft.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_hue_soft: Option<f64>,
-    /// The Hue Symmetry of the HSL qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_hue_sym: Option<f64>,
-    /// The Sat Low of the HSL qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_sat_low: Option<f64>,
-    /// The Sat High of the HSL qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_sat_high: Option<f64>,
-    /// The Sat Low Soft of the HSL qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_sat_low_soft: Option<f64>,
-    /// The Sat High Soft of the HSL qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_sat_high_soft: Option<f64>,
-    /// The Lum Low of the HSL qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_lum_low: Option<f64>,
-    /// The Lum High of the HSL qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_lum_high: Option<f64>,
-    /// The Lum Low Soft of the HSL qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_lum_low_soft: Option<f64>,
-    /// The Lum High Soft of the HSL qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_lum_high_soft: Option<f64>,
-    /// The Red Low of the RGB qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_red_low: Option<f64>,
-    /// The Red High of the RGB qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_red_high: Option<f64>,
-    /// The Red Low Soft of the RGB qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_red_low_soft: Option<f64>,
-    /// The Red High Soft of the RGB qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_red_high_soft: Option<f64>,
-    /// The Green Low of the RGB qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_green_low: Option<f64>,
-    /// The Green High of the RGB qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_green_high: Option<f64>,
-    /// The Green Low Soft of the RGB qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_green_low_soft: Option<f64>,
-    /// The Green High Soft of the RGB qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_green_high_soft: Option<f64>,
-    /// The Blue Low of the RGB qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_blue_low: Option<f64>,
-    /// The Blue High of the RGB qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_blue_high: Option<f64>,
-    /// The Blue Low Soft of the RGB qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_blue_low_soft: Option<f64>,
-    /// The Blue High Soft of the RGB qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_blue_high_soft: Option<f64>,
-    /// The hue part of the HSL qualifier is on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_hue: Option<bool>,
-    /// The saturation part of the HSL qualifier is on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_sat: Option<bool>,
-    /// The luminance part of the HSL qualifier is on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_lum: Option<bool>,
-    /// The red part of the RGB qualifier is on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_red: Option<bool>,
-    /// The green part of the RGB qualifier is on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_green: Option<bool>,
-    /// The blue part of the RGB qualifier is on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_blue: Option<bool>,
-    /// The key of the qualifier is turned over: 1 minus it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_invert: Option<bool>,
-    /// The gain of the key of the qualifier in the key of the corrector,
-    /// from 0 to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_gain: Option<f64>,
-    /// The offset of the key of the qualifier in the key of the corrector,
-    /// from -1 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_offset: Option<f64>,
-    /// The key of the qualifier, after its gain and offset, is turned over:
-    /// 1 minus it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_key_invert: Option<bool>,
-    /// The key of the qualifier adds to the key of the windows. Off, it is
-    /// Matte: the key is where both keys are.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_mask: Option<bool>,
-    /// The color space of the 3D qualifier: `yuv`, `hsl`, `hsp` or `lab`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_space_3d: Option<crate::model::Qualifier3dSpace>,
-    /// The falloff mode of the 3D qualifier: `soft`, `flat`, `tight` or
-    /// `luma`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_mode_3d: Option<crate::model::Qualifier3dMode>,
-    /// The spill suppression of the 3D qualifier, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_despill: Option<f64>,
-    /// The chroma tolerance of the 3D qualifier, from -160 to 160.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_chroma_tolerance: Option<f64>,
-    /// The chroma softness of the 3D qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_chroma_softness: Option<f64>,
-    /// Scale chroma softness of the 3D qualifier with stroke spread.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_adaptive_softness: Option<bool>,
-    /// Horizontal chroma shift of the 3D qualifier, from -2 to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_chroma_x: Option<f64>,
-    /// Vertical chroma shift of the 3D qualifier, from -2 to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_chroma_y: Option<f64>,
-    /// Chroma rotation of the 3D qualifier in degrees, from -360 to 360.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_chroma_angle: Option<f64>,
-    /// Low luma offset of the 3D qualifier, from -1 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_luma_low_3d: Option<f64>,
-    /// High luma offset of the 3D qualifier, from -1 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_luma_high_3d: Option<f64>,
-    /// Low luma softness of the 3D qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_luma_low_soft_3d: Option<f64>,
-    /// High luma softness of the 3D qualifier, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_luma_high_soft_3d: Option<f64>,
-    /// Replace the stroke list of the 3D qualifier.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qualifier_strokes: Option<Vec<crate::model::QualifierStroke>>,
-    /// The input of a key mixer, from 0, that the `mix_` values change.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input: Option<u32>,
-    /// The key of `input` is turned over: 1 minus it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mix_invert: Option<bool>,
-    /// The key of `input` limits the mix to where it is. Off, it is Mask:
-    /// the key adds to the mix.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mix_matte: Option<bool>,
-    /// The gain of the key of `input`, from 0 to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mix_gain: Option<f64>,
-    /// The offset of the key of `input`, from -1 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mix_offset: Option<f64>,
-    /// Locked, the node keeps its grade: the values, the keyframes and the
-    /// Key Output of a corrector, and the kind and mode of a mixer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub locked: Option<bool>,
-    /// Auto-Keyframe of a corrector or a key mixer. On, a change on a frame
-    /// where the node has no keyframe first adds a Dynamic keyframe there.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_key: Option<bool>,
-    /// The pool item of the file of a matte node (Select Matte): the clip's
-    /// own item, a clip matte of it, or a timeline matte. The label becomes
-    /// the name of the item. `lum` turns on for a file with no alpha, and
-    /// off for a file with alpha.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub matte: Option<String>,
-    /// The alpha output of a matte node gives the Rec. 709 luma of the
-    /// colors (Use Lum for Alpha Output). Off, it gives the alpha of the
-    /// file.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lum: Option<bool>,
+patch_struct! {
+    default:
+    pub struct TitlesChange {
+        text: String,
+        kind: TitleKind,
+        align: TitleAlign,
+        /// The point that goes to its `position`, as in `titles.add`. On a
+        /// lower third, this is the lower line's, or the one that `line` names.
+        anchor: TitleAnchor,
+        style: TitleStyle,
+        /// `[x, y]` as fractions of the picture, from -4 to 4 across and
+        /// from -3 to 5 down, or `[]` for the kind's usual place.
+        position: Vec<f64>,
+        /// How much larger its text is drawn, from 1/4 to 4: one number for
+        /// both ways, or `[x, y]` across and down. 1 for the usual size.
+        zoom: OneOrMany<f64>,
+        /// The Zoom link: on or off. Off, Zoom X and Zoom Y change apart in
+        /// the Title section. It changes no zoom.
+        zoom_link: bool,
+        /// Degrees turned counterclockwise; 0 for none.
+        rotation: f64,
+        /// A title look's name, built in or yours (`looks.list`). Its
+        /// opacity goes to the clip's Composite.
+        look: String,
+        /// The line of a lower third that takes `anchor`, `position`, `zoom`,
+        /// `zoom_link` and `rotation`. The two lines then go apart. Without it, the two
+        /// lines take `position`, `zoom` and `rotation` together until they
+        /// go apart, then the lower line alone. Not with `kind` or `look`.
+        line: LowerThirdLine,
+    }
+}
+
+patch_struct! {
+    pub struct GradeTarget {
+        clip: ClipRef,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
+        layer: usize,
+        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
+        /// in place of its clip grade. Not with `timeline` or `layer`.
+        group: GroupGrade,
+        ;
+        /// The timeline grade of the open timeline, in place of a clip.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
+    }
+
+    pub struct GradeTargets {
+        clips: OneOrMany<ClipRef>,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
+        layer: usize,
+        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
+        /// in place of its clip grade. Not with `timeline` or `layer`.
+        group: GroupGrade,
+        ;
+        /// The timeline grade of the open timeline, in place of clips.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
+    }
+
+    pub struct GradeTimelineTarget {
+        clip: ClipRef,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
+        layer: usize,
+        ;
+        /// The timeline grade of the open timeline, in place of a clip.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
+    }
+
+    pub struct GradeKeysTarget {
+        clip: ClipRef,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
+        layer: usize,
+        /// With `node`: only the keyframes of this window of the node, in
+        /// its own track. Left out: the keyframes of the node and of each of
+        /// its windows.
+        window: usize,
+        ;
+        /// The timeline grade of the open timeline, in place of a clip.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
+        /// The Input Sizing keyframes of the clip, in the Sizing track, in
+        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
+        /// `node` or `window`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sizing: bool,
+    }
+
+    pub struct GradeClipTarget {
+        clip: ClipRef,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        layer: usize,
+    }
+
+    pub struct GradeMaskTarget {
+        clip: ClipRef,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        layer: usize,
+        /// The number of the corrector, from 1. Left out: node 1.
+        node: u32,
+    }
+
+    pub struct GradeGroupTarget {
+        clip: ClipRef,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        layer: usize,
+        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
+        /// in place of its clip grade. Not with `layer`.
+        group: GroupGrade,
+    }
+
+    #[derive(Copy)]
+    pub struct GradeSizingChange {
+        /// How far the picture moves to the right, in widths of the frame,
+        /// from -4 to 4.
+        pan: f64,
+        /// How far the picture moves up, in heights of the frame, from -4 to
+        /// 4.
+        tilt: f64,
+        /// From 0.25 to 4, about the middle of the frame.
+        zoom: f64,
+        /// Degrees clockwise about the middle of the frame.
+        rotate: f64,
+        /// From 0.25 to 4.
+        width: f64,
+        /// From 0.25 to 4.
+        height: f64,
+        flip_horizontal: bool,
+        flip_vertical: bool,
+    }
+
+    pub struct GradeWindowChange {
+        on: bool,
+        name: String,
+        invert: bool,
+        mask: bool,
+        size: f64,
+        aspect: f64,
+        pan: f64,
+        tilt: f64,
+        rotate: f64,
+        opacity: f64,
+        /// One value for a circle, a curve or a gradient. Four for a linear
+        /// window: left, top, right and bottom.
+        soft: Vec<f64>,
+        /// A polygon or a curve only.
+        inside: f64,
+        /// A polygon or a curve only.
+        outside: f64,
+        /// The corners of a polygon, 3 to 128. The four corners of a
+        /// linear window: bottom left, top left, top right, bottom right.
+        /// Three for each point of a curve: the in handle, the point and
+        /// the out handle.
+        points: Vec<[f64; 2]>,
+        /// A curve only: the inner softness point of each point, as a move
+        /// from that point. `inside` puts them back on an even edge, and so
+        /// does a new number of `points` without `inner`.
+        inner: Vec<[f64; 2]>,
+        /// A curve only: the outer softness point of each point, as
+        /// `inner`. `outside` puts them back on an even edge.
+        outer: Vec<[f64; 2]>,
+        /// Auto-Keyframe of the window: on, a change on a frame where the
+        /// window has no keyframe first adds a Dynamic keyframe there. Not
+        /// with `frame_mode`.
+        auto_key: bool,
+        ;
+        /// Follow a tracked motion path on this clip or another clip; null
+        /// takes it off. Not on a gradient window, and not with `frame_mode`.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        follow: Option<Option<Box<PathFollowSet>>>,
+    }
+
+    pub struct GradeMaskChange {
+        /// Invert Mask: the mask is where the subjects are not.
+        invert: bool,
+        /// Quality: `faster` gives a looser mask quickly, `better` more
+        /// detail.
+        quality: crate::model::MaskQuality,
+        /// Matte Finesse Mode: `shrink`, `grow`, `opening` or `closing`.
+        mode: crate::model::MorphMode,
+        /// Matte Finesse Shape: `square`, `circle` or `diamond`.
+        shape: crate::model::MorphShape,
+        /// Matte Finesse Radius, from 0 to 5.
+        radius: u32,
+        /// Matte Finesse Iterations, from 1 to 30.
+        iterations: u32,
+        /// Matte Finesse Blur Radius, from 0 to 2000, in steps of 0.1.
+        blur_radius: f64,
+        /// Matte Finesse In/Out Ratio, from -100 to 100, in steps of 0.1.
+        in_out_ratio: f64,
+        /// Matte Finesse Black Clip, from 0 to 100, in steps of 0.1.
+        black_clip: f64,
+        /// Matte Finesse White Clip, from 0 to 100, in steps of 0.1.
+        white_clip: f64,
+        /// The number of the click that changes, from 1, in the order of the
+        /// clicks.
+        click: usize,
+        /// With `click`: the click on or off.
+        on: bool,
+        /// With `click`: the new place of the click, `[x, y]`, from 0 to 1.
+        place: [f64; 2],
+        /// With `click`: a negative or a positive click.
+        negative: bool,
+    }
+}
+
+patch_struct! {
+    default:
+    pub struct PictureChange {
+        /// Where the middle of the whole picture goes before the zoom and
+        /// the rotation, `[x, y]`, each from -3.5 to 4.5, or `[]` for the
+        /// middle of the frame, `[0.5, 0.5]`. Each 1 from there moves the
+        /// picture by its own width or height as its scaling maps it, before
+        /// the zoom, with Y down.
+        position: Vec<f64>,
+        /// How much larger it is drawn about its anchor, from 0 to 100: one
+        /// number for both ways, or `[x, y]` across and down. 1 for its
+        /// usual size.
+        zoom: OneOrMany<f64>,
+        /// The Zoom link: on or off. Off, Zoom X and Zoom Y change apart in
+        /// the Inspector. It changes no zoom.
+        zoom_link: bool,
+        /// Degrees turned counterclockwise about its anchor, from -100000
+        /// to 100000; 0 for none.
+        rotation: f64,
+        /// The point of the picture that the zoom and the rotation work
+        /// about, `[x, y]` as fractions of the picture from its top left, as
+        /// it shows after the flips, each from -3.5 to 4.5, or `[]` for the
+        /// middle.
+        anchor: Vec<f64>,
+        /// Pitch about the middle of the picture, in its own axes, before
+        /// the zoom and the rotation, from -1.5 to 1.5. Positive puts the
+        /// top farther away. 0 for none.
+        pitch: f64,
+        /// Yaw about the middle of the picture, in its own axes, before
+        /// the zoom and the rotation, from -1.5 to 1.5. Positive puts the
+        /// left closer. 0 for none.
+        yaw: f64,
+        /// Mirrored left to right.
+        flip_horizontal: bool,
+        /// Mirrored top to bottom.
+        flip_vertical: bool,
+        /// True turns the transform off: the position, zoom, rotation,
+        /// anchor, pitch, yaw and flips stay and do nothing. False turns
+        /// it on again.
+        transform_off: bool,
+        /// True turns the crop off: the crop and its softness stay and do
+        /// nothing. False turns it on again.
+        crop_off: bool,
+        /// What is cut off its left side, as a fraction of its width, from
+        /// 0 to 1. When it meets `crop_right`, the picture does not show.
+        crop_left: f64,
+        /// What is cut off its right side, as a fraction of its width.
+        crop_right: f64,
+        /// What is cut off its top, as a fraction of its height, from 0 to
+        /// 1. When it meets `crop_bottom`, the picture does not show.
+        crop_top: f64,
+        /// What is cut off its bottom, as a fraction of its height.
+        crop_bottom: f64,
+        /// How soft the edges of the crop are, from -100 to 100; 0 for
+        /// hard edges. Above 0, each cropped edge fades out over what it
+        /// cuts off. Below 0, all four edges fade in over the picture.
+        crop_softness: f64,
+        /// How it mixes with the tracks below; `normal` for its usual mix.
+        composite_mode: CompositeMode,
+        /// How much of it shows over the tracks below, from 0 (none) to 1
+        /// (all of it).
+        opacity: f64,
+        /// How it goes into the frame before its crop and its transform:
+        /// `project` (the scaling of the timeline), `crop` (at its own
+        /// size), `fit`, `fill` or `stretch`.
+        scaling: crate::model::ClipScaling,
+        ;
+        /// A slow push or pull and pan across the clip, from a start box to
+        /// an end box; null takes it off. `{}` turns it on as it starts.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        dynamic_zoom: Option<Option<DynamicZoomSet>>,
+        /// The values of the stabilization and its switch. A new value
+        /// changes the picture only when `picture.stabilize` runs again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stabilization: Option<StabilizationSet>,
+        /// Follow a tracked motion path on another clip; null takes it off.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        follow: Option<Option<Box<PathFollowSet>>>,
+    }
+
+    pub struct SpeechParams {
+        /// Default: `parakeet-ultra`.
+        model: SpeechModel,
+        /// A transcribe.cpp GGUF model file to use instead of `model`'s.
+        model_file: PathBuf,
+        /// A Silero VAD model file (GGUF, or whisper.cpp's `.bin`) to find
+        /// the speech with, instead of the one built into vidcut.
+        vad_file: PathBuf,
+        /// The language spoken, as a code such as `en` or `fi`. Default: the
+        /// model tells it from the longest stretch of speech.
+        language: String,
+        /// How the speech to hear is found: `sound` (the default), everything
+        /// louder than `sound_db`; `voice`, the built-in voice-activity
+        /// model, which misses singing, speech over music and shouts such as
+        /// a countdown; or `none`, all of the audio. Words kept for a file are used again only when they
+        /// were found the same way, at the same `sound_db`; without `find`,
+        /// either way does.
+        find: FindSpeech,
+        /// For `find: sound`: sound quieter than this, in dBFS, for half a
+        /// second or more is silence and isn't heard. Default: -40.
+        sound_db: f64,
+        /// xAI's options, for the `xai` model.
+        xai: XaiOptions,
+        /// Gemini's options, for the `google` model.
+        google: GoogleOptions,
+        ;
+        /// Download what this computer doesn't have yet: transcribe.cpp's
+        /// library, Silero VAD and the model, each checked against its
+        /// SHA-256. Without it, a missing one is an error that says what
+        /// would be downloaded.
+        #[serde(default)]
+        download: bool,
+        /// Give each word its speaker. On this computer, in English and
+        /// Chinese MOSS-Transcribe-Diarize tells them apart, else NVIDIA's
+        /// Sortformer, in each file; with `xai`, one numbering across every
+        /// file heard; with `google`, the same as far as its limit
+        /// (`models.list`), past that this computer's. The project names them
+        /// (`speakers.set`).
+        #[serde(default)]
+        speakers: bool,
+        /// With `speakers` on this computer, the model that tells them
+        /// apart: `moss` (English and Chinese), `sortformer` (any
+        /// language, up to 4), or `auto`, by the language (the default).
+        #[serde(default)]
+        speaker_model: SpeakerModel,
+        /// With the `xai` or `google` model: send the audio to that company.
+        /// Without it nothing is uploaded, and the error gives the
+        /// duration, the size and the estimated cost.
+        #[serde(default)]
+        send: bool,
+    }
+}
+
+impl SpeechParams {
+    pub fn to_asked(&self) -> crate::transcript::Asked {
+        crate::transcript::Asked {
+            model: self.model.unwrap_or_default(),
+            model_file: self.model_file.clone(),
+            vad_file: self.vad_file.clone(),
+            language: self.language.clone(),
+            download: self.download,
+            find: self.find,
+            sound_db: self.sound_db,
+            speakers: self.speakers,
+            speaker_model: self.speaker_model,
+            send: self.send,
+            xai: self.xai.clone(),
+            google: self.google.clone(),
+        }
+    }
+}
+
+patch_struct! {
+    /// The values of a primary correction to change. Each value given replaces
+    /// its own.
+    pub struct GradeChange {
+        /// Lift of red, green, blue and the master.
+        lift: [f64; 4],
+        /// Gamma of red, green, blue and the master.
+        gamma: [f64; 4],
+        /// Gain of red, green, blue and the master.
+        gain: [f64; 4],
+        /// Offset of red, green and blue. 25 for none.
+        offset: [f64; 3],
+        /// Contrast about the pivot, from 0 to 2. 1 for none.
+        contrast: f64,
+        /// The pivot of the contrast, from 0 to 1.
+        pivot: f64,
+        /// Saturation, from 0 to 100. 50 for none.
+        saturation: f64,
+        /// Hue, from 0 to 100. 50 for none.
+        hue: f64,
+        /// How much the luma stays, from 0 to 100.
+        lum_mix: f64,
+        /// Temp, from -4000 to 4000. 0 for none.
+        temp: f64,
+        /// Tint, from -100 to 100. 0 for none.
+        tint: f64,
+        /// Color Boost, from -100 to 100. 0 for none.
+        color_boost: f64,
+        /// Shadows, from -100 to 100. 0 for none.
+        shadows: f64,
+        /// Highlights, from -100 to 100. 0 for none.
+        highlights: f64,
+        /// Midtone Detail, from -100 to 100. 0 for none.
+        midtone_detail: f64,
+        /// The Log Shadow wheel, red, green and blue.
+        log_shadow: [f64; 3],
+        /// The Log Midtone wheel, red, green and blue.
+        log_midtone: [f64; 3],
+        /// The Log Highlight wheel, red, green and blue.
+        log_highlight: [f64; 3],
+        /// Where the Log Shadow range ends, above 0 and below the high range.
+        low_range: f64,
+        /// Where the Log Highlight range starts, below 1.
+        high_range: f64,
+        /// The Custom curves of red, green, blue and luma. Each curve is a list
+        /// of points `[input, output]`, from 0 to 1, with inputs that go up. A
+        /// curve has 2 points at least: the black point and the white point.
+        /// It has 1024 points at most.
+        curves: crate::model::CustomCurves,
+        /// The Intensity of each Custom curve, red, green, blue and luma, from 0
+        /// to 100. 100 for the whole curve.
+        curve_intensity: [f64; 4],
+        /// The Hue vs Hue curve: points `[hue, rotate]`, with hues from 0 to
+        /// below 1 that go up (0 red, 1/6 yellow, 1/3 green, 1/2 cyan, 2/3 blue,
+        /// 5/6 magenta) and rotates from -180 to 180 degrees. `[]` for no point.
+        /// It has 1024 points at most, as each curve below.
+        hue_vs_hue: Vec<[f64; 2]>,
+        /// The Hue vs Sat curve: points `[hue, saturation]`, with gains from 0
+        /// to 2. `[]` for no point.
+        hue_vs_sat: Vec<[f64; 2]>,
+        /// The Hue vs Lum curve: points `[hue, lum]`, with gains of the luma
+        /// from 0 to 2. `[]` for no point.
+        hue_vs_lum: Vec<[f64; 2]>,
+        /// The Lum vs Sat curve: points `[luma, saturation]`, with lumas from 0
+        /// to 1 that go up, the first at 0 and the last at 1, and gains from 0
+        /// to 2.
+        lum_vs_sat: Vec<[f64; 2]>,
+        /// The Sat vs Sat curve: points `[saturation, gain]`, with saturations
+        /// from 0 to 1 that go up, the first at 0 and the last at 1, and gains
+        /// from 0 to 2. A primary or a secondary color has the saturation 1.
+        sat_vs_sat: Vec<[f64; 2]>,
+        /// The Sat vs Lum curve: points `[saturation, lum]`, as `sat_vs_sat`,
+        /// with gains of the luma from 0 to 2.
+        sat_vs_lum: Vec<[f64; 2]>,
+        /// The Auto Color tool of the corrector changes the picture (true), or
+        /// keeps its values and does nothing (false). The corrector needs the
+        /// tool (`grade.auto_color` with `tool`).
+        auto_color_on: bool,
+    }
+
+    /// What changes on a node of a grade, apart from the values of a corrector.
+    pub struct GradeNodeChange {
+        /// Off, a corrector passes on the picture that comes into it, and a
+        /// layer mixer mixes in `normal`. A parallel mixer mixes the same way
+        /// off and on.
+        on: bool,
+        /// Its place in the node editor, `[x, y]` in node widths across and
+        /// node heights down.
+        place: [f64; 2],
+        /// The composite mode of a layer mixer.
+        mode: BlendMode,
+        /// A mixer becomes this kind of mixer. A layer mixer starts at `normal`.
+        mixer: GradeMixer,
+        /// The label above it in the node editor. An empty text removes it.
+        label: String,
+        /// The gain of the key that a corrector or a key mixer gives out, from
+        /// 0 to 2.
+        key_gain: f64,
+        /// The offset of the key that a corrector or a key mixer gives out,
+        /// from -1 to 1.
+        key_offset: f64,
+        /// The key that a corrector or a key mixer gives out is turned over: 1
+        /// minus it.
+        key_invert: bool,
+        /// The key that comes into a corrector is turned over: 1 minus it.
+        key_input_invert: bool,
+        /// The key that comes into a corrector adds to the key of its windows.
+        /// Off, it is Matte: the key is where both keys are.
+        key_input_mask: bool,
+        /// The gain of the key that comes into a corrector, from 0 to 2.
+        key_input_gain: f64,
+        /// The offset of the key that comes into a corrector, from -1 to 1.
+        key_input_offset: f64,
+        /// The blur of the key that comes into a corrector, from -1 to 1.
+        key_input_blur: f64,
+        /// The ratio of the blur of the key that comes into a corrector, from
+        /// -1 to 1. Above 0 the blur is less high, and below 0 less wide.
+        key_input_blur_ratio: f64,
+        /// The mode of the qualifier of a corrector: `hsl`, `rgb`, `lum` or
+        /// `3d`.
+        qualifier_mode: crate::model::QualifierMode,
+        /// The Hue Center of the HSL qualifier of a corrector, from 0 to 100.
+        qualifier_hue_center: f64,
+        /// The Hue Width of the HSL qualifier, from 0 to 100. A width below half
+        /// the Hue Soft lowers the Hue Soft to 2 times the width.
+        qualifier_hue_width: f64,
+        /// The Hue Soft of the HSL qualifier, from 0 to 100. A soft above 2
+        /// times the Hue Width raises the Hue Width to half the soft.
+        qualifier_hue_soft: f64,
+        /// The Hue Symmetry of the HSL qualifier, from 0 to 100.
+        qualifier_hue_sym: f64,
+        /// The Sat Low of the HSL qualifier, from 0 to 100.
+        qualifier_sat_low: f64,
+        /// The Sat High of the HSL qualifier, from 0 to 100.
+        qualifier_sat_high: f64,
+        /// The Sat Low Soft of the HSL qualifier, from 0 to 100.
+        qualifier_sat_low_soft: f64,
+        /// The Sat High Soft of the HSL qualifier, from 0 to 100.
+        qualifier_sat_high_soft: f64,
+        /// The Lum Low of the HSL qualifier, from 0 to 100.
+        qualifier_lum_low: f64,
+        /// The Lum High of the HSL qualifier, from 0 to 100.
+        qualifier_lum_high: f64,
+        /// The Lum Low Soft of the HSL qualifier, from 0 to 100.
+        qualifier_lum_low_soft: f64,
+        /// The Lum High Soft of the HSL qualifier, from 0 to 100.
+        qualifier_lum_high_soft: f64,
+        /// The Red Low of the RGB qualifier, from 0 to 100.
+        qualifier_red_low: f64,
+        /// The Red High of the RGB qualifier, from 0 to 100.
+        qualifier_red_high: f64,
+        /// The Red Low Soft of the RGB qualifier, from 0 to 100.
+        qualifier_red_low_soft: f64,
+        /// The Red High Soft of the RGB qualifier, from 0 to 100.
+        qualifier_red_high_soft: f64,
+        /// The Green Low of the RGB qualifier, from 0 to 100.
+        qualifier_green_low: f64,
+        /// The Green High of the RGB qualifier, from 0 to 100.
+        qualifier_green_high: f64,
+        /// The Green Low Soft of the RGB qualifier, from 0 to 100.
+        qualifier_green_low_soft: f64,
+        /// The Green High Soft of the RGB qualifier, from 0 to 100.
+        qualifier_green_high_soft: f64,
+        /// The Blue Low of the RGB qualifier, from 0 to 100.
+        qualifier_blue_low: f64,
+        /// The Blue High of the RGB qualifier, from 0 to 100.
+        qualifier_blue_high: f64,
+        /// The Blue Low Soft of the RGB qualifier, from 0 to 100.
+        qualifier_blue_low_soft: f64,
+        /// The Blue High Soft of the RGB qualifier, from 0 to 100.
+        qualifier_blue_high_soft: f64,
+        /// The hue part of the HSL qualifier is on.
+        qualifier_hue: bool,
+        /// The saturation part of the HSL qualifier is on.
+        qualifier_sat: bool,
+        /// The luminance part of the HSL qualifier is on.
+        qualifier_lum: bool,
+        /// The red part of the RGB qualifier is on.
+        qualifier_red: bool,
+        /// The green part of the RGB qualifier is on.
+        qualifier_green: bool,
+        /// The blue part of the RGB qualifier is on.
+        qualifier_blue: bool,
+        /// The key of the qualifier is turned over: 1 minus it.
+        qualifier_invert: bool,
+        /// The gain of the key of the qualifier in the key of the corrector,
+        /// from 0 to 2.
+        qualifier_gain: f64,
+        /// The offset of the key of the qualifier in the key of the corrector,
+        /// from -1 to 1.
+        qualifier_offset: f64,
+        /// The key of the qualifier, after its gain and offset, is turned over:
+        /// 1 minus it.
+        qualifier_key_invert: bool,
+        /// The key of the qualifier adds to the key of the windows. Off, it is
+        /// Matte: the key is where both keys are.
+        qualifier_mask: bool,
+        /// The color space of the 3D qualifier: `yuv`, `hsl`, `hsp` or `lab`.
+        qualifier_space_3d: crate::model::Qualifier3dSpace,
+        /// The falloff mode of the 3D qualifier: `soft`, `flat`, `tight` or
+        /// `luma`.
+        qualifier_mode_3d: crate::model::Qualifier3dMode,
+        /// The spill suppression of the 3D qualifier, from 0 to 1.
+        qualifier_despill: f64,
+        /// The chroma tolerance of the 3D qualifier, from -160 to 160.
+        qualifier_chroma_tolerance: f64,
+        /// The chroma softness of the 3D qualifier, from 0 to 100.
+        qualifier_chroma_softness: f64,
+        /// Scale chroma softness of the 3D qualifier with stroke spread.
+        qualifier_adaptive_softness: bool,
+        /// Horizontal chroma shift of the 3D qualifier, from -2 to 2.
+        qualifier_chroma_x: f64,
+        /// Vertical chroma shift of the 3D qualifier, from -2 to 2.
+        qualifier_chroma_y: f64,
+        /// Chroma rotation of the 3D qualifier in degrees, from -360 to 360.
+        qualifier_chroma_angle: f64,
+        /// Low luma offset of the 3D qualifier, from -1 to 1.
+        qualifier_luma_low_3d: f64,
+        /// High luma offset of the 3D qualifier, from -1 to 1.
+        qualifier_luma_high_3d: f64,
+        /// Low luma softness of the 3D qualifier, from 0 to 100.
+        qualifier_luma_low_soft_3d: f64,
+        /// High luma softness of the 3D qualifier, from 0 to 100.
+        qualifier_luma_high_soft_3d: f64,
+        /// Replace the stroke list of the 3D qualifier.
+        qualifier_strokes: Vec<crate::model::QualifierStroke>,
+        /// The input of a key mixer, from 0, that the `mix_` values change.
+        input: u32,
+        /// The key of `input` is turned over: 1 minus it.
+        mix_invert: bool,
+        /// The key of `input` limits the mix to where it is. Off, it is Mask:
+        /// the key adds to the mix.
+        mix_matte: bool,
+        /// The gain of the key of `input`, from 0 to 2.
+        mix_gain: f64,
+        /// The offset of the key of `input`, from -1 to 1.
+        mix_offset: f64,
+        /// Locked, the node keeps its grade: the values, the keyframes and the
+        /// Key Output of a corrector, and the kind and mode of a mixer.
+        locked: bool,
+        /// Auto-Keyframe of a corrector or a key mixer. On, a change on a frame
+        /// where the node has no keyframe first adds a Dynamic keyframe there.
+        auto_key: bool,
+        /// The pool item of the file of a matte node (Select Matte): the clip's
+        /// own item, a clip matte of it, or a timeline matte. The label becomes
+        /// the name of the item. `lum` turns on for a file with no alpha, and
+        /// off for a file with alpha.
+        matte: String,
+        /// The alpha output of a matte node gives the Rec. 709 luma of the
+        /// colors (Use Lum for Alpha Output). Off, it gives the alpha of the
+        /// file.
+        lum: bool,
+    }
 }
 
 /// A palette of a corrector on the Color page.
@@ -9443,46 +8961,44 @@ impl SpeechService {
     }
 }
 
-/// xAI's speech-to-text options, by xAI's own names.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct XaiOptions {
-    /// Default: `grok-voice-transcribe-2.0`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    /// Names and words to bias the transcript toward: 100 at most, 50
-    /// characters each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keyterm: Vec<String>,
-    /// Numbers as digits ("$100" for "one hundred dollars"). It needs
-    /// `language`, and works in Arabic, Chinese, English, French, German,
-    /// Japanese, Portuguese, Russian, Spanish, Swedish and Vietnamese.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub format: bool,
-    /// Keep filler words such as "uh" and "um". Default: true, so Delete
-    /// Filler Words finds them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub filler_words: Option<bool>,
-    /// xAI's own voice gate, 0 to 1: quieter speech is skipped, and 0
-    /// hears everything sent. Default: xAI's, 0.5.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vad_threshold: Option<f64>,
-    /// Each channel on its own. The words are merged by time. With
-    /// `speakers`, a word's speaker is its channel. A file with more
-    /// channels than xAI allows (`models.list`) is refused.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub multichannel: bool,
-}
+patch_struct! {
+    /// xAI's speech-to-text options, by xAI's own names.
+    pub struct XaiOptions {
+        /// Default: `grok-voice-transcribe-2.0`.
+        model: String,
+        /// Keep filler words such as "uh" and "um". Default: true, so Delete
+        /// Filler Words finds them.
+        filler_words: bool,
+        /// xAI's own voice gate, 0 to 1: quieter speech is skipped, and 0
+        /// hears everything sent. Default: xAI's, 0.5.
+        vad_threshold: f64,
+        ;
+        /// Names and words to bias the transcript toward: 100 at most, 50
+        /// characters each.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keyterm: Vec<String>,
+        /// Numbers as digits ("$100" for "one hundred dollars"). It needs
+        /// `language`, and works in Arabic, Chinese, English, French, German,
+        /// Japanese, Portuguese, Russian, Spanish, Swedish and Vietnamese.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        format: bool,
+        /// Each channel on its own. The words are merged by time. With
+        /// `speakers`, a word's speaker is its channel. A file with more
+        /// channels than xAI allows (`models.list`) is refused.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        multichannel: bool,
+    }
 
-/// Gemini's transcription options, by Google's own names.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct GoogleOptions {
-    /// Default: `gemini-3.5-transcribe`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    /// The languages spoken, as BCP-47 codes such as `fi-FI`, for speech
-    /// that switches between them. Default: `language`, else Gemini tells.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub language_codes: Vec<String>,
+    /// Gemini's transcription options, by Google's own names.
+    pub struct GoogleOptions {
+        /// Default: `gemini-3.5-transcribe`.
+        model: String,
+        ;
+        /// The languages spoken, as BCP-47 codes such as `fi-FI`, for speech
+        /// that switches between them. Default: `language`, else Gemini tells.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        language_codes: Vec<String>,
+    }
 }
 
 /// Where speech is heard from.
@@ -10165,130 +9681,103 @@ pub enum TrimSide {
     Audio,
 }
 
-/// What `gui.timeline` changes (omitted: stays as it is).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct TimelineOptions {
-    /// The lower timeline's zoom: pixels a frame, 0.01 to 40.
-    #[serde(default)]
-    pub zoom: Option<f64>,
-    /// The lower timeline's playhead stays in the middle (decision D1).
-    #[serde(default)]
-    pub fixed_playhead: Option<bool>,
-    /// Snap (N).
-    #[serde(default)]
-    pub snap: Option<bool>,
-    /// Trim to Audio: during a drag that trims, rolls or slips, the clips
-    /// that change show only their sound, as a waveform the full height of
-    /// the track.
-    #[serde(default)]
-    pub trim_to_audio: Option<bool>,
-    /// Linked Selection: a click selects a clip and the clips linked to it,
-    /// and an edit acts on them all. Off, the linked parts show apart, and
-    /// each acts alone. The Cut page acts as if it is on; `gui.state` gives
-    /// the stored value.
-    #[serde(default)]
-    pub linked_selection: Option<bool>,
-    /// Trim with Safe Edit: a trim stops at the neighboring clip.
-    #[serde(default)]
-    pub safe_edit: Option<bool>,
-    /// Display Clip Names.
-    #[serde(default)]
-    pub names: Option<bool>,
-    /// Display Clip Durations.
-    #[serde(default)]
-    pub durations: Option<bool>,
-    /// Display Clip Status.
-    #[serde(default)]
-    pub status: Option<bool>,
-    /// How a video clip shows its pictures.
-    #[serde(default)]
-    pub clip_view: Option<ClipView>,
-    /// Display Audio Waveforms. Off, the audio tracks of the Edit page are
-    /// at their least height.
-    #[serde(default)]
-    pub waveforms: Option<bool>,
-    /// Display Subtitle Tracks: the Edit page shows the subtitle tracks.
-    #[serde(default)]
-    pub subtitle_tracks: Option<bool>,
-    /// The height of each video track of the open timeline on the Edit
-    /// page, 22 to 300 points. It also sets the tracks with a height of
-    /// their own. Each timeline keeps its own heights.
-    #[serde(default)]
-    pub video_height: Option<f32>,
-    /// The height of each audio track of the open timeline on the Edit
-    /// page, 22 to 300 points. It also sets the tracks with a height of
-    /// their own.
-    #[serde(default)]
-    pub audio_height: Option<f32>,
-    /// Heights of single tracks of the open timeline on the Edit page, 22
-    /// to 300 points, by track id.
-    #[serde(default)]
-    pub track_heights: BTreeMap<String, f32>,
-    /// Where the fixed playhead of the Edit page stands: 0.1 (left) to 0.9
-    /// (right) of the width of the tracks.
-    #[serde(default)]
-    pub fixed_at: Option<f32>,
-    /// Display Non-Rectified Waveforms: each waveform is centered and
-    /// mirrored. Off, it rises from the bottom of the clip.
-    #[serde(default)]
-    pub non_rectified: Option<bool>,
-    /// Display Full Waveforms: the waveform of a clip on an audio track
-    /// fills the clip. Off, the name of the clip has a band of its own.
-    #[serde(default)]
-    pub full_waveforms: Option<bool>,
-    /// Display Waveform Borders: a dark edge around each waveform.
-    #[serde(default)]
-    pub waveform_borders: Option<bool>,
-    /// The zoom of the waveforms, 0.25 to 8. 1 shows full scale at the
-    /// edge of the clip.
-    #[serde(default)]
-    pub waveform_zoom: Option<f32>,
-    /// The Boring Detector (decision D31).
-    #[serde(default)]
-    pub boring: Option<bool>,
-    /// Its Boring Clips: clips longer than this many seconds, 1 to 300.
-    #[serde(default)]
-    pub boring_secs: Option<f64>,
-    /// Its Jump Cuts: clips shorter than this many frames, 1 to 120.
-    #[serde(default)]
-    pub jump_frames: Option<i64>,
-    /// Minimize Subtitle Track: the subtitle tracks drawn shorter.
-    #[serde(default)]
-    pub minimize_subtitles: Option<bool>,
-    /// Exclusive Solo: a click on the Solo of a track takes the solo off
-    /// each other track that is not Solo Safe.
-    #[serde(default)]
-    pub exclusive_solo: Option<bool>,
-    /// Enable Multiview Edit Preview: on the Edit page, the Timeline Viewer
-    /// shows two frames during a ripple or a roll, and four during a slip
-    /// or a slide. Shift held during the drag shows the frame at the
-    /// playhead.
-    #[serde(default)]
-    pub multiview: Option<bool>,
-    /// Show Audio Track Layers: on the Edit and Audio pages, each audio
-    /// track shows its layers, one row each, under an empty row that takes
-    /// drops. Off, the clips on top show as one row. Shown, the edits layer
-    /// as with `layered`, and a drop into the empty row layers on both pages.
-    #[serde(default)]
-    pub layers: Option<bool>,
-    /// Layered Audio Editing: a drop on an audio track of the Audio page
-    /// and a paste there put each clip on a layer above the clips that it
-    /// covers. On the Edit and Audio pages, a trim over the next clip and a
-    /// drag onto a clip also layer.
-    #[serde(default)]
-    pub layered: Option<bool>,
-    /// Show Preview Marks: on the Edit page, three marked points show the
-    /// fourth point that they imply, on the Timeline Ruler or in the jog
-    /// bar of the Source Viewer.
-    #[serde(default)]
-    pub preview_marks: Option<bool>,
-    /// The current flag color, which Mark > Add Flag > Current Selected adds.
-    #[serde(default)]
-    pub flag_color: Option<String>,
-    /// The flag colors that the Edit page timeline hides (View > Show
-    /// Flags). An empty list shows all.
-    #[serde(default)]
-    pub hidden_flags: Option<Vec<String>>,
+patch_struct! {
+    default:
+    /// What `gui.timeline` changes (omitted: stays as it is).
+    pub struct TimelineOptions {
+        /// The lower timeline's zoom: pixels a frame, 0.01 to 40.
+        zoom: f64,
+        /// The lower timeline's playhead stays in the middle (decision D1).
+        fixed_playhead: bool,
+        /// Snap (N).
+        snap: bool,
+        /// Trim to Audio: during a drag that trims, rolls or slips, the clips
+        /// that change show only their sound, as a waveform the full height of
+        /// the track.
+        trim_to_audio: bool,
+        /// Linked Selection: a click selects a clip and the clips linked to it,
+        /// and an edit acts on them all. Off, the linked parts show apart, and
+        /// each acts alone. The Cut page acts as if it is on; `gui.state` gives
+        /// the stored value.
+        linked_selection: bool,
+        /// Trim with Safe Edit: a trim stops at the neighboring clip.
+        safe_edit: bool,
+        /// Display Clip Names.
+        names: bool,
+        /// Display Clip Durations.
+        durations: bool,
+        /// Display Clip Status.
+        status: bool,
+        /// How a video clip shows its pictures.
+        clip_view: ClipView,
+        /// Display Audio Waveforms. Off, the audio tracks of the Edit page are
+        /// at their least height.
+        waveforms: bool,
+        /// Display Subtitle Tracks: the Edit page shows the subtitle tracks.
+        subtitle_tracks: bool,
+        /// The height of each video track of the open timeline on the Edit
+        /// page, 22 to 300 points. It also sets the tracks with a height of
+        /// their own. Each timeline keeps its own heights.
+        video_height: f32,
+        /// The height of each audio track of the open timeline on the Edit
+        /// page, 22 to 300 points. It also sets the tracks with a height of
+        /// their own.
+        audio_height: f32,
+        /// Where the fixed playhead of the Edit page stands: 0.1 (left) to 0.9
+        /// (right) of the width of the tracks.
+        fixed_at: f32,
+        /// Display Non-Rectified Waveforms: each waveform is centered and
+        /// mirrored. Off, it rises from the bottom of the clip.
+        non_rectified: bool,
+        /// Display Full Waveforms: the waveform of a clip on an audio track
+        /// fills the clip. Off, the name of the clip has a band of its own.
+        full_waveforms: bool,
+        /// Display Waveform Borders: a dark edge around each waveform.
+        waveform_borders: bool,
+        /// The zoom of the waveforms, 0.25 to 8. 1 shows full scale at the
+        /// edge of the clip.
+        waveform_zoom: f32,
+        /// The Boring Detector (decision D31).
+        boring: bool,
+        /// Its Boring Clips: clips longer than this many seconds, 1 to 300.
+        boring_secs: f64,
+        /// Its Jump Cuts: clips shorter than this many frames, 1 to 120.
+        jump_frames: i64,
+        /// Minimize Subtitle Track: the subtitle tracks drawn shorter.
+        minimize_subtitles: bool,
+        /// Exclusive Solo: a click on the Solo of a track takes the solo off
+        /// each other track that is not Solo Safe.
+        exclusive_solo: bool,
+        /// Enable Multiview Edit Preview: on the Edit page, the Timeline Viewer
+        /// shows two frames during a ripple or a roll, and four during a slip
+        /// or a slide. Shift held during the drag shows the frame at the
+        /// playhead.
+        multiview: bool,
+        /// Show Audio Track Layers: on the Edit and Audio pages, each audio
+        /// track shows its layers, one row each, under an empty row that takes
+        /// drops. Off, the clips on top show as one row. Shown, the edits layer
+        /// as with `layered`, and a drop into the empty row layers on both pages.
+        layers: bool,
+        /// Layered Audio Editing: a drop on an audio track of the Audio page
+        /// and a paste there put each clip on a layer above the clips that it
+        /// covers. On the Edit and Audio pages, a trim over the next clip and a
+        /// drag onto a clip also layer.
+        layered: bool,
+        /// Show Preview Marks: on the Edit page, three marked points show the
+        /// fourth point that they imply, on the Timeline Ruler or in the jog
+        /// bar of the Source Viewer.
+        preview_marks: bool,
+        /// The current flag color, which Mark > Add Flag > Current Selected adds.
+        flag_color: String,
+        /// The flag colors that the Edit page timeline hides (View > Show
+        /// Flags). An empty list shows all.
+        hidden_flags: Vec<String>,
+        ;
+        /// Heights of single tracks of the open timeline on the Edit page, 22
+        /// to 300 points, by track id.
+        #[serde(default)]
+        track_heights: BTreeMap<String, f32>,
+    }
 }
 
 /// How a video clip of the timeline shows its pictures.
@@ -10862,37 +10351,30 @@ fn storyboard_width() -> u32 {
     320
 }
 
-/// The settings of a generator. A kind refuses a setting that it doesn't have.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct GeneratorSettings {
-    /// A `solid_color`'s color: `#rrggbb`, `#rgb` or a name such as `yellow`.
-    /// Default: black.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<String>,
-    /// A `four_color_gradient`'s Center X: -1 is the left edge, 0 the middle
-    /// and 1 the right edge. A number past an end takes that end. Default: 0.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub center_x: Option<f64>,
-    /// A `four_color_gradient`'s Center Y: -1 is the top edge, 0 the middle
-    /// and 1 the bottom edge. A number past an end takes that end. Default: 0.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub center_y: Option<f64>,
-    /// A `four_color_gradient`'s upper left color. Default: `#ff0000`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub upper_left: Option<String>,
-    /// A `four_color_gradient`'s upper right color. Default: `#ffff00`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub upper_right: Option<String>,
-    /// A `four_color_gradient`'s lower left color. Default: `#0000ff`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lower_left: Option<String>,
-    /// A `four_color_gradient`'s lower right color. Default: `#00ffff`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lower_right: Option<String>,
-    /// An `ebu_color_bar`'s Level: the percent of its colored bars, `75` or
-    /// `100`. Default: `75`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub level: Option<EbuLevel>,
+patch_struct! {
+    /// The settings of a generator. A kind refuses a setting that it doesn't have.
+    pub struct GeneratorSettings {
+        /// A `solid_color`'s color: `#rrggbb`, `#rgb` or a name such as `yellow`.
+        /// Default: black.
+        color: String,
+        /// A `four_color_gradient`'s Center X: -1 is the left edge, 0 the middle
+        /// and 1 the right edge. A number past an end takes that end. Default: 0.
+        center_x: f64,
+        /// A `four_color_gradient`'s Center Y: -1 is the top edge, 0 the middle
+        /// and 1 the bottom edge. A number past an end takes that end. Default: 0.
+        center_y: f64,
+        /// A `four_color_gradient`'s upper left color. Default: `#ff0000`.
+        upper_left: String,
+        /// A `four_color_gradient`'s upper right color. Default: `#ffff00`.
+        upper_right: String,
+        /// A `four_color_gradient`'s lower left color. Default: `#0000ff`.
+        lower_left: String,
+        /// A `four_color_gradient`'s lower right color. Default: `#00ffff`.
+        lower_right: String,
+        /// An `ebu_color_bar`'s Level: the percent of its colored bars, `75` or
+        /// `100`. Default: `75`.
+        level: EbuLevel,
+    }
 }
 
 impl GeneratorSettings {
@@ -11103,1198 +10585,911 @@ impl SourceControls {
     }
 }
 
-/// A new timeline (File > New Timeline).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct TimelineNew {
-    /// Default: `Timeline N`, with N one more than the count of timelines,
-    /// or the first larger number that no timeline has in its name. A name
-    /// that another timeline has is refused.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// The bin to put it in. Default: the top level.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bin: Option<String>,
-    /// Record timecode of its first frame. Default: `01:00:00:00`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start_tc: Option<TimeSpec>,
-    /// Video tracks, from 1 to 99. Default: 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub video_tracks: Option<u32>,
-    /// Audio tracks, from 0 to 999. Default: 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audio_tracks: Option<u32>,
-    /// Its own settings in the place of the project's: each value given
-    /// replaces the project's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub own: Option<TimelineFormat>,
+patch_struct! {
+    /// A new timeline (File > New Timeline).
+    pub struct TimelineNew {
+        /// Default: `Timeline N`, with N one more than the count of timelines,
+        /// or the first larger number that no timeline has in its name. A name
+        /// that another timeline has is refused.
+        name: String,
+        /// The bin to put it in. Default: the top level.
+        bin: String,
+        /// Record timecode of its first frame. Default: `01:00:00:00`.
+        start_tc: TimeSpec,
+        /// Video tracks, from 1 to 99. Default: 1.
+        video_tracks: u32,
+        /// Audio tracks, from 0 to 999. Default: 1.
+        audio_tracks: u32,
+        /// Its own settings in the place of the project's: each value given
+        /// replaces the project's.
+        own: TimelineFormat,
+    }
+
+    /// A change to a timeline's settings.
+    pub struct TimelineSet {
+        /// An id like `t2`, or a name. Default: the open timeline.
+        timeline: String,
+        /// Record timecode of its first frame, e.g. `01:00:00:00`
+        /// (`01:00:00;00` drop-frame).
+        start_tc: TimeSpec,
+        /// `true`: it uses the project's settings again. `false`: it keeps a
+        /// copy of the project's settings as its own.
+        use_project: bool,
+        /// Its own settings: each value given replaces its own, and a timeline
+        /// that uses the project's settings gets its own first.
+        own: TimelineFormat,
+        /// What the Export page renders of it: `entire`, `in_out` or
+        /// `filtered`. `entire` also clears its In and Out marks. `filtered`
+        /// needs a clip filter, and sets the marks at the span of its clips.
+        /// A clip filter of `all` or a new mark makes `filtered` into `in_out`.
+        render: crate::model::RenderRange,
+        /// The clips that its Thumbnail timeline shows, e.g.
+        /// `{"kind": "clip_color", "color": "orange"}`.
+        clip_filter: crate::model::ClipFilter,
+        /// The bus that playback plays, as its id (`B2`): the monitor menu of
+        /// the toolbar. Each timeline keeps its own. An export plays its Output
+        /// Tracks instead.
+        monitor: String,
+    }
+
+    /// Settings of a timeline. The frame rate and drop-frame change only while
+    /// the timeline has no clips. The size and the color space change at any
+    /// time.
+    #[derive(Copy)]
+    pub struct TimelineFormat {
+        fps: Rational,
+        /// Frame width, from 256 to 32768. A side under 256 sets both sides to
+        /// 256. Else a side over 32768 sets both to 32768.
+        width: u32,
+        /// Frame height, from 256 to 32768. A side under 256 sets both sides to
+        /// 256. Else a side over 32768 sets both to 32768.
+        height: u32,
+        /// Count record timecode drop-frame: at 29.97, 59.94 and 119.88
+        /// (decision D47).
+        drop_frame: bool,
+        /// The timeline color space (decision D50).
+        timeline_colors: crate::model::TimelineColors,
+        /// How the pictures of its clips go into its frame, for the clips that
+        /// follow it: `crop` (at their own size), `fit`, `fill` or `stretch`.
+        scaling: crate::model::Scaling,
+    }
 }
 
-/// A change to a timeline's settings.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct TimelineSet {
-    /// An id like `t2`, or a name. Default: the open timeline.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeline: Option<String>,
-    /// Record timecode of its first frame, e.g. `01:00:00:00`
-    /// (`01:00:00;00` drop-frame).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start_tc: Option<TimeSpec>,
-    /// `true`: it uses the project's settings again. `false`: it keeps a
-    /// copy of the project's settings as its own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub use_project: Option<bool>,
-    /// Its own settings: each value given replaces its own, and a timeline
-    /// that uses the project's settings gets its own first.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub own: Option<TimelineFormat>,
-    /// What the Export page renders of it: `entire`, `in_out` or
-    /// `filtered`. `entire` also clears its In and Out marks. `filtered`
-    /// needs a clip filter, and sets the marks at the span of its clips.
-    /// A clip filter of `all` or a new mark makes `filtered` into `in_out`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub render: Option<crate::model::RenderRange>,
-    /// The clips that its Thumbnail timeline shows, e.g.
-    /// `{"kind": "clip_color", "color": "orange"}`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clip_filter: Option<crate::model::ClipFilter>,
-    /// The bus that playback plays, as its id (`B2`): the monitor menu of
-    /// the toolbar. Each timeline keeps its own. An export plays its Output
-    /// Tracks instead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub monitor: Option<String>,
+patch_struct! {
+    default:
+    pub struct ProjectSet {
+        fps: Rational,
+        /// Frame width, from 256 to 32768. A side under 256 sets both sides to
+        /// 256. Else a side over 32768 sets both to 32768.
+        width: u32,
+        /// Frame height, from 256 to 32768. A side under 256 sets both sides to
+        /// 256. Else a side over 32768 sets both to 32768.
+        height: u32,
+        sample_rate: u32,
+        channels: u16,
+        ripple_on: bool,
+        /// Position Lock of all tracks: an edit that moves a clip left, right or
+        /// to another track, or that ripples, is refused. A delete with `across`
+        /// lifts. Replace, slip, roll, Overwrite, a lift and a trim that leaves
+        /// a gap still work.
+        position_lock: bool,
+        /// Automation Follows Edit: the automation of an audio track goes with
+        /// the clips under it when they move, are copied or are deleted.
+        automation_follows_edit: bool,
+        /// Write or Trim: how a pass of automation recording writes.
+        automation_mode: crate::automation::RecordMode,
+        /// The Touch mode of automation recording.
+        automation_touch: crate::automation::Touch,
+        /// On Stop: what a pass of automation recording writes after its stop.
+        automation_on_stop: crate::automation::OnStop,
+        /// The Enables: the whole list of the controls that automation
+        /// recording writes. An empty list writes none.
+        automation_enables: Vec<crate::automation::Param>,
+        /// Count record timecode drop-frame: at 29.97, 59.94 and 119.88 (decision D47).
+        /// It changes only while the project has no timelines.
+        drop_frame: bool,
+        /// Play fresh proxies in the preview. Export still reads the originals.
+        use_proxies: bool,
+        /// The timeline color space: every mix happens in it, and each export
+        /// converts to its own colors (decision D50).
+        timeline_colors: crate::model::TimelineColors,
+        /// How the pictures of clips go into the frame of each timeline that
+        /// uses the project's settings, for the clips that follow it: `crop`
+        /// (at their own size, with no resizing), `fit` (the default), `fill`
+        /// or `stretch`.
+        scaling: crate::model::Scaling,
+        /// The Retime Process of the clips that follow the project: `auto`
+        /// (the default), `nearest`, `frame_blend`, `ai_fast`, `ai_slow` or
+        /// `macos`. `auto` gives slow motion the AI of the computer that plays
+        /// or exports, and Nearest to the rest.
+        retime: crate::model::ProjectRetime,
+        /// The upscaler for the media that follow the project:
+        /// `auto` (the default: the scaler of macOS on macOS, `ai_fast`
+        /// elsewhere), `macos`, `ai_slow`, `ai_fast` or `classic`.
+        upscaler: crate::model::ProjectUpscaler,
+        /// The render cache: `off` (the default), `smart` or `user`. It makes
+        /// the parts that are slow to make in the background, for the viewer.
+        render_cache: crate::model::RenderCache,
+        /// Input LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the pictures
+        /// of each clip go through just after their conversion into the timeline
+        /// color space, in the viewer and in each export. A media item's own input
+        /// LUT replaces it on that media's clips. Gaps, generators, titles and
+        /// adjustment clips do not get it. A file that can't be read is refused,
+        /// with the reason. An empty path clears it.
+        input_lut: PathBuf,
+        /// Output LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the whole
+        /// timeline goes through after its subtitles, before each output's colors,
+        /// in the viewer and in each export. A file that can't be read is refused,
+        /// with the reason. An empty path clears it.
+        output_lut: PathBuf,
+        /// Video Monitor LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the
+        /// monitored picture goes through after every other step. It is only for
+        /// monitoring: no export, render cache or proxy gets it. The viewer of the
+        /// Color page shows it while the Color Viewer LUT follows it. A file that
+        /// can't be read is refused, with the reason. An empty path clears it.
+        video_monitor_lut: PathBuf,
+        /// Color Viewer LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the
+        /// viewer of the Color page goes through after every other step, in place
+        /// of the Video Monitor LUT. The other viewers and the exports do not get
+        /// it. An empty path gives that viewer no LUT. A file that can't be read is
+        /// refused, with the reason.
+        color_viewer_lut: PathBuf,
+        /// Scopes LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the scopes
+        /// read the picture through. Nothing else gets it. An empty path makes the
+        /// scopes read the picture as it is, as in a new project. A file that
+        /// can't be read is refused, with the reason.
+        scopes_lut: PathBuf,
+        /// The `start` and `end` that each new keyframe of a grade gets, each
+        /// from 0 to 10. Usual: 1 and 1.
+        dynamics_profile: crate::model::DynamicsProfile,
+        /// The names of the node stack layers of each clip grade, layer 1
+        /// first: 1 to 8 names, which give the number of layers. A shorter
+        /// list keeps the grades of the layers that it drops. They do not act
+        /// until a longer list gives them back. Usual: `["L1"]`.
+        node_stack_layers: Vec<String>,
+        /// The Target Loudness Level in LUFS, from -30 to 0: the loudness that
+        /// the loudness meter shows as 0 LU. Usual: -23.
+        target_loudness: f64,
+        /// The scale of the loudness meter: `ebu9` (the usual: 18 LU under the
+        /// target to 9 LU over it) or `ebu18` (36 LU under to 18 LU over).
+        loudness_scale: crate::model::LoudnessScale,
+        /// Apply Grades Using: how Apply Grade of a still gives its keyframes:
+        /// `none` (the usual), `source_timecode` or `start_frames`.
+        apply_keys: crate::model::ApplyKeys,
+        /// Preserve Number Of Nodes, from 0 to 10: an applied grade keeps the
+        /// nodes 1 to this number of each clip. Usual: 0.
+        preserve_nodes: u8,
+        /// The names that the Version Name dialog offers, ten at most. Each
+        /// name loses its spaces at its ends, and an empty name drops out.
+        version_names: Vec<String>,
+        /// The clips that come onto a timeline from now on use remote versions
+        /// of their grades, not local versions.
+        remote_versions: bool,
+        /// Filler words of this project, per language code (`{"en": ["um",
+        /// "uh"]}`): a list replaces the preferences' or built-in one for that
+        /// language, `null` goes back to them.
+        fillers: std::collections::BTreeMap<String, Option<Vec<String>>>,
+        /// Project Camera Raw settings for CinemaDNG and Blackmagic RAW.
+        camera_raw: Box<crate::camera_raw::ProjectCameraRaw>,
+        ;
+        /// The Color Viewer LUT follows the Video Monitor LUT again, as in a new
+        /// project. Not with `color_viewer_lut`.
+        #[serde(default)]
+        color_viewer_follows: bool,
+        /// The scopes read the picture through the Video Monitor LUT. Not with
+        /// `scopes_lut`.
+        #[serde(default)]
+        scopes_follow: bool,
+        /// Download the models of the Retime Process and the upscaler that the
+        /// timeline then uses, if this computer doesn't have them yet.
+        #[serde(default)]
+        download: bool,
+    }
 }
 
-/// Settings of a timeline. The frame rate and drop-frame change only while
-/// the timeline has no clips. The size and the color space change at any
-/// time.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct TimelineFormat {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fps: Option<Rational>,
-    /// Frame width, from 256 to 32768. A side under 256 sets both sides to
-    /// 256. Else a side over 32768 sets both to 32768.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub width: Option<u32>,
-    /// Frame height, from 256 to 32768. A side under 256 sets both sides to
-    /// 256. Else a side over 32768 sets both to 32768.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub height: Option<u32>,
-    /// Count record timecode drop-frame: at 29.97, 59.94 and 119.88
-    /// (decision D47).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub drop_frame: Option<bool>,
-    /// The timeline color space (decision D50).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeline_colors: Option<crate::model::TimelineColors>,
-    /// How the pictures of its clips go into its frame, for the clips that
-    /// follow it: `crop` (at their own size), `fit`, `fill` or `stretch`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scaling: Option<crate::model::Scaling>,
-}
+patch_struct! {
+    /// A change to an effect: each value given replaces its own. Every value of
+    /// every kind of effect is here, and each kind takes its own
+    /// (`ops::effect::set`).
+    pub struct EffectChange {
+        /// Off, the effect stays on the clip and does nothing.
+        on: bool,
+        /// How much of the effect shows, from 0 (the picture as it comes in) to
+        /// 1 (all of the effect).
+        blend: f64,
+        /// Off, the picture keeps its own shape, and the clear area around it
+        /// counts as black.
+        use_alpha: bool,
+        /// On, the render cache renders the frames of the effect, in its Smart
+        /// mode and in its User mode.
+        render_cache: bool,
+        ;
+        /// A mask window that limits where the effect applies, optionally
+        /// following a tracked motion path; null removes it.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        mask: Option<Option<Box<EffectMaskSet>>>,
+        #[serde(flatten)]
+        values: KindChange,
+    }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct ProjectSet {
-    #[serde(default)]
-    pub fps: Option<Rational>,
-    /// Frame width, from 256 to 32768. A side under 256 sets both sides to
-    /// 256. Else a side over 32768 sets both to 32768.
-    #[serde(default)]
-    pub width: Option<u32>,
-    /// Frame height, from 256 to 32768. A side under 256 sets both sides to
-    /// 256. Else a side over 32768 sets both to 32768.
-    #[serde(default)]
-    pub height: Option<u32>,
-    #[serde(default)]
-    pub sample_rate: Option<u32>,
-    #[serde(default)]
-    pub channels: Option<u16>,
-    #[serde(default)]
-    pub ripple_on: Option<bool>,
-    /// Position Lock of all tracks: an edit that moves a clip left, right or
-    /// to another track, or that ripples, is refused. A delete with `across`
-    /// lifts. Replace, slip, roll, Overwrite, a lift and a trim that leaves
-    /// a gap still work.
-    #[serde(default)]
-    pub position_lock: Option<bool>,
-    /// Automation Follows Edit: the automation of an audio track goes with
-    /// the clips under it when they move, are copied or are deleted.
-    #[serde(default)]
-    pub automation_follows_edit: Option<bool>,
-    /// Write or Trim: how a pass of automation recording writes.
-    #[serde(default)]
-    pub automation_mode: Option<crate::automation::RecordMode>,
-    /// The Touch mode of automation recording.
-    #[serde(default)]
-    pub automation_touch: Option<crate::automation::Touch>,
-    /// On Stop: what a pass of automation recording writes after its stop.
-    #[serde(default)]
-    pub automation_on_stop: Option<crate::automation::OnStop>,
-    /// The Enables: the whole list of the controls that automation
-    /// recording writes. An empty list writes none.
-    #[serde(default)]
-    pub automation_enables: Option<Vec<crate::automation::Param>>,
-    /// Count record timecode drop-frame: at 29.97, 59.94 and 119.88 (decision D47).
-    /// It changes only while the project has no timelines.
-    #[serde(default)]
-    pub drop_frame: Option<bool>,
-    /// Play fresh proxies in the preview. Export still reads the originals.
-    #[serde(default)]
-    pub use_proxies: Option<bool>,
-    /// The timeline color space: every mix happens in it, and each export
-    /// converts to its own colors (decision D50).
-    #[serde(default)]
-    pub timeline_colors: Option<crate::model::TimelineColors>,
-    /// How the pictures of clips go into the frame of each timeline that
-    /// uses the project's settings, for the clips that follow it: `crop`
-    /// (at their own size, with no resizing), `fit` (the default), `fill`
-    /// or `stretch`.
-    #[serde(default)]
-    pub scaling: Option<crate::model::Scaling>,
-    /// The Retime Process of the clips that follow the project: `auto`
-    /// (the default), `nearest`, `frame_blend`, `ai_fast`, `ai_slow` or
-    /// `macos`. `auto` gives slow motion the AI of the computer that plays
-    /// or exports, and Nearest to the rest.
-    #[serde(default)]
-    pub retime: Option<crate::model::ProjectRetime>,
-    /// The upscaler for the media that follow the project:
-    /// `auto` (the default: the scaler of macOS on macOS, `ai_fast`
-    /// elsewhere), `macos`, `ai_slow`, `ai_fast` or `classic`.
-    #[serde(default)]
-    pub upscaler: Option<crate::model::ProjectUpscaler>,
-    /// The render cache: `off` (the default), `smart` or `user`. It makes
-    /// the parts that are slow to make in the background, for the viewer.
-    #[serde(default)]
-    pub render_cache: Option<crate::model::RenderCache>,
-    /// Input LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the pictures
-    /// of each clip go through just after their conversion into the timeline
-    /// color space, in the viewer and in each export. A media item's own input
-    /// LUT replaces it on that media's clips. Gaps, generators, titles and
-    /// adjustment clips do not get it. A file that can't be read is refused,
-    /// with the reason. An empty path clears it.
-    #[serde(default)]
-    pub input_lut: Option<PathBuf>,
-    /// Output LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the whole
-    /// timeline goes through after its subtitles, before each output's colors,
-    /// in the viewer and in each export. A file that can't be read is refused,
-    /// with the reason. An empty path clears it.
-    #[serde(default)]
-    pub output_lut: Option<PathBuf>,
-    /// Video Monitor LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the
-    /// monitored picture goes through after every other step. It is only for
-    /// monitoring: no export, render cache or proxy gets it. The viewer of the
-    /// Color page shows it while the Color Viewer LUT follows it. A file that
-    /// can't be read is refused, with the reason. An empty path clears it.
-    #[serde(default)]
-    pub video_monitor_lut: Option<PathBuf>,
-    /// Color Viewer LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the
-    /// viewer of the Color page goes through after every other step, in place
-    /// of the Video Monitor LUT. The other viewers and the exports do not get
-    /// it. An empty path gives that viewer no LUT. A file that can't be read is
-    /// refused, with the reason.
-    #[serde(default)]
-    pub color_viewer_lut: Option<PathBuf>,
-    /// The Color Viewer LUT follows the Video Monitor LUT again, as in a new
-    /// project. Not with `color_viewer_lut`.
-    #[serde(default)]
-    pub color_viewer_follows: bool,
-    /// Scopes LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that the scopes
-    /// read the picture through. Nothing else gets it. An empty path makes the
-    /// scopes read the picture as it is, as in a new project. A file that
-    /// can't be read is refused, with the reason.
-    #[serde(default)]
-    pub scopes_lut: Option<PathBuf>,
-    /// The scopes read the picture through the Video Monitor LUT. Not with
-    /// `scopes_lut`.
-    #[serde(default)]
-    pub scopes_follow: bool,
-    /// The `start` and `end` that each new keyframe of a grade gets, each
-    /// from 0 to 10. Usual: 1 and 1.
-    #[serde(default)]
-    pub dynamics_profile: Option<crate::model::DynamicsProfile>,
-    /// The names of the node stack layers of each clip grade, layer 1
-    /// first: 1 to 8 names, which give the number of layers. A shorter
-    /// list keeps the grades of the layers that it drops. They do not act
-    /// until a longer list gives them back. Usual: `["L1"]`.
-    #[serde(default)]
-    pub node_stack_layers: Option<Vec<String>>,
-    /// The Target Loudness Level in LUFS, from -30 to 0: the loudness that
-    /// the loudness meter shows as 0 LU. Usual: -23.
-    #[serde(default)]
-    pub target_loudness: Option<f64>,
-    /// The scale of the loudness meter: `ebu9` (the usual: 18 LU under the
-    /// target to 9 LU over it) or `ebu18` (36 LU under to 18 LU over).
-    #[serde(default)]
-    pub loudness_scale: Option<crate::model::LoudnessScale>,
-    /// Apply Grades Using: how Apply Grade of a still gives its keyframes:
-    /// `none` (the usual), `source_timecode` or `start_frames`.
-    #[serde(default)]
-    pub apply_keys: Option<crate::model::ApplyKeys>,
-    /// Preserve Number Of Nodes, from 0 to 10: an applied grade keeps the
-    /// nodes 1 to this number of each clip. Usual: 0.
-    #[serde(default)]
-    pub preserve_nodes: Option<u8>,
-    /// The names that the Version Name dialog offers, ten at most. Each
-    /// name loses its spaces at its ends, and an empty name drops out.
-    #[serde(default)]
-    pub version_names: Option<Vec<String>>,
-    /// The clips that come onto a timeline from now on use remote versions
-    /// of their grades, not local versions.
-    #[serde(default)]
-    pub remote_versions: Option<bool>,
-    /// Download the models of the Retime Process and the upscaler that the
-    /// timeline then uses, if this computer doesn't have them yet.
-    #[serde(default)]
-    pub download: bool,
-    /// Filler words of this project, per language code (`{"en": ["um",
-    /// "uh"]}`): a list replaces the preferences' or built-in one for that
-    /// language, `null` goes back to them.
-    #[serde(default)]
-    pub fillers: Option<std::collections::BTreeMap<String, Option<Vec<String>>>>,
-    /// Project Camera Raw settings for CinemaDNG and Blackmagic RAW.
-    #[serde(default)]
-    pub camera_raw: Option<Box<crate::camera_raw::ProjectCameraRaw>>,
-}
+    /// A change to a node of a composition: each value given replaces its own.
+    /// Every value of every tool is here, and each tool takes its own
+    /// (`ops::comp::set`).
+    pub struct NodeChange {
+        /// On, the node does nothing: it passes on what comes in.
+        pass_through: bool,
+        /// On, the values of the node do not change until it is unlocked.
+        locked: bool,
+        /// How much of a `blur`, an `effect`, a `merge` or a `tracker` shows,
+        /// from 0 to 1.
+        blend: f64,
+        /// On, with a mask on its effect mask, a tool works on the full picture,
+        /// and its picture is then multiplied by the masks and by its `blend`:
+        /// outside the masks, it is clear. With no mask, and on a `tracker`, it
+        /// changes nothing.
+        multiply_by_mask: bool,
+        /// With a picture on the effect mask input of a tool: the channel of
+        /// the picture that gives the mask.
+        mask_channel: MaskChannel,
+        /// With a picture on the effect mask input of a tool: `[low, high]`,
+        /// low at most high. The mask is (level - low) / (high - low).
+        mask_range: [f64; 2],
+        /// With a picture on the effect mask input of a tool: `[black, white]`.
+        /// White on keeps the mask at 1 at most.
+        mask_clip: [bool; 2],
+        /// Its place in the node editor, `[x, y]` in node widths and heights.
+        place: [f64; 2],
+        /// A blur's shape, or how a mask's soft edge blurs.
+        filter: BlurFilter,
+        /// Off, a blur's `y_size` sets the blur down, and the `y_scale` of a
+        /// `fast_noise` sets how fine it is down.
+        lock_xy: bool,
+        /// Without `lock_xy`, how much a blur blurs down, from 0 to 1000000.
+        y_size: f64,
+        /// How many boxes a `multi_box` blur or soft edge uses, from 1 to 64.
+        passes: u32,
+        /// What a blur takes from beyond the edges of the picture, or where a
+        /// mask is made: `none` or `frame`.
+        clipping: BlurClipping,
+        /// Which of red, green, blue and alpha a blur blurs, `[r, g, b, a]`.
+        channels: [bool; 4],
+        /// How strong a mask is, from 0 to 1.
+        level: f64,
+        /// How soft a mask's edge is, from 0 to 1.
+        soft_edge: f64,
+        /// How far a mask's edge moves out, from -1 to 1.
+        border_width: f64,
+        /// How a mask joins its own mask with the masks on its effect mask input.
+        paint_mode: PaintMode,
+        /// Off, a mask is only a band about its edge.
+        solid: bool,
+        /// Off, the viewer shows no handles of a mask.
+        show_view_controls: bool,
+        /// The width of an ellipse or a rectangle mask, or of the text box or
+        /// the circle of a `text_plus`, as a part of the width of the picture.
+        width: f64,
+        /// The height of an ellipse or a rectangle mask, or of the text box of
+        /// a `text_plus`, as a part of the height of the picture.
+        height: f64,
+        /// Degrees an ellipse or a rectangle mask, the foreground of a merge,
+        /// the text of a `text_plus` or the noise of a `fast_noise` is turned
+        /// counterclockwise.
+        angle: f64,
+        /// On, a merge mirrors its foreground left to right.
+        flip_horizontal: bool,
+        /// On, a merge mirrors its foreground top to bottom.
+        flip_vertical: bool,
+        /// On, a merge moves, turns and sizes its foreground the other way.
+        invert_transform: bool,
+        /// On, a merge or a tracker gives its picture as made. Off, the next
+        /// merge or tracker reads its moved picture through the two transforms.
+        flatten_transform: bool,
+        /// What lies around the foreground of a merge, or around the moved
+        /// picture of a tracker.
+        edges: MergeEdges,
+        /// How a merge reads its foreground between its pixels, or a tracker
+        /// its moved picture.
+        filter_method: FilterMethod,
+        /// The window of a `sinc` or a `bessel` filter of a merge or a tracker.
+        window_method: WindowMethod,
+        /// The math that a merge or a tracker puts its foreground on its
+        /// background with.
+        apply_mode: ApplyMode,
+        /// Which parts of the two pictures a `normal` or `screen` merge keeps.
+        operator: MergeOperator,
+        /// From 0 to 1. At 0, a merge or a tracker multiplies the colors of its
+        /// foreground by its alpha first.
+        subtractive_additive: f64,
+        /// What a merge multiplies the alpha of its foreground by, from 0 to 1.
+        alpha_gain: f64,
+        /// How much less the alpha of the foreground of a merge covers its
+        /// background, from 0 to 1.
+        burn_in: f64,
+        /// On, a `normal` or a `screen` merge counts an alpha above 1 as 1
+        /// where the foreground covers the background.
+        clamp_coverage: bool,
+        /// The width that the center of a merge is shown in.
+        reference_width: f64,
+        /// The height that the center of a merge is shown in.
+        reference_height: f64,
+        /// On, the reference size of a merge is the size of the picture of the
+        /// clip. Turned off, the reference width and height keep that size,
+        /// unless this change gives them.
+        auto_resolution: bool,
+        /// On, a merge orders its two pictures by their depth channels.
+        depth_merge: bool,
+        /// What the depth merge of a merge adds to the depth of its foreground.
+        foreground_z_offset: f64,
+        /// As `subtractive_additive`, for the background pixels in front in the
+        /// depth merge of a merge, from 0 to 1.
+        background_subtractive_additive: f64,
+        /// The text of a `text_plus`. A line break starts a new line.
+        text: String,
+        /// The font family of a `text_plus`. An empty name gives the usual font.
+        font: String,
+        /// The face of the font family of a `text_plus`, for example `Bold
+        /// Italic`. An empty name gives the usual face, `Bold`.
+        style: String,
+        /// The space between two characters of a `text_plus` grows by
+        /// (tracking - 1) x its size x the width of the picture, from -1000000
+        /// to 1000000.
+        tracking: f64,
+        /// How far apart the lines of a `text_plus` are, as a part of the line
+        /// height of its font, from -1000000 to 1000000.
+        line_spacing: f64,
+        /// The point of the text of a `text_plus` that goes on its center, down:
+        /// -1 the top of the block, 0 its middle, 1 the last baseline. In a text
+        /// box, where the lines lie down the box: -1 at its top, 1 at its bottom.
+        vertical_anchor: f64,
+        /// The point of each line of a `text_plus` that goes on its center,
+        /// across: -1 its start, 0 its middle, 1 its end. In a text box, where
+        /// each line lies across the box: -1 at its left side, 1 at its right.
+        horizontal_anchor: f64,
+        /// How far the lines of a `text_plus` in a text box spread down to
+        /// fill the box, from -1000000 to 1000000.
+        vertical_justify: f64,
+        /// How far each line of a `text_plus` in a text box spreads across to
+        /// fill the box, from -1000000 to 1000000.
+        horizontal_justify: f64,
+        /// How the lines of a `text_plus` lie.
+        layout_type: TextLayout,
+        /// On, the lines of a `text_plus` in a text box break at spaces to fit
+        /// its width. A word wider than the box breaks between its letters.
+        wrap_to_box: bool,
+        /// On, a `text_plus` in a text box draws only the characters that are
+        /// fully inside the box.
+        clip_to_box: bool,
+        /// How the characters of a `text_plus` fit along its circle.
+        fit_characters: FitCharacters,
+        /// How large the laid out text of a `text_plus` is, about its center,
+        /// from -1000000 to 1000000.
+        layout_size: f64,
+        /// The points of the path of a `text_plus`, each `[in handle, point,
+        /// out handle]`, each `[x, y]` in picture widths and heights from its
+        /// center, y up, at most 128 points. An empty list removes the path.
+        path: Vec<CurvePoint>,
+        /// Where the anchor of a `text_plus` lies along its path, as a part of
+        /// the length of the path, from -1000000 to 1000000.
+        position_on_path: f64,
+        /// Each space between two words of a `text_plus` grows by (word spacing
+        /// - 1) × its own width, from -1000000 to 1000000.
+        word_spacing: f64,
+        /// The move of the axis of each character of a `text_plus`, `[x, y]` in
+        /// picture widths, y up.
+        character_pivot: [f64; 2],
+        /// Degrees each character of a `text_plus` turns counterclockwise about its
+        /// axis.
+        character_angle: f64,
+        /// How far each character of a `text_plus` slants to the left, per its
+        /// height above its axis.
+        character_shear_x: f64,
+        /// How far each character of a `text_plus` slants down, per its distance to
+        /// the right of its axis.
+        character_shear_y: f64,
+        /// How wide each character of a `text_plus` is, about its axis.
+        character_size_x: f64,
+        /// How high each character of a `text_plus` is, about its axis.
+        character_size_y: f64,
+        /// The move of the axis of each word of a `text_plus`, `[x, y]` in picture
+        /// widths, y up.
+        word_pivot: [f64; 2],
+        /// Degrees each word of a `text_plus` turns counterclockwise about its
+        /// axis.
+        word_angle: f64,
+        /// How far each word of a `text_plus` slants to the left, per its height
+        /// above its axis.
+        word_shear_x: f64,
+        /// How far each word of a `text_plus` slants down, per its distance to the
+        /// right of its axis.
+        word_shear_y: f64,
+        /// How wide each word of a `text_plus` is, about its axis.
+        word_size_x: f64,
+        /// How high each word of a `text_plus` is, about its axis.
+        word_size_y: f64,
+        /// The move of the axis of each line of a `text_plus`, `[x, y]` in picture
+        /// widths, y up.
+        line_pivot: [f64; 2],
+        /// Degrees each line of a `text_plus` turns counterclockwise about its
+        /// axis.
+        line_angle: f64,
+        /// How far each line of a `text_plus` slants to the left, per its height
+        /// above its axis.
+        line_shear_x: f64,
+        /// How far each line of a `text_plus` slants down, per its distance to the
+        /// right of its axis.
+        line_shear_y: f64,
+        /// How wide each line of a `text_plus` is, about its axis.
+        line_size_x: f64,
+        /// How high each line of a `text_plus` is, about its axis.
+        line_size_y: f64,
+        /// How far a `text_plus` goes away from the viewer, in picture widths.
+        center_z: f64,
+        /// The viewer looks at the center of a `text_plus` from 1 / perspective
+        /// picture widths in front of it. At 0 the depth of a point does not
+        /// move it.
+        perspective: f64,
+        /// The order of the three turns of a `text_plus`.
+        rotation_order: RotationOrder,
+        /// The order in which the shading elements of a `text_plus` draw.
+        sort_by: SortBy,
+        /// How far the axis of each character of a `text_plus` moves away from the
+        /// viewer, in picture widths.
+        character_pivot_z: f64,
+        /// Degrees each character of a `text_plus` turns about the line across its
+        /// axis. At 90 its top goes away from the viewer.
+        character_x_rotation: f64,
+        /// Degrees each character of a `text_plus` turns about the line up through
+        /// its axis. At 90 its right side comes toward the viewer.
+        character_y_rotation: f64,
+        /// The order of the three turns of each character of a `text_plus`.
+        character_rotation_order: RotationOrder,
+        /// How far the axis of each word of a `text_plus` moves away from the
+        /// viewer, in picture widths.
+        word_pivot_z: f64,
+        /// Degrees each word of a `text_plus` turns about the line across its
+        /// axis. At 90 its top goes away from the viewer.
+        word_x_rotation: f64,
+        /// Degrees each word of a `text_plus` turns about the line up through
+        /// its axis. At 90 its right side comes toward the viewer.
+        word_y_rotation: f64,
+        /// The order of the three turns of each word of a `text_plus`.
+        word_rotation_order: RotationOrder,
+        /// How far the axis of each line of a `text_plus` moves away from the
+        /// viewer, in picture widths.
+        line_pivot_z: f64,
+        /// Degrees each line of a `text_plus` turns about the line across its
+        /// axis. At 90 its top goes away from the viewer.
+        line_x_rotation: f64,
+        /// Degrees each line of a `text_plus` turns about the line up through
+        /// its axis. At 90 its right side comes toward the viewer.
+        line_y_rotation: f64,
+        /// The order of the three turns of each line of a `text_plus`.
+        line_rotation_order: RotationOrder,
+        /// The shading element of a `text_plus` that `color`, `opacity` and the
+        /// values of its element change, from 1 to 8. Usual: 1.
+        element: u8,
+        /// On, the shading element draws.
+        enabled: bool,
+        /// The name of the shading element. An empty name gives its usual name.
+        element_name: String,
+        /// What the shading element draws.
+        appearance: Appearance,
+        /// The width of the outline of the shading element, as a part of the
+        /// size of the text x the width of the picture, from 0 to 1000000.
+        thickness: f64,
+        /// On, the outline of the shading element keeps only its half outside
+        /// the edge.
+        outside_only: bool,
+        /// How the corners of the outline of the shading element, or the sharp
+        /// corners of a rectangle mask whose edge moves out, are drawn.
+        join_style: JoinStyle,
+        /// What one border of the shading element goes around.
+        border_level: BorderLevel,
+        /// How far the left and the right side of each border of the shading
+        /// element move out, from -1000000 to 1000000.
+        extend_horizontal: f64,
+        /// How far the top and the bottom of each border of the shading element
+        /// move out, from -1000000 to 1000000.
+        extend_vertical: f64,
+        /// How round the corners of each border of the shading element are,
+        /// from 0 to 1000000.
+        round: f64,
+        /// How soft the shading element is across, from 0 to 1000000.
+        softness_x: f64,
+        /// How soft the shading element is down, from 0 to 1000000.
+        softness_y: f64,
+        /// Makes the soft shading element brighter, × 1 ÷ (1 − this), from 0
+        /// to 1.
+        softness_glow: f64,
+        /// How much of the soft shading element shows over the sharp one, from
+        /// 0 to 1.
+        softness_blend: f64,
+        /// How far the shading element moves, `[x, y]` as parts of the size of
+        /// the text x the width of the picture, up, each from -1000000 to
+        /// 1000000.
+        shading_offset: [f64; 2],
+        /// How far the shading element moves away from the viewer, as a part of
+        /// the size of the text x the width of the picture.
+        shading_offset_z: f64,
+        /// The move of the axis of each character of the shading element, `[x,
+        /// y]` as parts of the size of the text x the width of the picture, up.
+        shading_pivot: [f64; 2],
+        /// How far the axis of each character of the shading element moves away
+        /// from the viewer, as a part of the size of the text x the width of the
+        /// picture.
+        shading_pivot_z: f64,
+        /// Degrees each character of the shading element turns counterclockwise
+        /// about its axis.
+        shading_angle: f64,
+        /// Degrees each character of the shading element turns about the line
+        /// across its axis. At 90 its top goes away from the viewer.
+        shading_x_rotation: f64,
+        /// Degrees each character of the shading element turns about the line up
+        /// through its axis. At 90 its right side comes toward the viewer.
+        shading_y_rotation: f64,
+        /// How far each character of the shading element slants to the left, per
+        /// its height above its axis.
+        shading_shear_x: f64,
+        /// How far each character of the shading element slants down, per its
+        /// distance to the right of its axis.
+        shading_shear_y: f64,
+        /// How wide each character of the shading element is, about its axis.
+        shading_size_x: f64,
+        /// How high each character of the shading element is, about its axis.
+        shading_size_y: f64,
+        /// How the shading element is colored.
+        color_type: ColorType,
+        /// What one gradient of the shading element spans.
+        mapping_level: MappingLevel,
+        /// Turns the gradient of the shading element counterclockwise about the
+        /// middle of its box, in degrees.
+        mapping_angle: f64,
+        /// Makes the gradient of the shading element longer about the middle of
+        /// its box.
+        mapping_size: f64,
+        /// Makes the gradient of the shading element longer along its own line,
+        /// or its image higher.
+        mapping_aspect: f64,
+        /// How the picture of an image shading element fits its box.
+        shading_mapping: ShadingMapping,
+        /// How an image shading element reads its picture.
+        image_sampling: ImageSampling,
+        /// What an image shading element shows past the edges of its picture.
+        image_edges: ImageEdges,
+        /// The place of the shading element in the stack, from -1000000 to
+        /// 1000000. A higher priority draws over a lower one.
+        priority: f64,
+        /// Degrees a polygon mask is turned counterclockwise, first.
+        z_rotation: f64,
+        /// Degrees a polygon mask is tilted about its horizontal axis, second.
+        /// Degrees a `text_plus` turns about the line across its center: at 90
+        /// its top goes away from the viewer.
+        x_rotation: f64,
+        /// Degrees a polygon mask is tilted about its vertical axis, last.
+        /// Degrees a `text_plus` turns about the line up through its center: at
+        /// 90 its right side comes toward the viewer.
+        y_rotation: f64,
+        /// How round the corners of a rectangle mask are, from 0 to 1.
+        corner_radius: f64,
+        /// Which parts a polygon mask whose sides cross covers.
+        fill_method: FillMethod,
+        /// The corners of a polygon mask, each `[x, y]` from its middle.
+        points: Vec<[f64; 2]>,
+        /// The numbers of the node that follow outputs of trackers, as
+        /// `[{"value": "angle", "tracker": "Tracker1", "output":
+        /// "steady_angle"}]`. The list takes the place of the old one. Each new
+        /// number goes to its usual value, and a number with keyframes is an
+        /// error. A number that leaves the list needs `frame`: it keeps its
+        /// value on that frame.
+        connect_numbers: Vec<NumberConnect>,
+        /// The pattern of a tracker that the pattern values change, from 1.
+        /// Usual: 1.
+        pattern: u32,
+        /// The new name of the pattern.
+        pattern_name: String,
+        /// Off, the track buttons of the effects page pass over the pattern.
+        pattern_enabled: bool,
+        /// The middle of the box of the pattern, `[x, y]` as fractions of the
+        /// picture from its bottom left. On a `frame` where the path of the
+        /// pattern has a box, it changes the path on that frame only. Before
+        /// or after a tracked path, it changes the first or the last sample.
+        /// Elsewhere, it moves the own box of the pattern.
+        pattern_center: [f64; 2],
+        /// The width of the box of the pattern, from 0.001 to 0.5. It changes
+        /// the box in the same way as `pattern_center`.
+        pattern_width: f64,
+        /// The height of the box of the pattern, from 0.001 to 0.5. It changes
+        /// the box in the same way as `pattern_center`.
+        pattern_height: f64,
+        /// How far the point that a node follows is from the middle of the
+        /// pattern, `[x, y]` as fractions of the picture, up. Each from -1000000
+        /// to 1000000.
+        pattern_offset: [f64; 2],
+        /// The width of the search area of a `point` pattern, from 0.001 to 1.
+        search_width: f64,
+        /// The height of the search area of a `point` pattern, from 0.001 to 1.
+        search_height: f64,
+        /// The channel in which a track of a `point` pattern looks.
+        pattern_channel: PatternChannel,
+        /// What a tracker does with its pictures. A `corner_positioning` or a
+        /// `perspective_positioning` adds `model` patterns to a tracker with
+        /// fewer than four, until it has four.
+        operation: TrackerOperation,
+        /// Which pictures the `match_move` of a tracker moves and gives.
+        merge: TrackerMerge,
+        /// Off, the `match_move` of a tracker does not follow the move of the
+        /// pivot.
+        match_position: bool,
+        /// Off, the `match_move` of a tracker does not follow the turn of the
+        /// patterns about the pivot.
+        match_rotation: bool,
+        /// Off, the `match_move` of a tracker does not follow the change of the
+        /// distances of the patterns from the pivot.
+        match_scaling: bool,
+        /// How the `corner_positioning` or the `perspective_positioning` of a
+        /// tracker maps the foreground.
+        mapping_type: MappingType,
+        /// The patterns at the top left, top right, bottom left and bottom
+        /// right corner of the `corner_positioning` or the
+        /// `perspective_positioning` of a tracker, by their numbers in the list,
+        /// from 1 to 256.
+        corners: [u32; 4],
+        /// The point that the `match_move` of a tracker turns and sizes about.
+        pivot_type: PivotType,
+        /// The pattern of a `selected` pivot, by its number in the list, from 1.
+        pivot_tracker: u32,
+        /// A `manual` pivot, `[x, y]` as fractions of the picture from its
+        /// bottom left, each from -10 to 10.
+        pivot: [f64; 2],
+        /// Where the `match_move` of a tracker leaves the pictures where they
+        /// are.
+        reference_time: ReferenceTime,
+        /// The frame of the composition of a `custom` reference time, from
+        /// -1000000 to 1000000.
+        custom_time: f64,
+        /// How many places between the ends of a path the smooth path of a
+        /// `start_end` reference time goes through, from 0 to 1000.
+        intermediate_points: u32,
+        /// Over how many frames the weight of a pattern with a shorter path
+        /// goes from 0 to 1, from 0 to 1000000.
+        fade_frames: f64,
+        /// How a track of a tracker takes the picture of a `point` pattern
+        /// again.
+        adaptive_mode: AdaptiveMode,
+        /// The most that the picture of a `point` pattern can change on a frame
+        /// for `best_match` to take it again, from 0 to 1.
+        match_tolerance: f64,
+        /// Where a track of a tracker puts the new part of a path.
+        path_center: PathCenter,
+        /// The values of Find of a tracker, in place of those it has, as
+        /// `{"subject": "person", "start": 0.6}`. `motion.find` takes each value
+        /// that its request leaves out from them. `{}` gives the usual values.
+        find: FindValues,
+        /// Take the tracked samples of the pattern off: `start` takes those
+        /// before `frame`, `end` those after `frame`, and `all` takes each.
+        /// The box on `frame` stays as it was. With no sample left, the pattern
+        /// has no path, and it goes back to its own box. `all` with `frame`
+        /// first moves the middle of the own box to the path on `frame`.
+        pattern_trim: PatternTrim,
+        /// How the colors of a `background` fill its picture.
+        fill: BackgroundFill,
+        /// The top left color of a `background`, `[r, g, b, a]`, each from
+        /// -1000000 to 1000000. It is the color of `solid_color`.
+        top_left: [f64; 4],
+        /// The top right color of a `background`, as `top_left`.
+        top_right: [f64; 4],
+        /// The bottom left color of a `background`, as `top_left`.
+        bottom_left: [f64; 4],
+        /// The bottom right color of a `background`, as `top_left`.
+        bottom_right: [f64; 4],
+        /// The form of the gradient of a `background`.
+        gradient_type: GradientType,
+        /// Where the gradient of a `background` starts, `[x, y]` as fractions
+        /// of the picture from its bottom left, each from -10 to 10.
+        start: [f64; 2],
+        /// Where the gradient of a `background` ends, as `start`.
+        end: [f64; 2],
+        /// The colors of the gradient of a `background`, a `fast_noise` or a
+        /// shading element of a `text_plus`, from 2 to 64 stops. They replace all
+        /// the stops.
+        stops: Vec<GradientStop>,
+        /// How the gradient of a `background` or a `fast_noise` blends the
+        /// colors between two stops.
+        interpolation_space: InterpolationSpace,
+        /// What the gradient of a `background` or a `fast_noise` shows past
+        /// its ends.
+        repeat: GradientRepeat,
+        /// The samples of the gradient of a `background` or a `fast_noise` in
+        /// each pixel.
+        sub_pixel: SubPixel,
+        /// The size of the picture of a `background` or a `fast_noise`. Each
+        /// value given replaces its own.
+        image: ImageChange,
+        /// On, a `fast_noise` has hard lines along some of its contours.
+        discontinuous: bool,
+        /// On, the level of a `fast_noise` before `brightness` is taken from 1.
+        inverted: bool,
+        /// The layers of finer noise of a `fast_noise`, from 0 to 10.
+        detail: f64,
+        /// Half of it is added to the level of a `fast_noise`, from -1000 to 1000.
+        brightness: f64,
+        /// Scales the noise of a `fast_noise` before `brightness`, from -1000 to 1000.
+        contrast: f64,
+        /// How fine a `fast_noise` is: its cells across the width of the
+        /// picture, from 0 to 1000000. With `lock_xy`, the cells are square.
+        /// On a `plasma`, it is the size of all its rings, from 0 to 1000000.
+        scale: f64,
+        /// Without `lock_xy`, the cells of a `fast_noise` up a distance of one
+        /// width of the picture, from 0 to 1000000.
+        y_scale: f64,
+        /// Moves a `fast_noise` along a third axis, from -1000000 to 1000000.
+        seethe: f64,
+        /// Added to the `seethe` of a `fast_noise` on each frame, from -1000000
+        /// to 1000000.
+        seethe_rate: f64,
+        /// How the level of a `fast_noise` becomes a color.
+        coloring: NoiseColoring,
+        /// The color at level 0 of a `two_color` `fast_noise`, as `top_left`.
+        color1: [f64; 4],
+        /// The color at level 1 of a `two_color` `fast_noise`, as `top_left`.
+        color2: [f64; 4],
+        /// How a `plasma` joins the values of its circles.
+        circle_operation: PlasmaOperation,
+        /// The form of the rings of circle 1 of a `plasma`.
+        circle1_shape: CircleShape,
+        /// The middle of circle 1 of a `plasma`, as `start`.
+        circle1_center: [f64; 2],
+        /// The size of the rings of circle 1 of a `plasma`: 2 makes them twice
+        /// as wide. From 0 to 1000000.
+        circle1_scale: f64,
+        /// The form of the rings of circle 2 of a `plasma`.
+        circle2_shape: CircleShape,
+        /// The middle of circle 2 of a `plasma`, as `start`.
+        circle2_center: [f64; 2],
+        /// The size of the rings of circle 2 of a `plasma`: 2 makes them twice
+        /// as wide. From 0 to 1000000.
+        circle2_scale: f64,
+        /// The form of the rings of circle 3 of a `plasma`.
+        circle3_shape: CircleShape,
+        /// The middle of circle 3 of a `plasma`, as `start`.
+        circle3_center: [f64; 2],
+        /// The size of the rings of circle 3 of a `plasma`: 2 makes them twice
+        /// as wide. From 0 to 1000000.
+        circle3_scale: f64,
+        /// The form of the rings of circle 4 of a `plasma`.
+        circle4_shape: CircleShape,
+        /// The middle of circle 4 of a `plasma`, as `start`.
+        circle4_center: [f64; 2],
+        /// The size of the rings of circle 4 of a `plasma`: 2 makes them twice
+        /// as wide. From 0 to 1000000.
+        circle4_scale: f64,
+        /// Added to the phase of each channel of a `plasma`, from -1000000 to
+        /// 1000000.
+        phase: f64,
+        /// The phase of red of a `plasma` or a `mandelbrot`, from -1000000 to
+        /// 1000000.
+        red_phase: f64,
+        /// The phase of green, as `red_phase`.
+        green_phase: f64,
+        /// The phase of blue, as `red_phase`.
+        blue_phase: f64,
+        /// The phase of the alpha, as `red_phase`.
+        alpha_phase: f64,
+        /// The point of the plane at the middle of a `mandelbrot` across, from
+        /// -3 to 2.
+        x_position: f64,
+        /// The point of the plane at the middle of a `mandelbrot` up, from -2.1
+        /// to 2.1.
+        y_position: f64,
+        /// How large a `mandelbrot` shows, from 1 to 1000000.
+        zoom: f64,
+        /// The distance from 0 at which a point leaves a `mandelbrot`, from 2 to
+        /// 1000000.
+        escape_limit: f64,
+        /// The most steps of a point of a `mandelbrot`, from 1 to 1000000.
+        iterations: f64,
+        /// How the steps of a point of a `mandelbrot` become its level.
+        gradient_method: MandelbrotGradient,
+        /// How wide the blend of a `mandelbrot` from the set to the outside is,
+        /// from 0 to 1.
+        gradient_curve: f64,
+        /// How many times red of a `mandelbrot` repeats over the levels, from
+        /// -1000000 to 1000000.
+        red_repetitions: f64,
+        /// How many times green repeats, as `red_repetitions`.
+        green_repetitions: f64,
+        /// How many times blue repeats, as `red_repetitions`.
+        blue_repetitions: f64,
+        /// How many times the alpha repeats, as `red_repetitions`.
+        alpha_repetitions: f64,
+        /// The latitude of a `day_sky`, in degrees north, from 0 to 1000000.
+        latitude: f64,
+        /// The longitude of a `day_sky`, in degrees, from 0 to 1000000.
+        longitude: f64,
+        /// The hour of the day of a `day_sky`, from 0 to 1000000.
+        time: f64,
+        /// How hazy the air of a `day_sky` is: 0 is clear and 1 is hazy. From 0
+        /// to 1000000.
+        turbidity: f64,
+        /// The mean light of a `day_sky` before its tone map, from 0 to 1000000.
+        exposure: f64,
+        /// Multiplies the light of a `day_sky` near the horizon, from 0 to
+        /// 1000000.
+        horizon_brightness: f64,
+        /// Multiplies how fast the light of a `day_sky` changes toward the
+        /// horizon, from 0 to 1000000.
+        horizon_luminance: f64,
+        /// Multiplies the light of a `day_sky` near the sun, from 0 to
+        /// 1000000.
+        circumsolar_intensity: f64,
+        /// Multiplies the width of the light of a `day_sky` near the sun, from
+        /// 0 to 1000000.
+        circumsolar_width: f64,
+        /// Multiplies the backscattered light of a `day_sky`, from 0 to
+        /// 1000000.
+        backscattered_light: f64,
+        /// The day of the month of a `day_sky`, from 1 to 31.
+        day: u8,
+        /// The month of a `day_sky`, from 1 (January) to 12.
+        month: u8,
+        /// On, a tone map brings the light of a `day_sky` into 0 to 1.
+        tone_mapping: bool,
+        ;
+        /// The output of a tracker that the node's center follows, as
+        /// `{"tracker": "Tracker1", "pattern": 1}` for the offset position of a
+        /// pattern, or `{"tracker": "Tracker1", "output": "steady_position"}`
+        /// for an output of the whole tracker. With `"size": true`, a mask also
+        /// grows, shrinks and turns with the box of the pattern. The node's own
+        /// center goes to its usual value. A node with keyframes on its center
+        /// is an error. Null stops it, with `frame`: the center then keeps the
+        /// point that it follows on that frame.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        connect: Option<Option<Connect>>,
+        /// On, `pattern_center`, `pattern_width` and `pattern_height` move the
+        /// own box of a `point` pattern, as a drag of its handle does, also on
+        /// a frame of its path. The path stays. The request must give `frame`.
+        /// The Select Time of the pattern becomes `frame`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pattern_handle: bool,
+        /// On, a tracker gets a new `model` pattern at the end of its list, with
+        /// `frame` as its Select Time. Its
+        /// name is `Pattern` and the count of the patterns that the tracker has
+        /// made, also the deleted ones. Thus a deleted number does not come
+        /// again. Its place follows the same count.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        add_pattern: bool,
+        /// On, a tracker gets a new `point` pattern at the end of its list, with
+        /// `frame` as its Select Time. Its
+        /// name is `Point` and the count of the patterns that the tracker has
+        /// made, also the deleted ones. Thus a deleted number does not come
+        /// again. Its place follows the same count.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        add_point: bool,
+        /// On, the pattern goes from the tracker. A node that follows it then
+        /// has its own center again. A later pattern keeps its nodes.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove_pattern: bool,
+        #[serde(flatten)]
+        values: KindChange,
+    }
 
-/// A change to an effect: each value given replaces its own. Every value of
-/// every kind of effect is here, and each kind takes its own
-/// (`ops::effect::set`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct EffectChange {
-    /// Off, the effect stays on the clip and does nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// How much of the effect shows, from 0 (the picture as it comes in) to
-    /// 1 (all of the effect).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blend: Option<f64>,
-    /// Off, the picture keeps its own shape, and the clear area around it
-    /// counts as black.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub use_alpha: Option<bool>,
-    /// On, the render cache renders the frames of the effect, in its Smart
-    /// mode and in its User mode.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub render_cache: Option<bool>,
-    /// A mask window that limits where the effect applies, optionally
-    /// following a tracked motion path; null removes it.
-    #[serde(
-        default,
-        deserialize_with = "given",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub mask: Option<Option<Box<EffectMaskSet>>>,
-    #[serde(flatten)]
-    pub values: KindChange,
-}
-
-/// A change to a node of a composition: each value given replaces its own.
-/// Every value of every tool is here, and each tool takes its own
-/// (`ops::comp::set`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct NodeChange {
-    /// On, the node does nothing: it passes on what comes in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pass_through: Option<bool>,
-    /// On, the values of the node do not change until it is unlocked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub locked: Option<bool>,
-    /// How much of a `blur`, an `effect`, a `merge` or a `tracker` shows,
-    /// from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blend: Option<f64>,
-    /// On, with a mask on its effect mask, a tool works on the full picture,
-    /// and its picture is then multiplied by the masks and by its `blend`:
-    /// outside the masks, it is clear. With no mask, and on a `tracker`, it
-    /// changes nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub multiply_by_mask: Option<bool>,
-    /// With a picture on the effect mask input of a tool: the channel of
-    /// the picture that gives the mask.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mask_channel: Option<MaskChannel>,
-    /// With a picture on the effect mask input of a tool: `[low, high]`,
-    /// low at most high. The mask is (level - low) / (high - low).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mask_range: Option<[f64; 2]>,
-    /// With a picture on the effect mask input of a tool: `[black, white]`.
-    /// White on keeps the mask at 1 at most.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mask_clip: Option<[bool; 2]>,
-    /// Its place in the node editor, `[x, y]` in node widths and heights.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub place: Option<[f64; 2]>,
-    /// A blur's shape, or how a mask's soft edge blurs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub filter: Option<BlurFilter>,
-    /// Off, a blur's `y_size` sets the blur down, and the `y_scale` of a
-    /// `fast_noise` sets how fine it is down.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lock_xy: Option<bool>,
-    /// Without `lock_xy`, how much a blur blurs down, from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub y_size: Option<f64>,
-    /// How many boxes a `multi_box` blur or soft edge uses, from 1 to 64.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub passes: Option<u32>,
-    /// What a blur takes from beyond the edges of the picture, or where a
-    /// mask is made: `none` or `frame`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clipping: Option<BlurClipping>,
-    /// Which of red, green, blue and alpha a blur blurs, `[r, g, b, a]`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channels: Option<[bool; 4]>,
-    /// How strong a mask is, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub level: Option<f64>,
-    /// How soft a mask's edge is, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub soft_edge: Option<f64>,
-    /// How far a mask's edge moves out, from -1 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub border_width: Option<f64>,
-    /// How a mask joins its own mask with the masks on its effect mask input.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paint_mode: Option<PaintMode>,
-    /// Off, a mask is only a band about its edge.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub solid: Option<bool>,
-    /// Off, the viewer shows no handles of a mask.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub show_view_controls: Option<bool>,
-    /// The width of an ellipse or a rectangle mask, or of the text box or
-    /// the circle of a `text_plus`, as a part of the width of the picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub width: Option<f64>,
-    /// The height of an ellipse or a rectangle mask, or of the text box of
-    /// a `text_plus`, as a part of the height of the picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub height: Option<f64>,
-    /// Degrees an ellipse or a rectangle mask, the foreground of a merge,
-    /// the text of a `text_plus` or the noise of a `fast_noise` is turned
-    /// counterclockwise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub angle: Option<f64>,
-    /// On, a merge mirrors its foreground left to right.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub flip_horizontal: Option<bool>,
-    /// On, a merge mirrors its foreground top to bottom.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub flip_vertical: Option<bool>,
-    /// On, a merge moves, turns and sizes its foreground the other way.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub invert_transform: Option<bool>,
-    /// On, a merge or a tracker gives its picture as made. Off, the next
-    /// merge or tracker reads its moved picture through the two transforms.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub flatten_transform: Option<bool>,
-    /// What lies around the foreground of a merge, or around the moved
-    /// picture of a tracker.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub edges: Option<MergeEdges>,
-    /// How a merge reads its foreground between its pixels, or a tracker
-    /// its moved picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub filter_method: Option<FilterMethod>,
-    /// The window of a `sinc` or a `bessel` filter of a merge or a tracker.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window_method: Option<WindowMethod>,
-    /// The math that a merge or a tracker puts its foreground on its
-    /// background with.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub apply_mode: Option<ApplyMode>,
-    /// Which parts of the two pictures a `normal` or `screen` merge keeps.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operator: Option<MergeOperator>,
-    /// From 0 to 1. At 0, a merge or a tracker multiplies the colors of its
-    /// foreground by its alpha first.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subtractive_additive: Option<f64>,
-    /// What a merge multiplies the alpha of its foreground by, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alpha_gain: Option<f64>,
-    /// How much less the alpha of the foreground of a merge covers its
-    /// background, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub burn_in: Option<f64>,
-    /// On, a `normal` or a `screen` merge counts an alpha above 1 as 1
-    /// where the foreground covers the background.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clamp_coverage: Option<bool>,
-    /// The width that the center of a merge is shown in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reference_width: Option<f64>,
-    /// The height that the center of a merge is shown in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reference_height: Option<f64>,
-    /// On, the reference size of a merge is the size of the picture of the
-    /// clip. Turned off, the reference width and height keep that size,
-    /// unless this change gives them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_resolution: Option<bool>,
-    /// On, a merge orders its two pictures by their depth channels.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub depth_merge: Option<bool>,
-    /// What the depth merge of a merge adds to the depth of its foreground.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub foreground_z_offset: Option<f64>,
-    /// As `subtractive_additive`, for the background pixels in front in the
-    /// depth merge of a merge, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub background_subtractive_additive: Option<f64>,
-    /// The text of a `text_plus`. A line break starts a new line.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
-    /// The font family of a `text_plus`. An empty name gives the usual font.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub font: Option<String>,
-    /// The face of the font family of a `text_plus`, for example `Bold
-    /// Italic`. An empty name gives the usual face, `Bold`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub style: Option<String>,
-    /// The space between two characters of a `text_plus` grows by
-    /// (tracking - 1) x its size x the width of the picture, from -1000000
-    /// to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tracking: Option<f64>,
-    /// How far apart the lines of a `text_plus` are, as a part of the line
-    /// height of its font, from -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line_spacing: Option<f64>,
-    /// The point of the text of a `text_plus` that goes on its center, down:
-    /// -1 the top of the block, 0 its middle, 1 the last baseline. In a text
-    /// box, where the lines lie down the box: -1 at its top, 1 at its bottom.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vertical_anchor: Option<f64>,
-    /// The point of each line of a `text_plus` that goes on its center,
-    /// across: -1 its start, 0 its middle, 1 its end. In a text box, where
-    /// each line lies across the box: -1 at its left side, 1 at its right.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub horizontal_anchor: Option<f64>,
-    /// How far the lines of a `text_plus` in a text box spread down to
-    /// fill the box, from -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vertical_justify: Option<f64>,
-    /// How far each line of a `text_plus` in a text box spreads across to
-    /// fill the box, from -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub horizontal_justify: Option<f64>,
-    /// How the lines of a `text_plus` lie.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub layout_type: Option<TextLayout>,
-    /// On, the lines of a `text_plus` in a text box break at spaces to fit
-    /// its width. A word wider than the box breaks between its letters.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wrap_to_box: Option<bool>,
-    /// On, a `text_plus` in a text box draws only the characters that are
-    /// fully inside the box.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clip_to_box: Option<bool>,
-    /// How the characters of a `text_plus` fit along its circle.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fit_characters: Option<FitCharacters>,
-    /// How large the laid out text of a `text_plus` is, about its center,
-    /// from -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub layout_size: Option<f64>,
-    /// The points of the path of a `text_plus`, each `[in handle, point,
-    /// out handle]`, each `[x, y]` in picture widths and heights from its
-    /// center, y up, at most 128 points. An empty list removes the path.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<Vec<CurvePoint>>,
-    /// Where the anchor of a `text_plus` lies along its path, as a part of
-    /// the length of the path, from -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub position_on_path: Option<f64>,
-    /// Each space between two words of a `text_plus` grows by (word spacing
-    /// - 1) × its own width, from -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub word_spacing: Option<f64>,
-    /// The move of the axis of each character of a `text_plus`, `[x, y]` in
-    /// picture widths, y up.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub character_pivot: Option<[f64; 2]>,
-    /// Degrees each character of a `text_plus` turns counterclockwise about its
-    /// axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub character_angle: Option<f64>,
-    /// How far each character of a `text_plus` slants to the left, per its
-    /// height above its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub character_shear_x: Option<f64>,
-    /// How far each character of a `text_plus` slants down, per its distance to
-    /// the right of its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub character_shear_y: Option<f64>,
-    /// How wide each character of a `text_plus` is, about its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub character_size_x: Option<f64>,
-    /// How high each character of a `text_plus` is, about its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub character_size_y: Option<f64>,
-    /// The move of the axis of each word of a `text_plus`, `[x, y]` in picture
-    /// widths, y up.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub word_pivot: Option<[f64; 2]>,
-    /// Degrees each word of a `text_plus` turns counterclockwise about its
-    /// axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub word_angle: Option<f64>,
-    /// How far each word of a `text_plus` slants to the left, per its height
-    /// above its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub word_shear_x: Option<f64>,
-    /// How far each word of a `text_plus` slants down, per its distance to the
-    /// right of its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub word_shear_y: Option<f64>,
-    /// How wide each word of a `text_plus` is, about its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub word_size_x: Option<f64>,
-    /// How high each word of a `text_plus` is, about its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub word_size_y: Option<f64>,
-    /// The move of the axis of each line of a `text_plus`, `[x, y]` in picture
-    /// widths, y up.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line_pivot: Option<[f64; 2]>,
-    /// Degrees each line of a `text_plus` turns counterclockwise about its
-    /// axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line_angle: Option<f64>,
-    /// How far each line of a `text_plus` slants to the left, per its height
-    /// above its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line_shear_x: Option<f64>,
-    /// How far each line of a `text_plus` slants down, per its distance to the
-    /// right of its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line_shear_y: Option<f64>,
-    /// How wide each line of a `text_plus` is, about its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line_size_x: Option<f64>,
-    /// How high each line of a `text_plus` is, about its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line_size_y: Option<f64>,
-    /// How far a `text_plus` goes away from the viewer, in picture widths.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub center_z: Option<f64>,
-    /// The viewer looks at the center of a `text_plus` from 1 / perspective
-    /// picture widths in front of it. At 0 the depth of a point does not
-    /// move it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub perspective: Option<f64>,
-    /// The order of the three turns of a `text_plus`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rotation_order: Option<RotationOrder>,
-    /// The order in which the shading elements of a `text_plus` draw.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sort_by: Option<SortBy>,
-    /// How far the axis of each character of a `text_plus` moves away from the
-    /// viewer, in picture widths.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub character_pivot_z: Option<f64>,
-    /// Degrees each character of a `text_plus` turns about the line across its
-    /// axis. At 90 its top goes away from the viewer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub character_x_rotation: Option<f64>,
-    /// Degrees each character of a `text_plus` turns about the line up through
-    /// its axis. At 90 its right side comes toward the viewer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub character_y_rotation: Option<f64>,
-    /// The order of the three turns of each character of a `text_plus`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub character_rotation_order: Option<RotationOrder>,
-    /// How far the axis of each word of a `text_plus` moves away from the
-    /// viewer, in picture widths.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub word_pivot_z: Option<f64>,
-    /// Degrees each word of a `text_plus` turns about the line across its
-    /// axis. At 90 its top goes away from the viewer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub word_x_rotation: Option<f64>,
-    /// Degrees each word of a `text_plus` turns about the line up through
-    /// its axis. At 90 its right side comes toward the viewer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub word_y_rotation: Option<f64>,
-    /// The order of the three turns of each word of a `text_plus`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub word_rotation_order: Option<RotationOrder>,
-    /// How far the axis of each line of a `text_plus` moves away from the
-    /// viewer, in picture widths.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line_pivot_z: Option<f64>,
-    /// Degrees each line of a `text_plus` turns about the line across its
-    /// axis. At 90 its top goes away from the viewer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line_x_rotation: Option<f64>,
-    /// Degrees each line of a `text_plus` turns about the line up through
-    /// its axis. At 90 its right side comes toward the viewer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line_y_rotation: Option<f64>,
-    /// The order of the three turns of each line of a `text_plus`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line_rotation_order: Option<RotationOrder>,
-    /// The shading element of a `text_plus` that `color`, `opacity` and the
-    /// values of its element change, from 1 to 8. Usual: 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub element: Option<u8>,
-    /// On, the shading element draws.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub enabled: Option<bool>,
-    /// The name of the shading element. An empty name gives its usual name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub element_name: Option<String>,
-    /// What the shading element draws.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub appearance: Option<Appearance>,
-    /// The width of the outline of the shading element, as a part of the
-    /// size of the text x the width of the picture, from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thickness: Option<f64>,
-    /// On, the outline of the shading element keeps only its half outside
-    /// the edge.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outside_only: Option<bool>,
-    /// How the corners of the outline of the shading element, or the sharp
-    /// corners of a rectangle mask whose edge moves out, are drawn.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub join_style: Option<JoinStyle>,
-    /// What one border of the shading element goes around.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub border_level: Option<BorderLevel>,
-    /// How far the left and the right side of each border of the shading
-    /// element move out, from -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub extend_horizontal: Option<f64>,
-    /// How far the top and the bottom of each border of the shading element
-    /// move out, from -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub extend_vertical: Option<f64>,
-    /// How round the corners of each border of the shading element are,
-    /// from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub round: Option<f64>,
-    /// How soft the shading element is across, from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub softness_x: Option<f64>,
-    /// How soft the shading element is down, from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub softness_y: Option<f64>,
-    /// Makes the soft shading element brighter, × 1 ÷ (1 − this), from 0
-    /// to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub softness_glow: Option<f64>,
-    /// How much of the soft shading element shows over the sharp one, from
-    /// 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub softness_blend: Option<f64>,
-    /// How far the shading element moves, `[x, y]` as parts of the size of
-    /// the text x the width of the picture, up, each from -1000000 to
-    /// 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shading_offset: Option<[f64; 2]>,
-    /// How far the shading element moves away from the viewer, as a part of
-    /// the size of the text x the width of the picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shading_offset_z: Option<f64>,
-    /// The move of the axis of each character of the shading element, `[x,
-    /// y]` as parts of the size of the text x the width of the picture, up.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shading_pivot: Option<[f64; 2]>,
-    /// How far the axis of each character of the shading element moves away
-    /// from the viewer, as a part of the size of the text x the width of the
-    /// picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shading_pivot_z: Option<f64>,
-    /// Degrees each character of the shading element turns counterclockwise
-    /// about its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shading_angle: Option<f64>,
-    /// Degrees each character of the shading element turns about the line
-    /// across its axis. At 90 its top goes away from the viewer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shading_x_rotation: Option<f64>,
-    /// Degrees each character of the shading element turns about the line up
-    /// through its axis. At 90 its right side comes toward the viewer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shading_y_rotation: Option<f64>,
-    /// How far each character of the shading element slants to the left, per
-    /// its height above its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shading_shear_x: Option<f64>,
-    /// How far each character of the shading element slants down, per its
-    /// distance to the right of its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shading_shear_y: Option<f64>,
-    /// How wide each character of the shading element is, about its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shading_size_x: Option<f64>,
-    /// How high each character of the shading element is, about its axis.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shading_size_y: Option<f64>,
-    /// How the shading element is colored.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color_type: Option<ColorType>,
-    /// What one gradient of the shading element spans.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mapping_level: Option<MappingLevel>,
-    /// Turns the gradient of the shading element counterclockwise about the
-    /// middle of its box, in degrees.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mapping_angle: Option<f64>,
-    /// Makes the gradient of the shading element longer about the middle of
-    /// its box.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mapping_size: Option<f64>,
-    /// Makes the gradient of the shading element longer along its own line,
-    /// or its image higher.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mapping_aspect: Option<f64>,
-    /// How the picture of an image shading element fits its box.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shading_mapping: Option<ShadingMapping>,
-    /// How an image shading element reads its picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image_sampling: Option<ImageSampling>,
-    /// What an image shading element shows past the edges of its picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image_edges: Option<ImageEdges>,
-    /// The place of the shading element in the stack, from -1000000 to
-    /// 1000000. A higher priority draws over a lower one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub priority: Option<f64>,
-    /// Degrees a polygon mask is turned counterclockwise, first.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub z_rotation: Option<f64>,
-    /// Degrees a polygon mask is tilted about its horizontal axis, second.
-    /// Degrees a `text_plus` turns about the line across its center: at 90
-    /// its top goes away from the viewer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub x_rotation: Option<f64>,
-    /// Degrees a polygon mask is tilted about its vertical axis, last.
-    /// Degrees a `text_plus` turns about the line up through its center: at
-    /// 90 its right side comes toward the viewer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub y_rotation: Option<f64>,
-    /// How round the corners of a rectangle mask are, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub corner_radius: Option<f64>,
-    /// Which parts a polygon mask whose sides cross covers.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fill_method: Option<FillMethod>,
-    /// The corners of a polygon mask, each `[x, y]` from its middle.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub points: Option<Vec<[f64; 2]>>,
-    /// The output of a tracker that the node's center follows, as
-    /// `{"tracker": "Tracker1", "pattern": 1}` for the offset position of a
-    /// pattern, or `{"tracker": "Tracker1", "output": "steady_position"}`
-    /// for an output of the whole tracker. With `"size": true`, a mask also
-    /// grows, shrinks and turns with the box of the pattern. The node's own
-    /// center goes to its usual value. A node with keyframes on its center
-    /// is an error. Null stops it, with `frame`: the center then keeps the
-    /// point that it follows on that frame.
-    #[serde(
-        default,
-        deserialize_with = "given",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub connect: Option<Option<Connect>>,
-    /// The numbers of the node that follow outputs of trackers, as
-    /// `[{"value": "angle", "tracker": "Tracker1", "output":
-    /// "steady_angle"}]`. The list takes the place of the old one. Each new
-    /// number goes to its usual value, and a number with keyframes is an
-    /// error. A number that leaves the list needs `frame`: it keeps its
-    /// value on that frame.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connect_numbers: Option<Vec<NumberConnect>>,
-    /// The pattern of a tracker that the pattern values change, from 1.
-    /// Usual: 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern: Option<u32>,
-    /// The new name of the pattern.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern_name: Option<String>,
-    /// Off, the track buttons of the effects page pass over the pattern.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern_enabled: Option<bool>,
-    /// The middle of the box of the pattern, `[x, y]` as fractions of the
-    /// picture from its bottom left. On a `frame` where the path of the
-    /// pattern has a box, it changes the path on that frame only. Before
-    /// or after a tracked path, it changes the first or the last sample.
-    /// Elsewhere, it moves the own box of the pattern.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern_center: Option<[f64; 2]>,
-    /// The width of the box of the pattern, from 0.001 to 0.5. It changes
-    /// the box in the same way as `pattern_center`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern_width: Option<f64>,
-    /// The height of the box of the pattern, from 0.001 to 0.5. It changes
-    /// the box in the same way as `pattern_center`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern_height: Option<f64>,
-    /// On, `pattern_center`, `pattern_width` and `pattern_height` move the
-    /// own box of a `point` pattern, as a drag of its handle does, also on
-    /// a frame of its path. The path stays. The request must give `frame`.
-    /// The Select Time of the pattern becomes `frame`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub pattern_handle: bool,
-    /// How far the point that a node follows is from the middle of the
-    /// pattern, `[x, y]` as fractions of the picture, up. Each from -1000000
-    /// to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern_offset: Option<[f64; 2]>,
-    /// The width of the search area of a `point` pattern, from 0.001 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub search_width: Option<f64>,
-    /// The height of the search area of a `point` pattern, from 0.001 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub search_height: Option<f64>,
-    /// The channel in which a track of a `point` pattern looks.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern_channel: Option<PatternChannel>,
-    /// On, a tracker gets a new `model` pattern at the end of its list, with
-    /// `frame` as its Select Time. Its
-    /// name is `Pattern` and the count of the patterns that the tracker has
-    /// made, also the deleted ones. Thus a deleted number does not come
-    /// again. Its place follows the same count.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub add_pattern: bool,
-    /// On, a tracker gets a new `point` pattern at the end of its list, with
-    /// `frame` as its Select Time. Its
-    /// name is `Point` and the count of the patterns that the tracker has
-    /// made, also the deleted ones. Thus a deleted number does not come
-    /// again. Its place follows the same count.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub add_point: bool,
-    /// On, the pattern goes from the tracker. A node that follows it then
-    /// has its own center again. A later pattern keeps its nodes.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub remove_pattern: bool,
-    /// What a tracker does with its pictures. A `corner_positioning` or a
-    /// `perspective_positioning` adds `model` patterns to a tracker with
-    /// fewer than four, until it has four.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operation: Option<TrackerOperation>,
-    /// Which pictures the `match_move` of a tracker moves and gives.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub merge: Option<TrackerMerge>,
-    /// Off, the `match_move` of a tracker does not follow the move of the
-    /// pivot.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub match_position: Option<bool>,
-    /// Off, the `match_move` of a tracker does not follow the turn of the
-    /// patterns about the pivot.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub match_rotation: Option<bool>,
-    /// Off, the `match_move` of a tracker does not follow the change of the
-    /// distances of the patterns from the pivot.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub match_scaling: Option<bool>,
-    /// How the `corner_positioning` or the `perspective_positioning` of a
-    /// tracker maps the foreground.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mapping_type: Option<MappingType>,
-    /// The patterns at the top left, top right, bottom left and bottom
-    /// right corner of the `corner_positioning` or the
-    /// `perspective_positioning` of a tracker, by their numbers in the list,
-    /// from 1 to 256.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub corners: Option<[u32; 4]>,
-    /// The point that the `match_move` of a tracker turns and sizes about.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pivot_type: Option<PivotType>,
-    /// The pattern of a `selected` pivot, by its number in the list, from 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pivot_tracker: Option<u32>,
-    /// A `manual` pivot, `[x, y]` as fractions of the picture from its
-    /// bottom left, each from -10 to 10.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pivot: Option<[f64; 2]>,
-    /// Where the `match_move` of a tracker leaves the pictures where they
-    /// are.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reference_time: Option<ReferenceTime>,
-    /// The frame of the composition of a `custom` reference time, from
-    /// -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custom_time: Option<f64>,
-    /// How many places between the ends of a path the smooth path of a
-    /// `start_end` reference time goes through, from 0 to 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub intermediate_points: Option<u32>,
-    /// Over how many frames the weight of a pattern with a shorter path
-    /// goes from 0 to 1, from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fade_frames: Option<f64>,
-    /// How a track of a tracker takes the picture of a `point` pattern
-    /// again.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub adaptive_mode: Option<AdaptiveMode>,
-    /// The most that the picture of a `point` pattern can change on a frame
-    /// for `best_match` to take it again, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub match_tolerance: Option<f64>,
-    /// Where a track of a tracker puts the new part of a path.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path_center: Option<PathCenter>,
-    /// The values of Find of a tracker, in place of those it has, as
-    /// `{"subject": "person", "start": 0.6}`. `motion.find` takes each value
-    /// that its request leaves out from them. `{}` gives the usual values.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub find: Option<FindValues>,
-    /// Take the tracked samples of the pattern off: `start` takes those
-    /// before `frame`, `end` those after `frame`, and `all` takes each.
-    /// The box on `frame` stays as it was. With no sample left, the pattern
-    /// has no path, and it goes back to its own box. `all` with `frame`
-    /// first moves the middle of the own box to the path on `frame`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern_trim: Option<PatternTrim>,
-    /// How the colors of a `background` fill its picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fill: Option<BackgroundFill>,
-    /// The top left color of a `background`, `[r, g, b, a]`, each from
-    /// -1000000 to 1000000. It is the color of `solid_color`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub top_left: Option<[f64; 4]>,
-    /// The top right color of a `background`, as `top_left`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub top_right: Option<[f64; 4]>,
-    /// The bottom left color of a `background`, as `top_left`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bottom_left: Option<[f64; 4]>,
-    /// The bottom right color of a `background`, as `top_left`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bottom_right: Option<[f64; 4]>,
-    /// The form of the gradient of a `background`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gradient_type: Option<GradientType>,
-    /// Where the gradient of a `background` starts, `[x, y]` as fractions
-    /// of the picture from its bottom left, each from -10 to 10.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start: Option<[f64; 2]>,
-    /// Where the gradient of a `background` ends, as `start`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end: Option<[f64; 2]>,
-    /// The colors of the gradient of a `background`, a `fast_noise` or a
-    /// shading element of a `text_plus`, from 2 to 64 stops. They replace all
-    /// the stops.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stops: Option<Vec<GradientStop>>,
-    /// How the gradient of a `background` or a `fast_noise` blends the
-    /// colors between two stops.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub interpolation_space: Option<InterpolationSpace>,
-    /// What the gradient of a `background` or a `fast_noise` shows past
-    /// its ends.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repeat: Option<GradientRepeat>,
-    /// The samples of the gradient of a `background` or a `fast_noise` in
-    /// each pixel.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sub_pixel: Option<SubPixel>,
-    /// The size of the picture of a `background` or a `fast_noise`. Each
-    /// value given replaces its own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image: Option<ImageChange>,
-    /// On, a `fast_noise` has hard lines along some of its contours.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub discontinuous: Option<bool>,
-    /// On, the level of a `fast_noise` before `brightness` is taken from 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub inverted: Option<bool>,
-    /// The layers of finer noise of a `fast_noise`, from 0 to 10.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail: Option<f64>,
-    /// Half of it is added to the level of a `fast_noise`, from -1000 to 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub brightness: Option<f64>,
-    /// Scales the noise of a `fast_noise` before `brightness`, from -1000 to 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub contrast: Option<f64>,
-    /// How fine a `fast_noise` is: its cells across the width of the
-    /// picture, from 0 to 1000000. With `lock_xy`, the cells are square.
-    /// On a `plasma`, it is the size of all its rings, from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scale: Option<f64>,
-    /// Without `lock_xy`, the cells of a `fast_noise` up a distance of one
-    /// width of the picture, from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub y_scale: Option<f64>,
-    /// Moves a `fast_noise` along a third axis, from -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seethe: Option<f64>,
-    /// Added to the `seethe` of a `fast_noise` on each frame, from -1000000
-    /// to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seethe_rate: Option<f64>,
-    /// How the level of a `fast_noise` becomes a color.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub coloring: Option<NoiseColoring>,
-    /// The color at level 0 of a `two_color` `fast_noise`, as `top_left`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color1: Option<[f64; 4]>,
-    /// The color at level 1 of a `two_color` `fast_noise`, as `top_left`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color2: Option<[f64; 4]>,
-    /// How a `plasma` joins the values of its circles.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circle_operation: Option<PlasmaOperation>,
-    /// The form of the rings of circle 1 of a `plasma`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circle1_shape: Option<CircleShape>,
-    /// The middle of circle 1 of a `plasma`, as `start`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circle1_center: Option<[f64; 2]>,
-    /// The size of the rings of circle 1 of a `plasma`: 2 makes them twice
-    /// as wide. From 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circle1_scale: Option<f64>,
-    /// The form of the rings of circle 2 of a `plasma`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circle2_shape: Option<CircleShape>,
-    /// The middle of circle 2 of a `plasma`, as `start`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circle2_center: Option<[f64; 2]>,
-    /// The size of the rings of circle 2 of a `plasma`: 2 makes them twice
-    /// as wide. From 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circle2_scale: Option<f64>,
-    /// The form of the rings of circle 3 of a `plasma`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circle3_shape: Option<CircleShape>,
-    /// The middle of circle 3 of a `plasma`, as `start`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circle3_center: Option<[f64; 2]>,
-    /// The size of the rings of circle 3 of a `plasma`: 2 makes them twice
-    /// as wide. From 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circle3_scale: Option<f64>,
-    /// The form of the rings of circle 4 of a `plasma`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circle4_shape: Option<CircleShape>,
-    /// The middle of circle 4 of a `plasma`, as `start`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circle4_center: Option<[f64; 2]>,
-    /// The size of the rings of circle 4 of a `plasma`: 2 makes them twice
-    /// as wide. From 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circle4_scale: Option<f64>,
-    /// Added to the phase of each channel of a `plasma`, from -1000000 to
-    /// 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub phase: Option<f64>,
-    /// The phase of red of a `plasma` or a `mandelbrot`, from -1000000 to
-    /// 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub red_phase: Option<f64>,
-    /// The phase of green, as `red_phase`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub green_phase: Option<f64>,
-    /// The phase of blue, as `red_phase`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blue_phase: Option<f64>,
-    /// The phase of the alpha, as `red_phase`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alpha_phase: Option<f64>,
-    /// The point of the plane at the middle of a `mandelbrot` across, from
-    /// -3 to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub x_position: Option<f64>,
-    /// The point of the plane at the middle of a `mandelbrot` up, from -2.1
-    /// to 2.1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub y_position: Option<f64>,
-    /// How large a `mandelbrot` shows, from 1 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub zoom: Option<f64>,
-    /// The distance from 0 at which a point leaves a `mandelbrot`, from 2 to
-    /// 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub escape_limit: Option<f64>,
-    /// The most steps of a point of a `mandelbrot`, from 1 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub iterations: Option<f64>,
-    /// How the steps of a point of a `mandelbrot` become its level.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gradient_method: Option<MandelbrotGradient>,
-    /// How wide the blend of a `mandelbrot` from the set to the outside is,
-    /// from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gradient_curve: Option<f64>,
-    /// How many times red of a `mandelbrot` repeats over the levels, from
-    /// -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub red_repetitions: Option<f64>,
-    /// How many times green repeats, as `red_repetitions`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub green_repetitions: Option<f64>,
-    /// How many times blue repeats, as `red_repetitions`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blue_repetitions: Option<f64>,
-    /// How many times the alpha repeats, as `red_repetitions`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alpha_repetitions: Option<f64>,
-    /// The latitude of a `day_sky`, in degrees north, from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub latitude: Option<f64>,
-    /// The longitude of a `day_sky`, in degrees, from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub longitude: Option<f64>,
-    /// The hour of the day of a `day_sky`, from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub time: Option<f64>,
-    /// How hazy the air of a `day_sky` is: 0 is clear and 1 is hazy. From 0
-    /// to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turbidity: Option<f64>,
-    /// The mean light of a `day_sky` before its tone map, from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exposure: Option<f64>,
-    /// Multiplies the light of a `day_sky` near the horizon, from 0 to
-    /// 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub horizon_brightness: Option<f64>,
-    /// Multiplies how fast the light of a `day_sky` changes toward the
-    /// horizon, from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub horizon_luminance: Option<f64>,
-    /// Multiplies the light of a `day_sky` near the sun, from 0 to
-    /// 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circumsolar_intensity: Option<f64>,
-    /// Multiplies the width of the light of a `day_sky` near the sun, from
-    /// 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub circumsolar_width: Option<f64>,
-    /// Multiplies the backscattered light of a `day_sky`, from 0 to
-    /// 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub backscattered_light: Option<f64>,
-    /// The day of the month of a `day_sky`, from 1 to 31.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub day: Option<u8>,
-    /// The month of a `day_sky`, from 1 (January) to 12.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub month: Option<u8>,
-    /// On, a tone map brings the light of a `day_sky` into 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tone_mapping: Option<bool>,
-    #[serde(flatten)]
-    pub values: KindChange,
-}
-
-/// A change to the size of the picture that a node makes.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct ImageChange {
-    /// On, the picture has the size of the clip's own picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_resolution: Option<bool>,
-    /// Without `auto_resolution`, the width in pixels, from 1 to 32768.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub width: Option<u32>,
-    /// Without `auto_resolution`, the height in pixels, from 1 to 32768.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub height: Option<u32>,
+    /// A change to the size of the picture that a node makes.
+    pub struct ImageChange {
+        /// On, the picture has the size of the clip's own picture.
+        auto_resolution: bool,
+        /// Without `auto_resolution`, the width in pixels, from 1 to 32768.
+        width: u32,
+        /// Without `auto_resolution`, the height in pixels, from 1 to 32768.
+        height: u32,
+    }
 }
 
 /// The samples of a pattern that `pattern_trim` takes off.
@@ -12350,495 +11545,378 @@ pub enum NodeInput {
     ColorImage8,
 }
 
-/// A change to the values of an effect's kind: each value given replaces
-/// its own. Every value of every kind is here, and each kind takes its own
-/// (`ops::effect::set`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct KindChange {
-    /// A Gaussian Blur's strength, from 0 (none) to 1; with `split`, across.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub strength: Option<f64>,
-    /// A Gaussian Blur across and down at strengths of their own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub split: Option<bool>,
-    /// With `split`, a Gaussian Blur's strength down, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vertical_strength: Option<f64>,
-    /// A Gaussian Blur across on red, green, blue and alpha, `[r, g, b, a]`,
-    /// each a multiple of its spread from 0 to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub horizontal_channels: Option<Vec<f64>>,
-    /// A Gaussian Blur down on red, green, blue and alpha, `[r, g, b, a]`,
-    /// each a multiple of its spread from 0 to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vertical_channels: Option<Vec<f64>>,
-    /// What a blur takes from beyond the frame's edges. On a Mosaic Blur it
-    /// does not change the picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub border: Option<Border>,
-    /// How many cells a Mosaic Blur has, from 0.1 (few, large) to 4000. A
-    /// cell is 2 × √(the picture's width × its height, on the frame) / this
-    /// high.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pixel_frequency: Option<f64>,
-    /// A Mosaic Blur's Smooth Strength, from 0 to 1. It does not change the
-    /// picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub smooth_strength: Option<f64>,
-    /// The shape of a Mosaic Blur's cells.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cell_shape: Option<CellShape>,
-    /// The size of the box that makes the color of a Mosaic Blur's cell, in
-    /// cells, from 0 (the one pixel at its middle) to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub aliasing: Option<f64>,
-    /// Moves a Mosaic Blur's cells to the right by this many half cells,
-    /// from -1 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub x_offset: Option<f64>,
-    /// Moves a Mosaic Blur's cells up by this many half cells, from -1 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub y_offset: Option<f64>,
-    /// The width of a Mosaic Blur's cell over its height, from 0.001 to 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub aspect: Option<f64>,
-    /// The point a Mosaic Blur's cells line up on, `[x, y]` as fractions of
-    /// the picture on the frame from its bottom left, each from -1000000 to
-    /// 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub position: Option<Vec<f64>>,
-    /// A Mosaic Blur at twice the size, then the mean of each 2 × 2, for
-    /// clean lines between the cells.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub antialias: Option<bool>,
-    /// On, a Mosaic Blur's cell also takes the mean of the alpha. Off, the
-    /// picture keeps its own alpha and the cells keep their colors, so a
-    /// clear part adds its cell's color to the tracks below. Off, a Gaussian
-    /// Blur node does not blur the alpha.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blur_alpha: Option<bool>,
-    /// With `blur_alpha` on, only a Mosaic Blur's cell with no clear part in
-    /// its box stays, with an alpha of 1. Elsewhere the alpha is 0, and the
-    /// picture's own colors add to the tracks below.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub whole_cells: Option<bool>,
-    /// What a Glow gives.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output: Option<GlowOutput>,
-    /// How a Glow uses the picture's alpha.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input_alpha: Option<GlowAlpha>,
-    /// The code value where a Glow's channel starts to shine, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threshold: Option<f64>,
-    /// With `input_alpha` `is_source`, the alpha where a Glow's picture starts
-    /// to shine, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alpha_threshold: Option<f64>,
-    /// How wide a Glow is, from 0 to 10. The Inspector goes to 3.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spread: Option<f64>,
-    /// Multiplies a Glow's spread across by 1 + this and down by 1 − this,
-    /// from -1 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hv_ratio: Option<f64>,
-    /// A Glow's spread on red, green and blue, `[r, g, b]`, each a multiple
-    /// from 0 to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relative_spread: Option<Vec<f64>>,
-    /// How bright a Glow is, from 0 to 10.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gain: Option<f64>,
-    /// The gamma of a Glow, from 0.1 to 10.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gamma: Option<f64>,
-    /// The colorfulness of a Glow, from 0 to 10. On a Film Grain, how much
-    /// the grain differs on red, green and blue, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub saturation: Option<f64>,
-    /// Multiplies a Glow's red, green and blue, `[r, g, b]`, each from 0 to
-    /// 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color_filter: Option<Vec<f64>>,
-    /// Adds a second glow to a Glow.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub secondary: Option<bool>,
-    /// How bright a Glow's second glow is, from 0 to 10.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub secondary_gain: Option<f64>,
-    /// How wide a Glow's second glow is, from 0 to 3. Its sigma is 3 times
-    /// that of a `spread` of the same value.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub secondary_spread: Option<f64>,
-    /// Multiplies the red, green and blue of a Glow's second glow, `[r, g,
-    /// b]`, each from 0 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub secondary_color: Option<Vec<f64>>,
-    /// Breaks up a Glow with soft noise.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub atmosphere: Option<bool>,
-    /// How much the noise changes a Glow, from -5 to 5.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub atmosphere_strength: Option<f64>,
-    /// How much fine noise a Glow has, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub atmosphere_detail: Option<f64>,
-    /// The size of a Glow's noise, from 0.01 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub atmosphere_scale: Option<f64>,
-    /// Multiplies the size of a Glow's noise across by 1 + this and down by
-    /// 1 − this, from -0.99 to 0.99.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub atmosphere_ratio: Option<f64>,
-    /// Another pattern of a Glow's noise, from 0 to 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub atmosphere_evolution: Option<f64>,
-    /// How fast a Glow's noise changes from frame to frame, from 0 to 10.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub atmosphere_seethe: Option<f64>,
-    /// A Glow's Follow FX Tracker. It does not change the picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub atmosphere_tracked: Option<bool>,
-    /// What a Glow's blur takes from beyond the frame.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub framing: Option<GlowFraming>,
-    /// How a Glow goes over the picture, or how a Vignette's color mixes
-    /// with the picture in `advanced`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub composite_type: Option<BlendMode>,
-    /// How much of a Glow's composite shows, how much of a Film Grain
-    /// shows, or how much of a shading element of a `text_plus` shows, from
-    /// 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub opacity: Option<f64>,
-    /// A Glow on the picture's negative, which gives the negative of the
-    /// result. On a mask node, the mask is the part outside its shape.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub invert: Option<bool>,
-    /// Takes a Glow away where the picture shines, from 0 to 5.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recovery: Option<f64>,
-    /// Gives a Film Grain the values of a film stock: `texture`, `grain_size`,
-    /// `grain_strength`, `offset`, `symmetry` and `softness`, with
-    /// `saturation` 0. The other values stay. The other values of this change
-    /// go on top. A later change of one of these values makes it `custom`.
-    /// `custom` changes nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preset: Option<GrainPreset>,
-    /// How a Film Grain goes over the picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grain_composite: Option<GrainComposite>,
-    /// Shows a Film Grain alone, with the picture's alpha.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grain_only: Option<bool>,
-    /// The grain of the clip's first frame on each frame. With Freeze
-    /// keyframes, a change puts a keyframe of 0 or 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub freeze: Option<bool>,
-    /// The pattern of a Film Grain, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub texture: Option<f64>,
-    /// How large a Film Grain is, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grain_size: Option<f64>,
-    /// The width of a Film Grain over its height, from 0.2 to 5.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grain_aspect: Option<f64>,
-    /// How strong a Film Grain is, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grain_strength: Option<f64>,
-    /// The code value of a Film Grain with `grain_only`, from 0 to 1. How
-    /// far the gradient of a `background` moves along its line, as a part
-    /// of its length, from -1000000 to 1000000. How far the levels of the
-    /// gradient of a `fast_noise` move, from -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub offset: Option<f64>,
-    /// Moves a Film Grain to the dark side, under 0.5, or to the bright side,
-    /// from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub symmetry: Option<f64>,
-    /// How soft a Film Grain is, or how soft the edge of a Vignette's shape
-    /// is, from 0 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub softness: Option<f64>,
-    /// Blurs the picture under a Film Grain, from 0 to 2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail_loss: Option<f64>,
-    /// Multiplies a Film Grain on red, green and blue, `[r, g, b]`, each from
-    /// -10 to 10.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub channel_gains: Option<Vec<f64>>,
-    /// How much of a Film Grain the dark parts of the picture take, from 0
-    /// to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shadows: Option<f64>,
-    /// How much of a Film Grain the middle tones of the picture take, from 0
-    /// to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub midtones: Option<f64>,
-    /// How much of a Film Grain the bright parts of the picture take, from 0
-    /// to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub highlights: Option<f64>,
-    /// On, another pattern of a Film Grain with the same look.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub animate: Option<bool>,
-    /// `basic` is a Vignette's oval in the middle, with its color in the
-    /// `normal` mode. `advanced` uses all its values.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operating_mode: Option<VignetteMode>,
-    /// The shape of a Vignette, in `advanced`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub border_shape: Option<VignetteShape>,
-    /// How large a Vignette's shape is, from 0.01 to 2. How much a `blur`
-    /// node blurs, how large a polygon mask is, the size of the foreground
-    /// of a merge, or the size of the text of a `text_plus`, from 0 to
-    /// 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<f64>,
-    /// Turns a Vignette's shape counter-clockwise, in `advanced`, in degrees
-    /// from -360 to 360. Turns a `mandelbrot` counterclockwise, in degrees
-    /// from -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rotation: Option<f64>,
-    /// How much wider than high a Vignette's shape is, from 0.2 to 5.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub anamorphism: Option<f64>,
-    /// The middle of a Vignette's shape, in `advanced`, `[x, y]` as fractions
-    /// of the picture from its bottom left, each from 0 to 1.
-    /// The middle of a mask node, where a merge puts the middle of its
-    /// foreground, the same way, each from -10 to 10. Where a `text_plus`
-    /// puts its text, each from -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub center: Option<Vec<f64>>,
-    /// How much of the picture shows through a Vignette's color, in
-    /// `advanced`, from 0 (none) to 1 (all).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub transparency: Option<f64>,
-    /// The color around a Vignette's shape, `[r, g, b]` in code values. The
-    /// color of a shading element of a `text_plus`, `[r, g, b]`, each from
-    /// -1000000 to 1000000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<Vec<f64>>,
-    /// How strong a Sharpen's detail of the brightness is, from 1 (no change)
-    /// to 5.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sharpen_amount: Option<f64>,
-    /// How large each band of a Sharpen's detail is, from 0.01 to 0.1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fine_detail_size: Option<f64>,
-    /// Multiplies the strength of a Sharpen's fine band, from 1 to 5.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fine_details: Option<f64>,
-    /// Multiplies the strength of a Sharpen's medium band, from 1 to 5.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub medium_details: Option<f64>,
-    /// Multiplies the strength of a Sharpen's large band, from 1 to 5.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub large_details: Option<f64>,
-    /// How strong a Sharpen's detail of the colors is, from 1 to 5.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sharpen_chroma: Option<f64>,
-    /// The primaries of the picture that comes in to a Color Space
-    /// Transform.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input_color_space: Option<TransformSpace>,
-    /// The curve of the picture that comes in to a Color Space Transform.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input_gamma: Option<TransformGamma>,
-    /// The primaries of the picture that goes out of a Color Space
-    /// Transform.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_color_space: Option<TransformSpace>,
-    /// The curve of the picture that goes out of a Color Space Transform.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_gamma: Option<TransformGamma>,
-    /// How a Color Space Transform fits the light into the range of its
-    /// output.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tone_mapping: Option<TransformToneMapping>,
-    /// Whether `max_input` sets the input peak luminance of a Color Space
-    /// Transform.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custom_max_input: Option<bool>,
-    /// The input peak luminance of a Color Space Transform in nits, from 48 to
-    /// 10000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_input: Option<f64>,
-    /// Whether `max_output` sets the top of a Color Space Transform's
-    /// output.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custom_max_output: Option<bool>,
-    /// The top of a Color Space Transform's output in nits, from 48 to
-    /// 10000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_output: Option<f64>,
-    /// The mid-tone anchor of a Color Space Transform in nits, from 0.01 to
-    /// 500.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub adaptation: Option<f64>,
-    /// The luminance in nits where `saturation_preserving` begins to lower
-    /// saturation, from 1 to 500.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sat_rolloff_start: Option<f64>,
-    /// The luminance in nits where `saturation_preserving` reaches neutral
-    /// gray, from 500 to 20000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sat_rolloff_limit: Option<f64>,
-    /// What a Color Space Transform does to colors outside the output gamut.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gamut_mapping: Option<TransformGamutMapping>,
-    /// The saturation level where `saturation_compression` begins to compress,
-    /// from 0.5 to 1.2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub saturation_knee: Option<f64>,
-    /// The top compressed saturation of `saturation_compression`, from 0.5 to
-    /// 1.2.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub saturation_max: Option<f64>,
-    /// Whether a Color Space Transform applies the OOTF of its output gamma.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub forward_ootf: Option<bool>,
-    /// Whether a Color Space Transform applies the inverse OOTF of its input
-    /// gamma.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub inverse_ootf: Option<bool>,
-    /// Whether a Color Space Transform changes the white of its input to
-    /// that of its output.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub white_point_adaptation: Option<bool>,
-    /// Whether 1.0 in the linear light of a Color Space Transform's ST2084
-    /// and HLG gammas is 203 nits, not 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub diffuse_white_203: Option<bool>,
-    /// Whether a Color Space Transform uses the standard HDR conversion.
-    /// Off, an OOTF of an HLG gamma is the HLG OOTF, and the inverse OOTF
-    /// does nothing while the forward OOTF is on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hdr_standard_conversion: Option<bool>,
-}
+patch_struct! {
+    /// A change to the values of an effect's kind: each value given replaces
+    /// its own. Every value of every kind is here, and each kind takes its own
+    /// (`ops::effect::set`).
+    pub struct KindChange {
+        /// A Gaussian Blur's strength, from 0 (none) to 1; with `split`, across.
+        strength: f64,
+        /// A Gaussian Blur across and down at strengths of their own.
+        split: bool,
+        /// With `split`, a Gaussian Blur's strength down, from 0 to 1.
+        vertical_strength: f64,
+        /// A Gaussian Blur across on red, green, blue and alpha, `[r, g, b, a]`,
+        /// each a multiple of its spread from 0 to 2.
+        horizontal_channels: Vec<f64>,
+        /// A Gaussian Blur down on red, green, blue and alpha, `[r, g, b, a]`,
+        /// each a multiple of its spread from 0 to 2.
+        vertical_channels: Vec<f64>,
+        /// What a blur takes from beyond the frame's edges. On a Mosaic Blur it
+        /// does not change the picture.
+        border: Border,
+        /// How many cells a Mosaic Blur has, from 0.1 (few, large) to 4000. A
+        /// cell is 2 × √(the picture's width × its height, on the frame) / this
+        /// high.
+        pixel_frequency: f64,
+        /// A Mosaic Blur's Smooth Strength, from 0 to 1. It does not change the
+        /// picture.
+        smooth_strength: f64,
+        /// The shape of a Mosaic Blur's cells.
+        cell_shape: CellShape,
+        /// The size of the box that makes the color of a Mosaic Blur's cell, in
+        /// cells, from 0 (the one pixel at its middle) to 2.
+        aliasing: f64,
+        /// Moves a Mosaic Blur's cells to the right by this many half cells,
+        /// from -1 to 1.
+        x_offset: f64,
+        /// Moves a Mosaic Blur's cells up by this many half cells, from -1 to 1.
+        y_offset: f64,
+        /// The width of a Mosaic Blur's cell over its height, from 0.001 to 1000.
+        aspect: f64,
+        /// The point a Mosaic Blur's cells line up on, `[x, y]` as fractions of
+        /// the picture on the frame from its bottom left, each from -1000000 to
+        /// 1000000.
+        position: Vec<f64>,
+        /// A Mosaic Blur at twice the size, then the mean of each 2 × 2, for
+        /// clean lines between the cells.
+        antialias: bool,
+        /// On, a Mosaic Blur's cell also takes the mean of the alpha. Off, the
+        /// picture keeps its own alpha and the cells keep their colors, so a
+        /// clear part adds its cell's color to the tracks below. Off, a Gaussian
+        /// Blur node does not blur the alpha.
+        blur_alpha: bool,
+        /// With `blur_alpha` on, only a Mosaic Blur's cell with no clear part in
+        /// its box stays, with an alpha of 1. Elsewhere the alpha is 0, and the
+        /// picture's own colors add to the tracks below.
+        whole_cells: bool,
+        /// What a Glow gives.
+        output: GlowOutput,
+        /// How a Glow uses the picture's alpha.
+        input_alpha: GlowAlpha,
+        /// The code value where a Glow's channel starts to shine, from 0 to 1.
+        threshold: f64,
+        /// With `input_alpha` `is_source`, the alpha where a Glow's picture starts
+        /// to shine, from 0 to 1.
+        alpha_threshold: f64,
+        /// How wide a Glow is, from 0 to 10. The Inspector goes to 3.
+        spread: f64,
+        /// Multiplies a Glow's spread across by 1 + this and down by 1 − this,
+        /// from -1 to 1.
+        hv_ratio: f64,
+        /// A Glow's spread on red, green and blue, `[r, g, b]`, each a multiple
+        /// from 0 to 2.
+        relative_spread: Vec<f64>,
+        /// How bright a Glow is, from 0 to 10.
+        gain: f64,
+        /// The gamma of a Glow, from 0.1 to 10.
+        gamma: f64,
+        /// The colorfulness of a Glow, from 0 to 10. On a Film Grain, how much
+        /// the grain differs on red, green and blue, from 0 to 1.
+        saturation: f64,
+        /// Multiplies a Glow's red, green and blue, `[r, g, b]`, each from 0 to
+        /// 1000000.
+        color_filter: Vec<f64>,
+        /// Adds a second glow to a Glow.
+        secondary: bool,
+        /// How bright a Glow's second glow is, from 0 to 10.
+        secondary_gain: f64,
+        /// How wide a Glow's second glow is, from 0 to 3. Its sigma is 3 times
+        /// that of a `spread` of the same value.
+        secondary_spread: f64,
+        /// Multiplies the red, green and blue of a Glow's second glow, `[r, g,
+        /// b]`, each from 0 to 1000000.
+        secondary_color: Vec<f64>,
+        /// Breaks up a Glow with soft noise.
+        atmosphere: bool,
+        /// How much the noise changes a Glow, from -5 to 5.
+        atmosphere_strength: f64,
+        /// How much fine noise a Glow has, from 0 to 1.
+        atmosphere_detail: f64,
+        /// The size of a Glow's noise, from 0.01 to 100.
+        atmosphere_scale: f64,
+        /// Multiplies the size of a Glow's noise across by 1 + this and down by
+        /// 1 − this, from -0.99 to 0.99.
+        atmosphere_ratio: f64,
+        /// Another pattern of a Glow's noise, from 0 to 1000.
+        atmosphere_evolution: f64,
+        /// How fast a Glow's noise changes from frame to frame, from 0 to 10.
+        atmosphere_seethe: f64,
+        /// A Glow's Follow FX Tracker. It does not change the picture.
+        atmosphere_tracked: bool,
+        /// What a Glow's blur takes from beyond the frame.
+        framing: GlowFraming,
+        /// How a Glow goes over the picture, or how a Vignette's color mixes
+        /// with the picture in `advanced`.
+        composite_type: BlendMode,
+        /// How much of a Glow's composite shows, how much of a Film Grain
+        /// shows, or how much of a shading element of a `text_plus` shows, from
+        /// 0 to 1.
+        opacity: f64,
+        /// A Glow on the picture's negative, which gives the negative of the
+        /// result. On a mask node, the mask is the part outside its shape.
+        invert: bool,
+        /// Takes a Glow away where the picture shines, from 0 to 5.
+        recovery: f64,
+        /// Gives a Film Grain the values of a film stock: `texture`, `grain_size`,
+        /// `grain_strength`, `offset`, `symmetry` and `softness`, with
+        /// `saturation` 0. The other values stay. The other values of this change
+        /// go on top. A later change of one of these values makes it `custom`.
+        /// `custom` changes nothing.
+        preset: GrainPreset,
+        /// How a Film Grain goes over the picture.
+        grain_composite: GrainComposite,
+        /// Shows a Film Grain alone, with the picture's alpha.
+        grain_only: bool,
+        /// The grain of the clip's first frame on each frame. With Freeze
+        /// keyframes, a change puts a keyframe of 0 or 1.
+        freeze: bool,
+        /// The pattern of a Film Grain, from 0 to 1.
+        texture: f64,
+        /// How large a Film Grain is, from 0 to 1.
+        grain_size: f64,
+        /// The width of a Film Grain over its height, from 0.2 to 5.
+        grain_aspect: f64,
+        /// How strong a Film Grain is, from 0 to 1.
+        grain_strength: f64,
+        /// The code value of a Film Grain with `grain_only`, from 0 to 1. How
+        /// far the gradient of a `background` moves along its line, as a part
+        /// of its length, from -1000000 to 1000000. How far the levels of the
+        /// gradient of a `fast_noise` move, from -1000000 to 1000000.
+        offset: f64,
+        /// Moves a Film Grain to the dark side, under 0.5, or to the bright side,
+        /// from 0 to 1.
+        symmetry: f64,
+        /// How soft a Film Grain is, or how soft the edge of a Vignette's shape
+        /// is, from 0 to 1.
+        softness: f64,
+        /// Blurs the picture under a Film Grain, from 0 to 2.
+        detail_loss: f64,
+        /// Multiplies a Film Grain on red, green and blue, `[r, g, b]`, each from
+        /// -10 to 10.
+        channel_gains: Vec<f64>,
+        /// How much of a Film Grain the dark parts of the picture take, from 0
+        /// to 1.
+        shadows: f64,
+        /// How much of a Film Grain the middle tones of the picture take, from 0
+        /// to 1.
+        midtones: f64,
+        /// How much of a Film Grain the bright parts of the picture take, from 0
+        /// to 1.
+        highlights: f64,
+        /// On, another pattern of a Film Grain with the same look.
+        animate: bool,
+        /// `basic` is a Vignette's oval in the middle, with its color in the
+        /// `normal` mode. `advanced` uses all its values.
+        operating_mode: VignetteMode,
+        /// The shape of a Vignette, in `advanced`.
+        border_shape: VignetteShape,
+        /// How large a Vignette's shape is, from 0.01 to 2. How much a `blur`
+        /// node blurs, how large a polygon mask is, the size of the foreground
+        /// of a merge, or the size of the text of a `text_plus`, from 0 to
+        /// 1000000.
+        size: f64,
+        /// Turns a Vignette's shape counter-clockwise, in `advanced`, in degrees
+        /// from -360 to 360. Turns a `mandelbrot` counterclockwise, in degrees
+        /// from -1000000 to 1000000.
+        rotation: f64,
+        /// How much wider than high a Vignette's shape is, from 0.2 to 5.
+        anamorphism: f64,
+        /// The middle of a Vignette's shape, in `advanced`, `[x, y]` as fractions
+        /// of the picture from its bottom left, each from 0 to 1.
+        /// The middle of a mask node, where a merge puts the middle of its
+        /// foreground, the same way, each from -10 to 10. Where a `text_plus`
+        /// puts its text, each from -1000000 to 1000000.
+        center: Vec<f64>,
+        /// How much of the picture shows through a Vignette's color, in
+        /// `advanced`, from 0 (none) to 1 (all).
+        transparency: f64,
+        /// The color around a Vignette's shape, `[r, g, b]` in code values. The
+        /// color of a shading element of a `text_plus`, `[r, g, b]`, each from
+        /// -1000000 to 1000000.
+        color: Vec<f64>,
+        /// How strong a Sharpen's detail of the brightness is, from 1 (no change)
+        /// to 5.
+        sharpen_amount: f64,
+        /// How large each band of a Sharpen's detail is, from 0.01 to 0.1.
+        fine_detail_size: f64,
+        /// Multiplies the strength of a Sharpen's fine band, from 1 to 5.
+        fine_details: f64,
+        /// Multiplies the strength of a Sharpen's medium band, from 1 to 5.
+        medium_details: f64,
+        /// Multiplies the strength of a Sharpen's large band, from 1 to 5.
+        large_details: f64,
+        /// How strong a Sharpen's detail of the colors is, from 1 to 5.
+        sharpen_chroma: f64,
+        /// The primaries of the picture that comes in to a Color Space
+        /// Transform.
+        input_color_space: TransformSpace,
+        /// The curve of the picture that comes in to a Color Space Transform.
+        input_gamma: TransformGamma,
+        /// The primaries of the picture that goes out of a Color Space
+        /// Transform.
+        output_color_space: TransformSpace,
+        /// The curve of the picture that goes out of a Color Space Transform.
+        output_gamma: TransformGamma,
+        /// How a Color Space Transform fits the light into the range of its
+        /// output.
+        tone_mapping: TransformToneMapping,
+        /// Whether `max_input` sets the input peak luminance of a Color Space
+        /// Transform.
+        custom_max_input: bool,
+        /// The input peak luminance of a Color Space Transform in nits, from 48 to
+        /// 10000.
+        max_input: f64,
+        /// Whether `max_output` sets the top of a Color Space Transform's
+        /// output.
+        custom_max_output: bool,
+        /// The top of a Color Space Transform's output in nits, from 48 to
+        /// 10000.
+        max_output: f64,
+        /// The mid-tone anchor of a Color Space Transform in nits, from 0.01 to
+        /// 500.
+        adaptation: f64,
+        /// The luminance in nits where `saturation_preserving` begins to lower
+        /// saturation, from 1 to 500.
+        sat_rolloff_start: f64,
+        /// The luminance in nits where `saturation_preserving` reaches neutral
+        /// gray, from 500 to 20000.
+        sat_rolloff_limit: f64,
+        /// What a Color Space Transform does to colors outside the output gamut.
+        gamut_mapping: TransformGamutMapping,
+        /// The saturation level where `saturation_compression` begins to compress,
+        /// from 0.5 to 1.2.
+        saturation_knee: f64,
+        /// The top compressed saturation of `saturation_compression`, from 0.5 to
+        /// 1.2.
+        saturation_max: f64,
+        /// Whether a Color Space Transform applies the OOTF of its output gamma.
+        forward_ootf: bool,
+        /// Whether a Color Space Transform applies the inverse OOTF of its input
+        /// gamma.
+        inverse_ootf: bool,
+        /// Whether a Color Space Transform changes the white of its input to
+        /// that of its output.
+        white_point_adaptation: bool,
+        /// Whether 1.0 in the linear light of a Color Space Transform's ST2084
+        /// and HLG gammas is 203 nits, not 100.
+        diffuse_white_203: bool,
+        /// Whether a Color Space Transform uses the standard HDR conversion.
+        /// Off, an OOTF of an HLG gamma is the HLG OOTF, and the inverse OOTF
+        /// does nothing while the forward OOTF is on.
+        hdr_standard_conversion: bool,
+    }
 
-/// A change to a `PathFollow`: each value given replaces its own.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PathFollowSet {
-    /// Off, the follow stays and does nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// The clip whose tracker holds the path (`c1`, or `V1@2s`). On an effect
-    /// mask or clip grade window, left out means the clip itself.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clip: Option<ClipRef>,
-    /// The name of the Tracker node in that clip's composition. Left out, the
-    /// clip's first Tracker node is picked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node: Option<String>,
-    /// The number of the pattern in the tracker, from 1. Usual: 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern: Option<u32>,
-    /// Follow the center of the path across and down. Usual: on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub position: Option<bool>,
-    /// Follow the change of size of the box of the path from `reference`.
-    /// Usual: off.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scale: Option<bool>,
-    /// Follow the change of rotation of the box of the path from `reference`.
-    /// Usual: off.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rotation: Option<bool>,
-    /// Move from the path's position on `reference` instead of pinning the
-    /// middle to the path. Usual: off on a clip, title or effect mask; on on a
-    /// grade window.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub relative: Option<bool>,
-    /// Shift from the followed position, `[x, y]` as fractions of the timeline
-    /// frame, Y down. Usual: `[0, 0]`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub offset: Option<[f64; 2]>,
-    /// Timeline time where `scale`, `rotation` and `relative` position match
-    /// the follower's own values; null resets it to automatic.
-    #[serde(
-        default,
-        deserialize_with = "given",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub reference: Option<Option<TimeSpec>>,
-}
+    /// A change to a `PathFollow`: each value given replaces its own.
+    #[serde(deny_unknown_fields)]
+    pub struct PathFollowSet {
+        /// Off, the follow stays and does nothing.
+        on: bool,
+        /// The clip whose tracker holds the path (`c1`, or `V1@2s`). On an effect
+        /// mask or clip grade window, left out means the clip itself.
+        clip: ClipRef,
+        /// The name of the Tracker node in that clip's composition. Left out, the
+        /// clip's first Tracker node is picked.
+        node: String,
+        /// The number of the pattern in the tracker, from 1. Usual: 1.
+        pattern: u32,
+        /// Follow the center of the path across and down. Usual: on.
+        position: bool,
+        /// Follow the change of size of the box of the path from `reference`.
+        /// Usual: off.
+        scale: bool,
+        /// Follow the change of rotation of the box of the path from `reference`.
+        /// Usual: off.
+        rotation: bool,
+        /// Move from the path's position on `reference` instead of pinning the
+        /// middle to the path. Usual: off on a clip, title or effect mask; on on a
+        /// grade window.
+        relative: bool,
+        /// Shift from the followed position, `[x, y]` as fractions of the timeline
+        /// frame, Y down. Usual: `[0, 0]`.
+        offset: [f64; 2],
+        ;
+        /// Timeline time where `scale`, `rotation` and `relative` position match
+        /// the follower's own values; null resets it to automatic.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        reference: Option<Option<TimeSpec>>,
+    }
 
-/// A change to an `EffectMask`: each value given replaces its own.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EffectMaskSet {
-    /// Off, the mask stays on the effect and does nothing. Usual: on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// `polygon`, `ellipse` or `rectangle`. Usual: `polygon`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shape: Option<EffectMaskShape>,
-    /// Center of the mask in timeline fractions from top left, Y down.
-    /// Usual: `[0.5, 0.5]`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub center: Option<[f64; 2]>,
-    /// Width and height of an `ellipse` or `rectangle` mask as fractions of
-    /// the timeline frame. Usual: `[0.25, 0.25]`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<[f64; 2]>,
-    /// Vertices of a `polygon` mask relative to `center`, in timeline frame
-    /// fractions, Y down (3 to 128 points).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub points: Option<Vec<[f64; 2]>>,
-    /// Counterclockwise rotation in degrees. Usual: 0.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rotation: Option<f64>,
-    /// Softness of the mask edge as a fraction of frame width, from 0 to 0.5.
-    /// Usual: 0.02.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub soft: Option<f64>,
-    /// Apply the effect outside the mask instead of inside. Usual: off.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub invert: Option<bool>,
-    /// Follow a tracked motion path on this clip or another clip; null takes
-    /// it off.
-    #[serde(
-        default,
-        deserialize_with = "given",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub follow: Option<Option<Box<PathFollowSet>>>,
-}
+    /// A change to an `EffectMask`: each value given replaces its own.
+    #[serde(deny_unknown_fields)]
+    pub struct EffectMaskSet {
+        /// Off, the mask stays on the effect and does nothing. Usual: on.
+        on: bool,
+        /// `polygon`, `ellipse` or `rectangle`. Usual: `polygon`.
+        shape: EffectMaskShape,
+        /// Center of the mask in timeline fractions from top left, Y down.
+        /// Usual: `[0.5, 0.5]`.
+        center: [f64; 2],
+        /// Width and height of an `ellipse` or `rectangle` mask as fractions of
+        /// the timeline frame. Usual: `[0.25, 0.25]`.
+        size: [f64; 2],
+        /// Vertices of a `polygon` mask relative to `center`, in timeline frame
+        /// fractions, Y down (3 to 128 points).
+        points: Vec<[f64; 2]>,
+        /// Counterclockwise rotation in degrees. Usual: 0.
+        rotation: f64,
+        /// Softness of the mask edge as a fraction of frame width, from 0 to 0.5.
+        /// Usual: 0.02.
+        soft: f64,
+        /// Apply the effect outside the mask instead of inside. Usual: off.
+        invert: bool,
+        ;
+        /// Follow a tracked motion path on this clip or another clip; null takes
+        /// it off.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        follow: Option<Option<Box<PathFollowSet>>>,
+    }
 
-/// A change to a clip's Dynamic Zoom: each field given replaces its own,
-/// and the rest stay as they are. A clip without one starts from a start
-/// box 0.8 of the picture and an end box all of it, both in the middle,
-/// `linear`: a pull out.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct DynamicZoomSet {
-    /// The box on the clip's first frame.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start: Option<ZoomBoxSet>,
-    /// The box a frame after its last.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end: Option<ZoomBoxSet>,
-    /// How it goes from one to the other.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ease: Option<Ease>,
-}
+    /// A change to a clip's Dynamic Zoom: each field given replaces its own,
+    /// and the rest stay as they are. A clip without one starts from a start
+    /// box 0.8 of the picture and an end box all of it, both in the middle,
+    /// `linear`: a pull out.
+    #[derive(Copy)]
+    #[serde(deny_unknown_fields)]
+    pub struct DynamicZoomSet {
+        /// The box on the clip's first frame.
+        start: ZoomBoxSet,
+        /// The box a frame after its last.
+        end: ZoomBoxSet,
+        /// How it goes from one to the other.
+        ease: Ease,
+    }
 
-/// A change to a box of a Dynamic Zoom, which has the picture's shape.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ZoomBoxSet {
-    /// Its middle, `[x, y]` as fractions of the picture from its top left,
-    /// as it shows after the flips, each from -100 to 100: `[0.5, 0.5]` is
-    /// the picture's middle.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub center: Option<[f64; 2]>,
-    /// Its width and height as a fraction of the picture's, from 1/100 to
-    /// 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<f64>,
+    /// A change to a box of a Dynamic Zoom, which has the picture's shape.
+    #[derive(Copy)]
+    #[serde(deny_unknown_fields)]
+    pub struct ZoomBoxSet {
+        /// Its middle, `[x, y]` as fractions of the picture from its top left,
+        /// as it shows after the flips, each from -100 to 100: `[0.5, 0.5]` is
+        /// the picture's middle.
+        center: [f64; 2],
+        /// Its width and height as a fraction of the picture's, from 1/100 to
+        /// 100.
+        size: f64,
+    }
 }
 
 impl ZoomBoxSet {
@@ -12850,38 +11928,33 @@ impl ZoomBoxSet {
     }
 }
 
-/// A change to the stabilization of a clip: each field given replaces its
-/// own, and the rest stay as they are. A change of `mode`, `camera_lock`,
-/// `zoom`, `cropping_ratio`, `smooth` or `strength` changes the picture
-/// only when `picture.stabilize` runs again.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct StabilizationSet {
-    /// The motion that the analysis finds and takes out: `perspective`,
-    /// `similarity` or `translation`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<StabilizeMode>,
-    /// On, the picture holds the view of the first frame. The cropping
-    /// ratio, the smoothing and the strength do nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub camera_lock: Option<bool>,
-    /// On, the picture is zoomed so that no edge shows in the frame.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub zoom: Option<bool>,
-    /// The share of the width and the height of the picture that stays in
-    /// the frame at the most, from 0.25 to 1. At 1 there is no correction.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cropping_ratio: Option<f64>,
-    /// How smooth the camera path becomes, from 0.25 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub smooth: Option<f64>,
-    /// How much of the correction the picture gets, from -1 to 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub strength: Option<f64>,
-    /// False turns the correction off: it stays and does nothing. True
-    /// turns it on again.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
+patch_struct! {
+    /// A change to the stabilization of a clip: each field given replaces its
+    /// own, and the rest stay as they are. A change of `mode`, `camera_lock`,
+    /// `zoom`, `cropping_ratio`, `smooth` or `strength` changes the picture
+    /// only when `picture.stabilize` runs again.
+    #[derive(Copy)]
+    #[serde(deny_unknown_fields)]
+    pub struct StabilizationSet {
+        /// The motion that the analysis finds and takes out: `perspective`,
+        /// `similarity` or `translation`.
+        mode: StabilizeMode,
+        /// On, the picture holds the view of the first frame. The cropping
+        /// ratio, the smoothing and the strength do nothing.
+        camera_lock: bool,
+        /// On, the picture is zoomed so that no edge shows in the frame.
+        zoom: bool,
+        /// The share of the width and the height of the picture that stays in
+        /// the frame at the most, from 0.25 to 1. At 1 there is no correction.
+        cropping_ratio: f64,
+        /// How smooth the camera path becomes, from 0.25 to 1.
+        smooth: f64,
+        /// How much of the correction the picture gets, from -1 to 1.
+        strength: f64,
+        /// False turns the correction off: it stays and does nothing. True
+        /// turns it on again.
+        on: bool,
+    }
 }
 
 impl StabilizationSet {
@@ -12916,403 +11989,318 @@ impl DynamicZoomSet {
     }
 }
 
-/// A change to a track's ducking: each field given replaces its own, and
-/// the rest stay as they are. A new one is on, at the usual values: Duck
-/// Amount 2.7 dB, Lookahead 15 ms, Rise Time 10 ms, Hold 150 ms, Recovery
-/// Time 750 ms, by speech, and from -40.5 dBFS by level. Its source is the
-/// other audio track when there is only one; else it has none. A value past
-/// an end of its range is set to that end.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct DuckSet {
-    /// On or off. Off keeps the settings.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// The audio tracks whose sound dips it (`A2`), never its own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sources: Option<Vec<String>>,
-    /// True: its sources are every other audio track. Not with `sources`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub all_other_tracks: bool,
-    /// The Duck Amount: how far it dips, in dB, from 0 to 18.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub amount_db: Option<f64>,
-    /// How long before a source starts the full dip is reached, in ms,
-    /// from 0 to 500.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lookahead_ms: Option<f64>,
-    /// The Rise Time: how long the gain takes to fall to the full dip, in
-    /// ms, from 0 to 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rise_ms: Option<f64>,
-    /// How long the full dip stays after a source stops, in ms, from 0 to
-    /// 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hold_ms: Option<f64>,
-    /// The Recovery Time: how long the gain takes to come back after the
-    /// hold, in ms, from 0 to 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recovery_ms: Option<f64>,
-    /// What makes a source active: `speech`, or `level`, its sound at or
-    /// above `threshold_db`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detect: Option<DuckDetect>,
-    /// With `level`: the peak in dBFS, after the source's clip gain and
-    /// fader, from which it is active, from -96 to 0.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threshold_db: Option<f64>,
+patch_struct! {
+    /// A change to a track's ducking: each field given replaces its own, and
+    /// the rest stay as they are. A new one is on, at the usual values: Duck
+    /// Amount 2.7 dB, Lookahead 15 ms, Rise Time 10 ms, Hold 150 ms, Recovery
+    /// Time 750 ms, by speech, and from -40.5 dBFS by level. Its source is the
+    /// other audio track when there is only one; else it has none. A value past
+    /// an end of its range is set to that end.
+    #[serde(deny_unknown_fields)]
+    pub struct DuckSet {
+        /// On or off. Off keeps the settings.
+        on: bool,
+        /// The audio tracks whose sound dips it (`A2`), never its own.
+        sources: Vec<String>,
+        /// The Duck Amount: how far it dips, in dB, from 0 to 18.
+        amount_db: f64,
+        /// How long before a source starts the full dip is reached, in ms,
+        /// from 0 to 500.
+        lookahead_ms: f64,
+        /// The Rise Time: how long the gain takes to fall to the full dip, in
+        /// ms, from 0 to 1000.
+        rise_ms: f64,
+        /// How long the full dip stays after a source stops, in ms, from 0 to
+        /// 1000.
+        hold_ms: f64,
+        /// The Recovery Time: how long the gain takes to come back after the
+        /// hold, in ms, from 0 to 1000.
+        recovery_ms: f64,
+        /// What makes a source active: `speech`, or `level`, its sound at or
+        /// above `threshold_db`.
+        detect: DuckDetect,
+        /// With `level`: the peak in dBFS, after the source's clip gain and
+        /// fader, from which it is active, from -96 to 0.
+        threshold_db: f64,
+        ;
+        /// True: its sources are every other audio track. Not with `sources`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        all_other_tracks: bool,
+    }
+
+    /// A change to the Dialogue Leveler of a clip or a track: each field given
+    /// replaces its own, and the rest stay as they are. A clip or a track has
+    /// none until it gets a change.
+    /// With `on` true, a new one has the preset `allow_wider_dynamics`, its three
+    /// processes on and an output gain of 2, as the Inspector's switch gives.
+    /// Else a new one has that preset, its three processes off and an output
+    /// gain of 0, and it is on unless `on` is false.
+    #[serde(deny_unknown_fields)]
+    pub struct DialogueLevelerSet {
+        /// On or off. Off keeps the settings.
+        on: bool,
+        /// How far each of the three processes goes.
+        preset: crate::model::LevelerPreset,
+        /// Rides loud dialogue down.
+        reduce_loud: bool,
+        /// Lifts soft dialogue.
+        lift_soft: bool,
+        /// Lowers the sound between the lines of dialogue.
+        background_reduction: bool,
+        /// The output gain in dB, from 0 to 6. Only with `reduce_loud` on.
+        output_gain_db: f64,
+    }
+
+    /// A change to a compressor: each field given replaces its own, and the
+    /// rest stay as they are. A new one has Threshold -15 dB, Ratio 2, Knee 0,
+    /// Mix 0, Attack 1.4 ms, Hold 0 and Release 93 ms. A clip's new one is on,
+    /// with Makeup Gain 0. A track's new one is off.
+    #[serde(deny_unknown_fields)]
+    pub struct CompressorSet {
+        /// On or off. Off keeps the settings.
+        on: bool,
+        /// The level above which it compresses, in dB, from -50 to 0.
+        threshold_db: f64,
+        /// The ratio of the input to the output, from 1.2 to 20.
+        ratio: f64,
+        /// How soft the curve is around the threshold, from 0 to 100.
+        knee: f64,
+        /// The share of the input in the result, from 0 to 100: 0 is all
+        /// compressed sound, and 100 is the input alone.
+        mix: f64,
+        /// How fast it starts to compress, in ms, from 0.7 to 100.
+        attack_ms: f64,
+        /// How long it keeps the reduction after the attack, in ms, from 0 to
+        /// 4000.
+        hold_ms: f64,
+        /// How fast it stops to compress, in ms, from 50 to 4000.
+        release_ms: f64,
+        /// A clip's gain of the compressed sound before the mix, in dB, from 0
+        /// to 24. A track's compressor
+        /// takes none: the Dynamics have `makeup_db`.
+        makeup_db: f64,
+    }
+
+    /// A change to a track's Dynamics: each field given replaces its own, and
+    /// the rest stay as they are. New ones are on, with each module off and
+    /// Make Up 0 dB.
+    #[serde(deny_unknown_fields)]
+    pub struct TrackDynamicsSet {
+        /// A named preset, applied before the other fields given. It sets every
+        /// value but the Sidechain.
+        preset: crate::model::DynamicsPreset,
+        /// The switch. Off keeps the settings, and the sound plays without
+        /// them. On brings them back.
+        on: bool,
+        /// The Expander or Gate, the first module.
+        expander: ExpanderSet,
+        /// The Compressor, after the Expander or Gate.
+        compressor: CompressorSet,
+        /// The Limiter, after the Compressor.
+        limiter: LimiterSet,
+        /// The gain after the modules, in dB, from 0 to 20.
+        makeup_db: f64,
+        /// The Sidechain of the Compressor: each field given replaces its own.
+        sidechain: SidechainSet,
+    }
+
+    /// A change to the Sidechain of a track's Compressor.
+    #[serde(deny_unknown_fields)]
+    pub struct SidechainSet {
+        /// On: the Compressor reads the source. On needs a source.
+        on: bool,
+        ;
+        /// The audio track that the Compressor reads (`A2`), never its own.
+        /// null sets none, and turns the Sidechain off.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        source: Option<Option<String>>,
+    }
+
+    /// A change to an Expander or Gate: each field given replaces its own. A
+    /// new one is an expander, off, with Threshold -35 dB, Range 18 dB, Ratio
+    /// 1.1, Attack 1.4 ms, Hold 0 and Release 93 ms.
+    #[serde(deny_unknown_fields)]
+    pub struct ExpanderSet {
+        /// On or off. Off keeps the settings.
+        on: bool,
+        /// A gate: it lowers the level by 4 dB for each dB below the threshold.
+        /// False, an expander: by its ratio.
+        gate: bool,
+        /// The level below which it lowers the level, in dB, from -50 to 0.
+        threshold_db: f64,
+        /// The most that it lowers the level, in dB, from 0 to 60.
+        range_db: f64,
+        /// The expander's change of the output for each dB of the input below
+        /// the threshold, in dB, from 1.1 to 3.
+        ratio: f64,
+        /// How fast it opens, in ms, from 0.5 to 100.
+        attack_ms: f64,
+        /// How long it stays open after the level falls, in ms, from 0 to 4000.
+        hold_ms: f64,
+        /// How fast it closes, in ms, from 50 to 4000.
+        release_ms: f64,
+    }
+
+    /// A change to a Limiter: each field given replaces its own. A new one is
+    /// off, with Threshold -21 dB, Attack 0.71 ms, Hold 0 and Release 93 ms.
+    #[serde(deny_unknown_fields)]
+    pub struct LimiterSet {
+        /// On or off. Off keeps the settings.
+        on: bool,
+        /// The level above which it limits, in dB, from -30 to 0.
+        threshold_db: f64,
+        /// How fast it starts to limit, in ms, from 0.7 to 30.
+        attack_ms: f64,
+        /// How long it keeps the reduction after the attack, in ms, from 0 to
+        /// 4000.
+        hold_ms: f64,
+        /// How fast it stops to limit, in ms, from 50 to 4000.
+        release_ms: f64,
+    }
+
+    /// A change to a clip's Noise Reduction: each field given replaces its own,
+    /// and the rest stay as they are. A new one is on: Threshold 12 dB, Attack
+    /// 200 ms, Sensitivity 3 dB, Ratio 4, Frequency Smoothing 25, Time Smoothing
+    /// on, Dry/Wet 100 and Level 0.
+    #[serde(deny_unknown_fields)]
+    pub struct NoiseReductionSet {
+        /// On or off. Off keeps the settings.
+        on: bool,
+        /// How far above the noise a sound must be to stay, in dB, from 0 to
+        /// 40. A higher value removes more.
+        threshold_db: f64,
+        /// How fast the noise profile follows a change, in ms, from 10 to 1000.
+        attack_ms: f64,
+        /// How much the noise profile is raised, in dB, from 0 to 12.
+        sensitivity_db: f64,
+        /// How much faster the signal profile is than the noise profile, from
+        /// 1 to 10.
+        ratio: f64,
+        /// How much the result is smoothed across frequencies, in percent,
+        /// from 0 to 100.
+        frequency_smoothing: f64,
+        /// Smooths the result over time.
+        time_smoothing: bool,
+        /// The share of the processed sound, in percent, from 0 to 100.
+        dry_wet: f64,
+        /// The gain before the mix with the dry sound, in dB, from -6 to 18.
+        level_db: f64,
+    }
+
+    /// A change to a clip's Reverb: each field given replaces its own, and the
+    /// rest stay as they are. A new one is on: a room of 4 m by 20.11 m by
+    /// 12.43 m, Pre-Delay 0 ms, Reverb Time 950 ms, Distance 4 m, Brightness
+    /// 50, Modulation 2, low shelves at 300 Hz and high shelves at 10000 Hz
+    /// with 0 dB, Dry/Wet 100, and the three levels at 0 dB.
+    #[serde(deny_unknown_fields)]
+    pub struct ReverbSet {
+        /// On or off. Off keeps the settings.
+        on: bool,
+        /// The height of the room in m, from 2 to 10.
+        room_height_m: f64,
+        /// The length of the room in m, from 3 to 30.
+        room_length_m: f64,
+        /// The width of the room in m, from 4 to 40.
+        room_width_m: f64,
+        /// The time added before the reflections and the reverberation, in
+        /// ms, from -200 to 200.
+        pre_delay_ms: f64,
+        /// The decay time of the late reverberation, in ms, from 100 to 4000.
+        reverb_time_ms: f64,
+        /// The distance from the source to the listener, in m, from 0.01 to
+        /// 30.
+        distance_m: f64,
+        /// How the decay time changes with the frequency, from 6 to 100.
+        brightness: f64,
+        /// From 0 to 100. It does not change the sound.
+        modulation: f64,
+        /// The low shelf of the early reflections, in Hz, from 150 to 500.
+        early_low_freq_hz: f64,
+        /// The high shelf of the early reflections, in Hz, from 1000 to 16000.
+        early_high_freq_hz: f64,
+        /// The gain of the low shelf of the early reflections, in dB, from -18
+        /// to 6.
+        early_low_gain_db: f64,
+        /// The gain of the high shelf of the early reflections, in dB, from -18
+        /// to 6.
+        early_high_gain_db: f64,
+        /// The low shelf of the late reverberation, in Hz, from 150 to 500.
+        late_low_freq_hz: f64,
+        /// The high shelf of the late reverberation, in Hz, from 1000 to 16000.
+        late_high_freq_hz: f64,
+        /// The gain of the low shelf of the late reverberation, in dB, from -18
+        /// to 6.
+        late_low_gain_db: f64,
+        /// The gain of the high shelf of the late reverberation, in dB, from
+        /// -18 to 6.
+        late_high_gain_db: f64,
+        /// The share of the processed sound, in percent, from 0 to 100.
+        dry_wet: f64,
+        /// The level of the direct sound, in dB, from -42.4 (off) to 6.02.
+        direct_db: f64,
+        /// The level of the early reflections, in dB, from -42.4 (off) to 6.02.
+        early_db: f64,
+        /// The level of the late reverberation, in dB, from -42.4 (off) to 6.02.
+        late_db: f64,
+    }
+
+    /// A change to an audio plugin on a clip or a track insert.
+    pub struct AudioPluginSet {
+        /// Switch of the plugin. Off keeps its parameters and state.
+        on: bool,
+        /// Catalog id or name of the plugin when replacing an insert with
+        /// `effect: plugin`.
+        id: String,
+        /// Format (`vst3`, `au` or `clap`) when replacing an insert by id
+        /// without a catalog match.
+        format: crate::model::PluginFormat,
+        /// Display name of the plugin.
+        name: String,
+        /// Base64-encoded binary plugin state. An empty string clears saved
+        /// state.
+        state: String,
+        ;
+        /// Parameter values to update, keyed by parameter id. VST3 uses
+        /// normalized `0..1` values; Audio Units and CLAP use `min..max`.
+        #[serde(
+            default,
+            skip_serializing_if = "BTreeMap::is_empty",
+            with = "crate::model::u32_map"
+        )]
+        #[schemars(with = "BTreeMap<u32, f64>")]
+        params: BTreeMap<u32, f64>,
+        /// Reset parameters and clear saved binary state before applying other
+        /// fields.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
+    }
 }
 
-/// A change to the Dialogue Leveler of a clip or a track: each field given
-/// replaces its own, and the rest stay as they are. A clip or a track has
-/// none until it gets a change.
-/// With `on` true, a new one has the preset `allow_wider_dynamics`, its three
-/// processes on and an output gain of 2, as the Inspector's switch gives.
-/// Else a new one has that preset, its three processes off and an output
-/// gain of 0, and it is on unless `on` is false.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct DialogueLevelerSet {
-    /// On or off. Off keeps the settings.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// How far each of the three processes goes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preset: Option<crate::model::LevelerPreset>,
-    /// Rides loud dialogue down.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reduce_loud: Option<bool>,
-    /// Lifts soft dialogue.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lift_soft: Option<bool>,
-    /// Lowers the sound between the lines of dialogue.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub background_reduction: Option<bool>,
-    /// The output gain in dB, from 0 to 6. Only with `reduce_loud` on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_gain_db: Option<f64>,
-}
-
-/// A change to a compressor: each field given replaces its own, and the
-/// rest stay as they are. A new one has Threshold -15 dB, Ratio 2, Knee 0,
-/// Mix 0, Attack 1.4 ms, Hold 0 and Release 93 ms. A clip's new one is on,
-/// with Makeup Gain 0. A track's new one is off.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CompressorSet {
-    /// On or off. Off keeps the settings.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// The level above which it compresses, in dB, from -50 to 0.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threshold_db: Option<f64>,
-    /// The ratio of the input to the output, from 1.2 to 20.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ratio: Option<f64>,
-    /// How soft the curve is around the threshold, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub knee: Option<f64>,
-    /// The share of the input in the result, from 0 to 100: 0 is all
-    /// compressed sound, and 100 is the input alone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mix: Option<f64>,
-    /// How fast it starts to compress, in ms, from 0.7 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attack_ms: Option<f64>,
-    /// How long it keeps the reduction after the attack, in ms, from 0 to
-    /// 4000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hold_ms: Option<f64>,
-    /// How fast it stops to compress, in ms, from 50 to 4000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub release_ms: Option<f64>,
-    /// A clip's gain of the compressed sound before the mix, in dB, from 0
-    /// to 24. A track's compressor
-    /// takes none: the Dynamics have `makeup_db`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub makeup_db: Option<f64>,
-}
-
-/// A change to a track's Dynamics: each field given replaces its own, and
-/// the rest stay as they are. New ones are on, with each module off and
-/// Make Up 0 dB.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TrackDynamicsSet {
-    /// A named preset, applied before the other fields given. It sets every
-    /// value but the Sidechain.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preset: Option<crate::model::DynamicsPreset>,
-    /// The switch. Off keeps the settings, and the sound plays without
-    /// them. On brings them back.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// The Expander or Gate, the first module.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expander: Option<ExpanderSet>,
-    /// The Compressor, after the Expander or Gate.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compressor: Option<CompressorSet>,
-    /// The Limiter, after the Compressor.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limiter: Option<LimiterSet>,
-    /// The gain after the modules, in dB, from 0 to 20.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub makeup_db: Option<f64>,
-    /// The Sidechain of the Compressor: each field given replaces its own.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sidechain: Option<SidechainSet>,
-}
-
-/// A change to the Sidechain of a track's Compressor.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SidechainSet {
-    /// On: the Compressor reads the source. On needs a source.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// The audio track that the Compressor reads (`A2`), never its own.
-    /// null sets none, and turns the Sidechain off.
-    #[serde(
-        default,
-        deserialize_with = "given",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub source: Option<Option<String>>,
-}
-
-/// A change to an Expander or Gate: each field given replaces its own. A
-/// new one is an expander, off, with Threshold -35 dB, Range 18 dB, Ratio
-/// 1.1, Attack 1.4 ms, Hold 0 and Release 93 ms.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ExpanderSet {
-    /// On or off. Off keeps the settings.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// A gate: it lowers the level by 4 dB for each dB below the threshold.
-    /// False, an expander: by its ratio.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gate: Option<bool>,
-    /// The level below which it lowers the level, in dB, from -50 to 0.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threshold_db: Option<f64>,
-    /// The most that it lowers the level, in dB, from 0 to 60.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub range_db: Option<f64>,
-    /// The expander's change of the output for each dB of the input below
-    /// the threshold, in dB, from 1.1 to 3.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ratio: Option<f64>,
-    /// How fast it opens, in ms, from 0.5 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attack_ms: Option<f64>,
-    /// How long it stays open after the level falls, in ms, from 0 to 4000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hold_ms: Option<f64>,
-    /// How fast it closes, in ms, from 50 to 4000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub release_ms: Option<f64>,
-}
-
-/// A change to a Limiter: each field given replaces its own. A new one is
-/// off, with Threshold -21 dB, Attack 0.71 ms, Hold 0 and Release 93 ms.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct LimiterSet {
-    /// On or off. Off keeps the settings.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// The level above which it limits, in dB, from -30 to 0.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threshold_db: Option<f64>,
-    /// How fast it starts to limit, in ms, from 0.7 to 30.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attack_ms: Option<f64>,
-    /// How long it keeps the reduction after the attack, in ms, from 0 to
-    /// 4000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hold_ms: Option<f64>,
-    /// How fast it stops to limit, in ms, from 50 to 4000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub release_ms: Option<f64>,
-}
-
-/// A change to a clip's Noise Reduction: each field given replaces its own,
-/// and the rest stay as they are. A new one is on: Threshold 12 dB, Attack
-/// 200 ms, Sensitivity 3 dB, Ratio 4, Frequency Smoothing 25, Time Smoothing
-/// on, Dry/Wet 100 and Level 0.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct NoiseReductionSet {
-    /// On or off. Off keeps the settings.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// How far above the noise a sound must be to stay, in dB, from 0 to
-    /// 40. A higher value removes more.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threshold_db: Option<f64>,
-    /// How fast the noise profile follows a change, in ms, from 10 to 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub attack_ms: Option<f64>,
-    /// How much the noise profile is raised, in dB, from 0 to 12.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sensitivity_db: Option<f64>,
-    /// How much faster the signal profile is than the noise profile, from
-    /// 1 to 10.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ratio: Option<f64>,
-    /// How much the result is smoothed across frequencies, in percent,
-    /// from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub frequency_smoothing: Option<f64>,
-    /// Smooths the result over time.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub time_smoothing: Option<bool>,
-    /// The share of the processed sound, in percent, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dry_wet: Option<f64>,
-    /// The gain before the mix with the dry sound, in dB, from -6 to 18.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub level_db: Option<f64>,
-}
-
-/// A change to a clip's Reverb: each field given replaces its own, and the
-/// rest stay as they are. A new one is on: a room of 4 m by 20.11 m by
-/// 12.43 m, Pre-Delay 0 ms, Reverb Time 950 ms, Distance 4 m, Brightness
-/// 50, Modulation 2, low shelves at 300 Hz and high shelves at 10000 Hz
-/// with 0 dB, Dry/Wet 100, and the three levels at 0 dB.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ReverbSet {
-    /// On or off. Off keeps the settings.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// The height of the room in m, from 2 to 10.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub room_height_m: Option<f64>,
-    /// The length of the room in m, from 3 to 30.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub room_length_m: Option<f64>,
-    /// The width of the room in m, from 4 to 40.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub room_width_m: Option<f64>,
-    /// The time added before the reflections and the reverberation, in
-    /// ms, from -200 to 200.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pre_delay_ms: Option<f64>,
-    /// The decay time of the late reverberation, in ms, from 100 to 4000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reverb_time_ms: Option<f64>,
-    /// The distance from the source to the listener, in m, from 0.01 to
-    /// 30.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub distance_m: Option<f64>,
-    /// How the decay time changes with the frequency, from 6 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub brightness: Option<f64>,
-    /// From 0 to 100. It does not change the sound.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub modulation: Option<f64>,
-    /// The low shelf of the early reflections, in Hz, from 150 to 500.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub early_low_freq_hz: Option<f64>,
-    /// The high shelf of the early reflections, in Hz, from 1000 to 16000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub early_high_freq_hz: Option<f64>,
-    /// The gain of the low shelf of the early reflections, in dB, from -18
-    /// to 6.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub early_low_gain_db: Option<f64>,
-    /// The gain of the high shelf of the early reflections, in dB, from -18
-    /// to 6.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub early_high_gain_db: Option<f64>,
-    /// The low shelf of the late reverberation, in Hz, from 150 to 500.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub late_low_freq_hz: Option<f64>,
-    /// The high shelf of the late reverberation, in Hz, from 1000 to 16000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub late_high_freq_hz: Option<f64>,
-    /// The gain of the low shelf of the late reverberation, in dB, from -18
-    /// to 6.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub late_low_gain_db: Option<f64>,
-    /// The gain of the high shelf of the late reverberation, in dB, from
-    /// -18 to 6.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub late_high_gain_db: Option<f64>,
-    /// The share of the processed sound, in percent, from 0 to 100.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dry_wet: Option<f64>,
-    /// The level of the direct sound, in dB, from -42.4 (off) to 6.02.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub direct_db: Option<f64>,
-    /// The level of the early reflections, in dB, from -42.4 (off) to 6.02.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub early_db: Option<f64>,
-    /// The level of the late reverberation, in dB, from -42.4 (off) to 6.02.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub late_db: Option<f64>,
-}
-
-/// A change to an audio plugin on a clip or a track insert.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct AudioPluginSet {
-    /// Switch of the plugin. Off keeps its parameters and state.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// Catalog id or name of the plugin when replacing an insert with
-    /// `effect: plugin`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    /// Format (`vst3`, `au` or `clap`) when replacing an insert by id
-    /// without a catalog match.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub format: Option<crate::model::PluginFormat>,
-    /// Display name of the plugin.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// Parameter values to update, keyed by parameter id. VST3 uses
-    /// normalized `0..1` values; Audio Units and CLAP use `min..max`.
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        with = "crate::model::u32_map"
-    )]
-    #[schemars(with = "BTreeMap<u32, f64>")]
-    pub params: BTreeMap<u32, f64>,
-    /// Reset parameters and clear saved binary state before applying other
-    /// fields.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub reset: bool,
-    /// Base64-encoded binary plugin state. An empty string clears saved
-    /// state.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub state: Option<String>,
-}
-
-/// A change to a clip's equalizer: each field given replaces its own, and
-/// the rest stay as they are. A new one is flat, and on unless `on` is
-/// false. Band 1 is a `hi_pass` at 97 Hz and band 6 a `lo_pass` at
-/// 19000 Hz, both off. Band 2 is a `lo_shelf` at 117 Hz, bands 3 and 4 are
-/// `bell` filters at 239 and 1200 Hz, and band 5 is a `hi_shelf` at
-/// 6000 Hz.
-/// A fade of a clip's sound: each field given replaces its own. A new fade
-/// needs `frames`, and its curve starts as a straight line.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SoundFadeSet {
-    /// The length in frames from the edge of the clip, more than 0.
-    #[serde(default)]
-    pub frames: Option<f64>,
-    /// X-Level, from -120 to -10. -60 at an X-Point of 50 is a straight
-    /// line.
-    #[serde(default)]
-    pub x_level: Option<f64>,
-    /// X-Point, in percent of the fade from its left end, from 1 to 99.
-    #[serde(default)]
-    pub x_point: Option<f64>,
+patch_struct! {
+    default:
+    /// A change to a clip's equalizer: each field given replaces its own, and
+    /// the rest stay as they are. A new one is flat, and on unless `on` is
+    /// false. Band 1 is a `hi_pass` at 97 Hz and band 6 a `lo_pass` at
+    /// 19000 Hz, both off. Band 2 is a `lo_shelf` at 117 Hz, bands 3 and 4 are
+    /// `bell` filters at 239 and 1200 Hz, and band 5 is a `hi_shelf` at
+    /// 6000 Hz.
+    /// A fade of a clip's sound: each field given replaces its own. A new fade
+    /// needs `frames`, and its curve starts as a straight line.
+    #[derive(Copy)]
+    #[serde(deny_unknown_fields)]
+    pub struct SoundFadeSet {
+        /// The length in frames from the edge of the clip, more than 0.
+        frames: f64,
+        /// X-Level, from -120 to -10. -60 at an X-Point of 50 is a straight
+        /// line.
+        x_level: f64,
+        /// X-Point, in percent of the fade from its left end, from 1 to 99.
+        x_point: f64,
+    }
 }
 
 /// Which end of a clip's sound fades.
@@ -13367,17 +12355,18 @@ pub enum CrossFadeKind {
     EqualGain,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EqualizerSet {
-    /// The switch. Off keeps the bands, and the sound plays without them.
-    /// On brings them back. The first time on, bands 2 to 5 are on and
-    /// bands 1 and 6 are off.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// The bands to change.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bands: Vec<EqBandSet>,
+patch_struct! {
+    #[serde(deny_unknown_fields)]
+    pub struct EqualizerSet {
+        /// The switch. Off keeps the bands, and the sound plays without them.
+        /// On brings them back. The first time on, bands 2 to 5 are on and
+        /// bands 1 and 6 are off.
+        on: bool,
+        ;
+        /// The bands to change.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bands: Vec<EqBandSet>,
+    }
 }
 
 /// A change to one band of an equalizer.
@@ -13411,43 +12400,39 @@ pub struct EqBandSet {
     pub q: Option<f64>,
 }
 
-/// A change to a track's equalizer: each field given replaces its own, and
-/// the rest stay as they are. A new one is flat, of the `fire` type, and
-/// on unless `on` is false. Band 1 is a `hi_pass` at 70 Hz and band 6 a
-/// `lo_pass` at 22000 Hz, both off, with slopes of 12 dB per octave. Band 2
-/// is a `lo_shelf` at 118 Hz, bands 3 and 4 are `bell` filters at 240 and
-/// 1223 Hz with Q 16/15, and band 5 is a `hi_shelf` at 6048 Hz. The shelves
-/// have Q 7/3.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TrackEqualizerSet {
-    /// A named preset, applied before the other fields given. It sets the
-    /// type `earth`, the switch on, the Gain and every band.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preset: Option<crate::model::EqPreset>,
-    /// The switch. Off keeps the bands, and the sound plays without them.
-    /// On brings them back.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-    /// The response curve of all the bands: `earth`, `air`, `ice` or
-    /// `fire`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub r#type: Option<crate::model::EqType>,
-    /// The bands to change.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bands: Vec<EqBandSet>,
-    /// The slope of band 1 as a `hi_pass` filter, in dB per octave: 6,
-    /// 12, 18 or 24.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hi_pass_slope: Option<u32>,
-    /// The slope of band 6 as a `lo_pass` filter, in dB per octave: 6,
-    /// 12, 18 or 24.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lo_pass_slope: Option<u32>,
-    /// The Gain after the bands, in dB, from -20 to 20. A value past an
-    /// end goes to that end.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gain_db: Option<f64>,
+patch_struct! {
+    /// A change to a track's equalizer: each field given replaces its own, and
+    /// the rest stay as they are. A new one is flat, of the `fire` type, and
+    /// on unless `on` is false. Band 1 is a `hi_pass` at 70 Hz and band 6 a
+    /// `lo_pass` at 22000 Hz, both off, with slopes of 12 dB per octave. Band 2
+    /// is a `lo_shelf` at 118 Hz, bands 3 and 4 are `bell` filters at 240 and
+    /// 1223 Hz with Q 16/15, and band 5 is a `hi_shelf` at 6048 Hz. The shelves
+    /// have Q 7/3.
+    #[serde(deny_unknown_fields)]
+    pub struct TrackEqualizerSet {
+        /// A named preset, applied before the other fields given. It sets the
+        /// type `earth`, the switch on, the Gain and every band.
+        preset: crate::model::EqPreset,
+        /// The switch. Off keeps the bands, and the sound plays without them.
+        /// On brings them back.
+        on: bool,
+        /// The response curve of all the bands: `earth`, `air`, `ice` or
+        /// `fire`.
+        r#type: crate::model::EqType,
+        /// The slope of band 1 as a `hi_pass` filter, in dB per octave: 6,
+        /// 12, 18 or 24.
+        hi_pass_slope: u32,
+        /// The slope of band 6 as a `lo_pass` filter, in dB per octave: 6,
+        /// 12, 18 or 24.
+        lo_pass_slope: u32,
+        /// The Gain after the bands, in dB, from -20 to 20. A value past an
+        /// end goes to that end.
+        gain_db: f64,
+        ;
+        /// The bands to change.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bands: Vec<EqBandSet>,
+    }
 }
 
 fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
@@ -13799,6 +12784,9 @@ impl Request {
     }
 
     pub fn is_mutation(&self) -> bool {
+        if let Self::MediaTranscribe { speech, .. } = self {
+            return speech.speakers;
+        }
         !self.is_live()
             && !matches!(
                 self,
@@ -13837,10 +12825,6 @@ impl Request {
                     | Self::MotionList { .. }
                     | Self::SubtitlesExport { .. }
                     | Self::AnalyzeWords { .. }
-                    | Self::MediaTranscribe {
-                        speakers: false,
-                        ..
-                    }
                     | Self::MediaTranscriptsList { .. }
                     | Self::MediaTranscriptsRemove { .. }
                     | Self::MediaList {}
@@ -13927,21 +12911,13 @@ impl Request {
             Self::TimelineIndex { out, .. } => out.iter_mut().collect(),
             Self::MarkersExport { out, .. } => vec![out],
             Self::CacheClear { projects } => projects.iter_mut().collect(),
-            Self::SubtitlesTranscribe {
-                model_file,
-                vad_file,
-                ..
-            }
-            | Self::AnalyzeWords {
-                model_file,
-                vad_file,
-                ..
-            }
-            | Self::MediaTranscribe {
-                model_file,
-                vad_file,
-                ..
-            } => model_file.iter_mut().chain(vad_file.iter_mut()).collect(),
+            Self::SubtitlesTranscribe { speech, .. }
+            | Self::AnalyzeWords { speech, .. }
+            | Self::MediaTranscribe { speech, .. } => speech
+                .model_file
+                .iter_mut()
+                .chain(speech.vad_file.iter_mut())
+                .collect(),
             Self::ProjectOpen { path, save_as, .. } => {
                 std::iter::once(path).chain(save_as.iter_mut()).collect()
             }
@@ -14446,5 +13422,82 @@ mod tests {
         assert!(request.is_projectless());
         assert!(!request.is_live());
         assert!(!request.is_mutation());
+    }
+
+    #[test]
+    fn flattened_grade_window_set_round_trips_flat_json() {
+        let params = serde_json::json!({
+            "clip": "c1",
+            "layer": 2,
+            "node": 1,
+            "window": 0,
+            "size": 0.4,
+            "follow": null
+        });
+        let request = Request::from_parts("grade.window.set", Some(params.clone())).unwrap();
+        let out = serde_json::to_value(&request).unwrap();
+        assert_eq!(out["method"], "grade.window.set");
+        assert_eq!(out["params"], params);
+    }
+
+    #[test]
+    fn flattened_speech_params_keeps_flat_wire_paths_and_mutation() {
+        let mut request = Request::from_parts(
+            "media.transcribe",
+            Some(serde_json::json!({
+                "media": "m1",
+                "model": "xai",
+                "model_file": "m.gguf",
+                "vad_file": "v.bin",
+                "speakers": true,
+                "xai": { "format": true }
+            })),
+        )
+        .unwrap();
+        assert!(request.is_mutation());
+        let paths: Vec<PathBuf> = request.paths_mut().into_iter().map(|p| p.clone()).collect();
+        assert_eq!(paths, [PathBuf::from("m.gguf"), PathBuf::from("v.bin")]);
+        let out = serde_json::to_value(&request).unwrap();
+        assert_eq!(out["params"]["model"], "xai");
+        assert_eq!(out["params"]["speakers"], true);
+        assert!(out["params"].get("speech").is_none());
+    }
+
+    #[test]
+    fn flattened_methods_expose_flat_schema_properties() {
+        let params = method_params();
+        for (method, expected) in [
+            ("grade.set", ["clips", "timeline", "layer", "group", "lift"]),
+            (
+                "grade.window.set",
+                ["clip", "timeline", "layer", "size", "follow"],
+            ),
+            (
+                "grade.keys.add",
+                ["clip", "timeline", "layer", "window", "sizing"],
+            ),
+            (
+                "grade.mask.set",
+                ["clip", "layer", "node", "invert", "blur_radius"],
+            ),
+            (
+                "picture.set",
+                ["clips", "position", "opacity", "dynamic_zoom", "follow"],
+            ),
+            ("titles.set", ["clip", "text", "align", "look", "at"]),
+            ("keyframes.move", ["clips", "param", "frames", "at", "by"]),
+            (
+                "media.transcribe",
+                ["media", "model", "model_file", "speakers", "xai"],
+            ),
+        ] {
+            let known = &params[method];
+            for key in expected {
+                assert!(known.contains(key), "{method} missing {key}");
+            }
+            for wrapper in ["target", "change", "speech"] {
+                assert!(!known.contains(wrapper), "{method} leaked {wrapper}");
+            }
+        }
     }
 }

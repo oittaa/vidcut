@@ -2047,7 +2047,7 @@ fn grade_links(g: &Grade, of: &GradeOf, l: &Link<Port>) -> Vec<Value> {
     }
     if let Some((d, s, src)) = new
         && let Some(from) = link_of(src)
-        && s.is_none_or(|s| linked_now(g, d, s) != Some(from))
+        && s.is_none_or(|s| !linked_now(g, d, s).is_some_and(|l| l.same_output(from)))
     {
         out.extend(connect(of, (d, s), Some(from)));
     }
