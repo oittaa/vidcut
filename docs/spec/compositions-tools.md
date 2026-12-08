@@ -14,6 +14,8 @@ The values of a new Text+ node:
 - Font: Open Sans. Style: Bold.
   - vidcut: without Open Sans, the usual sans-serif font of the system.
   - vidcut: the face is found by the words of its name: the weight, Italic or Oblique, and the width.
+  - An empty font resets to Open Sans Bold. An uninstalled font has no fallback and fails to render.
+    - vidcut draws nothing when an explicit font is not installed.
 - Color: white.
 - Size: 0.08. Tracking: 1. Line Spacing: 1. V Anchor: 0. V Justify: 0. H Anchor: 0. H Justify: 0.
 - Layout: Point. Center: (0.5, 0.5). Size: 1. Angle: 0.
@@ -342,8 +344,7 @@ The shading elements:
 - vidcut, for the image:
   - Each pixel of the frame reads the place of the picture under it. vidcut does not stretch the picture by 1919/1918.
   - Image Sampling None takes the pixel of the picture that holds the place. Area takes the mean of the box under a square pixel, with each picture.
-  - Softness blurs the colors with the alpha, as with Apply Softness to Fill Color on.
-- Apply Softness to Fill Color is off on a new node. It is not in vidcut ([todo](../todo/title-nodes.md)).
+- Apply Softness to Fill Color is off on a new node.
 
 The values of the shading elements of a new node:
 

@@ -106,6 +106,7 @@ pub struct Workspace {
     pub(super) new_subclip: Option<super::subclip::NewSubclip>,
     pub(super) new_compound: Option<super::compound::NewCompound>,
     pub(super) new_multicam: Option<super::compound::NewMulticam>,
+    pub(super) smart_switch: Option<super::multicam::SmartSwitchDialog>,
     pub(super) compound_tc: Option<super::compound::CompoundStartTc>,
     pub(super) compound_click: Option<super::compound::CompoundClick>,
     pub(super) compound_rename: Option<super::compound::CompoundRename>,
@@ -175,6 +176,7 @@ pub struct Workspace {
     )>,
     pub(super) ducking: super::ducking::DuckingUi,
     pub(super) track_dynamics: super::track_dynamics::TrackDynamicsUi,
+    pub(super) path_settings: super::path_settings::PathSettingsUi,
     pub(super) track_leveler: super::track_leveler::TrackLevelerUi,
     pub(super) track_equalizer: super::track_equalizer::TrackEqualizerUi,
     pub(super) track_pan: super::track_pan::TrackPanUi,
@@ -284,6 +286,7 @@ impl Workspace {
             new_subclip: None,
             new_compound: None,
             new_multicam: None,
+            smart_switch: None,
             compound_tc: None,
             compound_click: None,
             compound_rename: None,
@@ -354,6 +357,7 @@ impl Workspace {
             models_asking: None,
             ducking: Default::default(),
             track_dynamics: Default::default(),
+            path_settings: Default::default(),
             track_leveler: Default::default(),
             track_equalizer: Default::default(),
             track_pan: Default::default(),
@@ -460,6 +464,7 @@ impl Workspace {
             GuiPanel::EffectsSearch => self.open_effects_search(),
             GuiPanel::Equalizer
             | GuiPanel::Dynamics
+            | GuiPanel::PathSettings
             | GuiPanel::Pan
             | GuiPanel::DialogueLeveler
             | GuiPanel::Insert
@@ -541,6 +546,7 @@ impl Workspace {
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
                 live::GuiChange::Equalizer(track) => self.open_track_equalizer(&track)?,
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
+                live::GuiChange::PathSettings(track) => self.open_path_settings(&track)?,
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
                 live::GuiChange::Insert(track, n, native) => self.open_insert(&track, n, native)?,
@@ -717,6 +723,7 @@ impl Workspace {
             GuiPanel::EffectsSearch => self.close_effects_search(),
             GuiPanel::Equalizer => self.close_track_equalizer(),
             GuiPanel::Dynamics => self.close_track_dynamics(),
+            GuiPanel::PathSettings => self.close_path_settings(),
             GuiPanel::Pan => self.close_track_pan(),
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
             GuiPanel::Insert => self.close_insert(),
@@ -824,6 +831,7 @@ impl Workspace {
             (GuiPanel::EffectsSearch, self.effects_search_open()),
             (GuiPanel::Equalizer, self.track_equalizer_open()),
             (GuiPanel::Dynamics, self.track_dynamics_open()),
+            (GuiPanel::PathSettings, self.path_settings_open()),
             (GuiPanel::Pan, self.track_pan_open()),
             (GuiPanel::DialogueLeveler, self.track_leveler_open()),
             (GuiPanel::Insert, self.insert_open()),
@@ -3128,6 +3136,7 @@ impl Workspace {
         self.motion_prompt(&ctx);
         self.ducking_windows(&ctx);
         self.track_dynamics_window(&ctx);
+        self.path_settings_window(&ctx);
         self.track_equalizer_window(&ctx);
         self.track_pan_window(&ctx);
         self.track_leveler_window(&ctx);

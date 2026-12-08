@@ -33,6 +33,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("multicam.clip", &["media"]),
     ("multicam.cut", &["angle"]),
     ("multicam.switch", &["angle"]),
+    ("multicam.smart_switch", &[]),
     ("multicam.remove", &["group"]),
     ("multicam.rename", &["group", "name"]),
     ("multicam.move", &["group", "bin"]),
@@ -369,6 +370,11 @@ const GROUPS: &[(&str, &str)] = &[
         "The nodes of a clip's composition: tools and masks on its own picture, before its transform",
     ),
     ("decoders", "Hardware decoders that work here"),
+    ("dynamics", "Audio Dynamics settings and presets"),
+    (
+        "dynamics.presets",
+        "Built-in and user presets for audio Dynamics",
+    ),
     ("edit", "Edit the timeline"),
     (
         "effects",

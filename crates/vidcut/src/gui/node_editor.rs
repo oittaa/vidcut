@@ -144,6 +144,12 @@ pub(super) enum Pick {
     Active,
 }
 
+pub(super) struct StillDrop<K> {
+    pub(super) still: String,
+    pub(super) target: Option<(K, usize)>,
+    pub(super) compound: bool,
+}
+
 pub(super) struct Done<K> {
     pub(super) picked: Option<(K, Pick)>,
     pub(super) switched: Option<K>,
@@ -159,6 +165,7 @@ pub(super) struct Done<K> {
     pub(super) dropped: Option<Dropped<K>>,
     pub(super) viewed: Option<(K, usize)>,
     pub(super) flung: Option<(K, usize)>,
+    pub(super) still_drop: Option<StillDrop<K>>,
 }
 
 pub(super) enum Dropped<K> {
@@ -491,6 +498,7 @@ impl<K> Done<K> {
             dropped: None,
             viewed: None,
             flung: None,
+            still_drop: None,
         }
     }
 }
@@ -797,6 +805,13 @@ pub(super) fn show<K: Clone + PartialEq + Hash + Debug>(
         .and_then(|i| pointer.and_then(|p| wire_near(p, Some(i))))
         .map(|(k, _)| k)
         .filter(|k| wires[*k].drops);
+    let still_hover = resp
+        .dnd_hover_payload::<super::gallery::Dragged>()
+        .is_some();
+    let still_wire = still_hover
+        .then(|| pointer.and_then(wire_at).map(|(k, _)| k))
+        .flatten()
+        .filter(|k| wires[*k].drops);
     let lit = Stroke::new(2.5, LIT);
     for (k, w) in wires.iter().enumerate() {
         if pulled.as_ref() == Some(&(w.to.clone(), w.slot)) {
@@ -805,19 +820,38 @@ pub(super) fn show<K: Clone + PartialEq + Hash + Debug>(
         let (Some(b), Some((_, _, line))) = (curve(w), end_of(w)) else {
             continue;
         };
+        let stroke = if still_wire == Some(k) { lit } else { line };
         painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
             b,
             false,
             Color32::TRANSPARENT,
-            line,
+            stroke,
         ));
-        if let Some((_, half)) = near.filter(|(j, _)| *j == k) {
+        if still_wire == Some(k) {
+            let mid = on_curve(&b, 0.5);
+            painter.circle(mid, 9.0, c.panel_dark, lit);
+            painter.text(
+                mid,
+                Align2::CENTER_CENTER,
+                "+",
+                FontId::proportional(14.0),
+                LIT,
+            );
+        } else if let Some((_, half)) = near.filter(|(j, _)| *j == k) {
             let span = match half {
                 Half::Output => (0.0, 0.5),
                 Half::Input => (0.5, 1.0),
             };
             painter.add(egui::Shape::line(sampled_curve(&b, span), lit));
         }
+    }
+    if still_hover && still_wire.is_none() {
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(2),
+            Stroke::new(2.0, c.accent),
+            StrokeKind::Inside,
+        );
     }
     let mut done = Done::none();
     let mut naming = view.naming.take();
@@ -1153,6 +1187,21 @@ pub(super) fn show<K: Clone + PartialEq + Hash + Debug>(
         done.spot = Some(grid_at(at));
     }
     resp.context_menu(field_menu);
+    if let Some(dragged) = resp.dnd_release_payload::<super::gallery::Dragged>()
+        && let Some(id) = dragged.0.first()
+    {
+        let target = pointer
+            .and_then(wire_at)
+            .map(|(k, _)| k)
+            .filter(|k| wires[*k].drops)
+            .map(|k| (wires[k].to.clone(), wires[k].slot));
+        let compound = ui.input(|i| i.modifiers.command);
+        done.still_drop = Some(StillDrop {
+            still: id.clone(),
+            target,
+            compound,
+        });
+    }
     if done.picked.is_none() && resp.clicked() {
         let press = ui.input(|i| i.pointer.interact_pos());
         if let Some(at) = press {

@@ -864,6 +864,10 @@ pub struct Still {
     /// the viewer shows it, at the size of the timeline, in 32-bit float
     /// OpenEXR.
     pub picture: String,
+    /// Grabbed while the Node Editor was in Timeline mode. Its still ID
+    /// ends with `.T`. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timeline_mode: bool,
 }
 
 /// A memory of the Gallery: the grades and the picture of a still, in a
@@ -892,6 +896,9 @@ pub struct Memory {
     pub timeline_grade: Option<Grade>,
     /// The file name of the picture in the `stills` folder.
     pub picture: String,
+    /// Grabbed while the Node Editor was in Timeline mode. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timeline_mode: bool,
 }
 
 /// The frames of the clip of a still, counted as the keyframes of its grade
@@ -1059,6 +1066,21 @@ pub struct Sheet<'a> {
     pub marks: &'a Marks,
     pub markers: &'a [Marker],
     pub subtitles: &'a [SubtitleTrack],
+}
+
+impl Sheet<'_> {
+    pub fn end(&self) -> i64 {
+        crate::ops::compound::end_of(self.tracks).max(subtitles_end(self.subtitles))
+    }
+}
+
+pub(crate) fn subtitles_end(subtitles: &[SubtitleTrack]) -> i64 {
+    subtitles
+        .iter()
+        .flat_map(|t| t.cues.iter())
+        .map(Cue::end)
+        .max()
+        .unwrap_or(0)
 }
 
 impl Timeline {
@@ -3056,6 +3078,23 @@ pub struct Bus {
     /// The VCA that it is on (`VCA1`). Left out when it is on none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vca: Option<String>,
+    /// The effects on the inserts of this bus, in the order that they run:
+    /// at most 6. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inserts: Vec<Insert>,
+    /// Effects In: the inserts of this bus are heard. Off, each one keeps
+    /// its settings, and the sound passes as it is. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub effects_in: bool,
+    /// Order of inserts (FX), Dynamics (DY) and equalizer (EQ) on this bus.
+    /// Left out at the default `fx_dy_eq`.
+    #[serde(default, skip_serializing_if = "EffectsOrder::is_default")]
+    pub effects_order: EffectsOrder,
+    /// The Dynamics of this bus: a compressor with optional sidechain, a
+    /// limiter, and make up gain. Expander/Gate is inactive on buses. Left
+    /// out when the bus has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamics: Option<TrackDynamics>,
 }
 
 pub const OUTPUTS_MOST: usize = 10;
@@ -3077,6 +3116,10 @@ impl Bus {
             outputs: Vec::new(),
             pan: 0.0,
             vca: None,
+            inserts: Vec::new(),
+            effects_in: true,
+            effects_order: EffectsOrder::FxDyEq,
+            dynamics: None,
         }
     }
 
@@ -3477,6 +3520,20 @@ pub struct Track {
     /// keeps its settings, and the sound passes as it is. Usual: on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub effects_in: bool,
+    /// Order of inserts (FX), Dynamics (DY) and equalizer (EQ) on an audio
+    /// track. Left out at the default `fx_dy_eq`.
+    #[serde(default, skip_serializing_if = "EffectsOrder::is_default")]
+    pub effects_order: EffectsOrder,
+    /// Path Settings Trim gain of an audio track, in dB, from -18 to 24.
+    /// Applied after Track FX and before inserts, Dynamics and equalizer.
+    /// Left out at 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub trim_db: f64,
+    /// Path Settings Trim polarity invert of an audio track. Applied with
+    /// `trim_db` after Track FX and before inserts, Dynamics and equalizer.
+    /// Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub polarity: bool,
     /// The equalizer of an audio track, after its Dynamics and before its
     /// fader. Left out when the track has none, as a new track: then it is
     /// off, with the usual bands.
@@ -5707,6 +5764,12 @@ pub struct TitleStyle {
     /// A size set here goes on both lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<f64>,
+    /// For a `scroll`, `size` is in points rather than pixels: glyphs draw at
+    /// `size * 4/3` rounded to whole pixels, line distance uses `size`, and
+    /// frame `-1` places the top of the first line's em box at the bottom of
+    /// the picture. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub size_in_points: bool,
     /// Pixels of the timeline added below each line, from -4096 to 4096.
     /// Below the last line, it only makes the block taller. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6053,6 +6116,23 @@ impl Title {
 
     pub fn scroll_em(text: f64, pixel: f64) -> u32 {
         (text / pixel * Self::SCROLL_POINT).round().max(1.0) as u32
+    }
+
+    pub fn scroll_drawn(text: f64, pixel: f64, in_points: bool) -> f64 {
+        let raw = Self::scroll_size(text, pixel);
+        if in_points {
+            f64::from(Self::scroll_em(raw, pixel)) * pixel
+        } else {
+            raw
+        }
+    }
+
+    pub fn scroll_metrics_em(drawn: f64, pixel: f64, in_points: bool) -> u32 {
+        if in_points {
+            (drawn / pixel).round().max(1.0) as u32
+        } else {
+            Self::scroll_em(drawn, pixel)
+        }
     }
 
     pub fn scroll_gap(screen: u32, pixel: f64) -> f64 {
@@ -6888,19 +6968,36 @@ impl Grade {
     }
 
     pub fn every_node(&self) -> impl Iterator<Item = &GradeNode> {
-        let others = self.layers.iter().chain(&self.kept_layers);
-        self.nodes.iter().chain(others.flat_map(|l| &l.nodes))
+        let mut out = Vec::new();
+        let mut stack = vec![self];
+        while let Some(g) = stack.pop() {
+            for layer in g.kept_layers.iter().rev().chain(g.layers.iter().rev()) {
+                stack.push(layer);
+            }
+            for d in &g.nodes {
+                out.push(d);
+                if let Some(inner) = d.tool.compound() {
+                    stack.push(inner);
+                }
+            }
+        }
+        out.into_iter()
     }
 
-    pub fn every_node_mut(&mut self) -> impl Iterator<Item = &mut GradeNode> {
-        let others = self.layers.iter_mut().chain(&mut self.kept_layers);
-        (self.nodes.iter_mut()).chain(others.flat_map(|l| &mut l.nodes))
+    pub fn visit_nodes_mut(&mut self, f: &mut impl FnMut(&mut GradeNode)) {
+        for d in &mut self.nodes {
+            f(d);
+            if let Some(inner) = d.tool.compound_mut() {
+                inner.visit_nodes_mut(f);
+            }
+        }
+        for layer in self.layers.iter_mut().chain(&mut self.kept_layers) {
+            layer.visit_nodes_mut(f);
+        }
     }
 
     pub fn unshared(&mut self) {
-        for d in self.every_node_mut() {
-            d.shared = None;
-        }
+        self.visit_nodes_mut(&mut |d| d.shared = None);
     }
 
     pub fn is_usual(&self, frame: [f64; 2]) -> bool {
@@ -7004,9 +7101,16 @@ impl Grade {
     pub fn layer_start(&self, n: usize) -> u32 {
         match n {
             0 | 1 => 0,
-            _ => (0..n - 2).fold(self.last(), |at, i| {
-                at + self.layers.get(i).map_or(1, Grade::last)
+            _ => (0..n - 2).fold(self.expanded_len(), |at, i| {
+                at + self.layers.get(i).map_or(1, Grade::expanded_len)
             }),
+        }
+    }
+
+    pub fn expanded_len(&self) -> u32 {
+        match self.has_compound() {
+            true => expand_compounds(self.own(), 0).last(),
+            false => self.last(),
         }
     }
 
@@ -7014,12 +7118,20 @@ impl Grade {
         std::iter::once(&mut self.output).chain(self.alpha.as_mut().map(|a| &mut a.link))
     }
 
+    pub fn has_compound(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|d| matches!(d.tool, GradeTool::Compound { .. }))
+            || self.layers.iter().any(Grade::has_compound)
+    }
+
     pub fn stacked(&self) -> Cow<'_, Grade> {
-        if self.layers.is_empty() {
+        if self.layers.is_empty() && !self.has_compound() {
             return Cow::Borrowed(self);
         }
-        let mut whole = self.own();
+        let mut whole = expand_compounds(self.own(), 0);
         for layer in &self.layers {
+            let layer = expand_compounds(layer.clone(), 0);
             let (start, below) = (whole.last(), whole.output);
             let moved = |l: GradeLink| match l.node {
                 0 => below,
@@ -7048,13 +7160,36 @@ impl Grade {
     }
 
     pub fn stacked_node(&self, layer: usize, node: u32) -> u32 {
-        let below = (self.layers.iter().take(layer.saturating_sub(2)))
-            .map(|l| l.nodes.len())
-            .sum::<usize>();
-        match layer {
-            0 | 1 => node,
-            _ => node + (self.nodes.len() + below) as u32,
+        let base = self.layer_start(layer);
+        let target = match layer {
+            0 | 1 => self,
+            _ => match self.layers.get(layer - 2) {
+                Some(l) => l,
+                None => return base + node,
+            },
+        };
+        if !target.has_compound() {
+            return base + node;
         }
+        let mut at = base;
+        for (i, d) in target.nodes.iter().enumerate() {
+            let k = i as u32 + 1;
+            if k == node {
+                return at + 1;
+            }
+            at += match &d.tool {
+                GradeTool::Compound { grade } => {
+                    if d.on {
+                        let sub = expand_compounds(grade.stacked().into_owned(), 1);
+                        if sub.output.is_some() { sub.last() } else { 0 }
+                    } else {
+                        0
+                    }
+                }
+                _ => 1,
+            };
+        }
+        base + node
     }
 
     pub fn node_mut(&mut self, number: u32) -> Option<&mut GradeNode> {
@@ -7070,6 +7205,130 @@ impl Grade {
 
     pub fn last(&self) -> u32 {
         self.nodes.len() as u32
+    }
+}
+
+fn expand_compounds(g: Grade, depth: usize) -> Grade {
+    if depth >= 16
+        || !g
+            .nodes
+            .iter()
+            .any(|d| matches!(d.tool, GradeTool::Compound { .. }))
+    {
+        return g;
+    }
+    enum Mapped {
+        Single(u32),
+        Bypass(Option<GradeLink>),
+        Expanded {
+            start: u32,
+            output: Option<GradeLink>,
+            in_link: Option<GradeLink>,
+            nodes: Vec<GradeNode>,
+        },
+    }
+    let mut mapped: Vec<Mapped> = Vec::with_capacity(g.nodes.len());
+    let mut next_id = 1u32;
+    for d in &g.nodes {
+        match &d.tool {
+            GradeTool::Compound { grade: inner } => {
+                let in_link = d.inputs.first().copied().flatten();
+                if !d.on {
+                    mapped.push(Mapped::Bypass(in_link));
+                } else {
+                    let sub = expand_compounds(inner.stacked().into_owned(), depth + 1);
+                    if sub.nodes.is_empty() || sub.output.is_none() {
+                        mapped.push(Mapped::Bypass(in_link));
+                    } else {
+                        let start = next_id - 1;
+                        next_id += sub.nodes.len() as u32;
+                        mapped.push(Mapped::Expanded {
+                            start,
+                            output: sub.output,
+                            in_link,
+                            nodes: sub.nodes,
+                        });
+                    }
+                }
+            }
+            _ => {
+                let id = next_id;
+                next_id += 1;
+                mapped.push(Mapped::Single(id));
+            }
+        }
+    }
+    fn resolve(mapped: &[Mapped], link: Option<GradeLink>, hops: usize) -> Option<GradeLink> {
+        let l = link?;
+        if l.node == 0 || hops >= mapped.len() + 2 {
+            return Some(l);
+        }
+        match mapped.get((l.node - 1) as usize)? {
+            Mapped::Single(id) => Some(GradeLink { node: *id, ..l }),
+            Mapped::Bypass(src) => resolve(mapped, *src, hops + 1),
+            Mapped::Expanded {
+                start,
+                output,
+                in_link,
+                ..
+            } => {
+                let out = (*output)?;
+                if out.node == 0 {
+                    resolve(mapped, *in_link, hops + 1)
+                } else {
+                    Some(GradeLink {
+                        node: out.node + start,
+                        output: out.output,
+                        key: l.key,
+                        made: l.made,
+                    })
+                }
+            }
+        }
+    }
+    let mut flat_nodes: Vec<GradeNode> = Vec::with_capacity(next_id as usize - 1);
+    for (d, m) in g.nodes.iter().zip(&mapped) {
+        match m {
+            Mapped::Single(_) => {
+                flat_nodes.push(GradeNode {
+                    inputs: d.inputs.iter().map(|&l| resolve(&mapped, l, 0)).collect(),
+                    key_from: resolve(&mapped, d.key_from, 0),
+                    ..d.clone()
+                });
+            }
+            Mapped::Bypass(_) => {}
+            Mapped::Expanded {
+                start,
+                in_link,
+                nodes,
+                ..
+            } => {
+                let resolved_in = resolve(&mapped, *in_link, 0);
+                let remap_inner = |l: Option<GradeLink>| match l? {
+                    l if l.node == 0 => resolved_in,
+                    l => Some(GradeLink {
+                        node: l.node + start,
+                        ..l
+                    }),
+                };
+                for sub_d in nodes {
+                    flat_nodes.push(GradeNode {
+                        inputs: sub_d.inputs.iter().map(|&l| remap_inner(l)).collect(),
+                        key_from: remap_inner(sub_d.key_from),
+                        ..sub_d.clone()
+                    });
+                }
+            }
+        }
+    }
+    Grade {
+        nodes: flat_nodes,
+        output: resolve(&mapped, g.output, 0),
+        alpha: g.alpha.map(|a| AlphaOutput {
+            link: resolve(&mapped, a.link, 0),
+        }),
+        layers: Vec::new(),
+        kept_layers: Vec::new(),
     }
 }
 
@@ -8828,6 +9087,12 @@ pub enum GradeTool {
     /// the source frame of the clip, counted from the first frame of its
     /// file, modulo the frames of the matte. Only a clip grade has it.
     Matte(MatteNode),
+    /// A compound node holding a self-contained node graph. Its input feeds
+    /// the inner graph's source and its output gives the inner graph's output.
+    Compound {
+        /// The self-contained node graph inside the compound node.
+        grade: Box<Grade>,
+    },
 }
 
 /// The file of a matte node and how its alpha goes out.
@@ -8850,6 +9115,20 @@ impl GradeTool {
     pub fn matte(&self) -> Option<&MatteNode> {
         match self {
             Self::Matte(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn compound(&self) -> Option<&Grade> {
+        match self {
+            Self::Compound { grade } => Some(grade),
+            _ => None,
+        }
+    }
+
+    pub fn compound_mut(&mut self) -> Option<&mut Grade> {
+        match self {
+            Self::Compound { grade } => Some(grade),
             _ => None,
         }
     }
@@ -10965,6 +11244,10 @@ pub struct ShadingElement {
     /// fills the rest. It has no effect without softness. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub softness_blend: Option<f64>,
+    /// On, softness blurs the picture of an `image` element with its alpha.
+    /// Off, the sharp picture shows under the blurred alpha. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub softness_on_fill: bool,
     /// How far it moves, `[x, y]` in units of S × W, up, each from -1000000
     /// to 1000000. It turns and sizes with the text. Usual: `[0.05, -0.05]`
     /// for element 3, else `[0, 0]`.
@@ -14718,6 +15001,86 @@ impl Sidechain {
     }
 }
 
+/// Order of inserts (FX), Dynamics (DY) and equalizer (EQ) on an audio strip.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectsOrder {
+    /// FX, Dynamics, Equalizer (default).
+    #[default]
+    FxDyEq,
+    /// FX, Equalizer, Dynamics.
+    FxEqDy,
+    /// Dynamics, Equalizer, FX.
+    DyEqFx,
+    /// Dynamics, FX, Equalizer.
+    DyFxEq,
+    /// Equalizer, Dynamics, FX.
+    EqDyFx,
+    /// Equalizer, FX, Dynamics.
+    EqFxDy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StripStage {
+    Fx,
+    Dy,
+    Eq,
+}
+
+impl EffectsOrder {
+    pub const ALL: [Self; 6] = [
+        Self::FxDyEq,
+        Self::FxEqDy,
+        Self::DyEqFx,
+        Self::DyFxEq,
+        Self::EqDyFx,
+        Self::EqFxDy,
+    ];
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::FxDyEq
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FxDyEq => "FX DY EQ",
+            Self::FxEqDy => "FX EQ DY",
+            Self::DyEqFx => "DY EQ FX",
+            Self::DyFxEq => "DY FX EQ",
+            Self::EqDyFx => "EQ DY FX",
+            Self::EqFxDy => "EQ FX DY",
+        }
+    }
+
+    pub fn stages(self) -> [StripStage; 3] {
+        use StripStage::{Dy, Eq, Fx};
+        match self {
+            Self::FxDyEq => [Fx, Dy, Eq],
+            Self::FxEqDy => [Fx, Eq, Dy],
+            Self::DyEqFx => [Dy, Eq, Fx],
+            Self::DyFxEq => [Dy, Fx, Eq],
+            Self::EqDyFx => [Eq, Dy, Fx],
+            Self::EqFxDy => [Eq, Fx, Dy],
+        }
+    }
+
+    pub fn fx_before_dy(self) -> bool {
+        matches!(self, Self::FxDyEq | Self::FxEqDy | Self::EqFxDy)
+    }
+}
+
+/// A saved user preset of the Dynamics processor. It stores every value
+/// except the Sidechain.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DynamicsUserPreset {
+    pub name: String,
+    pub on: bool,
+    pub expander: Expander,
+    pub compressor: Compressor,
+    pub limiter: Limiter,
+    pub makeup_db: f64,
+}
+
 /// A named preset of the Dynamics of a track. It sets every value but the
 /// Sidechain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -16305,6 +16668,18 @@ impl Project {
         }
     }
 
+    pub fn set_open_size(&mut self, (width, height): (u32, u32)) {
+        let mut f = self.format();
+        (f.width, f.height) = (width, height);
+        match self.timeline_mut() {
+            Some(t) => t.own = Some(f),
+            None => {
+                self.settings.width = width;
+                self.settings.height = height;
+            }
+        }
+    }
+
     pub fn flat_settings(&self) -> Settings {
         let f = self.format();
         Settings {
@@ -16455,6 +16830,19 @@ impl Project {
             Some(b) => Cow::Borrowed(b),
             None => Cow::Owned(vec![Bus::first()]),
         }
+    }
+
+    pub fn bus(&self, id: &str) -> Option<Bus> {
+        let buses = self.buses();
+        Bus::position(&buses, id).map(|i| buses[i].clone())
+    }
+
+    pub fn stored_bus(&self, id: &str) -> Option<&Bus> {
+        if !self.compound_path.is_empty() {
+            return None;
+        }
+        let buses = self.timeline()?.buses.as_deref()?;
+        Bus::position(buses, id).map(|i| &buses[i])
     }
 
     pub fn monitor(&self) -> usize {
@@ -16827,7 +17215,7 @@ impl Project {
     }
 
     pub fn end(&self) -> i64 {
-        crate::ops::compound::end_of(&self.tracks)
+        self.sheet().end()
     }
 
     pub fn media_frames(&self, media: &Media) -> i64 {
@@ -17129,6 +17517,9 @@ impl Track {
             duck: None,
             inserts: Vec::new(),
             effects_in: true,
+            effects_order: EffectsOrder::FxDyEq,
+            trim_db: 0.0,
+            polarity: false,
             dynamics: None,
             equalizer: None,
             pan: 0.0,
@@ -17260,6 +17651,7 @@ impl Hash for TitleStyle {
         let TitleStyle {
             font,
             size,
+            size_in_points,
             line_spacing,
             tracking,
             case,
@@ -17272,6 +17664,7 @@ impl Hash for TitleStyle {
         (
             font,
             floats_bits(*size),
+            size_in_points,
             floats_bits(*line_spacing),
             floats_bits(*tracking),
             case,

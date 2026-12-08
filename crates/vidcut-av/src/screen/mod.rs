@@ -6214,4 +6214,172 @@ mod tests {
             .expect("encoded");
         assert_rgba(read_rgba(&out, 12, 8), [0.0, 0.6, 0.9, 1.0]);
     }
+
+    fn split_rgba_frame(
+        width: u32,
+        height: u32,
+        left: [f32; 4],
+        right: [f32; 4],
+    ) -> crate::ffmpeg::frame::Video {
+        use crate::ffmpeg::format::Pixel;
+        let mut f = crate::ffmpeg::frame::Video::new(Pixel::RGBAF32LE, width, height);
+        let stride = f.stride(0);
+        let data = f.data_mut(0);
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let px = if x < width as usize / 2 { left } else { right };
+                let off = y * stride + x * 16;
+                for (i, v) in px.iter().enumerate() {
+                    data[off + i * 4..off + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        f
+    }
+
+    fn render_text_plus_split(
+        gpu: &super::Gpu,
+        color_type: vidcut_core::model::ColorType,
+        softness_on_fill: bool,
+    ) -> crate::ffmpeg::frame::Video {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{
+            Appearance, Composition, ImageEdges, ImageSampling, MappingLevel, Node, Picture,
+            ShadingElement, TextPlus, TimelineSpace, Tool,
+        };
+
+        let pic = Arc::new(crate::player::Picture::new(
+            split_rgba_frame(128, 64, [1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]),
+            0,
+            None,
+            None,
+        ));
+        let mut s = ShadingElement::new(1);
+        s.appearance = Some(Appearance::BorderFill);
+        s.color_type = Some(color_type);
+        s.mapping_level = Some(MappingLevel::FullImage);
+        s.image_sampling = Some(ImageSampling::None);
+        s.image_edges = Some(ImageEdges::Duplicate);
+        s.softness_x = Some(15.0);
+        s.softness_y = Some(15.0);
+        s.softness_on_fill = softness_on_fill;
+        let mut text = Node::new(
+            "Text1",
+            Tool::TextPlus(Box::new(TextPlus {
+                text: "HH".into(),
+                size: Some(0.35),
+                shading: vec![s],
+                ..TextPlus::default()
+            })),
+            [1.0, 0.0],
+        );
+        text.color_images[0] = Some("MediaIn".into());
+        let mut out_node = Node::new("MediaOut", Tool::MediaOut, [2.0, 0.0]);
+        out_node.input = Some("Text1".into());
+        let comp = Composition {
+            nodes: vec![
+                Node::new("MediaIn", Tool::MediaIn, [0.0, 0.0]),
+                text,
+                out_node,
+            ],
+            ..Composition::default()
+        };
+        let mut placed = placed_with_grade(None);
+        placed.picture = Picture {
+            composition: Some(comp),
+            ..Default::default()
+        };
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            gpu,
+            Some(&pic),
+            &[],
+            (&[vec![placed]], &[], TimelineSpace::Sdr),
+            128,
+            64,
+        );
+        screen
+            .encoded(
+                gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded")
+    }
+
+    #[test]
+    #[ignore]
+    fn text_plus_image_fill_softness_on_fill_off_keeps_sharp_seam_with_identical_alpha() {
+        use vidcut_core::model::ColorType;
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let off_frame = render_text_plus_split(&on.gpu, ColorType::Image, false);
+        let on_frame = render_text_plus_split(&on.gpu, ColorType::Image, true);
+        let mut max_a_diff = 0.0_f32;
+        let mut halo_checked = 0usize;
+        for y in 0..64 {
+            for x in 0..128 {
+                let a = read_rgba(&off_frame, x, y);
+                let b = read_rgba(&on_frame, x, y);
+                max_a_diff = max_a_diff.max((a[3] - b[3]).abs());
+                if a[3] > 0.05 && a[3] < 0.7 {
+                    halo_checked += 1;
+                    if x < 64 {
+                        assert!(a[2] < 1e-5, "blue bleed in red halo at ({x},{y}): {a:?}");
+                        assert!((a[0] - a[3]).abs() < 1e-4, "red halo ({x},{y}): {a:?}");
+                    } else {
+                        assert!(a[0] < 1e-5, "red bleed in blue halo at ({x},{y}): {a:?}");
+                        assert!((a[2] - a[3]).abs() < 1e-4, "blue halo ({x},{y}): {a:?}");
+                    }
+                }
+            }
+        }
+        assert!(max_a_diff < 1e-5, "alpha differed by {max_a_diff}");
+        assert!(halo_checked > 0);
+        let off_left = read_rgba(&off_frame, 63, 32);
+        let off_right = read_rgba(&off_frame, 64, 32);
+        let on_left = read_rgba(&on_frame, 63, 32);
+        assert!(
+            off_left[3] > 0.5 && off_left[2] < 1e-5 && (off_left[0] - off_left[3]).abs() < 1e-4
+        );
+        assert!(
+            off_right[3] > 0.5 && off_right[0] < 1e-5 && (off_right[2] - off_right[3]).abs() < 1e-4
+        );
+        assert!(
+            on_left[2] > 0.25 * on_left[3],
+            "expected seam blur when on: {on_left:?}"
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn text_plus_solid_and_gradient_are_invariant_to_softness_on_fill() {
+        use vidcut_core::model::ColorType;
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        for kind in [ColorType::Solid, ColorType::Gradient] {
+            let a = render_text_plus_split(&on.gpu, kind, false);
+            let b = render_text_plus_split(&on.gpu, kind, true);
+            let mut max_diff = 0.0_f32;
+            for y in 0..64 {
+                for x in 0..128 {
+                    let pa = read_rgba(&a, x, y);
+                    let pb = read_rgba(&b, x, y);
+                    for c in 0..4 {
+                        max_diff = max_diff.max((pa[c] - pb[c]).abs());
+                    }
+                }
+            }
+            assert!(max_diff < 1e-6, "{kind:?} differed by {max_diff}");
+        }
+    }
 }

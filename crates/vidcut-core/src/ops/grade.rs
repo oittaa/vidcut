@@ -654,6 +654,13 @@ fn split(g: &Grade, n: u32) -> bool {
 }
 
 pub fn checked(g: &Grade) -> Result<()> {
+    checked_depth(g, 0)
+}
+
+fn checked_depth(g: &Grade, depth: usize) -> Result<()> {
+    if depth > 8 {
+        return Err(Error::invalid("compound nodes nest too deeply"));
+    }
     if g.layers.len() + g.kept_layers.len() >= NODE_STACK_LAYERS {
         return Err(Error::invalid(format!(
             "a grade has {NODE_STACK_LAYERS} node stack layers at most"
@@ -665,7 +672,7 @@ pub fn checked(g: &Grade) -> Result<()> {
                 "a node stack layer has no layers of its own",
             ));
         }
-        checked(layer)?;
+        checked_depth(layer, depth)?;
     }
     for o in g.output.into_iter().chain(g.alpha.and_then(|a| a.link)) {
         if o.node > g.last() {
@@ -711,6 +718,17 @@ pub fn checked(g: &Grade) -> Result<()> {
                 return Err(Error::invalid(format!("matte node {k} has no input")));
             }
             GradeTool::Matte(_) => {}
+            GradeTool::Compound { grade: inner } => {
+                if n.inputs.len() != 1 {
+                    return Err(Error::invalid(format!("compound node {k} has one input")));
+                }
+                if !inner.layers.is_empty() || !inner.kept_layers.is_empty() {
+                    return Err(Error::invalid(
+                        "a compound node has no node stack layers of its own",
+                    ));
+                }
+                checked_depth(inner, depth + 1)?;
+            }
             _ if n.inputs.is_empty() => {
                 return Err(Error::invalid(format!("mixer {k} needs an input")));
             }
@@ -1218,11 +1236,20 @@ fn node_changed(g: &mut Grade, n: u32, change: &GradeNodeChange) -> Result<()> {
             (GradeTool::Combiner, _) => {
                 return Err(Error::invalid(format!("node {n} is a combiner")));
             }
+            (GradeTool::Matte(_), _) => {
+                return Err(Error::invalid(format!("node {n} is a matte node")));
+            }
+            (GradeTool::Compound { .. }, _) => {
+                return Err(Error::invalid(format!("node {n} is a compound node")));
+            }
             (GradeTool::LayerMixer { .. }, GradeMixer::LayerMixer) => d.tool.clone(),
-            (_, GradeMixer::LayerMixer) => GradeTool::LayerMixer {
+            (GradeTool::ParallelMixer, GradeMixer::LayerMixer) => GradeTool::LayerMixer {
                 mode: Default::default(),
             },
-            (_, GradeMixer::ParallelMixer) => GradeTool::ParallelMixer,
+            (
+                GradeTool::ParallelMixer | GradeTool::LayerMixer { .. },
+                GradeMixer::ParallelMixer,
+            ) => GradeTool::ParallelMixer,
         };
     }
     if let Some(mode) = change.mode {
@@ -1917,12 +1944,144 @@ pub fn append_node(p: &mut Project, from: &GradeOf, n: u32, to: &[GradeOf]) -> R
 }
 
 pub fn append_graph(p: &mut Project, of: &GradeOf, add: &Grade) -> Result<()> {
+    insert_graph(p, of, add, None, None)
+}
+
+pub fn insert_graph(
+    p: &mut Project,
+    of: &GradeOf,
+    add: &Grade,
+    target: Option<(u32, usize)>,
+    compound: Option<String>,
+) -> Result<()> {
     let mut add = add.clone();
     super::shared::current(p, &mut add);
-    edited(p, of, |g| {
-        appended(g, &add);
-        Ok(())
+    let mut to_add = match compound {
+        Some(label) => {
+            if add.nodes.is_empty() {
+                return Ok(());
+            }
+            let mut inner = add;
+            inner.layers.clear();
+            inner.kept_layers.clear();
+            let mut node = GradeNode::mixer(
+                GradeTool::Compound {
+                    grade: Box::new(inner),
+                },
+                vec![Some(GradeLink::picture(0))],
+                [0.0, 0.0],
+            );
+            node.label = label;
+            Grade {
+                nodes: vec![node],
+                output: Some(GradeLink::picture(1)),
+                alpha: None,
+                layers: Vec::new(),
+                kept_layers: Vec::new(),
+            }
+        }
+        None => add,
+    };
+    if matches!(of, GradeOf::Timeline | GradeOf::Group(..)) {
+        if to_add.is_masked() {
+            return Err(Error::invalid(
+                "that grade has no Magic Mask: cannot insert masked nodes",
+            ));
+        }
+        if to_add.is_matted() {
+            return Err(Error::invalid(
+                "that grade has no matte node: cannot insert matte nodes",
+            ));
+        }
+    }
+    to_add.layers.clear();
+    to_add.kept_layers.clear();
+    edited(p, of, |g| match target {
+        None => {
+            appended(g, &to_add);
+            Ok(())
+        }
+        Some((dst, slot)) => spliced(g, &to_add, dst, slot),
     })
+}
+
+fn spliced(g: &mut Grade, add: &Grade, dst: u32, slot: usize) -> Result<()> {
+    if add.nodes.is_empty() {
+        return Ok(());
+    }
+    let in_link = if dst == 0 {
+        if slot != 0 {
+            return Err(Error::invalid(
+                "insert on the picture link to the output (slot 0)",
+            ));
+        }
+        g.output
+            .ok_or_else(|| Error::invalid("the output has no picture link"))?
+    } else {
+        let d = g.node(dst).ok_or_else(|| no_node(dst))?;
+        if d.takes_keys() {
+            return Err(Error::invalid(format!(
+                "node {dst} takes keys: insert on a picture link"
+            )));
+        }
+        let link = *d
+            .inputs
+            .get(slot)
+            .ok_or_else(|| Error::invalid(format!("node {dst} has no input {slot}")))?;
+        link.ok_or_else(|| Error::invalid(format!("input {slot} of node {dst} has no link")))?
+    };
+    if in_link.key {
+        return Err(Error::invalid(
+            "that link carries a key: insert on a picture link",
+        ));
+    }
+    let before = g.clone();
+    let base = g.last();
+    let from_pos = if in_link.node == 0 {
+        [0.0, 0.0]
+    } else {
+        g.node(in_link.node).map_or([0.0, 0.0], |d| d.place)
+    };
+    let to_pos = if dst == 0 {
+        [from_pos[0] + 1.0, from_pos[1]]
+    } else {
+        g.node(dst)
+            .map_or([from_pos[0] + 1.0, from_pos[1]], |d| d.place)
+    };
+    let mid = [
+        (from_pos[0] + to_pos[0]) * 0.5,
+        (from_pos[1] + to_pos[1]) * 0.5,
+    ];
+    let left = (add.nodes.iter())
+        .map(|d| d.place[0])
+        .fold(f64::INFINITY, f64::min);
+    let top = (add.nodes.iter())
+        .map(|d| d.place[1])
+        .fold(f64::INFINITY, f64::min);
+    let moved = |v: Option<GradeLink>| match v {
+        Some(l) if l.node == 0 => Some(in_link),
+        Some(l) => Some(GradeLink {
+            node: l.node + base,
+            ..l
+        }),
+        None => None,
+    };
+    for d in &add.nodes {
+        let mut d = d.clone();
+        d.inputs = d.inputs.iter().map(|v| moved(*v)).collect();
+        d.key_from = moved(d.key_from);
+        d.place = [d.place[0] - left + mid[0], d.place[1] - top + mid[1]];
+        g.nodes.push(d);
+    }
+    let out = moved(add.output).or(Some(in_link));
+    if dst == 0 {
+        g.output = out;
+    } else if let Some(d) = g.node_mut(dst) {
+        d.inputs[slot] = out;
+    }
+    stamped(&before, g);
+    walked(g);
+    Ok(())
 }
 
 pub(super) fn appended(g: &mut Grade, add: &Grade) {
@@ -1982,10 +2141,10 @@ pub fn remove(p: &mut Project, of: &GradeOf, n: u32, extract: bool) -> Result<()
         }
         let d = g.node(n).ok_or_else(|| no_node(n))?;
         let input = match &d.tool {
-            GradeTool::Corrector(_) => d.inputs[0],
+            GradeTool::Corrector(_) | GradeTool::Compound { .. } => d.inputs[0],
             _ => {
                 return Err(Error::invalid(format!(
-                    "node {n} is a mixer: only a corrector comes out"
+                    "node {n} is a mixer: only a corrector or compound node comes out"
                 )));
             }
         };
@@ -2001,14 +2160,17 @@ pub fn remove(p: &mut Project, of: &GradeOf, n: u32, extract: bool) -> Result<()
 pub fn taken_out(g: &mut Grade, n: u32) -> Result<Vec<u32>> {
     let d = g.node(n).ok_or_else(|| no_node(n))?;
     let (input, corrector) = match &d.tool {
-        GradeTool::Corrector(_) => (d.inputs[0], true),
+        GradeTool::Corrector(_) | GradeTool::Compound { .. } => (d.inputs[0], true),
         _ => (None, false),
     };
     let mut fed = Vec::new();
     unkeyed(g, n);
     let picture = |v: &Option<GradeLink>| v.is_some_and(|l| l.leaves_picture_of(n));
     for (d, k) in g.nodes.iter_mut().zip(1..) {
-        let passes = matches!(d.tool, GradeTool::Corrector(_) | GradeTool::Splitter);
+        let passes = matches!(
+            d.tool,
+            GradeTool::Corrector(_) | GradeTool::Splitter | GradeTool::Compound { .. }
+        );
         let to = if passes { input } else { None };
         let joins = d.tool.takes_inputs() && corrector;
         for v in d.inputs.iter_mut().filter(|v| picture(v) && k != n) {
@@ -2210,6 +2372,23 @@ pub(super) fn preserved(
         out = out.with_layer(l, kept, frame);
     }
     Ok(out)
+}
+
+pub fn apply_layer(p: &mut Project, grade: &Grade, layer: usize, to: &[String]) -> Result<()> {
+    let layer = layer_checked(p, layer)?;
+    checked(grade)?;
+    let frame = p.frame_size();
+    let n = usize::from(p.settings.preserve_nodes);
+    let own = grade.layer(1, frame);
+    for id in to {
+        let of = GradeOf::Clip(id.clone(), layer);
+        let kept = match n {
+            0 => own.clone(),
+            n => preserved(&own, &stored(p, &of)?, (n, 1), frame)?,
+        };
+        store(p, &of, &kept)?;
+    }
+    Ok(())
 }
 
 pub fn apply(p: &mut Project, grade: &Grade, to: &[String]) -> Result<()> {
@@ -2496,10 +2675,10 @@ pub fn connect(
                     }
                 }
             }
-            GradeTool::Splitter => match input {
+            GradeTool::Splitter | GradeTool::Compound { .. } => match input {
                 None | Some(0) => d.inputs[0] = from,
                 Some(_) => {
-                    return Err(Error::invalid(format!("splitter {n} has one input, 0")));
+                    return Err(Error::invalid(format!("node {n} has one input, 0")));
                 }
             },
             GradeTool::Combiner => {

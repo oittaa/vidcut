@@ -184,10 +184,14 @@ pub fn checked(t: &Title) -> Result<Title> {
     if t.kind == TitleKind::Scroll && (spaced || styled) {
         return Err(Error::invalid(SCROLL_SPACED));
     }
+    if t.kind != TitleKind::Scroll && t.style.size_in_points {
+        return Err(Error::invalid("only a scroll takes size_in_points"));
+    }
     let s = &t.style;
     let style = TitleStyle {
         font: checked_font(s.font.as_deref(), "title")?,
         size: super::subtitles::checked_size(s.size, "title", Title::MOST_SIZE)?,
+        size_in_points: s.size_in_points,
         line_spacing: match s.line_spacing {
             Some(v) if Title::spacing_fits(v) => (v != 0.0).then_some(v),
             Some(_) => return Err(Error::invalid(SPACED)),
@@ -474,6 +478,8 @@ pub fn changed(old: &Title, change: &TitleChange) -> Title {
         t.zoom_y.clear();
         t.zoom_link = None;
         t.rotation_keys.clear();
+    } else {
+        t.style.size_in_points = false;
     }
     if let Some(a) = change.align {
         t.align = Some(a);

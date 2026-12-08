@@ -168,10 +168,13 @@ pub struct Glide {
 
 pub type LoudnessMeter = Arc<Mutex<vidcut_core::loudness::Meter>>;
 
+pub use crate::export::audio::StripMeter;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Levels {
     pub mix: Vec<f32>,
     pub lanes: Vec<Vec<f32>>,
+    pub strips: Vec<StripMeter>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -339,6 +342,7 @@ pub(crate) struct Level {
     pub frames: u64,
     pub mix: Vec<f32>,
     pub lanes: Vec<f32>,
+    pub strips: Vec<StripMeter>,
 }
 
 const LEVELS_KEPT: usize = 160;
@@ -1284,6 +1288,7 @@ impl Player {
         heard.peek()?;
         let mut mix = vec![0.0f32; ch];
         let mut lanes: Vec<Vec<f32>> = Vec::new();
+        let mut strips: Vec<StripMeter> = Vec::new();
         for l in heard {
             for (m, p) in mix.iter_mut().zip(&l.mix) {
                 *m = m.max(*p);
@@ -1296,8 +1301,14 @@ impl Player {
                     *a = a.max(*b);
                 }
             }
+            for m in &l.strips {
+                match strips.iter_mut().find(|s| s.id == m.id) {
+                    Some(slot) => slot.merge(m),
+                    None => strips.push(m.clone()),
+                }
+            }
         }
-        Some(Levels { mix, lanes })
+        Some(Levels { mix, lanes, strips })
     }
 
     pub fn status(&self) -> Status {

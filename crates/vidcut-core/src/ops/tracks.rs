@@ -222,6 +222,9 @@ pub struct TrackProps {
     pub pan_on: Option<bool>,
     pub format: Option<crate::model::TrackFormat>,
     pub effects_in: Option<bool>,
+    pub effects_order: Option<crate::model::EffectsOrder>,
+    pub trim_db: Option<f64>,
+    pub polarity: Option<bool>,
     pub inserts: Option<Vec<crate::model::Insert>>,
     pub automation_armed: Option<bool>,
     pub video_enabled: Option<bool>,
@@ -240,6 +243,11 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         && !crate::validate::FADER.contains(&v)
     {
         return Err(Error::invalid(format!("volume {v} dB outside -100..10 dB")));
+    }
+    if let Some(v) = props.trim_db
+        && !crate::validate::TRIM_DB.contains(&v)
+    {
+        return Err(Error::invalid(format!("trim {v} dB outside -18..24 dB")));
     }
     let pan = props.pan.map(crate::keyframes::clamped_pan).transpose()?;
     if let Some(Some(c)) = &props.color {
@@ -305,6 +313,9 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         || props.pan_on.is_some()
         || props.format.is_some()
         || props.effects_in.is_some()
+        || props.effects_order.is_some()
+        || props.trim_db.is_some()
+        || props.polarity.is_some()
         || props.inserts.is_some()
         || props.automation_armed.is_some()
         || props.monitor.is_some()
@@ -367,6 +378,15 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
     if let Some(on) = props.effects_in {
         t.effects_in = on;
     }
+    if let Some(order) = props.effects_order {
+        t.effects_order = order;
+    }
+    if let Some(v) = props.trim_db {
+        t.trim_db = v;
+    }
+    if let Some(on) = props.polarity {
+        t.polarity = on;
+    }
     if let Some(list) = &props.inserts {
         t.inserts.clone_from(list);
     }
@@ -413,4 +433,150 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TrackProps, set_track};
+    use crate::model::{EffectsOrder, InsertEffect, Project, Settings};
+    use crate::ops::{buses, inserts};
+    use crate::otio;
+
+    fn project() -> Project {
+        let mut p = Project::new(Settings::default());
+        crate::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        if p.track("A1").is_none() {
+            p.tracks.push(crate::model::Track::new(
+                "A1",
+                crate::model::TrackKind::Audio,
+            ));
+        }
+        p
+    }
+
+    #[test]
+    fn track_trim_accepts_bounds_and_refuses_out_of_range() {
+        let mut p = project();
+        assert!(
+            set_track(
+                &mut p,
+                "A1",
+                &TrackProps {
+                    trim_db: Some(-18.0),
+                    ..Default::default()
+                },
+            )
+            .is_ok()
+        );
+        assert!(
+            set_track(
+                &mut p,
+                "A1",
+                &TrackProps {
+                    trim_db: Some(24.0),
+                    ..Default::default()
+                },
+            )
+            .is_ok()
+        );
+        assert!(
+            set_track(
+                &mut p,
+                "A1",
+                &TrackProps {
+                    trim_db: Some(-18.1),
+                    ..Default::default()
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            set_track(
+                &mut p,
+                "A1",
+                &TrackProps {
+                    trim_db: Some(24.1),
+                    ..Default::default()
+                },
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn video_track_refuses_effects_order_trim_and_polarity() {
+        let mut p = project();
+        assert!(
+            set_track(
+                &mut p,
+                "V1",
+                &TrackProps {
+                    effects_order: Some(EffectsOrder::DyEqFx),
+                    ..Default::default()
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            set_track(
+                &mut p,
+                "V1",
+                &TrackProps {
+                    trim_db: Some(3.0),
+                    ..Default::default()
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            set_track(
+                &mut p,
+                "V1",
+                &TrackProps {
+                    polarity: Some(true),
+                    ..Default::default()
+                },
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn effects_order_trim_polarity_and_bus_inserts_round_trip_otio() {
+        let mut f = crate::test_support::Fixture::new(&[(4.0, true)]);
+        f.append("m1", 0, 50);
+        let mut p = f.editor.project().clone();
+        set_track(
+            &mut p,
+            "A1",
+            &TrackProps {
+                effects_order: Some(EffectsOrder::EqDyFx),
+                trim_db: Some(-6.0),
+                polarity: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        inserts::add(&mut p, "B1", InsertEffect::Reverb, None).unwrap();
+        buses::set(
+            &mut p,
+            "B1",
+            &buses::BusProps {
+                effects_order: Some(EffectsOrder::DyFxEq),
+                effects_in: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let doc = otio::export(&p, "test", None, otio::Locations::Absolute).unwrap();
+        let imported = otio::import(&doc, None).unwrap();
+        let a1 = imported.tracks.iter().find(|t| t.id == "A1").unwrap();
+        assert_eq!(a1.effects_order, EffectsOrder::EqDyFx);
+        assert_eq!(a1.trim_db, -6.0);
+        assert!(a1.polarity);
+        let b1 = &imported.buses.unwrap()[0];
+        assert_eq!(b1.effects_order, EffectsOrder::DyFxEq);
+        assert!(!b1.effects_in);
+        assert_eq!(b1.inserts.len(), 1);
+    }
 }

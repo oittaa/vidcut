@@ -45,17 +45,18 @@ flowchart TD
   - A preset's name is any text that is not empty. The file holds the name.
   - The file name is the preset's name when that name is short, lowercase ASCII and safe on each system (`user_preset_path`). Otherwise it is a digest of the name. Why: two names that differ only in case stay two files.
 - **Range:** the range given, else In to Out when both marks are set, else the whole timeline ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
-- **Plans:** `render::flatten` over the range. With `per_clip`, one `render::flatten_clip` for each clip.
-  - `render::flatten_clip` keeps the clip and its linked clips. A clip of a moving picture goes to the frame rate of its media: `Project::set_open_fps`, then `ops::conform::track`.
+- **Plans:** `render::flatten` over the range. With `per_clip`, one `render::flatten_clip_with` for each clip.
+  - `render::flatten_clip_with` takes `ClipExport`. With `source_resolution`, it calls `Project::set_open_size` with the media display size. With `timeline_effects`, it keeps overlapping adjustment clips, titles and generators on enabled tracks above the clip.
+  - A clip of a moving picture goes to the frame rate of its media: `Project::set_open_fps`, then `ops::conform::track`.
   - An interlaced clip goes to twice its frame rate, and the plan gets `RenderPlan.fields`. Thus each field is a frame ([gpu](gpu.md#deinterlacing-and-hdr)).
   - Before the conversion, the clips move back by the part of a frame before the first source frame. Thus the file starts on that frame, and the sound stays in sync.
   - `add_subtitles` converts the cues with `ops::conform::cue`. `subtitles_beside` takes the range of the clip on the timeline (`Output.range`), at the frame rate of the timeline. The record timecode of the file counts at the new frame rate.
-  - `clip_path` makes the path of each clip file from the File tab fields of `ExportParams`. `kept_levels` gives the folders of `source_levels`. `Track::number` gives the track in the folder of `separate_folders`.
+  - `clip_path` makes the path, separator and frame suffix of each clip file from `ExportParams`. `single_paths` does the same for a single-clip export. `expand_tags` expands `%` metadata tags in custom names and suffixes.
+  - `kept_levels` gives the folders of `source_levels`, and `preserved_path_preview` formats the GUI preview. `Track::number` gives the track in the folder of `separate_folders`.
   - The frame count is the source timecode of the clip's first frame: `Media::timecode_at` plus the source frame (`render::per_frame` and `render::shown_frame`). An image sequence numbers its frames from it.
-  - `check_clip_names` refuses these fields without `per_clip`, and a `subfolder` that leaves the output folder.
+  - `check_clip_names` refuses per-clip fields without `per_clip`, single-clip fields with `per_clip`, and a `subfolder` that leaves the output folder.
   - `chosen_clips` gives the clips of `clips` or of `clip_filter`. Only these clips render. Each needs `per_clip`.
   - `ops::clip_filter::met` gives the clips of the strip that meet a filter and have a frame in the range.
-  - `prepare` also refuses the combinations of rows whose names are not measured. Why: the order of the parts is then not known.
   - `render::flatten` works in stages. `planned_video` makes the pictures and `planned_audio` makes the sound.
   - `cuts_of` finds the frames where the picture changes. A `render::Span` is one track between two cuts. It gives the layers of that track and what they hide (`Drawn`).
   - `uncovered` removes the layers that a higher layer hides. It also removes the layers of a compound clip that a Smooth Cut draws as one picture.
@@ -207,12 +208,13 @@ The plan:
 - `Output::named` reads the name of the last frame file before the encode. Thus a name that the system refuses stops the export before the encode, and not at the move.
 - `Output::taken` reads the folder once. It checks only the files whose names end in a number of the export. Why: a check of each frame file costs one call to the system for each frame, on each `export.plan`.
 - For a Premultiplied TIFF, `FrameFiles` changes the ExtraSamples tag of each file to associated alpha ([gotchas](../gotchas.md#ffmpeg-encoding-and-muxing)).
-- `openexr::Writer` puts the timecode of the frame on the timeline and the frame rate (`frames_per_second`) in the header of each OpenEXR.
+- `set_timecode` writes the start timecode metadata into `mp4`, `mov` and `mkv` files when `Numbering` has `timecode` on and `can_mux_timecode` accepts the rate.
+- `openexr::Writer` writes the timeline timecode and the frame rate (`frames_per_second`) in each OpenEXR header. It omits the timecode when `Numbering` has `timecode` off.
   - `packed_timecode` packs the timecode, as two digits for each field.
   - The frame digits count at most 30 numbers in each second. Above 30 fps, 2, 3 or 4 frames in a row share one number. Why: Resolve writes this ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
   - Bit 15 marks the second frame only where 2 frames share a number.
 - The muxer is `null`. Why: FFmpeg's image muxer takes a pattern, and a percent sign in a folder name would break the pattern.
-- `ExportSettings::frame_file` makes each name. `ExportSettings::numbering` makes the `Numbering` of an output: the first number, and the frame on the timeline for the timecode.
+- `ExportSettings::numbered_file` and `ExportSettings::frame_file_with` make each frame name with its separator and suffix. `ExportSettings::numbering` makes the `Numbering` of an output.
 - `VideoSettings::image_bits` gives the depth from the profile. `ColorChoice` reports it.
 - `carries_hdr` is true for both, because their files hold the code values of the timeline. The FFmpeg encoders write no HDR tags and no HDR metadata.
 - OpenEXR planes are `R32Float` and use `fs_encode_float`. `encoded_rgb` does not clamp them when the transfer does not change. Thus a value above 1 stays in the file.
@@ -256,7 +258,7 @@ Notes:
   - The `quality` of output 1 goes in. The encoder of the additional output applies it.
   - With a `bitrate` on output 1, the quality and the bitrate are not set. Thus the codec gives its default quality.
   - Why: the measurements show the audio and the quality of output 1 in each output. They show no bit rate of output 1 in another output.
-- `written_twice` finds two outputs with the same path. It compares the paths part by part, in lowercase. Why: Windows and macOS do not see the case of a name, and Windows takes both / and \ between folders.
+- `written_twice_in` finds two outputs with the same path, including a single-clip `subfolder` on output 1. It compares the paths part by part, in lowercase. Why: Windows and macOS do not see the case of a name, and Windows takes both / and \ between folders.
   - `refuse_written_twice` refuses them in `render.add` and `render.update` (`queue::existing`), and in `export.start` (`session::export_media`).
   - `export.plan` gives only the note `written_twice`. Why: Add stays on, and the GUI shows the measured prompt at Add.
 - `prepare` puts the additional outputs in `Output::more`, as `export::More`.
@@ -570,8 +572,8 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - The inner tracks of a compound clip get the track that holds it as their `host` (`Inner`).
   - The strip of an inner track goes `into` the strip of its host. `render::strip_for` makes the strip of a host before the strips that go into it.
   - A piece is `silent` when a fader in its chain of hosts is at the bottom (`fader_silent`).
-  - `AudioMix::planned` mixes the lanes of each strip apart. The `Leveler` of the strip runs first (`Feed::levelled`), then its inserts (`Feed::inserted`).
-  - Then `Mixed::process` runs the `Dynamics`, the `Filter` and the pan on that mix.
+  - `AudioMix::planned` mixes the lanes of each strip apart. `Feed::levelled` runs the `Leveler`, and `Feed::pre_fx` applies Trim, Polarity and pre-FX stages.
+  - `Feed::inserted` runs the inserts, then `Mixed::run_stages` runs post-FX stages in `EffectsOrder`, and `Mixed::finish_pan` applies unrouted pan.
   - `Feed::pull` gives that mix before the fader, with the gain of the fader. `Feed::gather` and `AudioMix::mix` apply the gain.
   - A strip whose Compressor has a `Sidechain` gets a `SidechainMix` as its `key` (`render::sidechain_of`).
   - The `SidechainMix` holds the lanes and strips of the source track and of the tracks of its compound clips.
@@ -580,7 +582,7 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - The Dynamics of that first strip have no `key`. Thus its Compressor reads its own sound.
   - The `ducking` of the `SidechainMix` dips its lanes as the ducking of the source track does (`duck::planned`). `duck::hear` measures it with the ducking of the plan.
   - Why: the measured Source comes after the equalizer, the Dynamics and the Ducker of its track, and before its fader.
-  - `Mixed::process` reads the `SidechainMix` through an `AudioMix` of its own. `Dynamics::run_keyed` gives that mix only to the detector of the Compressor.
+  - `Mixed::run_stages` reads the `SidechainMix` through an `AudioMix` of its own. `Dynamics::run_keyed` gives that mix only to the detector of the Compressor.
   - The `SidechainMix` seeks with its strip (`Mixed::seek_key`).
   - A track inside a compound clip has its `Sidechain` off in the plan, as its ducking is.
   - The pan of a strip is the pan of its track as heard (`Track::heard_pan`). In a mix with no buses, `AudioMix::arrange` gives it to each lane of the strip too.
@@ -623,7 +625,10 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - An Adaptive track into a bus, by an output or by a send, is `Fed::adaptive`. Its channel k goes to the speaker k of the bus type (`speakers`) at 0 dB. Its other channels go nowhere.
   - Why not `placed`: the speakers of an Adaptive type are only the usual layout of its channels. The bus takes the channels by number.
   - `Feed::pans` gives the clip pan of each block from the lanes (`Lane::pan_at`), at the output sample of the strip (`Mixed::at`). Thus the look ahead of the leveler does not move the pan.
-  - `AudioMix::through_buses` adds the buses in the order of their outputs (`render::bus_order`). Each bus applies its fader and then adds its sound to its outputs, with `placed` at the fold of a bus.
+  - `AudioMix::through_buses` processes buses in topological order (`render::bus_order`) across outputs and bus sidechain edges.
+    - Each bus runs its inserts (`Inserted::process_slice`, including `Denoiser::process_slice`) and `Dynamics::bus` (`AudioMix::run_bus_dynamics`) in `EffectsOrder` before its fader.
+    - A bus sidechain reads the source bus after its fader. A Stereo source bus keys off channel 0 only (`Dynamics::run_keyed_with`).
+    - `AudioMix::read_metered` collects `StripMeter` peaks and `DynamicsMeter` gain reductions for `Levels::strips`.
   - `aimed` puts the pan of the bus (`BusMix`) into the matrix of each of its outputs, once, in `AudioMix::route`. The pan of a bus has no keyframes, so the mix of a block does not change.
     - A bus of two channels or more multiplies its left and right columns by the gains of its pan law. An output to a mono bus keeps its matrix.
     - A mono bus into a bus with L and R takes its gains from `mono_gains`, as a mono strip does.
@@ -671,7 +676,7 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
 - `Curve` gives the biquad stages of a clip equalizer and of a track equalizer (`equalizer::track`). `Filter` and `response_db` take either.
 - A track at the bottom of its fader (`fader_silent`) keeps its lanes, and its pieces are `silent`. `AudioMix` gives such a piece no sound.
   - Each lane names the timeline track at the top of its chain of hosts (`LaneTrack`). A fader preview of that track goes to all its lanes.
-  - `AudioMix` applies the preview one time, at the top strip, after the Dynamics and the equalizer of that strip (`Mixed::process`).
+  - `AudioMix` applies the preview one time, at the top strip, after the Dynamics and the equalizer of that strip (`Mixed::run_stages`).
   - Why: a fader preview ([playback](playback.md#sound)) can raise the lane with no new plan.
 - A clip with speed keyframes gives a sound piece for each section. A piece that plays on into the next section is `joined`.
   - `AudioMix` plays a run of joined pieces through one `Stretch`, with the speeds of all their sections (`Paced::mapped`).
@@ -728,7 +733,7 @@ Voice Isolation:
   - `Render::more` holds the additional outputs, and `Render::output_tab` the open tab. `more_tab` draws the rows of an additional output.
   - The plan on the page counts and lists the files of all outputs, with the additional outputs after their output.
   - The default type of ProRes, DNxHR, TIFF and OpenEXR comes from `VideoCodec::fixed_profile`, not from the plan. Why: the label stays the same while a plan runs or fails. The encoders use the same default (`VideoSettings::named_profile`).
-  - Before Add or Update Job, `start_render` checks the paths with `written_twice`. Two equal paths show the prompt `ask_duplicate_paths`, and nothing is sent.
+  - Before Add or Update Job, `start_render` checks the paths with `written_twice_in`. Two equal paths show the prompt `ask_duplicate_paths`, and nothing is sent.
   - The page shows `export.plan` as the params change, and the export as a shell command.
   - The range comes from the `RenderRange` of the open timeline. `in_out` sends `in..out`, with `start` or `end` in place of a mark that is not set.
   - `filtered` sends `in..out` too. Its pick sets the marks at the span of the clips that meet the filter (`ops::clip_filter::span`).
@@ -1832,7 +1837,9 @@ The draw:
     - The key holds an image as a `Tint` with an `Imaged`: Shading Mapping, Image Edges and Image Sampling.
     - The `Op::Text` of an element with an image reads the register of the node on its color image input. `Inking` marks these elements in `images`.
       - An image element with no node on its input takes the Solid type. Thus it draws in its Color.
-    - `softened` gives an image layer its colors before the blur. `fs_image_fill` reads the picture at the places in the layer.
+    - With `softness_on_fill` on, `softened` gives an image layer its colors before the blur. `fs_image_fill` reads the picture at the places in the layer.
+    - With `softness_on_fill` off and softness above 0, `unmasked_image` writes picture places across the blur reach.
+    - `softened` then blurs only the sharp alpha, and `fs_soft_over` multiplies the sharp fill by that alpha.
       - Pixel blends four pixels. None takes the nearest pixel. Area takes the mean of a grid of blends over a box.
       - The box has the sides of the picture. It holds the picture under the pixel: the steps to the next pixel across and down.
       - The grid has at most `IMAGE_AREA_MOST` blends on each side.

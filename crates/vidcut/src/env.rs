@@ -31,6 +31,7 @@ type Memo<T> = Mutex<Lru<MeasureKey, Arc<T>, MEMOS_KEPT>>;
 #[derive(Debug, Default)]
 struct Memos {
     levels: Memo<AudioLevels>,
+    smart_switch: Memo<SoundEnvelope>,
     pictures: Memo<PictureStats>,
     voices: Memo<VoiceActivity>,
     subjects: Memo<Detections>,
@@ -545,6 +546,25 @@ impl Env for AvEnv {
             || vidcut_av::analysis::audio_levels(&media.path, stream, FINE_LEVELS_PER_SECOND),
             AudioLevels::to_bytes,
             AudioLevels::from_bytes,
+        )
+    }
+
+    fn smart_switch_envelope(
+        &self,
+        media: &Media,
+        stream: u32,
+        better: bool,
+    ) -> Result<Arc<SoundEnvelope>> {
+        let tag = match better {
+            true => format!("smartswitch-better-{stream}"),
+            false => format!("smartswitch-fast-{stream}"),
+        };
+        measured(
+            &self.memos.smart_switch,
+            analysis_file(media, &tag),
+            || vidcut_av::smart_switch::angle_activity(&media.path, stream, better),
+            |e| SoundEnvelope::list_to_bytes(std::slice::from_ref(e)),
+            |b| SoundEnvelope::list_from_bytes(b).and_then(|mut v| v.pop()),
         )
     }
 

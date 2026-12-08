@@ -1723,6 +1723,7 @@ fn kind(tool: &GradeTool) -> &'static str {
         GradeTool::Splitter => "Splitter",
         GradeTool::Combiner => "Combiner",
         GradeTool::Matte(_) => "Matte",
+        GradeTool::Compound { .. } => "Compound",
     }
 }
 
@@ -1739,8 +1740,13 @@ fn place_at(whole: &Grade, layer: usize) -> ShotPlace {
     }
 }
 
-fn shot_of(shots: &NodeShots, n: u32, at: ShotPlace) -> Shot {
-    let n = at.stand_in.unwrap_or(at.start + n);
+fn shot_node(g: &Grade, n: u32, at: ShotPlace) -> u32 {
+    at.stand_in
+        .unwrap_or_else(|| at.start + g.stacked_node(1, n))
+}
+
+fn shot_of(shots: &NodeShots, g: &Grade, n: u32, at: ShotPlace) -> Shot {
+    let n = shot_node(g, n, at);
     let cell = shots.cells.iter().find(|(k, ..)| *k == n);
     Shot {
         picture: cell.and_then(|&(_, uv, size)| Some((shots.texture?, uv, size))),
@@ -1790,7 +1796,7 @@ fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
                     key_input(KEY_PORT, "Key Input".into()),
                 ],
                 vec![outlet(0, "RGB Output"), outlet(KEY_PORT, "Key Output")],
-                shots.map(|(s, at)| shot_of(s, n, at)),
+                shots.map(|(s, at)| shot_of(s, g, n, at)),
             ),
             GradeTool::KeyMixer { .. } => (
                 kind(&d.tool).to_string(),
@@ -1827,6 +1833,12 @@ fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
                     .collect(),
                 None,
             ),
+            GradeTool::Compound { .. } => (
+                kind(&d.tool).to_string(),
+                vec![input(0, "RGB Input".into())],
+                vec![outlet(0, "RGB Output")],
+                None,
+            ),
             tool => (
                 kind(tool).to_string(),
                 (0..d.inputs.len())
@@ -1845,8 +1857,8 @@ fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
             label,
             place: d.place,
             faded: !d.on,
-            switch: !d.tool.is_mixer(),
-            drops: !d.tool.is_mixer(),
+            switch: matches!(d.tool, GradeTool::Corrector(_) | GradeTool::Compound { .. }),
+            drops: matches!(d.tool, GradeTool::Corrector(_) | GradeTool::Compound { .. }),
             note,
             badges: badges(d),
             locked: Some(d.locked),
@@ -2016,7 +2028,7 @@ fn grade_links(g: &Grade, of: &GradeOf, l: &Link<Port>) -> Vec<Value> {
         match (tool, key) {
             (GradeTool::Matte(_), _) => None,
             (GradeTool::Corrector(_), true) => Some(Some(KEY_PORT)),
-            (GradeTool::Corrector(_), false) => Some(Some(0)),
+            (GradeTool::Corrector(_) | GradeTool::Compound { .. }, false) => Some(Some(0)),
             (GradeTool::KeyMixer { .. }, true) => Some(None),
             (GradeTool::KeyMixer { .. }, false) | (_, true) => None,
             (_, false) => Some(None),
@@ -2087,7 +2099,10 @@ fn node_menu(
         let reset = egui::Button::new("Reset Node Grade");
         pick(ui, true, reset, NodeAct::Reset);
     }
-    let own = matches!(d.tool, GradeTool::Corrector(_) | GradeTool::Matte(_));
+    let own = matches!(
+        d.tool,
+        GradeTool::Corrector(_) | GradeTool::Matte(_) | GradeTool::Compound { .. }
+    );
     if !own {
         add_menu(ui, (d, shared, keys), &mut pick);
     }
@@ -2155,6 +2170,23 @@ fn node_menu(
         GradeTool::Splitter | GradeTool::Combiner => {
             let lock = egui::Button::selectable(d.locked, "Lock Node");
             pick(ui, true, lock, NodeAct::Lock);
+            pick(ui, true, delete(), NodeAct::Delete);
+            return;
+        }
+        GradeTool::Compound { .. } => {
+            pick(ui, true, egui::Button::new("Node Label"), NodeAct::Label);
+            let lock = egui::Button::selectable(d.locked, "Lock Node");
+            pick(ui, true, lock, NodeAct::Lock);
+            add_menu(ui, (d, shared, keys), &mut pick);
+            let off = egui::Button::selectable(!d.on, "Disable Node");
+            pick(ui, true, off, NodeAct::Toggle);
+            let free = d.inputs.iter().all(Option::is_none);
+            pick(
+                ui,
+                !free,
+                egui::Button::new("Extract Node"),
+                NodeAct::Extract,
+            );
             pick(ui, true, delete(), NodeAct::Delete);
             return;
         }
@@ -4055,6 +4087,15 @@ impl Workspace {
             }
             ui.close();
         }
+        let ripple_group = self.ripple_group_params().filter(|_| page);
+        let button = egui::Button::new("Ripple Node Changes to Current Group");
+        if ui.add_enabled(ripple_group.is_some(), button).clicked() {
+            if let Some(params) = ripple_group {
+                self.send("grade.ripple", params);
+                self.effects_page.ripple_base = None;
+            }
+            ui.close();
+        }
         let append = self.append_node_params().filter(|_| page);
         let button = egui::Button::new("Append Node to Selected Clips");
         if ui.add_enabled(append.is_some(), button).clicked() {
@@ -4077,6 +4118,7 @@ impl Workspace {
         let n = g.and_then(|g| self.current_grade_node(g));
         let current = g.zip(n).and_then(|(g, n)| g.node(n));
         let corrector = current.filter(|d| !d.tool.is_mixer());
+        let serial = current.filter(|d| !d.tool.is_mixer() || d.tool.compound().is_some());
         let can = |item: NodesItem| match item {
             NodesItem::Key(Action::PreviousNode | Action::NextNode) => {
                 g.is_some_and(|g| correctors(g).next().is_some())
@@ -4094,9 +4136,9 @@ impl Workspace {
             NodesItem::Act(NodeAct::Add(_)) => corrector.is_some(),
             NodesItem::Key(Action::SwitchAllNodes) => g.is_some_and(|g| !g.nodes.is_empty()),
             NodesItem::Key(Action::ExtractNode) => {
-                corrector.is_some_and(|d| d.inputs.iter().any(Option::is_some))
+                serial.is_some_and(|d| d.inputs.iter().any(Option::is_some))
             }
-            NodesItem::Act(NodeAct::Label) => corrector.is_some(),
+            NodesItem::Act(NodeAct::Label) => serial.is_some(),
             NodesItem::Key(_) | NodesItem::Act(_) => current.is_some(),
         };
         let mut picked = None;
@@ -4207,6 +4249,23 @@ impl Workspace {
             .collect();
         (!clips.is_empty()).then(
             || json!({ "clip": clip, "layer": layer, "node": n, "before": before, "clips": clips }),
+        )
+    }
+
+    fn ripple_group_params(&self) -> Option<Value> {
+        let (of, _, g) = self.grade_shown()?;
+        let GradeOf::Clip(clip, layer) = &of else {
+            return None;
+        };
+        let n = self.current_grade_node(&g)?;
+        let ((at, node), before) = self.effects_page.ripple_base.as_ref()?;
+        if *at != of || *node != n {
+            return None;
+        }
+        let p = self.project()?;
+        let peers = vidcut_core::ops::color_groups::peers(p, clip).ok()?;
+        (!peers.is_empty()).then(
+            || json!({ "clip": clip, "layer": layer, "node": n, "before": before, "group": true }),
         )
     }
 
@@ -4507,18 +4566,21 @@ impl Workspace {
             return;
         };
         self.settle_grade(&of, &g);
-        let corrector = self
-            .current_grade_node(&g)
-            .filter(|n| g.corrector(*n).is_some());
-        for (action, act) in [
-            (Action::ExtractNode, NodeAct::Extract),
-            (Action::ResetNodeGrade, NodeAct::Reset),
-        ] {
-            if let Some(n) = corrector
-                && struck(action)
-            {
-                self.grade_node_act(&of, &g, (act, n));
-            }
+        let current = self.current_grade_node(&g);
+        let corrector = current.filter(|n| g.corrector(*n).is_some());
+        let extractable = current.filter(|n| {
+            g.node(*n)
+                .is_some_and(|d| !d.tool.is_mixer() || d.tool.compound().is_some())
+        });
+        if let Some(n) = extractable
+            && struck(Action::ExtractNode)
+        {
+            self.grade_node_act(&of, &g, (NodeAct::Extract, n));
+        }
+        if let Some(n) = corrector
+            && struck(Action::ResetNodeGrade)
+        {
+            self.grade_node_act(&of, &g, (NodeAct::Reset, n));
         }
         if let Some(n) = corrector
             && struck(Action::AutoColor)
@@ -5023,6 +5085,12 @@ impl Workspace {
         if let Some(d) = done.dropped {
             self.grade_dropped(&of, d);
         }
+        if let Some(drop) = done.still_drop {
+            let target = drop
+                .target
+                .and_then(|(to, slot)| to_number(to).map(|n| (n, slot)));
+            self.append_still_at(&drop.still, target, drop.compound);
+        }
         if let Some(Port::Node(n)) = done.pointed {
             self.effects_page.pick_grade(vec![n], false);
         }
@@ -5203,5 +5271,83 @@ mod tests {
         });
         c.hue_vs_hue = vec![[0.0, 10.0]];
         assert_eq!(corrector_badges(&c), (true, true, true, true));
+    }
+
+    #[test]
+    fn shot_node_accounts_for_preceding_compound_node() {
+        let frame = [1920.0, 1080.0];
+        let mut inner = Grade::usual(frame);
+        inner.nodes.push(GradeNode::corrector(
+            Some(GradeLink::picture(1)),
+            [200.0, 0.0],
+            frame,
+        ));
+        inner.output = Some(GradeLink::picture(2));
+        let mut layer = Grade::usual(frame);
+        layer.nodes[0].tool = GradeTool::Compound {
+            grade: Box::new(inner),
+        };
+        layer.nodes.push(GradeNode::corrector(
+            Some(GradeLink::picture(1)),
+            [200.0, 0.0],
+            frame,
+        ));
+        layer.output = Some(GradeLink::picture(2));
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 0,
+                    stand_in: None,
+                },
+            ),
+            3
+        );
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 4,
+                    stand_in: None,
+                },
+            ),
+            7
+        );
+        layer.nodes[0].on = false;
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 0,
+                    stand_in: None,
+                },
+            ),
+            1
+        );
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 4,
+                    stand_in: None,
+                },
+            ),
+            5
+        );
+        assert_eq!(
+            shot_node(
+                &layer,
+                2,
+                ShotPlace {
+                    start: 4,
+                    stand_in: Some(9),
+                },
+            ),
+            9
+        );
     }
 }

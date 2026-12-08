@@ -46,6 +46,7 @@ mod reverb;
 pub mod route;
 pub mod salience;
 pub mod screen;
+pub mod smart_switch;
 pub(crate) mod sound_header;
 pub mod speech_api;
 pub mod stabilize;

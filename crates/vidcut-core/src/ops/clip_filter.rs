@@ -253,7 +253,20 @@ fn clip_grades(picture: Option<&Picture>) -> impl Iterator<Item = &Grade> {
 }
 
 fn active_nodes(g: &Grade) -> impl Iterator<Item = &GradeNode> {
-    g.nodes.iter().chain(g.layers.iter().flat_map(|l| &l.nodes))
+    let mut out = Vec::new();
+    let mut stack = vec![g];
+    while let Some(cur) = stack.pop() {
+        for layer in cur.layers.iter().rev() {
+            stack.push(layer);
+        }
+        for d in &cur.nodes {
+            out.push(d);
+            if let Some(inner) = d.tool.compound() {
+                stack.push(inner);
+            }
+        }
+    }
+    out.into_iter()
 }
 
 fn clip_bin<'a>(p: &'a Project, c: &'a Clip) -> Option<&'a str> {

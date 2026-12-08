@@ -47,6 +47,7 @@
     - Else it goes on the lowest subtitle track whose control is on.
     - When no control is on, a new subtitle track takes it.
     - A pasted cue trims a cue that it partly covers. vidcut applies the whole rule of Add New.
+  - The end of the timeline counts every subtitle cue, on shown and hidden tracks.
   - Details: D56, D57, D78, D79.
 - **Keyframes:**
   - A cue acts as a picture as large as the frame. It takes the Transform, Crop and Composite keyframes of a clip (§8.15, D75), without an anchor point, flips, Dynamic Zoom, composite mode or effects.
@@ -112,6 +113,8 @@
   - File > Export Subtitle, or Export Subtitle on a subtitle track header, writes a track as SRT or WebVTT.
   - On the Deliver page, a render can write each selected track as a file beside it (IMSC1, DFXP, SRT, WebVTT).
   - A render can also burn in the shown track, or embed it.
+  - An Entire Timeline render runs to the end of the timeline, including trailing subtitle cues, whether their track is enabled or disabled.
+  - The trailing gap renders as black video and silence.
   - Resolve leaves the subtitle tracks out of its OpenTimelineIO, FCPXML, FCP 7 XML, EDL and CSV exports.
   - A subtitle file in an OpenTimelineIO file makes the import of Resolve fail.
   - vidcut: an OpenTimelineIO export writes an SRT beside it for each subtitle track with cues.

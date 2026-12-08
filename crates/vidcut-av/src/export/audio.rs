@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use vidcut_core::automation::Curve;
-use vidcut_core::dynamics::Dynamics;
+use vidcut_core::dynamics::{Dynamics, DynamicsMeter};
 use vidcut_core::equalizer::Filter;
 use vidcut_core::leveler::Leveler;
 use vidcut_core::model::{
-    AudioPlugin, ClipCompressor, ElasticWave, Equalizer, Insert, TrackDynamics, TrackEqualizer,
-    TrackFormat,
+    AudioPlugin, ClipCompressor, EffectsOrder, ElasticWave, Equalizer, Insert, StripStage,
+    TrackDynamics, TrackEqualizer, TrackFormat,
 };
 use vidcut_core::render::{
     AudioPiece, BusMix, Dip, Ducking, Fade, Heard, PanLaw, RenderPlan, SidechainMix, Strip,
@@ -209,7 +209,7 @@ pub fn unheard_reverbs(plan: &RenderPlan) -> Vec<&str> {
             }
         }
     }
-    (plan.audio.iter().zip(wide).zip(inserted))
+    let mut out: Vec<&str> = (plan.audio.iter().zip(wide).zip(inserted))
         .flat_map(|((lane, w), r)| lane.iter().map(move |piece| (piece, w, r)))
         .filter_map(|(piece, wide, inserted)| match piece {
             AudioPiece::Source { media, reverb, .. } if inserted || (wide && reverb.is_some()) => {
@@ -217,7 +217,15 @@ pub fn unheard_reverbs(plan: &RenderPlan) -> Vec<&str> {
             }
             _ => None,
         })
-        .collect()
+        .collect();
+    for b in &plan.buses {
+        if b.format.channels() > vidcut_core::reverb::MOST_CHANNELS
+            && b.inserts.iter().any(|i| matches!(i, Insert::Reverb(_)))
+        {
+            out.push(b.id.as_str());
+        }
+    }
+    out
 }
 
 fn bits(mask: u64) -> Vec<u64> {
@@ -1870,9 +1878,88 @@ impl Inserted {
             _ => false,
         }
     }
+
+    fn process_slice(&mut self, samples: &mut [f32]) {
+        match self.run.as_mut() {
+            Some(Fx::Denoise(d)) => d.process_slice(samples),
+            Some(Fx::Reverb(r, _)) => r.run(samples),
+            Some(Fx::Plugin(p)) => p.process(samples),
+            None => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StripMeter {
+    pub id: String,
+    pub input: f32,
+    pub output: f32,
+    pub gr_db: [f32; 3],
+    pub sidechain: f32,
+    pub post_fader: f32,
+    pub post_fader_left: f32,
+}
+
+impl StripMeter {
+    pub fn merge(&mut self, other: &Self) {
+        self.input = self.input.max(other.input);
+        self.output = self.output.max(other.output);
+        for (a, b) in self.gr_db.iter_mut().zip(other.gr_db) {
+            *a = a.min(b);
+        }
+        self.sidechain = self.sidechain.max(other.sidechain);
+        self.post_fader = self.post_fader.max(other.post_fader);
+        self.post_fader_left = self.post_fader_left.max(other.post_fader_left);
+    }
+}
+
+pub struct Metered {
+    pub samples: Vec<f32>,
+    pub lanes: Vec<f32>,
+    pub strips: Vec<StripMeter>,
+}
+
+fn trim_of(strip: &Strip) -> f32 {
+    let g = decibels(strip.trim_db);
+    if strip.polarity { -g } else { g }
+}
+
+fn split_at_fx(order: EffectsOrder) -> (&'static [StripStage], &'static [StripStage]) {
+    match order {
+        EffectsOrder::FxDyEq => (&[], &[StripStage::Dy, StripStage::Eq]),
+        EffectsOrder::FxEqDy => (&[], &[StripStage::Eq, StripStage::Dy]),
+        EffectsOrder::DyEqFx => (&[StripStage::Dy, StripStage::Eq], &[]),
+        EffectsOrder::DyFxEq => (&[StripStage::Dy], &[StripStage::Eq]),
+        EffectsOrder::EqDyFx => (&[StripStage::Eq, StripStage::Dy], &[]),
+        EffectsOrder::EqFxDy => (&[StripStage::Eq], &[StripStage::Dy]),
+    }
+}
+
+fn peak_all(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0f32, |a, s| a.max(s.abs()))
+}
+
+fn peak_channel(samples: &[f32], channels: usize, channel: usize) -> f32 {
+    let ch = channels.max(1);
+    if channel >= ch {
+        return 0.0;
+    }
+    samples
+        .iter()
+        .skip(channel)
+        .step_by(ch)
+        .fold(0.0f32, |a, s| a.max(s.abs()))
+}
+
+fn merge_dynamics_meter(dst: &mut DynamicsMeter, src: DynamicsMeter) {
+    for (a, b) in dst.gr_db.iter_mut().zip(src.gr_db) {
+        *a = a.min(b);
+    }
+    dst.key_peak = dst.key_peak.max(src.key_peak);
 }
 
 struct Mixed {
+    track: Option<String>,
     lanes: Vec<usize>,
     into: Option<usize>,
     outputs: Vec<Fed>,
@@ -1884,6 +1971,8 @@ struct Mixed {
     at: i64,
     top: usize,
     leveler: Option<Leveler>,
+    effects_order: EffectsOrder,
+    trim: f32,
     inserts: Vec<Inserted>,
     dynamics: Option<(TrackDynamics, Dynamics)>,
     key: Option<(SidechainMix, AudioMix)>,
@@ -1897,12 +1986,17 @@ struct Mixed {
     pan_curve: Option<Curve>,
     mute: Option<Curve>,
     adc: bool,
+    last_in_peak: f32,
+    last_out_peak: f32,
+    last_meter: DynamicsMeter,
+    last_pre_fader: f32,
 }
 
 impl Mixed {
     fn of(bus: &Strip, rate: u32, mask: u64, declick: i64) -> Self {
         let channels = mask.count_ones() as u16;
         Self {
+            track: bus.track.clone(),
             lanes: bus.lanes.clone(),
             into: bus.into,
             outputs: Vec::new(),
@@ -1914,6 +2008,8 @@ impl Mixed {
             at: 0,
             top: 0,
             leveler: bus.leveler.map(|l| Leveler::track(l, rate, channels)),
+            effects_order: bus.effects_order,
+            trim: trim_of(bus),
             inserts: (bus.inserts.iter())
                 .map(|i| Inserted::new(i.clone(), rate, channels, bus.adc))
                 .collect(),
@@ -1938,6 +2034,10 @@ impl Mixed {
             pan_curve: bus.pan_curve.clone(),
             mute: bus.mute.clone(),
             adc: bus.adc,
+            last_in_peak: 0.0,
+            last_out_peak: 0.0,
+            last_meter: DynamicsMeter::default(),
+            last_pre_fader: 0.0,
         }
     }
 
@@ -1982,6 +2082,7 @@ impl Mixed {
         self.mask == mask
             && self.lanes == bus.lanes
             && self.into == bus.into
+            && self.effects_order == bus.effects_order
             && self.leveler.as_ref().map(Leveler::settings) == bus.leveler
             && self.inserts.len() == bus.inserts.len()
             && self
@@ -2021,24 +2122,52 @@ impl Mixed {
         if let Some(filter) = self.filter.as_mut() {
             filter.clear();
         }
+        self.reset_meter();
     }
 
-    fn process(&mut self, sum: &mut [f32]) -> Result<()> {
-        let key = match self.key.as_mut() {
-            Some((_, key)) => Some(key.read_slice(sum.len() / self.channels)?),
-            None => None,
-        };
-        if let Some((_, dynamics)) = self.dynamics.as_mut() {
-            dynamics.run_keyed(sum, key);
+    fn reset_meter(&mut self) {
+        self.last_in_peak = 0.0;
+        self.last_out_peak = 0.0;
+        self.last_meter = DynamicsMeter::default();
+        self.last_pre_fader = 0.0;
+    }
+
+    fn run_stages(&mut self, sum: &mut [f32], stages: &[StripStage]) -> Result<()> {
+        for &stage in stages {
+            match stage {
+                StripStage::Fx => {}
+                StripStage::Dy => {
+                    let key = match self.key.as_mut() {
+                        Some((_, key)) => Some(key.read_slice(sum.len() / self.channels.max(1))?),
+                        None => None,
+                    };
+                    if let Some((_, dynamics)) = self.dynamics.as_mut() {
+                        self.last_in_peak = self.last_in_peak.max(peak_all(sum));
+                        dynamics.run_keyed(sum, key);
+                        self.last_out_peak = self.last_out_peak.max(peak_all(sum));
+                        merge_dynamics_meter(&mut self.last_meter, dynamics.take_meter());
+                    } else {
+                        let peak = peak_all(sum);
+                        self.last_in_peak = self.last_in_peak.max(peak);
+                        self.last_out_peak = self.last_out_peak.max(peak);
+                    }
+                }
+                StripStage::Eq => {
+                    if let Some(filter) = self.filter.as_mut() {
+                        filter.run(sum);
+                    }
+                }
+            }
         }
-        if let Some(filter) = self.filter.as_mut() {
-            filter.run(sum);
-        }
+        Ok(())
+    }
+
+    fn finish_pan(&mut self, sum: &mut [f32]) {
+        self.last_pre_fader = peak_all(sum);
         let (left, right) = self.law.track_gains(self.pan);
         if !self.routed && self.channels >= 2 && (left, right) != (1.0, 1.0) {
             pan_sides(sum, self.mask, (left, right));
         }
-        Ok(())
     }
 }
 
@@ -2204,6 +2333,16 @@ impl Feed<'_> {
         }
     }
 
+    fn pre_fx(&mut self, b: usize, n: usize, out: &mut Vec<f32>) -> Result<()> {
+        let start = out.len();
+        self.levelled(b, n, out)?;
+        let slice = &mut out[start..];
+        let trim = self.strips[b].trim;
+        scale(slice, trim);
+        let (before, _) = split_at_fx(self.strips[b].effects_order);
+        self.strips[b].run_stages(slice, before)
+    }
+
     fn inserted(
         &mut self,
         b: usize,
@@ -2212,7 +2351,7 @@ impl Feed<'_> {
         out: &mut Vec<f32>,
     ) -> Result<()> {
         let Some((last, rest)) = fx.split_last_mut() else {
-            return self.levelled(b, n, out);
+            return self.pre_fx(b, n, out);
         };
         match last.run.as_mut() {
             Some(Fx::Denoise(d)) => d.read(n, out, |hop, part| self.inserted(b, rest, hop, part)),
@@ -2232,12 +2371,18 @@ impl Feed<'_> {
         let mut pans = std::mem::take(&mut self.scratch[b].pans);
         self.fill_pans(b, n, &mut pans);
         self.strips[b].at += n as i64;
+        self.strips[b].reset_meter();
         let mut sum = std::mem::take(&mut self.scratch[b].sum);
         sum.clear();
         let mut inserts = std::mem::take(&mut self.strips[b].inserts);
         let read = self.inserted(b, &mut inserts, n, &mut sum);
         self.strips[b].inserts = inserts;
-        let processed = read.and_then(|()| self.strips[b].process(&mut sum));
+        let (_, after) = split_at_fx(self.strips[b].effects_order);
+        let processed = read.and_then(|()| {
+            self.strips[b].run_stages(&mut sum, after)?;
+            self.strips[b].finish_pan(&mut sum);
+            Ok(())
+        });
         self.scratch[b].sum = sum;
         self.scratch[b].pans = pans;
         processed?;
@@ -2255,11 +2400,91 @@ fn decibels(db: f64) -> f32 {
 }
 
 struct Routed {
+    id: String,
+    format: TrackFormat,
     mask: u64,
     channels: usize,
     silent: bool,
     gain: f32,
     outputs: Vec<(usize, Option<Vec<f32>>)>,
+    effects_order: EffectsOrder,
+    inserts: Vec<Inserted>,
+    dynamics: Option<(TrackDynamics, Dynamics)>,
+    key: Option<(SidechainMix, AudioMix)>,
+    key_bus: Option<usize>,
+    last_in_peak: f32,
+    last_out_peak: f32,
+    last_meter: DynamicsMeter,
+    last_post_fader: f32,
+    last_post_fader_left: f32,
+}
+
+impl Routed {
+    fn of(b: &BusMix, rate: u32, mask: u64, declick: i64, index: usize, count: usize) -> Self {
+        let channels = mask.count_ones() as u16;
+        Self {
+            id: b.id.clone(),
+            format: b.format,
+            mask,
+            channels: usize::from(channels),
+            silent: b.silent,
+            gain: if b.silent { 0.0 } else { decibels(b.gain_db) },
+            outputs: Vec::new(),
+            effects_order: b.effects_order,
+            inserts: (b.inserts.iter())
+                .map(|i| Inserted::new(i.clone(), rate, channels, true))
+                .collect(),
+            dynamics: b.dynamics.clone().map(|d| {
+                let run = Dynamics::bus(&d, rate, channels);
+                (d, run)
+            }),
+            key: b
+                .key
+                .as_ref()
+                .map(|k| (k.clone(), AudioMix::keyed(k, rate, channels, declick))),
+            key_bus: b.key_bus.filter(|&src| src < count && src != index),
+            last_in_peak: 0.0,
+            last_out_peak: 0.0,
+            last_meter: DynamicsMeter::default(),
+            last_post_fader: 0.0,
+            last_post_fader_left: 0.0,
+        }
+    }
+
+    fn same(&self, b: &BusMix, mask: u64) -> bool {
+        self.id == b.id
+            && self.format == b.format
+            && self.mask == mask
+            && self.effects_order == b.effects_order
+            && self.inserts.len() == b.inserts.len()
+            && self
+                .inserts
+                .iter()
+                .zip(&b.inserts)
+                .all(|(old, new)| old.can_update(new))
+            && self.dynamics.as_ref().map(|d| &d.0) == b.dynamics.as_ref()
+            && self.key.as_ref().map(|k| &k.0) == b.key.as_ref()
+    }
+
+    fn seek_key(&mut self, sample: i64) {
+        if let Some((_, key)) = self.key.as_mut() {
+            key.seek(sample);
+        }
+    }
+
+    fn clear(&mut self, rate: u32) {
+        for i in &mut self.inserts {
+            i.restart();
+        }
+        if let Some((settings, dynamics)) = self.dynamics.as_mut() {
+            *dynamics = Dynamics::bus(settings, rate, self.channels as u16);
+        }
+        self.last_in_peak = 0.0;
+        self.last_out_peak = 0.0;
+        self.last_meter = DynamicsMeter::default();
+        self.last_post_fader = 0.0;
+        self.last_post_fader_left = 0.0;
+    }
 }
 
 struct Extra {
@@ -2334,7 +2559,7 @@ impl AudioMix {
         let mut left = plan.fps.frame_to_sample(plan.lead, self.rate);
         while left > 0 {
             let n = left.min(LEAD_READ);
-            self.mix(n as usize, None)?;
+            self.mix(n as usize, None, None)?;
             left -= n;
         }
         Ok(())
@@ -2347,15 +2572,23 @@ impl AudioMix {
 
     fn route(&mut self, buses: &[BusMix], out: usize) {
         let mix = channel_layout(self.channels).bits();
-        self.buses = (buses.iter())
-            .map(|b| {
+        let mut old = std::mem::take(&mut self.buses);
+        self.buses = (buses.iter().enumerate())
+            .map(|(k, b)| {
                 let mask = mask_of(b.format);
-                Routed {
-                    mask,
-                    channels: mask.count_ones() as usize,
-                    silent: b.silent,
-                    gain: if b.silent { 0.0 } else { decibels(b.gain_db) },
-                    outputs: Vec::new(),
+                match old.iter().position(|r| r.same(b, mask)) {
+                    Some(i) => {
+                        let mut kept = old.swap_remove(i);
+                        for (ins, next) in kept.inserts.iter_mut().zip(&b.inserts) {
+                            ins.update(next);
+                        }
+                        kept.silent = b.silent;
+                        kept.gain = if b.silent { 0.0 } else { decibels(b.gain_db) };
+                        kept.key_bus = b.key_bus.filter(|&src| src < buses.len() && src != k);
+                        kept.outputs.clear();
+                        kept
+                    }
+                    None => Routed::of(b, self.rate, mask, self.declick, k, buses.len()),
                 }
             })
             .collect();
@@ -2368,9 +2601,18 @@ impl AudioMix {
                 })
                 .collect();
         }
-        let targets: Vec<Vec<usize>> = (self.buses.iter())
+        let mut targets: Vec<Vec<usize>> = (self.buses.iter())
             .map(|b| b.outputs.iter().map(|o| o.0).collect())
             .collect();
+        for (k, b) in self.buses.iter().enumerate() {
+            if let Some(src) = b.key_bus
+                && src < targets.len()
+                && src != k
+                && !targets[src].contains(&k)
+            {
+                targets[src].push(k);
+            }
+        }
         self.order = vidcut_core::render::bus_order(&targets)
             .unwrap_or_else(|| (0..self.buses.len()).collect());
         self.out = if out < self.buses.len() { out } else { 0 };
@@ -2409,38 +2651,89 @@ impl AudioMix {
         }
     }
 
-    fn through_buses(&mut self, n: usize) {
+    fn run_bus_dynamics(&mut self, k: usize, n: usize, sum: &mut [f32]) -> Result<()> {
+        let in_peak = peak_all(sum);
+        let key_bus = self.buses[k]
+            .key_bus
+            .filter(|&src| src < self.buses.len() && src != k);
+        if self.buses[k].dynamics.is_some() {
+            let (out_peak, meter) = if let Some(src) = key_bus {
+                let src_ch = self.buses[src].channels;
+                let left_only = self.buses[src].format == TrackFormat::Stereo;
+                let src_sum = &self.scratch.sums[src];
+                let (_, dynamics) = self.buses[k].dynamics.as_mut().expect("checked above");
+                dynamics.run_keyed_with(sum, Some((src_sum, src_ch, left_only)));
+                (peak_all(sum), dynamics.take_meter())
+            } else {
+                let ch = self.buses[k].channels;
+                let key = match self.buses[k].key.as_mut() {
+                    Some((_, key)) => Some(key.read_slice(n)?.to_vec()),
+                    None => None,
+                };
+                let (_, dynamics) = self.buses[k].dynamics.as_mut().expect("checked above");
+                dynamics.run_keyed_with(sum, key.as_deref().map(|s| (s, ch, false)));
+                (peak_all(sum), dynamics.take_meter())
+            };
+            self.buses[k].last_in_peak = in_peak;
+            self.buses[k].last_out_peak = out_peak;
+            self.buses[k].last_meter = meter;
+        } else {
+            self.buses[k].last_in_peak = in_peak;
+            self.buses[k].last_out_peak = in_peak;
+            self.buses[k].last_meter = DynamicsMeter::default();
+        }
+        Ok(())
+    }
+
+    fn through_buses(&mut self, n: usize) -> Result<()> {
         let ch = usize::from(self.channels);
-        let out = &self.buses[self.out];
+        let out_ch = self.buses[self.out].channels;
         add_converted(
             &self.scratch.unrouted,
             ch,
             &mut self.scratch.sums[self.out],
-            out.channels,
+            out_ch,
             self.from_mix.as_deref(),
         );
-        for &k in &self.order {
-            let mut sum = std::mem::take(&mut self.scratch.sums[k]);
-            let bus = &self.buses[k];
-            scale(&mut sum, bus.gain);
-            for (t, m) in &bus.outputs {
-                let into = self.buses[*t].channels;
-                add_converted(
-                    &sum,
-                    bus.channels,
-                    &mut self.scratch.sums[*t],
-                    into,
-                    m.as_deref(),
-                );
+        let order = std::mem::take(&mut self.order);
+        let res = (|| -> Result<()> {
+            for &k in &order {
+                let mut sum = std::mem::take(&mut self.scratch.sums[k]);
+                let fx_first = self.buses[k].effects_order.fx_before_dy();
+                if fx_first {
+                    for ins in &mut self.buses[k].inserts {
+                        ins.process_slice(&mut sum);
+                    }
+                    self.run_bus_dynamics(k, n, &mut sum)?;
+                } else {
+                    self.run_bus_dynamics(k, n, &mut sum)?;
+                    for ins in &mut self.buses[k].inserts {
+                        ins.process_slice(&mut sum);
+                    }
+                }
+                let gain = self.buses[k].gain;
+                scale(&mut sum, gain);
+                self.buses[k].last_post_fader = peak_all(&sum);
+                self.buses[k].last_post_fader_left = peak_channel(&sum, self.buses[k].channels, 0);
+                let bus_ch = self.buses[k].channels;
+                for i in 0..self.buses[k].outputs.len() {
+                    let t = self.buses[k].outputs[i].0;
+                    let into = self.buses[t].channels;
+                    let m = self.buses[k].outputs[i].1.as_deref();
+                    add_converted(&sum, bus_ch, &mut self.scratch.sums[t], into, m);
+                }
+                self.scratch.sums[k] = sum;
             }
-            self.scratch.sums[k] = sum;
-        }
+            Ok(())
+        })();
+        self.order = order;
+        res?;
         let tracks = &mut self.scratch.tracks;
         tracks[0].clear();
         tracks[0].resize(self.scratch.unrouted.len(), 0.0);
         add_converted(
             &self.scratch.sums[self.out],
-            out.channels,
+            out_ch,
             &mut tracks[0],
             ch,
             self.to_mix.as_deref(),
@@ -2459,6 +2752,7 @@ impl AudioMix {
                 );
             }
         }
+        Ok(())
     }
 
     fn arrange(&mut self, strips: &[Strip], buses: &[BusMix], out: usize) {
@@ -2476,6 +2770,8 @@ impl AudioMix {
                         for (ins, next) in kept.inserts.iter_mut().zip(&b.inserts) {
                             ins.update(next);
                         }
+                        kept.track.clone_from(&b.track);
+                        kept.trim = trim_of(b);
                         kept.gain = decibels(b.gain_db);
                         kept.pan = b.pan;
                         kept.law = b.law;
@@ -2545,6 +2841,9 @@ impl AudioMix {
         for bus in &mut self.strips {
             bus.clear(self.rate);
         }
+        for bus in &mut self.buses {
+            bus.clear(self.rate);
+        }
     }
 
     fn duck(&mut self, ducking: &[Ducking]) {
@@ -2604,6 +2903,9 @@ impl AudioMix {
             bus.seek_key(sample);
             bus.at = sample;
         }
+        for bus in &mut self.buses {
+            bus.seek_key(sample);
+        }
         self.clear_strips();
     }
 
@@ -2613,6 +2915,15 @@ impl AudioMix {
         }
         for s in &mut self.strips {
             for ins in &mut s.inserts {
+                if let Some(Fx::Plugin(p)) = ins.run.as_mut()
+                    && let Some(msg) = p.take_warning()
+                {
+                    return Some(msg);
+                }
+            }
+        }
+        for b in &mut self.buses {
+            for ins in &mut b.inserts {
                 if let Some(Fx::Plugin(p)) = ins.run.as_mut()
                     && let Some(msg) = p.take_warning()
                 {
@@ -2660,6 +2971,9 @@ impl AudioMix {
             bus.seek_key(sample);
             bus.at = sample;
         }
+        for bus in &mut self.buses {
+            bus.seek_key(sample);
+        }
         if at != Some(sample) {
             self.clear_strips();
         }
@@ -2668,7 +2982,12 @@ impl AudioMix {
         }
     }
 
-    fn mix(&mut self, n: usize, mut peaks: Option<&mut [f32]>) -> Result<()> {
+    fn mix(
+        &mut self,
+        n: usize,
+        mut peaks: Option<&mut [f32]>,
+        meters: Option<&mut Vec<StripMeter>>,
+    ) -> Result<()> {
         let ch = usize::from(self.channels);
         let mask = channel_layout(self.channels).bits();
         let out_len = n * ch;
@@ -2782,7 +3101,7 @@ impl AudioMix {
                 track.resize(n * usize::from(e.channels), 0.0);
             }
         } else {
-            self.through_buses(n);
+            self.through_buses(n)?;
         }
         if let Some(peaks) = peaks {
             for bus in &self.strips {
@@ -2790,6 +3109,33 @@ impl AudioMix {
                 for &lane in &bus.lanes {
                     peaks[lane * ch..(lane + 1) * ch].copy_from_slice(top);
                 }
+            }
+        }
+        if let Some(meters) = meters {
+            meters.clear();
+            for s in &self.strips {
+                if let Some(id) = &s.track {
+                    meters.push(StripMeter {
+                        id: id.clone(),
+                        input: s.last_in_peak,
+                        output: s.last_out_peak,
+                        gr_db: s.last_meter.gr_db,
+                        sidechain: s.last_meter.key_peak,
+                        post_fader: s.last_pre_fader,
+                        post_fader_left: s.last_pre_fader,
+                    });
+                }
+            }
+            for b in &self.buses {
+                meters.push(StripMeter {
+                    id: b.id.clone(),
+                    input: b.last_in_peak,
+                    output: b.last_out_peak,
+                    gr_db: b.last_meter.gr_db,
+                    sidechain: b.last_meter.key_peak,
+                    post_fader: b.last_post_fader,
+                    post_fader_left: b.last_post_fader_left,
+                });
             }
         }
         let gains = std::iter::once(self.gain).chain(self.extras.iter().map(|e| e.gain));
@@ -2800,23 +3146,28 @@ impl AudioMix {
     }
 
     fn read_slice(&mut self, n: usize) -> Result<&[f32]> {
-        self.mix(n, None)?;
+        self.mix(n, None, None)?;
         Ok(&self.scratch.tracks[0])
     }
 
-    pub fn read_metered(&mut self, n: usize) -> Result<(Vec<f32>, Vec<f32>)> {
+    pub fn read_metered(&mut self, n: usize) -> Result<Metered> {
         let mut peaks = vec![0.0f32; self.lanes.len() * usize::from(self.channels)];
-        self.mix(n, Some(&mut peaks))?;
-        Ok((self.scratch.tracks[0].clone(), peaks))
+        let mut strips = Vec::new();
+        self.mix(n, Some(&mut peaks), Some(&mut strips))?;
+        Ok(Metered {
+            samples: self.scratch.tracks[0].clone(),
+            lanes: peaks,
+            strips,
+        })
     }
 
     pub fn read(&mut self, n: usize) -> Result<Vec<f32>> {
-        self.mix(n, None)?;
+        self.mix(n, None, None)?;
         Ok(self.scratch.tracks[0].clone())
     }
 
     pub fn read_tracks(&mut self, n: usize) -> Result<Vec<Vec<f32>>> {
-        self.mix(n, None)?;
+        self.mix(n, None, None)?;
         Ok(self.scratch.tracks.clone())
     }
 }
@@ -2904,6 +3255,7 @@ mod tests {
             ..base
         };
         let strip = Strip {
+            track: None,
             lanes: vec![0],
             into: None,
             leveler: None,
@@ -2911,6 +3263,9 @@ mod tests {
             dynamics: Some(dynamics),
             key: Some(SidechainMix::of_lanes(vec![vec![piece(&key)]])),
             equalizer: None,
+            effects_order: Default::default(),
+            trim_db: 0.0,
+            polarity: false,
             pan: 0.0,
             law: PanLaw::Stereo,
             gain_db: 0.0,
@@ -2931,6 +3286,7 @@ mod tests {
 
     fn routed(format: TrackFormat, outputs: Vec<usize>) -> Strip {
         Strip {
+            track: None,
             lanes: vec![0],
             into: None,
             leveler: None,
@@ -2938,6 +3294,9 @@ mod tests {
             dynamics: None,
             key: None,
             equalizer: None,
+            effects_order: Default::default(),
+            trim_db: 0.0,
+            polarity: false,
             pan: 0.0,
             law: PanLaw::of(format),
             gain_db: 0.0,
@@ -2960,6 +3319,11 @@ mod tests {
             silent,
             outputs,
             pan: 0.0,
+            inserts: Vec::new(),
+            effects_order: Default::default(),
+            dynamics: None,
+            key: None,
+            key_bus: None,
         }
     }
 
@@ -3203,6 +3567,7 @@ mod tests {
             }))
             .unwrap();
             let strip = Strip {
+                track: None,
                 lanes: vec![0],
                 into: None,
                 leveler: None,
@@ -3216,6 +3581,9 @@ mod tests {
                 dynamics: None,
                 key: None,
                 equalizer: None,
+                effects_order: Default::default(),
+                trim_db: 0.0,
+                polarity: false,
                 pan: 0.0,
                 law: PanLaw::Stereo,
                 gain_db: 0.0,
@@ -3266,6 +3634,7 @@ mod tests {
         }
         std::fs::write(&src, b).unwrap();
         let strip = Strip {
+            track: None,
             lanes: vec![0],
             into: None,
             leveler: None,
@@ -3273,6 +3642,9 @@ mod tests {
             dynamics: None,
             key: None,
             equalizer: None,
+            effects_order: Default::default(),
+            trim_db: 0.0,
+            polarity: false,
             pan: 0.0,
             law: PanLaw::Stereo,
             gain_db: 0.0,
@@ -3336,24 +3708,8 @@ mod tests {
         }
         std::fs::write(&src, b).unwrap();
         let strip = Strip {
-            lanes: vec![0],
-            into: None,
-            leveler: None,
-            inserts: Vec::new(),
-            dynamics: None,
-            key: None,
-            equalizer: None,
-            pan: 0.0,
-            law: PanLaw::Stereo,
-            gain_db: 0.0,
-            format: Some(TrackFormat::Stereo),
-            outputs: vec![],
-            sends: vec![],
-            muted: false,
-            fader: None,
-            pan_curve: None,
-            mute: None,
             adc: false,
+            ..routed(TrackFormat::Stereo, vec![])
         };
         let mut mix = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0).bused(&[strip]);
         let mut plugin = crate::plugins::HostedPlugin::test_delay(64, 2);
@@ -3389,6 +3745,7 @@ mod tests {
         wav(&mono, 1, 0.25);
         wav(&stereo, 2, 0.5);
         let mk_strip = |lane: usize, format: TrackFormat, pan: f64| Strip {
+            track: None,
             lanes: vec![lane],
             into: None,
             leveler: None,
@@ -3396,6 +3753,9 @@ mod tests {
             dynamics: None,
             key: None,
             equalizer: None,
+            effects_order: Default::default(),
+            trim_db: 0.0,
+            polarity: false,
             pan,
             law: PanLaw::Stereo,
             gain_db: 0.0,
@@ -3428,5 +3788,238 @@ mod tests {
             got[1].extend_from_slice(&part[1]);
         }
         assert_eq!(got, whole);
+    }
+
+    fn wav_lr(path: &Path, left: f32, right: f32) {
+        let data = RATE * 2 * 2;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&RATE.to_le_bytes());
+        b.extend_from_slice(&(RATE * 4).to_le_bytes());
+        b.extend_from_slice(&4u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data.to_le_bytes());
+        let l = ((left * 32768.0) as i16).to_le_bytes();
+        let r = ((right * 32768.0) as i16).to_le_bytes();
+        for _ in 0..RATE {
+            b.extend_from_slice(&l);
+            b.extend_from_slice(&r);
+        }
+        std::fs::write(path, b).unwrap();
+    }
+
+    #[test]
+    fn track_trim_inverts_polarity_and_scales_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("t.wav");
+        wav(&src, 2, 0.25);
+        let strip = Strip {
+            trim_db: 6.0,
+            polarity: true,
+            ..routed(TrackFormat::Stereo, vec![0])
+        };
+        let buses = [bus(TrackFormat::Stereo, 0.0, false, vec![])];
+        assert_eq!(last_frame(&src, strip, &buses, 0), [-0.4988, -0.4988]);
+    }
+
+    #[test]
+    fn effects_order_runs_eq_before_or_after_dynamics() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("t.wav");
+        wav(&src, 2, 0.25);
+        let base = vidcut_core::dynamics::first();
+        let dynamics = TrackDynamics {
+            compressor: Compressor {
+                on: true,
+                threshold_db: -20.0,
+                ratio: 4.0,
+                ..base.compressor
+            },
+            ..base
+        };
+        let mut eq = vidcut_core::equalizer::track::first();
+        eq.gain_db = -12.0;
+        let buses = [bus(TrackFormat::Stereo, 0.0, false, vec![])];
+        let dy_then_eq = Strip {
+            dynamics: Some(dynamics.clone()),
+            equalizer: Some(eq.clone()),
+            effects_order: vidcut_core::model::EffectsOrder::FxDyEq,
+            ..routed(TrackFormat::Stereo, vec![0])
+        };
+        let eq_then_dy = Strip {
+            dynamics: Some(dynamics),
+            equalizer: Some(eq),
+            effects_order: vidcut_core::model::EffectsOrder::EqDyFx,
+            ..routed(TrackFormat::Stereo, vec![0])
+        };
+        assert_eq!(last_frame(&src, dy_then_eq, &buses, 0), [0.0316, 0.0316]);
+        assert_eq!(last_frame(&src, eq_then_dy, &buses, 0), [0.0628, 0.0628]);
+    }
+
+    #[test]
+    fn bus_dynamics_compresses_before_bus_fader() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("t.wav");
+        wav(&src, 2, 0.25);
+        let base = vidcut_core::dynamics::first();
+        let dynamics = TrackDynamics {
+            compressor: Compressor {
+                on: true,
+                threshold_db: -20.0,
+                ratio: 4.0,
+                ..base.compressor
+            },
+            ..base
+        };
+        let buses = [BusMix {
+            id: "B1".into(),
+            dynamics: Some(dynamics),
+            ..bus(TrackFormat::Stereo, -6.0, false, vec![])
+        }];
+        let heard = last_frame(&src, routed(TrackFormat::Stereo, vec![0]), &buses, 0);
+        assert_eq!(heard, [0.063, 0.063]);
+    }
+
+    #[test]
+    fn stereo_bus_sidechain_ignores_right_channel_and_keys_on_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.wav");
+        let key_r = dir.path().join("key_r.wav");
+        let key_l = dir.path().join("key_l.wav");
+        wav(&target, 2, 0.25);
+        wav_lr(&key_r, 0.0, 0.5);
+        wav_lr(&key_l, 0.5, 0.0);
+        let base = vidcut_core::dynamics::first();
+        let dynamics = TrackDynamics {
+            compressor: Compressor {
+                on: true,
+                threshold_db: -30.0,
+                ratio: 4.0,
+                ..base.compressor
+            },
+            ..base
+        };
+        let run_case = |key_path: &Path| {
+            let s0 = routed(TrackFormat::Stereo, vec![0]);
+            let s1 = Strip {
+                lanes: vec![1],
+                ..routed(TrackFormat::Stereo, vec![1])
+            };
+            let buses = [
+                BusMix {
+                    id: "B1".into(),
+                    dynamics: Some(dynamics.clone()),
+                    key_bus: Some(1),
+                    ..bus(TrackFormat::Stereo, 0.0, false, vec![])
+                },
+                BusMix {
+                    id: "B2".into(),
+                    ..bus(TrackFormat::Stereo, 0.0, false, vec![])
+                },
+            ];
+            let mut mix = AudioMix::new(&[vec![piece(&target)], vec![piece(key_path)]], RATE, 2, 0);
+            mix.arrange(&[s0, s1], &buses, 0);
+            let out = mix.read(RATE as usize).unwrap();
+            (out[out.len() - 1] * 10_000.0).round() / 10_000.0
+        };
+        assert_eq!(run_case(&key_r), 0.25);
+        assert_eq!(run_case(&key_l), 0.0315);
+    }
+
+    #[test]
+    fn muted_source_bus_gives_no_sidechain_compression() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.wav");
+        let key = dir.path().join("key.wav");
+        wav(&target, 2, 0.25);
+        wav(&key, 2, 0.5);
+        let base = vidcut_core::dynamics::first();
+        let dynamics = TrackDynamics {
+            compressor: Compressor {
+                on: true,
+                threshold_db: -30.0,
+                ratio: 4.0,
+                ..base.compressor
+            },
+            ..base
+        };
+        let s0 = routed(TrackFormat::Stereo, vec![0]);
+        let s1 = Strip {
+            lanes: vec![1],
+            ..routed(TrackFormat::Stereo, vec![1])
+        };
+        let buses = [
+            BusMix {
+                id: "B1".into(),
+                dynamics: Some(dynamics),
+                key_bus: Some(1),
+                ..bus(TrackFormat::Stereo, 0.0, false, vec![])
+            },
+            BusMix {
+                id: "B2".into(),
+                ..bus(TrackFormat::Stereo, 0.0, true, vec![])
+            },
+        ];
+        let mut mix = AudioMix::new(&[vec![piece(&target)], vec![piece(&key)]], RATE, 2, 0);
+        mix.arrange(&[s0, s1], &buses, 0);
+        let out = mix.read(RATE as usize).unwrap();
+        assert_eq!((out[out.len() - 1] * 10_000.0).round() / 10_000.0, 0.25);
+    }
+
+    #[test]
+    fn read_metered_reports_strip_gain_reduction_and_sidechain_peak() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.wav");
+        let key = dir.path().join("key.wav");
+        wav(&target, 2, 0.25);
+        wav(&key, 1, 0.5);
+        let base = vidcut_core::dynamics::first();
+        let dynamics = TrackDynamics {
+            compressor: Compressor {
+                on: true,
+                threshold_db: -30.0,
+                ratio: 4.0,
+                ..base.compressor
+            },
+            ..base
+        };
+        let strip = Strip {
+            track: Some("A1".into()),
+            dynamics: Some(dynamics),
+            key: Some(SidechainMix::of_lanes(vec![vec![piece(&key)]])),
+            ..routed(TrackFormat::Stereo, vec![])
+        };
+        let mut mix = AudioMix::new(&[vec![piece(&target)]], RATE, 2, 0).bused(&[strip]);
+        let metered = mix.read_metered(RATE as usize).unwrap();
+        let a1 = metered.strips.iter().find(|s| s.id == "A1").unwrap();
+        assert_eq!((f64::from(a1.gr_db[1]) * 10.0).round() / 10.0, -18.0);
+        assert_eq!(a1.sidechain, 0.5);
+    }
+
+    #[test]
+    fn bypassed_track_dynamics_meter_reads_at_dy_stage_before_post_dy_eq() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.wav");
+        wav(&target, 2, 0.25);
+        let mut eq = vidcut_core::equalizer::track::first();
+        eq.gain_db = -12.0;
+        let strip = Strip {
+            track: Some("A1".into()),
+            effects_order: vidcut_core::model::EffectsOrder::FxDyEq,
+            dynamics: None,
+            equalizer: Some(eq),
+            ..routed(TrackFormat::Stereo, vec![])
+        };
+        let mut mix = AudioMix::new(&[vec![piece(&target)]], RATE, 2, 0).bused(&[strip]);
+        let metered = mix.read_metered(RATE as usize).unwrap();
+        let a1 = metered.strips.iter().find(|s| s.id == "A1").unwrap();
+        assert_eq!((a1.input * 100.0).round() / 100.0, 0.25);
+        assert_eq!((a1.output * 100.0).round() / 100.0, 0.25);
     }
 }

@@ -255,6 +255,8 @@
     - vidcut takes such a letter from the same fonts in the same order, where they are installed. Then it uses the fonts of the system for the script of the letter.
       - For a letter in none of the listed fonts, vidcut does not give the font of Resolve ([todo](../todo/titles.md)).
       - Subtitles and Text+ take their missing letters from the same fonts.
+    - A title whose own font is not installed draws Tahoma.
+      - vidcut draws Tahoma where it is installed, and the usual sans-serif font otherwise.
     - A family name can name one face of a variable font:
       - The name of a face draws that face. Examples are "Cascadia Code Light", "Sitka Text Semibold" and "Segoe UI Variable Display Light".
       - A name has 31 letters at most. "Segoe UI Variable Small Semibol" draws its face, and the full name of 32 letters draws Tahoma.
@@ -547,8 +549,9 @@
     - A `size` of 100 in points draws an em of 133 pixels, and 101 draws 135.
     - The points in the `font` have no effect. 8.25, 12 and 30 give the same picture.
     - Resolve's own Scroll writes a size in pixels. A font picked in the Inspector writes a size in points ([gotchas](../gotchas.md#resolves-renders)).
-  - vidcut writes a size in pixels. It reads a size in points as its em in pixels. 100 in points comes in as 133.
-    - For a Scroll with a size in points, vidcut gives the line distance and the start from the em, as for a size in pixels.
+    - A Scroll with a size in points keeps the same line distance and travel as pixel mode for that size.
+    - At frame -1, the top of its first line's em box sits at the bottom edge, half an em box below pixel mode.
+  - vidcut keeps `size_in_points` in the style and in OTIO files, and draws both units the same way.
   - vidcut reads the generators that it draws (§8.17). It carries the other generators.
   - Resolve writes Text+ as a `MissingReference`, and loses it itself.
   - vidcut reads Text+ as a clip with no media (D40).

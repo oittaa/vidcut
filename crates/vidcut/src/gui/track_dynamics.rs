@@ -1,14 +1,20 @@
 use std::time::Instant;
 
-use eframe::egui::{self, Pos2, Rect, Sense, Shape, Stroke, vec2};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
+    pos2, vec2,
+};
+use egui_phosphor::regular::{PLUS, X};
 use serde::Serialize;
 use serde_json::{Value, json};
 use vidcut_core::compressor::{HOLD_MS, RELEASE_MS};
 use vidcut_core::dynamics::{
     self, EXPANDER_ATTACK_MS, EXPANDER_RATIO, EXPANDER_THRESHOLD_DB, LIMITER_ATTACK_MS,
-    LIMITER_THRESHOLD_DB, MAKEUP_DB, RANGE_DB, steady_db,
+    LIMITER_THRESHOLD_DB, MAKEUP_DB, RANGE_DB, steady_db_kind,
 };
-use vidcut_core::model::{Project, Sidechain, Track, TrackDynamics};
+use vidcut_core::model::{
+    Bus, DynamicsUserPreset, Project, Sidechain, Track, TrackDynamics, TrackFormat,
+};
 
 use super::compressor::{compressor_rows, value_row, value_row_if};
 use super::dialog;
@@ -17,14 +23,27 @@ use super::theme;
 use super::timeline::tools::landing;
 use super::workspace::{Workspace, dim};
 
-const WIDTH: f32 = 760.0;
+const WIDTH: f32 = 800.0;
 const GRAPH_SIZE: f32 = 150.0;
+const METER_STRIP_W: f32 = 132.0;
 const FLOOR_DB: f64 = -60.0;
+const METER_FLOOR_DB: f32 = -50.0;
 
 #[derive(Debug, Clone, Default)]
 pub struct TrackDynamicsUi {
     open: Option<String>,
     draft: Option<Draft<TrackDynamics>>,
+    users: Vec<DynamicsUserPreset>,
+    save_prompt: Option<(String, bool)>,
+    confirm_replace: Option<(String, TrackDynamics)>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct MeterView {
+    input: f32,
+    output: f32,
+    gr_db: [f32; 3],
+    sidechain: f32,
 }
 
 fn fields(from: &impl Serialize, to: &impl Serialize) -> Option<Value> {
@@ -38,17 +57,16 @@ fn fields(from: &impl Serialize, to: &impl Serialize) -> Option<Value> {
     (!set.is_empty()).then_some(Value::Object(set))
 }
 
-fn change(from: &TrackDynamics, to: &TrackDynamics) -> Option<Value> {
+fn change(from: &TrackDynamics, to: &TrackDynamics, bus: bool) -> Option<Value> {
     let mut set = json!({ "on": to.on });
-    let modules = [
-        ("expander", fields(&from.expander, &to.expander)),
-        ("compressor", fields(&from.compressor, &to.compressor)),
-        ("limiter", fields(&from.limiter, &to.limiter)),
-    ];
-    for (name, changed) in modules {
-        if let Some(changed) = changed {
-            set[name] = changed;
-        }
+    if !bus && let Some(changed) = fields(&from.expander, &to.expander) {
+        set["expander"] = changed;
+    }
+    if let Some(changed) = fields(&from.compressor, &to.compressor) {
+        set["compressor"] = changed;
+    }
+    if let Some(changed) = fields(&from.limiter, &to.limiter) {
+        set["limiter"] = changed;
     }
     if from.makeup_db != to.makeup_db {
         set["makeup_db"] = json!(to.makeup_db);
@@ -60,7 +78,7 @@ fn change(from: &TrackDynamics, to: &TrackDynamics) -> Option<Value> {
     (from != to).then_some(set)
 }
 
-fn plot(ui: &egui::Ui, rect: Rect, d: &TrackDynamics) {
+fn plot(ui: &egui::Ui, rect: Rect, d: &TrackDynamics, bus: bool) {
     let c = theme::colors();
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
@@ -81,12 +99,151 @@ fn plot(ui: &egui::Ui, rect: Rect, d: &TrackDynamics) {
     let points = (0..=steps)
         .map(|i| {
             let input = FLOOR_DB - FLOOR_DB * i as f64 / steps as f64;
-            let output = if d.on { steady_db(d, input) } else { input };
+            let output = if d.on {
+                steady_db_kind(d, input, bus)
+            } else {
+                input
+            };
             at(input, output)
         })
         .collect();
-    let color = if d.heard() { c.selection } else { c.text_dim };
+    let heard = if bus { d.bus_heard() } else { d.heard() };
+    let color = if heard { c.selection } else { c.text_dim };
     painter.add(Shape::line(points, Stroke::new(1.0, color)));
+}
+
+fn linear_to_pos50(level: f32) -> f32 {
+    if level <= 0.0 {
+        return 0.0;
+    }
+    let db = 20.0 * level.log10();
+    ((db - METER_FLOOR_DB) / -METER_FLOOR_DB).clamp(0.0, 1.0)
+}
+
+fn paint_level_bar(painter: &egui::Painter, rect: Rect, level: f32, enabled: bool) {
+    let bg = if enabled {
+        theme::colors().panel_dark
+    } else {
+        Color32::from_gray(30)
+    };
+    painter.rect_filled(rect, CornerRadius::same(2), bg);
+    if enabled && level > 0.0 {
+        let pos = linear_to_pos50(level);
+        let h = rect.height();
+        let y = |p: f32| rect.bottom() - p * h;
+        let top = y(pos);
+        let yellow = ((-12.0 - METER_FLOOR_DB) / -METER_FLOOR_DB).clamp(0.0, 1.0);
+        let red = ((-3.0 - METER_FLOOR_DB) / -METER_FLOOR_DB).clamp(0.0, 1.0);
+        for (from, to, color) in [
+            (0.0, yellow, Color32::from_rgb(70, 190, 90)),
+            (yellow, red, Color32::from_rgb(220, 200, 60)),
+            (red, 1.0, Color32::from_rgb(225, 70, 60)),
+        ] {
+            let (a, b) = (y(to).max(top), y(from));
+            if a < b {
+                painter.rect_filled(
+                    Rect::from_x_y_ranges(rect.x_range(), a..=b),
+                    CornerRadius::ZERO,
+                    color,
+                );
+            }
+        }
+    }
+    let stroke_color = if enabled {
+        Color32::from_white_alpha(28)
+    } else {
+        Color32::from_white_alpha(12)
+    };
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(2),
+        Stroke::new(1.0, stroke_color),
+        StrokeKind::Inside,
+    );
+}
+
+fn paint_gr_bar(painter: &egui::Painter, rect: Rect, gr_db: f32, enabled: bool) {
+    let bg = if enabled {
+        theme::colors().panel_dark
+    } else {
+        Color32::from_gray(30)
+    };
+    painter.rect_filled(rect, CornerRadius::same(2), bg);
+    if enabled && gr_db < 0.0 {
+        let frac = (-gr_db / -METER_FLOOR_DB).clamp(0.0, 1.0);
+        let bottom = rect.top() + frac * rect.height();
+        if bottom > rect.top() {
+            painter.rect_filled(
+                Rect::from_x_y_ranges(rect.x_range(), rect.top()..=bottom),
+                CornerRadius::ZERO,
+                Color32::from_rgb(70, 150, 235),
+            );
+        }
+    }
+    let stroke_color = if enabled {
+        Color32::from_white_alpha(28)
+    } else {
+        Color32::from_white_alpha(12)
+    };
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(2),
+        Stroke::new(1.0, stroke_color),
+        StrokeKind::Inside,
+    );
+}
+
+fn paint_meters(ui: &egui::Ui, rect: Rect, meters: MeterView, bus: bool, has_source: bool) {
+    let painter = ui.painter_at(rect);
+    let label_h = 14.0;
+    let bar_top = rect.top() + 2.0;
+    let bar_bottom = (rect.bottom() - label_h).max(bar_top + 10.0);
+    let scale_w = 22.0;
+    let font = FontId::proportional(9.5);
+    let dim_color = theme::colors().text_dim;
+    painter.text(
+        pos2(rect.left() + scale_w - 2.0, bar_top),
+        Align2::RIGHT_TOP,
+        "0",
+        font.clone(),
+        dim_color,
+    );
+    painter.text(
+        pos2(rect.left() + scale_w - 2.0, bar_bottom),
+        Align2::RIGHT_BOTTOM,
+        "-50",
+        font.clone(),
+        dim_color,
+    );
+    let labels = ["In", "E", "C", "L", "Out", "SC"];
+    let count = labels.len();
+    let avail = (rect.width() - scale_w - 4.0).max(30.0);
+    let gap = 4.0;
+    let bar_w = ((avail - gap * (count - 1) as f32) / count as f32).max(6.0);
+    for (i, label) in labels.iter().enumerate() {
+        let x = rect.left() + scale_w + 2.0 + i as f32 * (bar_w + gap);
+        let bar = Rect::from_min_max(pos2(x, bar_top), pos2(x + bar_w, bar_bottom));
+        match i {
+            0 => paint_level_bar(&painter, bar, meters.input, true),
+            1 => paint_gr_bar(&painter, bar, meters.gr_db[0], !bus),
+            2 => paint_gr_bar(&painter, bar, meters.gr_db[1], true),
+            3 => paint_gr_bar(&painter, bar, meters.gr_db[2], true),
+            4 => paint_level_bar(&painter, bar, meters.output, true),
+            _ => paint_level_bar(&painter, bar, meters.sidechain, has_source),
+        }
+        let color = if (i == 1 && bus) || (i == 5 && !has_source) {
+            Color32::from_gray(85)
+        } else {
+            dim_color
+        };
+        painter.text(
+            pos2(bar.center().x, rect.bottom()),
+            Align2::CENTER_BOTTOM,
+            *label,
+            font.clone(),
+            color,
+        );
+    }
 }
 
 fn module_switch(ui: &mut egui::Ui, on: &mut bool) {
@@ -96,78 +253,100 @@ fn module_switch(ui: &mut egui::Ui, on: &mut bool) {
     });
 }
 
-fn expander_column(ui: &mut egui::Ui, d: &mut TrackDynamics) -> bool {
+fn expander_column(ui: &mut egui::Ui, d: &mut TrackDynamics, enabled: bool) -> bool {
     let e = &mut d.expander;
     let mut held = false;
-    ui.label(dim("Expander/Gate"));
-    dialog::form(ui, "track-dynamics-expander", |ui| {
-        dialog::row(ui, "Mode", |ui| {
-            dialog::switch(ui, |ui| {
-                if ui.selectable_label(!e.on, "Off").clicked() {
-                    e.on = false;
-                }
-                if ui.selectable_label(e.on && !e.gate, "Expander").clicked() {
-                    (e.on, e.gate) = (true, false);
-                }
-                if ui.selectable_label(e.on && e.gate, "Gate").clicked() {
-                    (e.on, e.gate) = (true, true);
-                }
+    ui.add_enabled_ui(enabled, |ui| {
+        ui.label(dim("Expander/Gate"));
+        dialog::form(ui, "track-dynamics-expander", |ui| {
+            dialog::row(ui, "Mode", |ui| {
+                dialog::switch(ui, |ui| {
+                    if ui.selectable_label(!e.on, "Off").clicked() {
+                        e.on = false;
+                    }
+                    if ui.selectable_label(e.on && !e.gate, "Expander").clicked() {
+                        (e.on, e.gate) = (true, false);
+                    }
+                    if ui.selectable_label(e.on && e.gate, "Gate").clicked() {
+                        (e.on, e.gate) = (true, true);
+                    }
+                });
             });
+            let free = enabled && e.on;
+            held |= value_row_if(
+                ui,
+                free,
+                "Threshold",
+                &mut e.threshold_db,
+                EXPANDER_THRESHOLD_DB,
+                1,
+                " dB",
+            );
+            held |= value_row_if(ui, free, "Range", &mut e.range_db, RANGE_DB, 1, " dB");
+            held |= value_row_if(
+                ui,
+                free && !e.gate,
+                "Ratio",
+                &mut e.ratio,
+                EXPANDER_RATIO,
+                1,
+                ":1",
+            );
+            held |= value_row_if(
+                ui,
+                free,
+                "Attack",
+                &mut e.attack_ms,
+                EXPANDER_ATTACK_MS,
+                1,
+                " ms",
+            );
+            held |= value_row_if(ui, free, "Hold", &mut e.hold_ms, HOLD_MS, 0, " ms");
+            held |= value_row_if(ui, free, "Release", &mut e.release_ms, RELEASE_MS, 0, " ms");
         });
-        let free = e.on;
-        held |= value_row_if(
-            ui,
-            free,
-            "Threshold",
-            &mut e.threshold_db,
-            EXPANDER_THRESHOLD_DB,
-            1,
-            " dB",
-        );
-        held |= value_row_if(ui, free, "Range", &mut e.range_db, RANGE_DB, 1, " dB");
-        held |= value_row_if(
-            ui,
-            free && !e.gate,
-            "Ratio",
-            &mut e.ratio,
-            EXPANDER_RATIO,
-            1,
-            ":1",
-        );
-        held |= value_row_if(
-            ui,
-            free,
-            "Attack",
-            &mut e.attack_ms,
-            EXPANDER_ATTACK_MS,
-            1,
-            " ms",
-        );
-        held |= value_row_if(ui, free, "Hold", &mut e.hold_ms, HOLD_MS, 0, " ms");
-        held |= value_row_if(ui, free, "Release", &mut e.release_ms, RELEASE_MS, 0, " ms");
     });
+    if !enabled {
+        e.on = false;
+    }
     held
 }
 
-fn source_name<'a>(sources: &'a [(String, String)], id: Option<&str>) -> &'a str {
-    sources
-        .iter()
-        .find(|(s, _)| Some(s.as_str()) == id)
-        .map_or("--", |(_, name)| name.as_str())
+struct SidechainSources {
+    tracks: Vec<(String, String)>,
+    buses: Vec<(String, String)>,
 }
 
-fn sidechain_rows(ui: &mut egui::Ui, c: &mut Sidechain, sources: &[(String, String)]) {
+impl SidechainSources {
+    fn name(&self, id: Option<&str>) -> &str {
+        self.tracks
+            .iter()
+            .chain(&self.buses)
+            .find(|(s, _)| Some(s.as_str()) == id)
+            .map_or("--", |(_, name)| name.as_str())
+    }
+}
+
+fn sidechain_rows(ui: &mut egui::Ui, c: &mut Sidechain, sources: &SidechainSources) {
     dialog::row(ui, "Source", |ui| {
         egui::ComboBox::from_id_salt("track-dynamics-source")
-            .selected_text(source_name(sources, c.source.as_deref()))
+            .selected_text(sources.name(c.source.as_deref()))
             .show_ui(ui, |ui| {
                 if ui.selectable_label(c.source.is_none(), "--").clicked() {
                     (c.source, c.on) = (None, false);
                 }
-                for (id, name) in sources {
+                for (id, name) in &sources.tracks {
                     let picked = c.source.as_ref() == Some(id);
                     if ui.selectable_label(picked, name).clicked() {
                         c.source = Some(id.clone());
+                    }
+                }
+                if !sources.buses.is_empty() {
+                    ui.separator();
+                    for (id, name) in &sources.buses {
+                        let picked = c.source.as_ref() == Some(id);
+                        if ui.selectable_label(picked, name).clicked() {
+                            c.source = Some(id.clone());
+                        }
                     }
                 }
             });
@@ -177,11 +356,7 @@ fn sidechain_rows(ui: &mut egui::Ui, c: &mut Sidechain, sources: &[(String, Stri
     });
 }
 
-fn compressor_column(
-    ui: &mut egui::Ui,
-    d: &mut TrackDynamics,
-    sources: &[(String, String)],
-) -> bool {
+fn compressor_column(ui: &mut egui::Ui, d: &mut TrackDynamics, sources: &SidechainSources) -> bool {
     let c = &mut d.compressor;
     let mut held = false;
     ui.label(dim("Compressor"));
@@ -194,28 +369,68 @@ fn compressor_column(
     held
 }
 
-fn preset_row(ui: &mut egui::Ui, d: &mut TrackDynamics) {
+enum PresetAction {
+    None,
+    Save,
+    Delete(String),
+}
+
+fn preset_row(
+    ui: &mut egui::Ui,
+    d: &mut TrackDynamics,
+    users: &[DynamicsUserPreset],
+    bus: bool,
+) -> PresetAction {
     let first = TrackDynamics {
         sidechain: d.sidechain.clone(),
         ..dynamics::first()
     };
-    let shown = if *d == first {
-        "Default"
+    let builtin = dynamics::preset_of_kind(d, bus);
+    let user = if builtin.is_none() {
+        dynamics::user_preset_of(users, d, bus)
     } else {
-        dynamics::preset_of(d).map_or("Custom", dynamics::preset_name)
+        None
     };
+    let shown = if *d == first {
+        "Default".to_string()
+    } else if let Some(p) = builtin {
+        format!("{} *", dynamics::preset_name(p))
+    } else if let Some(u) = user {
+        format!("{u} *")
+    } else {
+        "Custom".to_string()
+    };
+    let mut action = PresetAction::None;
     dialog::row(ui, "Preset", |ui| {
         egui::ComboBox::from_id_salt("track-dynamics-preset")
-            .selected_text(shown)
+            .selected_text(&shown)
             .show_ui(ui, |ui| {
                 for p in dynamics::PRESETS {
                     let name = dynamics::preset_name(p);
-                    if ui.selectable_label(shown == name, name).clicked() {
-                        *d = dynamics::preset(p, d.sidechain.clone());
+                    if ui.selectable_label(builtin == Some(p), name).clicked() {
+                        *d = dynamics::preset_for(p, d.sidechain.clone(), bus);
+                    }
+                }
+                if !users.is_empty() {
+                    ui.separator();
+                    for u in users {
+                        let picked = user == Some(u.name.as_str());
+                        if ui.selectable_label(picked, &u.name).clicked() {
+                            *d = dynamics::user_to_dynamics(u, d.sidechain.clone(), bus);
+                        }
                     }
                 }
             });
+        if ui.small_button(PLUS).on_hover_text("Save Preset").clicked() {
+            action = PresetAction::Save;
+        }
+        if let Some(name) = user
+            && ui.small_button(X).on_hover_text("Delete Preset").clicked()
+        {
+            action = PresetAction::Delete(name.to_string());
+        }
     });
+    action
 }
 
 fn limiter_column(ui: &mut egui::Ui, d: &mut TrackDynamics) -> bool {
@@ -249,9 +464,19 @@ fn limiter_column(ui: &mut egui::Ui, d: &mut TrackDynamics) -> bool {
     held
 }
 
-fn stored(p: &Project, id: &str) -> Option<TrackDynamics> {
-    p.track(id)
-        .map(|t| t.dynamics.clone().unwrap_or_else(dynamics::first))
+fn stored(p: &Project, id: &str) -> Option<(TrackDynamics, String, bool)> {
+    if let Some(b) = p.bus(id) {
+        let mut d = b.dynamics.clone().unwrap_or_else(dynamics::first);
+        d.expander.on = false;
+        return Some((d, b.name.clone(), true));
+    }
+    p.track(id).filter(|t| t.has_sound()).map(|t| {
+        (
+            t.dynamics.clone().unwrap_or_else(dynamics::first),
+            t.name.clone().unwrap_or_else(|| t.id.clone()),
+            false,
+        )
+    })
 }
 
 fn reset(stored: &TrackDynamics) -> TrackDynamics {
@@ -264,24 +489,41 @@ fn reset(stored: &TrackDynamics) -> TrackDynamics {
     }
 }
 
-fn sources(p: &Project, id: &str) -> Vec<(String, String)> {
-    p.tracks
+fn sources(p: &Project, id: &str, bus: bool) -> SidechainSources {
+    let tracks = p
+        .tracks
         .iter()
-        .filter(|t| t.has_sound() && t.id != id)
+        .filter(|t| t.has_sound() && (bus || t.id != id))
         .map(|t| (t.id.clone(), t.name.clone().unwrap_or_else(|| t.id.clone())))
-        .collect()
+        .collect();
+    let buses = if bus {
+        p.buses()
+            .iter()
+            .filter(|b| b.id() != id)
+            .map(|b| (b.id(), b.name.clone()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    SidechainSources { tracks, buses }
 }
 
 impl Workspace {
     pub(super) fn open_track_dynamics(&mut self, id: &str) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        let t = p.track(id).ok_or_else(|| format!("no track {id}"))?;
-        if !t.has_sound() {
-            return Err(format!("{id} has no sound"));
+        if p.bus(id).is_none() {
+            let t = p.track(id).ok_or_else(|| format!("no track or bus {id}"))?;
+            if !t.has_sound() {
+                return Err(format!("{id} has no sound"));
+            }
         }
+        let users = dynamics::list_user_presets(&dynamics::presets_dir());
         self.track_dynamics = TrackDynamicsUi {
             open: Some(id.to_string()),
             draft: None,
+            users,
+            save_prompt: None,
+            confirm_replace: None,
         };
         Ok(())
     }
@@ -300,7 +542,7 @@ impl Workspace {
             ui.label("DY");
             let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
             let (rect, r) = ui.allocate_exact_size(size, Sense::click());
-            plot(ui, rect, &d);
+            plot(ui, rect, &d, false);
             let r = r.on_hover_text("Dynamics: Click To Bypass, Double-Click To Open");
             if r.double_clicked() {
                 let _ = self.open_track_dynamics(&t.id);
@@ -313,6 +555,48 @@ impl Workspace {
         });
     }
 
+    pub(super) fn bus_dynamics_controls(&mut self, ui: &mut egui::Ui, b: &Bus) {
+        let id = b.id();
+        let d = b.dynamics.clone().unwrap_or_else(dynamics::first);
+        ui.horizontal(|ui| {
+            ui.label("DY");
+            let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+            let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+            plot(ui, rect, &d, true);
+            let r = r.on_hover_text("Dynamics: Click To Bypass, Double-Click To Open");
+            if r.double_clicked() {
+                let _ = self.open_track_dynamics(&id);
+            } else if r.clicked() {
+                self.send("bus.set", json!({ "bus": id, "dynamics": { "on": !d.on } }));
+            }
+        });
+    }
+
+    fn live_dynamics_meters(&self, p: &Project, id: &str, source: Option<&str>) -> MeterView {
+        let Some(levels) = self.levels.as_ref().filter(|_| self.snap.timeline.playing) else {
+            return MeterView::default();
+        };
+        let own = levels.strips.iter().find(|s| s.id == id);
+        let mut out = MeterView {
+            input: own.map_or(0.0, |s| s.input),
+            output: own.map_or(0.0, |s| s.output),
+            gr_db: own.map_or([0.0; 3], |s| s.gr_db),
+            sidechain: own.map_or(0.0, |s| s.sidechain),
+        };
+        if out.sidechain == 0.0
+            && let Some(src) = source
+            && let Some(m) = levels.strips.iter().find(|s| s.id == src)
+        {
+            let stereo_bus = p.bus(src).is_some_and(|b| b.format == TrackFormat::Stereo);
+            out.sidechain = if stereo_bus {
+                m.post_fader_left
+            } else {
+                m.post_fader
+            };
+        }
+        out
+    }
+
     pub(super) fn track_dynamics_window(&mut self, ctx: &egui::Context) {
         let Some(id) = self.track_dynamics.open.clone() else {
             return;
@@ -320,7 +604,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let (Some(stored), Some(t)) = (stored(&p, &id), p.track(&id)) else {
+        let Some((stored, name, bus)) = stored(&p, &id) else {
             self.track_dynamics = TrackDynamicsUi::default();
             return;
         };
@@ -333,19 +617,24 @@ impl Workspace {
             .as_ref()
             .map_or_else(|| stored.clone(), |d| d.to.clone());
         let mut d = shown.clone();
-        let name = t.name.clone().unwrap_or_else(|| t.id.clone());
-        let sources = sources(&p, &id);
+        let sources = sources(&p, &id, bus);
+        let users = self.track_dynamics.users.clone();
+        let meters = self.live_dynamics_meters(&p, &id, d.sidechain.source.as_deref());
         let mut open = true;
         let (mut held, mut reset_clicked, mut close) = (false, false, false);
+        let mut preset_action = PresetAction::None;
         let title = format!("Dynamics - {name}");
         dialog::window_of(ctx, &title, &mut open, WIDTH, |ui| {
             ui.horizontal_top(|ui| {
                 let (rect, _) =
                     ui.allocate_exact_size(vec2(GRAPH_SIZE, GRAPH_SIZE), Sense::hover());
-                plot(ui, rect, &d);
+                plot(ui, rect, &d, bus);
+                let (mrect, _) =
+                    ui.allocate_exact_size(vec2(METER_STRIP_W, GRAPH_SIZE), Sense::hover());
+                paint_meters(ui, mrect, meters, bus, d.sidechain.source.is_some());
                 ui.vertical(|ui| {
                     dialog::form(ui, "track-dynamics-form", |ui| {
-                        preset_row(ui, &mut d);
+                        preset_action = preset_row(ui, &mut d, &users, bus);
                         dialog::row(ui, "Dynamics", |ui| module_switch(ui, &mut d.on));
                         held |= value_row(ui, "Make Up", &mut d.makeup_db, MAKEUP_DB, 1, " dB");
                     });
@@ -353,7 +642,7 @@ impl Workspace {
             });
             ui.add_enabled_ui(d.on, |ui| {
                 ui.columns(3, |cols| {
-                    held |= expander_column(&mut cols[0], &mut d);
+                    held |= expander_column(&mut cols[0], &mut d, !bus);
                     held |= compressor_column(&mut cols[1], &mut d, &sources);
                     held |= limiter_column(&mut cols[2], &mut d);
                 });
@@ -366,6 +655,77 @@ impl Workspace {
                     .clicked();
             });
         });
+        match preset_action {
+            PresetAction::None => {}
+            PresetAction::Save => {
+                self.track_dynamics.confirm_replace = None;
+                self.track_dynamics.save_prompt = Some((String::new(), true));
+            }
+            PresetAction::Delete(preset_name) => {
+                match dynamics::delete_user_preset(&dynamics::presets_dir(), &preset_name, false) {
+                    Ok(_) => {
+                        self.track_dynamics.users =
+                            dynamics::list_user_presets(&dynamics::presets_dir());
+                    }
+                    Err(e) => self.say(e.to_string()),
+                }
+            }
+        }
+        if let Some((mut preset_name, mut focus)) = self.track_dynamics.save_prompt.take() {
+            let prompt = dialog::NamePrompt {
+                title: "Save Dynamics Preset",
+                form_id: "dynamics-preset-save-form",
+                ok: "Save",
+                empty_why: Some("Enter a preset name"),
+            };
+            match dialog::name_window(ctx, prompt, &mut preset_name, &mut focus, |_, _| {}) {
+                Some(true) => {
+                    let dir = dynamics::presets_dir();
+                    if dynamics::user_preset_exists(&dir, &preset_name) {
+                        self.track_dynamics.confirm_replace =
+                            Some((preset_name.trim().to_string(), d.clone()));
+                    } else {
+                        match dynamics::save_user_preset(&dir, &preset_name, &d, false, false) {
+                            Ok(_) => {
+                                self.track_dynamics.users = dynamics::list_user_presets(&dir);
+                            }
+                            Err(e) => self.say(e.to_string()),
+                        }
+                    }
+                }
+                Some(false) => {}
+                None => self.track_dynamics.save_prompt = Some((preset_name, focus)),
+            }
+        }
+        if let Some((replace_name, snap)) = self.track_dynamics.confirm_replace.take() {
+            let (mut keep, mut replace) = (true, false);
+            let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            dialog::window(ctx, "Replace Preset", &mut keep, |ui| {
+                ui.label(format!("Replace {replace_name}?"));
+                dialog::footer(ui, |ui| {
+                    replace = dialog::main_button(ui, "Replace", true);
+                    cancel |= ui.button("Cancel").clicked();
+                });
+            });
+            if replace {
+                let dir = dynamics::presets_dir();
+                match dynamics::save_user_preset(&dir, &replace_name, &snap, true, false) {
+                    Ok(_) => {
+                        self.track_dynamics.users = dynamics::list_user_presets(&dir);
+                    }
+                    Err(e) => self.say(e.to_string()),
+                }
+            } else if keep && !cancel {
+                self.track_dynamics.confirm_replace = Some((replace_name, snap));
+            }
+        }
+        let send_dynamics = |ws: &mut Workspace, set: Value| {
+            if bus {
+                ws.send("bus.set", json!({ "bus": id, "dynamics": set }));
+            } else {
+                ws.send("track.set", json!({ "track": id, "dynamics": set }));
+            }
+        };
         let now = Some(Instant::now());
         let draft_of = |from: TrackDynamics, to: TrackDynamics, since| Draft {
             owners: vec![id.clone()],
@@ -376,17 +736,17 @@ impl Workspace {
         self.track_dynamics.draft = if reset_clicked {
             let to = reset(&stored);
             let set = match to.sidechain.source {
-                Some(_) => change(&stored, &to).unwrap_or(Value::Null),
+                Some(_) => change(&stored, &to, bus).unwrap_or(Value::Null),
                 None => Value::Null,
             };
-            self.send("track.set", json!({ "track": id, "dynamics": set }));
+            send_dynamics(self, set);
             Some(draft_of(stored.clone(), to, now))
         } else if held {
             Some(draft_of(stored.clone(), d, None))
         } else if d != shown || draft.as_ref().is_some_and(|d| d.since.is_none()) {
-            match change(&stored, &d) {
+            match change(&stored, &d, bus) {
                 Some(set) => {
-                    self.send("track.set", json!({ "track": id, "dynamics": set }));
+                    send_dynamics(self, set);
                     Some(draft_of(stored.clone(), d, now))
                 }
                 None => None,
@@ -394,6 +754,9 @@ impl Workspace {
         } else {
             draft
         };
+        if self.snap.timeline.playing {
+            ctx.request_repaint_after(Self::METER_FRAME);
+        }
         if !open || close {
             self.track_dynamics = TrackDynamicsUi::default();
         }

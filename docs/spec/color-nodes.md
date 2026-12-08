@@ -264,6 +264,7 @@
   - With two node stack layers, a change on layer 2 goes to layer 2 of the targets. An empty layer 2 takes it on its node 1. Layer 1 stays.
   - A new curve point and a new window go to the targets. A later move of the window goes too.
   - vidcut: `grade.ripple` gives the changes of a corrector to the corrector of the same number in the grades of other clips. It is one undo step.
+    - Pass `clips` for specific target clips, or `group: true` for all other clips in the current clip's color group.
     - A change is a setting that differs from `before`, the settings that `grade.copy` gave before the change.
     - A part at its usual value before or after the change goes whole, as a new window does.
     - A changed Custom curve of one channel goes whole.
@@ -275,9 +276,10 @@
     - Changed keyframes go whole, each on its frame from the start of the clip.
     - The label and the on state of the node do not go.
     - A clip whose corrector of that number is locked takes no change.
-  - vidcut: Color > Ripple Node Changes to Selected Clips sends `grade.ripple`. The clip at the playhead gives the changes to the selected clips of the Thumbnail timeline.
+  - vidcut: Color > Ripple Node Changes to Selected Clips sends `grade.ripple` with `clips`. The clip at the playhead gives the changes to the selected clips of the Thumbnail timeline.
+    - Color > Ripple Node Changes to Current Group sends `grade.ripple` with `group: true`. It is greyed when the clip has no other clips in its color group.
     - The changes are those since the corrector became the current node, or since the last ripple.
-    - The item is greyed when no other clip is selected.
+    - Ripple Node Changes to Selected Clips is greyed when no other clip is selected.
 - **Append Node to Selected Clips** (p. 3373):
   - Color > Append Node to Selected Clips adds the selected node of the current clip to each selected clip. It goes at the end of the node tree (p. 3373).
   - The node becomes the last serial node of each clip. It goes after a Parallel Mixer too.

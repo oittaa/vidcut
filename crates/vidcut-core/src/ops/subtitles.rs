@@ -1232,4 +1232,114 @@ mod tests {
         import(&mut p, read(ZERO), Some("S1"), Some(0), None, None).unwrap();
         assert_eq!(spans(&p), [(0, 25), (40, 50), (50, 75), (100, 125)]);
     }
+
+    fn fixture_with_clip(frames: i64) -> crate::test_support::Fixture {
+        let mut f = crate::test_support::Fixture::new(&[(4.0, true)]);
+        f.append("m1", 0, frames);
+        f
+    }
+
+    #[test]
+    fn trailing_shown_cue_extends_timeline_end() {
+        let mut p = fixture_with_clip(48).editor.project().clone();
+        super::add_track(&mut p, None);
+        super::add_cue(&mut p, 0, 168, Some(240), None, "After", None, vec![]).unwrap();
+        assert_eq!(p.end(), 240);
+    }
+
+    #[test]
+    fn trailing_hidden_cue_still_extends_timeline_end() {
+        let mut p = fixture_with_clip(48).editor.project().clone();
+        super::add_track(&mut p, None);
+        super::add_cue(&mut p, 0, 168, Some(240), None, "After", None, vec![]).unwrap();
+        p.subtitles[0].shown = false;
+        assert_eq!(p.end(), 240);
+    }
+
+    #[test]
+    fn subtitle_only_timeline_flattens_black_video_to_cue_end() {
+        let mut p = project(0);
+        super::add_track(&mut p, None);
+        super::add_cue(&mut p, 0, 48, Some(120), None, "Solo", None, vec![]).unwrap();
+        assert_eq!(p.end(), 120);
+        let plan = crate::render::flatten(&p, 0, p.end()).unwrap();
+        assert_eq!(plan.frames, 120);
+        assert_eq!(
+            plan.video,
+            vec![crate::render::VideoPiece::Black { frames: 120 }]
+        );
+        assert!(plan.audio.is_empty());
+    }
+
+    #[test]
+    fn timeline_list_counts_trailing_subtitle_cues_on_open_and_closed_timelines() {
+        use serde_json::json;
+        let mut f = fixture_with_clip(48);
+        f.ok(json!({
+            "method": "subtitles.add",
+            "params": {"at": "168f", "end": "240f", "text": "Late"}
+        }));
+        f.ok(json!({
+            "method": "track.set",
+            "params": {"track": "S1", "shown": false}
+        }));
+        f.ok(json!({
+            "method": "timeline.new",
+            "params": {"name": "Timeline 2"}
+        }));
+        f.ok(json!({
+            "method": "subtitles.add",
+            "params": {"at": "48f", "end": "96f", "text": "Second"}
+        }));
+        let listed = crate::ops::timelines::list(f.editor.project());
+        assert_eq!(listed["timelines"][0]["frames"], json!(240));
+        assert_eq!(listed["timelines"][1]["frames"], json!(96));
+    }
+
+    #[test]
+    fn undoing_trailing_subtitle_restores_timeline_end() {
+        use serde_json::json;
+        let mut f = fixture_with_clip(48);
+        assert_eq!(f.editor.project().end(), 48);
+        f.ok(json!({
+            "method": "subtitles.add",
+            "params": {"at": "168f", "end": "240f", "text": "Late"}
+        }));
+        assert_eq!(f.editor.project().end(), 240);
+        f.ok(json!({"method": "history.undo", "params": {}}));
+        assert_eq!(f.editor.project().end(), 48);
+        f.ok(json!({"method": "history.redo", "params": {}}));
+        assert_eq!(f.editor.project().end(), 240);
+    }
+
+    #[test]
+    fn render_queue_entire_timeline_range_includes_hidden_trailing_cue() {
+        use crate::request::ExportParams;
+        use crate::time::{RangeEnd, RangeSpec, TimeSpec};
+        use serde_json::json;
+        let mut p = fixture_with_clip(48).editor.project().clone();
+        super::add_track(&mut p, None);
+        super::add_cue(&mut p, 0, 168, Some(240), None, "After", None, vec![]).unwrap();
+        p.subtitles[0].shown = false;
+        let export: ExportParams = serde_json::from_value(json!({"output": "out.mp4"})).unwrap();
+        let id = crate::ops::render::add(&mut p, export).unwrap();
+        assert_eq!(id, "r1");
+        assert_eq!(
+            p.queue[0].export.range,
+            Some(RangeSpec {
+                start: TimeSpec::Frames(0),
+                end: RangeEnd::At(TimeSpec::Frames(240)),
+            })
+        );
+    }
+
+    #[test]
+    fn otio_export_succeeds_for_subtitle_only_timeline() {
+        let mut p = project(0);
+        super::add_track(&mut p, None);
+        super::add_cue(&mut p, 0, 48, Some(120), None, "Solo", None, vec![]).unwrap();
+        let doc =
+            crate::otio::export(&p, "SubOnly", None, crate::otio::Locations::Absolute).unwrap();
+        assert_eq!(doc["name"], "SubOnly");
+    }
 }

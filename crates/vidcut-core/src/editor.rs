@@ -140,6 +140,21 @@ pub trait Env {
         self.audio_levels(media, stream)
     }
 
+    fn smart_switch_envelope(
+        &self,
+        media: &Media,
+        stream: u32,
+        better: bool,
+    ) -> Result<Arc<crate::analysis::SoundEnvelope>> {
+        let _ = better;
+        let levels = self.audio_levels(media, stream)?;
+        Ok(Arc::new(crate::analysis::SoundEnvelope {
+            per_second: levels.per_second,
+            start: levels.start,
+            rms: levels.peaks.clone(),
+        }))
+    }
+
     fn sound_match(
         &self,
         a: &Media,
@@ -1039,6 +1054,7 @@ impl Editor {
                         Request::SubtitlesExport { .. }
                             | Request::TimelineIndex { out: Some(_), .. }
                             | Request::MarkersExport { .. }
+                            | Request::DynamicsPresetsSave { .. }
                     ),
                 via: String::new(),
                 warnings: Vec::new(),
@@ -4791,6 +4807,46 @@ fn edited(
             };
             json!({ "clips": crate::multicam::switch(p, *angle, ids, *tracks)? })
         }
+        Request::MulticamSmartSwitch {
+            clips,
+            at,
+            min_duration,
+            delay,
+            auto_wide,
+            wide_angle,
+            wide_frequency,
+            wide_intro_outro,
+            wide_silence,
+            switch,
+            quality,
+            audio_only,
+            download,
+        } => {
+            let ids = if clips.is_empty() {
+                Vec::new()
+            } else {
+                resolve_clips(p, clips, playhead)?
+            };
+            let at = if ids.is_empty() {
+                Some(speed_at(p, at.as_ref(), playhead, "multicam.smart_switch")?)
+            } else {
+                None
+            };
+            let settings = ops::smart_switch::SmartSwitchSettings {
+                min_duration: *min_duration,
+                delay: *delay,
+                auto_wide: *auto_wide,
+                wide_angle: wide_angle.clone(),
+                wide_frequency: *wide_frequency,
+                wide_intro_outro: *wide_intro_outro,
+                wide_silence: *wide_silence,
+                switch: *switch,
+                quality: *quality,
+                audio_only: *audio_only,
+                download: *download,
+            };
+            json!(ops::smart_switch::apply(p, env, &ids, at, &settings)?)
+        }
         Request::MulticamSet { group, rows } => {
             crate::multicam::set_rows(p, group, rows)?;
             let g = p.group(group).expect("just set");
@@ -6720,6 +6776,9 @@ fn edited(
             format: None,
             outputs: None,
             effects_in: None,
+            effects_order: None,
+            trim_db: None,
+            polarity: None,
             inserts: None,
             automation_armed: None,
             video_enabled: None,
@@ -6791,6 +6850,9 @@ fn edited(
             format,
             outputs,
             effects_in,
+            effects_order,
+            trim_db,
+            polarity,
             inserts,
             automation_armed,
             download,
@@ -6837,6 +6899,9 @@ fn edited(
                 pan_on: *pan_on,
                 format: *format,
                 effects_in: *effects_in,
+                effects_order: *effects_order,
+                trim_db: *trim_db,
+                polarity: *polarity,
                 inserts: inserts.clone(),
                 automation_armed: *automation_armed,
                 video_enabled: *video_enabled,
@@ -6866,6 +6931,10 @@ fn edited(
             muted,
             outputs,
             pan,
+            effects_in,
+            effects_order,
+            inserts,
+            dynamics,
         } => {
             let props = ops::buses::BusProps {
                 name: name.clone(),
@@ -6874,6 +6943,10 @@ fn edited(
                 muted: *muted,
                 outputs: outputs.clone(),
                 pan: *pan,
+                effects_in: *effects_in,
+                effects_order: *effects_order,
+                inserts: inserts.clone(),
+                dynamics: dynamics.clone(),
             };
             ops::buses::set(p, bus, &props)?;
             Value::Null
@@ -7663,12 +7736,13 @@ fn edited(
             memory,
             clips,
             grade,
+            layer,
             keyframes,
             at,
         } => {
             let (keys, at) = gallery_keys(p, *keyframes, at.as_ref(), playhead)?;
             let ids = gallery_targets(p, clips.as_ref(), *grade, (at, playhead))?;
-            ops::gallery::apply_memory(p, *memory, (*grade, &ids), (keys, at))?;
+            ops::gallery::apply_memory(p, *memory, (*grade, &ids, *layer), (keys, at))?;
             Value::Null
         }
         Request::GalleryRemove { stills } => {
@@ -7836,12 +7910,13 @@ fn edited(
             still,
             clips,
             grade,
+            layer,
             keyframes,
             at,
         } => {
             let (keys, at) = gallery_keys(p, *keyframes, at.as_ref(), playhead)?;
             let ids = gallery_targets(p, clips.as_ref(), *grade, (at, playhead))?;
-            ops::gallery::apply(p, pg, still, (*grade, &ids), (keys, at))?;
+            ops::gallery::apply(p, pg, still, (*grade, &ids, *layer), (keys, at))?;
             Value::Null
         }
         Request::GalleryAppend {
@@ -7849,8 +7924,14 @@ fn edited(
             clips,
             layer,
             grade,
+            to_node,
+            to_input,
+            compound,
         } => {
             use ops::grade::GradeOf;
+            if to_input.is_some() && to_node.is_none() {
+                return Err(Error::usage("`to_input` requires `to_node`"));
+            }
             let timeline = matches!(grade, crate::request::GradeLevel::Timeline);
             let side = grade.group();
             let layer = layer_of(timeline, *layer)?;
@@ -7878,7 +7959,8 @@ fn edited(
                 Some(side) => ops::color_groups::grades_of(p, &ids, side)?,
                 None => ids.into_iter().map(|id| GradeOf::Clip(id, layer)).collect(),
             };
-            ops::gallery::append(p, pg, still, &to)?;
+            let target = to_node.map(|n| (n, to_input.unwrap_or(0)));
+            ops::gallery::append(p, pg, still, &to, target, *compound)?;
             Value::Null
         }
         Request::GradeRemove {
@@ -7956,13 +8038,19 @@ fn edited(
             node,
             before,
             clips,
+            group,
         } => {
             use ops::grade::GradeOf;
             let layer = layer.unwrap_or(1);
-            let from = GradeOf::Clip(resolve_clip(p, clip, playhead)?, layer);
-            let to: Vec<GradeOf> = (resolve_clips(p, &clips.to_vec(), playhead)?.into_iter())
-                .map(|id| GradeOf::Clip(id, layer))
-                .collect();
+            let from_id = resolve_clip(p, clip, playhead)?;
+            let ids = match (*group, clips) {
+                (true, Some(_)) => return Err(Error::usage("give `clips` or `group`, not both")),
+                (false, None) => return Err(Error::usage("give `clips` or set `group`")),
+                (true, None) => ops::color_groups::peers(p, &from_id)?,
+                (false, Some(refs)) => resolve_clips(p, &refs.to_vec(), playhead)?,
+            };
+            let from = GradeOf::Clip(from_id, layer);
+            let to: Vec<GradeOf> = ids.into_iter().map(|id| GradeOf::Clip(id, layer)).collect();
             json!({ "clips": ops::ripple::ripple(p, &from, *node, before, &to)? })
         }
         Request::GradeAppendNode {
@@ -11508,6 +11596,9 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.duck = s.duck.clone();
                 track.inserts.clone_from(&s.inserts);
                 track.effects_in = s.effects_in;
+                track.effects_order = s.effects_order;
+                track.trim_db = s.trim_db;
+                track.polarity = s.polarity;
                 track.dynamics = s.dynamics.clone();
                 track.equalizer = s.equalizer.clone();
                 track.pan = s.pan;
@@ -13214,6 +13305,58 @@ pub fn subject_looks(p: &Project, request: &Request, playhead: Option<i64>) -> V
         .collect()
 }
 
+pub fn smart_switch_looks(
+    p: &Project,
+    request: &Request,
+    playhead: Option<i64>,
+) -> ops::smart_switch::SmartSwitchLooks {
+    let Request::MulticamSmartSwitch {
+        clips,
+        at,
+        min_duration,
+        delay,
+        auto_wide,
+        wide_angle,
+        wide_frequency,
+        wide_intro_outro,
+        wide_silence,
+        switch,
+        quality,
+        audio_only,
+        download,
+    } = request
+    else {
+        return Default::default();
+    };
+    let ids = if clips.is_empty() {
+        Vec::new()
+    } else {
+        match resolve_clips(p, clips, playhead) {
+            Ok(v) => v,
+            Err(_) => return Default::default(),
+        }
+    };
+    let at = if ids.is_empty() {
+        speed_at(p, at.as_ref(), playhead, "multicam.smart_switch").ok()
+    } else {
+        None
+    };
+    let settings = ops::smart_switch::SmartSwitchSettings {
+        min_duration: *min_duration,
+        delay: *delay,
+        auto_wide: *auto_wide,
+        wide_angle: wide_angle.clone(),
+        wide_frequency: *wide_frequency,
+        wide_intro_outro: *wide_intro_outro,
+        wide_silence: *wide_silence,
+        switch: *switch,
+        quality: *quality,
+        audio_only: *audio_only,
+        download: *download,
+    };
+    ops::smart_switch::looks(p, &ids, at, &settings)
+}
+
 pub fn find_subject(p: &Project, request: &Request, playhead: Option<i64>) -> Option<Subject> {
     find_plan(p, request, playhead).ok().map(|f| f.subject)
 }
@@ -14521,6 +14664,9 @@ pub fn query(
                         v["pan_on"] = json!(t.pan_on);
                         v["inserts"] = json!(t.inserts);
                         v["effects_in"] = json!(t.effects_in);
+                        v["effects_order"] = json!(t.effects_order);
+                        v["trim_db"] = json!(t.trim_db);
+                        v["polarity"] = json!(t.polarity);
                         v["automation_armed"] = json!(t.automation_armed);
                         v["monitor"] = json!(t.monitor);
                         v["adc"] = json!(t.adc);
@@ -15256,6 +15402,9 @@ pub fn query(
         | Request::LooksList { .. }
         | Request::LooksSave { .. }
         | Request::LooksDelete { .. }
+        | Request::DynamicsPresetsList {}
+        | Request::DynamicsPresetsSave { track: None, .. }
+        | Request::DynamicsPresetsDelete { .. }
         | Request::LutsList {}
         | Request::PluginsList { .. }
         | Request::PluginsParams { .. }
@@ -15271,6 +15420,39 @@ pub fn query(
                 "{} is answered by the session, not the editor",
                 request.method()
             )));
+        }
+        Request::DynamicsPresetsSave {
+            name,
+            track: Some(target),
+            dynamics,
+            overwrite,
+        } => {
+            if dynamics.is_some() {
+                return Err(Error::usage(
+                    "dynamics.presets.save takes `track` or `dynamics`, not both",
+                ));
+            }
+            let current = if let Some(b) = p.bus(target) {
+                b.dynamics.clone().unwrap_or_else(crate::dynamics::first)
+            } else {
+                let t = p
+                    .track(target)
+                    .ok_or_else(|| Error::not_found(format!("no track or bus {target}")))?;
+                if !t.has_sound() {
+                    return Err(Error::invalid(format!(
+                        "{target} is a video track: it has no Dynamics"
+                    )));
+                }
+                t.dynamics.clone().unwrap_or_else(crate::dynamics::first)
+            };
+            let (preset, path) = crate::dynamics::save_user_preset(
+                &crate::dynamics::presets_dir(),
+                name,
+                &current,
+                *overwrite,
+                dry_run,
+            )?;
+            json!({ "preset": preset, "path": path })
         }
         Request::VoicesSave {
             person,
@@ -16498,6 +16680,15 @@ fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
             if !t.effects_in {
                 v["effects_in"] = json!(false);
             }
+            if t.kind == crate::model::TrackKind::Audio && !t.effects_order.is_default() {
+                v["effects_order"] = json!(t.effects_order);
+            }
+            if t.kind == crate::model::TrackKind::Audio && t.trim_db != 0.0 {
+                v["trim_db"] = json!(t.trim_db);
+            }
+            if t.kind == crate::model::TrackKind::Audio && t.polarity {
+                v["polarity"] = json!(true);
+            }
             if t.automation_armed {
                 v["automation_armed"] = json!(true);
             }
@@ -16851,6 +17042,7 @@ mod tests {
             timeline_grade: None,
             label: "look".into(),
             picture: "s1.exr".into(),
+            timeline_mode: false,
         });
         base.shared_nodes.push(SharedNode {
             number: 1,

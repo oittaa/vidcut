@@ -274,6 +274,40 @@ pub fn run_with(
             let path = looks::delete(&looks::dir(), *kind, name, envelope.dry_run)?;
             answer(json!({ "deleted": name.trim(), "kind": kind, "path": path }))
         }
+        Request::DynamicsPresetsList {} => {
+            let dir = vidcut_core::dynamics::presets_dir();
+            answer(json!({
+                "path": dir,
+                "presets": vidcut_core::dynamics::list_all_presets(&dir),
+            }))
+        }
+        Request::DynamicsPresetsSave {
+            name,
+            track: None,
+            dynamics,
+            overwrite,
+        } => {
+            let Some(set) = dynamics.as_deref() else {
+                return Err(Error::usage(
+                    "dynamics.presets.save needs `track` or `dynamics`",
+                ));
+            };
+            let d = vidcut_core::dynamics::patched(None, set)?;
+            let dir = vidcut_core::dynamics::presets_dir();
+            let (preset, path) = vidcut_core::dynamics::save_user_preset(
+                &dir,
+                name,
+                &d,
+                *overwrite,
+                envelope.dry_run,
+            )?;
+            answer(json!({ "preset": preset, "path": path }))
+        }
+        Request::DynamicsPresetsDelete { name } => {
+            let dir = vidcut_core::dynamics::presets_dir();
+            let path = vidcut_core::dynamics::delete_user_preset(&dir, name, envelope.dry_run)?;
+            answer(json!({ "deleted": name.trim(), "path": path }))
+        }
         Request::VoicesList {} => {
             let _guard = crate::env::VOICES_LOCK
                 .lock()
@@ -595,6 +629,9 @@ pub fn run_with(
                     ..
                 } => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-sound-sync")?;
+                }
+                Request::MulticamSmartSwitch { .. } if !envelope.dry_run => {
+                    work_first(&store, &envelope, &env, hooks, "vidcut-smart-switch")?;
                 }
                 _ => {}
             }

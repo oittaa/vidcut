@@ -26,7 +26,9 @@ pub fn list(p: &Project) -> Value {
                 "id": id, "name": b.name, "format": b.format,
                 "channels": b.format.channels(), "volume_db": b.volume_db,
                 "muted": b.muted, "outputs": b.outputs, "pan": b.pan, "tracks": tracks,
-                "sends": sends, "vca": b.vca,
+                "sends": sends, "vca": b.vca, "inserts": b.inserts,
+                "effects_in": b.effects_in, "effects_order": b.effects_order,
+                "dynamics": b.dynamics,
             })
         })
         .collect();
@@ -66,6 +68,10 @@ pub struct BusProps {
     pub muted: Option<bool>,
     pub outputs: Option<Vec<String>>,
     pub pan: Option<f64>,
+    pub effects_in: Option<bool>,
+    pub effects_order: Option<crate::model::EffectsOrder>,
+    pub inserts: Option<Vec<crate::model::Insert>>,
+    pub dynamics: Option<Option<Box<crate::request::TrackDynamicsSet>>>,
 }
 
 pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
@@ -77,6 +83,18 @@ pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
     let name = props.name.as_deref().map(checked_name).transpose()?;
     let mut buses = p.buses().into_owned();
     let i = index_in(&buses, id)?;
+    if let Some(Some(set)) = &props.dynamics {
+        crate::dynamics::check_bus(buses[i].dynamics.as_ref(), set)?;
+        let source = set
+            .sidechain
+            .as_ref()
+            .and_then(|c| c.source.as_ref())
+            .and_then(Option::as_deref);
+        crate::dynamics::checked_bus_source(p, &buses, id, source)?;
+    }
+    if let Some(list) = &props.inserts {
+        super::inserts::checked_strip(id, props.format.unwrap_or(buses[i].format), list)?;
+    }
     let b = &mut buses[i];
     if let Some(n) = name {
         b.name = n;
@@ -96,6 +114,21 @@ pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
     if let Some(v) = props.pan {
         b.pan = v;
     }
+    if let Some(on) = props.effects_in {
+        b.effects_in = on;
+    }
+    if let Some(order) = props.effects_order {
+        b.effects_order = order;
+    }
+    if let Some(list) = &props.inserts {
+        b.inserts.clone_from(list);
+    }
+    if let Some(change) = &props.dynamics {
+        b.dynamics = change
+            .as_ref()
+            .map(|set| crate::dynamics::patched_bus(b.dynamics.as_ref(), set))
+            .transpose()?;
+    }
     if let Some(why) = problem(&buses) {
         return Err(Error::invalid(why));
     }
@@ -112,6 +145,12 @@ pub fn remove(p: &mut Project, id: &str) -> Result<()> {
     let id = buses.remove(gone).id();
     for b in buses.iter_mut() {
         b.outputs.retain(|o| *o != id);
+        if let Some(d) = b.dynamics.as_mut()
+            && d.sidechain.source.as_deref() == Some(id.as_str())
+        {
+            d.sidechain.source = None;
+            d.sidechain.on = false;
+        }
     }
     if let Some(t) = p.timeline_mut()
         && t.monitor.as_deref() == Some(id.as_str())
@@ -352,6 +391,24 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
         if let Some(why) = outputs_problem(buses, &b.outputs, Some(i)) {
             return Some(format!("bus {id}: {why}"));
         }
+        if let Some(why) = super::inserts::strip_problem(&b.inserts) {
+            return Some(format!("bus {id}: {why}"));
+        }
+        if let Some(why) = b.dynamics.as_ref().and_then(crate::dynamics::bus_problem) {
+            return Some(format!("bus {id}: {why}"));
+        }
+        if let Some(src) = b
+            .dynamics
+            .as_ref()
+            .and_then(|d| d.sidechain.source.as_deref())
+        {
+            if src == id {
+                return Some(format!("{id} can't be the sidechain source of itself"));
+            }
+            if Bus::number_of(src).is_some() && Bus::position(buses, src).is_none() {
+                return Some(format!("no bus {src} for the sidechain of {id}"));
+            }
+        }
     }
     order(buses)
         .is_none()
@@ -359,7 +416,7 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
 }
 
 pub fn order(buses: &[Bus]) -> Option<Vec<usize>> {
-    let targets: Vec<Vec<usize>> = (buses.iter())
+    let mut targets: Vec<Vec<usize>> = (buses.iter())
         .map(|b| {
             b.outputs
                 .iter()
@@ -367,5 +424,97 @@ pub fn order(buses: &[Bus]) -> Option<Vec<usize>> {
                 .collect()
         })
         .collect();
+    for (k, b) in buses.iter().enumerate() {
+        if let Some(src) = b
+            .dynamics
+            .as_ref()
+            .and_then(|d| d.sidechain.source.as_deref())
+            .and_then(|s| Bus::position(buses, s))
+            && src != k
+            && !targets[src].contains(&k)
+        {
+            targets[src].push(k);
+        }
+    }
     crate::render::bus_order(&targets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BusProps, add, remove, set};
+    use crate::model::{Project, Settings};
+    use crate::request::{ExpanderSet, SidechainSet, TrackDynamicsSet};
+
+    fn sidechain_props(source: &str) -> BusProps {
+        BusProps {
+            dynamics: Some(Some(Box::new(TrackDynamicsSet {
+                sidechain: Some(SidechainSet {
+                    on: Some(true),
+                    source: Some(Some(source.into())),
+                }),
+                ..Default::default()
+            }))),
+            ..Default::default()
+        }
+    }
+
+    fn project() -> Project {
+        let mut p = Project::new(Settings::default());
+        crate::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        if p.track("A1").is_none() {
+            p.tracks.push(crate::model::Track::new(
+                "A1",
+                crate::model::TrackKind::Audio,
+            ));
+        }
+        p
+    }
+
+    #[test]
+    fn bus_set_refuses_expander_on() {
+        let mut p = project();
+        let props = BusProps {
+            dynamics: Some(Some(Box::new(TrackDynamicsSet {
+                expander: Some(ExpanderSet {
+                    on: Some(true),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }))),
+            ..Default::default()
+        };
+        assert!(set(&mut p, "B1", &props).is_err());
+    }
+
+    #[test]
+    fn bus_sidechain_accepts_track_and_other_bus_but_refuses_self() {
+        let mut p = project();
+        let b2 = add(&mut p, None, Some("Sub")).unwrap();
+        assert!(set(&mut p, "B1", &sidechain_props("A1")).is_ok());
+        assert!(set(&mut p, "B1", &sidechain_props(&b2)).is_ok());
+        assert!(set(&mut p, "B1", &sidechain_props("B1")).is_err());
+    }
+
+    #[test]
+    fn bus_sidechain_cycle_with_outputs_is_refused() {
+        let mut p = project();
+        let b2 = add(&mut p, None, Some("Sub")).unwrap();
+        let route = BusProps {
+            outputs: Some(vec!["B1".into()]),
+            ..Default::default()
+        };
+        set(&mut p, &b2, &route).unwrap();
+        assert!(set(&mut p, &b2, &sidechain_props("B1")).is_err());
+    }
+
+    #[test]
+    fn removing_source_bus_clears_dependent_bus_sidechain() {
+        let mut p = project();
+        let b2 = add(&mut p, None, Some("Sub")).unwrap();
+        set(&mut p, "B1", &sidechain_props(&b2)).unwrap();
+        remove(&mut p, &b2).unwrap();
+        let sc = p.bus("B1").unwrap().dynamics.unwrap().sidechain;
+        assert!(!sc.on);
+        assert_eq!(sc.source, None);
+    }
 }

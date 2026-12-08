@@ -795,6 +795,9 @@ impl Words<'_> {
                     "color": crate::ops::track_color(t),
                     "position_lock": t.position_lock,
                     "effects_in": t.effects_in,
+                    "effects_order": t.effects_order,
+                    "trim_db": t.trim_db,
+                    "polarity": t.polarity,
                     "inserts": t.inserts,
                     "automation_armed": t.automation_armed,
                     "monitor": t.monitor,
@@ -848,6 +851,11 @@ impl Words<'_> {
         s.put("effects_in", "Effects In", &raw, |t| {
             t["effects_in"].clone()
         });
+        s.put("effects_order", "Effects Order", &raw, |t| {
+            t["effects_order"].clone()
+        });
+        s.put("trim_db", "Trim", &decibels, |t| t["trim_db"].clone());
+        s.put("polarity", "Polarity", &raw, |t| t["polarity"].clone());
         s.put("inserts", "Effects", &effect_names, |t| {
             t["inserts"].clone()
         });
@@ -890,6 +898,10 @@ impl Words<'_> {
                 "muted": b.muted,
                 "outputs": b.outputs,
                 "pan": b.pan,
+                "effects_in": b.effects_in,
+                "effects_order": b.effects_order,
+                "inserts": b.inserts,
+                "dynamics": b.dynamics,
             }))
         });
         let mut s = Set::new(Fields::new(id, "Bus"), old.iter().collect(), self.params);
@@ -899,6 +911,16 @@ impl Words<'_> {
         s.put("muted", "Mute", &raw, |b| b["muted"].clone());
         s.put("outputs", "Bus Outputs", &raw, |b| b["outputs"].clone());
         s.put("pan", "Pan", &number, |b| b["pan"].clone());
+        s.put("effects_in", "Effects In", &raw, |b| {
+            b["effects_in"].clone()
+        });
+        s.put("effects_order", "Effects Order", &raw, |b| {
+            b["effects_order"].clone()
+        });
+        s.put("inserts", "Effects", &effect_names, |b| {
+            b["inserts"].clone()
+        });
+        s.put("dynamics", "Dynamics", &raw, |b| b["dynamics"].clone());
         s.f.text()
     }
 

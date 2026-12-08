@@ -6,6 +6,7 @@ use crate::model::{Generator, Grade, Media, Project, StillSource, Track, TrackKi
 
 pub const GAIN: std::ops::RangeInclusive<f64> = -100.0..=30.0;
 pub const FADER: std::ops::RangeInclusive<f64> = -100.0..=10.0;
+pub const TRIM_DB: std::ops::RangeInclusive<f64> = -18.0..=24.0;
 pub const PAN: std::ops::RangeInclusive<f64> = -100.0..=100.0;
 
 pub fn fader_silent(volume_db: f64) -> bool {
@@ -24,6 +25,9 @@ fn sound_on_video(t: &Track, v: &mut Vec<String>) {
         || t.duck.is_some()
         || !t.inserts.is_empty()
         || !t.effects_in
+        || !t.effects_order.is_default()
+        || t.trim_db != 0.0
+        || t.polarity
         || t.equalizer.is_some()
         || t.dynamics.is_some()
         || t.pan != 0.0
@@ -167,6 +171,18 @@ pub fn violations(p: &Project) -> Vec<String> {
     }
     let mut seen_tracks = HashSet::new();
     let buses = p.buses();
+    for b in buses.iter() {
+        if let Some(d) = &b.dynamics
+            && let Err(e) = crate::dynamics::checked_bus_source(
+                p,
+                &buses,
+                &b.id(),
+                d.sidechain.source.as_deref(),
+            )
+        {
+            v.push(format!("bus {}: {}", b.id(), e.message));
+        }
+    }
     for (i, t) in p.tracks.iter().enumerate() {
         if !seen_tracks.insert(t.id.as_str()) {
             v.push(format!("duplicate track {}", t.id));
@@ -206,6 +222,12 @@ pub fn violations(p: &Project) -> Vec<String> {
             v.push(format!(
                 "track {} volume {} dB outside -100..10 dB",
                 t.id, t.volume_db
+            ));
+        }
+        if !TRIM_DB.contains(&t.trim_db) {
+            v.push(format!(
+                "track {} trim {} dB outside -18..24 dB",
+                t.id, t.trim_db
             ));
         }
         if !PAN.contains(&t.pan) {
