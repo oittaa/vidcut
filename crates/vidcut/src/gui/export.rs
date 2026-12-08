@@ -356,16 +356,25 @@ pub(super) struct Render {
     pub(super) settings: ExportSettings,
     stashed_video: Option<VideoSettings>,
     pub(super) range: String,
+    pub(super) timeline: String,
+    pub(super) sample_source: Option<PathBuf>,
     pub(super) per_clip: bool,
     pub(super) template: String,
+    pub(super) timeline_name: bool,
     pub(super) source_names: bool,
     suffix: String,
     frame_count: bool,
     unique: Option<UniqueAs>,
     subfolder: String,
+    no_timecode: bool,
+    start_tc_on: bool,
+    start_tc: String,
+    timeline_effects: bool,
+    source_resolution: bool,
     separate_folders: bool,
     commercial: bool,
     alt_offset: String,
+    reel_folders: bool,
     clip_folders: bool,
     version_folders: bool,
     source_levels: u32,
@@ -638,16 +647,25 @@ impl Render {
             settings: preset.settings.clone(),
             stashed_video: None,
             range: String::new(),
+            timeline: String::new(),
+            sample_source: None,
             per_clip: false,
             template: CLIP_NAME.into(),
+            timeline_name: false,
             source_names: false,
             suffix: String::new(),
             frame_count: true,
             unique: None,
             subfolder: String::new(),
+            no_timecode: false,
+            start_tc_on: false,
+            start_tc: "01:00:00:00".into(),
+            timeline_effects: false,
+            source_resolution: false,
             separate_folders: false,
             commercial: false,
             alt_offset: String::new(),
+            reel_folders: false,
             clip_folders: false,
             version_folders: false,
             source_levels: 0,
@@ -729,23 +747,40 @@ impl Render {
         self.stashed_video = None;
         self.per_clip = e.per_clip;
         self.template = e.name.clone().unwrap_or_else(|| CLIP_NAME.into());
+        self.timeline_name = e.timeline_name;
         self.source_names = e.source_names;
         self.suffix = e.suffix.clone().unwrap_or_default();
         self.frame_count = !e.no_frame_count;
         self.unique = e.unique;
         self.subfolder = e.subfolder.clone().unwrap_or_default();
+        self.no_timecode = e.no_timecode;
+        self.start_tc_on = e.start_tc.is_some();
+        self.start_tc = e
+            .start_tc
+            .as_ref()
+            .map_or_else(|| "01:00:00:00".into(), ToString::to_string);
+        self.timeline_effects = e.timeline_effects;
+        self.source_resolution = e.source_resolution;
         self.separate_folders = e.separate_folders;
         self.commercial = e.commercial;
         self.alt_offset = (e.alt_offset.as_ref()).map_or_else(String::new, |d| d.to_string());
+        self.reel_folders = e.reel_folders;
         self.clip_folders = e.clip_folders;
         self.version_folders = e.version_folders;
         self.source_levels = e.source_levels;
         self.levels_from = e.levels_from;
-        match e.per_clip {
-            true => self.folder = e.output.display().to_string(),
-            false => {
-                if let Some(stem) = e.output.file_stem() {
-                    self.name = stem.to_string_lossy().into_owned();
+        let known_ext = ext.and_then(Container::from_extension);
+        match (e.per_clip, e.timeline_name && known_ext.is_none()) {
+            (true, _) | (false, true) => self.folder = e.output.display().to_string(),
+            (false, false) => {
+                if !e.timeline_name {
+                    let stem = match known_ext {
+                        Some(_) => e.output.file_stem(),
+                        None => e.output.file_name(),
+                    };
+                    if let Some(stem) = stem {
+                        self.name = stem.to_string_lossy().into_owned();
+                    }
                 }
                 if let Some(folder) = e.output.parent() {
                     self.folder = folder.display().to_string();
@@ -785,10 +820,18 @@ impl Render {
     pub(super) fn output(&self) -> PathBuf {
         let folder = PathBuf::from(self.folder.trim());
         let name = self.name.trim();
-        match (self.per_clip, name.is_empty()) {
-            (true, _) => folder,
-            (false, true) => PathBuf::new(),
-            (false, false) => {
+        match (self.per_clip, self.timeline_name, name.is_empty()) {
+            (true, _, _) => folder,
+            (false, true, _) => {
+                let stem = if self.timeline.trim().is_empty() {
+                    "Timeline".to_string()
+                } else {
+                    crate::export::sanitize(self.timeline.trim())
+                };
+                folder.join(format!("{stem}.{}", self.settings.container.extension()))
+            }
+            (false, false, true) => PathBuf::new(),
+            (false, false, false) => {
                 folder.join(format!("{name}.{}", self.settings.container.extension()))
             }
         }
@@ -815,6 +858,12 @@ impl Render {
         if !self.subfolder.trim().is_empty() {
             p["subfolder"] = json!(self.subfolder.trim());
         }
+        if self.timeline_effects {
+            p["timeline_effects"] = json!(true);
+        }
+        if self.source_resolution {
+            p["source_resolution"] = json!(true);
+        }
         if self.separate_folders && !self.commercial {
             p["separate_folders"] = json!(true);
         }
@@ -822,6 +871,9 @@ impl Render {
             p["commercial"] = json!(true);
             if !self.alt_offset.trim().is_empty() {
                 p["alt_offset"] = json!(self.alt_offset.trim());
+            }
+            if self.reel_folders {
+                p["reel_folders"] = json!(true);
             }
             if self.clip_folders {
                 p["clip_folders"] = json!(true);
@@ -862,6 +914,13 @@ impl Render {
         {
             v.filename_digits = None;
         }
+        if self.per_clip
+            && self.source_resolution
+            && let Some(v) = settings.video.as_mut()
+        {
+            v.width = base.video.as_ref().and_then(|b| b.width);
+            v.height = base.video.as_ref().and_then(|b| b.height);
+        }
         let set = overrides(&base, &settings);
         if !set.is_empty() {
             p["set"] = json!(set);
@@ -871,6 +930,22 @@ impl Render {
             self.clip_names(&mut p);
             if let Some(f) = &self.filter {
                 p["clip_filter"] = json!(f);
+            }
+        } else {
+            if self.timeline_name {
+                p["timeline_name"] = json!(true);
+            }
+            if !self.suffix.is_empty() {
+                p["suffix"] = json!(self.suffix);
+            }
+            if !self.subfolder.trim().is_empty() {
+                p["subfolder"] = json!(self.subfolder.trim());
+            }
+            if self.no_timecode {
+                p["no_timecode"] = json!(true);
+            }
+            if self.start_tc_on && !self.start_tc.trim().is_empty() {
+                p["start_tc"] = json!(self.start_tc.trim());
             }
         }
         if self.overwrite {
@@ -1332,7 +1407,8 @@ impl Workspace {
         d: &mut Render,
         update: Option<Update>,
     ) {
-        if vidcut_core::export::written_twice(&d.output(), &d.more).is_some() {
+        let sub = (!d.per_clip && !d.subfolder.trim().is_empty()).then_some(d.subfolder.trim());
+        if vidcut_core::export::written_twice_in(&d.output(), sub, &d.more).is_some() {
             self.export.duplicate_paths = true;
             return;
         }
@@ -1375,7 +1451,7 @@ impl Workspace {
         }
         let local = if d.folder.trim().is_empty() {
             Err("Choose a location".to_string())
-        } else if !d.per_clip && d.name.trim().is_empty() {
+        } else if !d.per_clip && !d.timeline_name && d.name.trim().is_empty() {
             Err("Name the file".to_string())
         } else if let Some(why) =
             crate::export::more_refused(d.per_clip, &d.settings).filter(|_| !d.more.is_empty())
@@ -2258,6 +2334,7 @@ fn job_method(j: &JobInfo) -> Option<&'static str> {
         "retime" => Some("subtitles.retime"),
         "word_times" => Some("subtitles.time_words"),
         "sync" => Some("multicam.create"),
+        "smart_switch" => Some("multicam.smart_switch"),
         "find" => Some("motion.find"),
         "track" => Some("motion.track"),
         "mask_track" => Some("grade.mask.track"),
@@ -3111,6 +3188,9 @@ pub(super) fn video_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, size: (u
     super::dialog::form(ui, "export-video", |ui| {
         format_row(ui, d);
         let container = d.settings.container;
+        let per_clip = d.per_clip;
+        let timeline_effects = &mut d.timeline_effects;
+        let source_resolution = &mut d.source_resolution;
         let Some(v) = &mut d.settings.video else {
             return;
         };
@@ -3203,25 +3283,36 @@ pub(super) fn video_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, size: (u
             });
             super::dialog::row(ui, "Passes", |ui| passes_row(ui, v, &planned, auto));
         }
+        if per_clip {
+            super::dialog::row(ui, "", |ui| {
+                ui.checkbox(timeline_effects, "Render Timeline Effects")
+            });
+            super::dialog::row(ui, "", |ui| {
+                ui.checkbox(source_resolution, "Render at Source Resolution")
+            });
+        }
+        let at_source = per_clip && *source_resolution;
         super::dialog::row(ui, "Resolution", |ui| {
-            let mut custom = v.width.is_some();
-            if ui
-                .radio_value(
-                    &mut custom,
-                    false,
-                    format!("Timeline ({}×{})", size.0, size.1),
-                )
-                .changed()
-            {
-                v.width = None;
-                v.height = None;
-            }
-            if ui.radio_value(&mut custom, true, "Custom").changed() {
-                v.width = Some(size.0);
-                v.height = Some(size.1);
-            }
+            ui.add_enabled_ui(!at_source, |ui| {
+                let mut custom = !at_source && v.width.is_some();
+                if ui
+                    .radio_value(
+                        &mut custom,
+                        false,
+                        format!("Timeline ({}×{})", size.0, size.1),
+                    )
+                    .changed()
+                {
+                    v.width = None;
+                    v.height = None;
+                }
+                if ui.radio_value(&mut custom, true, "Custom").changed() {
+                    v.width = Some(size.0);
+                    v.height = Some(size.1);
+                }
+            });
         });
-        if let (Some(w), Some(h)) = (&mut v.width, &mut v.height) {
+        if !at_source && let (Some(w), Some(h)) = (&mut v.width, &mut v.height) {
             super::dialog::row(ui, "", |ui| {
                 let (low, high) = vidcut_core::model::TIMELINE_SIDE;
                 ui.add(egui::DragValue::new(w).range(low..=high));
@@ -3663,6 +3754,41 @@ pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
 
 pub(super) const CLIP_NAME: &str = "{source}";
 
+fn single_name_rows(ui: &mut egui::Ui, d: &mut Render) {
+    super::dialog::row(ui, "Filename Uses", |ui| {
+        super::dialog::switch(ui, |ui| {
+            ui.selectable_value(&mut d.timeline_name, false, "Custom Name");
+            ui.selectable_value(&mut d.timeline_name, true, "Timeline Name");
+        })
+    });
+    if !d.timeline_name {
+        super::dialog::row(ui, "Custom Name", |ui| {
+            ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(220.0))
+        });
+    }
+    super::dialog::row(ui, "File Suffix", |ui| {
+        ui.add(egui::TextEdit::singleline(&mut d.suffix).desired_width(220.0))
+    });
+    super::dialog::row(ui, "File Subfolder", |ui| {
+        ui.add(egui::TextEdit::singleline(&mut d.subfolder).desired_width(220.0))
+    });
+}
+
+fn single_timecode_rows(ui: &mut egui::Ui, d: &mut Render) {
+    super::dialog::row(ui, "Render Without Timecode", |ui| {
+        ui.add(egui::Checkbox::without_text(&mut d.no_timecode))
+    });
+    super::dialog::row(ui, "Start Timeline Timecode At", |ui| {
+        ui.add(egui::Checkbox::without_text(&mut d.start_tc_on));
+        ui.add_enabled(
+            d.start_tc_on,
+            egui::TextEdit::singleline(&mut d.start_tc)
+                .hint_text("01:00:00:00")
+                .desired_width(120.0),
+        );
+    });
+}
+
 fn clip_name_rows(ui: &mut egui::Ui, d: &mut Render) {
     super::dialog::row(ui, "Filename Uses", |ui| {
         super::dialog::switch(ui, |ui| {
@@ -3715,6 +3841,9 @@ fn clip_folder_rows(ui: &mut egui::Ui, d: &mut Render) {
             let edit = egui::TextEdit::singleline(&mut d.alt_offset);
             ui.add(edit.hint_text("00:00:00:00").desired_width(120.0))
         });
+        super::dialog::row(ui, "Place Reels in Separate Folders", |ui| {
+            ui.add(egui::Checkbox::without_text(&mut d.reel_folders))
+        });
         super::dialog::row(ui, "Place Clips in Separate Folders", |ui| {
             ui.add(egui::Checkbox::without_text(&mut d.clip_folders))
         });
@@ -3733,12 +3862,25 @@ fn clip_folder_rows(ui: &mut egui::Ui, d: &mut Render) {
             })
         });
     }
+    let mut preview = d
+        .sample_source
+        .as_deref()
+        .and_then(|s| crate::export::preserved_path_preview(s, d.source_levels, d.levels_from))
+        .unwrap_or_default();
+    super::dialog::row(ui, "Preserved Path", |ui| {
+        ui.add_enabled(
+            false,
+            egui::TextEdit::singleline(&mut preview).desired_width(220.0),
+        )
+    });
 }
 
 pub(super) fn file_tab(ui: &mut egui::Ui, d: &mut Render) {
     super::dialog::form(ui, "export-file", |ui| {
         if d.per_clip {
             clip_name_rows(ui, d);
+        } else {
+            single_name_rows(ui, d);
         }
         let per_clip = d.per_clip;
         if let Some(v) = d
@@ -3773,6 +3915,9 @@ pub(super) fn file_tab(ui: &mut egui::Ui, d: &mut Render) {
                     ui.add(egui::DragValue::new(first));
                 }
             });
+        }
+        if !d.per_clip {
+            single_timecode_rows(ui, d);
         }
         super::dialog::row(ui, "Replace Files", |ui| {
             ui.add(egui::Checkbox::without_text(&mut d.overwrite))
@@ -3972,5 +4117,96 @@ mod tests {
         );
         assert_eq!(why, "MaxCLL 1000\nMaxCLL 2000");
         assert!(metadata_line(&outputs[3..]).is_none());
+    }
+
+    #[test]
+    fn render_load_job_round_trips_single_and_per_clip_file_tab_settings() {
+        let preset = super::PresetInfo {
+            name: "h264-master".into(),
+            title: "H.264 Master".into(),
+            description: String::new(),
+            quick_export: true,
+            family: None,
+            turns: false,
+            user: false,
+            settings: vidcut_core::export::builtin_presets()
+                .into_iter()
+                .find(|p| p.name == "h264-master")
+                .unwrap()
+                .settings,
+            unavailable: None,
+        };
+        let mut r = super::Render::new(&preset, "out".into(), "renders".into());
+        r.timeline = "Reel A".into();
+        let single: vidcut_core::request::ExportParams = serde_json::from_value(json!({
+            "output": "renders/Reel A.mp4",
+            "preset": "h264-master",
+            "timeline_name": true,
+            "suffix": "_v2",
+            "subfolder": "sub_a/sub_b",
+            "no_timecode": true,
+            "start_tc": "02:00:00:00",
+        }))
+        .unwrap();
+        r.load_job(&preset, &single, None).unwrap();
+        let out = r.params();
+        assert_eq!(out["timeline_name"], json!(true));
+        assert_eq!(out["suffix"], json!("_v2"));
+        assert_eq!(out["subfolder"], json!("sub_a/sub_b"));
+        assert_eq!(out["no_timecode"], json!(true));
+        assert_eq!(out["start_tc"], json!("02:00:00:00"));
+
+        let per_clip: vidcut_core::request::ExportParams = serde_json::from_value(json!({
+            "output": "renders",
+            "preset": "h264-master",
+            "per_clip": true,
+            "timeline_effects": true,
+            "source_resolution": true,
+            "commercial": true,
+            "reel_folders": true,
+        }))
+        .unwrap();
+        r.load_job(&preset, &per_clip, None).unwrap();
+        let out = r.params();
+        assert_eq!(out["per_clip"], json!(true));
+        assert_eq!(out["timeline_effects"], json!(true));
+        assert_eq!(out["source_resolution"], json!(true));
+        assert_eq!(out["commercial"], json!(true));
+        assert_eq!(out["reel_folders"], json!(true));
+    }
+
+    #[test]
+    fn render_output_sanitizes_timeline_name_and_load_job_keeps_dotted_dir() {
+        let preset = super::PresetInfo {
+            name: "h264-master".into(),
+            title: "H.264 Master".into(),
+            description: String::new(),
+            quick_export: true,
+            family: None,
+            turns: false,
+            user: false,
+            settings: vidcut_core::export::builtin_presets()
+                .into_iter()
+                .find(|p| p.name == "h264-master")
+                .unwrap()
+                .settings,
+            unavailable: None,
+        };
+        let mut r = super::Render::new(&preset, "out".into(), "renders".into());
+        r.timeline = "Act 1/Scene:2".into();
+        r.timeline_name = true;
+        assert_eq!(
+            r.output(),
+            std::path::PathBuf::from("renders/Act 1_Scene_2.mov")
+        );
+
+        let job: vidcut_core::request::ExportParams = serde_json::from_value(json!({
+            "output": "renders/v1.2",
+            "preset": "h264-master",
+            "timeline_name": true,
+        }))
+        .unwrap();
+        r.load_job(&preset, &job, None).unwrap();
+        assert_eq!(r.folder, "renders/v1.2");
     }
 }

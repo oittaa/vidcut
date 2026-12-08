@@ -37,7 +37,7 @@ type Loaded = ((PathBuf, u32), Option<Image>);
 type Texture = (egui::TextureId, egui::Vec2);
 
 #[derive(Clone)]
-struct Dragged(Vec<String>);
+pub(super) struct Dragged(pub(super) Vec<String>);
 
 #[derive(Clone, Copy)]
 struct DraggedMemory(char);
@@ -192,6 +192,8 @@ impl Gallery {
 enum Act {
     Pick(String, bool),
     Apply(String),
+    ApplyLayer(String),
+    ApplyClip(String),
     Append(String),
     WipeStill(String),
     Delete(Vec<String>),
@@ -210,6 +212,7 @@ enum Act {
     ToMemory(String, char),
     MemoryToStill(char, String),
     ApplyMemory(char),
+    ApplyMemoryLayer(char),
     ClearMemory(char),
     StartLabel(String, String),
     Label(String, String),
@@ -727,9 +730,17 @@ impl Workspace {
                 if r.middle_clicked() {
                     *act = Some(Act::ApplyMemory(slot));
                 }
+                let clip_mode = self.shown_level() == GradeLevel::Clip;
                 r.context_menu(|ui| {
                     if ui.button("Apply Grade").clicked() {
                         *act = Some(Act::ApplyMemory(slot));
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(clip_mode, egui::Button::new("Apply Active Layer"))
+                        .clicked()
+                    {
+                        *act = Some(Act::ApplyMemoryLayer(slot));
                         ui.close();
                     }
                     if let Some(album) = open_album.as_deref()
@@ -870,9 +881,23 @@ impl Workspace {
                         if picture.secondary_clicked() && !chosen {
                             *act = Some(Act::Pick(s.id.clone(), false));
                         }
+                        let level = self.shown_level();
+                        let clip_mode = level == GradeLevel::Clip;
+                        let timeline_mode = level == GradeLevel::Timeline;
                         picture.context_menu(|ui| {
                             if ui.button("Apply Grade").clicked() {
                                 *act = Some(Act::Apply(s.id.clone()));
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(clip_mode, egui::Button::new("Apply Active Layer"))
+                                .clicked()
+                            {
+                                *act = Some(Act::ApplyLayer(s.id.clone()));
+                                ui.close();
+                            }
+                            if timeline_mode && ui.button("Add Correction (Clip)").clicked() {
+                                *act = Some(Act::ApplyClip(s.id.clone()));
                                 ui.close();
                             }
                             if ui.button("Append Node Graph").clicked() {
@@ -940,9 +965,23 @@ impl Workspace {
             Some(Act::Pick(id, false)) => {
                 self.send("selection.set", json!({ "stills": [id] }));
             }
-            Some(Act::Apply(id)) => {
-                let grade = self.shown_level();
-                self.send("gallery.apply", json!({ "still": id, "grade": grade }));
+            Some(Act::Apply(id)) => self.apply_still(&id),
+            Some(Act::ApplyLayer(id)) if self.shown_level() == GradeLevel::Clip => {
+                self.send(
+                    "gallery.apply",
+                    json!({
+                        "still": id,
+                        "grade": GradeLevel::Clip,
+                        "layer": self.shown_layer(),
+                    }),
+                );
+            }
+            Some(Act::ApplyLayer(_)) => {}
+            Some(Act::ApplyClip(id)) => {
+                self.send(
+                    "gallery.apply",
+                    json!({ "still": id, "grade": GradeLevel::Clip }),
+                );
             }
             Some(Act::Append(id)) => self.append_still(&id),
             Some(Act::WipeStill(id)) => {
@@ -1011,6 +1050,17 @@ impl Workspace {
                     json!({ "memory": slot, "grade": grade }),
                 );
             }
+            Some(Act::ApplyMemoryLayer(slot)) if self.shown_level() == GradeLevel::Clip => {
+                self.send(
+                    "gallery.memory.apply",
+                    json!({
+                        "memory": slot,
+                        "grade": GradeLevel::Clip,
+                        "layer": self.shown_layer(),
+                    }),
+                );
+            }
+            Some(Act::ApplyMemoryLayer(_)) => {}
             Some(Act::ClearMemory(slot)) => {
                 self.send("gallery.memory.clear", json!({ "memory": slot }));
             }
@@ -1033,10 +1083,24 @@ impl Workspace {
     pub(super) fn save_memory(&self, slot: char) {
         let at = self.snap.timeline.position;
         let mut params = json!({ "at": at, "memory": slot });
-        if self.shown_level().group().is_some() {
+        if self.shown_level() != GradeLevel::Clip {
             params["grade"] = json!(self.shown_level());
         }
         self.send("gallery.grab", params);
+    }
+
+    pub(super) fn apply_still(&self, id: &str) {
+        let grade = self.shown_level();
+        self.send("gallery.apply", json!({ "still": id, "grade": grade }));
+    }
+
+    pub(super) fn apply_still_keys(&self, id: &str, keys: ApplyKeys) {
+        let grade = self.shown_level();
+        let mut params = json!({ "still": id, "grade": grade, "keyframes": keys });
+        if keys == ApplyKeys::CurrentFrame {
+            params["at"] = json!(self.snap.timeline.position);
+        }
+        self.send("gallery.apply", params);
     }
 
     pub(super) fn load_memory(&self, slot: char) {
@@ -1052,6 +1116,10 @@ impl Workspace {
     }
 
     fn append_still(&self, id: &str) {
+        self.append_still_at(id, None, false);
+    }
+
+    pub(super) fn append_still_at(&self, id: &str, target: Option<(u32, usize)>, compound: bool) {
         let grade = self.shown_level();
         let mut params = json!({ "still": id, "grade": grade });
         match self.grade_shown() {
@@ -1062,13 +1130,20 @@ impl Workspace {
             Some((GradeOf::Group(clip, _), _, _)) => params["clips"] = json!([clip]),
             _ => {}
         }
+        if let Some((node, input)) = target {
+            params["to_node"] = json!(node);
+            params["to_input"] = json!(input);
+        }
+        if compound {
+            params["compound"] = json!(true);
+        }
         self.send("gallery.append", params);
     }
 
     pub(super) fn grab_still(&self) {
         let at = self.snap.timeline.position;
         let mut params = json!({ "at": at });
-        if self.shown_level().group().is_some() {
+        if self.shown_level() != GradeLevel::Clip {
             params["grade"] = json!(self.shown_level());
         }
         if let Some(album) = self.shown_album() {
@@ -1606,7 +1681,7 @@ impl Workspace {
                         &mut q,
                         &self.snap.powergrades,
                         &s.id,
-                        (GradeLevel::Clip, &[cur.to_string()]),
+                        (GradeLevel::Clip, &[cur.to_string()], None),
                         (ApplyKeys::None, None),
                     );
                     if let Some(plan) = single_plan(&q, frame) {

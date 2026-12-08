@@ -239,6 +239,25 @@ impl Workspace {
         };
         d.range = self.render_range_spec();
         d.filter = self.clip_filter();
+        let (span_a, span_b) = self.render_span();
+        d.timeline = self
+            .project()
+            .map(|p| {
+                p.open_compound()
+                    .map(|k| k.name.clone())
+                    .or_else(|| p.timeline().map(|t| t.name.clone()))
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        d.sample_source = self.project().and_then(|p| {
+            p.tracks
+                .iter()
+                .flat_map(|t| &t.clips)
+                .filter(|c| !c.is_block() && c.start < span_b && c.end() > span_a)
+                .filter_map(|c| p.media(&c.media).map(|m| m.path.clone()))
+                .next()
+                .or_else(|| p.media.first().map(|m| m.path.clone()))
+        });
         d.output_tab = d.output_tab.min(d.more.len());
         if self.queue_rendering() {
             ui.disable();
@@ -369,22 +388,27 @@ impl Workspace {
                                 }
                             });
                     });
-                    super::dialog::row(ui, "File Name", |ui| match (d.per_clip, d.source_names) {
-                        (true, true) => {
-                            ui.weak("Source Name");
-                        }
-                        (true, false) => {
-                            let edit = egui::TextEdit::singleline(&mut d.template);
-                            let field = ui.add(edit.desired_width(220.0));
-                            if focus_name {
-                                field.request_focus();
+                    super::dialog::row(ui, "File Name", |ui| {
+                        match (d.per_clip, d.source_names, d.timeline_name) {
+                            (true, true, _) => {
+                                ui.weak("Source Name");
                             }
-                        }
-                        (false, _) => {
-                            let edit = egui::TextEdit::singleline(&mut d.name);
-                            let field = ui.add(edit.desired_width(220.0));
-                            if focus_name {
-                                field.request_focus();
+                            (true, false, _) => {
+                                let edit = egui::TextEdit::singleline(&mut d.template);
+                                let field = ui.add(edit.desired_width(220.0));
+                                if focus_name {
+                                    field.request_focus();
+                                }
+                            }
+                            (false, _, true) => {
+                                ui.weak("Timeline Name");
+                            }
+                            (false, _, false) => {
+                                let edit = egui::TextEdit::singleline(&mut d.name);
+                                let field = ui.add(edit.desired_width(220.0));
+                                if focus_name {
+                                    field.request_focus();
+                                }
                             }
                         }
                     });

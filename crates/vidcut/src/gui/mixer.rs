@@ -7,7 +7,8 @@ use vidcut_core::automation::Param;
 pub(crate) use vidcut_core::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
-    Bus, BusSend, Project, SENDS_MOST, Track, TrackFormat, VCAS_MOST, Vca, VcaLevel,
+    Bus, BusSend, EffectsOrder, Project, SENDS_MOST, StripStage, Track, TrackFormat, VCAS_MOST,
+    Vca, VcaLevel,
 };
 use vidcut_core::request::{Page, ViewerMode};
 
@@ -48,7 +49,7 @@ const STRIP_SPARE_W: f32 = 66.0;
 
 const BARS_LEAST: f32 = 40.0;
 
-const BUS_STRIP_W: f32 = 72.0;
+const BUS_STRIP_W: f32 = 96.0;
 
 const VCAS_LISTED: usize = 10;
 
@@ -379,7 +380,7 @@ impl Workspace {
             .collect()
     }
 
-    const METER_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
+    pub(super) const METER_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 
     fn meters_live(&self, levels: &[f32], playing: bool) -> bool {
         playing
@@ -664,9 +665,22 @@ impl Workspace {
             self.isolation_controls(ui, on, amount, "Voice Isolation");
             self.leveler_controls(ui, t);
             self.ducking_controls(ui, p, t);
-            self.inserts_row(ui, t);
-            self.dynamics_controls(ui, t);
-            self.equalizer_controls(ui, p, t);
+            let trim_active = t.polarity || t.trim_db != 0.0;
+            if ui
+                .selectable_label(trim_active, RichText::new("Input").small())
+                .on_hover_text("Path Settings")
+                .clicked()
+            {
+                let _ = self.open_path_settings(&t.id);
+            }
+            self.effects_order_row(ui, Fader::Track(&t.id), t.effects_order);
+            for stage in t.effects_order.stages() {
+                match stage {
+                    StripStage::Fx => self.inserts_row(ui, t),
+                    StripStage::Dy => self.dynamics_controls(ui, t),
+                    StripStage::Eq => self.equalizer_controls(ui, p, t),
+                }
+            }
             let mut pan = super::track_pan::PanOf::track(t).at(pan_auto);
             if let Some(r) = &rec_pan {
                 pan = pan.at(r.value).recording(pass.is_some(), r.color());
@@ -778,8 +792,12 @@ impl Workspace {
         let vca = p.vca_level(b.vca.as_deref());
         ui.vertical(|ui| {
             ui.set_width(BUS_STRIP_W);
-            ui.add(egui::Label::new(RichText::new(&b.name).strong()).truncate())
-                .on_hover_text(&b.name);
+            let header = egui::Label::new(RichText::new(&b.name).strong())
+                .truncate()
+                .sense(egui::Sense::click());
+            ui.add(header)
+                .on_hover_text(&b.name)
+                .context_menu(|ui| self.bus_strip_menu(ui, b));
             let (number, _) = ui.allocate_exact_size(
                 vec2(
                     ui.available_width(),
@@ -797,6 +815,14 @@ impl Workspace {
                 self.send("bus.set", json!({ "bus": id, "muted": !b.muted }));
             }
             ui.label(dim(b.format.title()));
+            self.effects_order_row(ui, Fader::Bus(&id), b.effects_order);
+            if b.effects_order.fx_before_dy() {
+                self.bus_inserts_row(ui, b);
+                self.bus_dynamics_controls(ui, b);
+            } else {
+                self.bus_dynamics_controls(ui, b);
+                self.bus_inserts_row(ui, b);
+            }
             if !b.outputs.is_empty() {
                 self.pan_controls(ui, super::track_pan::PanOf::bus(b));
             }
@@ -805,6 +831,28 @@ impl Workspace {
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
+    }
+
+    fn effects_order_row(&mut self, ui: &mut egui::Ui, f: Fader, current: EffectsOrder) {
+        let mut chosen = None;
+        ui.menu_button(RichText::new(current.label()).small().monospace(), |ui| {
+            for order in EffectsOrder::ALL {
+                if ui
+                    .selectable_label(order == current, order.label())
+                    .clicked()
+                {
+                    chosen = Some(order);
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text("Effects Order");
+        if let Some(order) = chosen
+            && order != current
+        {
+            self.send(f.method(), f.params("effects_order", json!(order)));
+        }
     }
 
     fn vca_strip(&mut self, ui: &mut egui::Ui, p: &Project, v: &Vca, line: f32) -> f32 {

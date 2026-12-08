@@ -211,17 +211,19 @@
     - An open compound clip stops a grab.
   - A click selects one still. A Ctrl-click adds a still to the selection or takes it out. `selection.set` with `stills` does the same.
   - `gallery.remove` deletes stills. Delete Selected in the menu of a still does it, with no prompt.
-  - `gallery.apply` gives the grade of a still. Apply Grade in the menu of a still, or a middle-click, does it.
+  - `gallery.apply` gives the grade of a still. Apply Grade in the menu of a still, a middle-click, or a drag into the viewer does it.
     - The mode of the Node Editor (`grade`) selects the grade: Clip, Timeline, or a grade of the group ([§8.33](#833-color-groups-pp-33763382-3400)).
     - In the Clip mode, the targets are the clips selected in the Thumbnail timeline and the clip at the playhead.
     - The grade of the still replaces the whole grade of each target. A still with no clip grade gives the usual grade.
-    - In the Timeline mode, the timeline grade of the still replaces the timeline grade.
-    - A still whose timeline grade has keyframes does not apply in the Timeline mode. The request gives an error.
+    - `layer` replaces only that node stack layer from the same layer of the still. Apply Active Layer in the still or memory menu does it.
+    - In the Timeline mode, the timeline grade of the still replaces the timeline grade. A still with no timeline grade clears the timeline grade.
+    - Add Correction (Clip) appears in the still menu only in Timeline mode, after Apply Active Layer. It applies the still's clip grade.
+    - A timeline grade with keyframes applies with `keyframes`: `none`, `source_timecode`, `start_frames` or `current_frame`.
   - The keyframes of the clip grade go as the rules above say. `keyframes` selects the mode: `none`, `source_timecode`, `start_frames` or `current_frame`.
     - Left out, the mode is the project's `apply_keys`. `project.set` with `apply_keys` sets it, and Apply Grades Using in the menu of the Gallery area does too.
     - A new project has No Keyframes.
     - With `current_frame`, the grabbed frame goes on `at`, or on the playhead. Each target must be at that frame. With no `clips`, the target is the clip there.
-    - `current_frame` applies each still ([todo](../todo/color-gallery.md)).
+    - `current_frame` shifts every node uniformly by the distance from the grabbed frame to `at` ([gotchas](../gotchas.md#resolves-edits)).
     - The rule for a node with no keyframe in the clip also holds for Start Frames and Align Keyframes to Current Frame.
     - Source timecode compares in frames of the open timeline. A clip with no start timecode starts at 0.
   - `project.set` with `preserve_nodes` sets Preserve Number Of Nodes, from 0 to 10. Preserve Number Of Nodes in the menu of the Gallery area does too.
@@ -232,20 +234,22 @@
     - A number that the clip does not have gets an empty corrector with the label of the node of the still.
     - `grade.apply` and a paste of a whole grade keep the nodes too.
     - A mixer among nodes 1 to N, in the still or in the clip, gives an error.
-  - The Apply Grade submenu of the viewer comes later ([todo](../todo/color-gallery.md)).
-  - `gallery.append` adds the nodes of a still after the output of a grade. Append Node Graph in the menu of a still does it, on the clip at the playhead.
+  - While wiping a still, the viewer menu shows an Apply Grade submenu. It offers Without Keyframes, Align Keyframes Using Source Timecode, Align Keyframes Using Start Frames, and Align Keyframes to Current Frame.
+  - `gallery.append` adds the nodes of a still after the output of a grade. Append Node Graph in the menu of a still, or a drag into the Node Editor, does it.
     - The nodes of the still take the picture that the grade gave out. The output of the still becomes the output of the grade.
+    - `to_node` and `to_input` splice the nodes onto a picture link. Dropping a still onto a picture wire in the Node Editor shows `+` and splices there.
+    - `compound` wraps the still's nodes into one Compound Node. A Ctrl/Command-drag of a still into the Node Editor sets `compound`.
     - Then all nodes get their numbers again, as after each new node.
     - In the Clip mode, the clip takes the nodes of the same node stack layer of the still.
     - In the Timeline mode, the timeline grade takes the nodes of the timeline grade of the still. The clips do not change.
     - A still with no timeline grade changes nothing in the Timeline mode.
-    - The keyframes of a clip grade keep their frames.
-    - A timeline grade with keyframes does not append. The request gives an error.
+    - The keyframes of clip and timeline grades keep their frames.
     - It is one undo step.
   - `gallery.get` gives each still, with its album, its still ID (`number`) and the path of its picture.
   - Each grab, delete and apply is one undo step ([gotchas](../gotchas.md#resolves-edits)). The picture file stays after an undo or a delete.
   - Still IDs and labels:
     - The still ID follows the rules above. The still keeps the track and the place of its clip from the grab.
+    - A still grabbed in the Timeline mode ends its still ID with `.T`.
     - `gallery.label` sets the label of a still. Change Label in the menu of a still does it, in a field under the still.
     - Enter keeps the text. A click outside the field or Esc keeps the old label.
     - An empty label takes the label away.
@@ -299,7 +303,6 @@
     - `gui.wipe` sets `on`, `still`, `style`, `invert`, `position`, `angle` and `box_rect`. `gui.state` reports them.
     - Split Screen (Ctrl+Alt+W) shows Selected Clips, Versions, Versions and Original, Selected Still Images, Selected Still Grades, Selected Album, Neighbor Clips, Current Group or Highlight Modes.
     - `gui.split_screen` sets `on`, `mode` and `outline`. `gui.state` reports them.
-  - The .T end of the ID of a still grabbed in the Timeline mode, and the drag into the viewer, come later ([todo](../todo/color-gallery.md)).
 
 ### 8.32 Copying grades between clips (pp. 3361–3364, 3464)
 
@@ -461,7 +464,7 @@
     - In the group modes, the menu of a thumbnail starts at Delete Unused Versions.
   - Each group version request is one undo step ([gotcha](../gotchas.md#resolves-edits)).
   - An OTIO file keeps the versions of each group in the metadata of vidcut.
-  - A mode for each timeline and Ripple Node Changes to Current Group come later ([todo](../todo/color-gallery.md)).
+  - A mode for each timeline comes later ([todo](../todo/color-gallery.md)).
 
 ### 8.36 Grade versions (pp. 157–158, 3054, 3110–3111, 3351–3360)
 

@@ -82,13 +82,17 @@
   - Paste puts the copied effects in the place of the effects of the track. The track keeps its name.
   - A render of In to Out starts with the reverb of the sound before In, at the level of a render of the whole timeline.
   - vidcut: an insert takes Noise Reduction, the Reverb, or an audio plugin (VST3, Audio Unit on macOS, or CLAP).
-  - vidcut: `insert.add`, `insert.set`, `insert.remove` and `insert.move` change the inserts of a track. Each change is one undo step.
+  - vidcut: `insert.add`, `insert.set`, `insert.remove` and `insert.move` change the inserts of an audio track or bus. Each change is one undo step.
+    - Moving or copying an insert between a track and a bus is refused.
   - vidcut: `plugins.list`, `plugins.params` and `plugins.rescan` inspect installed audio plugins. `plugins.add`, `plugins.set`, `plugins.reset`, `plugins.remove` and `plugins.move` change clip audio plugins.
   - vidcut: clip audio plugins run after the clip equalizer and compressor, before clip gain and pan.
   - vidcut: Preferences > Audio Plugins manages plugin formats, scan folders, enabled status, categories and rescanning.
   - vidcut: plugin scanning and audio processing run in isolated worker processes. A crashing or missing plugin bypasses with a warning.
   - vidcut: Controls on a plugin opens the floating plugin window with parameters, Reset, On/Off and native Plugin UI when supported.
-  - vidcut: `track.set` sets `effects_in`, and `inserts` in the place of all the inserts of the track. `track.list` gives both.
+  - vidcut: `track.set` sets `effects_in`, `effects_order`, `trim_db`, `polarity` and `inserts`. `track.list` gives all of them.
+  - vidcut: `bus.set` sets `effects_in`, `effects_order`, `inserts` and `dynamics`. `bus.list` gives all of them.
+  - vidcut: Path Settings (`gui.show` with `path_settings` and `track`) sets input Polarity (`Ø`), Trim (−18 to +24 dB) and Insert (`effects_in`).
+    - Trim and Polarity run after the Dialogue Leveler and before the inserts, Dynamics and equalizer.
   - vidcut: the Effects row of a Mixer strip has the In button, a slot for each insert and a "+" menu.
     - A slot shows the name of its effect. The name is orange while the effect is heard, and gray and italic while it is not.
     - On hover, a slot shows a dot (Enable or Disable), Controls, Replace and Delete.
@@ -101,8 +105,9 @@
     - An export with such a Reverb tells that it is not heard. It names the media of the track.
   - vidcut: the inserts run on the mix of the clips of the track, across clip edges and gaps. A Reverb keeps its tail after the end of a clip.
   - vidcut: a render of In to Out starts the inserts before In, for the time that they keep the sound.
-  - vidcut: the order is the inserts, the Dynamics, the EQ. The Effects Order menu is not in vidcut ([todo](../todo/audio-page.md)).
-  - vidcut: an OTIO file keeps the inserts and Effects In in the metadata of vidcut. Its export tells that other editors do not hear them.
+  - vidcut: the Effects Order menu of a track or bus strip picks from all six orders. The default is FX DY EQ.
+    - A bus runs its inserts and its Dynamics in the relative order of FX and DY, before its fader.
+  - vidcut: an OTIO file keeps track inserts, `effects_in`, `effects_order`, `trim_db` and `polarity` in vidcut metadata. Bus inserts stay in bus metadata.
 - **Track Dynamics** (pp. 3938, 3944–3948):
   - Each channel strip of the Mixer has a Dynamics processor. A small graph on the strip shows its curve (p. 3944).
   - A double click on the small graph opens the Dynamics window. A single click turns the Dynamics on or off (pp. 3944–3945).
@@ -168,7 +173,13 @@
     - A track as the Source gives the gains that it gives to the Compressor of a track.
     - A bus as the Source gives its sound after its fader.
     - A Stereo bus as the Source keys with its left channel only. Its sound at 100R changes nothing.
-  - vidcut: a bus has no Dynamics yet ([todo](../todo/audio-page.md)).
+  - vidcut: `bus.set` sets `dynamics` on a bus. Expander/Gate is disabled on a bus and refused when switched on.
+    - A bus Compressor takes any audio track or any other bus as its Sidechain Source. Routing and sidechain cycles are refused.
+    - A Stereo bus as the Source keys with its left channel only. A bus Source gives its sound after its fader.
+    - The Dynamics window shows Input, Gain Reduction (`E`, `C`, `L`), Output and Sidechain meters from 0 to −50 dB.
+    - The Sidechain meter stays gray until a Source is set.
+    - `dynamics.presets.list`, `dynamics.presets.save` and `dynamics.presets.delete` manage user presets alongside the six built-in presets.
+    - `dynamics.user_preset` loads a user preset. Presets keep the Sidechain settings and keep Expander/Gate off on a bus.
   - The preset menu lists six named presets, then the presets of the user. After a load, the menu shows the name of the preset with "*".
   - A named preset sets all values but the Sidechain. The values not in this table are those of the Fairlight page. The times are in ms:
 
@@ -187,7 +198,7 @@
   - vidcut: `track.set` sets `dynamics`. A track starts with none. `{}` turns them on with each module off, and null takes them off.
   - vidcut: the strip of a track in the Mixer has a small graph of the curve. A click on it switches the Dynamics on or off.
   - vidcut: a double click on the small graph opens the Dynamics window. Its first click also switches the Dynamics.
-  - vidcut: `gui.show` with `dynamics` and a `track` opens the Dynamics window of that track.
+  - vidcut: `gui.show` with `dynamics` and a `track` (`A1` or `B1`) opens the Dynamics window of that track or bus.
   - vidcut: the window has the Preset menu, the switch, Make Up, the graph and a column for each module.
     - The Expander/Gate column has a switch with Off, Expander and Gate.
     - A change applies at once. A drag on a field makes one change when it stops.

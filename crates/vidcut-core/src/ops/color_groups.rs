@@ -16,6 +16,21 @@ pub fn of_clip<'a>(p: &'a Project, clip: &str) -> Result<&'a ColorGroup> {
         .ok_or_else(|| Error::invalid(format!("{clip} is in no color group")))
 }
 
+pub fn peers(p: &Project, clip: &str) -> Result<Vec<String>> {
+    let gid = of_clip(p, clip)?.id.clone();
+    Ok(p.tracks
+        .iter()
+        .filter(|t| t.kind == crate::model::TrackKind::Video)
+        .flat_map(|t| t.clips.iter())
+        .filter(|c| {
+            c.id != clip
+                && c.color_group.as_deref() == Some(gid.as_str())
+                && super::picture::takes_effects(c)
+        })
+        .map(|c| c.id.clone())
+        .collect())
+}
+
 pub fn grade_of(p: &Project, clip: &str, side: GroupGrade) -> Result<GradeOf> {
     of_clip(p, clip)?;
     Ok(GradeOf::Group(clip.to_string(), side))

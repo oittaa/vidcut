@@ -73,6 +73,7 @@ pub struct FakeEnv {
     pub sequences: HashMap<PathBuf, (ImageSequence, u32, u32)>,
     pub levels: HashMap<PathBuf, AudioLevels>,
     pub pictures: HashMap<PathBuf, PictureStats>,
+    pub subjects: HashMap<PathBuf, Arc<crate::analysis::Detections>>,
     pub proxy_rules: crate::preferences::Proxies,
     pub sizes: HashMap<PathBuf, u64>,
     pub fingerprints: HashMap<PathBuf, String>,
@@ -263,12 +264,12 @@ impl Env for FakeEnv {
 
     fn subjects(
         &self,
-        _media: &Media,
+        media: &Media,
         _subject: crate::model::Subject,
         _look: crate::analysis::Look,
         _download: bool,
     ) -> Result<Arc<crate::analysis::Detections>> {
-        Ok(Arc::default())
+        Ok(self.subjects.get(&media.path).cloned().unwrap_or_default())
     }
 
     fn still(&self, _plan: &RenderPlan, _dry_run: bool) -> Result<String> {

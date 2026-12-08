@@ -107,6 +107,7 @@ pub enum GuiChange {
     Show(GuiPanel),
     Equalizer(String),
     Dynamics(String),
+    PathSettings(String),
     Pan(String),
     Leveler(String),
     Insert(String, usize, Option<bool>),
@@ -2295,6 +2296,25 @@ impl Live {
                 Ok(())
             }));
         }
+        if let Request::MulticamSmartSwitch { .. } = &envelope.request {
+            let looks = vidcut_core::editor::smart_switch_looks(p, &envelope.request, playhead);
+            if looks.envelopes.is_empty() && looks.faces.is_empty() {
+                return None;
+            }
+            return Some(plain(move || {
+                use vidcut_core::Env;
+                let env = AvEnv::new();
+                for (media, stream, better) in &looks.envelopes {
+                    env.smart_switch_envelope(media, *stream, *better)
+                        .map(drop)?;
+                }
+                for (media, look, download) in &looks.faces {
+                    env.subjects(media, vidcut_core::model::Subject::Face, *look, *download)
+                        .map(drop)?;
+                }
+                Ok(())
+            }));
+        }
         if let Request::GalleryGrab { .. } = &envelope.request {
             let looks = vidcut_core::editor::still_looks(p, &envelope.request, playhead);
             if looks.is_empty() {
@@ -4110,7 +4130,17 @@ impl Live {
                 ..
             } => match track {
                 Some(t) => self.gui_change(vec![GuiChange::Dynamics(t)], |s| json!(s)),
-                None => Step::Now(Err(Error::usage("give the track of the dynamics"))),
+                None => Step::Now(Err(Error::usage(
+                    "give the track or the bus of the dynamics",
+                ))),
+            },
+            Request::GuiShow {
+                panel: GuiPanel::PathSettings,
+                track,
+                ..
+            } => match track {
+                Some(t) => self.gui_change(vec![GuiChange::PathSettings(t)], |s| json!(s)),
+                None => Step::Now(Err(Error::usage("give the track of Path Settings"))),
             },
             Request::GuiShow {
                 panel: GuiPanel::Pan,
@@ -4139,7 +4169,7 @@ impl Live {
                     self.gui_change(vec![GuiChange::Insert(t, n, native)], |s| json!(s))
                 }
                 _ => Step::Now(Err(Error::usage(
-                    "give the track and the number of the insert",
+                    "give the track or bus and the number of the insert",
                 ))),
             },
             Request::GuiShow {
@@ -4753,6 +4783,37 @@ impl Live {
                     _ => ("Re-time Subtitles to Speech", "retime"),
                 };
                 Step::Encode(plain(hear), Box::new(envelope), title.into(), kind)
+            }
+            Request::MulticamSmartSwitch { .. } if !envelope.dry_run => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let context = open
+                    .project()
+                    .time_context(Some(self.player.position(TIMELINE)));
+                let envelope = bind_playhead(envelope, &context);
+                match self.measuring(&envelope) {
+                    Some(measure) => Step::Encode(
+                        measure,
+                        Box::new(envelope),
+                        "Multicam SmartSwitch".into(),
+                        "smart_switch",
+                    ),
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
+            Request::MulticamSmartSwitch { .. } => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let context = open
+                    .project()
+                    .time_context(Some(self.player.position(TIMELINE)));
+                let envelope = bind_playhead(envelope, &context);
+                match self.measuring(&envelope) {
+                    Some(measure) => Step::Measure(measure, Box::new(envelope), None),
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
             }
             Request::MulticamCreate {
                 sync: vidcut_core::model::AngleSync::Sound,
@@ -5712,7 +5773,7 @@ impl Live {
     }
 
     fn hear_ducking(&mut self, plan: &mut RenderPlan, p: &Project) {
-        if plan.ducking.is_empty() {
+        if !vidcut_core::duck::any(plan) {
             trim_duck_kept(&mut self.duck_kept, &HashSet::new(), DUCK_KEPT);
             return;
         }
@@ -7613,7 +7674,8 @@ fn runs_long(r: &Request) -> bool {
         | Request::MulticamLayout {
             sync: AngleSync::Sound,
             ..
-        } => true,
+        }
+        | Request::MulticamSmartSwitch { .. } => true,
         Request::EditRippleDeleteSilence { parts, .. } => parts.is_none(),
         Request::MediaSet { download: true, .. }
         | Request::ClipSet { download: true, .. }
@@ -7722,7 +7784,7 @@ fn sanitize_picture_masks(pic: &mut vidcut_core::model::Picture) {
         .into_iter()
         .flatten()
     {
-        for d in g.every_node_mut() {
+        g.visit_nodes_mut(&mut |d| {
             if let Some(m) = &mut d.magic_mask {
                 for v in m
                     .maps
@@ -7732,7 +7794,7 @@ fn sanitize_picture_masks(pic: &mut vidcut_core::model::Picture) {
                     v.name = vidcut_core::masks::UNMADE.to_string();
                 }
             }
-        }
+        });
     }
 }
 
@@ -8058,6 +8120,25 @@ fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> Envelope {
                     bind_cue(c, context);
                 }
             }
+        }
+    }
+    if let Request::MulticamSmartSwitch { clips, at, .. } = &mut envelope.request
+        && clips.is_empty()
+        && let Some(playhead) = context.playhead
+    {
+        match at {
+            None => *at = Some(TimeSpec::Frames(playhead)),
+            Some(spec)
+                if matches!(
+                    spec,
+                    TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
+                ) =>
+            {
+                if let Ok(f) = context.resolve_from(spec, playhead) {
+                    *spec = TimeSpec::Frames(f);
+                }
+            }
+            Some(_) => {}
         }
     }
     envelope

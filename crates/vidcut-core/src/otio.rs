@@ -1160,6 +1160,15 @@ fn export_with(
         if !t.effects_in {
             meta["effects_in"] = json!(false);
         }
+        if t.kind == TrackKind::Audio && !t.effects_order.is_default() {
+            meta["effects_order"] = json!(t.effects_order);
+        }
+        if t.kind == TrackKind::Audio && t.trim_db != 0.0 {
+            meta["trim_db"] = json!(t.trim_db);
+        }
+        if t.kind == TrackKind::Audio && t.polarity {
+            meta["polarity"] = json!(true);
+        }
         if t.kind == TrackKind::Audio && t.automation_armed {
             meta["automation_armed"] = json!(true);
         }
@@ -1927,6 +1936,9 @@ pub struct ImportedTrack {
     pub duck: Option<crate::model::Duck>,
     pub inserts: Vec<crate::model::Insert>,
     pub effects_in: bool,
+    pub effects_order: crate::model::EffectsOrder,
+    pub trim_db: f64,
+    pub polarity: bool,
     pub dynamics: Option<crate::model::TrackDynamics>,
     pub equalizer: Option<crate::model::TrackEqualizer>,
     pub pan: f64,
@@ -1981,6 +1993,14 @@ impl ImportedTrack {
                 })
                 .unwrap_or_default(),
             effects_in: !audio || meta["effects_in"].as_bool().unwrap_or(true),
+            effects_order: read_json(&meta["effects_order"])
+                .filter(|_| audio)
+                .unwrap_or_default(),
+            trim_db: meta["trim_db"]
+                .as_f64()
+                .filter(|v| audio && crate::validate::TRIM_DB.contains(v))
+                .unwrap_or(0.0),
+            polarity: audio && meta["polarity"] == json!(true),
             dynamics: read_json(&meta["dynamics"])
                 .filter(|d| audio && crate::dynamics::problem(d).is_none()),
             equalizer: read_json(&meta["equalizer"])
@@ -3195,18 +3215,71 @@ pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, Stri
             }
         }
     };
+    let has_audio = p.tracks.iter().any(|t| {
+        t.clips
+            .iter()
+            .any(|c| c.audio.is_some() && exported(c, a, b))
+    });
+    push_tracks(
+        &mut notes,
+        &[("ducking_kept", "Ducking", |_, t| {
+            t.duck.as_ref().is_some_and(|d| d.on)
+        })],
+    );
+    let mut dyn_named: Vec<String> = p
+        .tracks
+        .iter()
+        .filter(|t| t.dynamics.as_ref().is_some_and(|d| d.heard()))
+        .filter(|t| {
+            t.clips
+                .iter()
+                .any(|c| c.audio.is_some() && exported(c, a, b))
+        })
+        .map(|t| t.id.clone())
+        .collect();
+    if has_audio {
+        for bus in p.buses().iter() {
+            if bus.dynamics.as_ref().is_some_and(|d| d.bus_heard()) {
+                dyn_named.push(bus.id());
+            }
+        }
+    }
+    let dyn_refs: Vec<&str> = dyn_named.iter().map(String::as_str).collect();
+    if let Some(message) = metadata_note("The track Dynamics", &dyn_refs) {
+        notes.push(("track_dynamics_kept", message));
+    }
+    let mut fx_named: Vec<String> = p
+        .tracks
+        .iter()
+        .filter(|t| {
+            (t.effects_in && t.inserts.iter().any(Insert::heard))
+                || !t.effects_order.is_default()
+                || t.trim_db != 0.0
+                || t.polarity
+        })
+        .filter(|t| {
+            t.clips
+                .iter()
+                .any(|c| c.audio.is_some() && exported(c, a, b))
+        })
+        .map(|t| t.id.clone())
+        .collect();
+    if has_audio {
+        for bus in p.buses().iter() {
+            if (bus.effects_in && bus.inserts.iter().any(Insert::heard))
+                || !bus.effects_order.is_default()
+            {
+                fx_named.push(bus.id());
+            }
+        }
+    }
+    let fx_refs: Vec<&str> = fx_named.iter().map(String::as_str).collect();
+    if let Some(message) = metadata_note("The track effects", &fx_refs) {
+        notes.push(("track_effects_kept", message));
+    }
     push_tracks(
         &mut notes,
         &[
-            ("ducking_kept", "Ducking", |_, t| {
-                t.duck.as_ref().is_some_and(|d| d.on)
-            }),
-            ("track_dynamics_kept", "The track Dynamics", |_, t| {
-                t.dynamics.as_ref().is_some_and(|d| d.heard())
-            }),
-            ("track_effects_kept", "The track effects", |_, t| {
-                t.effects_in && t.inserts.iter().any(Insert::heard)
-            }),
             ("track_equalizer_kept", "The track equalizer", |_, t| {
                 t.equalizer.as_ref().is_some_and(|e| e.heard())
             }),

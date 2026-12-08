@@ -855,6 +855,11 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **Ctrl+Z does not take back Change Label of a still.**
   - Change Label set the label of a still to "lbl1". Ctrl+Z after it kept "lbl1".
   - vidcut: `gallery.label` is one undo step, and Undo takes it back ([spec §8.31](spec/color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)).
+- **Align Keyframes to Current Frame gives no change for a still with different keyframe spans on two nodes.**
+  - A still grabbed at frame 30 had keyframes on frames 20 and 40 on node 1, and frames 25 and 35 on node 2.
+  - Align Keyframes to Current Frame from the viewer menu gave no change on the target clip.
+  - On single-node stills, Resolve shifts every keyframe by the distance from the grabbed frame to the playhead.
+  - vidcut shifts every node by the distance from the grabbed frame to the playhead ([spec §8.31](spec/color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)).
 - **A typed Soft of the HSL qualifier shows 0.1 more.**
   - A typed Hue Soft of 10, 20, 30, 40 and 80 shows 10.1, 20.1, 30.1, 40.1 and 80.1 after a clip switch.
   - Grade copies and Gallery stills show the same values. A typed Width shows as typed.
@@ -1271,6 +1276,10 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - Each horizontal edge then moves by one row in every second file.
   - vidcut does not copy this fault. It makes the missing rows with `bwdif` ([D34](spec/order-of-operations.md#decisions)).
   - The largest differences between the two renders are in those rows at horizontal edges, up to 153 of 255.
+- **Individual clips bleeds three fields around an interlaced clip.**
+  - On an interlaced source, Resolve adds up to three extra fields before and after the clip.
+  - The first field index clamps at 1, so a clip from source frame 0 gets frame count 1.
+  - vidcut does not copy this fault. The file holds only the fields that the clip shows, and its frame count starts at 0 ([spec §10.1](spec/export.md#101-export-page-pp-41034132)).
 - **A title with only the family name Bahnschrift draws a narrow face of the font.**
   - Bahnschrift is a variable font. At weight 300, 350 and 400, the title draws Bahnschrift SemiLight SemiCondensed. At weight 200, it draws Bahnschrift Light SemiCondensed.
   - The Inspector does the same. The family Bahnschrift with the face Normal draws SemiLight SemiCondensed, the same in every pixel.

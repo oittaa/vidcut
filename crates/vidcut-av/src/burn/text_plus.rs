@@ -283,10 +283,10 @@ pub fn styles(family: Option<&str>) -> Vec<String> {
     use skrifa::MetadataProvider;
     use skrifa::string::StringId;
     let f = fonts().lock().unwrap_or_else(|e| e.into_inner());
-    let Some(name) = family
-        .and_then(|n| installed(&f, n))
-        .or_else(|| installed_usual(&f.system).map(str::to_string))
-    else {
+    let Some(name) = (match family {
+        Some(n) if !n.trim().is_empty() => installed(&f, n),
+        _ => installed_usual(&f.system).map(str::to_string),
+    }) else {
         return Vec::new();
     };
     let db = f.system.db();
@@ -1367,7 +1367,10 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
         return None;
     }
     f.limit_glyphs();
-    let named = key.font.as_deref().and_then(|n| installed(f, n));
+    let named = match key.font.as_deref() {
+        Some(n) if !n.trim().is_empty() => Some(installed(f, n)?),
+        _ => None,
+    };
     let family = named.as_deref().map_or(Family::SansSerif, Family::Name);
     let (weight, slant, stretch) = face_parts(&key.style);
     let attrs = Attrs::new()

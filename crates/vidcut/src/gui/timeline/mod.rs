@@ -2013,6 +2013,7 @@ impl Workspace {
         self.subclip_windows_tick(ui.ctx());
         self.compound_window_tick(ui.ctx());
         self.multicam_window_tick(ui.ctx());
+        self.smart_switch_window_tick(ui.ctx());
         self.compound_tc_window_tick(ui.ctx());
         self.duration_window(ui.ctx());
         self.delete_track_window(ui.ctx());

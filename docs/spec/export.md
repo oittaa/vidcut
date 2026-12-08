@@ -243,12 +243,25 @@
   - Preserve 2 with After head also drops the first folder.
   - With the three folder settings, the folders go in this order: the preserved folders, the folder of the clip, the subfolder.
   - An EXR names each frame by its source frame, in 8 digits.
+  - With an EXR sequence in Individual clips, Resolve allows all four naming options:
+    - Source name puts `.` before the frame digits (`clip_o0.00000000.exr`) and ignores File suffix.
+    - File suffix goes after the frame digits (`Untitled00000000_rsfx.exr`).
+    - Use unique filenames prepends `V1-0001_` for both Prefix and Suffix, also with Source name.
+    - Add source frame count off keeps the frame digits and puts each clip in `Event__0001_0001`.
+  - In Single clip, File suffix goes before the extension of a movie (`myclip_v2.mp4`), or after the frame digits of an EXR (`stem00086400_v2.exr`).
+    - A stem that ends in a digit gets `_` before the EXR frame digits (`stem1_00000000_v2.exr`).
+    - File subfolder creates nested folders under the output location, and each additional output uses its own subfolder.
+    - Start timeline timecode at overrides the timeline start timecode, so an In/Out range adds its offset to that value.
+    - Render without timecode omits the timecode track from the output file.
   - 4 digits with Each clip starts at frame 1 gives `clip0001.exr` and on.
   - Replace existing files in place, with a movie source, writes the frames as usual. The source does not change.
   - Render speed has 1, 2, 5, 10, 25, 50, 75, 100 and Maximum.
   - Each number is a limit in frames a second.
   - The manual says that Render speed limits the speed to 1 to 50 percent of full speed (p. 4127). Resolve does not do this.
-  - Individual clips adds Render timeline effects and Render at source resolution to the Video tab.
+  - Individual clips adds Render timeline effects (off by default) and Render at source resolution (off by default) to the Video tab.
+    - Timeline color grades still apply when Render timeline effects is off. Enable Flat Pass controls them.
+    - Render at source resolution renders each clip at its source resolution, with Edit Sizing inside that frame.
+  - Preserved Path is empty at 0, shows `\c` at 1 From tail, and shows `\a\b\c` at 1 After head for `C:\a\b\c\clip.mov`.
 - **Use commercial workflow** (Individual clips, pp. 4126–4127):
   - It renders each version of each clip, but the versions with Render Disabled (p. 4126).
   - Alternative pass offset moves the timecode of each next version by the offset (p. 4126).
@@ -476,20 +489,25 @@
   - While jobs render, the pencils are greyed, and `edit_job` refuses a job. A job that is removed, or that starts to render, is not edited.
   - Before the Render Settings are ready, `edit_job` waits for them. A switch to another page ends the wait.
   - The right-click menu has no Reveal in Media Storage.
+  - With Individual clips, the Video tab adds Render Timeline Effects (`timeline_effects`) and Render at Source Resolution (`source_resolution`).
+    - `timeline_effects` bakes overlapping adjustment clips, titles and generators on enabled video tracks above the clip. Timeline grades and the output LUT follow Enable Flat Pass.
+    - `source_resolution` renders each clip at its source display size, with Edit Sizing inside that frame, and ignores custom output width and height.
   - With Individual clips, the File tab has Filename Uses, Custom Name, File Suffix, Unique Names, Source Frame Count and File Subfolder.
-  - Then Filename Digits, First Frame for image sequences, Replace Files, Separate Folders, Source Folder Levels, Count Levels and Render Speed.
+  - Then Filename Digits, First Frame for image sequences, Replace Files, Separate Folders, Use Commercial Workflow, Source Folder Levels, Count Levels, Preserved Path and Render Speed.
   - The requests have the same fields: `name`, `source_names`, `suffix`, `unique`, `no_frame_count`, `subfolder`, `separate_folders`, `source_levels` and `levels_from`.
+  - Preserved Path shows a read-only preview of the preserved source folders for the first clip in the range.
   - Use Commercial Workflow follows Separate Folders. It is `commercial`, with `per_clip`. It works as in Resolve.
-    - Its rows are Alternative Pass Offset, Place Clips in Separate Folders and Use Version Name for Folders.
+    - Its rows are Alternative Pass Offset, Place Reels in Separate Folders, Place Clips in Separate Folders and Use Version Name for Folders.
     - The Alt folders of each clip start with `Ev0000`.
-    - The requests take them as `alt_offset`, `clip_folders` and `version_folders`.
+    - The requests take them as `alt_offset`, `reel_folders`, `clip_folders` and `version_folders`.
     - Separate Folders is grey while it is on. `separate_folders` and `commercial` refuse each other.
+    - `reel_folders` places clips with no reel name in `DefaultReelNum` ([todo](../todo/versions.md)).
     - The Alt folders go after the subfolder. The folder of a clip goes where Separate Folders puts its folder.
     - Each clip keeps its version in use.
-    - vidcut has no reel names, and no Place reels in separate folders ([todo](../todo/versions.md)).
-  - The Custom Name takes `{source}` and the other parts of `name`. It is `{source}` by default.
+  - The Custom Name takes `{source}`, the other parts of `name`, and `%` metadata tags. It is `{source}` by default.
+  - Custom Name and File Suffix expand `%Timeline Name`, `%Resolution`, `%Frame Rate`, `%Video Codec`, `%Format`, `%Source Name`, `%Clip Name`, `%Version Name` and `%Timeline Index`.
   - The frame count is the source timecode of the clip's first frame, as a frame count at the rate of the source. Filename Digits sets its digits, also for a movie. It is 8 by default.
-  - A name that ends in a digit gets `_` before the frame count of a movie. An image sequence gets it before the frame number.
+  - A name that ends in a digit gets `_` before the frame count or frame number. An image sequence with Source Name gets `.` before the frame number.
   - A source at a rate that is not the rate of the timeline gets the count of its first frame too.
   - An export of one movie file refuses `video.filename_digits`.
   - An image sequence numbers its frames from the source frame. First Frame is 1 when it is turned on.
@@ -498,15 +516,19 @@
     - The file holds the source frames that the clip shows, and no others ([gotchas](../gotchas.md#resolves-renders)).
     - The record timecode of the file and the times of its subtitles count at that frame rate.
     - An interlaced source renders at its field rate, one frame for each field (D34).
-  - The parts of a name go in this order: unique prefix, name, frame count, File Suffix, unique suffix.
+  - For movies, the parts of a per-clip name go in this order: unique prefix, name, frame count, File Suffix, unique suffix.
+  - For image sequences, Unique Names prepends `V1-0001_` for both Prefix and Suffix. Source Name puts `.` before the frame digits and ignores File Suffix. File Suffix goes after the frame digits.
+  - With an image sequence, `no_frame_count` keeps the frame digits and puts each clip in `Event__TTTT_CCCC`.
   - Separate Folders puts each file in a folder of its own. An audio track counts by its own number: A2 and V2 both give `0002`.
-  - The folders go in this order: the Source Folder Levels, the folder of Separate Folders, then the File Subfolder.
-  - An export refuses Unique Names with Source Name. With an image sequence, it refuses Source Name, File Suffix, Unique Names and no frame count.
+  - The folders go in this order: Source Folder Levels, reel folder, clip or Separate Folders folder, File Subfolder, then Alt version folder.
   - Count Levels After Head drops the first levels of the path, with the drive as level 1. It needs a path with a drive letter.
-  - With Single clip, the File tab has Filename Digits and First Frame for image sequences, Replace Files and Render Speed.
+  - With Single clip, the File tab has Filename Uses, Custom Name, File Suffix, File Subfolder, Render Without Timecode and Start Timeline Timecode At. It also has Filename Digits, First Frame, Replace Files and Render Speed.
+  - The requests take them as `timeline_name`, `suffix`, `subfolder`, `no_timecode` and `start_tc`.
+  - Single-clip `subfolder` puts output 1 in nested folders under the output folder, while each `more_outputs` entry uses its own `folder` under the output folder.
+  - Movie exports (`mp4`, `mov`, `mkv`) write the start timecode track or tag unless `no_timecode` is on. OpenEXR exports omit `timeCode` when `no_timecode` is on.
+  - `start_tc` overrides the timeline start timecode for single-clip timecodes and image-sequence frame counts. An In/Out range adds its offset from the timeline start.
   - Render Speed limits the export to that number of frames in each second. Maximum gives no limit. The menu has the numbers of the Deliver page.
   - `render_speed` of the settings takes each number from 1. Left out, it is Maximum.
-  - vidcut does not have the other rows of the File tab ([todo](../todo/export-file-tab.md)).
   - `more_outputs` of `render.add`, `render.update`, `export.start` and `export.plan` holds the additional outputs. Each has `container`, `codec`, `encoder`, `profile` and `folder`.
   - The Render Settings have the menu item, the tabs and the rows of the Deliver page. The pencil of a job loads its additional outputs.
   - An additional output has no Data burn-in row ([gaps](../todo/gaps.md)).

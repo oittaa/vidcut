@@ -160,13 +160,13 @@ fn fix_names(list: &mut [GradeVersion]) {
 fn first_marks(grade: Option<Grade>, only: bool) -> Option<Grade> {
     let mut g = grade?;
     if only {
-        for d in g.every_node_mut() {
+        g.visit_nodes_mut(&mut |d| {
             d.keys.truncate(1);
             for w in &mut d.windows {
                 w.keys.truncate(1);
             }
             d.animated = d.is_animated();
-        }
+        });
     }
     Some(g)
 }

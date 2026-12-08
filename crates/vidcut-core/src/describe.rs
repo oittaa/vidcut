@@ -81,6 +81,7 @@ pub fn describe_at(
             "previous" => "Previous Angle".to_string(),
             n => format!("Switch to Angle {n}"),
         },
+        "multicam.smart_switch" => "Multicam SmartSwitch".into(),
         "multicam.remove" => format!("Remove synced group {}", d.text("group")),
         "multicam.rename" => format!(
             "Rename synced group {} to {}",
@@ -669,6 +670,12 @@ pub fn describe_at(
         "gallery.memory.apply" if d.text("grade") == "timeline" => {
             format!("Apply the timeline grade of memory {}", d.text("memory"))
         }
+        "gallery.memory.apply" if !d.params["layer"].is_null() => format!(
+            "Apply layer {} of memory {} to {}",
+            d.text("layer"),
+            d.text("memory"),
+            d.clips("clips")
+        ),
         "gallery.memory.apply" => format!(
             "Apply the grade of memory {} to {}",
             d.text("memory"),
@@ -782,6 +789,12 @@ pub fn describe_at(
         "gallery.apply" if d.text("grade") == "timeline" => {
             format!("Apply the timeline grade of still {}", d.text("still"))
         }
+        "gallery.apply" if !d.params["layer"].is_null() => format!(
+            "Apply layer {} of still {} to {}",
+            d.text("layer"),
+            d.text("still"),
+            d.clips("clips")
+        ),
         "gallery.apply" => format!(
             "Apply the grade of still {} to {}",
             d.text("still"),
@@ -790,6 +803,11 @@ pub fn describe_at(
         "gallery.append" if d.text("grade") == "timeline" => format!(
             "Append the nodes of still {} to the timeline grade",
             d.text("still")
+        ),
+        "gallery.append" if d.flag("compound") => format!(
+            "Append still {} as a compound node to {}",
+            d.text("still"),
+            d.clips("clips")
         ),
         "gallery.append" => format!(
             "Append the nodes of still {} to {}",
@@ -809,6 +827,7 @@ pub fn describe_at(
             d.clips("clip")
         ),
         "grade.shared.delete" => format!("Delete shared node {}", d.text("shared")),
+        "grade.ripple" if d.flag("group") => "Ripple Node Changes to Current Group".into(),
         "grade.ripple" => format!("Ripple Node Changes to {}", d.clips("clips")),
         "grade.append_node" => format!("Append Node to {}", d.clips("clips")),
         "grade.apply" if d.params["prior"] == 1 => "Apply Grade From One Clip Prior".into(),

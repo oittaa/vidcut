@@ -34,6 +34,8 @@ fn a_new_timeline_has_one_stereo_bus() {
             "id": "B1", "name": "Bus 1", "format": "stereo", "channels": 2,
             "volume_db": 0.0, "muted": false, "outputs": [], "pan": 0.0,
             "tracks": ["A1"], "sends": [], "vca": null,
+            "inserts": [], "effects_in": true, "effects_order": "fx_dy_eq",
+            "dynamics": null,
         }])
     );
 }
