@@ -1355,8 +1355,9 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - Between the amounts, a cubic through the four nearest amounts gives the change.
   - Below 0, the curve is a line through 0, with the mean slope from 0 to `TONE_LOW`. Above `TONE_TOP`, it continues with its slope from `TONE_HIGH` to `TONE_TOP`.
   - Each Custom curve gives a table of `CURVE_TABLE` changes (`curve_table`). Entry i is the curve at i / `CURVE_STEPS`, minus that input, times Intensity / 100.
-  - `curves::on_chain` gives the curve, with y found from x. Past the end anchors it goes on along the end handle.
-  - Neutral curves give no table. The flag in `boost.z` then skips `grade_custom`.
+  - `curves::chain_with_handles` builds each Custom curve chain from its anchors and optional `curve_handles`, and `curves::on_chain` evaluates it.
+  - Neutral curves with no custom handles give no table. The flag in `boost.z` then skips `grade_custom`.
+  - `SoftClipGrading::of` converts active `SoftClip` channels into threshold and knee half-width values for `fs_grade`. Default channels stay inactive.
   - Each Hue and Sat curve gives a table of `HSL_TABLE` values (`hsl_table`). Entry i is the curve at i / `HSL_STEPS`.
   - `curves::hsl_chain` makes the Bezier chain of a Hue and Sat curve from its anchors. A hue curve gets the repeated anchors before and after it.
   - The table of Hue vs Hue holds the turn in radians, with the sign of the stored list. The other tables hold the gains.
@@ -1386,6 +1387,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   7. The Log wheels.
   8. Saturation and Hue.
   9. The Hue and Sat curves (`grade_hsl`).
+  10. Soft Clip (`grade_soft_clip`), using `grade_hermite` on each active RGB channel.
 - The grade works on the colors without their alpha, as an effect with Use Alpha off does.
 - Below 0 and above 1, the Contrast curve and the Log curves continue on straight lines.
 - `grade_custom` reads the table of a curve at `CURVE_STEPS` × input, linear between the entries. Below 0 and above 1 it continues on a line, with the slope of the last `CURVE_SPAN` entries.

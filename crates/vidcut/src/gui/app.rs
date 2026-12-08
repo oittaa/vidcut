@@ -319,6 +319,9 @@ impl eframe::App for App {
         self.ws.node_shots = self
             .viewer
             .sync_shots(&self.render, self.ws.shots_want.as_ref());
+        self.ws.curve_hist = self
+            .viewer
+            .sync_curve_hist(self.ws.curve_hist_want.as_ref());
         self.viewer.sync_overlay(self.ws.mask_overlay());
         self.ws.levels = self.viewer.levels();
         let ctx = ui.ctx().clone();

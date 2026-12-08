@@ -245,9 +245,25 @@ patch_struct! {
         /// curve has 2 points at least: the black point and the white point.
         /// It has 1024 points at most.
         curves: crate::model::CustomCurves,
+        /// Custom Bezier handle offsets of the Custom curves (`Editable
+        /// Splines`). Per channel, empty for automatic handles or one
+        /// `[[dx_in, dy_in], [dx_out, dy_out]]` pair per anchor in `curves`.
+        curve_handles: crate::model::CustomCurveHandles,
         /// The Intensity of each Custom curve, red, green, blue and luma, from 0
         /// to 100. 100 for the whole curve.
         curve_intensity: [f64; 4],
+        /// Soft Clip low clip threshold for red, green and blue, from 0 to 1.
+        /// 0.5 maps to 0.0.
+        soft_clip_low: [f64; 3],
+        /// Soft Clip low soft knee for red, green and blue, from 0 to 2.
+        /// 0 for a hard clip.
+        soft_clip_low_soft: [f64; 3],
+        /// Soft Clip high clip threshold for red, green and blue, from 0 to 1.
+        /// 0.5 maps to 1.0.
+        soft_clip_high: [f64; 3],
+        /// Soft Clip high soft knee for red, green and blue, from 0 to 2.
+        /// 0 for a hard clip.
+        soft_clip_high_soft: [f64; 3],
         /// The Hue vs Hue curve: points `[hue, rotate]`, with hues from 0 to
         /// below 1 that go up (0 red, 1/6 yellow, 1/3 green, 1/2 cyan, 2/3 blue,
         /// 5/6 magenta) and rotates from -180 to 180 degrees. `[]` for no point.
@@ -541,6 +557,34 @@ pub enum CurveEdit {
     Green,
     /// The link is off, and the blue curve changes alone.
     Blue,
+}
+
+/// The Soft Clip channel that the Curves palette edits, and its link.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SoftClipEdit {
+    /// The link is on: an edit changes red, green and blue together.
+    #[default]
+    All,
+    /// The link is off, and red changes alone.
+    Red,
+    /// The link is off, and green changes alone.
+    Green,
+    /// The link is off, and blue changes alone.
+    Blue,
+}
+
+/// Which histogram the Curves palette draws behind the curve editor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CurveHistogram {
+    /// Draw no histogram behind the curve editor.
+    Off,
+    /// Draw the histogram of the picture entering the current node.
+    #[default]
+    Input,
+    /// Draw the histogram of the picture leaving the current node.
+    Output,
 }
 
 /// The curve that the Curves palette shows.
