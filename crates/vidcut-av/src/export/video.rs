@@ -120,9 +120,8 @@ fn form_of(f: &frame::Video) -> Form {
 fn upscale_form(upscaler: Upscaler, timeline: TimelineSpace) -> Form {
     use crate::screen::held::Depth;
     match upscaler {
-        Upscaler::AiFast | Upscaler::Macos => (Depth::Float, timeline),
-        Upscaler::AiSlow => (Depth::Float, TimelineSpace::Sdr),
-        _ => (Depth::Sixteen, timeline),
+        Upscaler::AiFast | Upscaler::AiSlow | Upscaler::Macos => (Depth::Float, timeline),
+        Upscaler::Classic => (Depth::Sixteen, timeline),
     }
 }
 
@@ -1209,10 +1208,9 @@ impl Source {
         let Some((size, made)) = enlarged(shape_of(frame, rotation), target, upscaler) else {
             return Ok(None);
         };
-        let hdr = crate::color::Source::of(frame).hdr.is_some() && timeline.preserves_hdr();
         let path = self.reader.path();
         let file = path.file_name().unwrap_or(path.as_os_str()).display();
-        if let Some(e) = crate::upscale::refusal(upscaler, size, hdr, &file.to_string()) {
+        if let Some(e) = crate::upscale::refusal(upscaler, size, &file.to_string()) {
             return Err(e);
         }
         let form = upscale_form(upscaler, timeline);
@@ -1386,7 +1384,7 @@ impl Source {
             }
             Err(e) => crate::debug!("ai", "{}: {e}", crate::upscale::name(base.upscaler)),
         });
-        let run = crate::upscale::open(id.upscaler, size, id.made, want, sink)?;
+        let run = crate::upscale::open(id.upscaler, size, id.made, id.form.1, want, sink)?;
         let current = self.current.as_ref().map(|(f, _)| f.pts());
         let at = current.and_then(|pts| self.frame_index(pts));
         let still = matches!(id.key, Key::Still(_));
@@ -4650,14 +4648,18 @@ mod tests {
     }
 
     #[test]
-    fn ai_slow_upscales_sdr_in_float() {
+    fn ai_slow_upscales_in_the_timeline_colors_in_float() {
         assert_eq!(
             upscale_form(Upscaler::AiSlow, TimelineSpace::Pq),
-            (Depth::Float, TimelineSpace::Sdr)
+            (Depth::Float, TimelineSpace::Pq)
+        );
+        assert_eq!(
+            upscale_form(Upscaler::AiSlow, TimelineSpace::Hlg),
+            (Depth::Float, TimelineSpace::Hlg)
         );
         assert_eq!(
             upscale_form(Upscaler::AiSlow, TimelineSpace::DaVinciWideGamut),
-            (Depth::Float, TimelineSpace::Sdr)
+            (Depth::Float, TimelineSpace::DaVinciWideGamut)
         );
     }
 

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use vidcut_core::model::Upscaler;
+use vidcut_core::model::{TimelineSpace, Upscaler};
 
 use crate::compute::Gpu;
 use crate::error::{Error, Result};
@@ -150,9 +150,9 @@ pub(crate) struct Run {
 }
 
 impl Run {
-    pub(crate) fn open(size: (u32, u32), made: (u32, u32)) -> Result<Self> {
+    pub(crate) fn open(size: (u32, u32), made: (u32, u32), space: TimelineSpace) -> Result<Self> {
         Ok(Self {
-            stream: Stream::open(size, made)?,
+            stream: Stream::open(size, made, space)?,
             fed: std::collections::VecDeque::new(),
         })
     }
@@ -196,7 +196,7 @@ impl super::Run for Run {
 }
 
 impl Stream {
-    pub fn open(source: (u32, u32), size: (u32, u32)) -> Result<Self> {
+    pub fn open(source: (u32, u32), size: (u32, u32), space: TimelineSpace) -> Result<Self> {
         if source.0 == 0 || source.1 == 0 || size.0 < source.0 || size.1 < source.1 {
             return Err(Error::Invalid(format!(
                 "the AI Slow upscaler enlarges pictures: {}x{} to {}x{} is not larger",
@@ -215,7 +215,7 @@ impl Stream {
                 .as_ref()
                 .zip(plan.room)
                 .and_then(|(on, room)| crate::player::lend_on(on, plan.need, room));
-            Ok((run::Stream::new(gpu, geometry, &plan, dump)?, lent))
+            Ok((run::Stream::new(gpu, geometry, space, &plan, dump)?, lent))
         })?;
         Ok(Self { inner, _lent: lent })
     }

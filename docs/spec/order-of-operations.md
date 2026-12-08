@@ -4,7 +4,7 @@
 
 The manual gives the order in which each picture is processed, on each page, as a chart (Ch. 144, p. 3407). vidcut keeps this order for the stages that it has.
 
-- [design](../design/README.md#picture-order) gives the order of the code. [Deviation X16](../deviations.md#x16-in-an-hdr-timeline-ai-slow-works-before-the-conversion) tells where it is different.
+- [design](../design/README.md#picture-order) gives the order of the code.
 
 Resolve converts each clip into full-range, uncompressed 32-bit float data when it reads it (p. 222). All stages then work on that data.
 

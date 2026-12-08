@@ -7,7 +7,7 @@ pub(crate) mod ops;
 #[cfg(feature = "dev-tools")]
 pub(crate) mod verify;
 
-pub(crate) use gpu::{Gpu, coop_disabled, floats, ref_math};
+pub(crate) use gpu::{Gpu, PendingPair, coop_disabled, floats, ref_math};
 
 pub(crate) fn gpu_error(what: &str, e: impl std::fmt::Display) -> Error {
     Error::Invalid(format!("{what} on the GPU: {e}"))
@@ -152,6 +152,46 @@ pub(crate) fn half(v: f32) -> u16 {
 }
 
 const SERIAL: usize = 1 << 16;
+const PARALLEL_COPY_MIN: usize = 1 << 20;
+
+struct SendWriteOnly<'a>(wgpu::WriteOnly<'a, [u8]>);
+
+// SAFETY: `WriteOnly<[u8]>` has exclusive access to bytes (`u8: Send`).
+unsafe impl Send for SendWriteOnly<'_> {}
+
+pub(crate) fn copy_write_only(src: &[u8], mut dst: wgpu::WriteOnly<'_, [u8]>) {
+    assert_eq!(src.len(), dst.len());
+    if src.len() < PARALLEL_COPY_MIN {
+        dst.copy_from_slice(src);
+        return;
+    }
+    let parts = crate::pool::threads().max(1);
+    if parts <= 1 {
+        dst.copy_from_slice(src);
+        return;
+    }
+    let each = src.len().div_ceil(parts).max(1);
+    let mut slices = Vec::with_capacity(parts);
+    let mut rest_src = src;
+    let mut rest_dst = dst;
+    while !rest_src.is_empty() {
+        let take = each.min(rest_src.len());
+        let (s, sr) = rest_src.split_at(take);
+        let (d, dr) = rest_dst.split_at(take);
+        slices.push(Mutex::new((s, SendWriteOnly(d))));
+        rest_src = sr;
+        rest_dst = dr;
+    }
+    crate::pool::run(slices.len(), &|i| {
+        let mut part = slices[i].lock().unwrap_or_else(PoisonError::into_inner);
+        let (from, to) = &mut *part;
+        to.0.copy_from_slice(from);
+    });
+}
+
+pub(crate) fn copy_bytes(src: &[u8], dst: &mut [u8]) {
+    copy_write_only(src, wgpu::WriteOnly::from_mut(dst));
+}
 
 pub(crate) fn halves(v: &[f32]) -> Vec<u8> {
     let mut out = vec![0u8; v.len() * 2];
@@ -187,7 +227,7 @@ pub(crate) fn from_halves(raw: &[u8]) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{bytes, from_halves, halves};
+    use super::{PARALLEL_COPY_MIN, bytes, copy_bytes, from_halves, halves};
 
     #[test]
     fn half_roundtrip_fixed_values() {
@@ -206,5 +246,19 @@ mod tests {
         let got = from_halves(&raw);
         assert_eq!(got, vals);
         assert_eq!(bytes(&[1.0f32, -2.0]), [0, 0, 128, 63, 0, 0, 0, 192]);
+    }
+
+    #[test]
+    fn copy_bytes_handles_small_and_parallel_slices() {
+        let small_src = [11u8, 22, 33, 44, 55, 66, 77];
+        let mut small_dst = [0u8; 7];
+        copy_bytes(&small_src, &mut small_dst);
+        assert_eq!(small_dst, small_src);
+
+        let n = PARALLEL_COPY_MIN + 17;
+        let big_src: Vec<u8> = (0..n).map(|i| (i.wrapping_mul(31) & 0xff) as u8).collect();
+        let mut big_dst = vec![0u8; n];
+        copy_bytes(&big_src, &mut big_dst);
+        assert_eq!(big_dst, big_src);
     }
 }
