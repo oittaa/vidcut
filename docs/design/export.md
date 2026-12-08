@@ -811,7 +811,7 @@ Cancel:
 
 - `jobs.cancel`, or a foreground client that leaves, sets the cancel flag of the job ([live](live.md#jobs)).
 - The frame loop and the light and loudness measurements check this flag.
-- A GUI that quits during a job removes the partial files (`temp::remove_left`).
+- A GUI that quits removes leftover partial files in `threads::exit_now` (`temp::remove_left`).
 
 ## Timeline exports
 

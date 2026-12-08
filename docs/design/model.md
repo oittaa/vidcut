@@ -778,7 +778,7 @@ Temporary files:
 - `temp::file` and `temp::dir` make a hidden file beside the target. Its name is the target's, a random number and a part piece. The extension is last, for FFmpeg.
 - It is created exclusive (`create_new`). Thus nothing that is already there, a link included, opens.
 - `Temp::keep` renames it over the target. A `Temp` that is dropped and not kept is removed.
-- `temp::remove_left` removes the temporary files of a GUI as it closes.
+- `temp::remove_left` removes leftover temporary files in `threads::exit_now` as a GUI exits.
 - When two processes write one target, each writes its own file, and the last rename wins.
 - Windows can refuse a rename over a file that is open elsewhere. This is an error, never dropped.
 - A model download keeps one `.part` to continue from ([analysis](analysis.md#transcription)).
