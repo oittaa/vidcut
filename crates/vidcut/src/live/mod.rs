@@ -295,6 +295,7 @@ impl Live {
     }
 
     pub(super) fn shutdown(&mut self) {
+        self.render.stop();
         for c in self.job_cancels.values() {
             c.store(true, Ordering::Relaxed);
         }
@@ -330,7 +331,6 @@ impl Live {
                 Err(_) => break,
             }
         }
-        vidcut_core::temp::remove_left();
         for w in std::mem::take(&mut self.waits) {
             reply(
                 w.job.reply,
@@ -1249,5 +1249,42 @@ impl Live {
                 self.start_encode(job, encode, *then, title, kind);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::*;
+    use std::io::Write;
+
+    struct NoRenderer;
+
+    impl Renderer for NoRenderer {
+        fn present(&self, _: Presented) {}
+        fn capture_viewer(&self, _: Capture) {}
+        fn capture_window(&self, _: Capture) {}
+        fn window(&self, _: WindowChange) {}
+        fn quit(&self) {}
+    }
+
+    #[test]
+    fn clean_shutdown_keeps_unrelated_temp_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (temp, mut file) = vidcut_core::temp::file(&dir.path().join("probe.vidcut")).unwrap();
+        let (handle, thread) = start(Config {
+            project: None,
+            create: false,
+            player: None,
+            preview_error: None,
+            renderer: Arc::new(NoRenderer),
+            notify: Arc::new(|| {}),
+            socket: None,
+        });
+        handle.shutdown();
+        thread.join().unwrap();
+        assert!(temp.path().exists());
+        file.write_all(b"ok").unwrap();
+        drop(file);
+        assert_eq!(std::fs::read(temp.path()).unwrap(), b"ok");
     }
 }
