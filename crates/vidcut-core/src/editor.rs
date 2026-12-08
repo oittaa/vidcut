@@ -6991,8 +6991,12 @@ fn edited(
             ops::set_track(p, track, &props)?;
             Value::Null
         }
-        Request::BusAdd { format, name } => {
-            json!({ "bus": ops::buses::add(p, *format, name.as_deref())? })
+        Request::BusAdd {
+            format,
+            name,
+            color,
+        } => {
+            json!({ "bus": ops::buses::add(p, *format, name.as_deref(), color.as_deref())? })
         }
         Request::BusSet {
             bus,
@@ -7006,6 +7010,7 @@ fn edited(
             effects_order,
             inserts,
             dynamics,
+            color,
         } => {
             let props = ops::buses::BusProps {
                 name: name.clone(),
@@ -7018,6 +7023,7 @@ fn edited(
                 effects_order: *effects_order,
                 inserts: inserts.clone(),
                 dynamics: dynamics.clone(),
+                color: color.as_ref().map(|c| (!c.is_empty()).then(|| c.clone())),
             };
             ops::buses::set(p, bus, &props)?;
             Value::Null

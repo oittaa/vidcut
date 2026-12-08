@@ -855,9 +855,13 @@ impl Workspace {
         ui.vertical(|ui| {
             ui.set_width(BUS_STRIP_W);
             let selected = self.mixer.selected.contains(&id);
+            let accent = bus_accent(b);
             let header =
                 egui::Button::selectable(selected, RichText::new(&b.name).strong()).truncate();
             let r = ui.add(header).on_hover_text(&b.name);
+            let bar =
+                Rect::from_min_max(r.rect.left_top(), pos2(r.rect.right(), r.rect.top() + 3.0));
+            ui.painter().rect_filled(bar, CornerRadius::ZERO, accent);
             if r.clicked() {
                 let mods = ui.input(|i| i.modifiers);
                 select_strip(
@@ -1001,7 +1005,13 @@ impl Workspace {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for o in outputs {
-                let name = Bus::position(&buses, o).map(|k| buses[k].name.as_str());
+                let bus = Bus::position(&buses, o).map(|k| &buses[k]);
+                if let Some(b) = bus {
+                    let (dot, _) = ui.allocate_exact_size(vec2(6.0, 6.0), egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(dot, CornerRadius::same(1), bus_accent(b));
+                }
+                let name = bus.map(|b| b.name.as_str());
                 ui.label(RichText::new(o).small().monospace())
                     .on_hover_text(name.unwrap_or_default());
             }
@@ -1041,12 +1051,30 @@ impl Workspace {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.label(dim("Sends"));
             for s in &t.sends {
-                let name = Bus::position(&buses, &s.bus).map_or("", |k| buses[k].name.as_str());
-                let text = RichText::new(name).small();
+                let bus = Bus::position(&buses, &s.bus).map(|k| &buses[k]);
+                let name = bus.map_or("", |b| b.name.as_str());
+                let label = send_button_text(name, s.level_db);
+                let text = RichText::new(&label).small();
                 let text = if s.heard() { text } else { text.weak() };
-                let btn = ui
-                    .small_button(text)
-                    .on_hover_text(format!("{name} {}", send_text(s.level_db)));
+                let accent = bus.map(bus_accent);
+                let mut button = egui::Button::new(text).small();
+                if let Some(c) = accent {
+                    let alpha = if s.heard() { 55 } else { 22 };
+                    button =
+                        button.fill(Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha));
+                }
+                let btn = ui.add(button).on_hover_text(label);
+                if let Some(c) = accent {
+                    let stripe = Rect::from_min_max(
+                        btn.rect.left_top(),
+                        pos2(btn.rect.left() + 3.0, btn.rect.bottom()),
+                    );
+                    let color = match s.heard() {
+                        true => c,
+                        false => Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 110),
+                    };
+                    ui.painter().rect_filled(stripe, CornerRadius::ZERO, color);
+                }
                 if btn.clicked() || btn.double_clicked() {
                     open_sends = true;
                 }
@@ -1380,6 +1408,14 @@ pub(super) fn send_text(db: f64) -> String {
     }
 }
 
+fn send_button_text(name: &str, db: f64) -> String {
+    format!("{name} {}", send_text(db))
+}
+
+fn bus_accent(b: &Bus) -> Color32 {
+    theme::clip_color(vidcut_core::ops::bus_color(b)).unwrap_or(theme::colors().accent)
+}
+
 pub(super) fn send_level(text: &str) -> Option<f64> {
     let text = text.trim();
     if text.eq_ignore_ascii_case("-inf") {
@@ -1570,5 +1606,16 @@ mod tests {
         assert_eq!(selected, vec!["A1", "A3", "B1"]);
         select_strip(&mut selected, &mut last, &order, "B2", false, false);
         assert_eq!(selected, vec!["B2"]);
+    }
+
+    #[test]
+    fn send_button_text_shows_bus_name_and_level_and_accent_follows_bus_color() {
+        assert_eq!(send_button_text("Music", -6.0), "Music -6.0 dB");
+        assert_eq!(send_button_text("Music", 0.0), "Music +0.0 dB");
+        assert_eq!(send_button_text("Music", -100.0), "Music -inf");
+        let mut bus = Bus::new(2, TrackFormat::Stereo);
+        assert_eq!(bus_accent(&bus), Color32::from_rgb(235, 110, 30));
+        bus.color = Some("teal".into());
+        assert_eq!(bus_accent(&bus), Color32::from_rgb(0, 150, 150));
     }
 }

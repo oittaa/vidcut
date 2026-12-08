@@ -48,11 +48,11 @@ The Audio page follows the Fairlight page of the manual.
     - The largest format has 8 channels.
   - vidcut uses the limits of the text: 256 buses and 2048 channels.
   - vidcut: `bus.add` and `bus.set` refuse a change past a limit. The error names the limit.
-  - `bus.list` gives the buses of the open timeline. For each bus, it gives the id (`B1`, `B2`, …), the name, the format, the fader and the mute. It also gives the outputs and the tracks that output to the bus.
+  - `bus.list` gives the buses of the open timeline. For each bus, it gives the id (`B1`, `B2`, …), the name, the format, the fader and the mute. It also gives the outputs, the tracks that output to the bus, and the color when set.
   - `bus.add` (Add Bus, p. 3810) adds a bus at the end of the list. The bus is Stereo. `format` gives another format.
   - A new bus takes the lowest number that no bus has. Its id is B and that number. Its name is Bus and that number.
   - The name of a new bus can be the same as the name of another bus. The track headers show each bus as its id and its name.
-  - `bus.set` changes the name, format, fader, mute, outputs, `effects_in`, `effects_order`, `inserts` and `dynamics` of a bus. A name of 80 characters stays whole.
+  - `bus.set` changes the name, format, fader, mute, outputs, `effects_in`, `effects_order`, `inserts`, `dynamics` and `color` of a bus. A name of 80 characters stays whole.
   - `bus.remove` (Delete Bus, p. 3938) removes a bus. The tracks and the buses that output to it lose that output.
   - A track that output only to the removed bus then has no output. It does not go to Bus 1.
   - The other buses keep their names and their ids.
@@ -76,11 +76,12 @@ The Audio page follows the Fairlight page of the manual.
   - Remove stays grey while Bus 1 is selected.
   - Remove of a bus in use asks first: "Remove Selected Bus?", with Cancel and Remove.
   - The timeline shows the tracks of a new bus while the window is open.
-  - vidcut: the window sends `bus.add`, `bus.remove` and `bus.set` for its changes. Duplicate sends `bus.add` with the format of the row.
-  - vidcut: the window has no Color, selection of several rows and question before Remove yet ([todo](../todo/audio-page.md)).
+  - vidcut: the window sends `bus.add`, `bus.remove` and `bus.set` for its changes. Duplicate sends `bus.add` with the format of each selected row.
+  - vidcut: the Color column picks from the 14 track colors, with orange as the default. Ctrl+Click and Shift+Click select several rows.
+  - vidcut: Remove asks "Remove Selected Bus?" when any selected bus is in use by a track, bus, sidechain or monitor.
 - **The Mixer** (pp. 3930, 3812, 3960):
   - With buses, the Mixer has the strips of the tracks at the left and the strips of the buses at the right (p. 3930).
-  - vidcut: a bus strip has the name, fader, mute, format, Effects Order, inserts, Dynamics, Bus Outputs and VCA. It has no strip meter yet ([todo](../todo/audio-page.md)).
+  - vidcut: a bus strip has the name, fader, mute, format, Effects Order, inserts, Dynamics, Bus Outputs and VCA. Its header and menu show and change its color. It has no strip meter yet ([todo](../todo/audio-page.md)).
   - The Bus Outputs of a strip have a plus button. It opens a menu of the buses. A pick adds the bus as an output (p. 3812). Ctrl+Click picks more buses (p. 3960).
   - vidcut: the menu has a box for each bus. A click on a box adds the bus or removes it. The menu of a bus does not list that bus.
   - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track, a bus or a VCA (§9.3). `bus.set` keeps the level of a bus.
@@ -157,7 +158,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: the bus of the send has a tick, and the other buses are grey. A send that is muted, or at -inf, is dim.
   - vidcut: the menu of a send stays open on a click inside it. A click outside it, Bus Sends or Remove Bus Send closes it.
   - vidcut: a value typed in Level or Pan goes in when the field loses focus, as one request.
-  - vidcut: the hover text of the button gives the name of the bus and the level. The level is not in the button yet.
+  - vidcut: each send button shows the name, the level and the color of its bus. Its hover text repeats them.
   - vidcut: Normalize Audio Levels measures a clip alone: without the buses, the outputs and the sends of its track.
 - **Bus to bus** (pp. 3802, 3930):
   - A bus outputs to other buses. It does not output to itself, also not through other buses.
@@ -271,7 +272,8 @@ The Audio page follows the Fairlight page of the manual.
   - Audio Normalization has a box for each Output Track. It applies to the tracks with the box on (p. 4125).
   - Each Output Track with its box on gets its own gain. The loudest channel of the track goes to the target.
     - One gain acts on all channels of a track. A track with its box off keeps its level.
-  - vidcut: `audio.loudness` applies to each Output Track, with its own gain. There is no box for each track yet ([todo](../todo/audio-page.md)).
+  - vidcut: `audio.loudness` applies to each Output Track whose `normalize` flag is on, with its own gain. Each track defaults to on.
+  - vidcut: the Export page shows a Normalize box on each Output Track row when Loudness is on.
   - An MP4 file with Export Video off holds each Output Track as an AAC stream of its own.
   - A WAV file holds all Output Tracks in one stream, one track after the other.
     - The layout of the stream is 7.1(wide).

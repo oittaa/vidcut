@@ -642,7 +642,7 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - The sound of the plan is its bus, converted to the channels of the mix (`conversion`). That matrix comes from `swr_build_matrix2`.
   - Why: a track mixes in its own format. Thus the channels of a bus or an export do not change the Dynamics, the equalizer and the leveler of a track.
   - The first `OutputTrack` of an export (`AudioSettings::tracks`) is the bus of its plans. Left out, the channels of that track are the channels of its bus.
-  - Each `OutputTrack` is an audio stream of its own. `output_tracks` gives the bus and the channels of each track. The first is the sound of the plan.
+  - Each `OutputTrack` is an audio stream of its own. `output_tracks` gives the bus, the channels and `OutputTrack::normalize` for each track. The first is the sound of the plan.
   - `AudioMix::add_tracks` adds the other tracks to the mix. Each is a bus, converted to the channels of its track (`conversion`).
   - `AudioMix::read_tracks` gives the sound of each track from one mix. Thus the lanes and the strips run one time for all the tracks.
   - The `Writer` has an `AudioOut` for each track. The streams follow the video stream, in the order of the tracks.
@@ -693,7 +693,9 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - A run plays in one direction, forward or backward. Where the clip turns, a new run starts.
   - Over an ease, a piece has the speed of its frame on the curve (`Pace::rate`).
   - Thus a speed keyframe makes no de-click dip, and the pitch stays.
-- With `audio.loudness`, `analysis::tracks_loudness` first measures each Output Track with its ducking. `loudness_gain` gives each track one gain (`AudioMix::set_track_gain_db`). The gain reaches the target, with the true peak under a ceiling.
+- With `audio.loudness` and any track with `OutputTrack::normalize` on, `analysis::tracks_loudness` measures each Output Track with its ducking.
+  - `track_loudness` calls `loudness_gain` only where `normalize` is on (`AudioMix::set_track_gain_db`). The gain reaches the target, with the true peak under a ceiling.
+  - Tracks with `normalize` off keep their level and put `None` in `Report::loudness` and `AudioNote::loudness`.
 
 Ducking ([spec D76](../spec/audio.md#decisions)):
 

@@ -2591,10 +2591,14 @@ pub enum Request {
         format: Option<crate::model::TrackFormat>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        /// The color of the bus: one of the track colors, such as `teal`.
+        /// Left out for the usual bus color (`orange`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
     },
     /// Change a bus of the open timeline: its name, its format, its fader,
     /// its mute, the buses it outputs to, its pan into them, its inserts,
-    /// its Effects In switch, its Effects Order, and its Dynamics.
+    /// its Effects In switch, its Effects Order, its Dynamics, and its color.
     #[serde(rename = "bus.set")]
     BusSet {
         /// The id of the bus (`B1`).
@@ -2641,6 +2645,10 @@ pub enum Request {
             skip_serializing_if = "Option::is_none"
         )]
         dynamics: Option<Option<Box<TrackDynamicsSet>>>,
+        /// The color of the bus: one of the track colors, such as `teal`.
+        /// `""` puts back the usual bus color (`orange`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
     },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
     /// that output to it lose that output, and the tracks lose their sends

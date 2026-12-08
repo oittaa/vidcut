@@ -3242,6 +3242,10 @@ pub struct Bus {
     /// out when the bus has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamics: Option<TrackDynamics>,
+    /// The color of the bus: one of the track colors, such as `teal`. Left
+    /// out for the usual bus color (`orange`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 pub const OUTPUTS_MOST: usize = 10;
@@ -3267,6 +3271,7 @@ impl Bus {
             effects_in: true,
             effects_order: EffectsOrder::FxDyEq,
             dynamics: None,
+            color: None,
         }
     }
 
