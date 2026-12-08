@@ -23,7 +23,7 @@ use vidcut_core::editor::{
     Env, compound_context, media_context, moved_to, resolve_any_clip, resolve_clip, resolve_cue,
     source_context,
 };
-use vidcut_core::lru::Lru;
+use vidcut_core::lru::{Lru, Uncapped};
 use vidcut_core::model::{
     AngleChoice, AngleStep, ApplyKeys, Format, Generator, GeneratorKind, Marks, RenderStatus, Title,
 };
@@ -862,7 +862,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         flash_seq: 0,
         duck_measuring: HashSet::new(),
         duck_failed: HashSet::new(),
-        duck_kept: Lru::new(),
+        duck_kept: Uncapped::new(),
         playheads: vidcut_core::lru::Lru::new(),
         open_timeline: None,
         timeline_base: None,
@@ -1195,7 +1195,7 @@ struct Live {
     flash_seq: u64,
     duck_measuring: HashSet<Unmeasured>,
     duck_failed: HashSet<Unmeasured>,
-    duck_kept: Lru<crate::env::MeasureKey, vidcut_core::duck::Measured, DUCK_KEPT>,
+    duck_kept: Uncapped<crate::env::MeasureKey, vidcut_core::duck::Measured>,
     playheads: vidcut_core::lru::Lru<String, i64, PLAYHEADS_KEPT>,
     open_timeline: Option<(PathBuf, String)>,
     timeline_base: Option<TimelineBase>,
@@ -1479,11 +1479,13 @@ impl Live {
             }
             Msg::PreferencesChanged => {
                 disk_cache::set_policy(crate::preferences::cache_policy());
+                let prefs = crate::preferences::load().unwrap_or_default();
                 changed = self
                     .player
                     .follow_decoding(crate::preferences::gpu_decoding());
-                changed |= self.player.follow_audio(crate::preferences::audio_device());
-                let prefs = crate::preferences::load().unwrap_or_default();
+                let audio_device = (!prefs.player.audio_device.is_empty())
+                    .then(|| prefs.player.audio_device.clone());
+                changed |= self.player.follow_audio(audio_device);
                 if *self.fillers != prefs.transcripts.fillers {
                     self.fillers = Arc::new(prefs.transcripts.fillers.clone());
                     changed = true;
@@ -5711,20 +5713,24 @@ impl Live {
 
     fn hear_ducking(&mut self, plan: &mut RenderPlan, p: &Project) {
         if plan.ducking.is_empty() {
+            trim_duck_kept(&mut self.duck_kept, &HashSet::new(), DUCK_KEPT);
             return;
         }
+        let mut active = HashSet::new();
         let held = &mut self.duck_kept;
         let mut kept = |m: &vidcut_core::model::Media,
                         stream: u32,
                         detect: vidcut_core::model::DuckDetect|
          -> Result<Option<vidcut_core::duck::Measured>> {
-            Ok(held
-                .get(&crate::env::measure_key(m, stream, detect))
-                .cloned())
+            let key = crate::env::measure_key(m, stream, detect);
+            let got = held.get(&key).cloned();
+            active.insert(key);
+            Ok(got)
         };
         let Ok(missing) = vidcut_core::duck::hear(plan, p, &mut kept) else {
             return;
         };
+        trim_duck_kept(&mut self.duck_kept, &active, DUCK_KEPT);
         let missing: Vec<Unmeasured> = missing
             .into_iter()
             .filter(|m| !self.duck_measuring.contains(m) && !self.duck_failed.contains(m))
@@ -8156,10 +8162,20 @@ struct DuckHeardUpdate {
     refresh: bool,
 }
 
-fn apply_duck_heard<const N: usize>(
+fn trim_duck_kept(
+    kept: &mut Uncapped<crate::env::MeasureKey, vidcut_core::duck::Measured>,
+    active: &HashSet<crate::env::MeasureKey>,
+    limit: usize,
+) {
+    while kept.len() > limit && kept.iter().next().is_some_and(|(k, _)| !active.contains(k)) {
+        kept.pop_oldest();
+    }
+}
+
+fn apply_duck_heard(
     measuring: &mut HashSet<Unmeasured>,
     failed: &mut HashSet<Unmeasured>,
-    kept: &mut Lru<crate::env::MeasureKey, vidcut_core::duck::Measured, N>,
+    kept: &mut Uncapped<crate::env::MeasureKey, vidcut_core::duck::Measured>,
     measured: Vec<Unmeasured>,
     got: Vec<(crate::env::MeasureKey, vidcut_core::duck::Measured)>,
     error: Option<String>,
@@ -8239,7 +8255,7 @@ mod tests {
         };
         let mut measuring = HashSet::from([good.clone(), bad.clone()]);
         let mut failed = HashSet::new();
-        let mut kept = Lru::<_, _, DUCK_KEPT>::new();
+        let mut kept = Uncapped::new();
         let heard = apply_duck_heard(
             &mut measuring,
             &mut failed,
@@ -8255,25 +8271,26 @@ mod tests {
         assert_eq!(failed, HashSet::from([bad]));
     }
 
+    fn duck_entry(tag: &str) -> (crate::env::MeasureKey, vidcut_core::duck::Measured) {
+        let path = PathBuf::from(tag);
+        let key = (path.clone(), vidcut_core::fingerprint::origin(&path, 1, 0));
+        let value =
+            vidcut_core::duck::Measured::Levels(Arc::new(vidcut_core::analysis::AudioLevels {
+                per_second: 100,
+                start: 0.0,
+                peaks: vec![0.1],
+            }));
+        (key, value)
+    }
+
     #[test]
-    fn apply_duck_heard_evicts_oldest_entry_past_limit() {
+    fn trim_duck_kept_evicts_oldest_inactive_entries_past_limit() {
         let mut measuring = HashSet::new();
         let mut failed = HashSet::new();
-        let mut kept = Lru::<_, _, 2>::new();
-        let entry = |tag: &str| {
-            let path = PathBuf::from(tag);
-            let key = (path.clone(), vidcut_core::fingerprint::origin(&path, 1, 0));
-            let value =
-                vidcut_core::duck::Measured::Levels(Arc::new(vidcut_core::analysis::AudioLevels {
-                    per_second: 100,
-                    start: 0.0,
-                    peaks: vec![0.1],
-                }));
-            (key, value)
-        };
-        let (k1, v1) = entry("a");
-        let (k2, v2) = entry("b");
-        let (k3, v3) = entry("c");
+        let mut kept = Uncapped::new();
+        let (k1, v1) = duck_entry("a");
+        let (k2, v2) = duck_entry("b");
+        let (k3, v3) = duck_entry("c");
         apply_duck_heard(
             &mut measuring,
             &mut failed,
@@ -8283,7 +8300,34 @@ mod tests {
             None,
             Vec::new(),
         );
+        trim_duck_kept(&mut kept, &HashSet::from([k3.clone()]), 2);
+        assert_eq!(kept.len(), 2);
         assert!(!kept.contains(&k1));
+        assert!(kept.contains(&k2));
+        assert!(kept.contains(&k3));
+    }
+
+    #[test]
+    fn trim_duck_kept_preserves_all_active_entries_above_limit() {
+        let mut measuring = HashSet::new();
+        let mut failed = HashSet::new();
+        let mut kept = Uncapped::new();
+        let (k1, v1) = duck_entry("a");
+        let (k2, v2) = duck_entry("b");
+        let (k3, v3) = duck_entry("c");
+        apply_duck_heard(
+            &mut measuring,
+            &mut failed,
+            &mut kept,
+            Vec::new(),
+            vec![(k1.clone(), v1), (k2.clone(), v2), (k3.clone(), v3)],
+            None,
+            Vec::new(),
+        );
+        let active = HashSet::from([k1.clone(), k2.clone(), k3.clone()]);
+        trim_duck_kept(&mut kept, &active, 2);
+        assert_eq!(kept.len(), 3);
+        assert!(kept.contains(&k1));
         assert!(kept.contains(&k2));
         assert!(kept.contains(&k3));
     }
