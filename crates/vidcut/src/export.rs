@@ -3359,4 +3359,122 @@ mod tests {
             dir.0.join("shot_%Resolution_{name}_MOV.mov")
         );
     }
+
+    fn trailing_subtitle_project(with_clip: bool, shown: bool) -> Project {
+        let mut p = proxy_project(false, false, false);
+        p.settings.fps = vidcut_core::time::Rational::new(24, 1).unwrap();
+        if !with_clip {
+            p.tracks[0].clips.clear();
+        }
+        vidcut_core::ops::subtitles::add_track(&mut p, None);
+        vidcut_core::ops::subtitles::add_cue(
+            &mut p,
+            0,
+            168,
+            Some(240),
+            None,
+            "After clip",
+            None,
+            vec![],
+        )
+        .unwrap();
+        p.subtitles[0].shown = shown;
+        p
+    }
+
+    #[test]
+    fn prepare_entire_timeline_extends_past_last_clip_for_shown_trailing_subtitle() {
+        let dir = TempDir::new("trailing-sub-shown");
+        let p = trailing_subtitle_project(true, true);
+        let params = export_params(&dir.0.join("out.mov"), &[], false);
+        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let o = &prepared.outputs[0];
+        assert_eq!((o.plan.frames, o.plan.range), (240, (0, 240)));
+        assert_eq!(
+            o.plan.video.last(),
+            Some(&render::VideoPiece::Black { frames: 216 })
+        );
+        assert!(o.subtitles.burn.is_none());
+    }
+
+    #[test]
+    fn prepare_entire_timeline_extends_for_hidden_trailing_subtitle() {
+        let dir = TempDir::new("trailing-sub-hidden");
+        let p = trailing_subtitle_project(true, false);
+        let params = export_params(&dir.0.join("out.mov"), &[], false);
+        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let o = &prepared.outputs[0];
+        assert_eq!((o.plan.frames, o.plan.range), (240, (0, 240)));
+        assert_eq!(
+            o.plan.video.last(),
+            Some(&render::VideoPiece::Black { frames: 216 })
+        );
+        assert!(o.subtitles.burn.is_none());
+    }
+
+    #[test]
+    fn prepare_burn_in_includes_trailing_cue_in_black_gap() {
+        let dir = TempDir::new("trailing-sub-burn");
+        let p = trailing_subtitle_project(true, true);
+        let params: ExportParams = serde_json::from_value(json!({
+            "output": dir.0.join("out.mov"),
+            "preset": "h264-master",
+            "subtitles_as": "burn",
+            "overwrite": true,
+        }))
+        .unwrap();
+        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let o = &prepared.outputs[0];
+        assert_eq!(o.plan.frames, 240);
+        let burn = o.subtitles.burn.as_ref().unwrap();
+        assert_eq!(burn.cues.len(), 1);
+        assert_eq!(
+            (
+                burn.cues[0].start,
+                burn.cues[0].end,
+                burn.cues[0].text.as_str()
+            ),
+            (168, 240, "After clip")
+        );
+    }
+
+    #[test]
+    fn subtitles_beside_includes_trailing_cue_in_entire_timeline_export() {
+        let dir = TempDir::new("trailing-sub-file");
+        let p = trailing_subtitle_project(true, true);
+        let params: ExportParams = serde_json::from_value(json!({
+            "output": dir.0.join("out.mov"),
+            "preset": "h264-master",
+            "subtitles": ["S1"],
+            "overwrite": true,
+        }))
+        .unwrap();
+        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        assert_eq!(prepared.outputs[0].plan.frames, 240);
+        let beside = subtitles_beside(&p, &prepared, &params).unwrap();
+        assert_eq!(beside.len(), 1);
+        assert_eq!(beside[0].cues, 1);
+        assert!(beside[0].text.contains("00:00:07,000 --> 00:00:10,000"));
+    }
+
+    #[test]
+    fn prepare_entire_timeline_succeeds_for_subtitle_only_timeline() {
+        let dir = TempDir::new("trailing-sub-only");
+        let p = trailing_subtitle_project(false, true);
+        let params: ExportParams = serde_json::from_value(json!({
+            "output": dir.0.join("out.mov"),
+            "preset": "h264-master",
+            "subtitles_as": "burn",
+            "overwrite": true,
+        }))
+        .unwrap();
+        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        let o = &prepared.outputs[0];
+        assert_eq!(o.plan.frames, 240);
+        assert_eq!(
+            o.plan.video,
+            vec![render::VideoPiece::Black { frames: 240 }]
+        );
+        assert_eq!(o.subtitles.burn.as_ref().unwrap().cues.len(), 1);
+    }
 }

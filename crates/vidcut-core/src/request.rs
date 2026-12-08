@@ -11053,6 +11053,9 @@ patch_struct! {
         /// How much of the soft shading element shows over the sharp one, from
         /// 0 to 1.
         softness_blend: f64,
+        /// On, softness blurs the picture of an `image` shading element with its
+        /// alpha.
+        softness_on_fill: bool,
         /// How far the shading element moves, `[x, y]` as parts of the size of
         /// the text x the width of the picture, up, each from -1000000 to
         /// 1000000.
