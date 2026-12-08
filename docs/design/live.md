@@ -547,6 +547,9 @@ The bar and the Jobs button:
 - `Workspace::view_drag` runs before `Workspace::start_drag`. A middle drag pans. A drag of the head of the fixed playhead sets `Options::fixed_at`, which `Workspace::fixed_x` reads.
 - `Workspace::pointer_playhead` moves the playhead to the pointer while the Skim key is held.
 - `paint::Wave` carries the Audio View Options. `paint::Strip` gets the tiles for `ClipView::Filmstrip` and `ClipView::Thumbnail`.
+- `TimelineView::stacked` (`stacked::StackedTimelines`) holds the stacked timeline panes and tabs on the Edit page. `Options::stacked_timelines` and `gui.stacked_timelines` control it.
+  - Each `StackedPane` keeps its own tabs, scroll, zoom and row lift. `Workspace::row_height_for` reads each timeline's own heights in `TimelineView::heights`.
+  - A clip drag across panes (`CrossDrag`) shifts tracks with `shift_track_clips` and commits one `apply` with `timeline.open` and `edit.paste` (`exact_tracks`).
 
 **Edit page tools** ([spec §8.6](../spec/editing.md#86-trimming-pp-693-716-718-726732)).
 
@@ -724,6 +727,10 @@ The bar and the Jobs button:
   - `Snapshot::viewer_marks` also gives the marks of the open compound clip. `viewer.marks.set` sends them to the project as `media.marks.set` with `compound`.
   - Why: the marks of a compound clip are the In and Out of its own timeline, so they are in the project.
   - `Gesture::Compound` drops by the same rules as a file (`source_preview`).
+- Loading a timeline to the Source Viewer sends `viewer.load` with `timeline`. `Live::load_source_timeline` holds its id in `Live.source_loaded_timeline`.
+  - `SourceContent::Timeline` loads `render::timeline_tape` so the source player plays that timeline at its own rate.
+  - `Snapshot::viewer_marks` reads that timeline's marks. `viewer.marks.set` and `viewer.marks.clear` write them through `media.marks.set` and `media.marks.clear` with `timeline`.
+  - `StackedTimelines::source_open` shows that timeline in a read-only pane above the editable panes. `Workspace::edit_sources` and `ops::nested::placeable` edit it into the active timeline.
 - On the Edit page, `page_drop` makes the drop of a media item or a compound clip. It sends `edit.overwrite` at the frame under the pointer, on the track under it.
   - `Drag::keys` holds the keys of the drag. With Alt, the source has `video_only`, and with Shift, `audio_only` (`kinds`).
   - With Ctrl+Shift, it sends `edit.insert` with `across`.

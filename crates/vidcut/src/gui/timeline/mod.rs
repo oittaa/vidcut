@@ -6,6 +6,7 @@ pub mod geometry;
 pub mod gesture;
 pub mod paint;
 pub mod smart;
+pub mod stacked;
 pub mod takes;
 pub mod tools;
 mod view;
@@ -343,6 +344,7 @@ pub struct Options {
     pub clip_view: ClipView,
     pub waveforms: bool,
     pub subtitle_tracks: bool,
+    pub stacked_timelines: bool,
     pub fixed_at: f32,
     pub non_rectified: bool,
     pub full_waveforms: bool,
@@ -378,6 +380,7 @@ impl Default for Options {
             clip_view: ClipView::Filmstrip,
             waveforms: true,
             subtitle_tracks: true,
+            stacked_timelines: false,
             fixed_at: 0.5,
             non_rectified: true,
             full_waveforms: true,
@@ -532,6 +535,7 @@ pub struct TimelineView {
     pub(crate) subtitles_sent: Option<crate::gui::subtitles::SubtitlesKey>,
     pub project: Option<std::path::PathBuf>,
     pub takes: Option<takes::TakePanel>,
+    pub stacked: stacked::StackedTimelines,
 }
 
 impl Default for TimelineView {
@@ -620,6 +624,7 @@ impl Default for TimelineView {
             subtitles_sent: None,
             project: None,
             takes: None,
+            stacked: stacked::StackedTimelines::default(),
         }
     }
 }
@@ -1237,13 +1242,48 @@ impl Workspace {
         }
         self.clear_timing_dialog(ui.ctx());
         self.timeline_toolbar(ui, &p);
+        let full = ui.available_rect_before_wrap();
+        if self.stacked_active() {
+            self.stacked_timeline_body(ui, &p, full);
+        } else {
+            self.sync_stacked(&p);
+            self.timeline_pane_body(ui, &p, full);
+        }
+        self.marker_window(ui.ctx());
+        self.subclip_windows_tick(ui.ctx());
+        self.compound_window_tick(ui.ctx());
+        self.multicam_window_tick(ui.ctx());
+        self.smart_switch_window_tick(ui.ctx());
+        self.compound_tc_window_tick(ui.ctx());
+        self.duration_window(ui.ctx());
+        self.delete_track_window(ui.ctx());
+        self.clear_automation_window(ui.ctx());
+        self.fade_window(ui.ctx());
+        self.speed_window(ui.ctx());
+        self.section_list(ui);
+        self.section_window(ui.ctx());
+        self.silence_window(ui.ctx());
+        self.normalize_window(ui.ctx());
+        self.bus_format_window(ui.ctx());
+        self.batch_fades_window(ui.ctx());
+        self.compressor_window(ui.ctx());
+        self.noise_window(ui.ctx());
+        self.reverb_window(ui.ctx());
+        self.plugin_window(ui.ctx());
+        self.boring_window(ui.ctx());
+        self.subtitle_windows(ui.ctx());
+        self.title_tick();
+        self.dynamic_tick(ui.ctx());
+    }
+
+    pub(super) fn timeline_pane_body(&mut self, ui: &mut egui::Ui, p: &Arc<Project>, full: Rect) {
+        let p = p.clone();
         let trimmed = self.trim_drawn(&p);
         let before = match trimmed {
             None => self.history_shown(),
             Some(_) => None,
         };
         let shape: &Project = before.as_deref().unwrap_or(&p);
-        let full = ui.available_rect_before_wrap();
         let path_bar = (!p.compound_path.is_empty())
             .then(|| Rect::from_min_max(pos2(full.left(), full.bottom() - PATH_BAR), full.max));
         let full = match path_bar {
@@ -2010,31 +2050,6 @@ impl Workspace {
         if let Some(rect) = path_bar {
             self.compound_path_bar(ui, rect, &p);
         }
-        self.marker_window(ui.ctx());
-        self.subclip_windows_tick(ui.ctx());
-        self.compound_window_tick(ui.ctx());
-        self.multicam_window_tick(ui.ctx());
-        self.smart_switch_window_tick(ui.ctx());
-        self.compound_tc_window_tick(ui.ctx());
-        self.duration_window(ui.ctx());
-        self.delete_track_window(ui.ctx());
-        self.clear_automation_window(ui.ctx());
-        self.fade_window(ui.ctx());
-        self.speed_window(ui.ctx());
-        self.section_list(ui);
-        self.section_window(ui.ctx());
-        self.silence_window(ui.ctx());
-        self.normalize_window(ui.ctx());
-        self.bus_format_window(ui.ctx());
-        self.batch_fades_window(ui.ctx());
-        self.compressor_window(ui.ctx());
-        self.noise_window(ui.ctx());
-        self.reverb_window(ui.ctx());
-        self.plugin_window(ui.ctx());
-        self.boring_window(ui.ctx());
-        self.subtitle_windows(ui.ctx());
-        self.title_tick();
-        self.dynamic_tick(ui.ctx());
     }
 
     fn compound_path_bar(&mut self, ui: &mut egui::Ui, rect: Rect, p: &Project) {
@@ -2336,6 +2351,16 @@ impl Workspace {
             return Some((true, Vec::new()));
         }
         if let Some(k) = self.snap.open_compound() {
+            let sound = k.has_sound().then_some(TrackFormat::Stereo);
+            return (!self.snap.decompose_on_edit).then(|| {
+                (
+                    k.has_picture() || !k.has_sound(),
+                    sound.into_iter().collect(),
+                )
+            });
+        }
+        if let Some(t) = self.snap.open_source_timeline() {
+            let k = p.compound(&t.id)?;
             let sound = k.has_sound().then_some(TrackFormat::Stereo);
             return (!self.snap.decompose_on_edit).then(|| {
                 (
@@ -4067,9 +4092,13 @@ impl Workspace {
         })
     }
 
-    fn run_drag(&mut self, ui: &egui::Ui, p: &Arc<Project>, layout: &Layout, now: Instant) {
-        let Some(mut d) = self.timeline.drag.take() else {
-            return;
+    pub(super) fn run_empty_pane_drag(&mut self, ui: &egui::Ui) {
+        let _ = self.run_non_timeline_drag(ui, true);
+    }
+
+    fn run_non_timeline_drag(&mut self, ui: &egui::Ui, clear_on_release: bool) -> bool {
+        let Some(d) = self.timeline.drag.take() else {
+            return true;
         };
         let bindings = self.snap.bindings.clone();
         let (pos, released, n, escape) = ui.input(|i| {
@@ -4085,14 +4114,18 @@ impl Workspace {
             if let Some(f) = self.timeline.scrub_sent.take() {
                 self.seek(PlayerId::Timeline, f, false);
             }
-            return;
+            return true;
         }
         if n {
             self.timeline.snap_flipped = !self.timeline.snap_flipped;
         }
         let Some(pos) = pos else {
-            self.timeline.drag = Some(d);
-            return;
+            if clear_on_release && released {
+                self.timeline.snap_flipped = false;
+            } else {
+                self.timeline.drag = Some(d);
+            }
+            return true;
         };
         if let Gesture::Bin { path } = &d.drag.gesture {
             let path = path.clone();
@@ -4105,7 +4138,7 @@ impl Workspace {
                 self.timeline.drag = Some(d);
                 repaint_in(ui.ctx(), HELD_FRAME);
             }
-            return;
+            return true;
         }
         if released
             && let Gesture::Media { media, .. } | Gesture::Subtitles { media, .. } = &d.drag.gesture
@@ -4118,7 +4151,7 @@ impl Workspace {
             };
             self.send("media.move", json!({ "media": ids, "bin": bin }));
             self.timeline.snap_flipped = false;
-            return;
+            return true;
         }
         if released
             && d.drag.from_source_clip
@@ -4127,8 +4160,33 @@ impl Workspace {
         {
             self.new_subclip = Some(NewSubclip::new(media, *range));
             self.timeline.snap_flipped = false;
+            return true;
+        }
+        if clear_on_release {
+            if released {
+                self.timeline.snap_flipped = false;
+            } else {
+                self.timeline.drag = Some(d);
+                repaint_in(ui.ctx(), HELD_FRAME);
+            }
+            return true;
+        }
+        self.timeline.drag = Some(d);
+        false
+    }
+
+    fn run_drag(&mut self, ui: &egui::Ui, p: &Arc<Project>, layout: &Layout, now: Instant) {
+        if self.run_non_timeline_drag(ui, false) {
             return;
         }
+        let Some(mut d) = self.timeline.drag.take() else {
+            return;
+        };
+        let (pos, released) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.any_released()));
+        let Some(pos) = pos else {
+            self.timeline.drag = Some(d);
+            return;
+        };
         if released
             && let Some(mut src) = crate::gui::edit_page::overlay_source(&d.drag.gesture)
             && let Some(clip) = self.take_drop(pos)
@@ -4136,6 +4194,31 @@ impl Workspace {
             src["clip"] = json!(clip);
             self.send("take.add", src);
             self.timeline.snap_flipped = false;
+            return;
+        }
+        if let Gesture::Move {
+            clips,
+            from,
+            grab,
+            start,
+            len,
+            ..
+        } = &d.drag.gesture
+            && self.cross_pane_drop_from_active(
+                p,
+                clips,
+                from,
+                ((*grab - *start as f64).max(0.0), *len),
+                (pos, released),
+            )
+        {
+            if released {
+                self.timeline.snap_flipped = false;
+                return;
+            }
+            d.preview = Preview::default();
+            self.timeline.drag = Some(d);
+            repaint_in(ui.ctx(), HELD_FRAME);
             return;
         }
         if let Some(item) = self.overlay_item(pos, &d.drag.gesture) {
@@ -6866,6 +6949,7 @@ impl Workspace {
             clip_view: o.clip_view,
             waveforms: o.waveforms,
             subtitle_tracks: o.subtitle_tracks,
+            stacked_timelines: o.stacked_timelines,
             video_height: self.kind_row(TrackKind::Video),
             audio_height: self.kind_row(TrackKind::Audio),
             track_heights: self.shown_heights().map_or_else(Default::default, |h| {

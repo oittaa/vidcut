@@ -363,3 +363,35 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<()
     p.put_timelines(all);
     Ok(())
 }
+
+pub fn set_marks(
+    p: &mut Project,
+    id: &str,
+    part: Option<crate::model::MarkPart>,
+    mark_in: Option<Option<i64>>,
+    mark_out: Option<Option<i64>>,
+) -> Result<Marks> {
+    let (name, frames, held) = {
+        let (t, sheet) = p
+            .sheets()
+            .find(|(t, _)| t.id == id)
+            .ok_or_else(|| Error::not_found(format!("no timeline {id}")))?;
+        (
+            t.name.clone(),
+            super::compound::end_of(sheet.tracks),
+            sheet.marks.clone(),
+        )
+    };
+    let marks = super::merged_marks(&held, part, mark_in, mark_out, frames, &name)?;
+    match p.checked_out_timeline() == Some(id) {
+        true => p.marks = marks.clone(),
+        false => {
+            p.timelines
+                .iter_mut()
+                .find(|t| t.id == id)
+                .expect("found above")
+                .marks = marks.clone();
+        }
+    }
+    Ok(marks)
+}

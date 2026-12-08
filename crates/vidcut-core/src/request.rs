@@ -797,16 +797,20 @@ pub enum Request {
     /// Set a media item's source In and/or Out (I/O in a source viewer or over
     /// a pool thumbnail). Source time, `out` exclusive. Edits without a `range`
     /// use these marks. With `compound`, the marks of a compound clip of the
-    /// Media tab: the In and Out of its own timeline. Without `part`, the
-    /// mark is for the video and the audio.
+    /// Media tab: the In and Out of its own timeline. With `timeline`, the
+    /// In and Out of that timeline. Without `part`, the mark is for the video
+    /// and the audio.
     #[serde(rename = "media.marks.set")]
     MediaMarksSet {
-        /// Media id (`m1`). Omitted when `compound` is set.
+        /// Media id (`m1`). Omitted when `compound` or `timeline` is set.
         #[serde(default)]
         media: String,
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// A timeline of the project, by id or name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
         /// A split mark: the In or Out of the video or of the audio only
         /// (Mark Split).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -849,15 +853,18 @@ pub enum Request {
         color: Option<String>,
     },
     /// Clear a media item's source In and Out, or those of a compound clip
-    /// of the Media tab.
+    /// of the Media tab, or of a timeline.
     #[serde(rename = "media.marks.clear")]
     MediaMarksClear {
-        /// Media id (`m1`). Omitted when `compound` is set.
+        /// Media id (`m1`). Omitted when `compound` or `timeline` is set.
         #[serde(default)]
         media: String,
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// A timeline of the project, by id or name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
         /// Clear only the video In and Out, or only the audio In and Out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part: Option<MarkPart>,
@@ -2222,6 +2229,8 @@ pub enum Request {
     /// unlocked tracks in that range (Copy in the Transcription window).
     /// With `cues` instead (`q3`, or `S1@15s`): those cues with their
     /// subtitle tracks, as `cues`.
+    /// With `timeline`, copies from that project timeline (id or name)
+    /// without switching the open timeline.
     #[serde(rename = "edit.copy")]
     EditCopy {
         #[serde(default)]
@@ -2230,6 +2239,8 @@ pub enum Request {
         range: Option<RangeSpec>,
         #[serde(default)]
         cues: Option<OneOrMany<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
     },
     /// Cut clips (Ctrl+X): copy, then delete them as `edit.delete` does. When
     /// the ripple moves the playhead, returns the new `playhead`. With
@@ -2312,6 +2323,10 @@ pub enum Request {
         /// frames are counted again by time. Default: this timeline's rate.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fps: Option<Rational>,
+        /// Keep each clip on the track named in `clips` instead of moving it to
+        /// an Auto Select track.
+        #[serde(default)]
+        exact_tracks: bool,
     },
 
     /// The tracks, with their header and mixer settings and how many clips
@@ -7009,11 +7024,12 @@ pub enum Request {
     ViewerFrame { mode: ViewerFrame },
     /// Open a media item in the viewer as Source Clip, optionally at a source
     /// time. With `generator`, open that generator as a source of 5 s. With
-    /// `compound`, open a compound clip of the Media tab. With `clip`, open
-    /// the file of a timeline clip. The timeline does not change.
+    /// `compound`, open a compound clip of the Media tab. With `timeline`,
+    /// open a project timeline in the Source Viewer. With `clip`, open
+    /// the file of a timeline clip. The open timeline does not change.
     #[serde(rename = "viewer.load")]
     ViewerLoad {
-        /// Media id (`m1`). Omitted when `generator`, `compound` or `clip` is set.
+        /// Media id (`m1`). Omitted when `generator`, `compound`, `timeline` or `clip` is set.
         #[serde(default)]
         media: String,
         /// A timeline clip: an id (`c3`), or the clip under a frame of a track
@@ -7027,6 +7043,9 @@ pub enum Request {
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// A project timeline, by id or name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
         /// The generator to open instead of a media item. The settings below
         /// go with it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7688,6 +7707,24 @@ pub enum Request {
     /// between runs. Answers what `gui.state` does.
     #[serde(rename = "gui.timeline")]
     GuiTimeline(TimelineOptions),
+    /// Manage stacked timeline panes, tabs and the read-only Source Timeline
+    /// pane on the Edit page. Answers what `gui.state` does.
+    #[serde(rename = "gui.stacked_timelines")]
+    GuiStackedTimelines {
+        action: StackedTimelineAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_pane: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_tab: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<bool>,
+    },
     /// How many seconds the Audio Track mode of the Source Viewer shows
     /// around the playhead: 0.5, 1, 2, 5, 10, 30 or 60. Answers what
     /// `gui.state` does.
@@ -9904,6 +9941,9 @@ patch_struct! {
         waveforms: bool,
         /// Display Subtitle Tracks: the Edit page shows the subtitle tracks.
         subtitle_tracks: bool,
+        /// Display Stacked Timelines: the Edit page shows timeline tabs and
+        /// stacked timeline panes.
+        stacked_timelines: bool,
         /// The height of each video track of the open timeline on the Edit
         /// page, 22 to 300 points. It also sets the tracks with a height of
         /// their own. Each timeline keeps its own heights.
@@ -9967,6 +10007,32 @@ patch_struct! {
         #[serde(default)]
         track_heights: BTreeMap<String, f32>,
     }
+}
+
+/// What `gui.stacked_timelines` does with the stacked timeline panes and tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StackedTimelineAction {
+    /// Add an empty tab to `pane` (default: active pane) and select it.
+    AddTab,
+    /// Open `timeline` (id or name) in `tab` of `pane`, or focus/add a tab for it.
+    OpenTab,
+    /// Make `pane` (and optionally `tab`) the active timeline pane.
+    Activate,
+    /// Close `tab` (default: active tab) in `pane` (default: active pane).
+    CloseTab,
+    /// Close every other tab in `pane` (default: active pane) besides `tab`.
+    CloseOthers,
+    /// Move `tab` of `pane` to `to_pane` at `to_tab`.
+    MoveTab,
+    /// Add a new stacked timeline pane below, optionally opening `timeline`.
+    AddPane,
+    /// Close `pane` (default: active pane) when more than one pane is open.
+    ClosePane,
+    /// Show the timeline's bin in the Media Pool and highlight it.
+    FindInPool,
+    /// Show, hide or toggle the read-only Source Timeline pane (Alt+Q).
+    SourceTimeline,
 }
 
 /// How a video clip of the timeline shows its pictures.
@@ -12911,6 +12977,7 @@ impl Request {
                 | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)
+                | Self::GuiStackedTimelines { .. }
                 | Self::GuiAudioZoom { .. }
                 | Self::GuiWorkspace { .. }
                 | Self::GuiTrimEditor { .. }

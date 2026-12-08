@@ -111,7 +111,7 @@ pub(crate) fn played_tracks(k: &Compound, c: &Clip, kind: TrackKind) -> Vec<Trac
         .collect()
 }
 
-pub(crate) fn end_of(whole: &[Track]) -> i64 {
+pub fn end_of(whole: &[Track]) -> i64 {
     let clips = whole.iter().flat_map(|t| t.every_clip()).map(Clip::end);
     let fades = whole.iter().flat_map(|t| {
         t.transitions
@@ -813,7 +813,7 @@ pub(crate) fn check_imported_no_cycle(p: &Project, clips: &[otio::ImportedClip])
     Ok(())
 }
 
-pub(crate) fn copied_compounds(p: &Project, clips: &[TrackClip]) -> Vec<Compound> {
+pub fn copied_compounds(p: &Project, clips: &[TrackClip]) -> Vec<Compound> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let mut pending: Vec<String> = (clips.iter())

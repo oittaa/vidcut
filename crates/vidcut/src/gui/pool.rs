@@ -2677,6 +2677,24 @@ impl Workspace {
                     let (name, len) = shown.unwrap_or_default();
                     format!("Source: {} ({} long)", elide(&name, 30), self.src_tc(len))
                 }
+                None if sources[0]["timeline"].is_string() => {
+                    let shown =
+                        self.project()
+                            .zip(self.snap.open_source_timeline())
+                            .map(|(p, t)| {
+                                let len = p
+                                    .compound(&t.id)
+                                    .map(|k| {
+                                        let (a, b) = vidcut_core::ops::nested::span(p, k);
+                                        let (a, b) = compound::host_span(p, k, (a, b));
+                                        (b - a).max(0)
+                                    })
+                                    .unwrap_or(0);
+                                (t.name.clone(), len)
+                            });
+                    let (name, len) = shown.unwrap_or_default();
+                    format!("Source: {} ({} long)", elide(&name, 30), self.src_tc(len))
+                }
                 None => {
                     let s = &sources[0];
                     let media = s["media"].as_str().unwrap_or_default();

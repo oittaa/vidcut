@@ -274,7 +274,10 @@ pub struct Snapshot {
     pub source_media: Option<String>,
     pub source_generator: Option<SourceGenerator>,
     pub source_compound: Option<String>,
+    pub source_loaded_timeline: Option<String>,
+    pub timeline_open_seq: u64,
     pub source_timeline: Option<TimelineSource>,
+    pub playheads: Arc<HashMap<String, i64>>,
     pub source_grid: Arc<vidcut_core::multicam::SourceGrid>,
     pub multi_marks: Marks,
     pub multi_alone: bool,
@@ -372,6 +375,20 @@ impl Snapshot {
         self.project()?.pooled_compound(id).filter(|_| shown)
     }
 
+    pub fn loaded_source_timeline(&self) -> Option<&vidcut_core::model::Timeline> {
+        let id = self.source_loaded_timeline.as_deref()?;
+        let shown = self.last_source == ViewerMode::SourceClip
+            && self.source_media.is_none()
+            && self.source_compound.is_none()
+            && self.source_generator.is_none();
+        self.project()?.find_timeline(id).filter(|_| shown)
+    }
+
+    pub fn open_source_timeline(&self) -> Option<&vidcut_core::model::Timeline> {
+        self.loaded_source_timeline()
+            .filter(|_| self.viewer == ViewerMode::SourceClip)
+    }
+
     pub fn open_timeline_clip(&self) -> Option<&TimelineSource> {
         self.source_timeline.as_ref().filter(|t| {
             self.viewer == ViewerMode::SourceClip
@@ -382,10 +399,19 @@ impl Snapshot {
     pub fn viewer_marks(&self) -> Option<&Marks> {
         match self.viewer {
             ViewerMode::MultiSource if !self.multi_alone => Some(&self.multi_marks),
-            _ => match (self.open_generator(), self.open_compound()) {
-                (Some(g), _) => Some(&g.marks),
-                (None, Some(k)) => self.project().map(|p| p.compound_sheet(k).marks),
-                (None, None) => self.open_timeline_clip().map(|t| &t.marks),
+            _ => match (
+                self.open_generator(),
+                self.open_compound(),
+                self.open_source_timeline(),
+            ) {
+                (Some(g), _, _) => Some(&g.marks),
+                (None, Some(k), _) => self.project().map(|p| p.compound_sheet(k).marks),
+                (None, None, Some(t)) => self.project().and_then(|p| {
+                    p.sheets()
+                        .find(|(tl, _)| tl.id == t.id)
+                        .map(|(_, s)| s.marks)
+                }),
+                (None, None, None) => self.open_timeline_clip().map(|t| &t.marks),
             },
         }
     }
@@ -428,6 +454,9 @@ impl Snapshot {
     pub fn viewer_fps(&self) -> Rational {
         let p = self.project();
         let fps = p.map_or(Rational::new(30, 1).expect("valid"), |p| p.fps());
+        if let Some(t) = self.open_source_timeline() {
+            return t.own.map_or(fps, |o| o.fps);
+        }
         match (self.viewer, p, self.source_media.as_deref()) {
             (ViewerMode::SourceClip, Some(p), Some(m)) => p.media(m).map_or(fps, |m| m.rate(fps)),
             _ => fps,
@@ -436,7 +465,7 @@ impl Snapshot {
 
     pub fn timecode_view(&self) -> TimecodeView<'_> {
         let playhead = self.active().position;
-        timecode_view(
+        let mut view = timecode_view(
             self.project(),
             self.viewer,
             playhead,
@@ -444,7 +473,11 @@ impl Snapshot {
             self.timecode_display,
             self.timer1_origin.zero(PlayerId::of(self.viewer)),
             self.source_media.as_deref(),
-        )
+        );
+        if let (Some(p), Some(t)) = (self.project(), self.open_source_timeline()) {
+            apply_source_timeline_timecode(&mut view, p, t);
+        }
+        view
     }
 
     pub fn timecode_text(&self) -> String {
@@ -582,6 +615,22 @@ pub fn timecode_view<'a>(
         clip,
         clock: project.zip(clip).map(|(p, c)| FileClock::of(p, c)),
     }
+}
+
+pub fn apply_source_timeline_timecode(
+    view: &mut TimecodeView<'_>,
+    p: &Project,
+    t: &vidcut_core::model::Timeline,
+) {
+    let own = t
+        .own
+        .unwrap_or_else(|| vidcut_core::model::TimelineSettings::of(&p.settings));
+    view.fps = own.fps;
+    view.drop = own.counts_drop_frame();
+    view.start_tc = t.start_tc;
+    view.source_fps = own.fps;
+    view.source_drop = own.counts_drop_frame();
+    view.source_tc = t.start_tc;
 }
 
 pub fn format_timecode_field(view: &TimecodeView<'_>) -> Option<String> {
