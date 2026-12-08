@@ -561,10 +561,7 @@ fn matte_nodes_filter_matches_clips_with_matte_node_in_grade() {
     let mut p = f.editor.project().clone();
     let mut g = Grade::usual(p.frame_size());
     g.nodes.push(GradeNode::mixer(
-        GradeTool::Matte(MatteNode {
-            media: "m1".into(),
-            lum: true,
-        }),
+        GradeTool::Matte(MatteNode::new("m1".into(), true)),
         Vec::new(),
         [0.0, 1.0],
     ));
@@ -677,10 +674,7 @@ fn pre_clip_grade_counts_for_tracked_magic_mask_and_matte_nodes() {
     set_pre(&c2, masked);
     let mut matted = Grade::usual(frame);
     matted.nodes.push(GradeNode::mixer(
-        GradeTool::Matte(MatteNode {
-            media: "m1".into(),
-            lum: true,
-        }),
+        GradeTool::Matte(MatteNode::new("m1".into(), true)),
         Vec::new(),
         [0.0, 1.0],
     ));

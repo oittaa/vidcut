@@ -63,6 +63,25 @@ fn shot_back([x, y, fw, fh]: [f64; 4], [fx, fy]: [f64; 2], aspect: f64) -> [f64;
     ]
 }
 
+fn shot_frame_back([x, y, fw, fh]: [f64; 4], [fx, fy]: [f64; 2], aspect: f64) -> [f64; 8] {
+    let (pw, ph) = match fx / fy > aspect {
+        true => (fy * aspect, fy),
+        false => (fx, fx / aspect),
+    };
+    let (px, py) = ((fx - pw) / 2.0, (fy - ph) / 2.0);
+    let (kx, ky) = (pw / fw, ph / fh);
+    [
+        kx / fx,
+        0.0,
+        (px - x * kx) / fx,
+        0.0,
+        ky / fy,
+        (py - y * ky) / fy,
+        0.0,
+        0.0,
+    ]
+}
+
 struct Room {
     size: (u32, u32),
     own: Texture,
@@ -170,7 +189,8 @@ impl Shots {
         let room_parts = (&room.scratch, &mut room.spare, mattes, &mut room.storage);
         let into = (&atlas.wide.texture, &places[..]);
         let back = shot_back(fit, source.frame, source.aspect);
-        let how = (&graded, &back, source.frame);
+        let matte_back = shot_frame_back(fit, source.frame, source.aspect);
+        let how = (&graded, &back, matte_back, source.frame);
         blur::tapped_into(gpu, &room.own, room_parts, how, into, encoder);
         {
             let mut pass = begin(encoder, &atlas.shown.view, Some(wgpu::Color::BLACK));

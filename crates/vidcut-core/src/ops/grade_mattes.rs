@@ -141,9 +141,6 @@ pub fn node_of(p: &Project, of: &GradeOf, media: &str) -> Result<(MatteNode, Str
     if m.info.video.is_none() {
         return Err(Error::invalid(format!("{media} has no pictures")));
     }
-    let node = MatteNode {
-        media: m.id.clone(),
-        lum: !has_alpha(m),
-    };
+    let node = MatteNode::new(m.id.clone(), !has_alpha(m));
     Ok((node, m.name.clone()))
 }

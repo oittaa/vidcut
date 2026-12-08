@@ -8384,12 +8384,46 @@ patch_struct! {
         /// The pool item of the file of a matte node (Select Matte): the clip's
         /// own item, a clip matte of it, or a timeline matte. The label becomes
         /// the name of the item. `lum` turns on for a file with no alpha, and
-        /// off for a file with alpha.
+        /// off for a file with alpha. The Key palette settings stay.
         matte: String,
         /// The alpha output of a matte node gives the Rec. 709 luma of the
         /// colors (Use Lum for Alpha Output). Off, it gives the alpha of the
         /// file.
         lum: bool,
+        /// Lock Matte of a matte node. On, the matte follows the clip's Edit
+        /// transform and keeps its own transform inactive. Off, the matte
+        /// ignores the Edit transform and applies its own transform.
+        matte_lock: bool,
+        /// Frame offset of a matte node, in whole frames.
+        matte_offset: i64,
+        /// Loop of a matte node. On, frames wrap modulo the matte length. Off,
+        /// frames outside the matte length give 0 on every output.
+        matte_loop: bool,
+        /// Freeze of a matte node. On, every clip frame reads the matte at
+        /// `matte_offset`.
+        matte_freeze: bool,
+        /// Horizontal pan of an unlocked matte node, in 1/4096 of the frame
+        /// width; positive moves right.
+        matte_pan: f64,
+        /// Vertical tilt of an unlocked matte node, in 1/4096 of the frame
+        /// height; positive moves up.
+        matte_tilt: f64,
+        /// Uniform zoom of an unlocked matte node about the frame center,
+        /// from 0.25 to 4.
+        matte_zoom: f64,
+        /// Clockwise rotation of an unlocked matte node about the frame
+        /// center, in degrees.
+        matte_rotate: f64,
+        /// Horizontal scale of an unlocked matte node about the frame center,
+        /// from 0.25 to 4.
+        matte_width: f64,
+        /// Vertical scale of an unlocked matte node about the frame center,
+        /// from 0.25 to 4.
+        matte_height: f64,
+        /// Mirror an unlocked matte node left to right.
+        matte_flip_horizontal: bool,
+        /// Turn an unlocked matte node upside down.
+        matte_flip_vertical: bool,
     }
 }
 
@@ -8406,8 +8440,8 @@ pub enum GradePalette {
     /// finds, the track buttons, and Clip and Frame. It has no values to
     /// clear.
     Tracker,
-    /// The Key Input, the Qualifier controls and the Key Output, or the
-    /// values of a key mixer.
+    /// The Key Input, the Qualifier controls and the Key Output, the values
+    /// of a key mixer, or the Key palette of a matte node.
     Key,
     /// The qualifier of the corrector: its mode and its ranges.
     Qualifier,

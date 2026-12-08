@@ -536,6 +536,9 @@
     - `grade.add` with `matte` adds a matte node of the pool item `matte`. With `node`, it acts as Add Matte on that corrector.
     - `grade.connect` with `key` and `output` 1, 2 or 3 links Red, Green or Blue. These go only to a key input or the Alpha Output.
     - `grade.set` with `matte` is Select Matte, and `lum` is Use Lum for Alpha Output.
+      - The `matte_` fields of `grade.set` control the matte Key palette: `matte_lock`, `matte_offset`, `matte_loop` and `matte_freeze`.
+      - The transform fields are `matte_pan`, `matte_tilt`, `matte_zoom`, `matte_rotate`, `matte_width`, `matte_height`, `matte_flip_horizontal` and `matte_flip_vertical`.
+      - `grade.clear` with `node` and `palette` `key` resets Lock Matte, timing and transform while keeping `matte` and `lum`.
     - A matte node takes the item of its clip, the clip mattes of that item and the timeline mattes.
     - Only the clip grade of a clip of a file has matte nodes. Group grades, the timeline grade, compound clips and generators have none.
     - The menu of a corrector ends with Add Matte. The menu of a matte node has no Reset Node Grade, and vidcut has no Node Color.
@@ -546,15 +549,17 @@
     - With a timeline matte on the node, Timeline Mattes and that matte have a check mark.
     - The matte goes through the input stage of a clip: decode, input colors and the fit. Its edges ring as the edges of a clip ring.
     - vidcut has no Data Level. A video matte gives the luma of Auto.
-    - The matte frame counts from the first file.
-    - The matte follows the Edit Sizing of the clip, as with Lock Matte on.
+    - The matte frame follows `Offset`, `Loop` and `Freeze` from the first file. Outside `0` to `N − 1` with `Loop` off, each output is 0.
+    - With Lock Matte on, the matte follows the Edit Sizing of the clip and keeps its Key transform inactive.
+    - With Lock Matte off, the matte ignores the Edit Sizing and applies its Key transform with ringing resampling.
+    - Select Matte, `grade.apply`, a still and Append Node Graph keep the Key palette settings of the matte node.
     - The remove of a clip matte or of a timeline matte acts as above.
     - A grade that comes from another clip gets the mattes of its new clip, by the rule of `CopyGrades`.
       - This holds for `grade.apply`, a still and Append Node Graph. `grade.paste` gives no matte node.
       - A node on the item of the other clip follows the same rule.
       - With no matte for it, the node keeps its item. Use Lum stays as it was.
-    - The Key palette of a matte node and a drag of a pool clip into the Node Editor are not in vidcut ([todo](../todo/color-page.md)).
-    - A matte node shows no picture of its matte ([todo](../todo/color-page.md)).
+    - Both the matte node tile and the matte Key palette show the Alpha output of the node in gray at the playhead.
+    - A drag of a pool clip into the Node Editor is not in vidcut ([todo](../todo/color-page.md)).
 
 - **Alpha Output** (pp. 3390, 3422, 3446–3449):
   - A link from a key output to the optional Alpha Output makes parts of the clip transparent (p. 3390).

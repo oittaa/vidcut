@@ -10,8 +10,9 @@ use vidcut_core::lru::{ByBytes, Lru};
 use vidcut_core::model::{
     ApplyMode, BackgroundFill, CircleShape, FilterMethod, GradientRepeat, GradientStop,
     GradientType, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, MandelbrotGradient,
-    MaskChannel, MaskFinesse, MaskStroke, MergeEdges, MergeOperator, MorphMode, MorphShape,
-    NoiseColoring, PaintMode, PlasmaOperation, TransformToneMapping, WindowMethod,
+    MaskChannel, MaskFinesse, MaskStroke, MatteTiming, MatteTransform, MergeEdges, MergeOperator,
+    MorphMode, MorphShape, NoiseColoring, PaintMode, PlasmaOperation, TransformToneMapping,
+    WindowMethod,
 };
 use vidcut_core::model::{
     BlendMode, GlowOutput, KeyOutput, QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE,
@@ -2079,6 +2080,7 @@ struct Worked {
 
 pub(super) struct MatteTexture {
     media: String,
+    timing: MatteTiming,
     alpha: bool,
     size: (u32, u32),
     texture: wgpu::Texture,
@@ -2107,6 +2109,7 @@ impl MatteTexture {
         let view = texture.create_view(&Default::default());
         Self {
             media: String::new(),
+            timing: MatteTiming::default(),
             alpha: false,
             size,
             texture,
@@ -2581,14 +2584,46 @@ fn letters_into(
 
 struct Spot {
     map: [f64; 9],
+    matte_locked: [f64; 8],
+    matte_free: [f64; 8],
     frame: [f64; 2],
 }
 
 impl Spot {
-    fn of(back: &[f64; 8], frame: [f64; 2]) -> Self {
+    fn of(back: &[f64; 8], matte_free: [f64; 8], frame: [f64; 2]) -> Self {
         Self {
             map: texel_map(back, frame),
+            matte_locked: *back,
+            matte_free,
             frame,
+        }
+    }
+
+    fn shot(back: &[f64; 8], matte_back: [f64; 8], frame: [f64; 2]) -> Self {
+        Self {
+            map: texel_map(back, frame),
+            matte_locked: matte_back,
+            matte_free: matte_back,
+            frame,
+        }
+    }
+}
+
+fn frame_map(back: &[f64; 8], [w, h]: [f64; 2]) -> [f64; 9] {
+    let [a, b, e, c, d, f, g, k] = *back;
+    [w * a, w * b, w * e, h * c, h * d, h * f, g, k, 1.0]
+}
+
+fn matte_map(spot: &Spot, transform: Option<&MatteTransform>) -> [f64; 9] {
+    let [w, h] = spot.frame;
+    match transform {
+        None => frame_map(&spot.matte_locked, [w, h]),
+        Some(tr) => {
+            let [a, b, e, c, d, f, g, k] = spot.matte_free;
+            let px_to_frame = [w * a, w * b, w * e, h * c, h * d, h * f, g, k];
+            let sized = vidcut_core::place::sized_back(&tr.as_sizing(), (w, h));
+            let m = vidcut_core::place::chain(&px_to_frame, &sized);
+            [m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], 1.0]
         }
     }
 }
@@ -2951,6 +2986,7 @@ impl Blurred {
             gpu.held
                 .unpack(&gpu.device, encoder, &buffer, &t.texture, depth);
             t.media = m.media.clone();
+            t.timing = m.timing;
             t.alpha = m.alpha;
             kept.push(t);
         }
@@ -4030,16 +4066,18 @@ fn spread_into(
 fn matte_into(
     gpu: &Gpu,
     to: &Texture,
-    (media, alpha): (&str, bool),
+    (media, timing, alpha, transform): (&str, MatteTiming, bool, Option<&MatteTransform>),
     (mattes, spot): (&[MatteTexture], &Spot),
     encoder: &mut wgpu::CommandEncoder,
 ) {
-    let found = mattes.iter().find(|t| t.media == media && t.alpha == alpha);
+    let found = mattes
+        .iter()
+        .find(|t| t.media == media && t.timing == timing && t.alpha == alpha);
     let Some(m) = found else {
         drop(begin(encoder, &to.view, Some(wgpu::Color::TRANSPARENT)));
         return;
     };
-    let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = spot.map;
+    let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = matte_map(spot, transform);
     let [w, h] = spot.frame;
     let bytes = float_bytes(&[
         m0,
@@ -4082,8 +4120,20 @@ fn pass_into(
     encoder: &mut wgpu::CommandEncoder,
 ) {
     match pass {
-        GradePass::Matte { to, media, alpha } => {
-            matte_into(gpu, at[*to], (media, *alpha), (mattes, spot), encoder);
+        GradePass::Matte {
+            to,
+            media,
+            timing,
+            alpha,
+            transform,
+        } => {
+            matte_into(
+                gpu,
+                at[*to],
+                (media, *timing, *alpha, transform.as_ref()),
+                (mattes, spot),
+                encoder,
+            );
         }
         GradePass::Key { to, keying } => {
             key_into(
@@ -4130,8 +4180,9 @@ fn pass_into(
         ),
         GradePass::Gray { key, alpha, to } => {
             let (k, map) = key_parts(key, at);
-            let bytes = float_bytes(&[k, flag(map.is_some()), 0.0, 0.0]);
-            let views = Views::with(map.unwrap_or(&at[*alpha].view), &at[*alpha].view);
+            let bytes = float_bytes(&[k, flag(map.is_some()), flag(alpha.is_some()), 0.0]);
+            let alpha_view = alpha.map_or(&scratch[0].view, |a| &at[a].view);
+            let views = Views::with(map.unwrap_or(alpha_view), alpha_view);
             let step = (&gpu.blur().key_gray, &bytes[..]);
             draw_step(gpu, step, views, &at[*to].view, encoder);
         }
@@ -4332,11 +4383,11 @@ pub(super) fn tapped_into(
         &[MatteTexture],
         &mut StoragePool,
     ),
-    (graded, back, frame): (&Graded, &[f64; 8], [f64; 2]),
+    (graded, back, matte_back, frame): (&Graded, &[f64; 8], [f64; 8], [f64; 2]),
     (atlas, places): (&wgpu::Texture, &[(u32, u32)]),
     encoder: &mut wgpu::CommandEncoder,
 ) {
-    let spot = Spot::of(back, frame);
+    let spot = Spot::shot(back, matte_back, frame);
     let size = own.texture.size();
     let size = (size.width, size.height);
     let taken = registers_taken(gpu, spare, size, graded.registers);
@@ -4517,7 +4568,9 @@ fn effects_into(
                 continue;
             }
             Work::Grade { graded, back } => {
-                let spot = Spot::of(back, worked.frame);
+                let free =
+                    vidcut_core::place::frame_back((f64::from(size.width), f64::from(size.height)));
+                let spot = Spot::of(back, free, worked.frame);
                 let mattes = worked
                     .mattes
                     .get(worked.layer)
@@ -4905,5 +4958,46 @@ mod tests {
             ),
             ([2.0, 0.5, 1.0], [2.0, 0.5, 0.0])
         );
+    }
+
+    #[test]
+    fn matte_map_respects_lock_pan_tilt_zoom_and_clockwise_rotate() {
+        use vidcut_core::model::MatteTransform;
+
+        let edit_back = [
+            1.0 / 64.0,
+            0.0,
+            -10.0 / 64.0,
+            0.0,
+            1.0 / 36.0,
+            0.0,
+            0.0,
+            0.0,
+        ];
+        let free = vidcut_core::place::frame_back((64.0, 36.0));
+        let spot = super::Spot::of(&edit_back, free, [64.0, 36.0]);
+        let eval = |m: [f64; 9], x: f64, y: f64| -> [f64; 2] {
+            let z = m[6] * x + m[7] * y + m[8];
+            [
+                (m[0] * x + m[1] * y + m[2]) / z,
+                (m[3] * x + m[4] * y + m[5]) / z,
+            ]
+        };
+        assert_eq!(eval(super::matte_map(&spot, None), 10.5, 0.5), [0.5, 0.5]);
+        let tr = MatteTransform {
+            pan: 1024.0,
+            tilt: 1024.0,
+            ..MatteTransform::default()
+        };
+        assert_eq!(
+            eval(super::matte_map(&spot, Some(&tr)), 16.5, 0.5),
+            [0.5, 9.5]
+        );
+        let rot = MatteTransform {
+            rotate: 90.0,
+            ..MatteTransform::default()
+        };
+        let p = eval(super::matte_map(&spot, Some(&rot)), 32.0, 28.0);
+        assert!((p[0] - 42.0).abs() < 1e-9 && (p[1] - 18.0).abs() < 1e-9);
     }
 }

@@ -6,9 +6,9 @@ use serde_json::{Map, Value, json};
 use vidcut_av::screen::{ShotsOf, ShotsWanted};
 use vidcut_core::model::{
     BlendMode, Corrector, CustomCurves, FLAT_CURVE, FULL_INTENSITY, Grade, GradeLink, GradeNode,
-    GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput, MATTE_KEYS, NEUTRAL_CURVE, Picture,
-    Project, Qualifier, Qualifier3dMode, Qualifier3dSpace, QualifierMode, QualifierPickOp,
-    QualifierStroke, Settings, SharedNode, Sizing, WindowKind, WindowMove,
+    GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput, MATTE_KEYS, MatteNode, MatteTransform,
+    NEUTRAL_CURVE, Picture, Project, Qualifier, Qualifier3dMode, Qualifier3dSpace, QualifierMode,
+    QualifierPickOp, QualifierStroke, Settings, SharedNode, Sizing, WindowKind, WindowMove,
 };
 use vidcut_core::ops::color_groups;
 use vidcut_core::ops::grade::{GradeOf, checked, corrector_checked, printed, taken_out};
@@ -50,6 +50,8 @@ const RED_AXIS: [f64; 3] = [1.5748, -0.4681, 0.0];
 const LANDING: Duration = Duration::from_secs(2);
 
 const SHOT_STEP: u32 = 16;
+
+const MATTE_SHOT: Vec2 = Vec2::new(160.0, 90.0);
 
 pub(super) const SWITCHING: [(SwitchingClips, &str); 4] = [
     (SwitchingClips::LastAdjusted, "Last Adjusted Node"),
@@ -1588,6 +1590,30 @@ fn mixer_sets((from, to): (&Grade, &Grade), n: u32, frame: i64) -> Vec<Map<Strin
     out
 }
 
+fn matte_transform_changes(a: &MatteNode, b: &MatteNode) -> Map<String, Value> {
+    let mut out = Map::new();
+    let (was, now) = (&a.transform, &b.transform);
+    for (name, x, y) in [
+        ("matte_pan", was.pan, now.pan),
+        ("matte_tilt", was.tilt, now.tilt),
+        ("matte_zoom", was.zoom, now.zoom),
+        ("matte_rotate", was.rotate, now.rotate),
+        ("matte_width", was.width, now.width),
+        ("matte_height", was.height, now.height),
+    ] {
+        if x != y {
+            out.insert(name.into(), json!(y));
+        }
+    }
+    if was.flip_horizontal != now.flip_horizontal {
+        out.insert("matte_flip_horizontal".into(), json!(now.flip_horizontal));
+    }
+    if was.flip_vertical != now.flip_vertical {
+        out.insert("matte_flip_vertical".into(), json!(now.flip_vertical));
+    }
+    out
+}
+
 const FRAMED: [&str; 10] = [
     "size", "aspect", "pan", "tilt", "rotate", "opacity", "soft", "inside", "outside", "points",
 ];
@@ -1831,7 +1857,7 @@ fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
                     .map(|(j, name)| outlet(key_slot(j), name))
                     .chain([outlet(0, "RGB")])
                     .collect(),
-                None,
+                shots.map(|(s, at)| shot_of(s, g, n, at)),
             ),
             GradeTool::Compound { .. } => (
                 kind(&d.tool).to_string(),
@@ -3365,6 +3391,12 @@ impl Workspace {
                 self.key_mixer_palette(ui, (&of, &name, level), stored_grade, (n, frame, at));
                 return false;
             }
+            let matte = node.filter(|n| grade.node(*n).is_some_and(|d| d.tool.matte().is_some()));
+            if let Some(n) = matte {
+                let stored_grade = (&stored, &grade);
+                self.matte_key_palette(ui, (&of, &name, level), stored_grade, (n, frame, at));
+                return false;
+            }
             let what = node
                 .and_then(|n| stored.node(n))
                 .map_or("No Node Selected", |d| kind(&d.tool));
@@ -3792,6 +3824,210 @@ impl Workspace {
                     })
                     .collect();
                 self.send_all(commands, "Key Mixer");
+            }
+            None => {}
+        }
+    }
+
+    fn matte_key_palette(
+        &mut self,
+        ui: &mut Ui,
+        (of, name, level): (&GradeOf, &str, GradeLevel),
+        (stored, grade): (&Grade, &Grade),
+        (n, frame, at): (u32, i64, i64),
+    ) {
+        let choice = GradeChoice {
+            level,
+            ..self.grade_choice()
+        };
+        let Some(d) = grade.node(n) else {
+            return;
+        };
+        let Some(m) = d.tool.matte().cloned() else {
+            return;
+        };
+        let locked = d.locked;
+        if let Some(id) = of.clip() {
+            let target_of = ShotsOf::Clip(id.to_string());
+            let pixels = (MATTE_SHOT.y * ui.ctx().pixels_per_point()).ceil() as u32;
+            let height = pixels.next_multiple_of(SHOT_STEP);
+            let keep = self
+                .shots_want
+                .as_ref()
+                .filter(|w| w.of == target_of)
+                .map_or(height, |w| w.height.max(height));
+            let playing = self.snap.timeline.playing;
+            self.shots_want = Some(ShotsWanted {
+                of: target_of,
+                height: keep,
+                refresh: !(self.snap.disable_thumbnail_refresh && playing),
+            });
+        }
+        let (mut picked, mut reset) = (None, false);
+        ui.horizontal(|ui| {
+            ui.strong(name);
+            ui.separator();
+            ui.label(kind(&d.tool));
+            ui.separator();
+            reset = ui
+                .add_enabled(!locked, egui::Button::new("Reset"))
+                .clicked();
+            picked = grade_switch(ui, &choice);
+        });
+        if let Some(l) = picked {
+            self.switch_grade(l);
+        }
+        let shot = shot_of(&self.node_shots, grade, n, self.shot_place(of));
+        let mut instant = Map::new();
+        let mut tr = m.transform;
+        let mut tr_changed = false;
+        let (lo, hi) = MatteTransform::SCALE;
+        let (reach, turns) = (MatteTransform::REACH, Picture::TURNS);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(MATTE_SHOT, Sense::hover());
+            let painter = ui.painter();
+            painter.rect_filled(
+                rect,
+                egui::CornerRadius::same(2),
+                theme::colors().panel_dark,
+            );
+            if let Some((texture, uv, pixels)) = shot.picture {
+                let scale = (rect.width() / pixels.x).min(rect.height() / pixels.y);
+                let shown = Rect::from_center_size(rect.center(), pixels * scale);
+                painter.image(texture, shown, uv, Color32::WHITE);
+            }
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.add_enabled_ui(!locked, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut lock = m.lock;
+                        if ui.checkbox(&mut lock, "Lock Matte").clicked() {
+                            instant.insert("matte_lock".into(), json!(lock));
+                        }
+                        ui.separator();
+                        ui.label("Offset");
+                        let id = ui.scope_id().with(("matte_offset", n));
+                        let mut offset = ui
+                            .data(|d| d.get_temp::<i64>(id))
+                            .unwrap_or(m.timing.offset);
+                        let r = ui.add(DragValue::new(&mut offset).speed(0.25));
+                        if r.dragged() {
+                            ui.data_mut(|d| d.insert_temp(id, offset));
+                        }
+                        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                            ui.data_mut(|d| d.remove::<i64>(id));
+                            if offset != m.timing.offset {
+                                instant.insert("matte_offset".into(), json!(offset));
+                            }
+                        }
+                        let mut loop_matte = m.timing.loop_matte;
+                        if ui.checkbox(&mut loop_matte, "Loop").clicked() {
+                            instant.insert("matte_loop".into(), json!(loop_matte));
+                        }
+                        let mut freeze = m.timing.freeze;
+                        if ui.checkbox(&mut freeze, "Freeze").clicked() {
+                            instant.insert("matte_freeze".into(), json!(freeze));
+                        }
+                    });
+                });
+                ui.separator();
+                ui.add_enabled_ui(!m.lock && !locked, |ui| {
+                    egui::Grid::new(("matte_transform", n))
+                        .num_columns(4)
+                        .show(ui, |ui| {
+                            let mut field =
+                                |ui: &mut Ui,
+                                 label: &str,
+                                 v: &mut f64,
+                                 (a, b, speed): (f64, f64, f64),
+                                 decimals: usize| {
+                                    ui.label(label);
+                                    let before = *v;
+                                    let r = ui.add(
+                                        DragValue::new(v)
+                                            .range(a..=b)
+                                            .speed(speed)
+                                            .fixed_decimals(decimals),
+                                    );
+                                    if r.changed() && *v != before {
+                                        tr_changed = true;
+                                    }
+                                };
+                            field(ui, "Pan", &mut tr.pan, (-reach, reach, 4.0), 2);
+                            field(ui, "Tilt", &mut tr.tilt, (-reach, reach, 4.0), 2);
+                            ui.end_row();
+                            field(ui, "Zoom", &mut tr.zoom, (lo, hi, 0.005), 3);
+                            field(ui, "Rotate", &mut tr.rotate, (-turns, turns, 0.1), 2);
+                            ui.end_row();
+                            field(ui, "Width", &mut tr.width, (lo, hi, 0.005), 3);
+                            field(ui, "Height", &mut tr.height, (lo, hi, 0.005), 3);
+                            ui.end_row();
+                        });
+                    ui.horizontal(|ui| {
+                        ui.label("Flip");
+                        if ui
+                            .selectable_label(tr.flip_horizontal, "Horizontal")
+                            .clicked()
+                        {
+                            instant
+                                .insert("matte_flip_horizontal".into(), json!(!tr.flip_horizontal));
+                        }
+                        if ui.selectable_label(tr.flip_vertical, "Vertical").clicked() {
+                            instant.insert("matte_flip_vertical".into(), json!(!tr.flip_vertical));
+                        }
+                    });
+                });
+            });
+        });
+        if locked {
+            return;
+        }
+        if reset {
+            self.effects_page.graded = None;
+            let mut params = named(of);
+            params.insert("node".into(), json!(n));
+            params.insert("palette".into(), json!(GradePalette::Key));
+            self.send("grade.clear", Value::Object(params));
+            return;
+        }
+        if !instant.is_empty() {
+            self.effects_page.graded = None;
+            instant.extend(named(of));
+            instant.insert("node".into(), json!(n));
+            self.send("grade.set", Value::Object(instant));
+            return;
+        }
+        if tr_changed {
+            let mut next = grade.clone();
+            if let Some(GradeTool::Matte(matte)) = next.node_mut(n).map(|d| &mut d.tool) {
+                matte.transform = tr;
+            }
+            self.effects_page.graded = Some(Graded {
+                of: of.clone(),
+                node: n,
+                frame,
+                at,
+                grade: next,
+                sent: None,
+            });
+        }
+        let down = ui.input(|i| i.pointer.any_down());
+        let ready = match &mut self.effects_page.graded {
+            Some(h) if h.sent.is_none() && !down => {
+                h.sent = Some(Instant::now());
+                ui.ctx().request_repaint_after(LANDING);
+                let old = stored.node(n).and_then(|d| d.tool.matte());
+                let new = h.grade.node(n).and_then(|d| d.tool.matte());
+                old.zip(new).map(|(a, b)| matte_transform_changes(a, b))
+            }
+            _ => None,
+        };
+        match ready {
+            Some(params) if params.is_empty() => self.effects_page.graded = None,
+            Some(mut params) => {
+                params.extend(named(of));
+                params.insert("node".into(), json!(n));
+                self.send("grade.set", Value::Object(params));
             }
             None => {}
         }
@@ -4978,12 +5214,19 @@ impl Workspace {
             };
             let pixels = SHOT_HEIGHT * zoom * ui.ctx().pixels_per_point();
             let playing = self.snap.timeline.playing;
+            let target_of = match of.clip() {
+                Some(id) => ShotsOf::Clip(id.to_string()),
+                None => ShotsOf::Timeline,
+            };
+            let height = (pixels.ceil() as u32).next_multiple_of(SHOT_STEP);
+            let keep = self
+                .shots_want
+                .as_ref()
+                .filter(|w| w.of == target_of)
+                .map_or(height, |w| w.height.max(height));
             self.shots_want = Some(ShotsWanted {
-                of: match of.clip() {
-                    Some(id) => ShotsOf::Clip(id.to_string()),
-                    None => ShotsOf::Timeline,
-                },
-                height: (pixels.ceil() as u32).next_multiple_of(SHOT_STEP),
+                of: target_of,
+                height: keep,
                 refresh: !(self.snap.disable_thumbnail_refresh && playing),
             });
         }
