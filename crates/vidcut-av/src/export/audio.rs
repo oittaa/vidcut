@@ -3198,8 +3198,8 @@ fn add_peaked(from: &[f32], into: &mut [f32], peaks: &mut [f32]) {
 mod tests {
     use std::path::Path;
 
-    use vidcut_core::model::{Compressor, TrackDynamics, TrackFormat};
-    use vidcut_core::render::{AudioPiece, BusMix, PanLaw, SidechainMix, Strip};
+    use vidcut_core::model::{AudioPlugin, Compressor, TrackDynamics, TrackFormat};
+    use vidcut_core::render::{AudioPiece, BusMix, PanLaw, RenderPlan, SidechainMix, Strip};
 
     use super::{AudioMix, HALF, mask_of, placed, sample_format};
     use crate::ffmpeg::ffi;
@@ -4046,5 +4046,224 @@ mod tests {
         let a1 = metered.strips.iter().find(|s| s.id == "A1").unwrap();
         assert_eq!((a1.input * 100.0).round() / 100.0, 0.25);
         assert_eq!((a1.output * 100.0).round() / 100.0, 0.25);
+    }
+
+    fn wav_impulses(path: &Path, frames: usize, impulses: &[usize]) {
+        let data = (frames * 4) as u32;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&RATE.to_le_bytes());
+        b.extend_from_slice(&(RATE * 4).to_le_bytes());
+        b.extend_from_slice(&4u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data.to_le_bytes());
+        for i in 0..frames {
+            let v: i16 = if impulses.contains(&i) { 16_384 } else { 0 };
+            b.extend_from_slice(&v.to_le_bytes());
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        std::fs::write(path, b).unwrap();
+    }
+
+    fn source_slice(path: &Path, samples: i64, plugins: Vec<AudioPlugin>) -> AudioPiece {
+        serde_json::from_value(serde_json::json!({
+            "kind": "source",
+            "media": "m",
+            "path": path,
+            "stream": 0,
+            "origin": 0.0,
+            "source_sample": 0,
+            "samples": samples,
+            "gain_db": 0.0,
+            "opens": true,
+            "plugins": plugins,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn clip_plugin_hard_cuts_at_exact_clip_out_point() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("clip_tail.wav");
+        let quiet = dir.path().join("clip_quiet.wav");
+        wav_impulses(&src, 9_600, &[9_399, 9_500]);
+        wav_impulses(&quiet, 800, &[]);
+        let spec = AudioPlugin::new(vidcut_core::model::PluginFormat::Clap, "test.echo", "Echo");
+        let lane = vec![
+            source_slice(&src, 9_600, vec![spec.clone()]),
+            AudioPiece::Silence { samples: 9_600 },
+            source_slice(&quiet, 800, vec![spec.clone()]),
+        ];
+        let mut mix = AudioMix::new(&[lane], RATE, 2, 0);
+        mix.lanes[0].plugin_format = (RATE, 2);
+        mix.lanes[0]
+            .plugins
+            .push((spec, crate::plugins::HostedPlugin::test_echo(200, 0.5, 2)));
+        let out = mix.read(20_000).unwrap();
+        assert_eq!(out[9_599 * 2], 0.25);
+        assert!(out[9_600 * 2..19_200 * 2].iter().all(|&s| s == 0.0));
+        assert!(out[19_200 * 2..20_000 * 2].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn track_insert_plugin_tail_rings_continuously_across_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("track_tail.wav");
+        wav_impulses(&src, 9_600, &[9_500]);
+        let spec = AudioPlugin::new(vidcut_core::model::PluginFormat::Clap, "test.echo", "Echo");
+        let lane = vec![
+            source_slice(&src, 9_600, Vec::new()),
+            AudioPiece::Silence { samples: 9_600 },
+        ];
+        let strip = routed(TrackFormat::Stereo, vec![]);
+        let mut mix = AudioMix::new(&[lane], RATE, 2, 0).bused(&[strip]);
+        mix.strips[0].inserts.push(super::Inserted {
+            settings: vidcut_core::model::Insert::Plugin(spec),
+            rate: RATE,
+            channels: 2,
+            adc: true,
+            run: Some(super::Fx::Plugin(Box::new(
+                crate::plugins::HostedPlugin::test_echo(200, 0.5, 2),
+            ))),
+        });
+        let out = mix.read(10_000).unwrap();
+        assert_eq!(out[9_500 * 2], 0.5);
+        assert_eq!(out[9_700 * 2], 0.25);
+    }
+
+    #[test]
+    fn bus_insert_plugin_tail_rings_continuously_across_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("bus_tail.wav");
+        wav_impulses(&src, 9_600, &[9_500]);
+        let spec = AudioPlugin::new(vidcut_core::model::PluginFormat::Clap, "test.echo", "Echo");
+        let lane = vec![
+            source_slice(&src, 9_600, Vec::new()),
+            AudioPiece::Silence { samples: 9_600 },
+        ];
+        let strip = routed(TrackFormat::Stereo, vec![0]);
+        let buses = [bus(TrackFormat::Stereo, 0.0, false, vec![])];
+        let mut mix = AudioMix::new(&[lane], RATE, 2, 0);
+        mix.arrange(&[strip], &buses, 0);
+        mix.buses[0].inserts.push(super::Inserted {
+            settings: vidcut_core::model::Insert::Plugin(spec),
+            rate: RATE,
+            channels: 2,
+            adc: true,
+            run: Some(super::Fx::Plugin(Box::new(
+                crate::plugins::HostedPlugin::test_echo(200, 0.5, 2),
+            ))),
+        });
+        let out = mix.read(10_000).unwrap();
+        assert_eq!(out[9_500 * 2], 0.5);
+        assert_eq!(out[9_700 * 2], 0.25);
+    }
+
+    fn lead_plan(lead: i64) -> RenderPlan {
+        RenderPlan {
+            fps: vidcut_core::time::Rational::new(24, 1).unwrap(),
+            width: 16,
+            height: 16,
+            sample_rate: RATE,
+            channels: 2,
+            frames: 24,
+            video: Vec::new(),
+            audio: Vec::new(),
+            ducking: Vec::new(),
+            strips: Vec::new(),
+            buses: Vec::new(),
+            bus: 0,
+            range: (lead, lead + 24),
+            lead,
+            name: "lead".into(),
+            colors: vidcut_core::model::TimelineSpace::Sdr,
+            output_colors: None,
+            resize_filter: Default::default(),
+            output_lut: None,
+            timeline_grade: None,
+            fields: false,
+        }
+    }
+
+    #[test]
+    fn skip_lead_feeds_track_insert_plugin_before_mark_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("track_preroll.wav");
+        wav_impulses(&src, 2_000, &[100]);
+        let spec = AudioPlugin::new(vidcut_core::model::PluginFormat::Clap, "test.echo", "Echo");
+        let lane = vec![
+            source_slice(&src, 2_000, Vec::new()),
+            AudioPiece::Silence { samples: 92_000 },
+        ];
+        let strip = routed(TrackFormat::Stereo, vec![]);
+        let mut mix = AudioMix::new(&[lane], RATE, 2, 0).bused(&[strip]);
+        mix.strips[0].inserts.push(super::Inserted {
+            settings: vidcut_core::model::Insert::Plugin(spec),
+            rate: RATE,
+            channels: 2,
+            adc: true,
+            run: Some(super::Fx::Plugin(Box::new(
+                crate::plugins::HostedPlugin::test_echo(46_400, 0.5, 2),
+            ))),
+        });
+        mix.skip_lead(&lead_plan(23)).unwrap();
+        let out = mix.read(2_000).unwrap();
+        assert_eq!(out[500 * 2], 0.25);
+    }
+
+    #[test]
+    fn skip_lead_feeds_bus_insert_plugin_before_mark_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("bus_preroll.wav");
+        wav_impulses(&src, 2_000, &[100]);
+        let spec = AudioPlugin::new(vidcut_core::model::PluginFormat::Clap, "test.echo", "Echo");
+        let lane = vec![
+            source_slice(&src, 2_000, Vec::new()),
+            AudioPiece::Silence { samples: 92_000 },
+        ];
+        let strip = routed(TrackFormat::Stereo, vec![0]);
+        let buses = [bus(TrackFormat::Stereo, 0.0, false, vec![])];
+        let mut mix = AudioMix::new(&[lane], RATE, 2, 0);
+        mix.arrange(&[strip], &buses, 0);
+        mix.buses[0].inserts.push(super::Inserted {
+            settings: vidcut_core::model::Insert::Plugin(spec),
+            rate: RATE,
+            channels: 2,
+            adc: true,
+            run: Some(super::Fx::Plugin(Box::new(
+                crate::plugins::HostedPlugin::test_echo(46_400, 0.5, 2),
+            ))),
+        });
+        mix.skip_lead(&lead_plan(23)).unwrap();
+        let out = mix.read(2_000).unwrap();
+        assert_eq!(out[500 * 2], 0.25);
+    }
+
+    #[test]
+    fn skip_lead_feeds_clip_plugin_spanning_mark_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("clip_preroll.wav");
+        wav_impulses(&src, 48_000, &[100]);
+        let spec = AudioPlugin::new(vidcut_core::model::PluginFormat::Clap, "test.echo", "Echo");
+        let lane = vec![
+            source_slice(&src, 48_000, vec![spec.clone()]),
+            AudioPiece::Silence { samples: 4_000 },
+        ];
+        let mut mix = AudioMix::new(&[lane], RATE, 2, 0);
+        mix.lanes[0].plugin_format = (RATE, 2);
+        mix.lanes[0].plugins.push((
+            spec,
+            crate::plugins::HostedPlugin::test_echo(46_400, 0.5, 2),
+        ));
+        mix.skip_lead(&lead_plan(23)).unwrap();
+        let out = mix.read(4_000).unwrap();
+        assert_eq!(out[500 * 2], 0.25);
+        assert!(out[2_000 * 2..4_000 * 2].iter().all(|&s| s == 0.0));
     }
 }

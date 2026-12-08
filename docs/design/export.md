@@ -665,17 +665,17 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - `Feed::inserted` runs them in their order. Each one gets the sound of the inserts before it.
   - A `Denoiser` reads ahead through the inserts before it, as the `Leveler` reads ahead through `Feed::gather`.
   - A `Reverberator` runs in place on each block. A `HostedPlugin` reads ahead by its `latency_samples` (`HostedPlugin::read`).
-  - Clip audio plugins (`AudioPiece::Source`) run in `Lane::mix_into` via `run_clip_plugins` after `Filter` and `Dynamics`, before clip gain and pan.
+  - Clip audio plugins (`AudioPiece::Source`) run in `Lane::mix_into` via `run_clip_plugins` after `Filter` and `Dynamics`, before clip gain and pan. They stop at the clip's last sample.
   - Each `HostedPlugin` runs VST3, AU or CLAP processing in a child process (`run_host_worker`).
   - `worker_exe` locates `VIDCUT_PLUGIN_WORKER` or `vidcut` next to the executable, and falls back to `LocalPlugin` in process when absent.
   - A missing, disabled or crashed plugin passes dry audio and reports via `AudioMix::unheard`.
-  - They run on across clip edges and gaps. So a Reverb keeps its tail after a clip.
+  - Track and bus inserts run on across clip edges and gaps. So Reverb and plugin tails decay after a clip.
   - A new plan restarts each look-ahead insert (`Mixed::restart_look_ahead`) and updates unchanged `HostedPlugin` instances in place. A seek resets each insert (`Mixed::clear`).
   - A strip of more than `MOST_CHANNELS` channels gets no `Reverberator`. `unheard_reverbs` gives the media of its lanes for the note of the export.
   - So the effects of a strip act on the whole track, also between its clips.
 - An export of a range starts the sound of the plan before the range (`render::flatten_led`). `RenderPlan::lead` gives the frames before it.
-  - The lead is the longest `ops::inserts::memory_secs` of the heard inserts, and the range start at most.
-  - `memory_secs` is the time for a Reverb or `Denoiser` to settle by `FORGOTTEN_DB`, or `PLUGIN_MEMORY_SECS` for an enabled `Insert::Plugin`.
+  - `lead_for` takes the longest pre-roll of heard track inserts, bus inserts and spanning clip FX, capped at the range start.
+  - `ops::inserts::lead_frames` uses `memory_secs` (`FORGOTTEN_DB`) for Reverb and `Denoiser`, and `plugin_lead_frames` (strictly under `PLUGIN_MEMORY_SECS`) for plugins and clip FX.
   - The lanes, the strips and the ducking cover the lead. The picture does not.
   - `AudioMix::skip_lead` mixes the lead and drops it. The export and `tracks_loudness` call it.
   - So the inserts at the range start hold the sound before it, as in an export of the whole timeline.
@@ -1355,8 +1355,9 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - Between the amounts, a cubic through the four nearest amounts gives the change.
   - Below 0, the curve is a line through 0, with the mean slope from 0 to `TONE_LOW`. Above `TONE_TOP`, it continues with its slope from `TONE_HIGH` to `TONE_TOP`.
   - Each Custom curve gives a table of `CURVE_TABLE` changes (`curve_table`). Entry i is the curve at i / `CURVE_STEPS`, minus that input, times Intensity / 100.
-  - `curves::on_chain` gives the curve, with y found from x. Past the end anchors it goes on along the end handle.
-  - Neutral curves give no table. The flag in `boost.z` then skips `grade_custom`.
+  - `curves::chain_with_handles` builds each Custom curve chain from its anchors and optional `curve_handles`, and `curves::on_chain` evaluates it.
+  - Neutral curves with no custom handles give no table. The flag in `boost.z` then skips `grade_custom`.
+  - `SoftClipGrading::of` converts active `SoftClip` channels into threshold and knee half-width values for `fs_grade`. Default channels stay inactive.
   - Each Hue and Sat curve gives a table of `HSL_TABLE` values (`hsl_table`). Entry i is the curve at i / `HSL_STEPS`.
   - `curves::hsl_chain` makes the Bezier chain of a Hue and Sat curve from its anchors. A hue curve gets the repeated anchors before and after it.
   - The table of Hue vs Hue holds the turn in radians, with the sign of the stored list. The other tables hold the gains.
@@ -1386,6 +1387,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   7. The Log wheels.
   8. Saturation and Hue.
   9. The Hue and Sat curves (`grade_hsl`).
+  10. Soft Clip (`grade_soft_clip`), using `grade_hermite` on each active RGB channel.
 - The grade works on the colors without their alpha, as an effect with Use Alpha off does.
 - Below 0 and above 1, the Contrast curve and the Log curves continue on straight lines.
 - `grade_custom` reads the table of a curve at `CURVE_STEPS` × input, linear between the entries. Below 0 and above 1 it continues on a line, with the slope of the last `CURVE_SPAN` entries.
@@ -1822,7 +1824,7 @@ The draw:
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.
   - With `Merging.replaces`, the result of `fs_merge` is the foreground that `merge_fore` reads, with no mode.
   - `made_into` draws an `Op::Make`. `fs_background` fills the register with the colors of a `Painting` as they are. The colors are not multiplied by their alpha. Thus a Merge adds them as premultiplied colors ([spec](../spec/compositions-tools.md#the-background-tool)). The stops go to the shader in a storage buffer.
-  - `fs_noise` sums the layers of `perlin`, the noise that the Glow also uses. It reads the alpha of the map registers. Its gradient uses `paint_ramp`, as `fs_background` does. Its colors are not multiplied by their alpha either.
+  - `fs_noise` sums the layers of `fast_noise_octave` in `noise_sum`. It reads the alpha of the map registers. Its gradient uses `paint_ramp`, as `fs_background` does. Its colors are not multiplied by their alpha either.
   - Both gradients average N x N samples in each pixel, and both use `gradient_repeat` for Repeat. `fs_noise` reads the maps once for each pixel.
   - `letters_into` draws an `Op::Text`. It clears the register and copies the text into it.
     - `burn::inked` lays out the text on the CPU and draws the shading elements of the op, with premultiplied colors. It gives only the part of the picture that they cover.

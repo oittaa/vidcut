@@ -66,7 +66,9 @@ use params::{
     ALPHA_OUT, BICUBIC, BILINEAR, BOX, INLINE_CONVERT, LANCZOS3, QUADRATIC, SINC, SMOOTHER,
     params_of, plain_one_to_one,
 };
-pub use shots::{ShotsOf, ShotsShown, ShotsWanted};
+pub use shots::{
+    CURVE_HIST_BINS, CurveHistWanted, CurveHistogramBins, ShotsOf, ShotsShown, ShotsWanted,
+};
 use slot::{Slot, rgb_source};
 #[cfg(test)]
 use slot::{converted_matches, reclaim, shared_kept, shared_usable};
@@ -195,6 +197,14 @@ impl Screen {
         self.shots.shown()
     }
 
+    pub fn set_curve_hist(&mut self, wanted: Option<CurveHistWanted>) {
+        self.shots.hist_wanted = wanted;
+    }
+
+    pub fn curve_histogram(&self) -> Option<CurveHistogramBins> {
+        self.shots.curve_histogram()
+    }
+
     pub fn set_frame_size(&mut self, frame: Option<(u32, u32)>) {
         if self.frame != frame {
             self.frame = frame;
@@ -249,7 +259,7 @@ impl Screen {
                 .chain(pending.released),
         );
         self.blurred.submitted();
-        self.shots.submitted();
+        self.shots.submitted(gpu, submission.clone());
         let count = pending.layers.min(self.slots.len());
         for slot in &mut self.slots[..count] {
             slot.submitted(gpu);
@@ -394,7 +404,7 @@ impl Screen {
         };
         let exported = self.exported;
         let alpha = self.alpha;
-        let wanted = self.shots.takes().cloned();
+        let wanted = self.shots.takes();
         let shot_clip = wanted.as_ref().and_then(|w| match &w.of {
             ShotsOf::Clip(id) => Some(id.as_str()),
             ShotsOf::Timeline => None,
@@ -851,7 +861,8 @@ impl Screen {
             };
             let layer = source.as_ref().and_then(|s| s.layer);
             let mattes = layer.map_or(&[][..], |i| self.blurred.layer_mattes(i));
-            self.shots.draw(gpu, source, mattes, colors, &mut encoder);
+            self.shots
+                .draw(gpu, source, &wanted, mattes, colors, &mut encoder);
         }
         self.shots.settle();
         if let (Some(w), Some(work)) = (wide, &graded) {

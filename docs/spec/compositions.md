@@ -23,7 +23,7 @@
   - Mandelbrot: it makes a picture of the Mandelbrot set (pp. 2366–2368). See [The Mandelbrot tool](compositions-tools.md#the-mandelbrot-tool).
   - Day Sky: it makes the light of a clear sky by day (pp. 2360–2363). See [The Day Sky tool](compositions-tools.md#the-day-sky-tool).
   - The six kinds of clip effect (§8.16), with their own values. Each is a Resolve FX in the Fusion page.
-- Masks: Ellipse (p. 2472), Polygon (p. 2480) and Rectangle (p. 2490).
+- Masks: Ellipse (p. 2472), Polygon (p. 2480), Rectangle (p. 2490) and Bitmap (p. 2469).
   - A mask on the effect mask input of a tool limits the tool to the inside of the mask (p. 1403).
   - Multiply by Mask: off (p. 2131). On, with a mask on the effect mask input:
     - The tool works on the full picture, with no mask and no Blend.
@@ -117,6 +117,12 @@ The shapes:
   - Z Rotation, X Rotation and Y Rotation: 0. Z turns the shape counterclockwise in square pixels. Then X tilts it, and then Y.
   - The tilts have no perspective. X 60 makes the shape half as high, and Y 60 makes it half as wide.
   - Fill Method: Alternate. A part that the sides go around twice is a hole. Non Zero Winding fills it.
+- Bitmap (p. 2469): it extracts a mask from the picture on its Input. Its output feeds an Effect Mask or a Fast Noise map input.
+  - Channel: Red, Green, Blue, Alpha, Hue, Luminance, Saturation or Coverage. Usual: Alpha.
+  - Low and High remap the channel as (v − Low) ÷ (High − Low). Low above High reverses the ramp, and equal values give a hard step.
+  - Clip Black and Clip White clamp the mask to 0 and 1 independently. Usual: both on.
+  - Soft Edge blurs the extracted mask by its Filter, then Invert applies before Level. Paint Mode joins an input mask on Effect Mask.
+  - Luminance uses Rec. 601 weights and Hue uses the true HSV hue ([gotchas](../gotchas.md#resolves-fusion-page)).
 
 A picture on the effect mask input of a tool (p. 2463):
 
@@ -144,7 +150,7 @@ A picture on the effect mask input of a tool (p. 2463):
   - Stretch fills the frame.
   - Width and Outside scale it by 2 on the two axes, in the middle of the frame.
 - vidcut: a picture on the effect mask input of a tool gives the mask as above. Luminance and Hue use the Rec. 601 luma and the true hue.
-- vidcut: each picture of a composition has the size of the frame. There is no Fit Mask row ([todo](../todo/effects-page.md)).
+- vidcut: there is no Fit Mask row ([todo](../todo/effects-page.md)). A Bitmap mask centers pictures of another size pixel for pixel.
 
 #### The Merge
 

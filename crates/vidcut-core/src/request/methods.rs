@@ -7406,6 +7406,22 @@ pub enum Request {
         /// of the Hue and Sat curves. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         curve_mode: Option<CurveMode>,
+        /// Show collinear Bezier handles on the selected anchor of the Custom
+        /// curves (`Editable Splines`). Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_splines: Option<bool>,
+        /// Which histogram the Curves palette draws behind the editor: `off`,
+        /// `input` (default) or `output`. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_histogram: Option<CurveHistogram>,
+        /// Open the Curves palette in its floating window (`Expand`). Left
+        /// out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_expanded: Option<bool>,
+        /// The Soft Clip channel that the Curves palette edits, and its link.
+        /// Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        soft_clip: Option<SoftClipEdit>,
         /// The window that the Window palette shows, from 0. Left out, it
         /// stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7724,6 +7740,21 @@ pub enum Request {
     /// `gui.state` does.
     #[serde(rename = "gui.audio_zoom")]
     GuiAudioZoom { seconds: f64 },
+    /// The Offline Reference Clip comparison overlay of the Edit page
+    /// Timeline Viewer. Each value left out stays. Answers what `gui.state`
+    /// does.
+    #[serde(rename = "gui.offline_ref")]
+    GuiOfflineRef {
+        /// Comparison mode: `off`, `wipe`, `mix` or `difference`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compare: Option<OfflineCompare>,
+        /// Wipe split or mix blend position, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<f64>,
+        /// Swap the timeline and offline reference sides in `wipe` or `mix`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invert: Option<bool>,
+    },
     /// The layout of the `edit` page, as the Workspace menu sets it.
     /// `dual_screen` shows the page on two screens: the viewers, the
     /// Inspector and the timeline on the first, and the Media Pool, the
