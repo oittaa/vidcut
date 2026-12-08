@@ -690,6 +690,36 @@ pub fn clip_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<Strin
     picked
 }
 
+pub fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
+    let mut picked = None;
+    if ui
+        .add(egui::Button::selectable(current.is_none(), "Default Color"))
+        .clicked()
+    {
+        picked = Some(String::new());
+    }
+    for (name, [r, g, b]) in vidcut_core::ops::track_colors() {
+        let title = color_title(name);
+        let clicked = ui
+            .horizontal(|ui| {
+                let (swatch, _) =
+                    ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter().rect_filled(
+                    swatch,
+                    CornerRadius::same(2),
+                    Color32::from_rgb(*r, *g, *b),
+                );
+                ui.add(egui::Button::selectable(current == Some(*name), title))
+                    .clicked()
+            })
+            .inner;
+        if clicked {
+            picked = Some(name.to_string());
+        }
+    }
+    picked
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -536,6 +536,22 @@ pub fn loudness_gain(measured: &vidcut_core::analysis::Loudness, target: f64) ->
     }
 }
 
+fn track_loudness(
+    target: Option<f64>,
+    normalize: bool,
+    measured: Option<&vidcut_core::analysis::Loudness>,
+) -> Option<Normalized> {
+    let (target, measured) = target.filter(|_| normalize).zip(measured)?;
+    let gain = loudness_gain(measured, target);
+    let finite = |v: f64| v.is_finite().then_some(v);
+    Some(Normalized {
+        measured: finite(measured.integrated),
+        gain_db: gain,
+        loudness: finite(measured.integrated + gain),
+        true_peak: finite(measured.true_peak + gain),
+    })
+}
+
 pub fn is_cancelled(e: &Error) -> bool {
     matches!(e, Error::Invalid(m) if m == CANCELLED)
 }
@@ -1902,7 +1918,7 @@ fn encode(
             let tracks = output_tracks(plan, a)?;
             let first = usize::from(video.is_some());
             let mut outs = Vec::new();
-            for (k, &(_, channels)) in tracks.iter().enumerate() {
+            for (k, &(_, channels, _)) in tracks.iter().enumerate() {
                 let spec = encode::resolve_audio(a, plan.sample_rate, channels)?;
                 if spec.rate != plan.sample_rate {
                     return Err(Error::Invalid(format!(
@@ -1921,22 +1937,16 @@ fn encode(
             let mut mix = AudioMix::planned(plan, plan.sample_rate, heard[0].1, declick);
             mix.add_tracks(&heard[1..]);
             mix.skip_lead(plan)?;
-            let measured = match a.loudness {
+            let any_normalized = tracks.iter().any(|t| t.2);
+            let measured = match a.loudness.filter(|_| any_normalized) {
                 Some(_) => crate::analysis::tracks_loudness(plan, &heard, declick, Some(cancel))?,
                 None => Vec::new(),
             };
             for (k, (o, &(bus, _))) in outs.iter().zip(&heard).enumerate() {
-                let loudness = (a.loudness.zip(measured.get(k))).map(|(target, measured)| {
-                    let gain = loudness_gain(measured, target);
-                    mix.set_track_gain_db(k, gain);
-                    let finite = |v: f64| v.is_finite().then_some(v);
-                    Normalized {
-                        measured: finite(measured.integrated),
-                        gain_db: gain,
-                        loudness: finite(measured.integrated + gain),
-                        true_peak: finite(measured.true_peak + gain),
-                    }
-                });
+                let loudness = track_loudness(a.loudness, tracks[k].2, measured.get(k));
+                if let Some(n) = loudness {
+                    mix.set_track_gain_db(k, n.gain_db);
+                }
                 normalized.extend(loudness);
                 crate::progress::note(Note::Audio(AudioNote {
                     track: k + 1,
@@ -2278,13 +2288,14 @@ fn about(path: &Path, e: Error) -> Error {
     }
 }
 
-fn output_tracks(plan: &RenderPlan, a: &AudioSettings) -> Result<Vec<(usize, u16)>> {
-    let mut tracks = vec![(plan.bus, plan.channels)];
-    for t in a.tracks().iter().skip(1) {
+fn output_tracks(plan: &RenderPlan, a: &AudioSettings) -> Result<Vec<(usize, u16, bool)>> {
+    let list = a.tracks();
+    let mut tracks = vec![(plan.bus, plan.channels, list[0].normalize)];
+    for t in list.iter().skip(1) {
         let bus = (plan.buses.iter().position(|b| b.id == t.bus))
             .ok_or_else(|| Error::Invalid(format!("no bus {} for an output track", t.bus)))?;
         let all = u16::try_from(plan.buses[bus].format.channels()).unwrap_or(u16::MAX);
-        tracks.push((bus, t.channels.unwrap_or(all)));
+        tracks.push((bus, t.channels.unwrap_or(all), t.normalize));
     }
     Ok(tracks)
 }
@@ -2536,7 +2547,7 @@ fn open_more(
     };
     let mut audio = Vec::new();
     if let Some(a) = &t.settings.audio {
-        for (k, &(_, channels)) in output_tracks(plan, a)?.iter().enumerate() {
+        for (k, &(_, channels, _)) in output_tracks(plan, a)?.iter().enumerate() {
             let spec = encode::resolve_audio(a, plan.sample_rate, channels)?;
             let rate = plan.sample_rate;
             audio.push(open_audio(spec, &mut octx, global_header, 1 + k, rate)?);
@@ -2865,5 +2876,24 @@ mod tests {
         let pq_choice =
             choose_metadata(&make_plan(TimelineSpace::Pq), &settings, |_| hdr_meta).unwrap();
         assert_eq!(pq_choice.mode, HdrMetadata::Hdr10plus);
+    }
+
+    #[test]
+    fn track_loudness_skips_tracks_with_normalize_off() {
+        let measured = vidcut_core::analysis::Loudness {
+            integrated: -20.0,
+            range: 4.0,
+            momentary_max: -16.0,
+            short_max: -18.0,
+            true_peak: -10.0,
+            sample_peak: -10.0,
+        };
+        let applied = track_loudness(Some(-14.0), true, Some(&measured)).unwrap();
+        assert_eq!(applied.measured, Some(-20.0));
+        assert_eq!(applied.gain_db, 6.0);
+        assert_eq!(applied.loudness, Some(-14.0));
+        assert_eq!(applied.true_peak, Some(-4.0));
+        assert_eq!(track_loudness(Some(-14.0), false, Some(&measured)), None);
+        assert_eq!(track_loudness(None, true, Some(&measured)), None);
     }
 }

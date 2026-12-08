@@ -3713,6 +3713,7 @@ pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
                     }
                 });
         });
+        let loudness_on = a.loudness.is_some();
         let mut tracks = a.tracks().into_owned();
         let before = tracks.clone();
         let (mut add, mut cut) = (None, None);
@@ -3720,6 +3721,12 @@ pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
         for (i, t) in tracks.iter_mut().enumerate() {
             super::dialog::row(ui, &format!("Output Track {}", i + 1), |ui| {
                 output_track(ui, i, t, audio.1);
+                if loudness_on || !t.normalize {
+                    ui.add_enabled(
+                        loudness_on,
+                        egui::Checkbox::new(&mut t.normalize, "Normalize"),
+                    );
+                }
                 let more = egui::Button::new(egui_phosphor::regular::PLUS);
                 if ui.add_enabled(!container.audio_only(), more).clicked() {
                     add = Some(i + 1);

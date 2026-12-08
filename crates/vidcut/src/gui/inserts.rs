@@ -659,6 +659,13 @@ impl Workspace {
             }
             ui.close();
         }
+        ui.separator();
+        ui.menu_button("Change Bus Color", |ui| {
+            if let Some(color) = super::theme::track_color_menu(ui, b.color.as_deref()) {
+                self.send("bus.set", json!({ "bus": b.id(), "color": color }));
+                ui.close();
+            }
+        });
     }
 }
 

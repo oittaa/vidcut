@@ -3572,6 +3572,12 @@ pub fn usual_track_color(kind: TrackKind) -> &'static str {
     }
 }
 
+pub const USUAL_BUS_COLOR: &str = "orange";
+
+pub fn bus_color(b: &crate::model::Bus) -> &str {
+    b.color.as_deref().unwrap_or(USUAL_BUS_COLOR)
+}
+
 fn check_track_color(color: &str) -> Result<()> {
     if track_colors().iter().any(|(c, _)| *c == color) {
         return Ok(());

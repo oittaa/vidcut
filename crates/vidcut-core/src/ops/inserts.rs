@@ -371,8 +371,8 @@ mod tests {
     #[test]
     fn wide_bus_refuses_reverb_insert() {
         let mut p = project();
-        let id =
-            crate::ops::buses::add(&mut p, Some(TrackFormat::FiveOne), Some("Surround")).unwrap();
+        let id = crate::ops::buses::add(&mut p, Some(TrackFormat::FiveOne), Some("Surround"), None)
+            .unwrap();
         assert!(add(&mut p, &id, InsertEffect::Reverb, None).is_err());
     }
 }
