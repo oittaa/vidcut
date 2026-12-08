@@ -7721,7 +7721,7 @@ fn sanitize_picture_masks(pic: &mut vidcut_core::model::Picture) {
         .into_iter()
         .flatten()
     {
-        for d in g.every_node_mut() {
+        g.visit_nodes_mut(&mut |d| {
             if let Some(m) = &mut d.magic_mask {
                 for v in m
                     .maps
@@ -7731,7 +7731,7 @@ fn sanitize_picture_masks(pic: &mut vidcut_core::model::Picture) {
                     v.name = vidcut_core::masks::UNMADE.to_string();
                 }
             }
-        }
+        });
     }
 }
 

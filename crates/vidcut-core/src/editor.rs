@@ -7579,12 +7579,13 @@ fn edited(
             memory,
             clips,
             grade,
+            layer,
             keyframes,
             at,
         } => {
             let (keys, at) = gallery_keys(p, *keyframes, at.as_ref(), playhead)?;
             let ids = gallery_targets(p, clips.as_ref(), *grade, (at, playhead))?;
-            ops::gallery::apply_memory(p, *memory, (*grade, &ids), (keys, at))?;
+            ops::gallery::apply_memory(p, *memory, (*grade, &ids, *layer), (keys, at))?;
             Value::Null
         }
         Request::GalleryRemove { stills } => {
@@ -7752,12 +7753,13 @@ fn edited(
             still,
             clips,
             grade,
+            layer,
             keyframes,
             at,
         } => {
             let (keys, at) = gallery_keys(p, *keyframes, at.as_ref(), playhead)?;
             let ids = gallery_targets(p, clips.as_ref(), *grade, (at, playhead))?;
-            ops::gallery::apply(p, pg, still, (*grade, &ids), (keys, at))?;
+            ops::gallery::apply(p, pg, still, (*grade, &ids, *layer), (keys, at))?;
             Value::Null
         }
         Request::GalleryAppend {
@@ -7765,8 +7767,14 @@ fn edited(
             clips,
             layer,
             grade,
+            to_node,
+            to_input,
+            compound,
         } => {
             use ops::grade::GradeOf;
+            if to_input.is_some() && to_node.is_none() {
+                return Err(Error::usage("`to_input` requires `to_node`"));
+            }
             let timeline = matches!(grade, crate::request::GradeLevel::Timeline);
             let side = grade.group();
             let layer = layer_of(timeline, *layer)?;
@@ -7794,7 +7802,8 @@ fn edited(
                 Some(side) => ops::color_groups::grades_of(p, &ids, side)?,
                 None => ids.into_iter().map(|id| GradeOf::Clip(id, layer)).collect(),
             };
-            ops::gallery::append(p, pg, still, &to)?;
+            let target = to_node.map(|n| (n, to_input.unwrap_or(0)));
+            ops::gallery::append(p, pg, still, &to, target, *compound)?;
             Value::Null
         }
         Request::GradeRemove {
@@ -7872,13 +7881,19 @@ fn edited(
             node,
             before,
             clips,
+            group,
         } => {
             use ops::grade::GradeOf;
             let layer = layer.unwrap_or(1);
-            let from = GradeOf::Clip(resolve_clip(p, clip, playhead)?, layer);
-            let to: Vec<GradeOf> = (resolve_clips(p, &clips.to_vec(), playhead)?.into_iter())
-                .map(|id| GradeOf::Clip(id, layer))
-                .collect();
+            let from_id = resolve_clip(p, clip, playhead)?;
+            let ids = match (*group, clips) {
+                (true, Some(_)) => return Err(Error::usage("give `clips` or `group`, not both")),
+                (false, None) => return Err(Error::usage("give `clips` or set `group`")),
+                (true, None) => ops::color_groups::peers(p, &from_id)?,
+                (false, Some(refs)) => resolve_clips(p, &refs.to_vec(), playhead)?,
+            };
+            let from = GradeOf::Clip(from_id, layer);
+            let to: Vec<GradeOf> = ids.into_iter().map(|id| GradeOf::Clip(id, layer)).collect();
             json!({ "clips": ops::ripple::ripple(p, &from, *node, before, &to)? })
         }
         Request::GradeAppendNode {
@@ -16609,6 +16624,7 @@ mod tests {
             timeline_grade: None,
             label: "look".into(),
             picture: "s1.exr".into(),
+            timeline_mode: false,
         });
         base.shared_nodes.push(SharedNode {
             number: 1,

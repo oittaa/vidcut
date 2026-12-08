@@ -864,6 +864,10 @@ pub struct Still {
     /// the viewer shows it, at the size of the timeline, in 32-bit float
     /// OpenEXR.
     pub picture: String,
+    /// Grabbed while the Node Editor was in Timeline mode. Its still ID
+    /// ends with `.T`. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timeline_mode: bool,
 }
 
 /// A memory of the Gallery: the grades and the picture of a still, in a
@@ -892,6 +896,9 @@ pub struct Memory {
     pub timeline_grade: Option<Grade>,
     /// The file name of the picture in the `stills` folder.
     pub picture: String,
+    /// Grabbed while the Node Editor was in Timeline mode. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timeline_mode: bool,
 }
 
 /// The frames of the clip of a still, counted as the keyframes of its grade
@@ -6876,19 +6883,36 @@ impl Grade {
     }
 
     pub fn every_node(&self) -> impl Iterator<Item = &GradeNode> {
-        let others = self.layers.iter().chain(&self.kept_layers);
-        self.nodes.iter().chain(others.flat_map(|l| &l.nodes))
+        let mut out = Vec::new();
+        let mut stack = vec![self];
+        while let Some(g) = stack.pop() {
+            for layer in g.kept_layers.iter().rev().chain(g.layers.iter().rev()) {
+                stack.push(layer);
+            }
+            for d in &g.nodes {
+                out.push(d);
+                if let Some(inner) = d.tool.compound() {
+                    stack.push(inner);
+                }
+            }
+        }
+        out.into_iter()
     }
 
-    pub fn every_node_mut(&mut self) -> impl Iterator<Item = &mut GradeNode> {
-        let others = self.layers.iter_mut().chain(&mut self.kept_layers);
-        (self.nodes.iter_mut()).chain(others.flat_map(|l| &mut l.nodes))
+    pub fn visit_nodes_mut(&mut self, f: &mut impl FnMut(&mut GradeNode)) {
+        for d in &mut self.nodes {
+            f(d);
+            if let Some(inner) = d.tool.compound_mut() {
+                inner.visit_nodes_mut(f);
+            }
+        }
+        for layer in self.layers.iter_mut().chain(&mut self.kept_layers) {
+            layer.visit_nodes_mut(f);
+        }
     }
 
     pub fn unshared(&mut self) {
-        for d in self.every_node_mut() {
-            d.shared = None;
-        }
+        self.visit_nodes_mut(&mut |d| d.shared = None);
     }
 
     pub fn is_usual(&self, frame: [f64; 2]) -> bool {
@@ -6992,9 +7016,16 @@ impl Grade {
     pub fn layer_start(&self, n: usize) -> u32 {
         match n {
             0 | 1 => 0,
-            _ => (0..n - 2).fold(self.last(), |at, i| {
-                at + self.layers.get(i).map_or(1, Grade::last)
+            _ => (0..n - 2).fold(self.expanded_len(), |at, i| {
+                at + self.layers.get(i).map_or(1, Grade::expanded_len)
             }),
+        }
+    }
+
+    pub fn expanded_len(&self) -> u32 {
+        match self.has_compound() {
+            true => expand_compounds(self.own(), 0).last(),
+            false => self.last(),
         }
     }
 
@@ -7002,12 +7033,20 @@ impl Grade {
         std::iter::once(&mut self.output).chain(self.alpha.as_mut().map(|a| &mut a.link))
     }
 
+    pub fn has_compound(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|d| matches!(d.tool, GradeTool::Compound { .. }))
+            || self.layers.iter().any(Grade::has_compound)
+    }
+
     pub fn stacked(&self) -> Cow<'_, Grade> {
-        if self.layers.is_empty() {
+        if self.layers.is_empty() && !self.has_compound() {
             return Cow::Borrowed(self);
         }
-        let mut whole = self.own();
+        let mut whole = expand_compounds(self.own(), 0);
         for layer in &self.layers {
+            let layer = expand_compounds(layer.clone(), 0);
             let (start, below) = (whole.last(), whole.output);
             let moved = |l: GradeLink| match l.node {
                 0 => below,
@@ -7036,13 +7075,36 @@ impl Grade {
     }
 
     pub fn stacked_node(&self, layer: usize, node: u32) -> u32 {
-        let below = (self.layers.iter().take(layer.saturating_sub(2)))
-            .map(|l| l.nodes.len())
-            .sum::<usize>();
-        match layer {
-            0 | 1 => node,
-            _ => node + (self.nodes.len() + below) as u32,
+        let base = self.layer_start(layer);
+        let target = match layer {
+            0 | 1 => self,
+            _ => match self.layers.get(layer - 2) {
+                Some(l) => l,
+                None => return base + node,
+            },
+        };
+        if !target.has_compound() {
+            return base + node;
         }
+        let mut at = base;
+        for (i, d) in target.nodes.iter().enumerate() {
+            let k = i as u32 + 1;
+            if k == node {
+                return at + 1;
+            }
+            at += match &d.tool {
+                GradeTool::Compound { grade } => {
+                    if d.on {
+                        let sub = expand_compounds(grade.stacked().into_owned(), 1);
+                        if sub.output.is_some() { sub.last() } else { 0 }
+                    } else {
+                        0
+                    }
+                }
+                _ => 1,
+            };
+        }
+        base + node
     }
 
     pub fn node_mut(&mut self, number: u32) -> Option<&mut GradeNode> {
@@ -7058,6 +7120,130 @@ impl Grade {
 
     pub fn last(&self) -> u32 {
         self.nodes.len() as u32
+    }
+}
+
+fn expand_compounds(g: Grade, depth: usize) -> Grade {
+    if depth >= 16
+        || !g
+            .nodes
+            .iter()
+            .any(|d| matches!(d.tool, GradeTool::Compound { .. }))
+    {
+        return g;
+    }
+    enum Mapped {
+        Single(u32),
+        Bypass(Option<GradeLink>),
+        Expanded {
+            start: u32,
+            output: Option<GradeLink>,
+            in_link: Option<GradeLink>,
+            nodes: Vec<GradeNode>,
+        },
+    }
+    let mut mapped: Vec<Mapped> = Vec::with_capacity(g.nodes.len());
+    let mut next_id = 1u32;
+    for d in &g.nodes {
+        match &d.tool {
+            GradeTool::Compound { grade: inner } => {
+                let in_link = d.inputs.first().copied().flatten();
+                if !d.on {
+                    mapped.push(Mapped::Bypass(in_link));
+                } else {
+                    let sub = expand_compounds(inner.stacked().into_owned(), depth + 1);
+                    if sub.nodes.is_empty() || sub.output.is_none() {
+                        mapped.push(Mapped::Bypass(in_link));
+                    } else {
+                        let start = next_id - 1;
+                        next_id += sub.nodes.len() as u32;
+                        mapped.push(Mapped::Expanded {
+                            start,
+                            output: sub.output,
+                            in_link,
+                            nodes: sub.nodes,
+                        });
+                    }
+                }
+            }
+            _ => {
+                let id = next_id;
+                next_id += 1;
+                mapped.push(Mapped::Single(id));
+            }
+        }
+    }
+    fn resolve(mapped: &[Mapped], link: Option<GradeLink>, hops: usize) -> Option<GradeLink> {
+        let l = link?;
+        if l.node == 0 || hops >= mapped.len() + 2 {
+            return Some(l);
+        }
+        match mapped.get((l.node - 1) as usize)? {
+            Mapped::Single(id) => Some(GradeLink { node: *id, ..l }),
+            Mapped::Bypass(src) => resolve(mapped, *src, hops + 1),
+            Mapped::Expanded {
+                start,
+                output,
+                in_link,
+                ..
+            } => {
+                let out = (*output)?;
+                if out.node == 0 {
+                    resolve(mapped, *in_link, hops + 1)
+                } else {
+                    Some(GradeLink {
+                        node: out.node + start,
+                        output: out.output,
+                        key: l.key,
+                        made: l.made,
+                    })
+                }
+            }
+        }
+    }
+    let mut flat_nodes: Vec<GradeNode> = Vec::with_capacity(next_id as usize - 1);
+    for (d, m) in g.nodes.iter().zip(&mapped) {
+        match m {
+            Mapped::Single(_) => {
+                flat_nodes.push(GradeNode {
+                    inputs: d.inputs.iter().map(|&l| resolve(&mapped, l, 0)).collect(),
+                    key_from: resolve(&mapped, d.key_from, 0),
+                    ..d.clone()
+                });
+            }
+            Mapped::Bypass(_) => {}
+            Mapped::Expanded {
+                start,
+                in_link,
+                nodes,
+                ..
+            } => {
+                let resolved_in = resolve(&mapped, *in_link, 0);
+                let remap_inner = |l: Option<GradeLink>| match l? {
+                    l if l.node == 0 => resolved_in,
+                    l => Some(GradeLink {
+                        node: l.node + start,
+                        ..l
+                    }),
+                };
+                for sub_d in nodes {
+                    flat_nodes.push(GradeNode {
+                        inputs: sub_d.inputs.iter().map(|&l| remap_inner(l)).collect(),
+                        key_from: remap_inner(sub_d.key_from),
+                        ..sub_d.clone()
+                    });
+                }
+            }
+        }
+    }
+    Grade {
+        nodes: flat_nodes,
+        output: resolve(&mapped, g.output, 0),
+        alpha: g.alpha.map(|a| AlphaOutput {
+            link: resolve(&mapped, a.link, 0),
+        }),
+        layers: Vec::new(),
+        kept_layers: Vec::new(),
     }
 }
 
@@ -8816,6 +9002,12 @@ pub enum GradeTool {
     /// the source frame of the clip, counted from the first frame of its
     /// file, modulo the frames of the matte. Only a clip grade has it.
     Matte(MatteNode),
+    /// A compound node holding a self-contained node graph. Its input feeds
+    /// the inner graph's source and its output gives the inner graph's output.
+    Compound {
+        /// The self-contained node graph inside the compound node.
+        grade: Box<Grade>,
+    },
 }
 
 /// The file of a matte node and how its alpha goes out.
@@ -8838,6 +9030,20 @@ impl GradeTool {
     pub fn matte(&self) -> Option<&MatteNode> {
         match self {
             Self::Matte(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn compound(&self) -> Option<&Grade> {
+        match self {
+            Self::Compound { grade } => Some(grade),
+            _ => None,
+        }
+    }
+
+    pub fn compound_mut(&mut self) -> Option<&mut Grade> {
+        match self {
+            Self::Compound { grade } => Some(grade),
             _ => None,
         }
     }

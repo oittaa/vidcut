@@ -1723,6 +1723,7 @@ fn kind(tool: &GradeTool) -> &'static str {
         GradeTool::Splitter => "Splitter",
         GradeTool::Combiner => "Combiner",
         GradeTool::Matte(_) => "Matte",
+        GradeTool::Compound { .. } => "Compound",
     }
 }
 
@@ -1827,6 +1828,12 @@ fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
                     .collect(),
                 None,
             ),
+            GradeTool::Compound { .. } => (
+                kind(&d.tool).to_string(),
+                vec![input(0, "RGB Input".into())],
+                vec![outlet(0, "RGB Output")],
+                None,
+            ),
             tool => (
                 kind(tool).to_string(),
                 (0..d.inputs.len())
@@ -1845,8 +1852,8 @@ fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
             label,
             place: d.place,
             faded: !d.on,
-            switch: !d.tool.is_mixer(),
-            drops: !d.tool.is_mixer(),
+            switch: matches!(d.tool, GradeTool::Corrector(_) | GradeTool::Compound { .. }),
+            drops: matches!(d.tool, GradeTool::Corrector(_) | GradeTool::Compound { .. }),
             note,
             badges: badges(d),
             locked: Some(d.locked),
@@ -2016,7 +2023,7 @@ fn grade_links(g: &Grade, of: &GradeOf, l: &Link<Port>) -> Vec<Value> {
         match (tool, key) {
             (GradeTool::Matte(_), _) => None,
             (GradeTool::Corrector(_), true) => Some(Some(KEY_PORT)),
-            (GradeTool::Corrector(_), false) => Some(Some(0)),
+            (GradeTool::Corrector(_) | GradeTool::Compound { .. }, false) => Some(Some(0)),
             (GradeTool::KeyMixer { .. }, true) => Some(None),
             (GradeTool::KeyMixer { .. }, false) | (_, true) => None,
             (_, false) => Some(None),
@@ -2087,7 +2094,10 @@ fn node_menu(
         let reset = egui::Button::new("Reset Node Grade");
         pick(ui, true, reset, NodeAct::Reset);
     }
-    let own = matches!(d.tool, GradeTool::Corrector(_) | GradeTool::Matte(_));
+    let own = matches!(
+        d.tool,
+        GradeTool::Corrector(_) | GradeTool::Matte(_) | GradeTool::Compound { .. }
+    );
     if !own {
         add_menu(ui, (d, shared, keys), &mut pick);
     }
@@ -2155,6 +2165,23 @@ fn node_menu(
         GradeTool::Splitter | GradeTool::Combiner => {
             let lock = egui::Button::selectable(d.locked, "Lock Node");
             pick(ui, true, lock, NodeAct::Lock);
+            pick(ui, true, delete(), NodeAct::Delete);
+            return;
+        }
+        GradeTool::Compound { .. } => {
+            pick(ui, true, egui::Button::new("Node Label"), NodeAct::Label);
+            let lock = egui::Button::selectable(d.locked, "Lock Node");
+            pick(ui, true, lock, NodeAct::Lock);
+            add_menu(ui, (d, shared, keys), &mut pick);
+            let off = egui::Button::selectable(!d.on, "Disable Node");
+            pick(ui, true, off, NodeAct::Toggle);
+            let free = d.inputs.iter().all(Option::is_none);
+            pick(
+                ui,
+                !free,
+                egui::Button::new("Extract Node"),
+                NodeAct::Extract,
+            );
             pick(ui, true, delete(), NodeAct::Delete);
             return;
         }
@@ -4055,6 +4082,15 @@ impl Workspace {
             }
             ui.close();
         }
+        let ripple_group = self.ripple_group_params().filter(|_| page);
+        let button = egui::Button::new("Ripple Node Changes to Current Group");
+        if ui.add_enabled(ripple_group.is_some(), button).clicked() {
+            if let Some(params) = ripple_group {
+                self.send("grade.ripple", params);
+                self.effects_page.ripple_base = None;
+            }
+            ui.close();
+        }
         let append = self.append_node_params().filter(|_| page);
         let button = egui::Button::new("Append Node to Selected Clips");
         if ui.add_enabled(append.is_some(), button).clicked() {
@@ -4207,6 +4243,23 @@ impl Workspace {
             .collect();
         (!clips.is_empty()).then(
             || json!({ "clip": clip, "layer": layer, "node": n, "before": before, "clips": clips }),
+        )
+    }
+
+    fn ripple_group_params(&self) -> Option<Value> {
+        let (of, _, g) = self.grade_shown()?;
+        let GradeOf::Clip(clip, layer) = &of else {
+            return None;
+        };
+        let n = self.current_grade_node(&g)?;
+        let ((at, node), before) = self.effects_page.ripple_base.as_ref()?;
+        if *at != of || *node != n {
+            return None;
+        }
+        let p = self.project()?;
+        let peers = vidcut_core::ops::color_groups::peers(p, clip).ok()?;
+        (!peers.is_empty()).then(
+            || json!({ "clip": clip, "layer": layer, "node": n, "before": before, "group": true }),
         )
     }
 
@@ -5022,6 +5075,12 @@ impl Workspace {
         self.send_all(moves, "Move Nodes");
         if let Some(d) = done.dropped {
             self.grade_dropped(&of, d);
+        }
+        if let Some(drop) = done.still_drop {
+            let target = drop
+                .target
+                .and_then(|(to, slot)| to_number(to).map(|n| (n, slot)));
+            self.append_still_at(&drop.still, target, drop.compound);
         }
         if let Some(Port::Node(n)) = done.pointed {
             self.effects_page.pick_grade(vec![n], false);

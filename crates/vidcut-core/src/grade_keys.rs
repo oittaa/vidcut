@@ -1626,17 +1626,23 @@ impl GradeNode {
 
 impl Grade {
     pub fn is_keyed(&self) -> bool {
-        let keyed =
-            |d: &GradeNode| !d.keys.is_empty() || d.windows.iter().any(|w| !w.keys.is_empty());
+        let keyed = |d: &GradeNode| {
+            !d.keys.is_empty()
+                || d.windows.iter().any(|w| !w.keys.is_empty())
+                || d.tool.compound().is_some_and(Grade::is_keyed)
+        };
         self.nodes.iter().any(keyed) || self.layers.iter().any(Grade::is_keyed)
     }
 
     pub fn is_matted(&self) -> bool {
-        self.every_node().any(|d| d.tool.matte().is_some())
+        self.every_node()
+            .any(|d| d.tool.matte().is_some() || d.tool.compound().is_some_and(Grade::is_matted))
     }
 
     pub fn is_masked(&self) -> bool {
-        self.nodes.iter().any(|d| d.magic_mask.is_some())
+        self.nodes
+            .iter()
+            .any(|d| d.magic_mask.is_some() || d.tool.compound().is_some_and(Grade::is_masked))
             || self.layers.iter().any(Grade::is_masked)
     }
 
@@ -1644,6 +1650,7 @@ impl Grade {
         (self.nodes.iter()).any(|d| {
             (d.windows.iter())
                 .any(|w| w.track.is_some() || w.follow.is_some() || !w.moves.is_empty())
+                || d.tool.compound().is_some_and(Grade::is_tracked)
         }) || self.layers.iter().any(Grade::is_tracked)
     }
 
@@ -1665,6 +1672,11 @@ impl Grade {
             }
             if let (GradeTool::KeyMixer { mix }, Some(now)) = (&mut d.tool, from.mix_at(frame)) {
                 *mix = now.into_owned();
+            }
+            if let (GradeTool::Compound { grade: dst }, GradeTool::Compound { grade: src }) =
+                (&mut d.tool, &from.tool)
+            {
+                **dst = src.at(frame).into_owned();
             }
             d.key = from.key_output_at(frame);
             d.key_input = from.key_input_at(frame);
@@ -1691,6 +1703,9 @@ impl Grade {
             for w in &mut d.windows {
                 w.keys.clear();
             }
+            if let Some(inner) = d.tool.compound_mut() {
+                inner.clear_keys();
+            }
         }
         for layer in self.layers.iter_mut().chain(&mut self.kept_layers) {
             layer.clear_keys();
@@ -1698,7 +1713,14 @@ impl Grade {
     }
 
     pub fn key_frames(&self) -> Vec<i64> {
-        let mut frames: Vec<i64> = self.nodes.iter().flat_map(GradeNode::key_frames).collect();
+        let mut frames: Vec<i64> = self
+            .nodes
+            .iter()
+            .flat_map(|d| match d.tool.compound() {
+                Some(inner) => inner.key_frames(),
+                None => d.key_frames(),
+            })
+            .collect();
         frames.sort_unstable();
         frames.dedup();
         frames
@@ -1721,6 +1743,9 @@ impl Grade {
                 }
                 w.keys.sort_by_key(|k| k.frame);
                 w.keys.dedup_by_key(|k| k.frame);
+            }
+            if let Some(inner) = d.tool.compound_mut() {
+                inner.map_frames(map);
             }
         }
         for layer in self.layers.iter_mut().chain(&mut self.kept_layers) {

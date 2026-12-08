@@ -4583,12 +4583,12 @@ pub enum Request {
     /// adjustment and no label.
     #[serde(rename = "grade.shared.delete")]
     GradeSharedDelete { shared: u64 },
-    /// Ripple Node Changes to Selected Clips: give the changes of a
-    /// corrector of the grade of a clip to the corrector of the same number
-    /// in the grades of other clips. A change is a setting that differs
-    /// from `before`. A changed part that one of the two has at its usual
-    /// value goes whole, and so do changed keyframes. A target with
-    /// keyframes keeps them, and each of them takes the new values. The
+    /// Ripple Node Changes to Selected Clips or Current Group: give the
+    /// changes of a corrector of the grade of a clip to the corrector of
+    /// the same number in the grades of other clips. A change is a setting
+    /// that differs from `before`. A changed part that one of the two has
+    /// at its usual value goes whole, and so do changed keyframes. A target
+    /// with keyframes keeps them, and each of them takes the new values. The
     /// label and whether the node is on do not go. A clip with no corrector
     /// of that number, or with a locked one, takes nothing. Returns the
     /// clips that took the changes, as `clips`: none when nothing changed.
@@ -4604,8 +4604,13 @@ pub enum Request {
         /// The settings of the corrector before the changes, as
         /// `grade.copy` gives them.
         before: CopiedNode,
-        /// The clips that take the changes.
-        clips: OneOrMany<ClipRef>,
+        /// The clips that take the changes. Not with `group`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clips: Option<OneOrMany<ClipRef>>,
+        /// Ripple to every other clip in the active clip's color group
+        /// (Ripple Node Changes to Current Group). Not with `clips`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        group: bool,
     },
     /// Append Node to Selected Clips: add a copy of a corrector of the
     /// grade of a clip to the grades of other clips. The copy takes the
@@ -5220,14 +5225,14 @@ pub enum Request {
     },
     /// Apply Grade: give clips the grade of a still. With the `clip` grade,
     /// the clip grade of the still, with each node stack layer, replaces
-    /// the whole clip grade of each clip. `keyframes` places its keyframes.
+    /// the whole clip grade of each clip, or only `layer` when `layer` is
+    /// given (Apply Active Layer). `keyframes` places its keyframes.
     /// The project's `preserve_nodes` keeps the first nodes of each clip.
     /// With `pre_clip` or `post_clip`, layer 1 of the clip grade of the
     /// still replaces that grade of the color group of each clip, with no
     /// keyframes: each corrector keeps the values of the grabbed frame.
     /// With the `timeline` grade, the timeline grade of the still
-    /// replaces the timeline grade of the open timeline. A timeline grade
-    /// with keyframes is refused.
+    /// replaces the timeline grade of the open timeline, using `keyframes`.
     #[serde(rename = "gallery.apply")]
     GalleryApply {
         /// The id of the still (`s1`).
@@ -5242,26 +5247,29 @@ pub enum Request {
         /// The grade that changes. Left out: `clip`.
         #[serde(default)]
         grade: GradeLevel,
-        /// How the keyframes of the clip grade go to each clip. Left out:
+        /// Replace only this node stack layer from the still's matching
+        /// layer (Apply Active Layer). Only with the `clip` grade.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// How the keyframes of the grade go to each target. Left out:
         /// the project's `apply_keys`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         keyframes: Option<crate::model::ApplyKeys>,
         /// With `current_frame`: the frame of the timeline that the grabbed
-        /// frame goes on, in each clip. Left out: the playhead.
+        /// frame goes on. Left out: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
     },
     /// Append Node Graph: add the nodes of a still after the output of
-    /// grades. They take the picture that the grade gave out, and give the
-    /// picture out. With the `clip` grade, the nodes of the same node stack
-    /// layer of the clip grade of the still go to clips. With `pre_clip` or
-    /// `post_clip`, the nodes of layer 1 go to that grade of the color
-    /// group of each clip, with the values of the grabbed frame and no
-    /// keyframes. With the `timeline` grade, the nodes of the
-    /// timeline grade of the still go to the timeline grade of the open
-    /// timeline. A still with no timeline grade changes nothing there. The
-    /// keyframes of a clip grade keep their frames. A timeline grade with
-    /// keyframes is refused.
+    /// grades, or insert them onto a picture link (`to_node`). With
+    /// `compound`, wraps the still's nodes in one Compound Node. With the
+    /// `clip` grade, the nodes of the same node stack layer of the clip
+    /// grade of the still go to clips. With `pre_clip` or `post_clip`, the
+    /// nodes of layer 1 go to that grade of the color group of each clip,
+    /// with the values of the grabbed frame and no keyframes. With the
+    /// `timeline` grade, the nodes of the timeline grade of the still go to
+    /// the timeline grade of the open timeline. Keyframes keep their raw
+    /// frames.
     #[serde(rename = "gallery.append")]
     GalleryAppend {
         /// The id of the still (`s1`).
@@ -5277,6 +5285,16 @@ pub enum Request {
         /// The grade that changes. Left out: `clip`.
         #[serde(default)]
         grade: GradeLevel,
+        /// Insert on the picture link feeding this node (`0` for the graph
+        /// output) instead of appending after the output.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_node: Option<u32>,
+        /// Input slot on `to_node` when inserting onto a link. Left out: 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_input: Option<usize>,
+        /// Wrap the still's node graph into one Compound Node.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        compound: bool,
     },
     /// The color groups of the project, in the order they were made. Each
     /// has its id, its name and the clips of the open timeline in it.
@@ -5562,7 +5580,11 @@ pub enum Request {
         /// The grade that changes. Left out: `clip`.
         #[serde(default)]
         grade: GradeLevel,
-        /// How the keyframes of the clip grade go to each clip. Left out:
+        /// Replace only this node stack layer from the memory's matching
+        /// layer (Apply Active Layer). Only with the `clip` grade.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// How the keyframes of the grade go to each target. Left out:
         /// the project's `apply_keys`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         keyframes: Option<crate::model::ApplyKeys>,

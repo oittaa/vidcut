@@ -1350,7 +1350,7 @@ pub fn resolve_grade_follows(
     let cap = crate::ops::grade_windows::MATRICES_KEPT as i64;
     let end = span.0 + (span.1 - span.0).min(cap);
     let default_ref = target.map(|(c, _)| c.start);
-    for d in grade.every_node_mut() {
+    grade.visit_nodes_mut(&mut |d| {
         for w in &mut d.windows {
             let Some(follow) = w.follow.as_ref().filter(|f| f.active()) else {
                 continue;
@@ -1377,7 +1377,7 @@ pub fn resolve_grade_follows(
                 });
             }
         }
-    }
+    });
 }
 
 pub fn attach_follows(p: &Project, c: &Clip, own: &mut Placed, span: (i64, i64)) {

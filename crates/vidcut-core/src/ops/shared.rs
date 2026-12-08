@@ -147,14 +147,17 @@ fn in_group(p: &Project, n: u64) -> bool {
 }
 
 pub(super) fn current(p: &Project, g: &mut Grade) {
-    for d in g.every_node_mut().filter(|d| d.shared.is_some()) {
+    g.visit_nodes_mut(&mut |d| {
+        if d.shared.is_none() {
+            return;
+        }
         let shared = (p.shared_nodes.iter()).find(|s| Some(s.number) == d.shared);
         match shared {
             Some(s) if s.node != d.shared_part() => d.take_shared(&s.node),
             Some(_) => {}
             None => d.shared = None,
         }
-    }
+    });
 }
 
 pub fn synced(p: &mut Project) {
@@ -183,10 +186,13 @@ fn fixed(
             continue;
         }
         for c in tracks[i].clips.iter_mut().filter(|c| has(c, pick)) {
-            c.grades_mut()
-                .flat_map(Grade::every_node_mut)
-                .filter(|d| pick(d))
-                .for_each(&mut *fix);
+            for g in c.grades_mut() {
+                g.visit_nodes_mut(&mut |d| {
+                    if pick(d) {
+                        fix(d);
+                    }
+                });
+            }
         }
     }
 }
@@ -218,18 +224,20 @@ pub(crate) fn each_node(
         let holds = |g: &Grade| g.every_node().any(&pick);
         if p.timelines[i].grade.as_ref().is_some_and(holds) {
             let grade = p.timelines[i].grade.as_mut().expect("found above");
-            grade
-                .every_node_mut()
-                .filter(|d| pick(d))
-                .for_each(&mut fix);
+            grade.visit_nodes_mut(&mut |d| {
+                if pick(d) {
+                    fix(d);
+                }
+            });
         }
     }
     for g in p.color_groups.iter_mut() {
         for grade in g.grades_mut() {
-            grade
-                .every_node_mut()
-                .filter(|d| pick(d))
-                .for_each(&mut fix);
+            grade.visit_nodes_mut(&mut |d| {
+                if pick(d) {
+                    fix(d);
+                }
+            });
         }
     }
     let holds = |v: &GradeVersion| v.grade.as_ref().is_some_and(|g| g.every_node().any(&pick));
@@ -237,10 +245,11 @@ pub(crate) fn each_node(
         if p.media[i].remote_versions.iter().any(holds) {
             let stored = p.media[i].remote_versions.iter_mut();
             for grade in stored.filter_map(|v| v.grade.as_mut()) {
-                grade
-                    .every_node_mut()
-                    .filter(|d| pick(d))
-                    .for_each(&mut fix);
+                grade.visit_nodes_mut(&mut |d| {
+                    if pick(d) {
+                        fix(d);
+                    }
+                });
             }
         }
     }
