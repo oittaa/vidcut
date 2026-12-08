@@ -5415,7 +5415,7 @@ fn params_of(
     let range = [y_off / code, code / y_span, c_off / code, code / c_span];
     let kg = 1.0 - colors.kr - colors.kb;
     let src_space = crate::color::Source::of(picture.frame()).timeline_space();
-    let same = src_space == timeline;
+    let same = src_space == timeline && colors.gamma26 == (timeline.gamma() == Some(2.6));
     let hdr = if colors.wide_gamut {
         3u32
     } else if let Some(h) = colors.hdr {
@@ -6889,6 +6889,90 @@ mod tests {
                 got[1],
                 want[1]
             );
+        }
+    }
+
+    #[test]
+    fn params_of_same_requires_matching_gamma26() {
+        use crate::ffmpeg::{ffi, format, frame};
+        use ffi::AVColorPrimaries as P;
+        use ffi::AVColorRange as R;
+        use ffi::AVColorSpace as S;
+        use ffi::AVColorTransferCharacteristic as T;
+        use vidcut_core::model::TimelineSpace;
+
+        for (pri, mat, trc, timeline, want_same) in [
+            (
+                P::AVCOL_PRI_SMPTE431,
+                S::AVCOL_SPC_BT709,
+                T::AVCOL_TRC_BT709,
+                TimelineSpace::P3Dci,
+                0.0f32,
+            ),
+            (
+                P::AVCOL_PRI_SMPTE431,
+                S::AVCOL_SPC_BT709,
+                T::AVCOL_TRC_SMPTE428,
+                TimelineSpace::P3Dci,
+                1.0,
+            ),
+            (
+                P::AVCOL_PRI_BT2020,
+                S::AVCOL_SPC_BT2020_NCL,
+                T::AVCOL_TRC_SMPTE428,
+                TimelineSpace::Rec2020,
+                0.0,
+            ),
+            (
+                P::AVCOL_PRI_BT2020,
+                S::AVCOL_SPC_BT2020_NCL,
+                T::AVCOL_TRC_BT709,
+                TimelineSpace::Rec2020,
+                1.0,
+            ),
+            (
+                P::AVCOL_PRI_BT709,
+                S::AVCOL_SPC_BT709,
+                T::AVCOL_TRC_SMPTE428,
+                TimelineSpace::Sdr,
+                0.0,
+            ),
+            (
+                P::AVCOL_PRI_BT709,
+                S::AVCOL_SPC_BT709,
+                T::AVCOL_TRC_BT709,
+                TimelineSpace::Sdr,
+                1.0,
+            ),
+            (
+                P::AVCOL_PRI_UNSPECIFIED,
+                S::AVCOL_SPC_BT709,
+                T::AVCOL_TRC_SMPTE428,
+                TimelineSpace::P3D60,
+                1.0,
+            ),
+        ] {
+            let mut f = frame::Video::new(format::Pixel::YUV420P, 16, 16);
+            // SAFETY: plain fields of a frame this test owns.
+            unsafe {
+                let raw = &mut *f.as_mut_ptr();
+                raw.color_primaries = pri;
+                raw.colorspace = mat;
+                raw.color_trc = trc;
+                raw.color_range = R::AVCOL_RANGE_MPEG;
+            }
+            let pic = crate::player::Picture::new(f, 0, None, None);
+            let bytes = super::params_of(
+                &pic,
+                (16, 16),
+                false,
+                (1.0, 1.0),
+                (None, 0, timeline, 0.0),
+                (0, 0),
+                [0, 0],
+            );
+            let same = f32::from_le_bytes(bytes[27 * 4..28 * 4].try_into().unwrap());
+            assert_eq!(same, want_same, "{pri:?} {trc:?} on {timeline:?}");
         }
     }
 }

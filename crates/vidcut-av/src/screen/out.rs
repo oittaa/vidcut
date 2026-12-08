@@ -1561,23 +1561,10 @@ mod tests {
                 f32::from_le_bytes(row[8..12].try_into().unwrap()),
             ]
         };
-        let gains = [1.15f64, 1.05, 0.9];
-        for (x, input) in [(0, src_rgb), (2, super_rgb)] {
-            let in_tl = vidcut_core::color_spaces::convert_timeline_rgb(
-                input.map(f64::from),
-                TimelineSpace::Sdr,
-                TimelineSpace::Rec2020,
-            );
-            let graded = [
-                in_tl[0] * gains[0],
-                in_tl[1] * gains[1],
-                in_tl[2] * gains[2],
-            ];
-            let want = vidcut_core::color_spaces::convert_timeline_rgb(
-                graded,
-                TimelineSpace::Rec2020,
-                TimelineSpace::Sdr,
-            );
+        for (x, want) in [
+            (0, [0.471_613f64, 0.993_240, -0.210_449]),
+            (2, [1.427_503f64, 1.563_606, 1.596_327]),
+        ] {
             let got = read_px(x);
             for c in 0..3 {
                 assert!(

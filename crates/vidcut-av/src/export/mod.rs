@@ -366,7 +366,7 @@ pub fn choose_metadata(
     if plan.changes_light() {
         return Some(metadata::choose_graded(v));
     }
-    let sdr = plan.colors.is_sdr();
+    let sdr = plan.colors.is_sdr_range();
     Some(metadata::choose(
         v,
         &plan.video,
@@ -2785,5 +2785,85 @@ mod tests {
         let second = dir.path().join("clip_o0.00000001.exr");
         let meta = ::exr::meta::MetaData::read_from_file(&second, false).unwrap();
         assert!(meta.headers[0].shared_attributes.time_code.is_none());
+    }
+
+    #[test]
+    fn choose_metadata_ignores_hdr_source_meta_on_sdr_range_timelines() {
+        use vidcut_core::export::{HdrMetadata, HdrMode};
+        use vidcut_core::model::{Hdr, TimelineSpace};
+        use vidcut_core::render::VideoPiece;
+
+        let mut settings = cpu_settings(Container::Mp4, VideoCodec::Hevc);
+        let v = settings.video.as_mut().unwrap();
+        v.hdr = HdrMode::Pq;
+        v.hdr_metadata = HdrMetadata::Auto;
+        let hdr_meta = PieceMeta {
+            hdr: Some(Hdr::Pq),
+            hdr10plus: true,
+            ..PieceMeta::default()
+        };
+        let make_plan = |colors: TimelineSpace| RenderPlan {
+            fps: Rational::new(24, 1).unwrap(),
+            width: 1920,
+            height: 1080,
+            sample_rate: 48000,
+            channels: 2,
+            frames: 24,
+            video: vec![VideoPiece::Source {
+                media: "m1".into(),
+                path: PathBuf::from("/media/hdr.mp4"),
+                origin: 0.0,
+                source_frame: 0,
+                phase: 0.0,
+                per_frame: Rational::one(),
+                frames: 24,
+                image: None,
+                pace: Default::default(),
+                color_space: Default::default(),
+                alpha_mode: Default::default(),
+                upscale: Default::default(),
+                retime: Default::default(),
+                placed: Vec::new(),
+                cache: Default::default(),
+                excluded: false,
+                made: None,
+                input_lut: None,
+                camera_raw: None,
+            }],
+            audio: Vec::new(),
+            ducking: Vec::new(),
+            strips: Vec::new(),
+            buses: Vec::new(),
+            bus: 0,
+            range: (0, 24),
+            lead: 0,
+            name: "tl".into(),
+            colors,
+            output_colors: Some(TimelineSpace::Pq),
+            output_lut: None,
+            timeline_grade: None,
+            fields: false,
+        };
+        for space in [
+            TimelineSpace::Sdr,
+            TimelineSpace::P3D65,
+            TimelineSpace::P3D65Gamma24,
+            TimelineSpace::P3Dci,
+            TimelineSpace::P3D60,
+            TimelineSpace::Rec2020,
+        ] {
+            let plan = make_plan(space);
+            let mut called = false;
+            let choice = choose_metadata(&plan, &settings, |_| {
+                called = true;
+                hdr_meta
+            })
+            .unwrap();
+            assert!(!called, "{space:?} should not inspect HDR source meta");
+            assert_eq!(choice.mode, HdrMetadata::Static, "{space:?}");
+        }
+        let pq_choice =
+            choose_metadata(&make_plan(TimelineSpace::Pq), &settings, |_| hdr_meta).unwrap();
+        assert_eq!(pq_choice.mode, HdrMetadata::Hdr10plus);
     }
 }

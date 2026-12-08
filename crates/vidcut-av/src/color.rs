@@ -572,7 +572,11 @@ impl Source {
 
     pub(crate) fn is_output(self, space: TimelineSpace) -> bool {
         let matrix = timeline_matrix(space);
-        !self.rgb && !self.full_range && self.timeline_space() == space && self.matrix == matrix
+        !self.rgb
+            && !self.full_range
+            && self.timeline_space() == space
+            && self.gamma26 == (space.gamma() == Some(2.6))
+            && self.matrix == matrix
     }
 }
 
@@ -775,5 +779,90 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn gamma26_mismatch_rejects_output_bypass() {
+        use ffi::AVColorPrimaries as P;
+        use ffi::AVColorRange as R;
+        use ffi::AVColorSpace as S;
+        use ffi::AVColorTransferCharacteristic as T;
+
+        for (tags, space, want) in [
+            (
+                (
+                    P::AVCOL_PRI_SMPTE431,
+                    S::AVCOL_SPC_BT709,
+                    T::AVCOL_TRC_BT709,
+                ),
+                TimelineSpace::P3Dci,
+                false,
+            ),
+            (
+                (
+                    P::AVCOL_PRI_SMPTE431,
+                    S::AVCOL_SPC_BT709,
+                    T::AVCOL_TRC_SMPTE428,
+                ),
+                TimelineSpace::P3Dci,
+                true,
+            ),
+            (
+                (
+                    P::AVCOL_PRI_BT2020,
+                    S::AVCOL_SPC_BT2020_NCL,
+                    T::AVCOL_TRC_SMPTE428,
+                ),
+                TimelineSpace::Rec2020,
+                false,
+            ),
+            (
+                (
+                    P::AVCOL_PRI_BT2020,
+                    S::AVCOL_SPC_BT2020_NCL,
+                    T::AVCOL_TRC_BT709,
+                ),
+                TimelineSpace::Rec2020,
+                true,
+            ),
+            (
+                (
+                    P::AVCOL_PRI_BT709,
+                    S::AVCOL_SPC_BT709,
+                    T::AVCOL_TRC_SMPTE428,
+                ),
+                TimelineSpace::Sdr,
+                false,
+            ),
+            (
+                (P::AVCOL_PRI_BT709, S::AVCOL_SPC_BT709, T::AVCOL_TRC_BT709),
+                TimelineSpace::Sdr,
+                true,
+            ),
+        ] {
+            let src = Source::tagged(
+                (tags.0, tags.1, tags.2, R::AVCOL_RANGE_MPEG),
+                format::Pixel::YUV420P,
+                (1920, 1080),
+            );
+            assert_eq!(src.timeline_space(), space, "{tags:?}");
+            assert_eq!(src.is_output(space), want, "{tags:?}");
+        }
+        let d60_g24 = Source {
+            hdr: None,
+            wide_gamut: false,
+            primaries: Primaries::P3D60,
+            gamma26: false,
+            matrix: Matrix::Bt709,
+            full_range: false,
+            rgb: false,
+        };
+        assert_eq!(d60_g24.timeline_space(), TimelineSpace::P3D60);
+        assert!(!d60_g24.is_output(TimelineSpace::P3D60));
+        let d60_g26 = Source {
+            gamma26: true,
+            ..d60_g24
+        };
+        assert!(d60_g26.is_output(TimelineSpace::P3D60));
     }
 }
