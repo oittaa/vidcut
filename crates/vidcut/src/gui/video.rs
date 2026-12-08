@@ -38,6 +38,38 @@ struct Target {
     view: wgpu::TextureView,
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct OfflineWipeKey {
+    pub media: String,
+    pub mtime_ns: i64,
+    pub frame: i64,
+    pub width: u32,
+    pub height: u32,
+    pub colors: vidcut_core::model::TimelineSpace,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct OfflineWipeFrame {
+    pub key: OfflineWipeKey,
+    pub piece: vidcut_core::render::VideoPiece,
+    pub fps: vidcut_core::time::Rational,
+    pub size: (u32, u32),
+    pub colors: vidcut_core::model::TimelineSpace,
+    pub resize_filter: vidcut_core::model::ResizeFilter,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum WipeSource {
+    Still(PathBuf),
+    Frame(Box<OfflineWipeFrame>),
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum WipeKey {
+    Still(PathBuf),
+    Frame(OfflineWipeKey),
+}
+
 #[derive(Default)]
 struct State {
     tasks: Vec<Task>,
@@ -53,7 +85,7 @@ struct State {
     shots: Option<ShotsWanted>,
     shots_shown: Option<ShotsShown>,
     overlay: Option<(String, u32)>,
-    wipe: Option<(PathBuf, WipeParams)>,
+    wipe: Option<(WipeSource, WipeParams)>,
     background: ViewerBackground,
     luts: Asked,
     lut_why: Option<String>,
@@ -275,7 +307,7 @@ impl Viewer {
         }
     }
 
-    pub fn show_wipe(&self, wipe: Option<(PathBuf, WipeParams)>) {
+    pub fn show_wipe(&self, wipe: Option<(WipeSource, WipeParams)>) {
         let mut s = self.shared.lock();
         if s.wipe != wipe {
             s.wipe = wipe;
@@ -493,11 +525,13 @@ impl MonitorLuts {
 
 const WIPE_STILLS_BYTES: usize = 128 * 1024 * 1024;
 
-type LoadedWipe = (PathBuf, Option<(u32, u32, Vec<f32>)>);
+type LoadedWipe = (WipeKey, Option<(u32, u32, Vec<f32>)>);
 
 struct WipeStills {
-    kept: ByBytes<PathBuf, Arc<WipeStill>>,
-    loading: Option<PathBuf>,
+    kept: ByBytes<WipeKey, Arc<WipeStill>>,
+    loading: Option<WipeKey>,
+    last_frame: Option<(String, Arc<WipeStill>)>,
+    black: Option<Arc<WipeStill>>,
     sender: Sender<LoadedWipe>,
     results: Receiver<LoadedWipe>,
 }
@@ -508,6 +542,8 @@ impl Default for WipeStills {
         Self {
             kept: ByBytes::default(),
             loading: None,
+            last_frame: None,
+            black: None,
             sender,
             results,
         }
@@ -516,38 +552,104 @@ impl Default for WipeStills {
 
 impl WipeStills {
     fn take(&mut self, gpu: &Gpu) {
-        while let Ok((path, loaded)) = self.results.try_recv() {
-            if self.loading.as_ref() == Some(&path) {
+        while let Ok((key, loaded)) = self.results.try_recv() {
+            if self.loading.as_ref() == Some(&key) {
                 self.loading = None;
             }
             if let Some((w, h, rgba)) = loaded {
                 let still = wipe_still_from_floats(gpu, w, h, &rgba);
                 let bytes = still.bytes();
-                self.kept.insert(path, still, bytes);
+                if let WipeKey::Frame(ref fk) = key {
+                    self.last_frame = Some((fk.media.clone(), Arc::clone(&still)));
+                }
+                self.kept.insert(key, still, bytes);
                 self.kept.fit(WIPE_STILLS_BYTES);
             }
         }
     }
 
-    fn get(&mut self, gpu: &Gpu, path: &Path, shared: &Arc<Shared>) -> Option<Arc<WipeStill>> {
+    fn black_still(&mut self, gpu: &Gpu) -> Arc<WipeStill> {
+        Arc::clone(self.black.get_or_insert_with(|| {
+            let rgba = [0.0f32, 0.0, 0.0, 1.0].repeat(4);
+            wipe_still_from_floats(gpu, 2, 2, &rgba)
+        }))
+    }
+
+    fn get(
+        &mut self,
+        gpu: &Gpu,
+        source: &WipeSource,
+        shared: &Arc<Shared>,
+    ) -> Option<Arc<WipeStill>> {
         self.take(gpu);
-        if let Some(found) = self.kept.get(path) {
-            return Some(Arc::clone(found));
+        match source {
+            WipeSource::Still(path) => {
+                let key = WipeKey::Still(path.clone());
+                if let Some(found) = self.kept.get(&key) {
+                    return Some(Arc::clone(found));
+                }
+                if self.loading.is_some() {
+                    return None;
+                }
+                self.loading = Some(key.clone());
+                let (path, sender, wake) = (path.clone(), self.sender.clone(), Arc::clone(shared));
+                let started = crate::threads::spawn("vidcut-wipe", Work::Job, move || {
+                    let decoded = vidcut_av::export::still::exr_floats(&path).ok();
+                    let _ = sender.send((key, decoded));
+                    wake.change(|_| {});
+                });
+                if started.is_err() {
+                    self.loading = None;
+                }
+                None
+            }
+            WipeSource::Frame(f) => {
+                if matches!(f.piece, vidcut_core::render::VideoPiece::Black { .. }) {
+                    let black = self.black_still(gpu);
+                    self.last_frame = Some((f.key.media.clone(), Arc::clone(&black)));
+                    return Some(black);
+                }
+                let key = WipeKey::Frame(f.key.clone());
+                if let Some(found) = self.kept.get(&key) {
+                    let still = Arc::clone(found);
+                    self.last_frame = Some((f.key.media.clone(), Arc::clone(&still)));
+                    return Some(still);
+                }
+                if self.loading.is_none() {
+                    self.loading = Some(key.clone());
+                    let (f, sender, wake) =
+                        ((**f).clone(), self.sender.clone(), Arc::clone(shared));
+                    let started = crate::threads::spawn("vidcut-wipe", Work::Job, move || {
+                        let decoder = crate::preferences::gpu_decoding().own_decoder();
+                        let finish = (f.colors, None, None, f.resize_filter);
+                        let decoded = vidcut_av::export::still::floats_sized(
+                            &f.piece,
+                            f.fps,
+                            f.size,
+                            finish,
+                            decoder.as_ref(),
+                        )
+                        .ok()
+                        .map(|(w, h, rgb)| {
+                            let mut rgba = Vec::with_capacity(rgb.len() * 4);
+                            for [r, g, b] in rgb {
+                                rgba.extend_from_slice(&[r, g, b, 1.0]);
+                            }
+                            (w, h, rgba)
+                        });
+                        let _ = sender.send((key, decoded));
+                        wake.change(|_| {});
+                    });
+                    if started.is_err() {
+                        self.loading = None;
+                    }
+                }
+                self.last_frame
+                    .as_ref()
+                    .filter(|(m, _)| m == &f.key.media)
+                    .map(|(_, s)| Arc::clone(s))
+            }
         }
-        if self.loading.is_some() {
-            return None;
-        }
-        self.loading = Some(path.to_path_buf());
-        let (path, sender, wake) = (path.to_path_buf(), self.sender.clone(), Arc::clone(shared));
-        let started = crate::threads::spawn("vidcut-wipe", Work::Job, move || {
-            let decoded = vidcut_av::export::still::exr_floats(&path).ok();
-            let _ = sender.send((path, decoded));
-            wake.change(|_| {});
-        });
-        if started.is_err() {
-            self.loading = None;
-        }
-        None
     }
 }
 
@@ -610,9 +712,9 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
         if let Some(why) = luts.ask(asked) {
             shared.lock().lut_why = Some(why);
         }
-        let wipe_overlay = wipe.and_then(|(path, params)| {
+        let wipe_overlay = wipe.and_then(|(source, params)| {
             wipes
-                .get(gpu, &path, shared)
+                .get(gpu, &source, shared)
                 .map(|still| WipeOverlay { still, params })
         });
         screen.set_wipe(wipe_overlay);

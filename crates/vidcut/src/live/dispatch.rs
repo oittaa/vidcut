@@ -1039,6 +1039,21 @@ impl Live {
             Request::GuiAudioZoom { seconds } => {
                 self.gui_change(vec![GuiChange::AudioZoom(seconds)], |s| json!(s))
             }
+            Request::GuiOfflineRef {
+                compare,
+                position,
+                invert,
+            } => {
+                if position.is_some_and(|v| !v.is_finite() || !(0.0..=1.0).contains(&v)) {
+                    return Step::Now(Err(Error::usage("position must be from 0 to 1")));
+                }
+                let change = GuiChange::OfflineRef {
+                    compare,
+                    position,
+                    invert,
+                };
+                self.gui_change(vec![change], |s| json!(s))
+            }
             Request::GuiWorkspace {
                 dual_screen,
                 full_screen_timeline,

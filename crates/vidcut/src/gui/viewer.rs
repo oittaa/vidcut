@@ -366,6 +366,9 @@ impl Workspace {
         ];
         let export = matches!(self.effects_page.page, Page::Export | Page::Audio);
         let color = self.effects_page.page == Page::Color && mode == ViewerMode::Timeline;
+        let edit_offline = self.effects_page.page == Page::Edit
+            && mode == ViewerMode::Timeline
+            && self.project().is_some_and(|p| p.offline_ref().is_some());
         let covering = self.snap.viewer_frame != ViewerFrame::Page;
         let shown: &[Header] = match (export, self.two_viewers(), mode) {
             (true, _, _) | (false, true, ViewerMode::Timeline) => &[],
@@ -393,6 +396,13 @@ impl Workspace {
                     Header::Scopes,
                     Header::Duration,
                 ],
+                (false, false, true) if edit_offline => &[
+                    Header::OfflineRef,
+                    Header::Multicam,
+                    Header::Scopes,
+                    Header::FullScreen,
+                    Header::Duration,
+                ],
                 (false, false, true) => &[
                     Header::Multicam,
                     Header::Scopes,
@@ -402,15 +412,23 @@ impl Workspace {
                 (false, false, false) if self.two_viewers() && mode.is_source() => {
                     &[Header::Scopes, Header::Duration]
                 }
+                (false, false, false) if edit_offline => &[
+                    Header::OfflineRef,
+                    Header::Multicam,
+                    Header::Scopes,
+                    Header::Duration,
+                ],
                 (false, false, false) => &[Header::Multicam, Header::Scopes, Header::Duration],
             },
             leaving: &[
                 Header::Scopes,
                 Header::SplitScreen,
                 Header::Wipe,
+                Header::OfflineRef,
                 Header::Multicam,
                 Header::AudioZoom,
                 Header::AudioTrack,
+                Header::Offline,
                 modes[3],
                 modes[1],
                 modes[0],
@@ -418,9 +436,14 @@ impl Workspace {
                 Header::FullScreen,
             ],
             group: |h| match h {
-                Header::Mode(_) | Header::Multicam | Header::AudioTrack | Header::AudioZoom => 0,
+                Header::Mode(_)
+                | Header::Multicam
+                | Header::AudioTrack
+                | Header::Offline
+                | Header::AudioZoom => 0,
                 Header::Title => 1,
                 Header::Wipe
+                | Header::OfflineRef
                 | Header::SplitScreen
                 | Header::Scopes
                 | Header::FullScreen
@@ -437,9 +460,11 @@ impl Workspace {
                         ViewerMode::Timeline => "Timeline",
                     };
                     let audio = ws.audio_track_on(mode);
-                    let r = ui.selectable_label(mode == m && !audio, label);
+                    let offline = ws.offline_on(mode);
+                    let r = ui.selectable_label(mode == m && !audio && !offline, label);
                     if r.clicked() {
                         ws.edit_page.audio_track = false;
+                        ws.edit_page.offline = false;
                         ws.send("viewer.set", json!({ "mode": m }));
                     }
                     r
@@ -448,6 +473,15 @@ impl Workspace {
                     let r = ui.selectable_label(ws.audio_track_on(mode), "Audio Track");
                     if r.clicked() {
                         ws.edit_page.audio_track = true;
+                        ws.edit_page.offline = false;
+                    }
+                    r
+                }
+                Header::Offline => {
+                    let r = ui.selectable_label(ws.offline_on(mode), "Offline");
+                    if r.clicked() {
+                        ws.edit_page.offline = true;
+                        ws.edit_page.audio_track = false;
                     }
                     r
                 }
@@ -470,6 +504,17 @@ impl Workspace {
                         false => title,
                     };
                     ui.add(egui::Label::new(title).truncate())
+                }
+                Header::OfflineRef => {
+                    let on = ws.offline_ref.compare != vidcut_core::request::OfflineCompare::Off;
+                    ui.menu_button(
+                        match on {
+                            true => RichText::new("Offline").color(theme::colors().accent),
+                            false => RichText::new("Offline"),
+                        },
+                        |ui| ws.offline_ref_menu(ui),
+                    )
+                    .response
                 }
                 Header::Wipe => {
                     let on = ws.gallery.wipe_on;
@@ -654,6 +699,10 @@ impl Workspace {
             self.audio_track_body(ui, area, id, true);
             return;
         }
+        if idle && self.offline_on(mode) {
+            self.offline_body(ui, area, id, true);
+            return;
+        }
         if idle {
             self.other_want = Some(want);
             ui.allocate_rect(area, Sense::hover());
@@ -681,6 +730,7 @@ impl Workspace {
             && !multicam
             && !split_screen
             && !self.multicam_in_source()
+            && !self.offline_viewer_open()
             && !self.sync_clips.open
             && let Some(cells) = &mut self.cells
         {
@@ -709,6 +759,10 @@ impl Workspace {
         }
         if self.audio_track_on(mode) {
             self.audio_track_body(ui, area, id, false);
+            return;
+        }
+        if self.offline_on(mode) {
+            self.offline_body(ui, area, id, false);
             return;
         }
         if mode == ViewerMode::MultiSource && !self.snap.multi_alone {
@@ -818,6 +872,7 @@ impl Workspace {
             && !self.mask_controls(ui, &area_resp, picture)
             && !self.qualifier_controls(ui, &area_resp, picture)
             && !self.wipe_controls(ui, &area_resp, picture)
+            && !self.offline_wipe_controls(ui, &area_resp, picture)
             && !self.reframe_controls(ui, &area_resp, picture)
             && !self.picture_controls(ui, &area_resp, picture)
             && !self.effect_controls(ui, &area_resp, picture)
@@ -890,6 +945,10 @@ impl Workspace {
                     self.toggle_split_screen();
                     ui.close();
                 }
+                ui.separator();
+            }
+            if self.effects_page.page == Page::Edit && mode == ViewerMode::Timeline {
+                ui.menu_button("Offline Reference", |ui| self.offline_ref_menu(ui));
                 ui.separator();
             }
             let mut shown = self.snap.stats;
@@ -2599,10 +2658,12 @@ impl Workspace {
 enum Header {
     Mode(ViewerMode),
     AudioTrack,
+    Offline,
     AudioZoom,
     Multicam,
     Title,
     Wipe,
+    OfflineRef,
     SplitScreen,
     Scopes,
     FullScreen,
@@ -2617,19 +2678,21 @@ enum TrimRow {
 
 const TOOLS_ROW: f32 = 28.0;
 
-const SOURCE_MODES: [Header; 4] = [
+const SOURCE_MODES: [Header; 5] = [
     Header::Mode(ViewerMode::SourceClip),
     Header::Mode(ViewerMode::SourceTape),
     Header::Mode(ViewerMode::MultiSource),
     Header::AudioTrack,
+    Header::Offline,
 ];
 
-const SOURCE_AUDIO: [Header; 5] = [
+const SOURCE_AUDIO: [Header; 6] = [
     Header::AudioZoom,
     Header::Mode(ViewerMode::SourceClip),
     Header::Mode(ViewerMode::SourceTape),
     Header::Mode(ViewerMode::MultiSource),
     Header::AudioTrack,
+    Header::Offline,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

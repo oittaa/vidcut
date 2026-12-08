@@ -274,6 +274,10 @@ Timelines (spec §3):
   - `Automation::problem` refuses points out of order and values out of range. `validate::violations` uses it.
   - While a compound clip is open, the edits of `ops::automation` refuse.
   - An OTIO file carries `Track::automation` and `Track::automation_armed` in the metadata of the track, and `Timeline::automation` in the metadata of the timeline.
+- `Timeline::offline_ref` holds the optional `OfflineRef` (media id, frame offset and offset lock) of a timeline.
+  - `Project::offline_ref_frame` aligns the linked clip by start timecode (or frame 0 without timecode) and adds `OfflineRef::offset`.
+  - `timeline.set` links, unlinks, offsets and locks it, refusing offset changes while `OfflineRef::offset_locked` is on.
+  - An OTIO export writes `offline_ref` in timeline metadata and includes the clip in `otio::used_media`. Import resolves `ImportedOfflineRef` back onto the timeline.
   - An OTIO export of a range writes `Automation::cut`. It keeps the points in the range and moves them by its start.
     - An edge with points past it gets a point with the value there.
   - `render::sound_alone` clears the automation, as it clears the other controls of the track.

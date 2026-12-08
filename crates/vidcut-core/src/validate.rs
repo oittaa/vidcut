@@ -923,6 +923,14 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
                 v.push(format!("timeline {} is {}x{}", t.id, o.width, o.height));
             }
         }
+        if let Some(r) = &t.offline_ref
+            && p.media(&r.media).is_none()
+        {
+            v.push(format!(
+                "timeline {} offline reference uses unknown media {}",
+                t.id, r.media
+            ));
+        }
     }
     let mut recent: Vec<&str> = p.recent.iter().map(String::as_str).collect();
     recent.sort_unstable();

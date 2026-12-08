@@ -750,6 +750,7 @@ type Head = (
     i64,
     Option<TimelineSettings>,
     Option<crate::model::Grade>,
+    Option<crate::model::OfflineRef>,
 );
 
 fn heads(p: &Project) -> Vec<(String, Head)> {
@@ -763,6 +764,7 @@ fn heads(p: &Project) -> Vec<(String, Head)> {
                     t.start_tc,
                     t.own,
                     t.grade.clone(),
+                    t.offline_ref.clone(),
                 ),
             )
         })
