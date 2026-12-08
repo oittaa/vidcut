@@ -87,3 +87,48 @@ fn otio_scroll_in_points_round_trips_raw_size_and_unit() {
     assert!(clip.style.size_in_points);
     assert_eq!((clip.style.size.unwrap() * 1080.0).round(), 100.0);
 }
+
+#[test]
+fn otio_scroll_without_vidcut_metadata_reads_point_size_and_unit() {
+    use crate::model::{Project, Settings, TitleKind, TitleStyle};
+    use crate::otio::{Locations, export, import};
+    use serde_json::Value;
+
+    fn strip_vidcut(v: &mut Value) {
+        match v {
+            Value::Object(map) => {
+                map.remove("vidcut");
+                for child in map.values_mut() {
+                    strip_vidcut(child);
+                }
+            }
+            Value::Array(items) => {
+                for child in items {
+                    strip_vidcut(child);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for in_points in [true, false] {
+        let mut p = Project::new(Settings::default());
+        let tl = p.new_timeline("T1".into(), String::new());
+        p.add_timeline(tl);
+        let mut t = Title::new("Line 1\nLine 2\nLine 3");
+        t.kind = TitleKind::Scroll;
+        t.style = TitleStyle {
+            font: Some("Arial".into()),
+            size: Some(100.0 / 1080.0),
+            size_in_points: in_points,
+            ..TitleStyle::default()
+        };
+        crate::ops::titles::add(&mut p, Some(crate::ops::MAIN), 0, 120, &t, None, false).unwrap();
+        let mut exported = export(&p, "T1", None, Locations::Absolute).unwrap();
+        strip_vidcut(&mut exported);
+        let imported = import(&exported, None).unwrap();
+        let clip = imported.clips[0].title.as_ref().unwrap();
+        assert_eq!(clip.style.size_in_points, in_points);
+        assert_eq!((clip.style.size.unwrap() * 1080.0).round(), 100.0);
+    }
+}

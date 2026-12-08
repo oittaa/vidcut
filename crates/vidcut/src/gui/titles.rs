@@ -351,6 +351,7 @@ fn title_of(d: &TitleDialog, stored: &Title) -> Result<Title, String> {
     style.tracking = kept_plain(&d.tracking, stored.style.tracking, "tracking")?;
     style.case = (d.case != TitleCase::Mixed).then_some(d.case);
     style.shape = d.shape.shape(stored.style.shape.as_ref(), d.size)?;
+    style.size_in_points = d.kind == TitleKind::Scroll && stored.style.size_in_points;
     let lower = line_of(d, &d.line, stored)?;
     let high = stored.upper_view();
     let upper = line_of(d, &d.upper, &high)?;
@@ -1121,5 +1122,28 @@ impl Workspace {
         self.timeline.title_dialog = Some(d);
         self.sync_title_preview();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_of_preserves_size_in_points_on_scroll_and_clears_on_text() {
+        let mut stored = Title::new("Line 1\nLine 2");
+        stored.kind = TitleKind::Scroll;
+        stored.style.size = Some(100.0 / 1080.0);
+        stored.style.size_in_points = true;
+
+        let mut dialog = TitleDialog::new("c1", Some(&stored), [1920.0, 1080.0]);
+        dialog.text = "Edited".to_string();
+        let edited = title_of(&dialog, &stored).unwrap();
+        assert!(edited.style.size_in_points);
+        assert_eq!(edited.text, "Edited");
+
+        dialog.kind = TitleKind::Text;
+        let as_text = title_of(&dialog, &stored).unwrap();
+        assert!(!as_text.style.size_in_points);
     }
 }
