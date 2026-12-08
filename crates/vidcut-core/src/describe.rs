@@ -1133,6 +1133,7 @@ pub fn describe_at(
         "gui.page_time" => format!("Effects page playhead: {}", compact(params)),
         "gui.target" => format!("Target track {}", d.text("track")),
         "gui.timeline" => format!("Timeline view: {}", compact(params)),
+        "gui.stacked_timelines" => format!("Stacked timelines: {}", compact(params)),
         "gui.audio_zoom" => format!("Audio Track zoom: {} s", d.text("seconds")),
         "gui.workspace" => format!("Edit page layout: {}", compact(params)),
         "gui.screenshot" => "Screenshot".into(),
@@ -1569,6 +1570,16 @@ impl Words<'_> {
     fn source_name(&self) -> String {
         if self.params["adjustment"].as_bool() == Some(true) {
             return crate::model::Clip::ADJUSTMENT_CLIP.to_string();
+        }
+        if let Some(q) = self.params["timeline"].as_str() {
+            return self
+                .project
+                .and_then(|p| {
+                    p.timelines
+                        .iter()
+                        .find(|t| t.id == q || t.name.eq_ignore_ascii_case(q))
+                })
+                .map_or_else(|| q.to_string(), |t| t.name.clone());
         }
         if let Some(q) = self.params["compound"].as_str() {
             return self

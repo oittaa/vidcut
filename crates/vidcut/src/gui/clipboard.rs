@@ -14,6 +14,12 @@ pub enum Clipping {
 
 impl Workspace {
     pub(super) fn clip_selection(&mut self, ctx: &egui::Context, how: Clipping) {
+        if self.timeline.stacked.source_open && self.timeline.stacked.source_focused {
+            if how == Clipping::Copy {
+                let _ = self.copy_source_timeline_selection(ctx);
+            }
+            return;
+        }
         let method = match how {
             Clipping::Copy => "edit.copy",
             Clipping::Cut | Clipping::RippleCut => "edit.cut",
@@ -61,10 +67,14 @@ impl Workspace {
             && !matches!(self.effects_page.page, Page::Export | Page::Effects);
         let edit = open && self.effects_page.page == Page::Edit;
         let chosen = !self.snap.selection.clips.is_empty() || !self.snap.selection.cues.is_empty();
+        let copy_chosen = chosen
+            || (self.timeline.stacked.source_open
+                && self.timeline.stacked.source_focused
+                && !self.timeline.stacked.source_selection.is_empty());
         let pasted = self.snap.clipboard > 0;
         let items = [
             ("Cut", Action::Cut, open && chosen),
-            ("Copy", Action::Copy, open && chosen),
+            ("Copy", Action::Copy, open && copy_chosen),
             ("Paste", Action::Paste, open),
             ("Ripple Cut", Action::RippleCut, edit && chosen),
             ("Paste Insert", Action::PasteInsert, edit && pasted),

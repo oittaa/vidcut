@@ -506,7 +506,15 @@
 - **Timeline View Options** (pp. 824–827, 846–848):
   - The Timeline View Options menu is at the left end of the toolbar of the Edit page (pp. 827, 846).
   - vidcut: on the Edit page, Timeline Options does not repeat its items.
-  - Display Stacked Timelines shows the open timelines one over the other (p. 847). vidcut: still to do ([todo](../todo/edit-page.md)).
+  - Display Stacked Timelines shows a tab bar above each timeline and stacks open timelines one over the other (pp. 847, 855–857).
+    - Each tab has a close button, middle-click close, a drag to reorder or move between panes, and an alphabetical timeline menu (pp. 855–856).
+    - The + button adds an empty Select Timeline tab. A timeline stays open in at most one tab at a time (pp. 855–856).
+    - The tab menu closes, renames, finds in the Media Pool, duplicates, or loads that timeline to the Source Viewer (p. 856).
+    - The Add Timeline and Close Timeline buttons at the right of each tab bar add and remove stacked timeline panes (pp. 856–857).
+    - The active pane has an orange tab bar line, an orange tab name and a red playhead. Inactive panes have a grey playhead (pp. 856–857).
+    - A drag or a copy and paste copies clips directly between stacked timeline panes (pp. 856–857).
+    - Alt+Q toggles a read-only Source Timeline pane with a blue name and playhead for a timeline in the Source Viewer (pp. 857–858).
+    - vidcut: `gui.timeline`, `gui.stacked_timelines`, `viewer.load`, `edit.copy` and `gui.state` script stacked timelines and the Source Timeline pane.
   - Display Subtitle Tracks shows or hides the subtitle tracks. A hidden subtitle track still shows its subtitles (p. 847).
   - Display Audio Waveforms shows or hides the waveforms. With the waveforms off, the audio tracks are minimized (p. 847).
   - Display Clip Names and Display Clip Durations show the name and the duration of each clip at its bottom left (p. 847).

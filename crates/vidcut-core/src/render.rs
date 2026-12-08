@@ -6036,6 +6036,18 @@ pub fn compound_tape(p: &Project, id: &str) -> Result<RenderPlan> {
     Ok(plan)
 }
 
+pub fn timeline_tape(p: &Project, id: &str) -> Result<RenderPlan> {
+    let mut alone = p.clone();
+    let tid = crate::ops::timelines::open(&mut alone, id)?;
+    let name = alone
+        .find_timeline(&tid)
+        .map_or_else(|| tid.clone(), |t| t.name.clone());
+    let frames = alone.end();
+    let mut plan = flatten(&alone, 0, frames)?;
+    plan.name = name;
+    Ok(plan)
+}
+
 pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
     let c = p
         .clip(clip)
@@ -7523,5 +7535,21 @@ mod tests {
         let rep = video_span(f.editor.project(), 30, 85).unwrap();
         let patched = patch_video(&base.video, (30, 85), rep);
         assert_eq!(patched, full.video);
+    }
+
+    #[test]
+    fn timeline_tape_flattens_inactive_timeline_without_changing_open_timeline() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        f.append("m1", 0, 40);
+        let t1 = f.editor.project().open_id().unwrap().to_string();
+        req(&mut f, "timeline.new", json!({ "name": "Selects" }));
+        f.append("m1", 0, 25);
+        let t2 = f.editor.project().open_id().unwrap().to_string();
+        req(&mut f, "timeline.open", json!({ "timeline": t1 }));
+
+        let plan = timeline_tape(f.editor.project(), &t2).unwrap();
+        assert_eq!(plan.name, "Selects");
+        assert_eq!(plan.frames, 25);
+        assert_eq!(f.editor.project().open_id(), Some(t1.as_str()));
     }
 }

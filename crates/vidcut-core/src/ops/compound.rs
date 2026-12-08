@@ -810,7 +810,7 @@ pub(crate) fn check_imported_no_cycle(p: &Project, clips: &[otio::ImportedClip])
     Ok(())
 }
 
-pub(crate) fn copied_compounds(p: &Project, clips: &[TrackClip]) -> Vec<Compound> {
+pub fn copied_compounds(p: &Project, clips: &[TrackClip]) -> Vec<Compound> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let mut pending: Vec<String> = (clips.iter())

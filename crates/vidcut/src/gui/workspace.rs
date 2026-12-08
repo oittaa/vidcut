@@ -634,6 +634,7 @@ impl Workspace {
                 }
                 live::GuiChange::ColorGroup(group) => self.set_color_group(group)?,
                 live::GuiChange::PageTime(t) => self.page_time(t)?,
+                live::GuiChange::StackedTimelines(c) => self.apply_stacked_action(c, ctx)?,
             }
         }
         Ok(())
@@ -928,6 +929,7 @@ impl Workspace {
                 .project()
                 .and_then(|p| self.elastic_clip(p))
                 .map(str::to_string),
+            stacked_timelines: self.stacked_state(),
         }
     }
 
@@ -2404,6 +2406,9 @@ impl Workspace {
                 ViewerMode::Timeline
             };
             self.send("viewer.set", json!({ "mode": mode }));
+        }
+        if fired.pressed(Action::SourceTimeline) && self.effects_page.page == Page::Edit {
+            self.toggle_source_timeline_view();
         }
 
         for (is_in, mark, go) in [

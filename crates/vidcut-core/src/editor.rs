@@ -14875,25 +14875,43 @@ pub fn query(
             "undo": history.undo.iter().rev().collect::<Vec<_>>(),
             "redo": history.redo.iter().rev().collect::<Vec<_>>(),
         }),
-        Request::EditCopy { clips, range, cues } => match (clips, range, cues) {
-            (Some(clips), None, None) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-                let copied = ops::copy_clips(p, &ids)?;
-                let compounds = ops::compound::copied_compounds(p, &copied);
-                copied_json(p, copied, compounds)
+        Request::EditCopy {
+            clips,
+            range,
+            cues,
+            timeline,
+        } => {
+            let owned;
+            let src = match timeline {
+                Some(q) => {
+                    let mut view = p.clone();
+                    ops::timelines::open(&mut view, q)?;
+                    owned = view;
+                    &owned
+                }
+                None => p,
+            };
+            let at = if timeline.is_some() { None } else { playhead };
+            match (clips, range, cues) {
+                (Some(clips), None, None) => {
+                    let ids = resolve_clips(src, &clips.to_vec(), at)?;
+                    let copied = ops::copy_clips(src, &ids)?;
+                    let compounds = ops::compound::copied_compounds(src, &copied);
+                    copied_json(src, copied, compounds)
+                }
+                (None, Some(range), None) => {
+                    let (a, b) = ctx(src, at).range(range)?;
+                    let copied = ops::copy_range(src, a, b)?;
+                    let compounds = ops::compound::copied_compounds(src, &copied);
+                    copied_json(src, copied, compounds)
+                }
+                (None, None, Some(cues)) => {
+                    let ids = resolve_cues(src, &cues.to_vec(), at)?;
+                    json!({ "cues": ops::subtitles::copy_cues(src, &ids)?, "fps": src.fps() })
+                }
+                _ => return Err(Error::usage("give `clips`, `range` or `cues`")),
             }
-            (None, Some(range), None) => {
-                let (a, b) = ctx(p, playhead).range(range)?;
-                let copied = ops::copy_range(p, a, b)?;
-                let compounds = ops::compound::copied_compounds(p, &copied);
-                copied_json(p, copied, compounds)
-            }
-            (None, None, Some(cues)) => {
-                let ids = resolve_cues(p, &cues.to_vec(), playhead)?;
-                json!({ "cues": ops::subtitles::copy_cues(p, &ids)?, "fps": p.fps() })
-            }
-            _ => return Err(Error::usage("give `clips`, `range` or `cues`")),
-        },
+        }
         live if live.is_live() => {
             return Err(Error::no_instance(format!(
                 "{} controls a running vidcut GUI; open the project with `vidcut -p FILE` \
@@ -16732,5 +16750,38 @@ mod tests {
             err.message,
             "the project frame rate can only change while the project has no timelines"
         );
+    }
+
+    #[test]
+    fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
+        use crate::request::Envelope;
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let t1 = f.editor.project().open_id().unwrap().to_string();
+        let make = Envelope::from_json(json!({
+            "method": "timeline.new",
+            "params": { "name": "Source" }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(make, &f.env, None).unwrap();
+        let t2 = f.editor.project().open_id().unwrap().to_string();
+        let c = f.append("m1", 0, 30);
+        let back = Envelope::from_json(json!({
+            "method": "timeline.open",
+            "params": { "timeline": t1 }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(back, &f.env, None).unwrap();
+
+        let copy = Envelope::from_json(json!({
+            "method": "edit.copy",
+            "params": { "clips": [c], "timeline": t2 }
+        }))
+        .unwrap();
+        let copied = f.editor.apply(copy, &f.env, None).unwrap();
+        assert_eq!(copied.result["clips"].as_array().unwrap().len(), 2);
+        assert_eq!(f.editor.project().open_id(), Some(t1.as_str()));
     }
 }

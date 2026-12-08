@@ -1398,14 +1398,16 @@ impl Workspace {
                 self.snap.source_at(),
                 self.snap.open_generator(),
                 self.snap.open_compound(),
+                self.snap.open_source_timeline(),
             ) {
-                (Some((m, _)), _, _) => {
+                (Some((m, _)), _, _, _) => {
                     let shown = self.snap.open_timeline_clip();
                     elide(&shown.map_or_else(|| name(m), |t| t.name.clone()), 60)
                 }
-                (None, Some(g), _) => g.name().to_string(),
-                (None, None, Some(k)) => elide(&k.name, 60),
-                (None, None, None) => String::new(),
+                (None, Some(g), _, _) => g.name().to_string(),
+                (None, None, Some(k), _) => elide(&k.name, 60),
+                (None, None, None, Some(t)) => elide(&t.name, 60),
+                (None, None, None, None) => String::new(),
             },
         }
     }
