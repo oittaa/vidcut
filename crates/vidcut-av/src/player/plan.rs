@@ -601,6 +601,8 @@ mod tests {
             frames: 1,
             pieces: std::sync::Arc::from([VideoPiece::black(1)]),
             placed: Vec::new(),
+            skip: 0,
+            excluded: false,
         };
         let mut sharper = plan();
         sharper.resize_filter = ResizeFilter::Sharper;

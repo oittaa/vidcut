@@ -4678,7 +4678,10 @@ mod tests {
 
     #[test]
     fn set_resize_filter_propagates_and_clears_cached_sub_readers() {
-        use vidcut_core::model::ResizeFilter;
+        use super::{FlatSide, VideoFrames};
+        use vidcut_core::model::{ResizeFilter, TimelineSpace};
+        use vidcut_core::render::VideoPiece;
+        use vidcut_core::time::Rational;
 
         let mut frames = VideoFrames::new(
             &[],
