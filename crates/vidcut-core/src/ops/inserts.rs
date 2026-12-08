@@ -4,17 +4,32 @@ use crate::model::{
 };
 use crate::plugins::PluginCatalog;
 use crate::request::{AudioPluginSet, NoiseReductionSet, ReverbSet};
+use crate::time::Rational;
 
 pub const INSERTS_MOST: usize = 6;
 pub const FORGOTTEN_DB: f64 = 120.0;
-pub const PLUGIN_MEMORY_SECS: f64 = 2.0;
+pub const PLUGIN_MEMORY_SECS: f64 = 1.0;
+
+pub fn plugin_lead_frames(fps: Rational) -> i64 {
+    (fps.num() - 1) / fps.den()
+}
 
 pub fn memory_secs(i: &Insert) -> f64 {
     match i {
-        Insert::NoiseReduction(n) => crate::noise_reduction::memory_secs(n, FORGOTTEN_DB),
-        Insert::Reverb(r) => crate::reverb::memory_secs(r, FORGOTTEN_DB),
-        Insert::Plugin(p) if p.on => PLUGIN_MEMORY_SECS,
-        Insert::Plugin(_) => 0.0,
+        Insert::NoiseReduction(n) if n.heard() => {
+            crate::noise_reduction::memory_secs(n, FORGOTTEN_DB)
+        }
+        Insert::Reverb(r) if r.heard() => crate::reverb::memory_secs(r, FORGOTTEN_DB),
+        Insert::Plugin(p) if p.heard() => PLUGIN_MEMORY_SECS,
+        _ => 0.0,
+    }
+}
+
+pub fn lead_frames(i: &Insert, fps: Rational) -> i64 {
+    match i {
+        Insert::Plugin(p) if p.heard() => plugin_lead_frames(fps),
+        Insert::Plugin(_) => 0,
+        _ => (memory_secs(i) * fps.as_f64()).ceil() as i64,
     }
 }
 
@@ -313,7 +328,11 @@ mod tests {
         AudioPlugin, Insert, InsertEffect, PluginFormat, Project, Settings, TrackFormat,
     };
 
-    use super::{InsertChange, add, memory_secs, moved, remove, set};
+    use crate::time::Rational;
+
+    use super::{
+        InsertChange, add, lead_frames, memory_secs, moved, plugin_lead_frames, remove, set,
+    };
 
     #[test]
     fn enabled_plugin_insert_requests_tail_preroll_and_bypassed_does_not() {
@@ -322,9 +341,35 @@ mod tests {
             "00000000000000000000000000000001",
             "Rev",
         );
-        assert_eq!(memory_secs(&Insert::Plugin(plug.clone())), 2.0);
+        assert_eq!(memory_secs(&Insert::Plugin(plug.clone())), 1.0);
         plug.on = false;
         assert_eq!(memory_secs(&Insert::Plugin(plug)), 0.0);
+    }
+
+    #[test]
+    fn plugin_lead_frames_stays_strictly_under_one_second_across_rates() {
+        assert_eq!(plugin_lead_frames(Rational::new(24, 1).unwrap()), 23);
+        assert_eq!(plugin_lead_frames(Rational::new(24000, 1001).unwrap()), 23);
+        assert_eq!(plugin_lead_frames(Rational::new(25, 1).unwrap()), 24);
+        assert_eq!(plugin_lead_frames(Rational::new(30, 1).unwrap()), 29);
+        assert_eq!(plugin_lead_frames(Rational::new(30000, 1001).unwrap()), 29);
+        assert_eq!(plugin_lead_frames(Rational::new(60, 1).unwrap()), 59);
+        assert_eq!(plugin_lead_frames(Rational::new(60000, 1001).unwrap()), 59);
+        assert_eq!(plugin_lead_frames(Rational::new(1, 1).unwrap()), 0);
+        let mut plug = AudioPlugin::new(PluginFormat::Clap, "test.delay", "Delay");
+        assert_eq!(
+            lead_frames(&Insert::Plugin(plug.clone()), Rational::new(24, 1).unwrap()),
+            23
+        );
+        assert_eq!(
+            lead_frames(&Insert::Plugin(plug.clone()), Rational::new(30, 1).unwrap()),
+            29
+        );
+        plug.on = false;
+        assert_eq!(
+            lead_frames(&Insert::Plugin(plug), Rational::new(24, 1).unwrap()),
+            0
+        );
     }
 
     fn project() -> Project {

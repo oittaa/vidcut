@@ -91,6 +91,8 @@ pub struct Workspace {
     pub scope_want: Vec<(Scope, [i32; 2])>,
     pub node_shots: NodeShots,
     pub shots_want: Option<vidcut_av::screen::ShotsWanted>,
+    pub curve_hist: Option<vidcut_av::screen::CurveHistogramBins>,
+    pub curve_hist_want: Option<vidcut_av::screen::CurveHistWanted>,
     pub stats: Option<live::stats::PlayerStats>,
     pub display: Option<String>,
     pub levels: Option<vidcut_av::player::Levels>,
@@ -276,6 +278,8 @@ impl Workspace {
             scope_want: Vec::new(),
             node_shots: NodeShots::default(),
             shots_want: None,
+            curve_hist: None,
+            curve_hist_want: None,
             display: None,
             levels: None,
             main_window: None,
@@ -584,10 +588,26 @@ impl Workspace {
                 live::GuiChange::Palette(palette) => {
                     self.effects_page.palette = palette;
                     self.effects_page.window_name = None;
+                    if palette == vidcut_core::request::GradePalette::Curves {
+                        self.effects_page.curve_expanded = false;
+                    }
                 }
                 live::GuiChange::Primaries(view) => self.effects_page.primaries = view,
                 live::GuiChange::Curve(edit) => self.effects_page.curve = edit,
                 live::GuiChange::CurveMode(mode) => self.effects_page.curve_mode = mode,
+                live::GuiChange::CurveSplines(on) => self.effects_page.curve_splines = on,
+                live::GuiChange::CurveHistogram(h) => self.effects_page.curve_histogram = h,
+                live::GuiChange::CurveExpanded(on) => {
+                    let was = self.effects_page.curve_expanded;
+                    self.effects_page.curve_expanded = on;
+                    if on && self.effects_page.palette == vidcut_core::request::GradePalette::Curves
+                    {
+                        self.effects_page.palette = vidcut_core::request::GradePalette::Qualifier;
+                    } else if !on && was {
+                        self.effects_page.palette = vidcut_core::request::GradePalette::Curves;
+                    }
+                }
+                live::GuiChange::SoftClip(edit) => self.effects_page.soft_clip = edit,
                 live::GuiChange::Window(w) => self.effects_page.window = w,
                 live::GuiChange::TrackerFinds(finds) => {
                     self.effects_page.tracker.finds = WindowFind::ALL.map(|f| finds.contains(&f));
@@ -889,6 +909,10 @@ impl Workspace {
             primaries: self.effects_page.primaries,
             curve: self.effects_page.curve,
             curve_mode: self.effects_page.curve_mode,
+            curve_splines: self.effects_page.curve_splines,
+            curve_histogram: self.effects_page.curve_histogram,
+            curve_expanded: self.effects_page.curve_expanded,
+            soft_clip: self.effects_page.soft_clip,
             window: self.effects_page.window,
             tracker_finds: self.effects_page.tracker.chosen(),
             tracker_frame: self.effects_page.tracker.frame_mode,
@@ -3161,6 +3185,7 @@ impl Workspace {
         }
         self.snap = self.live.snapshot();
         self.shots_want = None;
+        self.curve_hist_want = None;
         self.other_want = None;
         if let Some(t) = &mut self.tiles {
             t.proxies = self.snap.proxy_dir.clone();
@@ -3382,6 +3407,7 @@ impl Workspace {
                 .response
                 .rect
                 .height();
+            self.expanded_curves_window(&ctx);
         }
         let size = match color {
             true => least,

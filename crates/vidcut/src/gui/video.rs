@@ -18,8 +18,8 @@ use crate::live::{Capture, Presented};
 use crate::threads::Work;
 use vidcut_av::screen::Gate;
 use vidcut_av::screen::{
-    Drawn, Gpu, Lut, Screen, ShotsShown, ShotsWanted, WipeOverlay, WipeStill,
-    wipe_still_from_floats,
+    CurveHistWanted, CurveHistogramBins, Drawn, Gpu, Lut, Screen, ShotsShown, ShotsWanted,
+    WipeOverlay, WipeStill, wipe_still_from_floats,
 };
 use vidcut_core::model::WipeParams;
 use vidcut_core::preferences::{Scope, Scopes};
@@ -52,6 +52,8 @@ struct State {
     scope_targets: Vec<(Scope, Target)>,
     shots: Option<ShotsWanted>,
     shots_shown: Option<ShotsShown>,
+    curve_hist: Option<CurveHistWanted>,
+    curve_hist_bins: Option<CurveHistogramBins>,
     overlay: Option<(String, u32)>,
     wipe: Option<(PathBuf, WipeParams)>,
     background: ViewerBackground,
@@ -390,6 +392,19 @@ impl Viewer {
             cells,
         }
     }
+
+    pub fn sync_curve_hist(
+        &mut self,
+        wanted: Option<&CurveHistWanted>,
+    ) -> Option<CurveHistogramBins> {
+        let mut s = self.shared.lock();
+        if s.curve_hist.as_ref() != wanted {
+            s.curve_hist = wanted.cloned();
+            s.woken = true;
+            self.shared.wake.notify_all();
+        }
+        s.curve_hist_bins.clone()
+    }
 }
 
 fn native_texture(
@@ -570,6 +585,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
             scopes,
             prefs,
             shots,
+            curve_hist,
             asked,
             overlay,
             wipe,
@@ -600,6 +616,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
                 s.scopes.clone(),
                 s.scope_prefs,
                 s.shots.clone(),
+                s.curve_hist.clone(),
                 s.luts.clone(),
                 s.overlay.clone(),
                 s.wipe.clone(),
@@ -646,6 +663,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
         );
         screen.scoping(!scopes.is_empty());
         screen.set_shots(shots);
+        screen.set_curve_hist(curve_hist);
         let placed = shown.as_ref().map_or(&[][..], |s| &s.placed[..]);
         let overlaid = overlay.and_then(|(clip, node)| {
             (placed.iter().flatten().any(|p| p.clip == clip)).then(|| {
@@ -711,6 +729,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
             .map(|(scope, generation, view)| (scope, Target { generation, view }))
             .collect();
         let shots_shown = screen.shots();
+        let curve_hist_bins = screen.curve_histogram();
         let colors = shown
             .as_ref()
             .map_or(vidcut_core::model::TimelineSpace::Sdr, |s| s.colors);
@@ -727,6 +746,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, repaint: &dyn Fn()) {
             s.other = other_target;
             s.scope_targets = scope_targets;
             s.shots_shown = shots_shown;
+            s.curve_hist_bins = curve_hist_bins;
             s.colors = colors;
             s.has_frame = has_frame;
             s.stats.size = [w.max(2) as u32, h.max(2) as u32];

@@ -9,7 +9,7 @@ use crate::model::{Grade, Hdr, Project, ResizeFilter, TimelineColors, TimelineSp
 use crate::time::Rational;
 
 use super::audio::{
-    AudioPiece, BusMix, Ducking, Strip, is_first, no_lead, planned_audio, planned_buses,
+    AudioPiece, BusMix, Ducking, Strip, is_first, lead_for, no_lead, planned_audio, planned_buses,
 };
 use super::expand::{Within, expanded, grouped, offline};
 use super::follow::resolve_grade_follows;
@@ -48,8 +48,8 @@ pub struct RenderPlan {
     /// Timeline range this plan renders, `[start, end)`.
     pub range: (i64, i64),
     /// The frames before the range that the sound of the plan also covers:
-    /// the track inserts hear them, and an export leaves them out. Left out
-    /// at 0.
+    /// the track inserts, bus inserts and spanning clip effects hear them,
+    /// and an export leaves them out. Left out at 0.
     #[serde(default, skip_serializing_if = "no_lead")]
     pub lead: i64,
     /// A name for the output (per-clip exports: the clip's name).
@@ -375,16 +375,6 @@ fn colored(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec<La
     Ok((plan, lanes))
 }
 
-pub(super) fn lead_of(strips: &[Strip], buses: &[BusMix], fps: Rational) -> i64 {
-    let secs = strips
-        .iter()
-        .flat_map(|s| &s.inserts)
-        .chain(buses.iter().flat_map(|b| &b.inserts))
-        .map(crate::ops::inserts::memory_secs)
-        .fold(0.0, f64::max);
-    (secs * fps.as_f64()).ceil() as i64
-}
-
 pub(super) fn with_prepared<T>(
     p: &Project,
     f: impl FnOnce(&Project, Option<&Within>) -> Result<T>,
@@ -417,16 +407,12 @@ pub(super) fn plan_lanes(
     with_prepared(p, |p, within| {
         let s = &p.flat_settings();
         let video = planned_video(p, within, (a, b))?;
-        let (mut audio, mut lanes, mut strips) = planned_audio(p, within, (a, b))?;
-        let mut buses = planned_buses(p, within, (a, b))?;
         let lead = match led {
-            true => lead_of(&strips, &buses, s.fps).min(a),
+            true => lead_for(p, within, a, s.fps),
             false => 0,
         };
-        if lead > 0 {
-            (audio, lanes, strips) = planned_audio(p, within, (a - lead, b))?;
-            buses = planned_buses(p, within, (a - lead, b))?;
-        }
+        let (audio, lanes, strips) = planned_audio(p, within, (a - lead, b))?;
+        let mut buses = planned_buses(p, within, (a - lead, b))?;
         let bus = match p.monitor_track() {
             Some(id) => {
                 let idx = buses.len();

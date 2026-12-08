@@ -546,7 +546,8 @@ How the GPU makes them (`shots::Shots::draw`):
 - `fs_shot` shrinks the source into a box of `SHOT_ASPECT`. Each pixel is a mean of a grid of reads, up to `SHOT_TAPS` across.
   - The picture fits inside the box, at the middle. The bars at its sides, or above and below it, are black.
   - The height comes from the page, from `SMALLEST` to `LARGEST`.
-- `Graded::tapped` makes the passes of the grade with a `Tap` for each corrector. `tapped_into` runs them on the small picture.
+- `Graded::tapped` makes the passes of the grade with a `Tap` for each corrector. `Graded::tapped_with_hist` also records a `hist_tap` for `CurveHistWanted`. `tapped_into` runs them on the small picture.
+- `Screen::set_curve_hist` asks `Shots` to copy the node input or output register and bin it into `CurveHistogramBins` (`bin_curve_histogram`).
 - At each tap, `tap_into` fills a scratch texture with `THUMBNAIL_GRAY`. A `Layer` pass in Normal with the key of the node puts the output of the node over it.
   - The mix uses the float values. `fs_screen` clips them to 0..1 when it makes the shown texture.
 - Each tap copies its result to its cell of one atlas, with eight cells in a row. The atlas is `Wide` with no HDR, so that `fs_screen` adds no curve.
