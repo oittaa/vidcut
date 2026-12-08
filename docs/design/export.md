@@ -436,7 +436,7 @@ A Smooth Cut morphs its outgoing picture into its incoming picture ([spec §8.11
 - `FlatSide` draws these pieces with a `VideoFrames` of its own, into a float frame of the timeline size. Thus its tracks, transitions and titles take the usual path.
 - `FlatSide` keeps the alpha of the side, premultiplied. `VideoFrames::smooth_frame` mixes the alpha of the two sides at `Smooth::at` (`interpolate::matte_between`). A side that is a file or a generator is opaque.
 - A flat side in a compound clip keeps the `Placed` list of that compound clip (`VideoPiece::Flat`).
-- A nested timeline with an active timeline grade also renders through `VideoPiece::Flat` at the host timeline's size (`nested_flat_pieces`). `FlatSide` passes `timeline_grade` and `grade_from` into its inner `VideoFrames`.
+- A nested timeline with an active timeline grade also renders through `VideoPiece::Flat` at the host timeline's size (`nested_flat_pieces`). `FlatSide` passes `timeline_grade`, `grade_from` and `grade_pace` into its inner `VideoFrames`.
 - With Faster, a gradient with keyframes stays on one source frame (`Generated::held`).
 - `VideoFrames::smooth_frame` draws the current frame of each side into 32-bit float RGB at the size of the timeline (`Look::fitted`, `Source::rgb_from`). `ColorSides` draws a generator's picture the same way.
 - `interpolate::between` makes the frame at `Smooth::at`.

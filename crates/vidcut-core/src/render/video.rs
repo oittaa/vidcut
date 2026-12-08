@@ -129,6 +129,10 @@ pub enum VideoPiece {
         /// `timeline_grade`.
         #[serde(default, skip_serializing_if = "zero_i64")]
         grade_from: i64,
+        /// How `timeline_grade` walks frames of the nested timeline from
+        /// `grade_from`. Left out at 1x forward.
+        #[serde(default, skip_serializing_if = "Pace::is_normal")]
+        grade_pace: Pace,
     },
     /// Pictures over each other: `under`, then each of `over` on top of it,
     /// at its level while a dissolve plays (decision D50), each as long as
@@ -1405,6 +1409,7 @@ impl VideoPiece {
                 excluded,
                 timeline_grade,
                 grade_from,
+                grade_pace,
                 ..
             } => Self::Flat {
                 frames,
@@ -1414,6 +1419,7 @@ impl VideoPiece {
                 excluded: *excluded,
                 timeline_grade: timeline_grade.clone(),
                 grade_from: *grade_from,
+                grade_pace: grade_pace.clone(),
             },
             Self::Mix { under, over } => Self::Mix {
                 under: Box::new(under.part(k, frames)),

@@ -237,7 +237,7 @@ impl VideoPlan<'_> {
 
     fn picture(&self, c: &Clip, (nest, crossed): Nesting, x: i64, y: i64) -> Result<VideoPiece> {
         if graded_nested(self.p, c) {
-            let (pieces, grade, grade_from) = nested_flat_pieces(self.p, c, (x, y))?;
+            let (pieces, grade, grade_from, grade_pace) = nested_flat_pieces(self.p, c, (x, y))?;
             let mut placed = placed_of(c, nest, true, crossed, x);
             if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
                 let g = c.picture.as_ref().and_then(|p| p.grade.as_ref());
@@ -252,6 +252,7 @@ impl VideoPlan<'_> {
                 excluded: false,
                 timeline_grade: Some(Box::new(grade)),
                 grade_from,
+                grade_pace,
             });
         }
         if c.adjustment {
@@ -437,6 +438,7 @@ impl<'a> Span<'a> {
             excluded,
             timeline_grade: None,
             grade_from: 0,
+            grade_pace: Pace::default(),
         }))
     }
 
@@ -499,25 +501,22 @@ impl<'a> Span<'a> {
                     skip,
                     timeline_grade,
                     grade_from,
+                    grade_pace,
                     ..
                 } => {
                     if mode == SmoothMode::Faster {
-                        let hold = (at - x).max(0);
-                        let mut pos = 0i64;
-                        let mut held = None;
-                        for pc in pieces.iter() {
-                            let len = pc.frames();
-                            if pos <= hold && hold < pos + len {
-                                held = Some(pc.part(hold - pos, 1));
-                                break;
-                            }
-                            pos += len;
+                        let hold_at = match self.held {
+                            true => self.now,
+                            false => at,
                         }
-                        *pieces = vec![held.unwrap_or_else(|| VideoPiece::black(1))].into();
+                        .max(0);
+                        let (held, grade, from, _) =
+                            nested_flat_pieces(p, drawn, (hold_at, hold_at + 1))?;
+                        *pieces = held;
                         *skip = 0;
-                        if timeline_grade.is_some() {
-                            *grade_from += hold;
-                        }
+                        *timeline_grade = Some(Box::new(grade));
+                        *grade_from = from;
+                        *grade_pace = Pace::default();
                     }
                 }
                 _ => return Ok(None),
@@ -535,6 +534,7 @@ impl<'a> Span<'a> {
             excluded: false,
             timeline_grade: None,
             grade_from: 0,
+            grade_pace: Pace::default(),
         };
         let either = |c: Option<&Clip>, at: i64| match c {
             Some(c) => side(c, at),

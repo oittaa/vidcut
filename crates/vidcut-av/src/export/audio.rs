@@ -1893,10 +1893,14 @@ impl Lane {
                 let fade = self.declick.min(len / 2).max(1);
                 let before = self.piece.checked_sub(1).map(|i| &self.pieces[i]);
                 let after = self.pieces.get(self.piece + 1);
+                let continued_in = !s.opens && matches!(before, Some(AudioPiece::Submix(_)));
+                let continued_out = matches!(after, Some(AudioPiece::Submix(n)) if !n.opens);
                 let fade_in = before.is_some()
+                    && !continued_in
                     && !s.fade.as_ref().is_some_and(|f| f.starts_silent())
                     && !s.edges.iter().any(Fade::starts_silent);
                 let fade_out = after.is_some()
+                    && !continued_out
                     && !s.fade.as_ref().is_some_and(|f| f.ends_silent(len))
                     && !s.edges.iter().any(|f| f.ends_silent(len));
                 for i in 0..take {
@@ -4993,5 +4997,57 @@ mod tests {
         assert_eq!(at(&first, 500), 0.5);
         assert_eq!(at(&first, 1_500), 0.0);
         assert_eq!(at(&after, 500), 0.25);
+    }
+
+    #[test]
+    fn nested_submix_continuation_skips_declick_while_hard_cut_declicks() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("submix_cont.wav");
+        wav(&src, 2, 0.5);
+        let seg = |start_sample: i64, opens: bool| {
+            AudioPiece::Submix(Box::new(vidcut_core::render::Submix {
+                audio: vec![vec![source_slice(&src, 8_000, Vec::new())]],
+                strips: vec![routed(TrackFormat::Stereo, vec![0])],
+                buses: vec![bus(TrackFormat::Stereo, 0.0, false, vec![])],
+                ducking: Vec::new(),
+                bus: 0,
+                channels: 2,
+                lead_samples: 0,
+                start_sample,
+                samples: 2_000,
+                gain_db: 0.0,
+                silent: false,
+                speed: 1.0,
+                elastic_wave: Default::default(),
+                opens,
+                fade: None,
+                edges: Vec::new().into(),
+                keyed: None,
+                isolation: None,
+                pan: 0.0,
+                pan_keyed: None,
+                equalizer: None,
+                leveler: None,
+                compressor: None,
+                noise_reduction: None,
+                reverb: None,
+                plugins: Vec::new().into(),
+            }))
+        };
+        let host_strip = routed(TrackFormat::Stereo, vec![0]);
+        let host_buses = [bus(TrackFormat::Stereo, 0.0, false, vec![])];
+        let mut cont = AudioMix::new(&[vec![seg(0, true), seg(2_000, false)]], RATE, 2, 1);
+        cont.arrange(std::slice::from_ref(&host_strip), &host_buses, 0);
+        let out = cont.read(4_000).unwrap();
+        let r4 = |v: f32| (v * 10_000.0).round() / 10_000.0;
+        assert_eq!((r4(out[1_999 * 2]), r4(out[2_000 * 2])), (0.5, 0.5));
+
+        let mut cut = AudioMix::new(&[vec![seg(0, true), seg(2_000, true)]], RATE, 2, 1);
+        cut.arrange(&[host_strip], &host_buses, 0);
+        let cut_out = cut.read(4_000).unwrap();
+        assert_eq!(
+            (r4(cut_out[1_999 * 2]), r4(cut_out[2_000 * 2])),
+            (0.0104, 0.0104)
+        );
     }
 }

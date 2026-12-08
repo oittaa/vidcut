@@ -413,6 +413,7 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
             pieces,
             timeline_grade,
             grade_from,
+            grade_pace,
             ..
         } => {
             let luts: Vec<String> = piece
@@ -421,7 +422,7 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
                 .map(vidcut_core::cube::stamp)
                 .collect();
             format!(
-                "flat|{}x{}|{:?}|{:?}|{pieces:?}|{timeline_grade:?}|{grade_from}|{luts:?}",
+                "flat|{}x{}|{:?}|{:?}|{pieces:?}|{timeline_grade:?}|{grade_from}|{grade_pace:?}|{luts:?}",
                 plan.width, plan.height, plan.colors, plan.resize_filter
             )
             .into()
@@ -610,6 +611,7 @@ mod tests {
             excluded: false,
             timeline_grade: None,
             grade_from: 0,
+            grade_pace: vidcut_core::render::Pace::default(),
         };
         let mut sharper = plan();
         sharper.resize_filter = ResizeFilter::Sharper;
