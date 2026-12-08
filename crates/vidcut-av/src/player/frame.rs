@@ -145,6 +145,7 @@ pub struct Picture {
 #[derive(Clone)]
 pub(crate) struct Matted {
     pub(crate) media: String,
+    pub(crate) timing: vidcut_core::model::MatteTiming,
     pub(crate) alpha: bool,
     pub(crate) picture: Arc<Picture>,
 }
@@ -281,6 +282,7 @@ impl Picture {
         self.mattes = (mattes.into_iter())
             .map(|m| Matted {
                 media: m.media,
+                timing: m.timing,
                 alpha: m.alpha,
                 picture: Arc::new(Self::new(m.frame, 0, None, None)),
             })

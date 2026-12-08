@@ -5,7 +5,8 @@ use crate::error::{Error, Result};
 use crate::model::{
     AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, FULL_INTENSITY,
     Grade, GradeKey, GradeLink, GradeNode, GradeTool, GradeWindow, HslCurve, KeyInput, KeyMix,
-    KeyOutput, MOST_CURVE_POINTS, MatteNode, Project, Qualifier, SPLIT_OUTPUTS, Track, WindowKind,
+    KeyOutput, MOST_CURVE_POINTS, MatteNode, MatteTiming, MatteTransform, Picture, Project,
+    Qualifier, SPLIT_OUTPUTS, Track, WindowKind,
 };
 use crate::preferences::ColorPrefs;
 use crate::request::{
@@ -304,6 +305,79 @@ impl GradeNodeChange {
             offset: self.mix_offset.unwrap_or(m.offset),
         }
     }
+
+    fn changes_matte(&self) -> bool {
+        let flags = [
+            self.matte_lock,
+            self.matte_loop,
+            self.matte_freeze,
+            self.matte_flip_horizontal,
+            self.matte_flip_vertical,
+        ];
+        let values = [
+            self.matte_pan,
+            self.matte_tilt,
+            self.matte_zoom,
+            self.matte_rotate,
+            self.matte_width,
+            self.matte_height,
+        ];
+        flags.iter().any(Option::is_some)
+            || values.iter().any(Option::is_some)
+            || self.matte_offset.is_some()
+    }
+
+    fn matte_changed(&self, m: &mut MatteNode) {
+        if let Some(v) = self.matte_lock {
+            m.lock = v;
+        }
+        if let Some(v) = self.matte_offset {
+            m.timing.offset = v;
+        }
+        if let Some(v) = self.matte_loop {
+            m.timing.loop_matte = v;
+        }
+        if let Some(v) = self.matte_freeze {
+            m.timing.freeze = v;
+        }
+        if let Some(v) = self.matte_pan {
+            m.transform.pan = v;
+        }
+        if let Some(v) = self.matte_tilt {
+            m.transform.tilt = v;
+        }
+        if let Some(v) = self.matte_zoom {
+            m.transform.zoom = v;
+        }
+        if let Some(v) = self.matte_rotate {
+            m.transform.rotate = v;
+        }
+        if let Some(v) = self.matte_width {
+            m.transform.width = v;
+        }
+        if let Some(v) = self.matte_height {
+            m.transform.height = v;
+        }
+        if let Some(v) = self.matte_flip_horizontal {
+            m.transform.flip_horizontal = v;
+        }
+        if let Some(v) = self.matte_flip_vertical {
+            m.transform.flip_vertical = v;
+        }
+    }
+}
+
+fn matte_checked(m: &MatteNode) -> Result<()> {
+    let t = &m.transform;
+    let (lo, hi) = MatteTransform::SCALE;
+    within(t.zoom, (lo, hi), "matte_zoom")?;
+    within(t.width, (lo, hi), "matte_width")?;
+    within(t.height, (lo, hi), "matte_height")?;
+    let reach = MatteTransform::REACH;
+    within(t.pan, (-reach, reach), "matte_pan")?;
+    within(t.tilt, (-reach, reach), "matte_tilt")?;
+    let turns = Picture::TURNS;
+    within(t.rotate, (-turns, turns), "matte_rotate")
 }
 
 fn within(v: f64, (low, high): (f64, f64), what: &str) -> Result<()> {
@@ -717,7 +791,7 @@ fn checked_depth(g: &Grade, depth: usize) -> Result<()> {
             GradeTool::Matte(_) if !n.inputs.is_empty() => {
                 return Err(Error::invalid(format!("matte node {k} has no input")));
             }
-            GradeTool::Matte(_) => {}
+            GradeTool::Matte(m) => matte_checked(m)?,
             GradeTool::Compound { grade: inner } => {
                 if n.inputs.len() != 1 {
                     return Err(Error::invalid(format!("compound node {k} has one input")));
@@ -1151,10 +1225,11 @@ pub fn set(
         edited(p, one, |g| {
             if let Some((m, label)) = matte {
                 let d = node(g, n)?;
-                if d.tool.matte().is_none() {
+                let GradeTool::Matte(old) = &mut d.tool else {
                     return Err(super::grade_mattes::no_matte(n));
-                }
-                d.tool = GradeTool::Matte(m);
+                };
+                old.media = m.media;
+                old.lum = m.lum;
                 d.label = label;
             }
             if keyed {
@@ -1192,7 +1267,7 @@ pub fn set(
 }
 
 fn node_changed(g: &mut Grade, n: u32, change: &GradeNodeChange) -> Result<()> {
-    let d = match change.mixer.is_some() || change.mode.is_some() {
+    let d = match change.mixer.is_some() || change.mode.is_some() || change.changes_matte() {
         true => unlocked(g, n)?,
         false => node(g, n)?,
     };
@@ -1219,6 +1294,12 @@ fn node_changed(g: &mut Grade, n: u32, change: &GradeNodeChange) -> Result<()> {
     if let Some(lum) = change.lum {
         match &mut d.tool {
             GradeTool::Matte(m) => m.lum = lum,
+            _ => return Err(super::grade_mattes::no_matte(n)),
+        }
+    }
+    if change.changes_matte() {
+        match &mut d.tool {
+            GradeTool::Matte(m) => change.matte_changed(m),
             _ => return Err(super::grade_mattes::no_matte(n)),
         }
     }
@@ -1316,6 +1397,15 @@ fn cleared(
             d.change_mix_at(frame, i, |_| KeyMix::default());
         }
         d.change_key_output_at(frame, |_| KeyOutput::default());
+        return Ok(());
+    }
+    if g.node(n).is_some_and(|d| d.tool.matte().is_some()) && resets(GradePalette::Key) {
+        let d = unlocked(g, n)?;
+        if let GradeTool::Matte(m) = &mut d.tool {
+            m.lock = true;
+            m.timing = MatteTiming::default();
+            m.transform = MatteTransform::default();
+        }
         return Ok(());
     }
     if resets(GradePalette::Primaries) {
@@ -2847,5 +2937,264 @@ mod tests {
             (q.chroma_softness, q.luma_low_soft_3d, q.luma_high_soft_3d),
             (0.0, 0.0, 0.0)
         );
+    }
+
+    #[test]
+    fn matte_timing_frame_at_covers_offset_loop_and_freeze() {
+        use crate::model::MatteTiming;
+
+        let plain = MatteTiming::default();
+        assert_eq!(
+            [0, 9, 10, -1].map(|s| plain.frame_at(s, 10)),
+            [Some(0), Some(9), Some(0), Some(9)]
+        );
+        let frozen_no_loop = |offset| MatteTiming {
+            offset,
+            loop_matte: false,
+            freeze: true,
+        };
+        assert_eq!(
+            [3, 9, 10, -2].map(|o| frozen_no_loop(o).frame_at(7, 10)),
+            [Some(3), Some(9), None, None]
+        );
+        let frozen_loop = MatteTiming {
+            offset: 13,
+            loop_matte: true,
+            freeze: true,
+        };
+        assert_eq!(frozen_loop.frame_at(0, 10), Some(3));
+        let shifted_no_loop = MatteTiming {
+            offset: 5,
+            loop_matte: false,
+            freeze: false,
+        };
+        assert_eq!(
+            [0, 4, 5].map(|s| shifted_no_loop.frame_at(s, 10)),
+            [Some(5), Some(9), None]
+        );
+        let back_no_loop = MatteTiming {
+            offset: -3,
+            loop_matte: false,
+            freeze: false,
+        };
+        assert_eq!(
+            [0, 2, 3].map(|s| back_no_loop.frame_at(s, 10)),
+            [None, None, Some(0)]
+        );
+    }
+
+    fn matte_key_fixture() -> (
+        crate::test_support::Fixture,
+        String,
+        String,
+        u32,
+        crate::model::MatteTiming,
+        crate::model::MatteTransform,
+    ) {
+        use crate::model::{MatteTiming, MatteTransform};
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let a = f.append("m1", 0, 30);
+        let b = f.append("m1", 30, 60);
+        let fps = crate::time::Rational::new(25, 1).unwrap();
+        f.env = f.env.with(
+            "/media/tm.mp4",
+            crate::test_support::media_info(4.0, fps, false),
+        );
+        f.ok(json!({
+            "method": "media.add",
+            "params": { "paths": ["/media/tm.mp4"], "matte": {} }
+        }));
+        let n = f
+            .ok(json!({ "method": "grade.add", "params": { "clip": a, "add": "matte", "matte": "m1" } }))
+            .result["node"]
+            .as_u64()
+            .unwrap() as u32;
+        f.ok(json!({
+            "method": "grade.set",
+            "params": {
+                "clips": a,
+                "node": n,
+                "matte_lock": false,
+                "matte_offset": 5,
+                "matte_loop": false,
+                "matte_freeze": true,
+                "matte_pan": 300.0,
+                "matte_tilt": -100.0,
+                "matte_zoom": 2.0,
+                "matte_rotate": 90.0,
+                "matte_width": 1.5,
+                "matte_height": 0.5,
+                "matte_flip_horizontal": true,
+                "matte_flip_vertical": true
+            }
+        }));
+        let timing = MatteTiming {
+            offset: 5,
+            loop_matte: false,
+            freeze: true,
+        };
+        let tr = MatteTransform {
+            pan: 300.0,
+            tilt: -100.0,
+            zoom: 2.0,
+            rotate: 90.0,
+            width: 1.5,
+            height: 0.5,
+            flip_horizontal: true,
+            flip_vertical: true,
+        };
+        (f, a, b, n, timing, tr)
+    }
+
+    #[test]
+    fn select_matte_keeps_key_palette_timing_and_transform() {
+        use serde_json::json;
+
+        let (mut f, a, _, n, want_timing, want_tr) = matte_key_fixture();
+        f.ok(json!({ "method": "grade.set", "params": { "clips": a, "node": n, "matte": "m2" } }));
+        let m = super::whole(f.editor.project(), &a)
+            .unwrap()
+            .unwrap()
+            .node(n)
+            .unwrap()
+            .tool
+            .matte()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            (m.media.as_str(), m.lock, m.timing, m.transform),
+            ("m2", false, want_timing, want_tr)
+        );
+    }
+
+    #[test]
+    fn grade_apply_copies_matte_key_palette_timing_and_transform() {
+        use serde_json::json;
+
+        let (mut f, a, b, n, want_timing, want_tr) = matte_key_fixture();
+        f.ok(json!({ "method": "grade.apply", "params": { "from": a, "clips": b } }));
+        let copied = super::whole(f.editor.project(), &b)
+            .unwrap()
+            .unwrap()
+            .node(n)
+            .unwrap()
+            .tool
+            .matte()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            (
+                copied.media.as_str(),
+                copied.lock,
+                copied.timing,
+                copied.transform
+            ),
+            ("m1", false, want_timing, want_tr)
+        );
+    }
+
+    #[test]
+    fn grade_clear_key_palette_resets_matte_timing_and_transform() {
+        use crate::model::{MatteTiming, MatteTransform};
+        use serde_json::json;
+
+        let (mut f, a, _, n, _, _) = matte_key_fixture();
+        f.ok(json!({ "method": "grade.clear", "params": { "clips": a, "node": n, "palette": "key" } }));
+        let reset = super::whole(f.editor.project(), &a)
+            .unwrap()
+            .unwrap()
+            .node(n)
+            .unwrap()
+            .tool
+            .matte()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            (
+                reset.media.as_str(),
+                reset.lum,
+                reset.lock,
+                reset.timing,
+                reset.transform
+            ),
+            (
+                "m1",
+                true,
+                true,
+                MatteTiming::default(),
+                MatteTransform::default()
+            )
+        );
+    }
+
+    #[test]
+    fn matte_key_set_rejects_non_matte_locked_node_and_out_of_range() {
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let a = f.append("m1", 0, 30);
+        assert_eq!(
+            f.err(json!({ "method": "grade.set", "params": { "clips": a, "node": 1, "matte_lock": false } })).message,
+            "node 1 is not a matte node"
+        );
+        let n = f.ok(json!({ "method": "grade.add", "params": { "clip": a, "add": "matte", "matte": "m1" } })).result["node"]
+            .as_u64()
+            .unwrap() as u32;
+        assert_eq!(
+            f.err(json!({ "method": "grade.set", "params": { "clips": a, "node": n, "matte_zoom": 10.0 } })).message,
+            "matte_zoom must be from 0.25 to 4"
+        );
+        f.ok(json!({ "method": "grade.set", "params": { "clips": a, "node": n, "locked": true } }));
+        assert_eq!(
+            f.err(json!({ "method": "grade.set", "params": { "clips": a, "node": n, "matte_offset": 2 } })).message,
+            format!("node {n} is locked")
+        );
+    }
+
+    #[test]
+    fn mattes_of_dedups_by_media_and_timing() {
+        use crate::model::MatteTiming;
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let a = f.append("m1", 0, 30);
+        let n1 = f.ok(json!({ "method": "grade.add", "params": { "clip": a, "add": "matte", "matte": "m1" } })).result["node"]
+            .as_u64()
+            .unwrap() as u32;
+        let n2 = f.ok(json!({ "method": "grade.add", "params": { "clip": a, "add": "matte", "matte": "m1" } })).result["node"]
+            .as_u64()
+            .unwrap() as u32;
+        let n3 = f.ok(json!({ "method": "grade.add", "params": { "clip": a, "add": "matte", "matte": "m1" } })).result["node"]
+            .as_u64()
+            .unwrap() as u32;
+        f.ok(json!({ "method": "grade.set", "params": { "clips": a, "node": n2, "lum": false } }));
+        f.ok(json!({ "method": "grade.set", "params": { "clips": a, "node": n3, "matte_offset": 4, "matte_freeze": true } }));
+        let g = super::whole(f.editor.project(), &a).unwrap();
+        let files = crate::render::mattes_of(f.editor.project(), g.as_ref());
+        let summary: Vec<(&str, MatteTiming, bool)> = files
+            .iter()
+            .map(|m| (m.media.as_str(), m.timing, m.alpha.is_some()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("m1", MatteTiming::default(), true),
+                (
+                    "m1",
+                    MatteTiming {
+                        offset: 4,
+                        loop_matte: true,
+                        freeze: true,
+                    },
+                    false,
+                ),
+            ]
+        );
+        let _ = n1;
     }
 }

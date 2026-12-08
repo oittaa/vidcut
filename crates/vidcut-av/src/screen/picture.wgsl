@@ -4394,13 +4394,52 @@ fn fs_matte(in: Out) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
     let size = vec2<i32>(textureDimensions(blur_source));
-    let p = h.xy / h.z / matting.size.xy * vec2<f32>(size) - 0.5;
-    let p0 = floor(p);
-    let t = p - p0;
-    let i = vec2<i32>(p0);
-    let top = mix(matte_texel(i, size), matte_texel(i + vec2<i32>(1, 0), size), t.x);
-    let low = mix(matte_texel(i + vec2<i32>(0, 1), size), matte_texel(i + vec2<i32>(1, 1), size), t.x);
-    let c = mix(top, low, t.y);
+    let scale = vec2<f32>(size) / matting.size.xy;
+    let q = h.xy / h.z;
+    let p = q * scale - 0.5;
+    let dq_dx = (vec2<f32>(matting.map0.x, matting.map1.x) - q * matting.map2.x) / h.z;
+    let dq_dy = (vec2<f32>(matting.map0.y, matting.map1.y) - q * matting.map2.y) / h.z;
+    let dp_dx = dq_dx * scale;
+    let dp_dy = dq_dy * scale;
+    let spans = vec2<f32>(
+        length(vec2<f32>(dp_dx.x, dp_dy.x)),
+        length(vec2<f32>(dp_dx.y, dp_dy.y)),
+    );
+    var c = vec4<f32>(0.0);
+    if all(abs(spans - vec2<f32>(1.0)) < vec2<f32>(1e-4))
+        && all(abs(p - round(p)) < vec2<f32>(1e-4))
+    {
+        c = matte_texel(vec2<i32>(round(p)), size);
+    } else {
+        let base = floor(p);
+        let frac = p - base;
+        let i0 = vec2<i32>(base);
+        let shrink = vec2<f32>(1.0) / clamp(spans, vec2<f32>(1.0), vec2<f32>(8.0));
+        var across: array<f32, 16>;
+        var total_across = 0.0;
+        for (var i = 0; i < 16; i++) {
+            across[i] = resize_weight(f32(i - 7) - frac.x, shrink.x);
+            total_across += across[i];
+        }
+        var sum = vec4<f32>(0.0);
+        var total_down = 0.0;
+        for (var j = 0; j < 16; j++) {
+            let wy = resize_weight(f32(j - 7) - frac.y, shrink.y);
+            total_down += wy;
+            if abs(wy) < 1e-6 {
+                continue;
+            }
+            for (var i = 0; i < 16; i++) {
+                let wx = across[i];
+                if abs(wx) < 1e-6 {
+                    continue;
+                }
+                sum += matte_texel(i0 + vec2<i32>(i - 7, j - 7), size) * (wx * wy);
+            }
+        }
+        let denom = total_across * total_down;
+        c = select(vec4<f32>(0.0), sum / denom, abs(denom) > 1e-6);
+    }
     if matting.size.z > 0.5 {
         return vec4<f32>(c.a);
     }
@@ -4861,8 +4900,12 @@ fn fs_key_gray(in: Out) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.position.xy);
     let f = key_graying.flat;
     let k = select(f.x, textureLoad(blur_source, px, 0).r, f.y > 0.5);
-    let a = textureLoad(blur_start, px, 0).a;
-    return vec4<f32>(vec3<f32>(k * a), a);
+    if f.z > 0.5 {
+        let a = textureLoad(blur_start, px, 0).a;
+        return vec4<f32>(vec3<f32>(k * a), a);
+    }
+    let g = clamp(k, 0.0, 1.0);
+    return vec4<f32>(vec3<f32>(g), 1.0);
 }
 
 struct KeyAlphaing {

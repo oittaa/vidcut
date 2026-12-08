@@ -2389,12 +2389,18 @@ impl Screen {
             .enumerate()
             .map(|(i, (&(picture, level, ..), slot))| {
                 if adj[i] {
-                    blurred.drop_layer(i);
                     let chain = placed.get(i).expect("adjustment layer has placement");
+                    let needs_shot =
+                        shot_clip.is_some_and(|id| chain.first().is_some_and(|p| p.clip == id));
                     let mut placing = Placing::whole(chain, frame);
                     placing.effects.clear();
                     let worked = chain[0].for_effects();
                     let effects = Placing::whole(std::slice::from_ref(&*worked), frame).effects;
+                    let keep_mattes = !effects.is_empty() || needs_shot;
+                    if keep_mattes {
+                        blurred.mattes(gpu, i, picture.mattes(), &mut encoder);
+                    }
+                    blurred.drop_layer(i, keep_mattes);
                     let factor = level.unwrap_or(1.0) * placing.level.opacity;
                     placing.level.opacity = 1.0;
                     let mode = placing.mode.code();
@@ -2457,13 +2463,13 @@ impl Screen {
                 });
                 let allow_inline = !blurs && !needs_shot;
                 let bind = slot.prepare(gpu, picture, size, how, allow_inline, &mut encoder);
-                if blurs {
+                if blurs || needs_shot {
                     blurred.mattes(gpu, i, picture.mattes(), &mut encoder);
                 }
                 let shown = [1.0, factor, f64::from(mode), adds];
                 let bind = match (blurs, made) {
                     (false, _) => {
-                        blurred.drop_layer(i);
+                        blurred.drop_layer(i, needs_shot);
                         bind
                     }
                     (true, Some((p, _))) => {
@@ -6921,6 +6927,449 @@ mod tests {
                 want[1]
             );
         }
+    }
+
+    fn rgba32_frame(
+        w: u32,
+        h: u32,
+        pixel: impl Fn(u32, u32) -> [f32; 4],
+    ) -> crate::ffmpeg::frame::Video {
+        use crate::ffmpeg::format::Pixel;
+        use crate::ffmpeg::util::color;
+
+        let mut f = crate::ffmpeg::frame::Video::new(Pixel::RGBAF32LE, w, h);
+        f.set_color_primaries(color::Primaries::BT709);
+        f.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
+        f.set_color_space(color::Space::RGB);
+        f.set_color_range(color::Range::JPEG);
+        let stride = f.stride(0);
+        let data = f.data_mut(0);
+        for y in 0..h {
+            let row = &mut data[y as usize * stride..y as usize * stride + w as usize * 16];
+            for x in 0..w {
+                let c = pixel(x, y);
+                for (ch, v) in c.into_iter().enumerate() {
+                    let off = x as usize * 16 + ch * 4;
+                    row[off..off + 4].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        f
+    }
+
+    fn render_matte(
+        on: &super::Offscreen,
+        (w, h): (u32, u32),
+        matte: vidcut_core::model::MatteNode,
+        matte_frame: Option<crate::ffmpeg::frame::Video>,
+        edit_pan_px: f64,
+        direct_rgb: bool,
+    ) -> crate::ffmpeg::frame::Video {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{
+            AlphaOutput, Grade, GradeLink, GradeNode, GradeTool, TimelineSpace,
+        };
+
+        let mut g = Grade::usual([f64::from(w), f64::from(h)]);
+        let timing = matte.timing;
+        let alpha = !matte.lum;
+        g.nodes.push(GradeNode::mixer(
+            GradeTool::Matte(matte),
+            Vec::new(),
+            [0.0, 1.0],
+        ));
+        if direct_rgb {
+            g.output = Some(GradeLink::picture(2));
+        } else {
+            g.alpha = Some(AlphaOutput {
+                link: Some(GradeLink::key(2)),
+            });
+        }
+        let mut item = placed_with_grade(Some(g));
+        item.picture.position =
+            (edit_pan_px != 0.0).then_some([0.5 + edit_pan_px / f64::from(w), 0.5]);
+        let placed = [vec![item]];
+        let mattes: Vec<crate::export::video::MatteFrame> = matte_frame
+            .into_iter()
+            .map(|frame| crate::export::video::MatteFrame {
+                media: "m1".into(),
+                timing,
+                alpha,
+                frame,
+            })
+            .collect();
+        let src = crate::player::Picture::new(
+            rgba32_frame(w, h, |_, _| [1.0, 1.0, 1.0, 1.0]),
+            0,
+            None,
+            None,
+        )
+        .with_mattes(mattes);
+        let pic = Arc::new(src);
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded")
+    }
+
+    #[test]
+    #[ignore]
+    fn matte_key_lock_on_follows_edit_and_off_ignores_edit_transform() {
+        use vidcut_core::model::{MatteNode, MatteTransform};
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let (w, h) = (64, 36);
+        let box_frame = || {
+            rgba32_frame(w, h, |x, y| {
+                let v = if (20..36).contains(&x) && (12..24).contains(&y) {
+                    1.0
+                } else {
+                    0.0
+                };
+                [v, v, v, 1.0]
+            })
+        };
+        let mut locked = MatteNode::new("m1".into(), true);
+        locked.lock = true;
+        locked.transform = MatteTransform {
+            pan: 1024.0,
+            zoom: 2.0,
+            ..MatteTransform::default()
+        };
+        let out_locked = render_matte(&on, (w, h), locked, Some(box_frame()), 10.0, false);
+        assert_eq!(read_rgba(&out_locked, 29, 18)[3], 0.0);
+        assert_eq!(read_rgba(&out_locked, 30, 18)[3], 1.0);
+        assert_eq!(read_rgba(&out_locked, 45, 18)[3], 1.0);
+        assert_eq!(read_rgba(&out_locked, 46, 18)[3], 0.0);
+
+        let mut unlocked = MatteNode::new("m1".into(), true);
+        unlocked.lock = false;
+        let out_free = render_matte(&on, (w, h), unlocked, Some(box_frame()), 10.0, false);
+        assert_eq!(read_rgba(&out_free, 19, 18)[3], 0.0);
+        assert_eq!(read_rgba(&out_free, 20, 18)[3], 1.0);
+        assert_eq!(read_rgba(&out_free, 35, 18)[3], 1.0);
+        assert_eq!(read_rgba(&out_free, 36, 18)[3], 0.0);
+    }
+
+    #[test]
+    #[ignore]
+    fn matte_key_unlocked_pan_tilt_zoom_and_clockwise_rotate() {
+        use vidcut_core::model::{MatteNode, MatteTransform};
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let (w, h) = (64, 36);
+        let box_frame = || {
+            rgba32_frame(w, h, |x, y| {
+                let v = if (20..36).contains(&x) && (12..24).contains(&y) {
+                    1.0
+                } else {
+                    0.0
+                };
+                [v, v, v, 1.0]
+            })
+        };
+        let mut shifted = MatteNode::new("m1".into(), true);
+        shifted.lock = false;
+        shifted.transform = MatteTransform {
+            pan: 1024.0,
+            tilt: 1024.0,
+            ..MatteTransform::default()
+        };
+        let out_shift = render_matte(&on, (w, h), shifted, Some(box_frame()), 0.0, false);
+        assert_eq!(read_rgba(&out_shift, 35, 9)[3], 0.0);
+        assert_eq!(read_rgba(&out_shift, 36, 9)[3], 1.0);
+        assert_eq!(read_rgba(&out_shift, 51, 9)[3], 1.0);
+        assert_eq!(read_rgba(&out_shift, 52, 9)[3], 0.0);
+        assert_eq!(read_rgba(&out_shift, 44, 2)[3], 0.0);
+        assert_eq!(read_rgba(&out_shift, 44, 3)[3], 1.0);
+        assert_eq!(read_rgba(&out_shift, 44, 14)[3], 1.0);
+        assert_eq!(read_rgba(&out_shift, 44, 15)[3], 0.0);
+
+        let mut zoomed = MatteNode::new("m1".into(), true);
+        zoomed.lock = false;
+        zoomed.transform = MatteTransform {
+            zoom: 2.0,
+            ..MatteTransform::default()
+        };
+        let out_zoom = render_matte(&on, (w, h), zoomed, Some(box_frame()), 0.0, false);
+        assert!(read_rgba(&out_zoom, 10, 18)[3] > 0.9);
+        assert!(read_rgba(&out_zoom, 38, 18)[3] > 0.9);
+        assert!(read_rgba(&out_zoom, 4, 18)[3] < 0.05);
+
+        let ramp = rgba32_frame(36, 36, |x, _| {
+            let v = (x as f32 + 0.5) / 36.0;
+            [v, v, v, 1.0]
+        });
+        let mut rotated = MatteNode::new("m1".into(), true);
+        rotated.lock = false;
+        rotated.transform = MatteTransform {
+            rotate: 90.0,
+            ..MatteTransform::default()
+        };
+        let out_rot = render_matte(&on, (36, 36), rotated, Some(ramp), 0.0, false);
+        assert!((read_rgba(&out_rot, 18, 4)[3] - 4.5 / 36.0).abs() < 0.03);
+        assert!((read_rgba(&out_rot, 18, 31)[3] - 31.5 / 36.0).abs() < 0.03);
+    }
+
+    #[test]
+    #[ignore]
+    fn matte_key_fractional_pan_resamples_with_ringing() {
+        use vidcut_core::model::{MatteNode, MatteTransform};
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let (w, h) = (64, 36);
+        let box_frame = rgba32_frame(w, h, |x, y| {
+            let v = if (20..36).contains(&x) && (12..24).contains(&y) {
+                1.0
+            } else {
+                0.0
+            };
+            [v, v, v, 1.0]
+        });
+        let mut frac = MatteNode::new("m1".into(), true);
+        frac.lock = false;
+        frac.transform = MatteTransform {
+            pan: 32.0,
+            ..MatteTransform::default()
+        };
+        let out = render_matte(&on, (w, h), frac, Some(box_frame), 0.0, true);
+        let outside: Vec<f32> = (14..20).map(|x| read_rgba(&out, x, 18)[0]).collect();
+        let inside: Vec<f32> = (21..26).map(|x| read_rgba(&out, x, 18)[0]).collect();
+        assert!(
+            outside.iter().any(|&v| v < -0.01),
+            "no undershoot: {outside:?}"
+        );
+        assert!(inside.iter().any(|&v| v > 1.01), "no overshoot: {inside:?}");
+    }
+
+    fn read_atlas_pixel(gpu: &super::Gpu, texture: &wgpu::Texture, x: u32, y: u32) -> [f32; 4] {
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        let bpr = 256u32;
+        let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(bpr),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bpr),
+                    rows_per_image: Some(1),
+                },
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        gpu.queue.submit([enc.finish()]);
+        let slice = buf.slice(..16);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().unwrap().unwrap();
+        let data = slice.get_mapped_range().unwrap();
+        let out: [f32; 4] = std::array::from_fn(|i| {
+            f32::from_le_bytes(data[i * 4..(i + 1) * 4].try_into().unwrap())
+        });
+        drop(data);
+        buf.unmap();
+        out
+    }
+
+    #[test]
+    #[ignore]
+    fn matte_key_tapped_renders_grayscale_alpha_and_black_when_missing() {
+        use vidcut_core::model::{Grade, GradeNode, GradeTool, MatteNode, TimelineSpace};
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let (w, h) = (64, 36);
+        let mut g = Grade::usual([f64::from(w), f64::from(h)]);
+        for (id, lum, col) in [
+            ("lum_red", true, 0.0),
+            ("alpha_only", false, 1.0),
+            ("missing", true, 2.0),
+        ] {
+            g.nodes.push(GradeNode::mixer(
+                GradeTool::Matte(MatteNode::new(id.into(), lum)),
+                Vec::new(),
+                [col, 1.0],
+            ));
+        }
+        let graded = vidcut_core::grade::Graded::tapped(&g).unwrap();
+        let own = super::blur::Texture::new(&on.gpu, (w, h));
+        let scratch = [
+            super::blur::Texture::new(&on.gpu, (w, h)),
+            super::blur::Texture::new(&on.gpu, (w, h)),
+        ];
+        let mut spare = super::blur::Spare::default();
+        let mut storage = super::blur::StoragePool::default();
+        let mut blurred = super::blur::Blurred::default();
+        blurred.sized(&on.gpu, (w, h), (w, h), 1);
+        let timing = vidcut_core::model::MatteTiming::default();
+        let mk = |c: [f32; 4]| {
+            Arc::new(crate::player::Picture::new(
+                rgba32_frame(w, h, move |_, _| c),
+                0,
+                None,
+                None,
+            ))
+        };
+        let mattes = [
+            crate::player::Matted {
+                media: "lum_red".into(),
+                timing,
+                alpha: false,
+                picture: mk([1.0, 0.0, 0.0, 1.0]),
+            },
+            crate::player::Matted {
+                media: "alpha_only".into(),
+                timing,
+                alpha: true,
+                picture: mk([1.0, 0.0, 0.0, 0.6]),
+            },
+        ];
+        let atlas = super::Wide::new(&on.gpu, (w * 4, h), TimelineSpace::Sdr);
+        let places = [(0, 0), (w, 0), (w * 2, 0), (w * 3, 0)];
+        let back = vidcut_core::place::frame_back((f64::from(w), f64::from(h)));
+        let mut enc = on.gpu.device.create_command_encoder(&Default::default());
+        blurred.mattes(&on.gpu, 0, &mattes, &mut enc);
+        let room = (&scratch, &mut spare, blurred.layer_mattes(0), &mut storage);
+        let how = (&graded, &back, back, [f64::from(w), f64::from(h)]);
+        super::blur::tapped_into(
+            &on.gpu,
+            &own,
+            room,
+            how,
+            (&atlas.texture, &places),
+            &mut enc,
+        );
+        on.gpu.submit([enc.finish()]);
+        let read = |cell: u32| read_atlas_pixel(&on.gpu, &atlas.texture, cell * w + w / 2, h / 2);
+        let lum = read(1);
+        assert!(
+            (lum[0] - 0.2126).abs() < 1e-3
+                && (lum[0] - lum[1]).abs() < 1e-5
+                && (lum[0] - lum[2]).abs() < 1e-5
+                && (lum[3] - 1.0).abs() < 1e-5,
+            "{lum:?}"
+        );
+        let alp = read(2);
+        assert!(
+            (alp[0] - 0.6).abs() < 1e-3
+                && (alp[0] - alp[1]).abs() < 1e-5
+                && (alp[0] - alp[2]).abs() < 1e-5
+                && (alp[3] - 1.0).abs() < 1e-5,
+            "{alp:?}"
+        );
+        assert_eq!(read(3), [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    #[ignore]
+    fn matte_key_unlinked_matte_thumbnail_renders_via_screen_draw() {
+        use vidcut_core::model::{
+            Grade, GradeNode, GradeTool, MatteNode, MatteTiming, TimelineSpace,
+        };
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let (w, h) = (64, 36);
+        let mut g = Grade::usual([f64::from(w), f64::from(h)]);
+        g.nodes.push(GradeNode::mixer(
+            GradeTool::Matte(MatteNode::new("m1".into(), true)),
+            Vec::new(),
+            [0.0, 1.0],
+        ));
+        let mut item = placed_with_grade(Some(g));
+        item.clip = "c1".into();
+        let placed = [vec![item]];
+        let mattes = vec![crate::export::video::MatteFrame {
+            media: "m1".into(),
+            timing: MatteTiming::default(),
+            alpha: false,
+            frame: rgba32_frame(w, h, |_, _| [1.0, 0.0, 0.0, 1.0]),
+        }];
+        let pic = Arc::new(
+            crate::player::Picture::new(
+                rgba32_frame(w, h, |_, _| [0.0, 0.0, 1.0, 1.0]),
+                0,
+                None,
+                None,
+            )
+            .with_mattes(mattes),
+        );
+        let mut screen = super::Screen::new();
+        screen.set_shots(Some(super::ShotsWanted {
+            of: super::ShotsOf::Clip("c1".into()),
+            height: h,
+            refresh: true,
+        }));
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let shown = screen.shots().expect("shots");
+        let (_, [x, y, cw, ch]) = shown
+            .cells
+            .iter()
+            .copied()
+            .find(|(n, _)| *n == 2)
+            .expect("matte cell");
+        let wide = screen.shots.wide_texture().expect("wide atlas");
+        let px = read_atlas_pixel(&on.gpu, wide, x + cw / 2, y + ch / 2);
+        assert!(
+            (px[0] - 0.2126).abs() < 1e-3
+                && (px[0] - px[1]).abs() < 1e-5
+                && (px[0] - px[2]).abs() < 1e-5
+                && (px[3] - 1.0).abs() < 1e-5,
+            "{px:?}"
+        );
     }
 
     fn render_comp_frame(
