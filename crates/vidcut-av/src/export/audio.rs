@@ -1799,29 +1799,32 @@ struct Inserted {
     settings: Insert,
     rate: u32,
     channels: u16,
+    adc: bool,
     run: Option<Fx>,
 }
 
 impl Inserted {
-    fn new(settings: Insert, rate: u32, channels: u16) -> Self {
+    fn new(settings: Insert, rate: u32, channels: u16, adc: bool) -> Self {
         let run = match &settings {
             Insert::NoiseReduction(n) => {
-                Some(Fx::Denoise(Box::new(Denoiser::new(*n, rate, channels))))
+                let mut d = Denoiser::new(*n, rate, channels);
+                d.set_adc(adc);
+                Some(Fx::Denoise(Box::new(d)))
             }
             Insert::Reverb(r) => {
                 Reverberator::new(*r, rate, channels).map(|r| Fx::Reverb(Box::new(r), Vec::new()))
             }
-            Insert::Plugin(p) => Some(Fx::Plugin(Box::new(HostedPlugin::open(
-                p,
-                rate,
-                channels,
-                PLUGIN_MAX_BLOCK,
-            )))),
+            Insert::Plugin(p) => {
+                let mut h = HostedPlugin::open(p, rate, channels, PLUGIN_MAX_BLOCK);
+                h.set_adc(adc);
+                Some(Fx::Plugin(Box::new(h)))
+            }
         };
         Self {
             settings,
             rate,
             channels,
+            adc,
             run,
         }
     }
@@ -1831,7 +1834,7 @@ impl Inserted {
             p.reset();
             return;
         }
-        *self = Self::new(self.settings.clone(), self.rate, self.channels);
+        *self = Self::new(self.settings.clone(), self.rate, self.channels, self.adc);
     }
 
     fn can_update(&self, next: &Insert) -> bool {
@@ -1854,10 +1857,13 @@ impl Inserted {
             self.settings = next.clone();
             return;
         }
-        *self = Self::new(next.clone(), self.rate, self.channels);
+        *self = Self::new(next.clone(), self.rate, self.channels, self.adc);
     }
 
     fn reads_ahead(&self) -> bool {
+        if !self.adc {
+            return false;
+        }
         match &self.run {
             Some(Fx::Denoise(_)) => true,
             Some(Fx::Plugin(p)) => p.latency_samples() > 0,
@@ -1890,6 +1896,7 @@ struct Mixed {
     fader: Option<Curve>,
     pan_curve: Option<Curve>,
     mute: Option<Curve>,
+    adc: bool,
 }
 
 impl Mixed {
@@ -1908,7 +1915,7 @@ impl Mixed {
             top: 0,
             leveler: bus.leveler.map(|l| Leveler::track(l, rate, channels)),
             inserts: (bus.inserts.iter())
-                .map(|i| Inserted::new(i.clone(), rate, channels))
+                .map(|i| Inserted::new(i.clone(), rate, channels, bus.adc))
                 .collect(),
             dynamics: bus.dynamics.clone().map(|d| {
                 let run = Dynamics::track(&d, rate, channels);
@@ -1930,6 +1937,7 @@ impl Mixed {
             fader: bus.fader.clone(),
             pan_curve: bus.pan_curve.clone(),
             mute: bus.mute.clone(),
+            adc: bus.adc,
         }
     }
 
@@ -1984,6 +1992,7 @@ impl Mixed {
             && self.dynamics.as_ref().map(|d| &d.0) == bus.dynamics.as_ref()
             && self.key.as_ref().map(|k| &k.0) == bus.key.as_ref()
             && self.filter.as_ref().map(Filter::settings) == bus.equalizer.as_ref()
+            && self.adc == bus.adc
     }
 
     fn seek_key(&mut self, sample: i64) {
@@ -2912,6 +2921,7 @@ mod tests {
             fader: None,
             pan_curve: None,
             mute: None,
+            adc: true,
         };
         let mut mix = AudioMix::new(&[vec![piece(&target)]], RATE, 2, 0).bused(&[strip]);
         let out = mix.read(RATE as usize).unwrap();
@@ -2938,6 +2948,7 @@ mod tests {
             fader: None,
             pan_curve: None,
             mute: None,
+            adc: true,
         }
     }
 
@@ -3215,6 +3226,7 @@ mod tests {
                 fader: None,
                 pan_curve: None,
                 mute: None,
+                adc: true,
             };
             let mut dry = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0);
             let dry_out = dry.read(512).unwrap();
@@ -3271,6 +3283,7 @@ mod tests {
             fader: None,
             pan_curve: None,
             mute: None,
+            adc: true,
         };
         let mut mix = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0).bused(&[strip]);
         mix.strips[0].inserts.push(super::Inserted {
@@ -3281,6 +3294,7 @@ mod tests {
             )),
             rate: RATE,
             channels: 2,
+            adc: true,
             run: Some(super::Fx::Plugin(Box::new(
                 crate::plugins::HostedPlugin::test_delay(64, 2),
             ))),
@@ -3295,6 +3309,76 @@ mod tests {
             .unwrap()
             .0;
         assert_eq!(peak_frame, 100);
+    }
+
+    #[test]
+    fn track_insert_plugin_with_adc_off_keeps_plugin_delay_uncompensated() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("impulse_noadc.wav");
+        let data = RATE * 2 * 2;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&RATE.to_le_bytes());
+        b.extend_from_slice(&(RATE * 4).to_le_bytes());
+        b.extend_from_slice(&4u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data.to_le_bytes());
+        for i in 0..RATE {
+            let v: i16 = if i == 100 { 16_384 } else { 0 };
+            b.extend_from_slice(&v.to_le_bytes());
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        std::fs::write(&src, b).unwrap();
+        let strip = Strip {
+            lanes: vec![0],
+            into: None,
+            leveler: None,
+            inserts: Vec::new(),
+            dynamics: None,
+            key: None,
+            equalizer: None,
+            pan: 0.0,
+            law: PanLaw::Stereo,
+            gain_db: 0.0,
+            format: Some(TrackFormat::Stereo),
+            outputs: vec![],
+            sends: vec![],
+            muted: false,
+            fader: None,
+            pan_curve: None,
+            mute: None,
+            adc: false,
+        };
+        let mut mix = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0).bused(&[strip]);
+        let mut plugin = crate::plugins::HostedPlugin::test_delay(64, 2);
+        plugin.set_adc(false);
+        mix.strips[0].inserts.push(super::Inserted {
+            settings: vidcut_core::model::Insert::Plugin(vidcut_core::model::AudioPlugin::new(
+                vidcut_core::model::PluginFormat::Clap,
+                "test.delay",
+                "Delay",
+            )),
+            rate: RATE,
+            channels: 2,
+            adc: false,
+            run: Some(super::Fx::Plugin(Box::new(plugin))),
+        });
+        let out = mix.read(512).unwrap();
+        let peak_frame = out
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1[0].abs().total_cmp(&b.1[0].abs()))
+            .unwrap()
+            .0;
+        assert_eq!(peak_frame, 164);
     }
 
     #[test]
@@ -3322,6 +3406,7 @@ mod tests {
             fader: None,
             pan_curve: None,
             mute: None,
+            adc: true,
         };
         let buses = [bus(TrackFormat::Stereo, 0.0, false, vec![])];
         let strips = [

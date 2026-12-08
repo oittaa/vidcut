@@ -82,6 +82,7 @@ pub struct FakeEnv {
     pub transcripts: HashMap<PathBuf, Arc<crate::transcript::Speech>>,
     pub powergrades: std::sync::Mutex<crate::model::PowerGrades>,
     pub known_voices: std::sync::Mutex<crate::voices::Library>,
+    pub index_layouts: HashMap<String, crate::preferences::IndexColumnLayout>,
 }
 
 pub fn levels(secs: f64, loud: &[(f64, f64)]) -> AudioLevels {
@@ -182,6 +183,10 @@ impl Env for FakeEnv {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone())
+    }
+
+    fn index_layout(&self, name: &str) -> Option<crate::preferences::IndexColumnLayout> {
+        self.index_layouts.get(name).cloned()
     }
 
     fn save_known_voice(

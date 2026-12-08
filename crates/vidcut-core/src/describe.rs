@@ -349,6 +349,7 @@ pub fn describe_at(
             }
         }
         "track.remove" => format!("Remove track {}", d.text("track")),
+        "track.move" => format!("Move track {} to {}", d.text("track"), d.text("to")),
         "track.set" => d.track_set(),
         "bus.add" => format!("Add Bus {}", d.text("format")),
         "bus.set" => d.bus_set(),
@@ -471,6 +472,12 @@ pub fn describe_at(
             "Marker on {} at {}{}",
             d.media("media"),
             d.on_media(project.and_then(|p| p.media(&d.text("media"))), "at"),
+            d.named()
+        ),
+        "markers.add" if d.params["clip"].is_string() => format!(
+            "Marker on {} at {}{}",
+            d.clips("clip"),
+            d.time("at"),
             d.named()
         ),
         "markers.add" => format!("Marker at {}{}", d.time("at"), d.named()),

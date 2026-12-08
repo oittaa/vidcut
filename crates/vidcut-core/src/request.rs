@@ -2346,6 +2346,11 @@ pub enum Request {
         #[serde(default)]
         force: bool,
     },
+    /// Move a track to another track's position of the same kind (`V2` to
+    /// `V1`, `A3` to `A1`, or `S2` to `S1`). Track numbers stay fixed and
+    /// take the moved tracks' clips and settings.
+    #[serde(rename = "track.move")]
+    TrackMove { track: String, to: String },
     /// Track header toggles (lock, mute, video on or off, render cache, Sync Lock, Auto Select, Position Lock),
     /// the color, the track type and the mixer (solo, volume in dB, Voice Isolation, Dialogue Leveler, ducking, Dynamics, equalizer, pan).
     /// Only an audio track takes the sound settings and a type. A subtitle track (`S1`) takes
@@ -2498,6 +2503,13 @@ pub enum Request {
         /// delete with `across` lifts.
         #[serde(default)]
         position_lock: Option<bool>,
+        /// Monitor: show this audio track in the Monitor source list.
+        #[serde(default)]
+        monitor: Option<bool>,
+        /// Automatic Delay Compensation: align latency of this audio track's
+        /// inserts in playback and export.
+        #[serde(default)]
+        adc: Option<bool>,
         /// A subtitle track's cues show in the viewer. Showing one hides the
         /// others.
         #[serde(default)]
@@ -3552,9 +3564,9 @@ pub enum Request {
     },
     /// The Edit Index: a row for each clip and each transition of the
     /// timeline, in the order of their numbers. A clip of the Thumbnail
-    /// timeline has its number there. The other rows count on from the last
-    /// of those numbers, in the order of their Record In. With `out`, the
-    /// rows also go to a .csv file, or to a .txt file with tabs.
+    /// The rows of the Edit Index: clips and transitions ordered by Record In,
+    /// with video tracks before audio tracks. With `out`, the rows also go to
+    /// a .csv file, or to a .txt file with tabs.
     #[serde(rename = "timeline.index")]
     TimelineIndex {
         /// The rows to give. Left out: all.
@@ -3569,16 +3581,69 @@ pub enum Request {
         /// The columns of the file, in their order. Left out: all.
         #[serde(default)]
         columns: Vec<IndexColumn>,
+        /// A saved Edit Index column layout name to use for `out` instead of
+        /// `columns`.
+        #[serde(default)]
+        layout: Option<String>,
         /// Replace `out` when it exists.
         #[serde(default)]
         overwrite: bool,
     },
-    /// The timeline's markers, or with `media` that source clip's.
+    /// Saved Edit Index column layouts and the active layout name.
+    #[serde(rename = "index.layouts.list")]
+    IndexLayoutsList {},
+    /// Save an Edit Index column layout in preferences and make it active.
+    #[serde(rename = "index.layouts.save")]
+    IndexLayoutsSave {
+        name: String,
+        columns: Vec<IndexColumn>,
+        #[serde(default)]
+        widths: Vec<f32>,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Recall a saved Edit Index column layout, or pass null to restore the
+    /// default layout.
+    #[serde(rename = "index.layouts.use")]
+    IndexLayoutsUse {
+        #[serde(default)]
+        name: Option<String>,
+    },
+    /// Delete a saved Edit Index column layout from preferences.
+    #[serde(rename = "index.layouts.delete")]
+    IndexLayoutsDelete { name: String },
+    /// The timeline's markers, or with `media` that source clip's, or with
+    /// `clip` that timeline clip's, or with `all` the Markers Index rows
+    /// combining timeline and clip markers.
     #[serde(rename = "markers.list")]
     MarkersList {
         /// A pool item: its markers, at its source frames.
         #[serde(default)]
         media: Option<String>,
+        /// A timeline clip: its clip and source markers in its shown range.
+        #[serde(default)]
+        clip: Option<String>,
+        /// Include timeline and clip markers as Markers Index rows.
+        #[serde(default)]
+        all: bool,
+        /// Filter markers by color.
+        #[serde(default)]
+        color: Option<String>,
+    },
+    /// Export timeline and clip markers to a PDF Markers Report.
+    #[serde(rename = "markers.export")]
+    MarkersExport {
+        /// Output `.pdf` path.
+        out: PathBuf,
+        /// Only markers of this color. Left out: all colors.
+        #[serde(default)]
+        color: Option<String>,
+        /// Include clip and source markers shown on the timeline. Default on.
+        #[serde(default = "yes")]
+        clips: bool,
+        /// Replace `out` when it exists.
+        #[serde(default)]
+        overwrite: bool,
     },
     #[serde(rename = "markers.add")]
     MarkersAdd {
@@ -3586,6 +3651,10 @@ pub enum Request {
         /// its source frame. Default: the timeline.
         #[serde(default)]
         media: Option<String>,
+        /// A timeline clip: the marker goes on this clip, and `at` is its
+        /// frame on the timeline (or relative to clip start when `0f`).
+        #[serde(default)]
+        clip: Option<String>,
         at: TimeSpec,
         #[serde(default)]
         name: String,
@@ -3593,6 +3662,9 @@ pub enum Request {
         color: Option<String>,
         #[serde(default)]
         note: String,
+        /// Keywords attached to this marker.
+        #[serde(default)]
+        keywords: Vec<String>,
         /// Its length (`25f`, `1s`); one frame by default. The timeline
         /// shows it as a point; OTIO files keep it (spec D40).
         #[serde(default)]
@@ -3600,7 +3672,7 @@ pub enum Request {
     },
     #[serde(rename = "markers.move")]
     MarkersMove { marker: String, to: TimeSpec },
-    /// Change a marker's name, color, note or length (M on a marker).
+    /// Change a marker's name, color, note, keywords or length (M on a marker).
     #[serde(rename = "markers.set")]
     MarkersSet {
         marker: String,
@@ -3610,6 +3682,8 @@ pub enum Request {
         color: Option<String>,
         #[serde(default)]
         note: Option<String>,
+        #[serde(default)]
+        keywords: Option<Vec<String>>,
         /// Its length (`25f`, `1s`).
         #[serde(default)]
         duration: Option<TimeSpec>,
@@ -10533,6 +10607,12 @@ pub enum IndexFilter {
     Video,
     /// The clips and the transitions of the audio tracks.
     Audio,
+    /// The clips whose media has a flag of this color. Left out: a flag of
+    /// any color.
+    Flags {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+    },
     /// The clips with a marker of this color in the part of their media
     /// that they show. Left out: a marker of any color.
     Markers {
@@ -10596,10 +10676,12 @@ pub enum IndexColumn {
     /// The notes of the markers in the clip: those of its media, then
     /// those of the timeline.
     Notes,
+    /// The keywords of the markers in the clip.
+    MarkerKeywords,
 }
 
 impl IndexColumn {
-    pub const ALL: [IndexColumn; 18] = [
+    pub const ALL: [IndexColumn; 19] = [
         IndexColumn::Number,
         IndexColumn::Track,
         IndexColumn::Kind,
@@ -10618,6 +10700,7 @@ impl IndexColumn {
         IndexColumn::Resolution,
         IndexColumn::Color,
         IndexColumn::Notes,
+        IndexColumn::MarkerKeywords,
     ];
 
     pub fn title(self) -> &'static str {
@@ -10640,6 +10723,7 @@ impl IndexColumn {
             IndexColumn::Resolution => "Resolution",
             IndexColumn::Color => "Color",
             IndexColumn::Notes => "Notes",
+            IndexColumn::MarkerKeywords => "Marker Keywords",
         }
     }
 }
@@ -13686,6 +13770,10 @@ impl Request {
                 | Self::KeysDelete { .. }
                 | Self::KeysExport { .. }
                 | Self::KeysImport { .. }
+                | Self::IndexLayoutsList {}
+                | Self::IndexLayoutsSave { .. }
+                | Self::IndexLayoutsUse { .. }
+                | Self::IndexLayoutsDelete { .. }
                 | Self::ServicesSetKey { .. }
                 | Self::ServicesRemoveKey { .. }
                 | Self::CacheList {}
@@ -13734,7 +13822,12 @@ impl Request {
                     | Self::ColorGroupGet {}
                     | Self::GalleryMemoryList {}
                     | Self::MarkersList { .. }
+                    | Self::MarkersExport { .. }
                     | Self::TimelineIndex { .. }
+                    | Self::IndexLayoutsList {}
+                    | Self::IndexLayoutsSave { .. }
+                    | Self::IndexLayoutsUse { .. }
+                    | Self::IndexLayoutsDelete { .. }
                     | Self::SubtitlesList { .. }
                     | Self::TitlesList { .. }
                     | Self::GeneratorsList { .. }
@@ -13832,6 +13925,7 @@ impl Request {
             | Self::SubtitlesExport { out: path, .. } => vec![path],
             Self::SubtitlesImport { path, .. } => path.iter_mut().collect(),
             Self::TimelineIndex { out, .. } => out.iter_mut().collect(),
+            Self::MarkersExport { out, .. } => vec![out],
             Self::CacheClear { projects } => projects.iter_mut().collect(),
             Self::SubtitlesTranscribe {
                 model_file,

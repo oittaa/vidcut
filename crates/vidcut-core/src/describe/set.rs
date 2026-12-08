@@ -797,6 +797,8 @@ impl Words<'_> {
                     "effects_in": t.effects_in,
                     "inserts": t.inserts,
                     "automation_armed": t.automation_armed,
+                    "monitor": t.monitor,
+                    "adc": t.adc,
                 })),
                 (None, Some(t)) => Some(json!({
                     "locked": t.locked,
@@ -852,6 +854,8 @@ impl Words<'_> {
         s.put("automation_armed", "Automation Arm", &raw, |t| {
             t["automation_armed"].clone()
         });
+        s.put("monitor", "Monitor", &raw, |t| t["monitor"].clone());
+        s.put("adc", "ADC", &raw, |t| t["adc"].clone());
         s.put("shown", "Show", &raw, |t| t["shown"].clone());
         s.put("destination", "Destination", &raw, |t| {
             t["destination"].clone()
@@ -1048,6 +1052,7 @@ impl Words<'_> {
         s.put("name", "Name", &text, |m| json!(m.name));
         s.put("color", "Color", &raw, |m| json!(m.color));
         s.put("note", "Note", &text, |m| json!(m.note));
+        s.put("keywords", "Keywords", &words, |m| json!(m.keywords));
         if !self.params["duration"].is_null() {
             let length = |v: &Value| match (v.as_i64(), self.project, media) {
                 (Some(n), Some(pr), Some(media)) => pr.clip_timecode(media, n),

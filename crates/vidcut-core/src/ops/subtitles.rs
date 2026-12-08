@@ -76,6 +76,18 @@ pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
     Ok(())
 }
 
+pub fn move_track(p: &mut Project, from: &str, to: &str) -> Result<()> {
+    let fi = index(p, from)?;
+    let ti = index(p, to)?;
+    if fi == ti {
+        return Ok(());
+    }
+    let track = p.subtitles.remove(fi);
+    p.subtitles.insert(ti, track);
+    renumber(p);
+    Ok(())
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TrackProps {
     pub locked: Option<bool>,

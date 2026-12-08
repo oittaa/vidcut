@@ -803,6 +803,12 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
             .unwrap_or_default()
             .disable_thumbnail_refresh,
         bindings: Arc::new(crate::preferences::bindings()),
+        index_layout: crate::preferences::load().ok().and_then(|p| p.index_layout),
+        index_layouts: Arc::new(
+            crate::preferences::load()
+                .map(|p| p.index_layouts)
+                .unwrap_or_default(),
+        ),
         preview_error: config.preview_error.clone(),
         theme: theme.clone(),
         history_preview: None,
@@ -952,6 +958,12 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
             .unwrap_or_default()
             .disable_thumbnail_refresh,
         bindings: Arc::new(crate::preferences::bindings()),
+        index_layout: crate::preferences::load().ok().and_then(|p| p.index_layout),
+        index_layouts: Arc::new(
+            crate::preferences::load()
+                .map(|p| p.index_layouts)
+                .unwrap_or_default(),
+        ),
         masks_making: false,
         after_tracks: Vec::new(),
         masks_failed: Lru::new(),
@@ -1289,6 +1301,9 @@ struct Live {
     show_thumbnails: bool,
     disable_thumbnail_refresh: bool,
     bindings: Arc<vidcut_core::shortcuts::Bindings>,
+    index_layout: Option<String>,
+    index_layouts:
+        Arc<std::collections::BTreeMap<String, vidcut_core::preferences::IndexColumnLayout>>,
     masks_making: bool,
     after_tracks: Vec<(String, Envelope, Job)>,
     masks_failed: Lru<String, (), MASK_FAILS_KEPT>,
@@ -1677,6 +1692,16 @@ impl Live {
                 if *self.bindings != bindings {
                     self.bindings = Arc::new(bindings);
                     changed = true;
+                }
+                if let Ok(loaded) = crate::preferences::load() {
+                    if self.index_layout != loaded.index_layout {
+                        self.index_layout = loaded.index_layout;
+                        changed = true;
+                    }
+                    if *self.index_layouts != loaded.index_layouts {
+                        self.index_layouts = Arc::new(loaded.index_layouts);
+                        changed = true;
+                    }
                 }
                 if self.thumbs_on != thumbs_on() {
                     self.thumbs_on = !self.thumbs_on;
@@ -2070,6 +2095,8 @@ impl Live {
             show_thumbnails: self.show_thumbnails,
             disable_thumbnail_refresh: self.disable_thumbnail_refresh,
             bindings: self.bindings.clone(),
+            index_layout: self.index_layout.clone(),
+            index_layouts: self.index_layouts.clone(),
             preview_error: self.preview_error.clone(),
             theme: self.theme.clone(),
             history_preview: self.history_preview.clone(),

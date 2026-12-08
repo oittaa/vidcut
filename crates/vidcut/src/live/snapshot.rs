@@ -335,6 +335,9 @@ pub struct Snapshot {
     pub show_thumbnails: bool,
     pub disable_thumbnail_refresh: bool,
     pub bindings: Arc<vidcut_core::shortcuts::Bindings>,
+    pub index_layout: Option<String>,
+    pub index_layouts:
+        Arc<std::collections::BTreeMap<String, vidcut_core::preferences::IndexColumnLayout>>,
     pub preview_error: Option<String>,
     pub theme: Arc<crate::themes::Theme>,
     pub history_preview: Option<Arc<HistoryPreview>>,
@@ -748,6 +751,7 @@ mod tests {
             camera_raw: None,
             rendered: false,
             grade_modified: None,
+            markers: Vec::new(),
         }
     }
 

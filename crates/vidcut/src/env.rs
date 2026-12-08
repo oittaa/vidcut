@@ -43,6 +43,7 @@ struct Memos {
 #[derive(Clone, Debug, Default)]
 pub struct AvEnv {
     project_dir: Option<PathBuf>,
+    project_name: Option<String>,
     heard_only: bool,
     memos: Arc<Memos>,
     handed: Handed,
@@ -65,6 +66,9 @@ impl AvEnv {
     pub fn for_project(project_file: &Path) -> Self {
         Self {
             project_dir: project_file.parent().map(Path::to_path_buf),
+            project_name: project_file
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned()),
             ..Self::default()
         }
     }
@@ -1009,6 +1013,47 @@ impl Env for AvEnv {
     fn audio_plugins(&self) -> vidcut_core::plugins::PluginCatalog {
         let _ = crate::preferences::load();
         vidcut_av::plugins::catalog()
+    }
+
+    fn index_layout(&self, name: &str) -> Option<vidcut_core::preferences::IndexColumnLayout> {
+        crate::preferences::index_layout(name)
+    }
+
+    fn project_title(&self) -> Option<String> {
+        self.project_name.clone()
+    }
+
+    fn marker_thumbs(
+        &self,
+        p: &vidcut_core::model::Project,
+        rows: &[vidcut_core::ops::index::MarkerRow],
+    ) -> Vec<Option<vidcut_core::ops::markers_pdf::ThumbRgb>> {
+        let fps = p.fps();
+        let mut reader = vidcut_av::export::renderer::FrameReader::default();
+        rows.iter()
+            .map(|r| {
+                let pieces = vidcut_core::render::video_span(p, r.at, r.at + 1).ok()?;
+                let img = pieces.iter().find_map(|piece| {
+                    reader
+                        .rgba(
+                            piece,
+                            fps,
+                            (160, 90),
+                            (vidcut_core::model::TimelineSpace::Sdr, None, None),
+                        )
+                        .ok()
+                })?;
+                let mut rgb = Vec::with_capacity((img.width as usize) * (img.height as usize) * 3);
+                for px in img.rgba.as_chunks::<4>().0 {
+                    rgb.extend_from_slice(&px[..3]);
+                }
+                Some(vidcut_core::ops::markers_pdf::ThumbRgb {
+                    width: img.width,
+                    height: img.height,
+                    rgb,
+                })
+            })
+            .collect()
     }
 
     fn remove_transcript(&self, media: &Media, stream: u32, key: &str) -> Result<()> {

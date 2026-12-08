@@ -42,6 +42,59 @@ pub struct Preferences {
     /// change them.
     #[schemars(with = "BTreeMap<String, Vec<String>>")]
     pub keys: crate::shortcuts::Custom,
+    /// The name of the active Edit Index column layout (`index.layouts.use`).
+    /// Left out for the default layout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index_layout: Option<String>,
+    /// Saved Edit Index column layouts, by name (`index.layouts.*`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub index_layouts: BTreeMap<String, IndexColumnLayout>,
+}
+
+/// A saved column layout of the Edit Index: the shown columns, in order, with
+/// optional pixel widths.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IndexColumnLayout {
+    /// The shown columns, in order from left to right.
+    pub columns: Vec<crate::request::IndexColumn>,
+    /// Optional column widths in pixels, matching `columns`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub widths: Vec<f32>,
+}
+
+impl IndexColumnLayout {
+    pub fn check(&self, name: &str) -> Result<()> {
+        if name.trim().is_empty() {
+            return Err(Error::usage("a column layout needs a name"));
+        }
+        if self.columns.is_empty() {
+            return Err(Error::usage(format!(
+                "column layout {name:?} must show at least one column"
+            )));
+        }
+        for (i, c) in self.columns.iter().enumerate() {
+            if self.columns[..i].contains(c) {
+                return Err(Error::usage(format!(
+                    "column layout {name:?} lists {} twice",
+                    c.title()
+                )));
+            }
+        }
+        if !self.widths.is_empty() && self.widths.len() != self.columns.len() {
+            return Err(Error::usage(format!(
+                "column layout {name:?} widths count must match columns count"
+            )));
+        }
+        for &w in &self.widths {
+            if !w.is_finite() || !(24.0..=2000.0).contains(&w) {
+                return Err(Error::usage(format!(
+                    "column layout {name:?} width {w} must be from 24 to 2000"
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 pub const GLIDE_MOST_MS: u32 = 10_000;
@@ -1659,6 +1712,14 @@ impl Preferences {
                     folder.display()
                 )));
             }
+        }
+        for (name, layout) in &self.index_layouts {
+            layout.check(name)?;
+        }
+        if let Some(active) = &self.index_layout
+            && !self.index_layouts.contains_key(active)
+        {
+            return Err(Error::usage(format!("unknown index_layout {active:?}")));
         }
         Ok(())
     }

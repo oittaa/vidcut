@@ -300,6 +300,8 @@ fn piece(c: &Clip, x: i64, y: i64) -> Clip {
         out.move_head(x - c.start);
     }
     out.duration = y - out.start;
+    let (lo, hi) = out.shown();
+    out.markers.retain(|m| m.at >= lo && m.at < hi);
     cut_sides(&mut out, x > c.start, y < c.end());
     out
 }
@@ -356,12 +358,19 @@ fn flat(p: &mut Project, ti: usize, under: bool) -> (Vec<Clip>, Vec<Clip>) {
         let mut out = piece(&c, x, y);
         if last.as_deref() == Some(c.id.as_str()) {
             out = unlinked(out, p.alloc_clip_id());
+            for k in &mut out.markers {
+                k.id = p.alloc_marker_id();
+            }
         }
         last = Some(c.id.clone());
         heard.push(out);
         for (low, x, y) in below {
             let id = p.alloc_clip_id();
-            lower.push(unlinked(piece(&low, x, y), id));
+            let mut part = unlinked(piece(&low, x, y), id);
+            for k in &mut part.markers {
+                k.id = p.alloc_marker_id();
+            }
+            lower.push(part);
         }
     }
     heard.sort_by_key(|c| c.start);

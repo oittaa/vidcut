@@ -1208,6 +1208,12 @@ fn export_with(
         if t.position_lock {
             meta["position_lock"] = json!(true);
         }
+        if t.monitor {
+            meta["monitor"] = json!(true);
+        }
+        if !t.adc {
+            meta["adc"] = json!(false);
+        }
         let mut sound = json!({ "Locked": t.locked, "SoloOn": t.solo });
         if t.kind == TrackKind::Audio {
             let written = audio_type(t.format);
@@ -1248,6 +1254,10 @@ fn export_with(
                 Some(_) => k.duration.min(b - k.at),
                 None => k.duration,
             };
+            let mut vc = json!({ "marker": k.id, "color": k.color });
+            if !k.keywords.is_empty() {
+                vc["keywords"] = json!(k.keywords);
+            }
             json!({
                 "OTIO_SCHEMA": "Marker.2",
                 "name": k.name,
@@ -1255,7 +1265,7 @@ fn export_with(
                 "color": otio_color(&k.color),
                 "marked_range": range((k.at - a) as f64, length as f64, rate),
                 "metadata": {
-                    VIDCUT: { "marker": k.id, "color": k.color },
+                    VIDCUT: vc,
                     EDITOR: { "Note": k.note },
                 },
             })
@@ -1944,6 +1954,8 @@ pub struct ImportedTrack {
     pub automation: crate::automation::Automation,
     pub automation_armed: bool,
     pub name: Option<String>,
+    pub monitor: bool,
+    pub adc: bool,
 }
 
 impl ImportedTrack {
@@ -2025,6 +2037,8 @@ impl ImportedTrack {
                     .filter(|n| !default_track_name(n))
                     .map(String::from),
             },
+            monitor: audio && meta["monitor"] == json!(true),
+            adc: !audio || meta["adc"].as_bool().unwrap_or(true),
         }
     }
 }
@@ -2045,6 +2059,7 @@ pub struct ImportedMarker {
     pub name: String,
     pub note: String,
     pub color: String,
+    pub keywords: Vec<String>,
     pub id: Option<String>,
 }
 
@@ -2612,12 +2627,14 @@ fn marker(k: &Value, at: i64, fps: Rational) -> ImportedMarker {
         .or(k["metadata"][EDITOR]["Note"].as_str())
         .unwrap_or("");
     let duration = time(&k["marked_range"]["duration"]).map_or(1, |(v, r)| frames(v, r, fps));
+    let keywords: Vec<String> = read_json(&k["metadata"][VIDCUT]["keywords"]).unwrap_or_default();
     ImportedMarker {
         at,
         duration: duration.max(1),
         name: k["name"].as_str().unwrap_or("").to_string(),
         note: note.to_string(),
         color,
+        keywords,
         id: our_str(k, "marker"),
     }
 }
@@ -3053,9 +3070,17 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         .and_then(read_json::<Vec<Bus>>)
         .filter(|b| crate::ops::buses::problem(b).is_none());
     let monitor = (tl["metadata"][VIDCUT]["monitor"].as_str())
-        .filter(|m| match &buses {
-            Some(all) => crate::ops::buses::monitor_problem(all, Some(m)).is_none(),
-            None => crate::ops::buses::monitor_problem(&[Bus::first()], Some(m)).is_none(),
+        .filter(|m| {
+            let is_track = settings
+                .iter()
+                .any(|t| t.id == *m && t.id.starts_with('A') && t.monitor);
+            is_track
+                || match &buses {
+                    Some(all) => crate::ops::buses::monitor_problem(all, &[], Some(m)).is_none(),
+                    None => {
+                        crate::ops::buses::monitor_problem(&[Bus::first()], &[], Some(m)).is_none()
+                    }
+                }
         })
         .map(str::to_string);
     let vcas: Vec<crate::model::Vca> = tl["metadata"][VIDCUT]
