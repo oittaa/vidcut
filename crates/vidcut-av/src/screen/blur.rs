@@ -73,6 +73,8 @@ const GRAIN_ONLY: i32 = 1;
 
 const GRAIN_DETAIL: i32 = 2;
 
+const GRAIN_SKEW: i32 = 4;
+
 const DETAIL_SLOTS: [u32; 2] = [4, 5];
 
 const GRADE_SLOTS: [u32; 2] = [6, 7];
@@ -4380,7 +4382,9 @@ fn grain_bytes(grain: &Graining, effect: &Working, (shift, detailed): ([i32; 2],
     out.extend(float_bytes(&[low, high, near, 0.0]));
     out.extend(float_bytes(&[gr, gg, gb, effect.blend]));
     out.extend(float_bytes(&[ts, tm, th, 0.0]));
-    let flags = i32::from(grain.only) * GRAIN_ONLY + i32::from(detailed) * GRAIN_DETAIL;
+    let flags = i32::from(grain.only) * GRAIN_ONLY
+        + i32::from(detailed) * GRAIN_DETAIL
+        + i32::from(grain.skewed) * GRAIN_SKEW;
     for v in [shift[0], shift[1], grain.mode.code() as i32, flags] {
         out.extend_from_slice(&v.to_le_bytes());
     }
@@ -4904,6 +4908,77 @@ mod tests {
                 [f(&over_on, 0), f(&over_on, 1), f(&over_on, 2)],
             ),
             ([2.0, 0.5, 1.0], [2.0, 0.5, 0.0])
+        );
+    }
+
+    #[test]
+    fn grain_bytes_packs_skew_flag_only_off_center() {
+        use vidcut_core::model::BlendMode;
+        use vidcut_core::place::{GrainTile, Graining, Masks, Work, Working};
+
+        let make = |skewed: bool, only: bool| {
+            let grain = Graining {
+                tile: GrainTile {
+                    ring: 0.16,
+                    width: 0.1,
+                    scale: 1.0,
+                    aspect: 1.0,
+                    seed: 1,
+                },
+                frame: 0,
+                amount: 0.265,
+                saturation: 1.0,
+                curve: [0.0, 1.0, 0.0, 0.0],
+                tails: [1.0, 1.0, 0.09],
+                gains: [1.0; 3],
+                offset: 0.5,
+                softness: 0.0,
+                detail: 0.0,
+                tones: [0.5; 3],
+                opacity: 1.0,
+                mode: BlendMode::Overlay,
+                only,
+                skewed,
+            };
+            let working = Working {
+                work: Work::Grain(Box::new(grain.clone())),
+                blend: 1.0,
+                use_alpha: true,
+                masks: Masks::default(),
+            };
+            let bytes = super::grain_bytes(&grain, &working, ([0, 0], false));
+            i32::from_le_bytes(bytes[92..96].try_into().unwrap())
+        };
+        assert_eq!(
+            (
+                make(false, false),
+                make(false, true),
+                make(true, false),
+                make(true, true)
+            ),
+            (0, 1, 4, 5)
+        );
+    }
+
+    #[test]
+    fn glow_grid_at_wide_spread_covers_mirror_bounds() {
+        use vidcut_core::place::GlowSpread;
+
+        let spread = GlowSpread {
+            across: [1267.2; 3],
+            down: [1267.2; 3],
+            grid: [32, 32],
+        };
+        let grid = super::GlowGrid::of(&spread, (1920, 1080), false);
+        assert_eq!(
+            (
+                grid.step,
+                grid.low,
+                grid.last,
+                grid.nodes,
+                grid.ways().len()
+            ),
+            ([8, 8], [-16, -16], [1904, 1072], [241, 137], 2)
         );
     }
 }

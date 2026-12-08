@@ -252,8 +252,9 @@
     - Color Burn with a glow of 0 or less gives 1 where the picture is 1, and 0 elsewhere.
   - Opacity and Blend give the same result.
   - Invert Effect is `1 − effect(1 − picture)`.
-  - Glow Alone is the glow, and Reflect In Camera is a mirror on a grid `g` of 8 pixels:
+  - Glow Alone is the glow, and Reflect In Camera is a periodic mirror on a grid `g` of 8 pixels:
     - The mirror points are `−g / 2` and the last grid point, from the grid `g × i + g / 2`.
+    - Values past either mirror point fold back and forth between the two mirror points.
     - The grid across and the grid down are separate. Each follows the largest sigma of the three colors in its direction.
     - `g` becomes 16 at a sigma between 595 and 597.5 pixels. It becomes 32 at a sigma between 1190 and 1200.
     - It becomes 64 at a sigma between 2350 and 2400.
@@ -278,6 +279,7 @@
     - Evolution and Seethe move the noise along a third direction. Seethe moves it at each frame from the start of the clip.
     - Each octave has its own scale in that direction.
   - The grid `g` doubles at each doubling of 596.25 pixels of sigma.
+  - Past `g = 16`, Resolve reads its downsampled blur grid with one bilinear sample and drops pixels. vidcut reads every pixel with a tent filter ([gotchas](../gotchas.md#resolves-renders)).
   - With a Zoom, the sigma of Secondary Glow takes the same size of the picture as the first sigma.
   - vidcut takes a Spread up to 10. Its Inspector goes to 3.
   - Source Recovery works on the sum of the glows.
@@ -315,10 +317,12 @@
   - `n` is the noise of a channel. `O` is Offset. Grain Only shows `G = O + n`, which does not depend on the picture.
     - `G` does not stop at 0 or 1. At Grain Strength 1 and Softness 0, it goes from about −0.36 to 1.27.
   - `c` is the picture's color without its alpha, after Detail Loss. `o` is Opacity. For each channel:
-    - `L = 0.5 + o × F(c) × clip((256/255) × n, −O, 1 − O)`.
+    - `dn = clip((256/255) × n + (O − 0.5) / 255, −O, 1 − O)`.
+    - `L = 0.5 + o × F(c) × dn`. `L` does not stop at 0 or 1.
     - The result is `(1 − o) × c + o × f(c, L)`, with `f` the Composite Type. It does not stop at 0 or 1.
+    - This rule holds on each channel of a colored picture as well as gray.
     - Opacity acts twice.
-    - Offset changes the picture only through the clip of `n`.
+    - Offset changes the picture through the shift `(O − 0.5) / 255` and the clip `−O..1 − O`.
     - The clip comes after Softness and after the factor 256/255.
   - `F` is the tones, on the channel's own value: `F(v) = 2 × (s × Ws + m × Wm + h × Wh)`.
     - `s`, `m` and `h` are Shadows, Midtones and Highlights.
@@ -332,15 +336,17 @@
     - `C` and `W` come from Texture, and `K` comes from Grain Size, by tables. `K` also goes with the height of the fitted picture over 1080.
     - The noise is one continuous field, and each pixel is a sample of it.
     - With Softness 0, the size of the frame does not change the standard deviation.
-  - The noise is `T(GS × n0)`, pixel by pixel. `GS` is Grain Strength, and `n0` is the noise of the spectrum `R`.
-    - `n0` has a standard deviation of 0.1986 and a kurtosis of about 3.25. Texture does not change its standard deviation.
-    - `T` is odd. Its slope is 1 up to 0.2902. The slope then falls linearly to 0.5263 at 0.4809, and stays 0.5263 above that.
-    - At Grain Strength 1 and Softness 0, the standard deviation is 0.1919 and the kurtosis is 2.78.
-  - At Saturation 0 the channels are the same. At 1, they are three separate noises, 1.334 times as strong, and their BT.709 luma is the gray noise.
-  - Red, Green and Blue multiply the noise, after Saturation and after `T`. They also multiply the shift that Symmetry makes.
-  - Symmetry works on the noise of each channel, before Softness. It moves the noise down under 0.5 and up over 0.5, and changes its shape.
+  - The noise starts as three separate RGB channels `n0`. Each channel has a standard deviation of 0.2652 (`1.334 × 0.1986`) and a kurtosis of about 3.25.
+    - Texture does not change the standard deviation of `n0`.
+    - At Symmetry 0.5, each channel goes through `T(GS × n0)`, where `GS` is Grain Strength.
+    - `T` is odd and piecewise linear. Its slope is 1 up to 0.5, and 0.5 above 0.5.
+    - At Symmetry other than 0.5, each channel clips `GS × n0` to `−0.5..0.5` and maps it through a Symmetry table.
+    - That table clips its output to `−0.5..0.5` and quantizes it to steps of `1/255`.
+    - Saturation then blends those three channels with their BT.709 luma: `(1 − Saturation) × Y + Saturation × RGB`.
+    - At Grain Strength 1, Saturation 0, Symmetry 0.5 and Softness 0, the standard deviation is 0.1919 and the kurtosis is 2.78.
+    - Red, Green and Blue multiply the noise after Saturation. They also multiply the shift that Symmetry makes.
   - Softness is a Gaussian curve with a sigma of 5 × Softness^1.5 × the height of the frame / 1080. The edge is a half-sample mirror.
-    - It works after `T`, and before the sum with Offset.
+    - It works after the channel gains, and before the sum with Offset.
   - The grain stays in the pixels of the frame. Zoom and Position do not move it.
   - Each frame of a clip has its own pattern, from the clip's first frame. A trim does not change it. Freeze keeps the first frame's pattern.
   - A change of Texture, Grain Size, Grain Aspect Ratio or Animate On Every Refresh gives a new pattern.
