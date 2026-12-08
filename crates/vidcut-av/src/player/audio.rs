@@ -8,7 +8,7 @@ use super::scrub::{Waiting, snippet};
 use super::{AudioSnap, Mode, Shared};
 use crate::error::Result;
 use crate::export::DECLICK_MS;
-use crate::export::audio::AudioMix;
+use crate::export::audio::{AudioMix, Metered, StripMeter};
 use crate::stretch::Stretch;
 
 const SILENT_WAIT: Duration = Duration::from_secs(1);
@@ -27,6 +27,7 @@ struct Piece {
     samples: Vec<f32>,
     mark: Option<(f64, f64)>,
     lanes: Vec<f32>,
+    strips: Vec<StripMeter>,
 }
 
 struct Run {
@@ -43,7 +44,7 @@ struct Run {
     ended: bool,
     taken: std::time::Instant,
     queued: bool,
-    metered: VecDeque<(f64, f64, Vec<f32>)>,
+    metered: VecDeque<(f64, f64, Vec<f32>, Vec<StripMeter>)>,
 }
 
 impl Run {
@@ -350,6 +351,7 @@ impl Producer {
                     samples: rest,
                     mark: None,
                     lanes: piece.lanes.clone(),
+                    strips: piece.strips.clone(),
                 });
             }
         }
@@ -385,6 +387,7 @@ impl Producer {
             frames: (pushed / channels.max(1)) as u64,
             mix,
             lanes: std::mem::take(&mut piece.lanes),
+            strips: std::mem::take(&mut piece.strips),
         });
         debug_assert_eq!(pushed, piece.samples.len(), "no room for a chunk");
         if !run.queued {
@@ -412,14 +415,18 @@ impl Producer {
         let channels = usize::from(self.mix.channels()).max(1);
         let chunk = ((CHUNK_SECS * rate).round() as usize).max(1);
         let mut failed = None;
-        let mut read = |mix: &mut AudioMix, n: usize| -> Vec<(Vec<f32>, Vec<f32>)> {
+        let mut read = |mix: &mut AudioMix, n: usize| -> Vec<Metered> {
             (0..n)
                 .step_by(chunk)
                 .map(|i| {
                     let m = chunk.min(n - i);
                     mix.read_metered(m).unwrap_or_else(|e| {
                         failed = Some(e);
-                        (vec![0.0; m * channels], Vec::new())
+                        Metered {
+                            samples: vec![0.0; m * channels],
+                            lanes: Vec::new(),
+                            strips: Vec::new(),
+                        }
                     })
                 })
                 .collect()
@@ -448,9 +455,9 @@ impl Producer {
                 .min(end(run.cursor, run.fed) - run.cursor);
             if n > 0 {
                 let mut at = run.fed as f64;
-                for (s, lanes) in read(&mut self.mix, n as usize) {
-                    let frames = (s.len() / channels) as f64;
-                    parts.push((at, s, lanes));
+                for m in read(&mut self.mix, n as usize) {
+                    let frames = (m.samples.len() / channels) as f64;
+                    parts.push((at, m.samples, m.lanes, m.strips));
                     at += frames;
                 }
                 run.cursor += n;
@@ -478,10 +485,10 @@ impl Producer {
                 self.mix.seek(lo);
                 let n = (run.cursor + 1 - lo) as usize;
                 let mut end = (run.fed + run.cursor - lo + 1) as f64;
-                for (mut s, lanes) in read(&mut self.mix, n) {
-                    reverse(&mut s, channels);
-                    end -= (s.len() / channels) as f64;
-                    parts.push((end, s, lanes));
+                for mut m in read(&mut self.mix, n) {
+                    reverse(&mut m.samples, channels);
+                    end -= (m.samples.len() / channels) as f64;
+                    parts.push((end, m.samples, m.lanes, m.strips));
                 }
                 parts.reverse();
                 run.fed += run.cursor + 1 - lo;
@@ -491,17 +498,18 @@ impl Producer {
         let exhausted = parts.is_empty();
         match run.stretch.as_mut() {
             None => run.pending.extend(parts.into_iter().enumerate().map(
-                |(i, (at, samples, lanes))| Piece {
+                |(i, (at, samples, lanes, strips))| Piece {
                     samples,
                     mark: (wrapped && i == 0).then_some((at, 1.0)),
                     lanes,
+                    strips,
                 },
             )),
             Some(stretch) => {
                 let mut blocks = Vec::new();
-                for (at, s, lanes) in parts {
+                for (at, s, lanes, strips) in parts {
                     let frames = (s.len() / channels) as f64;
-                    run.metered.push_back((at, at + frames, lanes));
+                    run.metered.push_back((at, at + frames, lanes, strips));
                     blocks.extend(stretch.push(&s));
                 }
                 if exhausted {
@@ -510,7 +518,7 @@ impl Producer {
                 for b in blocks {
                     let frames = b.samples.len() / channels;
                     let to = b.at + frames as f64 * b.rate;
-                    let lanes = peaks_over(&run.metered, b.at, to);
+                    let (lanes, strips) = peaks_over(&run.metered, b.at, to);
                     while run.metered.front().is_some_and(|m| m.1 <= b.at) {
                         run.metered.pop_front();
                     }
@@ -527,6 +535,7 @@ impl Producer {
                             samples,
                             mark: Some((b.at, b.rate)),
                             lanes: lanes.clone(),
+                            strips: strips.clone(),
                         });
                         samples = rest;
                     }
@@ -535,6 +544,7 @@ impl Producer {
                         samples,
                         mark: Some((at, b.rate)),
                         lanes,
+                        strips,
                     });
                 }
             }
@@ -546,9 +556,14 @@ impl Producer {
     }
 }
 
-fn peaks_over(metered: &VecDeque<(f64, f64, Vec<f32>)>, from: f64, to: f64) -> Vec<f32> {
+fn peaks_over(
+    metered: &VecDeque<(f64, f64, Vec<f32>, Vec<StripMeter>)>,
+    from: f64,
+    to: f64,
+) -> (Vec<f32>, Vec<StripMeter>) {
     let mut out: Vec<f32> = Vec::new();
-    for (a, b, peaks) in metered {
+    let mut strips: Vec<StripMeter> = Vec::new();
+    for (a, b, peaks, sm) in metered {
         if *b > from && *a < to {
             if out.len() < peaks.len() {
                 out.resize(peaks.len(), 0.0);
@@ -556,9 +571,15 @@ fn peaks_over(metered: &VecDeque<(f64, f64, Vec<f32>)>, from: f64, to: f64) -> V
             for (o, p) in out.iter_mut().zip(peaks) {
                 *o = o.max(*p);
             }
+            for m in sm {
+                match strips.iter_mut().find(|s| s.id == m.id) {
+                    Some(slot) => slot.merge(m),
+                    None => strips.push(m.clone()),
+                }
+            }
         }
     }
-    out
+    (out, strips)
 }
 
 fn reverse(samples: &mut [f32], channels: usize) {
@@ -585,11 +606,11 @@ mod tests {
     #[test]
     fn a_block_takes_the_peaks_of_the_chunks_it_overlaps() {
         let metered = [
-            (0.0, 10.0, vec![0.1, 0.2]),
-            (10.0, 20.0, vec![0.5, 0.1]),
-            (20.0, 30.0, vec![0.9, 0.9]),
+            (0.0, 10.0, vec![0.1, 0.2], Vec::new()),
+            (10.0, 20.0, vec![0.5, 0.1], Vec::new()),
+            (20.0, 30.0, vec![0.9, 0.9], Vec::new()),
         ]
         .into();
-        assert_eq!(peaks_over(&metered, 5.0, 12.0), vec![0.5, 0.2]);
+        assert_eq!(peaks_over(&metered, 5.0, 12.0).0, vec![0.5, 0.2]);
     }
 }

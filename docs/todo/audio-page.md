@@ -12,9 +12,8 @@
 - Audio track layers: measure which pieces keep their link after Flatten, on more timelines.
 - Audio track layers: the Inspector of a clip on an upper layer, and the lock hatching of a track that shows its layers.
 - Paste on the Audio page: the clips go in at the playhead, plus their distance from the playhead at the copy.
-- Effect inserts: the Effects Order menu of a strip. Its orders: FX DY EQ (the default), FX EQ DY, DY EQ FX, DY FX EQ, EQ DY FX, EQ FX DY.
 - Effect inserts: Paste to Selected in the right-click menu of the name of a Mixer strip.
-- Effect inserts: the other effects of the "+" menu, the inserts of a bus and the Path Settings window.
+- Effect inserts: the other effects of the "+" menu.
 - Effect inserts: Copy and Paste in the Options menu of an effect window.
 - The Inspector of an audio track, with the Dialogue Leveler of the track.
 - The Bus Assign window, and the Bus Outputs of a track header on the Audio page.
@@ -51,12 +50,9 @@
 - Render one track per channel, and MXF OP-Atom and MXF OP1A exports.
 - The Channels field of Individual Clips in place of the Output Tracks.
 - The Output Tracks of the Export page after a switch of the timeline. Measure why one row kept Bus 2 and others became Bus 1.
-- The Dynamics of a bus: a Compressor with a track or a bus as the Sidechain Source, and a Limiter.
 - Measure Make Up with each module off on two more timelines. vidcut applies it.
 - Listen of the Sidechain: the bus Listen, the Bus Send of the track and the monitor source Sidechain. The render does not change.
 - The Sidechain of a track inside a compound clip. vidcut turns it off.
-- The Sidechain meter of the Dynamics window.
-- User presets of the Dynamics window: save, load and delete.
 - Automation recording: measure where Event ends its hold, the length of the Return ramp, and the end of the Snap glide on a moving line.
 - Automation recording: measure Trim on a strip that is not armed, the Mute in Trim, and On Stop in Trim.
 - Automation recording: measure the defaults of the Mode, Touch and On Stop, and whether the project or the user keeps them.

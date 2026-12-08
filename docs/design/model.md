@@ -223,13 +223,16 @@ Timelines (spec §3):
   - `Track::in_mix` takes the `VcaLevel` of the track. Thus the mute and the solo of a VCA act as the mute and the solo of each member.
   - While a compound clip is open, `Project::vcas` is empty, and `Project::vcas_mut` refuses. A track inside a compound clip has no VCA.
   - An OTIO file carries the VCAs in the `vidcut` metadata of its timeline, and `Track::vca` in the metadata of each track.
-- `Track::inserts` holds the effects on the Mixer strip of an audio track (`Insert`), in the order that they run.
+- `Track::inserts` and `Bus::inserts` hold the effects on the Mixer strip (`Insert`), in the order that they run.
   - An `Insert` is Noise Reduction, the Reverb, or an `AudioPlugin` (`PluginFormat`: VST3, AU or CLAP). Its own `on` is its switch.
-  - `ops::inserts` adds, changes, removes and moves them. It refuses more than `INSERTS_MOST` and a Reverb that is on, on a track of more than `MOST_CHANNELS` channels.
+  - `ops::inserts` adds, changes, removes and moves them on tracks and buses. It refuses more than `INSERTS_MOST` and a Reverb above `MOST_CHANNELS` channels.
+  - `ops::inserts::moved` refuses moving or copying an insert between a track and a bus.
   - `ClipAudio::plugins` holds the audio plugins on a clip (`AudioPlugin`). `ops::plugins` adds, changes, resets, removes and moves them, up to `CLIP_PLUGINS_MOST`.
   - `PluginCatalog` caches scanned plugin metadata and failed plugins in `audio-plugins.json`. `AudioPluginPrefs` keeps format switches, extra folders, disabled ids and category overrides.
-  - `Track::effects_in` off keeps the inserts, and the plan leaves them out.
-  - An OTIO file carries track inserts, `effects_in`, and clip `audio_plugins` in the metadata of vidcut.
+  - `Track::effects_in` and `Bus::effects_in` off keep the inserts, and the plan leaves them out.
+  - `EffectsOrder` sets the order of inserts, Dynamics and equalizer on a track or bus (`Track::effects_order`, `Bus::effects_order`).
+  - `Track::trim_db` (`validate::TRIM_DB`) and `Track::polarity` hold input Trim gain and polarity inversion from Path Settings.
+  - An OTIO file carries track inserts, `effects_in`, `effects_order`, `trim_db`, `polarity` and clip `audio_plugins` in vidcut metadata.
 - `Track::automation` holds the automation of an audio track (`Automation`): a list of points (`Point`) for each `Param`.
   - A point has a timeline frame and a value. Each list is in the order of the frames, with one point on a frame at most.
   - `Automation::at` gives the value at a frame, by the `Ramp` of its `Param`. The mute steps, and the pan goes in a straight line.
@@ -1237,18 +1240,20 @@ Writing:
 
 ## Track Dynamics
 
-- A track can carry `TrackDynamics`. They hold `on`, an `Expander`, a `Compressor`, a `Limiter`, `makeup_db` and a `Sidechain`.
-- `Sidechain` holds `on` and the `source` track of the Compressor. `Sidechain::source` gives the track only when `on` is on.
-- `Expander` is an Expander or, with `gate`, a Gate.
+- A track or a bus can carry `TrackDynamics`. They hold `on`, an `Expander`, a `Compressor`, a `Limiter`, `makeup_db` and a `Sidechain`.
+- `Sidechain` holds `on` and the `source` track or bus of the Compressor. `Sidechain::source` gives the source only when `on` is on.
+- `Expander` is an Expander or, with `gate`, a Gate. A bus refuses `expander.on` (`dynamics::check_bus`, `dynamics::bus_problem`).
 - The compressor of a clip is a `ClipCompressor`: a `Compressor` and the `makeup_db` of the clip.
-- `track.set` takes a `TrackDynamicsSet`. Its fields replace their own (`dynamics::patched`).
-  - Its `preset` comes first. `dynamics::preset` gives the values of a `DynamicsPreset` and keeps the `Sidechain`.
-  - `dynamics::checked_source` refuses a source that is the track itself, a missing track or not an audio track.
-  - `validate::violations` checks a stored source with the same function.
-- `ops::insert_at` and `ops::remove_track` renumber the tracks. Then `dynamics::renamed` moves the source to its new id, or turns the `Sidechain` off.
-- An import of an OTIO file turns off a `Sidechain` whose source is not an audio track there (`dynamics::tidy`).
-- `dynamics::problem` is the check that `validate::violations` and the import of an OTIO file share.
-- An OTIO file carries the `TrackDynamics` in the `vidcut` metadata of its track.
+- `track.set` and `bus.set` take a `TrackDynamicsSet`. Its fields replace their own (`dynamics::patched`, `dynamics::patched_bus`).
+  - Its `preset` or `user_preset` comes first. `dynamics::preset_for` and `dynamics::user_to_dynamics` keep the `Sidechain` and keep Expander off on a bus.
+  - User presets (`DynamicsUserPreset`) live as TOML files in `dynamics::presets_dir` (`dynamics::save_user_preset`, `dynamics::delete_user_preset`).
+  - `dynamics::checked_source` checks track sources. `dynamics::checked_bus_source` checks bus sources against tracks and other buses.
+  - `ops::buses::order` checks bus outputs and bus sidechain edges together to prevent routing cycles.
+  - `validate::violations` checks stored track and bus sources with the same functions.
+- `ops::insert_at` and `ops::remove_track` renumber the tracks. Then `dynamics::renamed` moves track and bus sources to new ids, or clears them.
+- An import of an OTIO file clears any `Sidechain` whose source is missing (`dynamics::tidy`).
+- `dynamics::problem` and `dynamics::bus_problem` are the checks that `validate::violations` and OTIO import share.
+- An OTIO file carries track `TrackDynamics` in track metadata and bus `TrackDynamics` in timeline bus metadata.
 - [export](export.md#sound) tells how they play.
 
 ## Track Dialogue Leveler

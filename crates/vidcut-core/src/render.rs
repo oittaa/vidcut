@@ -142,6 +142,10 @@ fn colors_in(p: &Project, video: &[VideoPiece]) -> TimelineSpace {
 /// order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Strip {
+    /// The track that this strip belongs to, as `A1`. Left out for compound
+    /// strips and sidechains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
     /// The lanes of the plan's `audio` that it mixes: its track's own.
     pub lanes: Vec<usize>,
     /// The earlier strip that it is mixed into: that of the track that holds
@@ -169,6 +173,21 @@ pub struct Strip {
     /// The equalizer of its track. Left out when it is not heard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equalizer: Option<crate::model::TrackEqualizer>,
+    /// The order of the inserts, the Dynamics and the equalizer of its track.
+    /// Left out for `fx_dy_eq`, the usual order.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::model::EffectsOrder::is_default"
+    )]
+    pub effects_order: crate::model::EffectsOrder,
+    /// The input trim of its track, in dB, before the inserts, the Dynamics
+    /// and the equalizer. Left out at 0.
+    #[serde(default, skip_serializing_if = "is_centered")]
+    pub trim_db: f64,
+    /// Flips the polarity of its track before the inserts, the Dynamics and
+    /// the equalizer. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub polarity: bool,
     /// The pan of its track as heard, from -100 to 100: 0 when its switch
     /// is off. The pan of each clip of its lanes adds to it. Left out at 0.
     #[serde(default, skip_serializing_if = "is_centered")]
@@ -237,7 +256,7 @@ pub struct StripSend {
 }
 
 /// A bus of the timeline: it mixes the strips and the buses that go to
-/// it. Its fader comes after the mix.
+/// it. Its inserts and Dynamics run on the mix before its fader.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BusMix {
     /// Its id, as `B2`.
@@ -257,6 +276,28 @@ pub struct BusMix {
     /// 100, by the pan law of a track of its `format`. Left out at 0.
     #[serde(default, skip_serializing_if = "is_centered")]
     pub pan: f64,
+    /// The effects on its inserts that are heard, in their order. Left out
+    /// when there are none, and while Effects In is off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inserts: Vec<crate::model::Insert>,
+    /// The order of its inserts and its Dynamics. Left out for `fx_dy_eq`,
+    /// the usual order.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::model::EffectsOrder::is_default"
+    )]
+    pub effects_order: crate::model::EffectsOrder,
+    /// Its Dynamics. Left out when they are not heard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamics: Option<crate::model::TrackDynamics>,
+    /// The sound of a track that its Compressor reads, the Sidechain. Left
+    /// out without a track Sidechain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<SidechainMix>,
+    /// The bus that its Compressor reads, as an index of the plan's `buses`.
+    /// Left out without a bus Sidechain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_bus: Option<usize>,
 }
 
 fn is_first(bus: &usize) -> bool {
@@ -310,6 +351,7 @@ impl SidechainMix {
         Self {
             audio,
             strips: vec![Strip {
+                track: None,
                 lanes,
                 into: None,
                 leveler: None,
@@ -317,6 +359,9 @@ impl SidechainMix {
                 dynamics: None,
                 key: None,
                 equalizer: None,
+                effects_order: Default::default(),
+                trim_db: 0.0,
+                polarity: false,
                 pan: 0.0,
                 law: PanLaw::Stereo,
                 gain_db: 0.0,
@@ -4690,8 +4735,11 @@ fn colored(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec<La
     Ok((plan, lanes))
 }
 
-fn lead_of(strips: &[Strip], fps: Rational) -> i64 {
-    let secs = (strips.iter().flat_map(|s| &s.inserts))
+fn lead_of(strips: &[Strip], buses: &[BusMix], fps: Rational) -> i64 {
+    let secs = strips
+        .iter()
+        .flat_map(|s| &s.inserts)
+        .chain(buses.iter().flat_map(|b| &b.inserts))
         .map(crate::ops::inserts::memory_secs)
         .fold(0.0, f64::max);
     (secs * fps.as_f64()).ceil() as i64
@@ -4725,14 +4773,15 @@ fn plan_lanes(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec
         let s = &p.flat_settings();
         let video = planned_video(p, within, (a, b))?;
         let (mut audio, mut lanes, mut strips) = planned_audio(p, within, (a, b))?;
+        let mut buses = planned_buses(p, within, (a, b))?;
         let lead = match led {
-            true => lead_of(&strips, s.fps).min(a),
+            true => lead_of(&strips, &buses, s.fps).min(a),
             false => 0,
         };
         if lead > 0 {
             (audio, lanes, strips) = planned_audio(p, within, (a - lead, b))?;
+            buses = planned_buses(p, within, (a - lead, b))?;
         }
-        let buses = planned_buses(p);
         let ducking = crate::duck::planned(p, &lanes, a - lead, b);
         let timeline_grade = p.timeline_grade().cloned().map(|mut g| {
             resolve_grade_follows(p, &mut g, (a, b), a, None);
@@ -5588,10 +5637,27 @@ fn automated(p: &Project, t: &Track, strip: &mut Strip, from: i64) {
     strip.mute = curve(Param::Mute);
 }
 
-fn planned_buses(p: &Project) -> Vec<BusMix> {
+fn planned_buses(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Result<Vec<BusMix>> {
     let buses = p.buses();
-    (buses.iter())
-        .map(|b| BusMix {
+    let mut out = Vec::with_capacity(buses.len());
+    for b in buses.iter() {
+        let dynamics = b
+            .dynamics
+            .clone()
+            .filter(crate::model::TrackDynamics::bus_heard);
+        let source = dynamics
+            .as_ref()
+            .filter(|d| d.compressor.on)
+            .and_then(|d| d.sidechain.source())
+            .map(str::to_string);
+        let (key, key_bus) = match source.as_deref() {
+            Some(src) => match crate::model::Bus::position(&buses, src) {
+                Some(idx) => (None, Some(idx)),
+                None => (Some(sidechain_of(p, within, src, span)?), None),
+            },
+            None => (None, None),
+        };
+        out.push(BusMix {
             id: b.id(),
             format: b.format,
             gain_db: p.bus_db(b),
@@ -5600,8 +5666,17 @@ fn planned_buses(p: &Project) -> Vec<BusMix> {
                 .filter_map(|o| crate::model::Bus::position(&buses, o))
                 .collect(),
             pan: b.pan,
-        })
-        .collect()
+            inserts: (b.inserts.iter())
+                .filter(|i| b.effects_in && i.heard())
+                .cloned()
+                .collect(),
+            effects_order: b.effects_order,
+            dynamics,
+            key,
+            key_bus,
+        });
+    }
+    Ok(out)
 }
 
 fn sidechain_of(
@@ -5678,6 +5753,7 @@ fn strip_for(
         .map(|h| strip_for(p, within, (h, own), strips, strip_of));
     let t = &p.tracks[ti];
     strips.push(Strip {
+        track: own.then(|| t.id.clone()),
         lanes: Vec::new(),
         into,
         leveler: t
@@ -5694,6 +5770,9 @@ fn strip_for(
             .filter(crate::model::TrackDynamics::heard),
         key: None,
         equalizer: t.equalizer.clone().filter(|e| e.heard()),
+        effects_order: t.effects_order,
+        trim_db: t.trim_db,
+        polarity: t.polarity,
         pan: t.heard_pan(),
         law: PanLaw::of(t.format),
         gain_db: p.fader_db(t),
@@ -6065,6 +6144,9 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
         t.duck = None;
         t.inserts.clear();
         t.effects_in = true;
+        t.effects_order = Default::default();
+        t.trim_db = 0.0;
+        t.polarity = false;
         t.dynamics = None;
         t.equalizer = None;
         t.pan = 0.0;

@@ -3056,6 +3056,23 @@ pub struct Bus {
     /// The VCA that it is on (`VCA1`). Left out when it is on none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vca: Option<String>,
+    /// The effects on the inserts of this bus, in the order that they run:
+    /// at most 6. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inserts: Vec<Insert>,
+    /// Effects In: the inserts of this bus are heard. Off, each one keeps
+    /// its settings, and the sound passes as it is. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub effects_in: bool,
+    /// Order of inserts (FX), Dynamics (DY) and equalizer (EQ) on this bus.
+    /// Left out at the default `fx_dy_eq`.
+    #[serde(default, skip_serializing_if = "EffectsOrder::is_default")]
+    pub effects_order: EffectsOrder,
+    /// The Dynamics of this bus: a compressor with optional sidechain, a
+    /// limiter, and make up gain. Expander/Gate is inactive on buses. Left
+    /// out when the bus has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamics: Option<TrackDynamics>,
 }
 
 pub const OUTPUTS_MOST: usize = 10;
@@ -3077,6 +3094,10 @@ impl Bus {
             outputs: Vec::new(),
             pan: 0.0,
             vca: None,
+            inserts: Vec::new(),
+            effects_in: true,
+            effects_order: EffectsOrder::FxDyEq,
+            dynamics: None,
         }
     }
 
@@ -3477,6 +3498,20 @@ pub struct Track {
     /// keeps its settings, and the sound passes as it is. Usual: on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub effects_in: bool,
+    /// Order of inserts (FX), Dynamics (DY) and equalizer (EQ) on an audio
+    /// track. Left out at the default `fx_dy_eq`.
+    #[serde(default, skip_serializing_if = "EffectsOrder::is_default")]
+    pub effects_order: EffectsOrder,
+    /// Path Settings Trim gain of an audio track, in dB, from -18 to 24.
+    /// Applied after Track FX and before inserts, Dynamics and equalizer.
+    /// Left out at 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub trim_db: f64,
+    /// Path Settings Trim polarity invert of an audio track. Applied with
+    /// `trim_db` after Track FX and before inserts, Dynamics and equalizer.
+    /// Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub polarity: bool,
     /// The equalizer of an audio track, after its Dynamics and before its
     /// fader. Left out when the track has none, as a new track: then it is
     /// off, with the usual bands.
@@ -14696,6 +14731,86 @@ impl Sidechain {
     }
 }
 
+/// Order of inserts (FX), Dynamics (DY) and equalizer (EQ) on an audio strip.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectsOrder {
+    /// FX, Dynamics, Equalizer (default).
+    #[default]
+    FxDyEq,
+    /// FX, Equalizer, Dynamics.
+    FxEqDy,
+    /// Dynamics, Equalizer, FX.
+    DyEqFx,
+    /// Dynamics, FX, Equalizer.
+    DyFxEq,
+    /// Equalizer, Dynamics, FX.
+    EqDyFx,
+    /// Equalizer, FX, Dynamics.
+    EqFxDy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StripStage {
+    Fx,
+    Dy,
+    Eq,
+}
+
+impl EffectsOrder {
+    pub const ALL: [Self; 6] = [
+        Self::FxDyEq,
+        Self::FxEqDy,
+        Self::DyEqFx,
+        Self::DyFxEq,
+        Self::EqDyFx,
+        Self::EqFxDy,
+    ];
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::FxDyEq
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::FxDyEq => "FX DY EQ",
+            Self::FxEqDy => "FX EQ DY",
+            Self::DyEqFx => "DY EQ FX",
+            Self::DyFxEq => "DY FX EQ",
+            Self::EqDyFx => "EQ DY FX",
+            Self::EqFxDy => "EQ FX DY",
+        }
+    }
+
+    pub fn stages(self) -> [StripStage; 3] {
+        use StripStage::{Dy, Eq, Fx};
+        match self {
+            Self::FxDyEq => [Fx, Dy, Eq],
+            Self::FxEqDy => [Fx, Eq, Dy],
+            Self::DyEqFx => [Dy, Eq, Fx],
+            Self::DyFxEq => [Dy, Fx, Eq],
+            Self::EqDyFx => [Eq, Dy, Fx],
+            Self::EqFxDy => [Eq, Fx, Dy],
+        }
+    }
+
+    pub fn fx_before_dy(self) -> bool {
+        matches!(self, Self::FxDyEq | Self::FxEqDy | Self::EqFxDy)
+    }
+}
+
+/// A saved user preset of the Dynamics processor. It stores every value
+/// except the Sidechain.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DynamicsUserPreset {
+    pub name: String,
+    pub on: bool,
+    pub expander: Expander,
+    pub compressor: Compressor,
+    pub limiter: Limiter,
+    pub makeup_db: f64,
+}
+
 /// A named preset of the Dynamics of a track. It sets every value but the
 /// Sidechain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -16431,6 +16546,19 @@ impl Project {
         }
     }
 
+    pub fn bus(&self, id: &str) -> Option<Bus> {
+        let buses = self.buses();
+        Bus::position(&buses, id).map(|i| buses[i].clone())
+    }
+
+    pub fn stored_bus(&self, id: &str) -> Option<&Bus> {
+        if !self.compound_path.is_empty() {
+            return None;
+        }
+        let buses = self.timeline()?.buses.as_deref()?;
+        Bus::position(buses, id).map(|i| &buses[i])
+    }
+
     pub fn monitor(&self) -> usize {
         let id = match self.compound_path.is_empty() {
             true => self.timeline().and_then(|t| t.monitor.as_deref()),
@@ -17086,6 +17214,9 @@ impl Track {
             duck: None,
             inserts: Vec::new(),
             effects_in: true,
+            effects_order: EffectsOrder::FxDyEq,
+            trim_db: 0.0,
+            polarity: false,
             dynamics: None,
             equalizer: None,
             pan: 0.0,

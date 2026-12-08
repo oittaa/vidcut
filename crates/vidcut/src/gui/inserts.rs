@@ -2,7 +2,9 @@ use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke, StrokeKind, UiB
 use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, PLUS, X};
 use serde_json::{Value, json};
 use vidcut_core::equalizer::track as equalizer;
-use vidcut_core::model::{Insert, InsertEffect, Project, Track, TrackDynamics, TrackEqualizer};
+use vidcut_core::model::{
+    Bus, EffectsOrder, Insert, InsertEffect, Project, Track, TrackDynamics, TrackEqualizer,
+};
 use vidcut_core::ops::inserts::INSERTS_MOST;
 
 use super::theme;
@@ -36,17 +38,30 @@ impl Applies {
         let Self::Insert { track, n, was } = self else {
             return false;
         };
-        let Some(now) = p.and_then(|p| p.track(track)).map(|t| &t.inserts) else {
+        let Some(now) = p.and_then(|p| {
+            p.track(track)
+                .map(|t| t.inserts.clone())
+                .or_else(|| p.bus(track).map(|b| b.inserts))
+        }) else {
             return true;
         };
         let kinds = |l: &[Insert]| l.iter().map(Insert::effect).collect::<Vec<_>>();
-        kinds(now) != kinds(was) || now.get(n - 1) != was.get(n - 1)
+        kinds(&now) != kinds(was) || now.get(n - 1) != was.get(n - 1)
     }
 }
 
 #[derive(Debug, Clone)]
-pub struct Copied {
+pub enum Copied {
+    Track(Box<CopiedTrack>),
+    Bus(Box<CopiedBus>),
+}
+
+#[derive(Debug, Clone)]
+pub struct CopiedTrack {
     inserts: Vec<Insert>,
+    effects_order: EffectsOrder,
+    trim_db: f64,
+    polarity: bool,
     volume_db: f64,
     pan: f64,
     pan_on: bool,
@@ -54,28 +69,56 @@ pub struct Copied {
     equalizer: Option<TrackEqualizer>,
 }
 
+#[derive(Debug, Clone)]
+pub struct CopiedBus {
+    inserts: Vec<Insert>,
+    effects_order: EffectsOrder,
+    volume_db: f64,
+    pan: f64,
+    dynamics: Option<TrackDynamics>,
+}
+
 impl Copied {
-    fn of(t: &Track) -> Self {
-        Self {
+    fn of_track(t: &Track) -> Self {
+        Self::Track(Box::new(CopiedTrack {
             inserts: t.inserts.clone(),
+            effects_order: t.effects_order,
+            trim_db: t.trim_db,
+            polarity: t.polarity,
             volume_db: t.volume_db,
             pan: t.pan,
             pan_on: t.pan_on,
             dynamics: t.dynamics.clone(),
             equalizer: t.equalizer.clone(),
-        }
+        }))
     }
 
-    fn request(&self, t: &Track) -> Value {
+    fn of_bus(b: &Bus) -> Self {
+        Self::Bus(Box::new(CopiedBus {
+            inserts: b.inserts.clone(),
+            effects_order: b.effects_order,
+            volume_db: b.volume_db,
+            pan: b.pan,
+            dynamics: b.dynamics.clone(),
+        }))
+    }
+
+    fn track_request(&self, t: &Track) -> Option<Value> {
+        let Self::Track(c) = self else {
+            return None;
+        };
         let mut v = json!({
             "track": t.id,
-            "inserts": self.inserts,
-            "volume_db": self.volume_db,
-            "pan": self.pan,
-            "pan_on": self.pan_on,
-            "dynamics": self.dynamics,
+            "inserts": c.inserts,
+            "effects_order": c.effects_order,
+            "trim_db": c.trim_db,
+            "polarity": c.polarity,
+            "volume_db": c.volume_db,
+            "pan": c.pan,
+            "pan_on": c.pan_on,
+            "dynamics": c.dynamics,
         });
-        match (&self.equalizer, &t.equalizer) {
+        match (&c.equalizer, &t.equalizer) {
             (None, None) => {}
             (None, Some(_)) => v["equalizer"] = Value::Null,
             (Some(to), from) => {
@@ -87,13 +130,62 @@ impl Copied {
                 }
             }
         }
-        v
+        Some(v)
+    }
+
+    fn bus_request(&self, b: &Bus) -> Option<Value> {
+        let Self::Bus(c) = self else {
+            return None;
+        };
+        Some(json!({
+            "bus": b.id(),
+            "inserts": c.inserts,
+            "effects_order": c.effects_order,
+            "volume_db": c.volume_db,
+            "pan": c.pan,
+            "dynamics": c.dynamics,
+        }))
+    }
+}
+
+struct StripInserts<'a> {
+    id: String,
+    bus: bool,
+    channels: usize,
+    effects_in: bool,
+    inserts: &'a [Insert],
+}
+
+impl<'a> StripInserts<'a> {
+    fn track(t: &'a Track) -> Self {
+        Self {
+            id: t.id.clone(),
+            bus: false,
+            channels: t.format.channels(),
+            effects_in: t.effects_in,
+            inserts: &t.inserts,
+        }
+    }
+
+    fn bus(b: &'a Bus) -> Self {
+        Self {
+            id: b.id(),
+            bus: true,
+            channels: b.format.channels(),
+            effects_in: b.effects_in,
+            inserts: &b.inserts,
+        }
+    }
+
+    fn takes(&self, e: InsertEffect) -> bool {
+        e != InsertEffect::Reverb || self.channels <= vidcut_core::reverb::MOST_CHANNELS
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Dragged {
     track: String,
+    bus: bool,
     insert: usize,
 }
 
@@ -105,10 +197,6 @@ pub(super) fn title(e: InsertEffect) -> &'static str {
         InsertEffect::Reverb => "Reverb",
         InsertEffect::Plugin => "Audio Plugin",
     }
-}
-
-fn takes(t: &Track, e: InsertEffect) -> bool {
-    e != InsertEffect::Reverb || t.format.channels() <= vidcut_core::reverb::MOST_CHANNELS
 }
 
 fn moved(d: &Dragged, track: &str, to: Option<usize>, copy: bool) -> Asked {
@@ -128,48 +216,73 @@ fn moved(d: &Dragged, track: &str, to: Option<usize>, copy: bool) -> Asked {
     Some(("insert.move", params))
 }
 
-fn dropped(ui: &egui::Ui, r: &egui::Response, track: &str, to: Option<usize>) -> Asked {
-    if r.dnd_hover_payload::<Dragged>().is_some() {
+fn dropped(
+    ui: &egui::Ui,
+    r: &egui::Response,
+    strip: &StripInserts<'_>,
+    to: Option<usize>,
+) -> Asked {
+    if let Some(d) = r.dnd_hover_payload::<Dragged>()
+        && d.bus == strip.bus
+    {
         let stroke = Stroke::new(2.0, theme::colors().accent);
         ui.painter()
             .rect_stroke(r.rect, 2.0, stroke, StrokeKind::Inside);
     }
     let d = r.dnd_release_payload::<Dragged>()?;
+    if d.bus != strip.bus {
+        return None;
+    }
     let copy = ui.input(|i| i.modifiers.alt);
-    moved(&d, track, to, copy)
+    moved(&d, &strip.id, to, copy)
 }
 
 impl Workspace {
     pub(super) fn inserts_row(&mut self, ui: &mut egui::Ui, t: &Track) {
+        self.strip_inserts_row(ui, &StripInserts::track(t));
+    }
+
+    pub(super) fn bus_inserts_row(&mut self, ui: &mut egui::Ui, b: &Bus) {
+        self.strip_inserts_row(ui, &StripInserts::bus(b));
+    }
+
+    fn strip_inserts_row(&mut self, ui: &mut egui::Ui, s: &StripInserts<'_>) {
         let mut asked: Asked = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.label(dim("Effects"));
             let text = RichText::new("In").small();
-            let text = if t.effects_in { text.color(ON) } else { text };
-            let r = ui.selectable_label(t.effects_in, text);
+            let text = if s.effects_in { text.color(ON) } else { text };
+            let r = ui.selectable_label(s.effects_in, text);
             if r.on_hover_text("Effects In").clicked() {
-                asked = Some((
-                    "track.set",
-                    json!({ "track": t.id, "effects_in": !t.effects_in }),
-                ));
+                asked = Some(if s.bus {
+                    (
+                        "bus.set",
+                        json!({ "bus": s.id, "effects_in": !s.effects_in }),
+                    )
+                } else {
+                    (
+                        "track.set",
+                        json!({ "track": s.id, "effects_in": !s.effects_in }),
+                    )
+                });
             }
         });
-        for (k, i) in t.inserts.iter().enumerate() {
-            if let Some(a) = self.insert_slot(ui, t, k + 1, i) {
+        for (k, i) in s.inserts.iter().enumerate() {
+            if let Some(a) = self.insert_slot(ui, s, k + 1, i) {
                 asked = Some(a);
             }
         }
-        if t.inserts.len() < INSERTS_MOST {
+        if s.inserts.len() < INSERTS_MOST {
             let plugin_groups = self.plugins_ui.enabled_by_category();
             let r = ui
                 .menu_button(PLUS, |ui| {
                     for e in EFFECTS {
                         if ui
-                            .add_enabled(takes(t, e), egui::Button::new(title(e)))
+                            .add_enabled(s.takes(e), egui::Button::new(title(e)))
                             .clicked()
                         {
-                            asked = Some(("insert.add", json!({ "track": t.id, "effect": e })));
+                            asked = Some(("insert.add", json!({ "track": s.id, "effect": e })));
                             ui.close();
                         }
                     }
@@ -178,7 +291,7 @@ impl Workspace {
                         asked = Some((
                             "insert.add",
                             json!({
-                                "track": t.id,
+                                "track": s.id,
                                 "effect": InsertEffect::Plugin,
                                 "plugin": info.id,
                                 "format": info.format,
@@ -188,7 +301,7 @@ impl Workspace {
                 })
                 .response
                 .on_hover_text("Add Effect");
-            if let Some(a) = dropped(ui, &r, &t.id, None) {
+            if let Some(a) = dropped(ui, &r, s, None) {
                 asked = Some(a);
             }
         }
@@ -197,17 +310,24 @@ impl Workspace {
         }
     }
 
-    fn insert_slot(&mut self, ui: &mut egui::Ui, t: &Track, n: usize, i: &Insert) -> Asked {
+    fn insert_slot(
+        &mut self,
+        ui: &mut egui::Ui,
+        s: &StripInserts<'_>,
+        n: usize,
+        i: &Insert,
+    ) -> Asked {
         let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        let drag = ui.interact(rect, egui::Id::unique(("insert", &t.id, n)), Sense::drag());
+        let drag = ui.interact(rect, egui::Id::unique(("insert", &s.id, n)), Sense::drag());
         if drag.drag_started() {
             drag.dnd_set_drag_payload(Dragged {
-                track: t.id.clone(),
+                track: s.id.clone(),
+                bus: s.bus,
                 insert: n,
             });
         }
-        let mut asked = dropped(ui, &drag, &t.id, Some(n));
+        let mut asked = dropped(ui, &drag, s, Some(n));
         let carrying = egui::DragAndDrop::has_any_payload(ui.ctx());
         let mut slot = ui.new_child(
             UiBuilder::new()
@@ -216,11 +336,11 @@ impl Workspace {
         );
         slot.spacing_mut().item_spacing.x = 2.0;
         let effect = i.effect();
-        let menu = (self.mixer.menu.as_ref()).is_some_and(|(id, k)| *id == t.id && *k == n);
+        let menu = (self.mixer.menu.as_ref()).is_some_and(|(id, k)| *id == s.id && *k == n);
         if carrying || !(menu || slot.rect_contains_pointer(rect)) {
             let text = RichText::new(i.label()).small();
             slot.add(
-                egui::Label::new(match t.effects_in && i.heard() && takes(t, effect) {
+                egui::Label::new(match s.effects_in && i.heard() && s.takes(effect) {
                     true => text.color(ON),
                     false => text.italics().color(theme::colors().text_dim),
                 })
@@ -237,22 +357,22 @@ impl Workspace {
         if slot.small_button(dot).on_hover_text(tip).clicked() {
             asked = Some((
                 "insert.set",
-                json!({ "track": t.id, "insert": n, "on": !on }),
+                json!({ "track": s.id, "insert": n, "on": !on }),
             ));
         }
         if slot.small_button("Controls").clicked() {
-            let _ = self.open_insert(&t.id, n, None);
+            let _ = self.open_insert(&s.id, n, None);
         }
         let plugin_groups = self.plugins_ui.enabled_by_category();
         let r = slot.menu_button(RichText::new(ARROWS_LEFT_RIGHT).small(), |ui| {
             for e in EFFECTS.into_iter().filter(|&e| e != effect) {
                 if ui
-                    .add_enabled(takes(t, e), egui::Button::new(title(e)))
+                    .add_enabled(s.takes(e), egui::Button::new(title(e)))
                     .clicked()
                 {
                     asked = Some((
                         "insert.set",
-                        json!({ "track": t.id, "insert": n, "effect": e }),
+                        json!({ "track": s.id, "insert": n, "effect": e }),
                     ));
                     ui.close();
                 }
@@ -262,7 +382,7 @@ impl Workspace {
                 asked = Some((
                     "insert.set",
                     json!({
-                        "track": t.id,
+                        "track": s.id,
                         "insert": n,
                         "effect": InsertEffect::Plugin,
                         "plugin": {
@@ -276,7 +396,7 @@ impl Workspace {
         });
         r.response.on_hover_text("Replace");
         match r.inner.is_some() {
-            true => self.mixer.menu = Some((t.id.clone(), n)),
+            true => self.mixer.menu = Some((s.id.clone(), n)),
             false if menu => self.mixer.menu = None,
             false => {}
         }
@@ -285,7 +405,7 @@ impl Workspace {
             .on_hover_text("Delete")
             .clicked()
         {
-            asked = Some(("insert.remove", json!({ "track": t.id, "insert": n })));
+            asked = Some(("insert.remove", json!({ "track": s.id, "insert": n })));
         }
         asked
     }
@@ -297,19 +417,26 @@ impl Workspace {
         native: Option<bool>,
     ) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        let t = p.track(track).ok_or_else(|| format!("no track {track}"))?;
+        let (list, channels): (Vec<Insert>, usize) = if let Some(b) = p.bus(track) {
+            (b.inserts, b.format.channels())
+        } else if let Some(t) = p.track(track) {
+            (t.inserts.clone(), t.format.channels())
+        } else {
+            return Err(format!("no track or bus {track}"));
+        };
         let i = n
             .checked_sub(1)
-            .and_then(|k| t.inserts.get(k))
-            .ok_or_else(|| format!("{track} has no insert {n}"))?;
+            .and_then(|k| list.get(k))
+            .ok_or_else(|| format!("{track} has no insert {n}"))?
+            .clone();
         let applies = Applies::Insert {
             track: track.to_string(),
             n,
-            was: t.inserts.clone(),
+            was: list,
         };
         let rate = p.flat_settings().sample_rate.max(8_000);
-        let ch = (t.format.channels() as u16).max(1);
-        match i {
+        let ch = (channels as u16).max(1);
+        match &i {
             Insert::NoiseReduction(settings) => self.open_noise_with(applies, *settings),
             Insert::Reverb(settings) => self.open_reverb_with(applies, *settings),
             Insert::Plugin(plug) => {
@@ -339,16 +466,33 @@ impl Workspace {
 
     pub(super) fn strip_menu(&mut self, ui: &mut egui::Ui, t: &Track) {
         if ui.button("Copy").clicked() {
-            self.mixer.copied = Some(Copied::of(t));
+            self.mixer.copied = Some(Copied::of_track(t));
             ui.close();
         }
-        let pasted = self.mixer.copied.as_ref().map(|c| c.request(t));
+        let pasted = self.mixer.copied.as_ref().and_then(|c| c.track_request(t));
         if ui
             .add_enabled(pasted.is_some(), egui::Button::new("Paste"))
             .clicked()
         {
             if let Some(params) = pasted {
                 self.send("track.set", params);
+            }
+            ui.close();
+        }
+    }
+
+    pub(super) fn bus_strip_menu(&mut self, ui: &mut egui::Ui, b: &Bus) {
+        if ui.button("Copy").clicked() {
+            self.mixer.copied = Some(Copied::of_bus(b));
+            ui.close();
+        }
+        let pasted = self.mixer.copied.as_ref().and_then(|c| c.bus_request(b));
+        if ui
+            .add_enabled(pasted.is_some(), egui::Button::new("Paste"))
+            .clicked()
+        {
+            if let Some(params) = pasted {
+                self.send("bus.set", params);
             }
             ui.close();
         }

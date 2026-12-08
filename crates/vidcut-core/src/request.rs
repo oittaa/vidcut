@@ -2452,6 +2452,18 @@ pub enum Request {
         /// one keeps its settings, and the sound passes as it is.
         #[serde(default)]
         effects_in: Option<bool>,
+        /// Order of the inserts (`fx`), Dynamics (`dy`) and equalizer (`eq`)
+        /// on an audio track (`fx_dy_eq`, `fx_eq_dy`, `dy_eq_fx`, `dy_fx_eq`,
+        /// `eq_dy_fx`, `eq_fx_dy`).
+        #[serde(default)]
+        effects_order: Option<crate::model::EffectsOrder>,
+        /// Input Trim gain of an audio track, in dB, from -18 to 24. Runs
+        /// after Dialogue Leveler and before inserts, Dynamics and equalizer.
+        #[serde(default)]
+        trim_db: Option<f64>,
+        /// Input Polarity invert (`Ø`) of an audio track. Runs with Trim.
+        #[serde(default)]
+        polarity: Option<bool>,
         /// The effects on the inserts of an audio track, in place of the
         /// ones it has: at most 6, in the order that they run.
         #[serde(default)]
@@ -2556,7 +2568,8 @@ pub enum Request {
         name: Option<String>,
     },
     /// Change a bus of the open timeline: its name, its format, its fader,
-    /// its mute, the buses it outputs to, and its pan into them.
+    /// its mute, the buses it outputs to, its pan into them, its inserts,
+    /// its Effects In switch, its Effects Order, and its Dynamics.
     #[serde(rename = "bus.set")]
     BusSet {
         /// The id of the bus (`B1`).
@@ -2583,6 +2596,26 @@ pub enum Request {
         /// format. It does not act on its own sound or on a Mono bus.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pan: Option<f64>,
+        /// Effects In: the inserts of the bus are heard. Off, each insert
+        /// keeps its settings and the sound passes as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effects_in: Option<bool>,
+        /// Order of the inserts (`fx`) and Dynamics (`dy`) on the bus.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effects_order: Option<crate::model::EffectsOrder>,
+        /// The effects on the inserts of the bus, replacing the current ones:
+        /// at most 6, in the order that they run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inserts: Option<Vec<crate::model::Insert>>,
+        /// The bus's Dynamics: each field given replaces its own. Expander or
+        /// Gate is unavailable on a bus. `{}` turns them on with each module
+        /// off; null takes them off with their settings.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        dynamics: Option<Option<Box<TrackDynamicsSet>>>,
     },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
     /// that output to it lose that output, and the tracks lose their sends
@@ -2648,13 +2681,12 @@ pub enum Request {
         /// The bus of the send (`B2`).
         bus: String,
     },
-    /// Add an effect to the inserts of the Mixer strip of an audio track,
-    /// with its usual values and its switch on. A track has 6 inserts at
-    /// most. They run in their order, after the Dialogue Leveler of the
-    /// track and before its Dynamics.
+    /// Add an effect to the inserts of the Mixer strip of an audio track or
+    /// bus, with its usual values and its switch on. A strip has 6 inserts at
+    /// most.
     #[serde(rename = "insert.add")]
     InsertAdd {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or bus (`B1`).
         track: String,
         /// The effect.
         effect: crate::model::InsertEffect,
@@ -2674,11 +2706,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<usize>,
     },
-    /// Change an insert of an audio track: its switch, its settings, or
+    /// Change an insert of an audio track or bus: its switch, its settings, or
     /// its effect.
     #[serde(rename = "insert.set")]
     InsertSet {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or bus (`B1`).
         track: String,
         /// The number of the insert, from 1.
         insert: usize,
@@ -2702,25 +2734,25 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         plugin: Option<Box<AudioPluginSet>>,
     },
-    /// Remove an insert of an audio track. The inserts after it move up by
-    /// one.
+    /// Remove an insert of an audio track or bus. The inserts after it move up
+    /// by one.
     #[serde(rename = "insert.remove")]
     InsertRemove {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or bus (`B1`).
         track: String,
         /// The number of the insert, from 1.
         insert: usize,
     },
-    /// Move an insert to another place on its track, or to another audio
-    /// track, with its settings. The inserts after each place move up or
-    /// down by one.
+    /// Move an insert to another place on its strip, or to another strip of
+    /// the same kind (track to track, or bus to bus), with its settings.
     #[serde(rename = "insert.move")]
     InsertMove {
-        /// The audio track (`A1`).
+        /// The audio track (`A1`) or bus (`B1`).
         track: String,
         /// The number of the insert, from 1.
         insert: usize,
-        /// The track that it goes to (`A2`). Left out, its own track.
+        /// The track (`A2`) or bus (`B2`) that it goes to. Must match the
+        /// kind of `track`. Left out, its own strip.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to_track: Option<String>,
         /// The number that it takes there, from 1. Left out, after the
@@ -7092,6 +7124,32 @@ pub enum Request {
     /// Delete one of your looks. Built-in looks can't be deleted.
     #[serde(rename = "looks.delete")]
     LooksDelete { kind: LookKind, name: String },
+    /// List the built-in and user Dynamics presets.
+    #[serde(rename = "dynamics.presets.list")]
+    DynamicsPresetsList {},
+    /// Save a user Dynamics preset from a track or bus, or from explicit
+    /// settings. Sidechain settings are never stored. Built-in presets can't
+    /// be replaced.
+    #[serde(rename = "dynamics.presets.save")]
+    DynamicsPresetsSave {
+        /// Without `/ \ : * ? " < > |`; names match whatever their case.
+        name: String,
+        /// The audio track (`A1`) or bus (`B1`) to copy Dynamics from. Give
+        /// `track` or `dynamics`, not both.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        track: Option<String>,
+        /// The Dynamics settings to save. Give `track` or `dynamics`, not
+        /// both.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dynamics: Option<Box<TrackDynamicsSet>>,
+        /// Replace your user preset of that name.
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Delete one of your user Dynamics presets. Built-in presets can't be
+    /// deleted.
+    #[serde(rename = "dynamics.presets.delete")]
+    DynamicsPresetsDelete { name: String },
     /// Which GPU encoders work here (cached; `refresh` re-tests).
     #[serde(rename = "encoders.list")]
     EncodersList {
@@ -10478,9 +10536,12 @@ pub enum GuiPanel {
     /// The Equalizer window of a track with sound: the switch, the Type,
     /// the curve and the bands of its equalizer.
     Equalizer,
-    /// The Dynamics window of a track with sound: the switch, the Make Up
-    /// gain and the Expander or Gate, Compressor and Limiter modules.
+    /// The Dynamics window of an audio track (`A1`) or bus (`B1`): the switch,
+    /// presets, Make Up gain, meters, and modules.
     Dynamics,
+    /// The Path Settings window of an audio track (`A1`): input Trim gain,
+    /// Polarity invert, and the Insert bypass switch.
+    PathSettings,
     /// The Pan window of a track with sound: the switch and Left/Right of
     /// its pan. That of a bus that outputs to another bus has Left/Right
     /// only.
@@ -10488,8 +10549,8 @@ pub enum GuiPanel {
     /// The Dialogue Leveler window of a track with sound: the switch,
     /// Mode, the three processes and Output Gain.
     DialogueLeveler,
-    /// The window of an insert of a track with sound: the controls of its
-    /// effect.
+    /// The window of an insert of an audio track (`A1`) or bus (`B1`): the
+    /// controls of its effect.
     Insert,
     /// The window of an audio plugin on a clip: its switch, reset,
     /// parameters and native plugin window button.
@@ -12959,6 +13020,10 @@ pub struct TrackDynamicsSet {
     /// value but the Sidechain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<crate::model::DynamicsPreset>,
+    /// A saved user preset by name, applied before the other fields given.
+    /// It sets every value but the Sidechain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_preset: Option<String>,
     /// The switch. Off keeps the settings, and the sound plays without
     /// them. On brings them back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -12980,15 +13045,15 @@ pub struct TrackDynamicsSet {
     pub sidechain: Option<SidechainSet>,
 }
 
-/// A change to the Sidechain of a track's Compressor.
+/// A change to the Sidechain of a track's or bus's Compressor.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SidechainSet {
     /// On: the Compressor reads the source. On needs a source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
-    /// The audio track that the Compressor reads (`A2`), never its own.
-    /// null sets none, and turns the Sidechain off.
+    /// The audio track (`A2`) or, on a bus, another bus (`B2`) that the
+    /// Compressor reads, never itself. null sets none and turns Sidechain off.
     #[serde(
         default,
         deserialize_with = "given",
@@ -13664,6 +13729,9 @@ impl Request {
                 | Self::LooksList { .. }
                 | Self::LooksSave { .. }
                 | Self::LooksDelete { .. }
+                | Self::DynamicsPresetsList {}
+                | Self::DynamicsPresetsSave { track: None, .. }
+                | Self::DynamicsPresetsDelete { .. }
                 | Self::LutsList {}
                 | Self::PluginsList { .. }
                 | Self::PluginsParams { .. }
@@ -13787,6 +13855,9 @@ impl Request {
                     | Self::LooksList { .. }
                     | Self::LooksSave { .. }
                     | Self::LooksDelete { .. }
+                    | Self::DynamicsPresetsList {}
+                    | Self::DynamicsPresetsSave { .. }
+                    | Self::DynamicsPresetsDelete { .. }
                     | Self::LutsList {}
                     | Self::PluginsList { .. }
                     | Self::PluginsParams { .. }

@@ -59,6 +59,7 @@ mod node_editor;
 mod noise;
 mod normalize;
 mod onscreen;
+mod path_settings;
 mod placing;
 mod plugin_window;
 mod pool;
