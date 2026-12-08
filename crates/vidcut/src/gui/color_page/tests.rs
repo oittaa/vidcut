@@ -210,4 +210,34 @@ mod suite {
             9
         );
     }
+
+    #[test]
+    fn curves_badge_differences_and_reset_cover_soft_clip_and_handles() {
+        use super::super::model::curves_reset;
+        use vidcut_core::model::SoftClip;
+        use vidcut_core::request::CurveMode;
+
+        let base = Corrector::default();
+        let mut with_sc = base.clone();
+        with_sc.soft_clip.high_soft = [1.0, 0.0, 0.0];
+        assert_eq!(corrector_badges(&with_sc), (false, false, false, true));
+        let diff_sc = differences(&base, &with_sc);
+        assert_eq!(diff_sc.len(), 1);
+        assert_eq!(diff_sc["soft_clip_high_soft"], json!([1.0, 0.0, 0.0]));
+
+        let mut with_handles = base.clone();
+        with_handles.curve_handles[0] = vec![[[0.0, 0.0], [0.2, 0.5]], [[-0.2, -0.2], [0.0, 0.0]]];
+        assert_eq!(corrector_badges(&with_handles), (false, false, false, true));
+        let diff_h = differences(&base, &with_handles);
+        assert_eq!(diff_h.len(), 1);
+        assert!(diff_h.contains_key("curve_handles"));
+
+        let mut both = with_sc;
+        both.curve_handles = with_handles.curve_handles;
+        let cleared = curves_reset(CurveMode::Custom)
+            .into_iter()
+            .fold(both, |g, c| changed_corrector(g, c.field, c.value));
+        assert_eq!(cleared.soft_clip, SoftClip::default());
+        assert_eq!(cleared.curve_handles, base.curve_handles);
+    }
 }

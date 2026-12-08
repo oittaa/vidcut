@@ -7406,6 +7406,22 @@ pub enum Request {
         /// of the Hue and Sat curves. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         curve_mode: Option<CurveMode>,
+        /// Show collinear Bezier handles on the selected anchor of the Custom
+        /// curves (`Editable Splines`). Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_splines: Option<bool>,
+        /// Which histogram the Curves palette draws behind the editor: `off`,
+        /// `input` (default) or `output`. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_histogram: Option<CurveHistogram>,
+        /// Open the Curves palette in its floating window (`Expand`). Left
+        /// out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_expanded: Option<bool>,
+        /// The Soft Clip channel that the Curves palette edits, and its link.
+        /// Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        soft_clip: Option<SoftClipEdit>,
         /// The window that the Window palette shows, from 0. Left out, it
         /// stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]

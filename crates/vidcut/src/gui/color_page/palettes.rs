@@ -13,8 +13,10 @@ use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
 use std::time::Instant;
+use vidcut_av::screen::CurveHistWanted;
 use vidcut_av::screen::ShotsOf;
 use vidcut_av::screen::ShotsWanted;
+use vidcut_core::model::Corrector;
 use vidcut_core::model::Grade;
 use vidcut_core::model::GradeNode;
 use vidcut_core::model::GradeTool;
@@ -29,6 +31,7 @@ use vidcut_core::ops::color_groups;
 use vidcut_core::ops::grade::GradeOf;
 use vidcut_core::ops::grade::checked;
 use vidcut_core::ops::grade::printed;
+use vidcut_core::request::CurveHistogram;
 use vidcut_core::request::GradeLevel;
 use vidcut_core::request::GradePalette;
 use vidcut_core::request::GroupGrade;
@@ -618,8 +621,6 @@ impl Workspace {
         let key_now = key_output_held(&grade, n, frame).unwrap_or_default();
         let qualifier_now = qualifier_held(&grade, n, frame).unwrap_or_default();
         let mut window_acts = Vec::new();
-        let mut curve_edit = None;
-        let mut curve_mode = None;
         let point = match palette {
             GradePalette::Key => {
                 let input = key_input_held(&grade, n, frame).unwrap_or_default();
@@ -655,52 +656,14 @@ impl Workspace {
                 None
             }
             GradePalette::Curves => {
-                let shown = self.effects_page.curve_mode;
-                curve_mode = grade_curves::modes(ui, shown);
-                ui.add_space(4.0);
-                match shown.hsl() {
-                    Some(c) => {
-                        if let Some(points) = grade_curves::hsl(ui, c, g.hsl(c)) {
-                            changes.push(Change {
-                                field: c.field(),
-                                value: ChangeValue::Points(points),
-                            });
-                        }
-                    }
-                    None => {
-                        let edit = self.effects_page.curve;
-                        let out = grade_curves::custom(ui, (&g.curves, g.curve_intensity), edit);
-                        if let Some(c) = out.curves {
-                            changes.push(Change {
-                                field: "curves",
-                                value: ChangeValue::Curves(c),
-                            });
-                        }
-                        if let Some(v) = out.intensity {
-                            changes.push(Change {
-                                field: "curve_intensity",
-                                value: ChangeValue::Intensity(v),
-                            });
-                        }
-                        curve_edit = out.edit;
-                    }
-                }
-                if reset {
-                    reset = false;
-                    changes.extend(curves_reset(shown));
-                }
+                self.request_curve_histogram(&of, &stored, n);
+                self.curves_body(ui, &g, false, &mut reset, &mut changes);
                 None
             }
             GradePalette::Primaries | GradePalette::Sizing | GradePalette::CameraRaw => {
                 primaries_body(ui, (&g, mode), &mut changes)
             }
         };
-        if let Some(e) = curve_edit {
-            self.send("gui.page", json!({"page": Page::Color, "curve": e}));
-        }
-        if let Some(m) = curve_mode {
-            self.send("gui.page", json!({"page": Page::Color, "curve_mode": m}));
-        }
         let target = named(&of);
         let locked = grade.node(n).is_some_and(|d| d.locked);
         if locked {
@@ -826,6 +789,219 @@ impl Workspace {
             self.printer_point(point);
         }
         palette == GradePalette::Primaries
+    }
+
+    fn request_curve_histogram(&mut self, of: &GradeOf, stored: &Grade, n: u32) {
+        let hist = self.effects_page.curve_histogram;
+        if hist == CurveHistogram::Off {
+            return;
+        }
+        let target_of = match of.clip() {
+            Some(id) => ShotsOf::Clip(id.to_string()),
+            None => ShotsOf::Timeline,
+        };
+        let at = self.shot_place(of);
+        let (node, output) = match at.stand_in {
+            Some(k) => (k, true),
+            None => (
+                at.start + stored.stacked_node(1, n),
+                hist == CurveHistogram::Output,
+            ),
+        };
+        self.curve_hist_want = Some(CurveHistWanted {
+            of: target_of,
+            node,
+            output,
+        });
+    }
+
+    fn curves_body(
+        &mut self,
+        ui: &mut Ui,
+        g: &Corrector,
+        expanded: bool,
+        reset: &mut bool,
+        changes: &mut Vec<Change>,
+    ) {
+        let shown = self.effects_page.curve_mode;
+        let hist = self.effects_page.curve_histogram;
+        let modes_out = grade_curves::modes(ui, shown, expanded, hist);
+        let mut curve_edit = None;
+        let mut soft_clip_edit = None;
+        let mut curve_splines = None;
+        let mut curve_histogram = modes_out.histogram;
+        ui.add_space(4.0);
+        match shown.hsl() {
+            Some(c) => {
+                if let Some(points) =
+                    grade_curves::hsl(ui, c, g.hsl(c), hist, self.curve_hist.as_ref())
+                {
+                    changes.push(Change {
+                        field: c.field(),
+                        value: ChangeValue::Points(points),
+                    });
+                }
+            }
+            None => {
+                let out = grade_curves::custom(
+                    ui,
+                    grade_curves::CustomState {
+                        curves: &g.curves,
+                        handles: &g.curve_handles,
+                        intensity: g.curve_intensity,
+                        soft_clip: g.soft_clip,
+                        edit: self.effects_page.curve,
+                        soft_clip_edit: self.effects_page.soft_clip,
+                        splines: self.effects_page.curve_splines,
+                        histogram: hist,
+                        bins: self.curve_hist.as_ref(),
+                    },
+                );
+                if let Some((c, h)) = out.curves {
+                    changes.push(Change {
+                        field: "curves",
+                        value: ChangeValue::CurvesWithHandles(c, h),
+                    });
+                }
+                if let Some(v) = out.intensity {
+                    changes.push(Change {
+                        field: "curve_intensity",
+                        value: ChangeValue::Intensity(v),
+                    });
+                }
+                if let Some(sc) = out.soft_clip {
+                    changes.push(Change {
+                        field: "soft_clip",
+                        value: ChangeValue::SoftClip(sc),
+                    });
+                }
+                curve_edit = out.edit;
+                soft_clip_edit = out.soft_clip_edit;
+                curve_splines = out.splines;
+                curve_histogram = curve_histogram.or(out.histogram);
+            }
+        }
+        if *reset {
+            *reset = false;
+            changes.extend(curves_reset(shown));
+        }
+        if let Some(e) = curve_edit {
+            self.send("gui.page", json!({"page": Page::Color, "curve": e}));
+        }
+        if let Some(m) = modes_out.mode {
+            self.send("gui.page", json!({"page": Page::Color, "curve_mode": m}));
+        }
+        if let Some(on) = modes_out.expanded {
+            self.send(
+                "gui.page",
+                json!({"page": Page::Color, "curve_expanded": on}),
+            );
+        }
+        if let Some(on) = curve_splines {
+            self.send(
+                "gui.page",
+                json!({"page": Page::Color, "curve_splines": on}),
+            );
+        }
+        if let Some(h) = curve_histogram {
+            self.send(
+                "gui.page",
+                json!({"page": Page::Color, "curve_histogram": h}),
+            );
+        }
+        if let Some(sc) = soft_clip_edit {
+            self.send("gui.page", json!({"page": Page::Color, "soft_clip": sc}));
+        }
+    }
+
+    pub(in crate::gui) fn expanded_curves_window(&mut self, ctx: &egui::Context) {
+        if !self.effects_page.curve_expanded || self.effects_page.page != Page::Color {
+            return;
+        }
+        let title = grade_curves::mode_title(self.effects_page.curve_mode);
+        let mut open = true;
+        egui::Window::new(title)
+            .id(egui::Id::unique("expanded_curves_window"))
+            .open(&mut open)
+            .resizable(true)
+            .show(ctx, |ui| {
+                let Some((of, name, stored)) = self.grade_shown() else {
+                    ui.label(match self.shown_level() {
+                        GradeLevel::Timeline => "No Timeline",
+                        _ => "No Clip at the Playhead",
+                    });
+                    return;
+                };
+                let node = self.current_grade_node(&stored);
+                let frame = self.grade_frame(&of);
+                let (grade, frame, at) = match &self.effects_page.graded {
+                    Some(h) if h.of == of && Some(h.node) == node => {
+                        (h.grade.clone(), h.frame, h.at)
+                    }
+                    _ => (stored.clone(), frame, self.snap.timeline.position),
+                };
+                let Some((n, g)) = node.and_then(|n| Some((n, held(&grade, n, frame)?.clone())))
+                else {
+                    ui.label("No Node Selected");
+                    return;
+                };
+                self.request_curve_histogram(&of, &stored, n);
+                let mut reset = false;
+                ui.horizontal(|ui| {
+                    ui.strong(name);
+                    ui.label(format!("Node {n:02}"));
+                    ui.separator();
+                    reset = ui.button("Reset").clicked();
+                });
+                ui.add_space(4.0);
+                let mut changes = Vec::new();
+                self.curves_body(ui, &g, true, &mut reset, &mut changes);
+                let locked = grade.node(n).is_some_and(|d| d.locked);
+                if locked {
+                    changes.clear();
+                }
+                if !changes.is_empty() {
+                    self.clear_preview_memory();
+                    let c = changes
+                        .into_iter()
+                        .fold(g, |g, c| changed_corrector(g, c.field, c.value));
+                    let next = with_corrector(&grade, n, frame, c);
+                    self.effects_page.graded = Some(Graded {
+                        of: of.clone(),
+                        node: n,
+                        frame,
+                        at,
+                        grade: next,
+                        sent: None,
+                    });
+                }
+                let down = ui.input(|i| i.pointer.any_down());
+                if let Some(h) = &mut self.effects_page.graded
+                    && h.sent.is_none()
+                    && !down
+                {
+                    h.sent = Some(Instant::now());
+                    ui.ctx().request_repaint_after(LANDING);
+                    let mut params = match (held(&stored, n, frame), held(&h.grade, n, frame)) {
+                        (Some(a), Some(b)) => differences(a, b),
+                        _ => Map::new(),
+                    };
+                    if params.is_empty() {
+                        self.effects_page.graded = None;
+                    } else {
+                        params.extend(named(&of));
+                        params.insert("node".into(), json!(n));
+                        params.insert("at".into(), json!(at));
+                        self.send("grade.set", Value::Object(params));
+                    }
+                }
+            });
+        if !open {
+            self.send(
+                "gui.page",
+                json!({"page": Page::Color, "curve_expanded": false}),
+            );
+        }
     }
 
     pub(super) fn key_mixer_palette(

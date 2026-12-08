@@ -815,18 +815,20 @@ The bar and the Jobs button:
   - In RGB and LUM, a click on the viewer sends `grade.qualifier.pick` with the place of the click on the frame (`Workspace::qualifier_controls`). `Live::measuring` renders the frame on a worker thread first, as for Auto Color.
   - The Sizing palette (`Workspace::sizing_palette`) draws the Input Sizing of the clip at the playhead, with no node (`input_sizing::body`).
     - A field sends `grade.sizing.set` at the end of a drag, or after a typed value, as the Inspector does. Reset sends `grade.clear` with `palette` `sizing`.
-  - The Curves palette draws a row of modes (`grade_curves::modes`). The shown mode (`CurveMode`) is in `EffectsPage`, and a click sends `gui.page` with `curve_mode`.
-  - In the Custom mode, the palette draws the Custom curves and their Intensity values (`grade_curves::custom`).
-    - The curve editor (`grade_curves::editor`) changes the anchors of the shown curve: `curves::added` adds one, and `curves::moved` keeps it between its neighbors.
-    - `curves::chain` makes the Bezier chain of a curve from its anchors. The editor draws it with `curves::on_chain`, and `Frame::on_curve` finds a click on it.
-    - The changed curves go into the dragged grade as the `curves` of the corrector. The sent `grade.set` has `curves` or `curve_intensity`.
-    - The shown curve and the link (`CurveEdit`) are in `EffectsPage`. A click on Y, R, G, B or the link button sends `gui.page` with `curve`.
-    - The resets and the Copy items of the menu send `curves` and `curve_intensity` together. Thus each is one undo step.
+  - The Curves palette draws a row of modes (`grade_curves::modes`), an Expand button and a Histograms menu for the Hue and Sat modes.
+    - `EffectsPage` keeps `curve_mode`, `curve`, `curve_splines`, `curve_histogram`, `curve_expanded` and `soft_clip`. Changes send `gui.page`.
+    - With `curve_expanded` on, `Workspace::expanded_curves_window` floats Curves in its own window and switches the docked palette to Qualifier.
+  - In the Custom mode, the palette draws the Custom curves, Intensity rows and Soft Clip controls (`grade_curves::custom`).
+    - The curve editor (`grade_curves::editor`) uses `curves::chain_with_handles`, `curves::added_with_handles`, `curves::removed_with_handles` and `curves::drag_handle`.
+    - Editable Splines shows collinear handles on the selected anchor. Add Default Anchors inserts anchors with `curves::add_default_anchors`.
+    - The changed curves, handles and Soft Clip values go into the dragged grade. The sent `grade.set` has `curves`, `curve_handles`, `curve_intensity`, `soft_clip_low`, `soft_clip_low_soft`, `soft_clip_high` or `soft_clip_high_soft`.
+    - The resets and Copy items send curves, handles and intensities together as one undo step.
   - In the other modes, the palette draws one Hue and Sat curve (`grade_curves::hsl`), with its patches and its two fields.
     - The editor (`grade_curves::hsl_editor`) adds a point at a click and moves a held point between its neighbors. `HslCurve` names the curve and its range.
     - The editor draws the curve with `curves::hsl_chain` and `curves::hsl_at`, as the render makes its table.
     - The changed list goes into the dragged grade as the field of that curve, for example `hue_vs_sat`.
-  - Reset in the Curves palette sends the usual list of the shown mode only (`curves_reset`). In the Custom mode it sends `curves` and `curve_intensity`.
+  - When Histograms is Input or Output, `Workspace::curve_hist_want` asks the viewer for `CurveHistogramBins` via `Viewer::sync_curve_hist`.
+  - Reset in the Curves palette sends the usual values of the shown mode (`curves_reset`). In Custom mode it resets curves, handles, intensity and Soft Clip.
   - The palette and the mode of the Primaries palette (`PrimariesView`) are in `EffectsPage`. A click sends `gui.page` with `palette` or `primaries`.
   - A change in the Key palette changes the `key` of the node in the dragged grade. The sent `grade.set` has `key_gain`, `key_offset` or `key_invert`.
   - A Key Input change changes the `key_input` of the node in the same way. The sent `grade.set` has the `key_input_` fields.
@@ -875,7 +877,7 @@ The bar and the Jobs button:
   - The badges of a corrector (`Badge`) come from the values that differ from the usual values (`badges`). The Keyframes badge comes from `GradeNode::is_animated`. Each grade edit keeps that state in `animated` (`edited`).
   - The Key badge comes from the Key Input, the Key Output and the Qualifier row of the node (`KeyInput::is_usual`, `KeyOutput::is_usual`, `Qualifier::row_usual`).
   - The Qualifier badge comes from the mode and the values of the qualifier of the node and of each keyframe (`Qualifier::palette_usual`).
-  - The Curves badge comes from `curves`, `curve_intensity` and the six Hue and Sat curves of the node and of each keyframe. The Primaries badge does not count them.
+  - The Curves badge comes from `curves`, `curve_handles`, `curve_intensity`, `soft_clip` and the six Hue and Sat curves of the node and its keyframes. The Primaries badge skips them.
   - `Tile::locked` holds the lock of a node, a mixer too (`GradeNode::locked`). The graph shows a lock badge last. In List View, each row has a lock after the eye, and a click on it gives `Done::locked`.
   - The palette of a locked node drops its changes. Lock Node in the menu and the lock of a row send `grade.set` with `locked`.
   - A copy of a shared node has the Shared Node badge (`GradeNode::shared`). `node_menu` gets the shared nodes of the project (`Project::shared_nodes`).
