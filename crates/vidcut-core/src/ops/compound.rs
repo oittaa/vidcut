@@ -256,6 +256,7 @@ pub(crate) fn spread_blocks(
             p,
             (&block, &block),
             hosts,
+            &[],
             Lay::OnEdit,
             &src.inner_tracks,
         )?);
@@ -468,6 +469,7 @@ fn build(
         markers: Vec::new(),
         kept_otio: None,
         multicam: false,
+        multicam_audio: Default::default(),
     });
     let mut warnings = Vec::new();
     let dropped = otio::transitions::prune(p);
@@ -556,7 +558,20 @@ fn put_back(
             renamed.insert(y.id.clone(), id.clone());
             all_renamed.insert(y.id.clone(), id.clone());
             y.id = id;
-            for k in &mut y.markers {
+        }
+        for k in &mut y.markers {
+            let taken = fresh
+                || p.markers.iter().any(|m| m.id == k.id)
+                || p.media
+                    .iter()
+                    .flat_map(|m| &m.markers)
+                    .any(|m| m.id == k.id)
+                || p.tracks
+                    .iter()
+                    .flat_map(|t| t.every_clip())
+                    .flat_map(|c| &c.markers)
+                    .any(|m| m.id == k.id);
+            if taken {
                 k.id = p.alloc_marker_id();
             }
         }
@@ -603,20 +618,20 @@ pub(crate) fn unnest(
     }
     let lead = hosts.iter().find(|(_, c)| c.video).unwrap_or(&hosts[0]);
     let block = lead.1.clone();
-    let on = |video: bool| {
-        hosts
-            .iter()
-            .find(|(_, c)| c.video == video)
-            .map(|(t, _)| t.as_str())
-    };
-    let heard = hosts
+    let picture = hosts.iter().find(|(_, c)| c.video).map(|(t, _)| t.as_str());
+    let audio_hosts: Vec<(&str, &Clip)> = hosts
         .iter()
-        .find(|(_, c)| !c.video)
-        .map_or_else(|| block.clone(), |(_, c)| c.clone());
+        .filter(|(_, c)| !c.video)
+        .map(|(t, c)| (t.as_str(), c))
+        .collect();
+    let heard = audio_hosts
+        .first()
+        .map_or_else(|| block.clone(), |(_, c)| (*c).clone());
     let made = spread(
         p,
         (&block, &heard),
-        (on(true), on(false)),
+        (picture, audio_hosts.first().map(|(t, _)| *t)),
+        &audio_hosts,
         lay,
         &BTreeMap::new(),
     )?;
@@ -627,10 +642,68 @@ pub(crate) fn unnest(
     Ok((block, made))
 }
 
+fn remap_multicam_audio(p: &Project, inner: &Track, sound_channels: &[u32]) -> Vec<Track> {
+    let mut passes: Vec<(Vec<Clip>, usize)> = Vec::new();
+    for y in &inner.clips {
+        let chs: &[u32] = if !sound_channels.is_empty() {
+            sound_channels
+        } else {
+            &y.sound_channels
+        };
+        if chs.is_empty() {
+            if passes.is_empty() {
+                passes.push((Vec::new(), inner.format.channels()));
+            }
+            passes[0].0.push(y.clone());
+            continue;
+        }
+        let Some(m) = p.media(&y.media) else {
+            if passes.is_empty() {
+                passes.push((Vec::new(), inner.format.channels()));
+            }
+            passes[0].0.push(y.clone());
+            continue;
+        };
+        let mut by_stream: Vec<(u32, Vec<u32>)> = Vec::new();
+        for &ch in chs {
+            if let Some((s, sc)) = m.info.of_embedded(ch + 1) {
+                if let Some((_, list)) = by_stream.iter_mut().find(|(id, _)| *id == s) {
+                    list.push(sc);
+                } else {
+                    by_stream.push((s, vec![sc]));
+                }
+            }
+        }
+        for (pi, (stream, chs)) in by_stream.into_iter().enumerate() {
+            let width = chs.len();
+            if passes.len() <= pi {
+                passes.push((Vec::new(), width));
+            }
+            let mut cp = y.clone();
+            cp.sound_channels.clear();
+            if let Some(au) = cp.audio.as_mut() {
+                au.stream = stream;
+                au.channels = chs;
+            }
+            passes[pi].0.push(cp);
+        }
+    }
+    passes
+        .into_iter()
+        .map(|(clips, width)| {
+            let mut tr = inner.clone();
+            tr.format = crate::model::TrackFormat::of_stream(width.max(1) as u16);
+            tr.clips = clips.into();
+            tr
+        })
+        .collect()
+}
+
 fn spread(
     p: &mut Project,
     (block, heard): (&Clip, &Clip),
     (picture, sound): (Option<&str>, Option<&str>),
+    audio_hosts: &[(&str, &Clip)],
     lay: Lay,
     inner_tracks: &BTreeMap<String, Option<String>>,
 ) -> Result<Vec<String>> {
@@ -641,53 +714,93 @@ fn spread(
             super::conform::track(p, t, r);
         }
     }
-    let source = match (picture, sound) {
-        (Some(_), Some(_)) => k.tracks.to_vec(),
-        (Some(_), None) => picture_tracks(&k.tracks),
-        _ => sound_tracks(&k.tracks),
-    };
-    let source: Vec<Track> = match k.multicam {
-        false => source,
-        true => source
-            .into_iter()
-            .filter(|t| match t.kind {
-                TrackKind::Video => plays_track(&k, block, t),
-                TrackKind::Audio => plays_track(&k, heard, t),
-            })
-            .map(|mut t| {
-                t.id = format!("{}1", &t.id[..1]);
-                t
-            })
-            .collect(),
-    };
-    let (shown, played) = (pieces(block), pieces(heard));
     let mut links = linked::Relink::new(p);
     let mut made = Vec::new();
     let mut all_renamed = HashMap::new();
     let mut taken = HashSet::new();
-    for inner in &source {
-        let (base, host, parts) = match inner.kind {
-            TrackKind::Video => (picture, block, &shown),
-            TrackKind::Audio => (sound, heard, &played),
-        };
-        if !shows(inner, parts) {
-            continue;
+    if k.multicam && !audio_hosts.is_empty() && inner_tracks.is_empty() {
+        let shown = pieces(block);
+        if let Some(base) = picture {
+            for inner in k
+                .tracks
+                .iter()
+                .filter(|t| t.kind == TrackKind::Video && plays_track(&k, block, t))
+            {
+                if !shows(inner, &shown) {
+                    continue;
+                }
+                let n = slot(base);
+                let ti = target(p, inner, n, (block.start, block.end()), lay)?;
+                put_back(p, (ti, lay), inner, &shown, &mut made, &mut all_renamed);
+            }
         }
-        let n = match (inner_tracks.get(&inner.id), base) {
-            (Some(None), _) | (None, None) => continue,
-            (Some(Some(to)), _) => slot(to),
-            (None, Some(base)) => slot(base) + inner.number() - 1,
-        };
-        if !taken.insert((inner.kind == TrackKind::Video, n)) {
-            return Err(Error::invalid(format!(
-                "two tracks inside {} go to {}{}",
-                k.name,
-                &inner.id[..1],
-                n + 1
-            )));
+        for &(base, host) in audio_hosts {
+            let played = pieces(host);
+            let mut next_slot = slot(base);
+            for inner in k
+                .tracks
+                .iter()
+                .filter(|t| t.kind == TrackKind::Audio && plays_track(&k, host, t))
+            {
+                let remapped = remap_multicam_audio(p, inner, &host.sound_channels);
+                for pass in remapped {
+                    if !shows(&pass, &played) {
+                        continue;
+                    }
+                    while !taken.insert((false, next_slot)) {
+                        next_slot += 1;
+                    }
+                    let ti = target(p, &pass, next_slot, (host.start, host.end()), lay)?;
+                    put_back(p, (ti, lay), &pass, &played, &mut made, &mut all_renamed);
+                    next_slot += 1;
+                }
+            }
         }
-        let ti = target(p, inner, n, (host.start, host.end()), lay)?;
-        put_back(p, (ti, lay), inner, parts, &mut made, &mut all_renamed);
+    } else {
+        let source = match (picture, sound) {
+            (Some(_), Some(_)) => k.tracks.to_vec(),
+            (Some(_), None) => picture_tracks(&k.tracks),
+            _ => sound_tracks(&k.tracks),
+        };
+        let source: Vec<Track> = match k.multicam {
+            false => source,
+            true => source
+                .into_iter()
+                .filter(|t| match t.kind {
+                    TrackKind::Video => plays_track(&k, block, t),
+                    TrackKind::Audio => plays_track(&k, heard, t),
+                })
+                .map(|mut t| {
+                    t.id = format!("{}1", &t.id[..1]);
+                    t
+                })
+                .collect(),
+        };
+        let (shown, played) = (pieces(block), pieces(heard));
+        for inner in &source {
+            let (base, host, parts) = match inner.kind {
+                TrackKind::Video => (picture, block, &shown),
+                TrackKind::Audio => (sound, heard, &played),
+            };
+            if !shows(inner, parts) {
+                continue;
+            }
+            let n = match (inner_tracks.get(&inner.id), base) {
+                (Some(None), _) | (None, None) => continue,
+                (Some(Some(to)), _) => slot(to),
+                (None, Some(base)) => slot(base) + inner.number() - 1,
+            };
+            if !taken.insert((inner.kind == TrackKind::Video, n)) {
+                return Err(Error::invalid(format!(
+                    "two tracks inside {} go to {}{}",
+                    k.name,
+                    &inner.id[..1],
+                    n + 1
+                )));
+            }
+            let ti = target(p, inner, n, (host.start, host.end()), lay)?;
+            put_back(p, (ti, lay), inner, parts, &mut made, &mut all_renamed);
+        }
     }
     super::motion::remap_follows(p, &made, false, &all_renamed);
     let keyed = |c: &Clip| c.speed.as_ref().is_some_and(|s| s.sections.len() > 1);
