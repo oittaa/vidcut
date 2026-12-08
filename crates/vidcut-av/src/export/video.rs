@@ -1010,6 +1010,9 @@ impl Session {
         let Some(p) = found else {
             return Ok(None);
         };
+        if let Key::Frame(k) = id.key {
+            self.out_next = self.out_next.max(k + 1);
+        }
         let out = frame_ref(&p)?;
         self.given = Some((id.key, p));
         Ok(Some(out))
@@ -1287,6 +1290,8 @@ impl Source {
         if !self.run.as_ref().is_some_and(|r| r.serves(id, size)) {
             self.run = None;
             self.open_run(id, size, want, reading)?;
+        } else if let Some(run) = self.run.as_mut() {
+            run.run.want(want);
         }
         loop {
             crate::cancel::stop()?;
@@ -1303,6 +1308,23 @@ impl Source {
                     clock.elapsed().as_secs_f64() * 1e3
                 );
                 return Ok(p);
+            }
+            if self.run.as_ref().is_some_and(|r| r.ended || r.next > want) {
+                crate::upscale::settle(id.upscaler);
+                if let Some(p) = self.taken(id)? {
+                    let last = self
+                        .run
+                        .as_ref()
+                        .map_or(want, |r| (r.out_next - 1).max(want));
+                    work.finished((want, last));
+                    crate::debug!(
+                        "ai",
+                        "{}: source frame {want} in {:.0} ms",
+                        crate::upscale::name(id.upscaler),
+                        clock.elapsed().as_secs_f64() * 1e3
+                    );
+                    return Ok(p);
+                }
             }
             let run = self.run.as_mut().expect("opened");
             if run.ended {
@@ -1898,6 +1920,7 @@ pub struct VideoFrames {
     smoother: Option<(Retime, crate::interpolate::User)>,
     colors: bool,
     alpha: bool,
+    clear_gaps: bool,
     written_alpha: Option<AlphaOut>,
     written: Option<(u32, u32)>,
     output_lut: Option<crate::screen::Lut>,
@@ -2461,6 +2484,7 @@ impl VideoFrames {
             smoother: None,
             colors: false,
             alpha: false,
+            clear_gaps: false,
             written_alpha: None,
             written: None,
             output_lut: None,
@@ -2637,6 +2661,11 @@ impl VideoFrames {
     pub(crate) fn writing_alpha(mut self, form: Option<AlphaOut>) -> Self {
         self.alpha = form.is_some();
         self.written_alpha = form;
+        self
+    }
+
+    pub(crate) fn clear_gaps(mut self) -> Self {
+        self.clear_gaps = true;
         self
     }
 
@@ -3194,7 +3223,7 @@ impl VideoFrames {
     fn solid_frame(&mut self, color: [u8; 3]) -> Result<frame::Video> {
         let black = color == vidcut_core::render::BLACK;
         let mut out = match black {
-            true if self.written_alpha.is_some() => frame_ref(self.clear()?)?,
+            true if self.written_alpha.is_some() || self.clear_gaps => frame_ref(self.clear()?)?,
             true => frame_ref(self.black()?)?,
             false => frame_ref(self.colored(color))?,
         };

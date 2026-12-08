@@ -388,9 +388,10 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
 - **fontdb keeps one face for a variable font** (0.23).
   - Windows gives a family name to each named instance of the font, such as "Cascadia Code Light".
   - fontdb does not read the named instances. Thus it finds no face for these names.
-  - `add_instance_faces` in `burn.rs` adds a face with that name and weight for each named instance whose other axes are at their defaults.
+  - `add_instance_faces` in `burn.rs` adds a face with that name and weight for each named instance, and keeps its other axis values.
 - **cosmic-text varies only the `wght` axis of a font** (0.19).
-  - Thus it cannot draw a named instance with another optical size or width, such as Sitka Small.
+  - Thus cosmic-text ignores other axes such as optical size (`opsz`) and width (`wdth`) when it shapes and draws a face.
+  - `burn.rs` reshapes varied faces through `varied_layouts` with `harfrust`, and extracts their outlines through `varied_outline` with `skrifa`.
 - **cpal's `device_by_id` misses ALSA's devices** (0.18).
   - It adds a device number to the id that it looks for (`sysdefault:CARD=PCH,DEV=0`). The listed ids do not have this number.
   - Thus a device chosen from the list would play on the default, with no message.
@@ -1380,6 +1381,14 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - vidcut does not copy this fault (`fs_glow`). The colors of the output are those of Resolve. Thus over black, vidcut gives the same picture.
   - The alpha of the output is the larger of the alpha of the picture and the brightest color of the output.
   - Other tracks below show around the clip and through its clear parts. The glow around the clip covers them by its brightest color.
+- **A Glow drops pixels past the second grid step.**
+  - These are measurements in Resolve Studio 21.2.1 (Glow, p. 3590), across Spread 1 to 6 and Zoom 1 to 3.
+  - Resolve blurs on a lattice with stride `d = g / 8`. It reads each lattice point with one bilinear sample.
+  - At `g = 32` (`d = 4`), each sample reads only the inner 2 × 2 of each 4 × 4 block. It drops 12 of 16 pixels.
+  - At `g = 64` (`d = 8`), each sample drops 60 of 64 pixels.
+  - On fine detail, this aliasing lowers the glow by about 0.3% past `g = 32`.
+  - On 1-pixel stripes at Zoom 2 and Spread 3, the samples land on bright stripes and raise the glow by 22%.
+  - vidcut does not copy this fault. `fs_glow_cells` reads every pixel with a tent filter, so the glow stays steady across grid steps ([spec §8.16](spec/effects.md#816-effects-pp-765-3526-3536)).
 - **A Film Grain jumps at Symmetry 0.4 and 0.6.**
   - These are measurements in Resolve Studio 21.1.2 (Film Grain, p. 3559), with Grain Only and Softness 0, at each 0.02 of Symmetry.
   - At exactly 0.4 and 0.6, the standard deviation of the noise is 0.0109 and 0.0855. At the values on each side, it is about 0.026.

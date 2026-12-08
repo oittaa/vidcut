@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 use egui::text_selection::text_cursor_state::is_word_char;
 use vidcut_av::burn::Letters;
+use vidcut_core::model::TitlePart;
 use vidcut_core::rich;
 
 const UNDO_KEPT: usize = 100;
@@ -271,6 +272,7 @@ enum Kind {
 pub struct Typing {
     pub clip: String,
     kind: Kind,
+    part: Option<TitlePart>,
     caret: usize,
     anchor: usize,
     press: Option<Pos2>,
@@ -325,19 +327,40 @@ fn printable(s: &str) -> bool {
     !s.is_empty() && !s.chars().any(char::is_control)
 }
 
+fn part_bounds(text: &str, part: Option<TitlePart>) -> (usize, usize) {
+    let plain = rich::plain(text);
+    let n = plain.chars().count();
+    match part {
+        Some(TitlePart::Upper) => {
+            let end = plain.find('\n').map_or(0, |i| plain[..i].chars().count());
+            (0, end)
+        }
+        Some(TitlePart::Lower) => {
+            let start = plain.rfind('\n').map_or(0, |i| plain[..=i].chars().count());
+            (start, n)
+        }
+        _ => (0, n),
+    }
+}
+
 impl Typing {
     pub fn new(clip: &str, press: Option<Pos2>) -> Self {
-        Self::of(Kind::Title, clip, press)
+        Self::of(Kind::Title, None, clip, press)
+    }
+
+    pub fn line(clip: &str, part: TitlePart, press: Option<Pos2>) -> Self {
+        Self::of(Kind::Title, Some(part), clip, press)
     }
 
     pub fn node(clip: &str, press: Option<Pos2>) -> Self {
-        Self::of(Kind::Node, clip, press)
+        Self::of(Kind::Node, None, clip, press)
     }
 
-    fn of(kind: Kind, clip: &str, press: Option<Pos2>) -> Self {
+    fn of(kind: Kind, part: Option<TitlePart>, clip: &str, press: Option<Pos2>) -> Self {
         Self {
             clip: clip.to_string(),
             kind,
+            part,
             caret: usize::MAX,
             anchor: usize::MAX,
             press,
@@ -350,6 +373,10 @@ impl Typing {
             held: false,
             since: Instant::now(),
         }
+    }
+
+    pub fn part(&self) -> Option<TitlePart> {
+        self.part
     }
 
     pub fn passed(&self) -> Vec<String> {
@@ -418,27 +445,29 @@ impl Typing {
 
     fn key(&mut self, text: &mut String, laid: &Laid, key: Key, m: Modifiers) -> bool {
         let chars: Vec<char> = rich::plain(text).chars().collect();
-        let n = chars.len();
+        let (lo, hi) = part_bounds(text, self.part);
         let (a, b) = self.range();
         let word = m.alt || m.ctrl;
         match key {
             Key::ArrowLeft | Key::ArrowRight => {
                 let right = key == Key::ArrowRight;
                 let to = if m.mac_cmd {
-                    let (lo, hi) = laid.line_ends(self.caret).unwrap_or((0, n));
-                    if right { hi } else { lo }
+                    let (line_lo, line_hi) = laid
+                        .line_ends(self.caret)
+                        .map_or((lo, hi), |(x, y)| (x.max(lo), y.min(hi)));
+                    if right { line_hi } else { line_lo }
                 } else if word {
                     if right {
-                        next_word(&chars, self.caret)
+                        next_word(&chars, self.caret).min(hi)
                     } else {
-                        previous_word(&chars, self.caret)
+                        previous_word(&chars, self.caret).max(lo)
                     }
                 } else if a != b && !m.shift {
                     if right { b } else { a }
                 } else if right {
-                    (self.caret + 1).min(n)
+                    (self.caret + 1).min(hi)
                 } else {
-                    self.caret.saturating_sub(1)
+                    self.caret.saturating_sub(1).max(lo)
                 };
                 self.to(to, m.shift);
                 self.column = None;
@@ -447,8 +476,8 @@ impl Typing {
                 let down = key == Key::ArrowDown;
                 let column = self.column.or_else(|| laid.column(self.caret));
                 let to = match column.filter(|_| !m.command) {
-                    Some(x) => laid.vertical(self.caret, down, x),
-                    None => Some(if down { n } else { 0 }),
+                    Some(x) => laid.vertical(self.caret, down, x).map(|c| c.clamp(lo, hi)),
+                    None => Some(if down { hi } else { lo }),
                 };
                 if let Some(to) = to {
                     self.to(to, m.shift);
@@ -457,11 +486,11 @@ impl Typing {
             }
             Key::Home | Key::End => {
                 let end = key == Key::End;
-                let (lo, hi) = match laid.line_ends(self.caret) {
-                    Some(ends) if !m.command => ends,
-                    _ => (0, n),
+                let (line_lo, line_hi) = match laid.line_ends(self.caret) {
+                    Some((x, y)) if !m.command => (x.max(lo), y.min(hi)),
+                    _ => (lo, hi),
                 };
-                self.to(if end { hi } else { lo }, m.shift);
+                self.to(if end { line_hi } else { line_lo }, m.shift);
                 self.column = None;
             }
             Key::Backspace | Key::Delete => {
@@ -473,20 +502,20 @@ impl Typing {
                     } else {
                         a.saturating_sub(1)
                     };
-                    (from, a)
+                    (from.max(lo), a)
                 } else {
                     let to = if word { next_word(&chars, a) } else { a + 1 };
-                    (a, to.min(n))
+                    (a, to.min(hi))
                 };
                 self.put(text, range, "", false);
             }
-            Key::Enter => self.put(text, (a, b), "\n", false),
-            Key::Tab if self.kind == Kind::Node && m.is_none() => {
+            Key::Enter if self.part.is_none() => self.put(text, (a, b), "\n", false),
+            Key::Tab if m.is_none() => {
                 self.put(text, (a, b), "\t", false);
             }
             Key::A if m.command => {
-                self.anchor = 0;
-                self.to(n, true);
+                self.anchor = lo;
+                self.to(hi, true);
             }
             Key::Z if m.command && !m.shift => {
                 if let Some(step) = self.undo.pop_back() {
@@ -506,27 +535,37 @@ impl Typing {
 
     fn ime(&mut self, text: &mut String, e: &ImeEvent) {
         let range = self.preedit.unwrap_or_else(|| self.range());
+        let (lo, hi) = part_bounds(text, self.part);
+        let clean = |s: &str| {
+            if self.part.is_some() {
+                s.replace("\r\n", " ").replace(['\n', '\r'], " ")
+            } else {
+                s.to_string()
+            }
+        };
         match e {
             ImeEvent::Preedit { text: s, .. } => {
+                let s = clean(s);
                 if s.is_empty() && self.preedit.is_none() {
                     return;
                 }
                 if self.preedit.is_none() {
                     self.remember(text, false);
                 }
-                *text = rich::edited(text, range, s);
+                *text = rich::edited(text, range, &s);
                 let end = range.0 + s.chars().count();
                 self.preedit = (!s.is_empty()).then_some((range.0, end));
                 self.to(end, false);
             }
             ImeEvent::Commit(s) => {
+                let s = clean(s);
                 if s.is_empty() && self.preedit.is_none() {
                     return;
                 }
                 if self.preedit.is_none() {
                     self.remember(text, false);
                 }
-                *text = rich::edited(text, range, s);
+                *text = rich::edited(text, range, &s);
                 self.preedit = None;
                 self.to(range.0 + s.chars().count(), false);
             }
@@ -534,9 +573,8 @@ impl Typing {
                 before_chars,
                 after_chars,
             } if self.caret == self.anchor => {
-                let n = rich::plain(text).chars().count();
-                let from = self.caret.saturating_sub(*before_chars);
-                let to = (self.caret + after_chars).min(n);
+                let from = self.caret.saturating_sub(*before_chars).max(lo);
+                let to = (self.caret + after_chars).min(hi);
                 self.put(text, (from, to), "", false);
             }
             _ => {}
@@ -566,7 +604,10 @@ impl Typing {
             match e {
                 Event::Text(s) if printable(&s) => self.typed(text, &s),
                 Event::Paste(s) => {
-                    let s = s.replace("\r\n", "\n").replace('\r', "\n");
+                    let mut s = s.replace("\r\n", "\n").replace('\r', "\n");
+                    if self.part.is_some() {
+                        s = s.replace('\n', " ");
+                    }
                     self.put(text, (a, b), &s, false);
                 }
                 Event::Copy | Event::Cut if a != b => {
@@ -590,10 +631,11 @@ impl Typing {
     }
 
     fn mouse(&mut self, ui: &egui::Ui, resp: &egui::Response, text: &str, laid: &Laid) {
+        let (lo, hi) = part_bounds(text, self.part);
         if let Some(p) = self.press.take()
             && let Some(c) = laid.hit(p)
         {
-            self.to(c, false);
+            self.to(c.clamp(lo, hi), false);
         }
         let pointer = ui.input(|i| i.pointer.interact_pos());
         let shift = ui.input(|i| i.modifiers.shift);
@@ -601,7 +643,7 @@ impl Typing {
             && (resp.is_pointer_button_down_on() || resp.clicked())
             && let Some(c) = pointer.and_then(|p| laid.hit(p))
         {
-            self.to(c, shift);
+            self.to(c.clamp(lo, hi), shift);
             self.held = true;
             self.column = None;
         }
@@ -609,19 +651,19 @@ impl Typing {
             && resp.dragged()
             && let Some(c) = pointer.and_then(|p| laid.hit(p))
         {
-            self.to(c, true);
+            self.to(c.clamp(lo, hi), true);
         }
         if !ui.input(|i| i.pointer.primary_down()) {
             self.held = false;
         }
         let chars: Vec<char> = rich::plain(text).chars().collect();
         if resp.triple_clicked() {
-            self.anchor = 0;
-            self.to(chars.len(), true);
+            self.anchor = lo;
+            self.to(hi, true);
         } else if resp.double_clicked() {
             let (a, b) = word_at(&chars, self.caret);
-            self.anchor = a;
-            self.to(b, true);
+            self.anchor = a.clamp(lo, hi);
+            self.to(b.clamp(lo, hi), true);
         }
     }
 
@@ -639,9 +681,9 @@ impl Typing {
         if resp.hover_pos().is_some_and(|p| over.contains(p)) {
             ui.ctx().set_cursor_icon(CursorIcon::Text);
         }
-        let n = rich::plain(text).chars().count();
-        self.caret = self.caret.min(n);
-        self.anchor = self.anchor.min(n);
+        let (lo, hi) = part_bounds(text, self.part);
+        self.caret = self.caret.clamp(lo, hi);
+        self.anchor = self.anchor.clamp(lo, hi);
         if self.fresh {
             resp.request_focus();
         }
@@ -719,5 +761,68 @@ impl Typing {
         if on {
             painter.line_segment(ends, Stroke::new(CARET, style.stroke.color));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Laid, Typing, part_bounds};
+    use eframe::egui::{Key, Modifiers, Pos2, Rect, pos2};
+    use vidcut_core::model::TitlePart;
+
+    fn empty_laid() -> Laid {
+        Laid::new(
+            &[],
+            Rect::from_min_max(Pos2::ZERO, pos2(100.0, 100.0)),
+            (100.0, 100.0),
+            |_| 0.0,
+            [Pos2::ZERO, pos2(0.0, 10.0)],
+        )
+    }
+
+    #[test]
+    fn tab_key_inserts_tab_in_title_edit() {
+        let mut typing = Typing::new("c1", None);
+        typing.to(1, false);
+        let mut text = "AB".to_string();
+        let done = typing.key(&mut text, &empty_laid(), Key::Tab, Modifiers::NONE);
+        assert!(!done);
+        assert_eq!(text, "A\tB");
+        assert_eq!(typing.caret, 2);
+    }
+
+    #[test]
+    fn lower_third_upper_line_edit_stays_inside_upper_line() {
+        let mut text = "TITLE\nSample".to_string();
+        assert_eq!(part_bounds(&text, Some(TitlePart::Upper)), (0, 5));
+        let mut typing = Typing::line("c1", TitlePart::Upper, None);
+        typing.to(5, false);
+        let laid = empty_laid();
+        typing.key(&mut text, &laid, Key::Delete, Modifiers::NONE);
+        assert_eq!(text, "TITLE\nSample");
+        typing.key(&mut text, &laid, Key::Enter, Modifiers::NONE);
+        assert_eq!(text, "TITLE\nSample");
+        typing.key(&mut text, &laid, Key::A, Modifiers::COMMAND);
+        assert_eq!(typing.range(), (0, 5));
+        typing.key(&mut text, &laid, Key::Backspace, Modifiers::NONE);
+        assert_eq!(text, "\nSample");
+        assert_eq!(part_bounds(&text, Some(TitlePart::Upper)), (0, 0));
+    }
+
+    #[test]
+    fn lower_third_lower_line_edit_stays_inside_lower_line() {
+        let mut text = "TITLE\nSample".to_string();
+        assert_eq!(part_bounds(&text, Some(TitlePart::Lower)), (6, 12));
+        let mut typing = Typing::line("c1", TitlePart::Lower, None);
+        typing.to(6, false);
+        let laid = empty_laid();
+        typing.key(&mut text, &laid, Key::Backspace, Modifiers::NONE);
+        assert_eq!(text, "TITLE\nSample");
+        typing.key(&mut text, &laid, Key::ArrowLeft, Modifiers::NONE);
+        assert_eq!(typing.caret, 6);
+        typing.key(&mut text, &laid, Key::Tab, Modifiers::NONE);
+        assert_eq!(text, "TITLE\n\tSample");
+        typing.key(&mut text, &laid, Key::A, Modifiers::COMMAND);
+        assert_eq!(typing.range(), (6, 13));
     }
 }

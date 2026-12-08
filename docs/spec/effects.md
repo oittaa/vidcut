@@ -252,8 +252,9 @@
     - Color Burn with a glow of 0 or less gives 1 where the picture is 1, and 0 elsewhere.
   - Opacity and Blend give the same result.
   - Invert Effect is `1 − effect(1 − picture)`.
-  - Glow Alone is the glow, and Reflect In Camera is a mirror on a grid `g` of 8 pixels:
+  - Glow Alone is the glow, and Reflect In Camera is a periodic mirror on a grid `g` of 8 pixels:
     - The mirror points are `−g / 2` and the last grid point, from the grid `g × i + g / 2`.
+    - Values past either mirror point fold back and forth between the two mirror points.
     - The grid across and the grid down are separate. Each follows the largest sigma of the three colors in its direction.
     - `g` becomes 16 at a sigma between 595 and 597.5 pixels. It becomes 32 at a sigma between 1190 and 1200.
     - It becomes 64 at a sigma between 2350 and 2400.
@@ -278,6 +279,7 @@
     - Evolution and Seethe move the noise along a third direction. Seethe moves it at each frame from the start of the clip.
     - Each octave has its own scale in that direction.
   - The grid `g` doubles at each doubling of 596.25 pixels of sigma.
+  - Past `g = 16`, Resolve reads its downsampled blur grid with one bilinear sample and drops pixels. vidcut reads every pixel with a tent filter ([gotchas](../gotchas.md#resolves-renders)).
   - With a Zoom, the sigma of Secondary Glow takes the same size of the picture as the first sigma.
   - vidcut takes a Spread up to 10. Its Inspector goes to 3.
   - Source Recovery works on the sum of the glows.
@@ -315,10 +317,12 @@
   - `n` is the noise of a channel. `O` is Offset. Grain Only shows `G = O + n`, which does not depend on the picture.
     - `G` does not stop at 0 or 1. At Grain Strength 1 and Softness 0, it goes from about −0.36 to 1.27.
   - `c` is the picture's color without its alpha, after Detail Loss. `o` is Opacity. For each channel:
-    - `L = 0.5 + o × F(c) × clip((256/255) × n, −O, 1 − O)`.
+    - `dn = clip((256/255) × n + (O − 0.5) / 255, −O, 1 − O)`.
+    - `L = 0.5 + o × F(c) × dn`. `L` does not stop at 0 or 1.
     - The result is `(1 − o) × c + o × f(c, L)`, with `f` the Composite Type. It does not stop at 0 or 1.
+    - This rule holds on each channel of a colored picture as well as gray.
     - Opacity acts twice.
-    - Offset changes the picture only through the clip of `n`.
+    - Offset changes the picture through the shift `(O − 0.5) / 255` and the clip `−O..1 − O`.
     - The clip comes after Softness and after the factor 256/255.
   - `F` is the tones, on the channel's own value: `F(v) = 2 × (s × Ws + m × Wm + h × Wh)`.
     - `s`, `m` and `h` are Shadows, Midtones and Highlights.
@@ -332,15 +336,17 @@
     - `C` and `W` come from Texture, and `K` comes from Grain Size, by tables. `K` also goes with the height of the fitted picture over 1080.
     - The noise is one continuous field, and each pixel is a sample of it.
     - With Softness 0, the size of the frame does not change the standard deviation.
-  - The noise is `T(GS × n0)`, pixel by pixel. `GS` is Grain Strength, and `n0` is the noise of the spectrum `R`.
-    - `n0` has a standard deviation of 0.1986 and a kurtosis of about 3.25. Texture does not change its standard deviation.
-    - `T` is odd. Its slope is 1 up to 0.2902. The slope then falls linearly to 0.5263 at 0.4809, and stays 0.5263 above that.
-    - At Grain Strength 1 and Softness 0, the standard deviation is 0.1919 and the kurtosis is 2.78.
-  - At Saturation 0 the channels are the same. At 1, they are three separate noises, 1.334 times as strong, and their BT.709 luma is the gray noise.
-  - Red, Green and Blue multiply the noise, after Saturation and after `T`. They also multiply the shift that Symmetry makes.
-  - Symmetry works on the noise of each channel, before Softness. It moves the noise down under 0.5 and up over 0.5, and changes its shape.
+  - The noise starts as three separate RGB channels `n0`. Each channel has a standard deviation of 0.2652 (`1.334 × 0.1986`) and a kurtosis of about 3.25.
+    - Texture does not change the standard deviation of `n0`.
+    - At Symmetry 0.5, each channel goes through `T(GS × n0)`, where `GS` is Grain Strength.
+    - `T` is odd and piecewise linear. Its slope is 1 up to 0.5, and 0.5 above 0.5.
+    - At Symmetry other than 0.5, each channel clips `GS × n0` to `−0.5..0.5` and maps it through a Symmetry table.
+    - That table clips its output to `−0.5..0.5` and quantizes it to steps of `1/255`.
+    - Saturation then blends those three channels with their BT.709 luma: `(1 − Saturation) × Y + Saturation × RGB`.
+    - At Grain Strength 1, Saturation 0, Symmetry 0.5 and Softness 0, the standard deviation is 0.1919 and the kurtosis is 2.78.
+    - Red, Green and Blue multiply the noise after Saturation. They also multiply the shift that Symmetry makes.
   - Softness is a Gaussian curve with a sigma of 5 × Softness^1.5 × the height of the frame / 1080. The edge is a half-sample mirror.
-    - It works after `T`, and before the sum with Offset.
+    - It works after the channel gains, and before the sum with Offset.
   - The grain stays in the pixels of the frame. Zoom and Position do not move it.
   - Each frame of a clip has its own pattern, from the clip's first frame. A trim does not change it. Freeze keeps the first frame's pattern.
   - A change of Texture, Grain Size, Grain Aspect Ratio or Animate On Every Refresh gives a new pattern.
@@ -460,12 +466,16 @@
   - Tone Mapping Method has None, Clip, Simple, Luminance Mapping, DaVinci and Saturation Preserving (p. 3543). None does no tone mapping.
   - Gamut Mapping Method has None, Saturation Compression and Clip (p. 3544). None does no gamut mapping.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation (p. 3544).
-    - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are grey when the output gamma is not HDR.
+    - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are active when either input or output gamma is HDR.
   - The OOTF boxes change with the menus:
-    - Output Rec.2100 ST2084, Rec.2100 HLG or ST2084 300 nit: both OOTF boxes are grey and off.
-    - Output Rec.2100 ST2084 (Scene): Apply Forward OOTF is grey and off. Apply Inverse OOTF is grey and on.
-    - Input Sony S-Log3 and output Gamma 2.4: Apply Forward OOTF comes on.
-    - With an HDR output, Use HDR Standard Conversion off makes both OOTF boxes active and off.
+    - Each gamma is Scene, Display or Linear.
+      - Scene: camera logs, Rec.709, DaVinci Intermediate, ACEScct, Rec.2100 ST2084 (Scene), Rec.2100 HLG (Scene) and ARIB STD-B67 HLG.
+      - Display: Gamma 2.2, Gamma 2.4, Gamma 2.5, Gamma 2.6, sRGB, Adobe RGB, Rec.709-A, DCI, Rec.2100 ST2084, Rec.2100 HLG and ST2084.
+      - Linear: Linear.
+    - Apply Forward OOTF turns on when input is Scene and output is Display. Apply Inverse OOTF turns on when input is Display and output is Scene.
+    - Otherwise both OOTF boxes turn off.
+    - When either gamma is HDR and Use HDR Standard Conversion is on, both OOTF boxes are grey and keep their values.
+    - Turning Use HDR Standard Conversion off makes both OOTF boxes active.
   - The defaults:
     - The four menus are Use timeline. Tone Mapping Method is DaVinci. Gamut Mapping Method is None.
     - Use Custom Max. Input and Use Custom Max. Output are off. Max. Input and Max. Output are 100 nits.
@@ -489,8 +499,10 @@
   - The gammas, with Rec.709 as both color spaces and both methods at None:
     - Linear to Linear and Gamma 2.4 to Gamma 2.4 give the picture unchanged.
     - sRGB and Rec.709 are a line below their cut, also below 0. Above it, they are the curves of IEC 61966-2-1 and ITU-R BT.709.
-    - Gamma 2.2, 2.4, 2.5 and 2.6 are pure powers. Adobe RGB is a pure power of 563 / 256. They mirror below 0.
-    - DCI is a power of 2.6 of the light × 48 / 52.37, the X'Y'Z' of SMPTE ST 428-1. It mirrors below 0.
+    - Gamma 2.2, 2.4, 2.5 and 2.6 are pure powers. Rec.709-A is a pure power of 1.961. Adobe RGB is a pure power of 563 / 256. They mirror below 0.
+    - DCI is a power of 2.6 of the light × 48 / 52.37, the X'Y'Z' of SMPTE ST 428-1. Its decode is v^2.6 × 52.37 / 48, and it mirrors below 0.
+    - Cineon Film Log and REDlogFilm are the same Kodak 95 / 685 / 300 curve. Values below −0.005651 encode as 0.
+    - Stops (18% Gray) maps 0.18 to 0.5 and 100 to 1.0 as 0.5 + 0.5 × log2(x / 0.18) / log2(100 / 0.18).
     - These curves are those of the papers of their makers, also outside 0 to 1:
       - ACEScct, Apple Log, ARRI LogC3 at EI 800, ARRI LogC4, Blackmagic Design Film Gen 5, DaVinci Intermediate, DJI D-Log.
       - Fujifilm F-Log2, Leica L-Log, Panasonic V-Log, RED Log3G10, Sony S-Log, Sony S-Log2 and Sony S-Log3.
@@ -535,17 +547,17 @@
     - The steps, in order: the decode, Apply Inverse OOTF, the step to scene light, the clip of the input and the matrix.
     - Then the step to display light, Apply Forward OOTF, the clip of the display light, the encode and the clip of the code.
     - Each gamma has a kind of light:
-      - Display: Gamma 2.2, Gamma 2.4, Gamma 2.5, Gamma 2.6, sRGB and Adobe RGB. Linear is a kind of its own.
+      - Display: Gamma 2.2, Gamma 2.4, Gamma 2.5, Gamma 2.6, sRGB, Adobe RGB, Rec.709-A and DCI. Linear is a kind of its own.
       - HDR: each ST2084 item and each HLG item.
-      - Scene: ACEScct, the camera curves, Rec.709 and DaVinci Intermediate.
-      - vidcut: with Apply Inverse OOTF on, the input is scene light. With Apply Forward OOTF on, the output is scene light.
+      - Scene: ACEScct, the camera curves, Cineon Film Log, REDlogFilm, Stops (18% Gray), Rec.709 and DaVinci Intermediate.
+      - vidcut: when Apply Inverse OOTF or Apply Forward OOTF is on, Tone Mapping skips the matching automatic OOTF step.
     - An HDR side always takes its step.
     - A display or Linear side takes its step when the other side is not scene light. Linear to Linear takes no step.
     - For a display or Linear side, the step to scene light is the inverse OOTF of Gamma 2.4. The step to display light is the forward OOTF.
     - An HDR side uses the same curves with a scale S = inv(2.03): y = inv(L × 2.03) / S, and L = fwd(S × y) / 2.03.
     - L is the linear light of the HDR gamma.
     - The peak of a side, in y:
-      - Display and Linear: 1. A scene gamma: the decode of its code 1, for example 38.42 for Sony S-Log3.
+      - Display and Linear: 1, except DCI whose display peak is 52.37 / 48 (1.091042). A scene gamma: the decode of its code 1, for example 38.42 for Sony S-Log3.
       - ACEScct is different. Its output does not stop at the decode of its code 1, 222.86. It does not stop at 247.9 or 65504 either.
       - The input 1024 gives 1.125571, with Tone Mapping None and Clip. ACEScc gives the same value.
       - Rec.2100 ST2084, Rec.2100 ST2084 (Scene) and each HLG item: 1000 nits. ST2084: 10000 nits.
@@ -583,7 +595,7 @@
       - The forward OOTF encodes the light in nits / 1200 with the HLG camera curve. Then the HLG curve of the output decodes it.
       - The inverse OOTF is its reverse. The HLG curve of the input encodes the light, and the HLG camera curve decodes it.
       - It comes out 1.1308 times larger.
-    - vidcut: with both OOTF boxes on, Apply Inverse OOTF does nothing.
+    - With both OOTF boxes on, Apply Inverse OOTF does nothing. The output is bit-equal to Apply Forward OOTF alone.
 - **How the color space transform works in vidcut:**
   - It decodes the Input Gamma to linear light, and the inverse OOTF and Tone Mapping can follow. A 3 × 3 matrix changes the primaries.
   - Gamut Mapping and the forward OOTF can follow. Then it encodes the Output Gamma.
@@ -629,7 +641,7 @@
   - An OTIO export of Resolve does not hold the effect. A clip with the effect has only a Dynamic Zoom effect, off.
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
-  - vidcut has 26 of the 48 color spaces and 42 of the 66 gammas ([todo](../todo/color-space-transform.md)).
+  - vidcut has 26 of the 48 color spaces and 46 of the 66 gammas ([todo](../todo/color-space-transform.md)).
   - The four menus are Use timeline by default.
   - Use timeline is the timeline color space of the project (D50):
     - SDR: Rec.709 and Gamma 2.4.
@@ -646,11 +658,17 @@
     - Max. Input and Max. Output are grey until their Use Custom box is on.
   - Gamut Mapping Method has None, Saturation Compression and Clip, and its default is None.
     - Saturation Compression has Saturation Knee and Saturation Max.
-  - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation. They are always active, and the menus do not change them.
-  - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are grey when the output gamma is not HDR.
-    - Their values work also then. An output at Use timeline is HDR in an HDR timeline.
+  - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation.
+    - Changing Input Gamma or Output Gamma sets Apply Forward OOTF and Apply Inverse OOTF from the Scene, Display and Linear rule above.
+    - Explicit OOTF flags in `effects.set` or `comp.set` keep their given values.
+  - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White.
+    - They are active when either Input Gamma or Output Gamma is HDR. An input or output at Use timeline is HDR in an HDR timeline.
+    - When either gamma is HDR and Use HDR Standard Conversion is on, both OOTF boxes are grey and keep their values.
   - Use HDR Standard Conversion off works as above.
     - The HLG OOTF uses the HLG curve of the menus twice. Its camera curve is that curve with a gamma of 1.
+  - On the Effects page, Color Space Transform is a node (`ToolType::ColorSpaceTransform`) with Pre-Divide / Post-Multiply (`pre_divide_post_multiply`, on by default).
+    - With Pre-Divide / Post-Multiply on, the node divides RGB by alpha before the transform and multiplies by alpha afterward.
+    - With Pre-Divide / Post-Multiply off, the node transforms raw premultiplied RGB.
   - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
   - The seven sliders take keyframes. The menus and the boxes take none.
   - `effects.set` takes these values:

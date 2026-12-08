@@ -1640,18 +1640,25 @@ struct Screen {
 
 @fragment
 fn fs_screen(in: Out) -> @location(0) vec4<f32> {
-    let code = textureLoad(timeline, vec2<i32>(in.position.xy), 0).rgb;
+    let sample = textureLoad(timeline, vec2<i32>(in.position.xy), 0);
+    let keeps = screen.mode.w > 0.5;
+    let a = select(1.0, clamp(sample.a, 0.0, 1.0), keeps);
     let transfer = u32(screen.mode.x + 0.5);
     if transfer == 0u {
-        return vec4<f32>(clamp(code, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+        return vec4<f32>(clamp(sample.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), a);
     }
+    if keeps && a <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let code = select(sample.rgb, sample.rgb / max(a, 1e-6), keeps);
     var c = decode(code, transfer, screen.mode.y);
     c = vec3<f32>(dot(screen.gamut0.xyz, c), dot(screen.gamut1.xyz, c), dot(screen.gamut2.xyz, c));
     if transfer == 4u || transfer == 5u {
-        let out = pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4));
-        return vec4<f32>(clamp(out, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+        let out = clamp(pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)), vec3<f32>(0.0), vec3<f32>(1.0));
+        return vec4<f32>(select(out, out * a, keeps), a);
     }
-    return vec4<f32>(clamp(tone_mapped(c, screen.tone), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    let mapped = clamp(tone_mapped(c, screen.tone), vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(select(mapped, mapped * a, keeps), a);
 }
 
 struct Encoding {
@@ -5421,20 +5428,17 @@ struct Grain {
 const GRAIN_LIFT: f32 = 256.0 / 255.0;
 const GRAIN_ONLY: i32 = 1;
 const GRAIN_DETAIL: i32 = 2;
+const GRAIN_SKEW: i32 = 4;
 const GRAIN_LOW_END: f32 = 0.4005;
 const GRAIN_HIGH_START: f32 = 0.5995;
 const GRAIN_TONE_WIDTH: f32 = 0.299;
-const GRAIN_KNEE: f32 = 0.2902;
-const GRAIN_BEND_END: f32 = 0.4809;
-const GRAIN_FAR_SLOPE: f32 = 0.5263;
+const GRAIN_KNEE: f32 = 0.5;
+const GRAIN_FAR_SLOPE: f32 = 0.5;
+const GRAIN_LEVELS: f32 = 255.0;
 
 fn grain_bent(a: vec3<f32>) -> vec3<f32> {
     let d = abs(a);
-    let span = GRAIN_BEND_END - GRAIN_KNEE;
-    let t = clamp(d - GRAIN_KNEE, vec3<f32>(0.0), vec3<f32>(span));
-    let far = max(d - GRAIN_BEND_END, vec3<f32>(0.0));
-    let fall = (1.0 - GRAIN_FAR_SLOPE) * t * t / (2.0 * span);
-    return sign(a) * (min(d, vec3<f32>(GRAIN_KNEE)) + t - fall + GRAIN_FAR_SLOPE * far);
+    return sign(a) * (min(d, vec3<f32>(GRAIN_KNEE)) + GRAIN_FAR_SLOPE * max(d - GRAIN_KNEE, vec3<f32>(0.0)));
 }
 
 @fragment
@@ -5442,12 +5446,21 @@ fn fs_grain_noise(in: Out) -> @location(0) vec4<f32> {
     let size = vec2<i32>(textureDimensions(blur_source));
     let at = (vec2<i32>(in.position.xy) + graining.shift.xy) % size;
     let u = textureLoad(blur_source, at, 0).rgb;
-    let x = grain_bent(graining.noise.x * mix(vec3<f32>(dot(u, BT709)), u, graining.noise.y));
-    let near = clamp(x, vec3<f32>(-graining.tails.z), vec3<f32>(graining.tails.z));
-    let c = graining.curve;
-    let y = c.x + near * (c.y + near * (c.z + near * c.w));
-    let tail = (x - near) * select(graining.tails.yyy, graining.tails.xxx, x < vec3<f32>(0.0));
-    return vec4<f32>((y + tail) * graining.gains.rgb, 1.0);
+    let a = graining.noise.x * u;
+    var y: vec3<f32>;
+    if (graining.shift.w & GRAIN_SKEW) != 0 {
+        let x = clamp(a, vec3<f32>(-GRAIN_KNEE), vec3<f32>(GRAIN_KNEE));
+        let near = clamp(x, vec3<f32>(-graining.tails.z), vec3<f32>(graining.tails.z));
+        let c = graining.curve;
+        let raw = c.x + near * (c.y + near * (c.z + near * c.w))
+            + (x - near) * select(graining.tails.yyy, graining.tails.xxx, x < vec3<f32>(0.0));
+        let clamped = clamp(raw + 0.5, vec3<f32>(0.0), vec3<f32>(1.0));
+        y = floor(clamped * GRAIN_LEVELS + 0.5) / GRAIN_LEVELS - 0.5;
+    } else {
+        y = grain_bent(a);
+    }
+    let sat = mix(vec3<f32>(dot(y, BT709)), y, graining.noise.y);
+    return vec4<f32>(sat * graining.gains.rgb, 1.0);
 }
 
 fn grain_tones(c: vec3<f32>) -> vec3<f32> {
@@ -5468,7 +5481,11 @@ fn fs_grain(in: Out) -> @location(0) vec4<f32> {
     if (flags & GRAIN_ONLY) == 0 {
         let taken = textureLoad(grain_input, px, 0);
         let c = select(effect_taken(taken, 0.0).rgb, taken.rgb, (flags & GRAIN_DETAIL) != 0);
-        let lift = clamp(GRAIN_LIFT * n, vec3<f32>(-offset), vec3<f32>(1.0 - offset));
+        let lift = clamp(
+            GRAIN_LIFT * n + (offset - 0.5) / GRAIN_LEVELS,
+            vec3<f32>(-offset),
+            vec3<f32>(1.0 - offset),
+        );
         let l = 0.5 + o * grain_tones(c) * lift;
         made = mix(c, mixed(u32(graining.shift.z), l, c), o);
     }

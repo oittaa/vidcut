@@ -1,9 +1,5 @@
 # Keyframes
 
-- The keyframe tray: edits in the blocks of the clips after the first selected clip.
-- The keyframe tray: Display Selected Parameters and Reset Keyframe UI.
-- The menu items of the Keyframes tab: time ruler units and parameter filters.
-- The link icon on the Zoom X track.
 - The Speed group: Retime Frame and Retime Speed tracks, Legacy Speed Mode, and no Speed group on a still.
 - Measure the motion path between smoothed keyframes.
 - The Bezier handles and the acceleration handles of a motion path point in the viewer (p. 1253).

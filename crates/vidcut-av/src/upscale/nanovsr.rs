@@ -1,11 +1,11 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
+use vidcut_core::lru::Lru;
 use vidcut_core::model::Upscaler;
 
 use crate::compute::{self, bytes, group, halves, words};
@@ -61,11 +61,17 @@ pub fn get_ready(dir: &Path, download: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn check(dir: &Path, download: bool) -> Result<()> {
+pub fn check(sizes: &[(u32, u32)], dir: &Path, download: bool) -> Result<()> {
     get_ready(dir, download)?;
-    with_engine(|_| Ok(()))
+    with_engine(|e| {
+        for &size in sizes {
+            e.check_size(size)?;
+        }
+        Ok(())
+    })
 }
 
+#[derive(Clone)]
 struct Conv {
     cin: usize,
     cout: usize,
@@ -1249,6 +1255,12 @@ struct Layer {
     alpha: Option<wgpu::Buffer>,
 }
 
+impl Layer {
+    fn gpu_bytes(&self) -> u64 {
+        self.weights.size() + self.bias.size() + self.alpha.as_ref().map_or(0, wgpu::Buffer::size)
+    }
+}
+
 struct Gpu {
     extract: Layer,
     forward: Vec<Layer>,
@@ -1257,6 +1269,103 @@ struct Gpu {
     up1: Layer,
     up2: Layer,
     last: wgpu::Buffer,
+}
+
+impl Gpu {
+    fn gpu_bytes(&self) -> u64 {
+        self.extract.gpu_bytes()
+            + self.forward.iter().map(Layer::gpu_bytes).sum::<u64>()
+            + self.backward.iter().map(Layer::gpu_bytes).sum::<u64>()
+            + self.fusion.gpu_bytes()
+            + self.up1.gpu_bytes()
+            + self.up2.gpu_bytes()
+            + self.last.size()
+    }
+}
+
+fn weights_bytes(wino_coop: bool, fusion_coop: bool) -> u64 {
+    let wino_taps = if wino_coop { 9u64 } else { 16 };
+    let extract = (PADDED * 9 * FEATURES * 4 + FEATURES * 4 * 2) as u64;
+    let body = 2
+        * BLOCKS as u64
+        * (wino_taps * (FEATURES * FEATURES * 2) as u64 + (FEATURES * 4 * 2) as u64);
+    let fusion_elem = if fusion_coop { 2u64 } else { 4 };
+    let fusion = (2 * FEATURES * FEATURES) as u64 * fusion_elem + (FEATURES * 4) as u64;
+    let up1 = wino_taps * (FEATURES * 4 * FEATURES * 2) as u64 + (4 * FEATURES * 4 * 2) as u64;
+    let up2 = wino_taps * (FEATURES * 4 * 32 * 2) as u64 + (4 * 32 * 4 * 2) as u64;
+    let last = 289 * 4 * 4;
+    let none = 4;
+    none + extract + body + fusion + up1 + up2 + last
+}
+
+fn frame_bytes((w, h): (usize, usize), count: usize) -> u64 {
+    let px = (w as u64) * (h as u64);
+    let feat = px * FEATURES as u64 * 2;
+    32 + count as u64 * px * RGB as u64 + px * PADDED as u64 * 2 + (7 + count as u64) * feat
+}
+
+fn carry_bytes((w, h): (usize, usize)) -> u64 {
+    (w as u64) * (h as u64) * FEATURES as u64 * 2
+}
+
+fn tiles_bytes((w, h): (usize, usize)) -> u64 {
+    let side = (TILE + 2 * MARGIN) as u64;
+    let jobs = spans(h).len() as u64 * spans(w).len() as u64 * (32 + 32 + 48);
+    let s1 = side * side * 4 * FEATURES as u64 * 2;
+    let s2 = side * side * 16 * 32 * 2;
+    let out = (w as u64) * (h as u64) * u64::from(SCALE * SCALE) * RGB as u64;
+    jobs + s1 + s2 + out
+}
+
+fn work_bytes(size: (usize, usize), count: usize) -> u64 {
+    let px = (size.0 as u64) * (size.1 as u64);
+    let in_held = count as u64 * px * RGB as u64;
+    let out_held = count as u64 * px * u64::from(SCALE * SCALE) * RGB as u64;
+    frame_bytes(size, count) + carry_bytes(size) + tiles_bytes(size) + in_held + out_held
+}
+
+fn plan_bytes(size: (usize, usize), count: usize, wino_coop: bool, fusion_coop: bool) -> u64 {
+    weights_bytes(wino_coop, fusion_coop) + work_bytes(size, count)
+}
+
+fn max_buffer_bytes((w, h): (usize, usize)) -> u64 {
+    let side = (TILE + 2 * MARGIN) as u64;
+    let s1 = side * side * 4 * FEATURES as u64 * 2;
+    let s2 = side * side * 16 * 32 * 2;
+    let px = (w as u64) * (h as u64);
+    let feat = px * FEATURES as u64 * 2;
+    let out = px * u64::from(SCALE * SCALE) * RGB as u64;
+    s1.max(s2).max(feat).max(out)
+}
+
+fn gigabytes(b: u64) -> String {
+    format!("{:.1}", b as f64 / 1e9)
+}
+
+fn check_fit_for(
+    (w, h): (usize, usize),
+    need: u64,
+    max_buf: u64,
+    room: Option<u64>,
+) -> Result<u64> {
+    let largest = max_buffer_bytes((w, h));
+    if largest > max_buf {
+        return Err(Error::Invalid(format!(
+            "the AI Fast upscaler needs a {} GB GPU buffer at {w}x{h}, and this GPU allows {} GB",
+            gigabytes(largest),
+            gigabytes(max_buf)
+        )));
+    }
+    if let Some(room) = room
+        && need > room
+    {
+        return Err(Error::Invalid(format!(
+            "the AI Fast upscaler needs about {} GB of GPU memory at {w}x{h}, and {} GB of this GPU is free",
+            gigabytes(need),
+            gigabytes(room)
+        )));
+    }
+    Ok(need)
 }
 
 struct Span {
@@ -1306,6 +1415,23 @@ struct Frame {
     fused: wgpu::Buffer,
 }
 
+#[cfg(test)]
+impl Frame {
+    fn gpu_bytes(&self) -> u64 {
+        self.size.size()
+            + self.rgb.iter().map(wgpu::Buffer::size).sum::<u64>()
+            + self.input.size()
+            + self.feats.size()
+            + self.xa.size()
+            + self.xb.size()
+            + self.zero.size()
+            + self.states.iter().map(wgpu::Buffer::size).sum::<u64>()
+            + self.back[0].size()
+            + self.back[1].size()
+            + self.fused.size()
+    }
+}
+
 struct Job {
     tw: usize,
     th: usize,
@@ -1325,6 +1451,29 @@ struct Tiles {
     shown: u64,
 }
 
+#[cfg(test)]
+impl Tiles {
+    fn gpu_bytes(&self) -> u64 {
+        let jobs: u64 = self
+            .jobs
+            .iter()
+            .map(|j| j.size1.size() + j.size2.size() + j.place.size())
+            .sum();
+        jobs + self.s1.size() + self.s2.size() + self.out.size()
+    }
+}
+
+const GROUPS_KEPT: usize = 2048;
+
+struct Carry {
+    device_id: u64,
+    size: (usize, usize),
+    buffer: wgpu::Buffer,
+    valid: bool,
+}
+
+type CarrySlot = Arc<Mutex<Option<Carry>>>;
+
 struct Engine {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -1334,6 +1483,7 @@ struct Engine {
     pipelines: Pipelines,
     none: wgpu::Buffer,
     net: Option<Gpu>,
+    net_lent: Option<crate::player::Lent>,
     frame: Option<Frame>,
     tiles: Option<Tiles>,
     pending: Option<Pending>,
@@ -1344,13 +1494,14 @@ struct Engine {
 
 type Rest = Box<dyn FnOnce(Result<Vec<Held>>) + Send>;
 
-type Groups = HashMap<u64, Vec<(wgpu::ComputePipeline, Vec<wgpu::Buffer>, wgpu::BindGroup)>>;
+type Groups = Lru<(wgpu::ComputePipeline, Vec<wgpu::Buffer>), wgpu::BindGroup, GROUPS_KEPT>;
 
 struct Pending {
-    serial: u64,
+    cancelled: Arc<AtomicBool>,
     wanted: usize,
     size: (usize, usize),
     outs: Vec<Option<Held>>,
+    carry: CarrySlot,
     rest: Rest,
 }
 
@@ -1461,27 +1612,57 @@ impl Engine {
             pipelines,
             none,
             net: None,
+            net_lent: None,
             frame: None,
             tiles: None,
             pending: None,
-            groups: RefCell::default(),
+            groups: RefCell::new(Lru::new()),
             listed,
             lent: None,
         })
     }
 
-    fn lend(&mut self, (w, h): (usize, usize), count: usize) {
+    fn max_buf(&self) -> u64 {
+        let limits = self.device.limits();
+        limits
+            .max_buffer_size
+            .min(limits.max_storage_buffer_binding_size)
+    }
+
+    fn check_size(&mut self, (w, h): (u32, u32)) -> Result<()> {
+        self.finish();
+        if self.frame.is_some() || self.tiles.is_some() {
+            self.frame = None;
+            self.tiles = None;
+            self.groups.get_mut().clear();
+            self.lent = None;
+            let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        }
+        let size = (w as usize, h as usize);
+        let need = if self.net.is_some() {
+            work_bytes(size, FRAMES)
+        } else {
+            plan_bytes(
+                size,
+                FRAMES,
+                self.wino_coop.is_some(),
+                self.fusion_coop.is_some(),
+            )
+        };
+        let room = self.listed.as_ref().and_then(crate::player::room_on);
+        check_fit_for(size, need, self.max_buf(), room).map(drop)
+    }
+
+    fn lend(&mut self, size: (usize, usize), count: usize) -> Result<()> {
         self.lent = None;
-        let px = w * h;
-        let side = TILE + 2 * MARGIN;
-        let tiles = side * side * 4 * FEATURES * 2
-            + side * side * 16 * 32 * 2
-            + 3 * px * (SCALE * SCALE) as usize * RGB;
-        let need = count * px * RGB + px * PADDED * 2 + (7 + count) * px * FEATURES * 2 + tiles;
-        self.lent = self.listed.as_ref().and_then(|on| {
-            let room = crate::player::room_on(on)?;
-            crate::player::lend_on(on, need as u64, room)
-        });
+        let room = self.listed.as_ref().and_then(crate::player::room_on);
+        let need = check_fit_for(size, work_bytes(size, count), self.max_buf(), room)?;
+        self.lent = self
+            .listed
+            .as_ref()
+            .zip(room)
+            .and_then(|(on, room)| crate::player::lend_on(on, need, room));
+        Ok(())
     }
 
     fn storage(&self, data: &[u8]) -> wgpu::Buffer {
@@ -1532,13 +1713,9 @@ impl Engine {
         }
     }
 
-    fn load(&mut self) -> Result<()> {
-        if self.net.is_some() {
-            return Ok(());
-        }
-        let dir = vidcut_core::dirs::models();
-        get_ready(&dir, false)?;
-        let net = read(&dir.join(WEIGHTS.name))?;
+    fn load_net(&mut self, net: &Net) {
+        let listed = self.listed.as_ref();
+        let room = listed.and_then(crate::player::room_on);
         let gpu = Gpu {
             extract: self.layer(&net.extract, Some(LEAK), false),
             forward: net
@@ -1563,7 +1740,21 @@ impl Engine {
                 wgpu::BufferUsages::UNIFORM,
             ),
         };
+        let bytes = gpu.gpu_bytes() + self.none.size();
+        self.net_lent = listed
+            .zip(room)
+            .and_then(|(on, room)| crate::player::lend_on(on, bytes, room));
         self.net = Some(gpu);
+    }
+
+    fn load(&mut self) -> Result<()> {
+        if self.net.is_some() {
+            return Ok(());
+        }
+        let dir = vidcut_core::dirs::models();
+        get_ready(&dir, false)?;
+        let net = read(&dir.join(WEIGHTS.name))?;
+        self.load_net(&net);
         Ok(())
     }
 
@@ -1594,8 +1785,13 @@ impl Engine {
             xa: buffer(d, feat, U::STORAGE),
             xb: buffer(d, feat, U::STORAGE),
             zero: buffer(d, feat, U::STORAGE),
-            states: (0..count).map(|_| buffer(d, feat, U::STORAGE)).collect(),
-            back: [buffer(d, feat, U::STORAGE), buffer(d, feat, U::STORAGE)],
+            states: (0..count)
+                .map(|_| buffer(d, feat, U::STORAGE | U::COPY_SRC))
+                .collect(),
+            back: [
+                buffer(d, feat, U::STORAGE),
+                buffer(d, feat, U::STORAGE | U::COPY_SRC | U::COPY_DST),
+            ],
             fused: buffer(d, feat, U::STORAGE),
         });
     }
@@ -1693,27 +1889,16 @@ impl Engine {
         pipeline: &wgpu::ComputePipeline,
         buffers: &[&wgpu::Buffer],
     ) -> wgpu::BindGroup {
-        let mut hasher = DefaultHasher::new();
-        pipeline.hash(&mut hasher);
-        for b in buffers {
-            b.hash(&mut hasher);
-        }
+        let key = (
+            pipeline.clone(),
+            buffers.iter().map(|b| (*b).clone()).collect(),
+        );
         let mut groups = self.groups.borrow_mut();
-        let same = groups.entry(hasher.finish()).or_default();
-        let found = same.iter().find(|(p, bs, _)| {
-            p == pipeline
-                && bs.len() == buffers.len()
-                && bs.iter().zip(buffers).all(|(a, b)| a == *b)
-        });
-        if let Some((_, _, bind)) = found {
+        if let Some(bind) = groups.get(&key) {
             return bind.clone();
         }
         let bind = group(&self.device, pipeline, buffers);
-        same.push((
-            pipeline.clone(),
-            buffers.iter().map(|b| (*b).clone()).collect(),
-            bind.clone(),
-        ));
+        groups.insert(key, bind.clone());
         bind
     }
 
@@ -1759,11 +1944,39 @@ impl Engine {
         }
     }
 
+    fn save_carry(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        src: &wgpu::Buffer,
+        size: (usize, usize),
+        carry: &CarrySlot,
+    ) {
+        use wgpu::BufferUsages as U;
+        let feat = size.0 * size.1 * FEATURES * 2;
+        let mut slot = carry.lock().unwrap_or_else(PoisonError::into_inner);
+        let reuse = slot
+            .as_ref()
+            .is_some_and(|c| c.device_id == self.id && c.size == size);
+        if !reuse {
+            *slot = Some(Carry {
+                device_id: self.id,
+                size,
+                buffer: buffer(&self.device, feat, U::COPY_SRC | U::COPY_DST),
+                valid: false,
+            });
+        }
+        let c = slot.as_mut().expect("carry buffer");
+        enc.copy_buffer_to_buffer(src, 0, &c.buffer, 0, feat as u64);
+        c.valid = true;
+    }
+
     fn wanted_first(
         &mut self,
         frames: &[wgpu::Buffer],
         (w, h): (usize, usize),
         wanted: usize,
+        keep_carry: bool,
+        carry: &CarrySlot,
     ) -> Result<Held> {
         let device = self.device.clone();
         checked(&device, || {
@@ -1777,7 +1990,10 @@ impl Engine {
             if !fits {
                 self.frame = None;
                 self.tiles = None;
-                self.lend((w, h), frames.len());
+                self.groups.get_mut().clear();
+                self.lent = None;
+                let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+                self.lend((w, h), frames.len())?;
             }
             self.make_frame((w, h), frames.len());
             if self.tiles.as_ref().is_none_or(|t| t.size != (w, h)) {
@@ -1789,6 +2005,14 @@ impl Engine {
                 0,
                 &words(&[w as u32, h as u32, w as u32, 0, 0, 0, 0, 0]),
             );
+            let incoming = {
+                let mut slot = carry.lock().unwrap_or_else(PoisonError::into_inner);
+                slot.as_mut().and_then(|c| {
+                    let ok = keep_carry && c.valid && c.device_id == self.id && c.size == (w, h);
+                    c.valid = false;
+                    ok.then(|| c.buffer.clone())
+                })
+            };
             let net = self.net.as_ref().expect("loaded");
             let n = frames.len();
             let mut enc = self.device.create_command_encoder(&Default::default());
@@ -1801,10 +2025,21 @@ impl Engine {
                 }
                 enc.copy_buffer_to_buffer(rgb, 0, into, 0, into.size());
             }
+            if let Some(prev_state) = &incoming {
+                enc.copy_buffer_to_buffer(prev_state, 0, &f.back[1], 0, f.back[1].size());
+            }
             {
                 let mut pass = enc.begin_compute_pass(&Default::default());
                 for i in 0..=wanted {
-                    let prev = if i == 0 { &f.zero } else { &f.states[i - 1] };
+                    let prev = if i == 0 {
+                        if incoming.is_some() {
+                            &f.back[1]
+                        } else {
+                            &f.zero
+                        }
+                    } else {
+                        &f.states[i - 1]
+                    };
                     self.chain(&mut pass, &net.forward, (i, prev, &f.states[i]));
                 }
                 for i in (wanted..n).rev() {
@@ -1828,6 +2063,9 @@ impl Engine {
                 );
                 self.enlarge(&mut pass, wanted);
             }
+            if wanted + 1 == n {
+                self.save_carry(&mut enc, &f.states[wanted], (w, h), carry);
+            }
             let first = self.kept(&mut enc);
             self.queue.submit([enc.finish()]);
             crate::debug!(
@@ -1841,33 +2079,37 @@ impl Engine {
 
     fn finish(&mut self) {
         let Some(Pending {
-            serial,
+            cancelled,
             wanted,
             size,
             mut outs,
+            carry,
             rest,
         }) = self.pending.take()
         else {
             return;
         };
         let device = self.device.clone();
-        let done =
-            checked(&device, || self.others(serial, wanted, size, &mut outs)).and_then(|()| {
-                outs.into_iter()
-                    .map(|o| {
-                        o.ok_or_else(|| Error::Invalid("the AI Fast upscaler lost a frame".into()))
-                    })
-                    .collect()
-            });
+        let done = checked(&device, || {
+            self.others(&cancelled, wanted, size, &mut outs, &carry)
+        })
+        .and_then(|()| {
+            outs.into_iter()
+                .map(|o| {
+                    o.ok_or_else(|| Error::Invalid("the AI Fast upscaler lost a frame".into()))
+                })
+                .collect()
+        });
         rest(done);
     }
 
     fn others(
         &self,
-        serial: u64,
+        cancelled: &AtomicBool,
         wanted: usize,
         (w, h): (usize, usize),
         outs: &mut [Option<Held>],
+        carry: &CarrySlot,
     ) -> Result<()> {
         let clock = Instant::now();
         let f = self.frame.as_ref().expect("frame made");
@@ -1877,16 +2119,20 @@ impl Engine {
         let later = (wanted + 1..n).map(|i| (i, true));
         let earlier = (0..wanted).rev().map(|i| (i, false));
         for (i, forward) in later.chain(earlier) {
-            if DROPPED.load(Ordering::Relaxed) == serial {
+            if cancelled.load(Ordering::Relaxed) {
                 return Err(Error::Invalid(crate::export::CANCELLED.into()));
             }
             let mut enc = self.device.create_command_encoder(&Default::default());
+            let mut save_src = None;
             {
                 let mut pass = enc.begin_compute_pass(&Default::default());
                 let (fwd, bwd) = if forward {
                     let j = i - wanted;
                     let (prev, dst) = (ahead[(j + 1) % 2], ahead[j % 2]);
                     self.chain(&mut pass, &net.forward, (i, prev, dst));
+                    if i + 1 == n {
+                        save_src = Some(dst);
+                    }
                     (dst, &f.states[i])
                 } else {
                     let j = wanted - i;
@@ -1901,6 +2147,9 @@ impl Engine {
                     (w, h),
                 );
                 self.enlarge(&mut pass, i);
+            }
+            if let Some(src) = save_src {
+                self.save_carry(&mut enc, src, (w, h), carry);
             }
             outs[i] = Some(self.kept(&mut enc));
             self.queue.submit([enc.finish()]);
@@ -1977,56 +2226,70 @@ fn with_engine<T>(run: impl FnOnce(&mut Engine) -> Result<T>) -> Result<T> {
     ENGINE.with(run)
 }
 
-static SERIALS: AtomicU64 = AtomicU64::new(1);
-
-static DROPPED: AtomicU64 = AtomicU64::new(0);
-
 pub(crate) struct Run {
-    serial: u64,
     size: (usize, usize),
-    want: i64,
+    want: Option<i64>,
+    last_index: Option<i64>,
     frames: Vec<(i64, Option<i64>, wgpu::Buffer)>,
-    sink: Option<super::Sink>,
+    sink: Arc<Mutex<super::Sink>>,
+    carry: CarrySlot,
+    cancelled: Arc<AtomicBool>,
 }
 
 impl Run {
     pub(crate) fn new(size: (u32, u32), want: i64, sink: super::Sink) -> Self {
         Self {
-            serial: SERIALS.fetch_add(1, Ordering::Relaxed),
             size: (size.0 as usize, size.1 as usize),
-            want,
+            want: Some(want),
+            last_index: None,
             frames: Vec::new(),
-            sink: Some(sink),
+            sink: Arc::new(Mutex::new(sink)),
+            carry: Arc::new(Mutex::new(None)),
+            cancelled: Arc::new(AtomicBool::new(false)),
         }
     }
 
     fn run(&mut self) -> Result<Vec<super::Out>> {
         let frames = std::mem::take(&mut self.frames);
-        let Some(wanted) = frames.iter().position(|f| f.0 == self.want) else {
-            return Err(Error::Invalid(format!(
-                "the AI Fast upscaler's chunk has no source frame {}",
-                self.want
-            )));
+        let contiguous = self
+            .last_index
+            .is_some_and(|prev| frames.first().is_some_and(|f| f.0 == prev + 1));
+        self.last_index = frames.last().map(|f| f.0);
+        let wanted = match self.want {
+            Some(w) => match frames.iter().position(|f| f.0 == w) {
+                Some(pos) => {
+                    self.want = None;
+                    pos
+                }
+                None => 0,
+            },
+            None => 0,
         };
         let meta: Vec<(i64, Option<i64>)> = frames.iter().map(|f| (f.0, f.1)).collect();
         let rgbs: Vec<wgpu::Buffer> = frames.into_iter().map(|f| f.2).collect();
         let (index, pts) = meta[wanted];
-        let sink = self.sink.take();
+        let sink = Arc::clone(&self.sink);
         let rest = move |big: Result<Vec<Held>>| {
-            if let Some(sink) = sink {
-                sink(big.map(|outs| {
-                    meta.iter()
-                        .zip(outs)
-                        .map(|(&(index, pts), held)| super::Out {
-                            index,
-                            pts,
-                            picture: super::Picture::Held(held),
-                        })
-                        .collect()
-                }));
-            }
+            let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
+            (sink)(big.map(|outs| {
+                meta.iter()
+                    .zip(outs)
+                    .map(|(&(index, pts), held)| super::Out {
+                        index,
+                        pts,
+                        picture: super::Picture::Held(held),
+                    })
+                    .collect()
+            }));
         };
-        let held = upscale(&rgbs, self.size, (self.serial, wanted), rest)?;
+        let held = upscale(
+            &rgbs,
+            self.size,
+            wanted,
+            contiguous,
+            (Arc::clone(&self.carry), Arc::clone(&self.cancelled)),
+            rest,
+        )?;
         Ok(vec![super::Out {
             index,
             pts,
@@ -2037,13 +2300,15 @@ impl Run {
 
 impl Drop for Run {
     fn drop(&mut self) {
-        if self.sink.is_none() {
-            DROPPED.store(self.serial, Ordering::Relaxed);
-        }
+        self.cancelled.store(true, Ordering::Relaxed);
     }
 }
 
 impl super::Run for Run {
+    fn want(&mut self, index: i64) {
+        self.want = Some(index);
+    }
+
     fn push(
         &mut self,
         index: i64,
@@ -2073,15 +2338,17 @@ impl super::Run for Run {
     }
 }
 
-pub(crate) fn upscale(
+fn upscale(
     frames: &[wgpu::Buffer],
     size: (usize, usize),
-    (serial, wanted): (u64, usize),
+    wanted: usize,
+    keep_carry: bool,
+    (carry, cancelled): (CarrySlot, Arc<AtomicBool>),
     rest: impl FnOnce(Result<Vec<Held>>) + Send + 'static,
 ) -> Result<Held> {
     let first = with_engine(|e| {
         e.finish();
-        let first = e.wanted_first(frames, size, wanted);
+        let first = e.wanted_first(frames, size, wanted, keep_carry, &carry);
         let Ok(first) = first else {
             e.frame = None;
             e.tiles = None;
@@ -2092,10 +2359,11 @@ pub(crate) fn upscale(
         let mut outs = vec![None; frames.len()];
         outs[wanted] = Some(first.clone());
         e.pending = Some(Pending {
-            serial,
+            cancelled,
             wanted,
             size,
             outs,
+            carry,
             rest: Box::new(rest),
         });
         Ok(first)
@@ -2113,9 +2381,15 @@ pub(crate) fn settle() {
 #[cfg(test)]
 mod tests {
     use super::{
-        Conv, FEATURES, PACK, PADDED, Shape, conv_shader, conv3x3_coop_shader,
-        conv3x3_coop_weights, fusion_coop_shader, last_shader, wino_shader,
+        BLOCKS, CarrySlot, Conv, Engine, FEATURES, FRAMES, Net, PACK, PADDED, Shape, bytes,
+        carry_bytes, check_fit_for, conv_shader, conv3x3_coop_shader, conv3x3_coop_weights,
+        frame_bytes, fusion_coop_shader, last_shader, max_buffer_bytes, plan_bytes, tiles_bytes,
+        weights_bytes, wino_shader, work_bytes,
     };
+    use crate::compute;
+    use crate::screen::held::Held;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
 
     fn compiles(full: &str) {
         let module = naga::front::wgsl::parse_str(full).unwrap();
@@ -2174,5 +2448,269 @@ mod tests {
         assert_eq!(laid[0], 1.0);
         assert_eq!(laid[34], 2.0);
         assert_eq!(laid[17], 4.0);
+    }
+
+    #[test]
+    fn nanovsr_memory_plan_counts_weights_frames_carry_tiles_and_outputs() {
+        assert_eq!(weights_bytes(false, false), 19_424_916);
+        assert_eq!(weights_bytes(true, true), 10_958_484);
+        assert_eq!(frame_bytes((64, 48), FRAMES), 13_762_592);
+        assert_eq!(carry_bytes((64, 48)), 589_824);
+        assert_eq!(tiles_bytes((64, 48)), 125_681_776);
+        assert_eq!(work_bytes((64, 48), FRAMES), 152_567_952);
+        assert_eq!(plan_bytes((64, 48), FRAMES, false, false), 171_992_868);
+    }
+
+    #[test]
+    fn nanovsr_check_fit_rejects_oversized_buffer_and_insufficient_vram() {
+        let size = (960, 540);
+        let need = work_bytes(size, FRAMES);
+        let max_buf = max_buffer_bytes(size);
+        assert_eq!(max_buf, 132_710_400);
+        assert_eq!(need, 4_794_643_808);
+        assert_eq!(
+            check_fit_for(size, need, max_buf, Some(need)).unwrap(),
+            need
+        );
+        assert!(check_fit_for(size, need, max_buf - 1, Some(need)).is_err());
+        assert!(check_fit_for(size, need, max_buf, Some(need - 1)).is_err());
+    }
+
+    fn zero_conv(cin: usize, cout: usize, size: usize) -> Conv {
+        Conv {
+            cin,
+            cout,
+            weights: vec![0.0; cout * cin * size * size],
+            bias: vec![0.0; cout],
+        }
+    }
+
+    fn identity_conv(cin: usize, cout: usize, size: usize, scale: f32) -> Conv {
+        let mut c = zero_conv(cin, cout, size);
+        let center = (size * size) / 2;
+        for i in 0..cin.min(cout) {
+            c.weights[(i * cin + i) * size * size + center] = scale;
+        }
+        c
+    }
+
+    fn synthetic_net(with_backward: bool) -> Net {
+        let mut forward = vec![identity_conv(FEATURES, FEATURES, 3, 1.0); BLOCKS];
+        forward[0] = identity_conv(FEATURES, FEATURES, 3, 0.5);
+        let backward = if with_backward {
+            let mut b = vec![identity_conv(FEATURES, FEATURES, 3, 1.0); BLOCKS];
+            b[0] = identity_conv(FEATURES, FEATURES, 3, 0.25);
+            b
+        } else {
+            vec![zero_conv(FEATURES, FEATURES, 3); BLOCKS]
+        };
+        let mut fusion = zero_conv(2 * FEATURES, FEATURES, 1);
+        for i in 0..FEATURES {
+            fusion.weights[i * (2 * FEATURES) + i] = 0.5;
+            if with_backward {
+                fusion.weights[i * (2 * FEATURES) + FEATURES + i] = 0.5;
+            }
+        }
+        let mut up1 = zero_conv(FEATURES, 4 * FEATURES, 3);
+        for c in 0..3 {
+            for s in 0..4 {
+                up1.weights[((c * 4 + s) * FEATURES + c) * 9 + 4] = 1.0;
+            }
+        }
+        let mut up2 = zero_conv(FEATURES, 4 * 32, 3);
+        for c in 0..3 {
+            for s in 0..4 {
+                up2.weights[((c * 4 + s) * FEATURES + c) * 9 + 4] = 1.0;
+            }
+        }
+        Net {
+            extract: identity_conv(3, FEATURES, 3, 0.5),
+            forward,
+            backward,
+            fusion,
+            up1,
+            up1_alpha: 0.1,
+            up2,
+            up2_alpha: 0.1,
+            last: identity_conv(32, 3, 3, 0.5),
+        }
+    }
+
+    fn solid_rgb(engine: &Engine, (w, h): (usize, usize), rgb: [f32; 3]) -> wgpu::Buffer {
+        let mut px = Vec::with_capacity(w * h * 4);
+        for _ in 0..w * h {
+            px.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 1.0]);
+        }
+        compute::buffer_with(
+            &engine.device,
+            "nanovsr-test-in",
+            &bytes(&px),
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        )
+    }
+
+    fn run_chunk_sync(
+        engine: &mut Engine,
+        frames: &[wgpu::Buffer],
+        size: (usize, usize),
+        wanted: usize,
+        keep_carry: bool,
+        carry: &CarrySlot,
+    ) -> Vec<Held> {
+        let first = engine
+            .wanted_first(frames, size, wanted, keep_carry, carry)
+            .unwrap();
+        let mut outs = vec![None; frames.len()];
+        outs[wanted] = Some(first);
+        engine
+            .others(&AtomicBool::new(false), wanted, size, &mut outs, carry)
+            .unwrap();
+        outs.into_iter().map(Option::unwrap).collect()
+    }
+
+    fn read_held(held: &Held) -> Vec<f32> {
+        let raw = held.read(held.buffer().size() as usize).unwrap();
+        raw.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect()
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_nanovsr_allocated_buffers_match_memory_plan() {
+        let mut engine = Engine::open().unwrap();
+        engine.load_net(&synthetic_net(true));
+        let net_bytes = engine.net.as_ref().unwrap().gpu_bytes() + engine.none.size();
+        assert_eq!(
+            net_bytes,
+            weights_bytes(engine.wino_coop.is_some(), engine.fusion_coop.is_some())
+        );
+        let size = (16, 16);
+        let inputs: Vec<wgpu::Buffer> = (0..4)
+            .map(|i| solid_rgb(&engine, size, [0.1 * (i + 1) as f32, 0.2, 0.3]))
+            .collect();
+        let carry: CarrySlot = Arc::new(Mutex::new(None));
+        let outs = run_chunk_sync(&mut engine, &inputs, size, 0, false, &carry);
+        let frame_actual = engine.frame.as_ref().unwrap().gpu_bytes();
+        let tiles_actual = engine.tiles.as_ref().unwrap().gpu_bytes();
+        let carry_actual = carry.lock().unwrap().as_ref().unwrap().buffer.size();
+        let in_actual: u64 = inputs.iter().map(wgpu::Buffer::size).sum();
+        let out_actual: u64 = outs.iter().map(|h| h.buffer().size()).sum();
+        assert_eq!(frame_actual, frame_bytes(size, 4));
+        assert_eq!(tiles_actual, tiles_bytes(size));
+        assert_eq!(carry_actual, carry_bytes(size));
+        assert_eq!(
+            frame_actual + carry_actual + tiles_actual + in_actual + out_actual,
+            work_bytes(size, 4)
+        );
+        assert_eq!(
+            net_bytes + frame_actual + carry_actual + tiles_actual + in_actual + out_actual,
+            plan_bytes(
+                size,
+                4,
+                engine.wino_coop.is_some(),
+                engine.fusion_coop.is_some()
+            )
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_nanovsr_carry_matches_uninterrupted_forward_pass() {
+        let mut engine = Engine::open().unwrap();
+        engine.load_net(&synthetic_net(false));
+        let size = (8, 8);
+        let f = [
+            solid_rgb(&engine, size, [0.40, 0.10, 0.05]),
+            solid_rgb(&engine, size, [0.20, 0.35, 0.10]),
+            solid_rgb(&engine, size, [0.10, 0.15, 0.30]),
+            solid_rgb(&engine, size, [0.05, 0.10, 0.20]),
+        ];
+        let full_carry: CarrySlot = Arc::new(Mutex::new(None));
+        let full = run_chunk_sync(&mut engine, &f, size, 0, false, &full_carry);
+
+        for wanted_first_chunk in [0usize, 1] {
+            let split_carry: CarrySlot = Arc::new(Mutex::new(None));
+            let _ = run_chunk_sync(
+                &mut engine,
+                &f[0..2],
+                size,
+                wanted_first_chunk,
+                false,
+                &split_carry,
+            );
+            let second = run_chunk_sync(&mut engine, &f[2..4], size, 0, true, &split_carry);
+            for k in 0..2 {
+                let got = read_held(&second[k]);
+                let want = read_held(&full[k + 2]);
+                let max_err = got
+                    .iter()
+                    .zip(&want)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0f32, f32::max);
+                assert!(
+                    max_err < 1e-3,
+                    "wanted={wanted_first_chunk} frame {} max_err={max_err}",
+                    k + 2
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_nanovsr_carry_resets_on_discontinuity_and_isolates_streams() {
+        let mut engine = Engine::open().unwrap();
+        engine.load_net(&synthetic_net(true));
+        let size = (8, 8);
+        let a = [
+            solid_rgb(&engine, size, [0.50, 0.05, 0.05]),
+            solid_rgb(&engine, size, [0.45, 0.05, 0.05]),
+            solid_rgb(&engine, size, [0.10, 0.10, 0.10]),
+            solid_rgb(&engine, size, [0.10, 0.10, 0.10]),
+        ];
+        let b = [
+            solid_rgb(&engine, size, [0.02, 0.02, 0.02]),
+            solid_rgb(&engine, size, [0.02, 0.02, 0.02]),
+            solid_rgb(&engine, size, [0.10, 0.10, 0.10]),
+            solid_rgb(&engine, size, [0.10, 0.10, 0.10]),
+        ];
+        let fresh = read_held(
+            &run_chunk_sync(
+                &mut engine,
+                &a[2..4],
+                size,
+                0,
+                false,
+                &Arc::new(Mutex::new(None)),
+            )[0],
+        );
+
+        let carry_a: CarrySlot = Arc::new(Mutex::new(None));
+        let carry_b: CarrySlot = Arc::new(Mutex::new(None));
+        let _ = run_chunk_sync(&mut engine, &a[0..2], size, 0, false, &carry_a);
+        let _ = run_chunk_sync(&mut engine, &b[0..2], size, 0, false, &carry_b);
+        let carried_a =
+            read_held(&run_chunk_sync(&mut engine, &a[2..4], size, 0, true, &carry_a)[0]);
+        let carried_b =
+            read_held(&run_chunk_sync(&mut engine, &b[2..4], size, 0, true, &carry_b)[0]);
+        let reset_a =
+            read_held(&run_chunk_sync(&mut engine, &a[2..4], size, 0, false, &carry_a)[0]);
+
+        assert!(
+            carried_a[0] > fresh[0] + 1e-3,
+            "carried_a={} fresh={}",
+            carried_a[0],
+            fresh[0]
+        );
+        assert!(
+            carried_a[0] > carried_b[0] + 1e-3,
+            "carried_a={} carried_b={}",
+            carried_a[0],
+            carried_b[0]
+        );
+        assert_eq!(reset_a, fresh);
     }
 }

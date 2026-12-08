@@ -1037,7 +1037,9 @@ The effects of a picture ([spec §8.16](../spec/effects.md#816-effects-pp-765-35
     - With Use HDR Standard Conversion off, an HLG gamma has the HLG OOTF. Its curves are `Curve::HlgCamera` and `Curve::Hlg`.
     - `Curve::HlgCamera` is the HLG kind with a gamma of 1: the HLG camera curve alone.
     - Thus the OOTF uses the curves of the menus, and no second copy of them.
-  - With that box off and both OOTF boxes on, `Converting::of` gives no inverse OOTF.
+  - With both OOTF boxes on, `Converting::of` gives no inverse OOTF.
+  - `color_spaces::auto_ootf` sets the two OOTF boxes from `OotfDomain` when an edit changes an input or output gamma.
+  - `Converting::pre_divide_post_multiply` defaults to true. An Effects-page `ToolType::ColorSpaceTransform` node sets it from `Node::pre_divide_post_multiply`.
   - The same input and output, no OOTF, no gamut mapping and no tone mapping is no work at all (`Converting::still`).
   - Use timeline is an item of `TransformSpace` and `TransformGamma`. `TransformSpace::on` and `TransformGamma::on` give the item for a timeline.
     - `Screen::draw` sets each Use timeline to the timeline color space before it places the layers (`Picture::on_timeline`).
@@ -1074,7 +1076,7 @@ The draw:
     - A canvas with fewer pixels than the frame keeps the mean of the frame's pixels in each of its pixels (`grain::Shrunk`). `Screen::set_frame_size` gives the frame.
     - On such a canvas the spectrum also holds Softness, and `fs_blur` does not soften the noise. Why: a Gaussian curve of less than one pixel blurs too little.
   - `blur::Blurred` keeps two of these pictures in an `Lru` (`Tiles`). A change of the frame size clears it. Its size bounds the bytes.
-  - `fs_grain_noise` reads that picture at the shift of this frame (`grain::shift`), and gives the noise its Saturation, Symmetry and gains.
+  - `fs_grain_noise` reads that picture at the shift of this frame (`grain::shift`). It applies `grain_bent` or Symmetry per channel, then blends Saturation and applies gains.
   - `fs_blur` softens the noise. With Detail Loss, it also blurs the colors without their alpha, into two of the `Spare` pictures.
 - `vignette::cells` makes the shape of a Vignette in compute passes, before its one fragment pass:
   - The `mask` entry fills the cells. The `run` entry makes each box blur, one line at a time, with a running sum.

@@ -652,6 +652,7 @@ pub struct Graining {
     pub opacity: f64,
     pub mode: BlendMode,
     pub only: bool,
+    pub skewed: bool,
 }
 
 fn between<const N: usize>(rows: &[[f64; N]], x: f64) -> [f64; N] {
@@ -667,7 +668,6 @@ impl Graining {
     const WIDE: f64 = 1920.0;
     const SOFT: f64 = 5.0;
     const DETAIL: f64 = 4.32;
-    const SHIFT: f64 = 0.13;
     const NEAR: f64 = 0.09;
     const TEXTURES: [[f64; 3]; 17] = [
         [0.0, 0.0248, 0.2626],
@@ -773,7 +773,7 @@ impl Graining {
             frame: if g.freeze { on.held } else { on.frame },
             amount: Self::AMOUNT * strong,
             saturation: g.colorful(),
-            curve: [c0 * (1.0 + Self::SHIFT * strong * strong), c1, c2, c3],
+            curve: [c0, c1, c2, c3],
             tails: [low, high, Self::NEAR],
             gains: g.gains(),
             offset: g.middle(),
@@ -783,6 +783,7 @@ impl Graining {
             opacity: g.shown(),
             mode: g.over().mode(),
             only: g.grain_only,
+            skewed: lean != FilmGrain::SYMMETRY,
         }
     }
 }
@@ -1021,6 +1022,7 @@ pub struct Converting {
     pub forward: Option<Ootf>,
     pub gamut: GamutMapping,
     pub tone: Option<Toning>,
+    pub pre_divide_post_multiply: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1044,16 +1046,21 @@ impl Toning {
         if method == TransformToneMapping::None {
             return None;
         }
-        let side = |light: Light, boxed: bool| {
-            if boxed {
-                Light::Scene { top: None }
-            } else {
-                light
-            }
+        let inv = t.inverse() && !t.forward();
+        let fwd = t.forward();
+        let input = t.input_curve().light();
+        let output = t.output_curve().light();
+        let in_eff = if inv {
+            Light::Scene { top: None }
+        } else {
+            input
         };
-        let input = side(t.input_curve().light(), t.inverse());
-        let output = side(t.output_curve().light(), t.forward());
-        let linear = input == Light::Linear && output == Light::Linear;
+        let out_eff = if fwd {
+            Light::Scene { top: None }
+        } else {
+            output
+        };
+        let linear = in_eff == Light::Linear && out_eff == Light::Linear;
         let turns = |own: Light, other: Light| match own {
             Light::Hdr { .. } => true,
             Light::Scene { .. } => false,
@@ -1070,8 +1077,8 @@ impl Toning {
             method,
             input,
             output,
-            to_scene: turns(input, output),
-            to_display: turns(output, input),
+            to_scene: !inv && turns(in_eff, out_eff),
+            to_display: !fwd && turns(out_eff, in_eff),
             max_input: (drt && t.custom_max_in()).then(|| t.max_in_nits()),
             max_output: (has_max_out && t.custom_max()).then(|| t.max_nits()),
             adaptation: t.adapt(),
@@ -1109,16 +1116,17 @@ impl Converting {
                 luma: out_luma,
             },
         };
+        let inv = t.inverse() && !t.forward();
         Self {
             input: t.input_curve().curve(),
             output: t.output_curve().curve(),
             white,
             matrix,
-            inverse: (t.inverse() && (standard || !t.forward()))
-                .then(|| t.input_curve().ootf(white, standard)),
+            inverse: inv.then(|| t.input_curve().ootf(white, standard)),
             forward: t.forward().then(|| t.output_curve().ootf(white, standard)),
             gamut,
             tone: Toning::of(t, in_luma),
+            pre_divide_post_multiply: true,
         }
     }
 
@@ -2953,6 +2961,9 @@ pub fn composed(
                 if let (Work::Blur(b), false) = (&mut working.work, n.blur_alpha) {
                     b.across[3] = 0.0;
                     b.down[3] = 0.0;
+                }
+                if let Work::Convert(c) = &mut working.work {
+                    c.pre_divide_post_multiply = n.pre_divide_post_multiply;
                 }
                 working
             }
@@ -4845,6 +4856,100 @@ mod tests {
         );
     }
 
+    #[test]
+    fn both_ootf_boxes_match_forward_only_regardless_of_standard_or_tone_mapping() {
+        use crate::model::TransformGamma as G;
+
+        for (in_g, out_g, standard, tone) in [
+            (
+                G::Rec2100Hlg,
+                G::Rec2100St2084,
+                false,
+                TransformToneMapping::None,
+            ),
+            (
+                G::Rec2100Hlg,
+                G::Rec2100St2084,
+                true,
+                TransformToneMapping::None,
+            ),
+            (G::SonySLog3, G::Gamma24, true, TransformToneMapping::Clip),
+            (
+                G::Gamma24,
+                G::Rec2100St2084,
+                false,
+                TransformToneMapping::DaVinci,
+            ),
+        ] {
+            let base = ColorSpaceTransform {
+                input_gamma: Some(in_g),
+                output_gamma: Some(out_g),
+                hdr_standard_conversion: Some(standard),
+                tone_mapping: Some(tone),
+                forward_ootf: Some(true),
+                ..ColorSpaceTransform::default()
+            };
+            let both = ColorSpaceTransform {
+                inverse_ootf: Some(true),
+                ..base.clone()
+            };
+            assert_eq!(
+                Converting::of(&both),
+                Converting::of(&base),
+                "{in_g:?}->{out_g:?} standard={standard} tone={tone:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn forward_ootf_preserves_hdr_and_dci_output_light_without_double_ootf() {
+        use crate::model::TransformGamma as G;
+
+        let pq = ColorSpaceTransform {
+            input_gamma: Some(G::SonySLog3),
+            output_gamma: Some(G::Rec2100St2084),
+            tone_mapping: Some(TransformToneMapping::Clip),
+            forward_ootf: Some(true),
+            ..ColorSpaceTransform::default()
+        };
+        let pq_tone = Converting::of(&pq).tone.expect("tone");
+        assert_eq!(
+            (pq_tone.output, pq_tone.to_scene, pq_tone.to_display),
+            (
+                crate::color_spaces::Light::Hdr {
+                    nits: 1000.0,
+                    limit: 1000.0
+                },
+                false,
+                false
+            )
+        );
+        let dci = ColorSpaceTransform {
+            input_gamma: Some(G::SonySLog3),
+            output_gamma: Some(G::Dci),
+            tone_mapping: Some(TransformToneMapping::Clip),
+            forward_ootf: Some(true),
+            custom_max_output: Some(true),
+            max_output: Some(48.0),
+            ..ColorSpaceTransform::default()
+        };
+        let dci_tone = Converting::of(&dci).tone.expect("tone");
+        assert_eq!(
+            (
+                dci_tone.output,
+                dci_tone.to_scene,
+                dci_tone.to_display,
+                dci_tone.max_output
+            ),
+            (
+                crate::color_spaces::Light::Display,
+                false,
+                false,
+                Some(48.0)
+            )
+        );
+    }
+
     fn merge_chain_comp(
         mut a: serde_json::Value,
         mut b: serde_json::Value,
@@ -5141,6 +5246,75 @@ mod tests {
         assert_ne!(dst_size, (512, 256));
         let back_reg = masked_stage.from[0];
         assert_eq!(sizes[back_reg - 1], dst_size);
+    }
+
+    #[test]
+    fn film_grain_skewed_flag_and_curve_do_not_depend_on_strength() {
+        let on = framed([1920.0, 1080.0], 0.0, [0.0, 0.0, 1920.0, 1080.0]);
+        let centered = Graining::of(&FilmGrain::default(), &on);
+        let low = Graining::of(
+            &FilmGrain {
+                symmetry: Some(0.2),
+                grain_strength: Some(0.25),
+                ..FilmGrain::default()
+            },
+            &on,
+        );
+        let high = Graining::of(
+            &FilmGrain {
+                symmetry: Some(0.2),
+                grain_strength: Some(1.0),
+                ..FilmGrain::default()
+            },
+            &on,
+        );
+        assert_eq!(
+            (
+                centered.skewed,
+                centered.curve,
+                low.skewed,
+                high.skewed,
+                low.curve,
+                high.curve,
+            ),
+            (
+                false,
+                [0.0, 1.0, 0.0, 0.0],
+                true,
+                true,
+                [-0.07522, 0.71945, -0.6292, -5.30187],
+                [-0.07522, 0.71945, -0.6292, -5.30187],
+            )
+        );
+    }
+
+    #[test]
+    fn glow_spread_scales_sigma_and_grid_with_zoom() {
+        let zoomed = framed([3840.0, 2160.0], 0.0, [0.0, 0.0, 1920.0, 1080.0]);
+        let wide = Glowing::of(
+            &Glow {
+                spread: Some(3.0),
+                ..Glow::default()
+            },
+            &zoomed,
+        );
+        let wider = Glowing::of(
+            &Glow {
+                spread: Some(6.0),
+                ..Glow::default()
+            },
+            &zoomed,
+        );
+        let round = |v: f64| (v * 1e5).round() / 1e5;
+        assert_eq!(
+            (
+                round(wide.first.across[0]),
+                wide.first.grid,
+                round(wider.first.across[0]),
+                wider.first.grid,
+            ),
+            (1267.2, [32, 32], 2534.4, [64, 64])
+        );
     }
 
     fn three_merge_comp(

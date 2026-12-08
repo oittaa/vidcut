@@ -241,7 +241,11 @@ AI Fast (`nanovsr`):
 
 - NanoVSR 5.4M in WGSL shaders on the shared off-screen device.
 - It reads and writes 32-bit float RGB (`Depth::Float`). `PACK` clamps the model input to 0..1, and `last_shader` applies the residual to the 0..1 part of the bilinear base.
-- It works in chunks on a fixed grid of the file's frames (`nanovsr::FRAMES`). Thus the viewer and an export get the same pictures.
+- It works in chunks on a fixed grid of the file's frames (`nanovsr::FRAMES`).
+- A run continues across chunks and carries the last forward state of each chunk into the next chunk (`Carry`).
+  - A seek, a cut or a new run starts from zero.
+- `nanovsr::check` refuses sizes that exceed the GPU buffer limit or free GPU memory (`check_fit_for`).
+- Its memory plan counts weights, frame buffers, the carry state, tile buffers and all held pictures (`weights_bytes`, `work_bytes`).
 - It gives the asked frame first. A thread (`vidcut-upscale-rest`) makes the rest of the chunk.
   - Why: the viewer shows the frame after about half the work.
 - Its 3×3 convolutions do most of the work.
@@ -255,6 +259,8 @@ AI Slow (`flashvsr`):
 
 - FlashVSR+ Turbo on the shared off-screen device. A run is a `flashvsr::Stream` with no last frame.
 - `flashvsr::check` refuses sizes that do not fit (`run::plan`).
+- Its memory plan counts the model, the parameter ring (`Gpu::ring_bytes`), the persistent buffers and the resize tables (`run::persistent`).
+- It also counts transient work, the Winograd scratch, the host transfer buffers and all held output pictures (`run::chunk_work`, `run::host_path_bytes`).
 - It looks at the stop flag (`cancel::stop`) before each block. Why: a picture that the viewer no longer needs stops soon.
 - Its KV caches stay on the GPU while they fit in the room (`run::plan`). Else some stay in main memory between chunks (`Keys::Host`).
   - `Stream::fit` measures the room before each chunk. Why: the encoder takes GPU memory after the plan.
