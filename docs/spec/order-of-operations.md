@@ -68,6 +68,8 @@ These rules are for a project with no color management. The LUT is on the node o
 - `LUT_1D_INPUT_RANGE lo hi` and `LUT_3D_INPUT_RANGE lo hi` apply: the place in the table is `(x - lo) / (hi - lo)`, clamped to 0..1.
   - The same rule applies when `lo` is above `hi`. A range of `1 0` reads the table backward.
   - When `lo` equals `hi`, each pixel gets the first row of the table.
+- `LUT_IN_VIDEO_RANGE` compresses the input to 10-bit SDI video range before the table and its input range: `x * 876/1023 + 64/1023`.
+- `LUT_OUT_VIDEO_RANGE` expands the table output from 10-bit SDI video range after lookup with no clamp: `(y - 64/1023) * 1023/876`.
 - A file with both tables runs the 1D table, then the 3D table. Each table uses its own range. The 1D rows come first in the file.
 - These sizes work:
   - `LUT_3D_SIZE`: 2, 3, 5, 17, 33, 65, 129 and 256.
@@ -138,13 +140,13 @@ In vidcut:
 - The weight between two grid points is a 32-bit float.
 - vidcut refuses a `.vlt` file that the Panasonic spec does not allow:
   - a size other than 17;
-  - a 1D table or an input range;
+  - a 1D table, an input range, or a video-range keyword;
   - a value that is not a whole number from 0 to 4095.
 - vidcut reads CLF v2 and v3 files with `Matrix`, `Range`, `ASC_CDL`, `LUT1D`, `LUT3D`, `Log` and `Exponent` in sequence.
   - It matches Resolve's rules above, and also accepts CLF v3 one-sided `Range` clamps ([gotchas](../gotchas.md#resolves-renders)).
   - It refuses broken CLF files, mismatched adjacent bit depths, unknown operations and `IndexMap` ([gotchas](../gotchas.md#resolves-imports)).
+- vidcut applies `LUT_IN_VIDEO_RANGE` before the `.cube` tables and `LUT_OUT_VIDEO_RANGE` after them, using the same 10-bit SDI formulas.
 - vidcut does not read DCTL files, or the `.ilut`, `.olut` and `.dat` files ([todo](../todo/luts.md)).
-- vidcut ignores `LUT_IN_VIDEO_RANGE` and `LUT_OUT_VIDEO_RANGE` in a `.cube` file ([todo](../todo/luts.md)).
 
 **Where a LUT goes:**
 
