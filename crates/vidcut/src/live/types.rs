@@ -175,6 +175,7 @@ pub enum GuiChange {
         tray_filter: Option<vidcut_core::request::KeyframeFilter>,
         params: Option<Vec<vidcut_core::request::KeyParam>>,
         ruler: Option<vidcut_core::request::TimeRulerUnit>,
+        legacy_speed_mode: Option<bool>,
         reset: bool,
     },
     StackedTimelines(StackedTimelinesChange),
@@ -215,6 +216,7 @@ pub struct KeyframesState {
     pub tray_filter: vidcut_core::request::KeyframeFilter,
     pub params: Vec<vidcut_core::request::KeyParam>,
     pub ruler: vidcut_core::request::TimeRulerUnit,
+    pub legacy_speed_mode: bool,
 }
 
 impl Default for KeyframesState {
@@ -224,6 +226,7 @@ impl Default for KeyframesState {
             tray_filter: vidcut_core::request::KeyframeFilter::Keyed,
             params: Vec::new(),
             ruler: vidcut_core::request::TimeRulerUnit::Seconds,
+            legacy_speed_mode: false,
         }
     }
 }
@@ -299,6 +302,7 @@ pub struct TimelineState {
     pub names: bool,
     pub durations: bool,
     pub status: bool,
+    pub speed_keyframes: bool,
     pub clip_view: vidcut_core::request::ClipView,
     pub waveforms: bool,
     pub subtitle_tracks: bool,

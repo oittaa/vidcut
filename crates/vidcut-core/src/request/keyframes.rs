@@ -143,6 +143,10 @@ pub enum KeyParam {
     /// `keyframes.add` skips a clip that cannot take one at `at`, and
     /// fails only when no clip can.
     Speed,
+    /// The source frame played at each timeline frame of a retimed clip.
+    /// Shares its speed keyframes with `speed`: adding, removing or easing
+    /// a keyframe acts on the clip's speed points.
+    RetimeFrame,
     /// The position of a title's text, x and y, one keyframe for both. On a
     /// lower third: both lines together, or the lower line when the lines
     /// are apart.
@@ -294,6 +298,10 @@ impl KeyParam {
             .find_map(|(param, v)| (param == self).then_some(v))
     }
 
+    pub fn is_speed(self) -> bool {
+        matches!(self, Self::Speed | Self::RetimeFrame)
+    }
+
     pub fn of_style(v: EffectValue) -> Option<KeyParam> {
         Self::STYLED
             .into_iter()
@@ -399,6 +407,19 @@ pub struct KeyScale {
     pub about: f64,
     /// More than 0.
     pub by: f64,
+}
+
+/// A skew of keyframes inside a Shape Box: maps points in `[from_t, from_v]`
+/// bilinearly into the quadrilateral given by `corners`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct KeySkew {
+    /// Timeline frames `[left, right]` of the box before the skew.
+    pub from_t: [f64; 2],
+    /// Values `[bottom, top]` of the box before the skew.
+    pub from_v: [f64; 2],
+    /// Corners `[top_left, top_right, bottom_left, bottom_right]` after the
+    /// skew, each `[time, value]`.
+    pub corners: [[f64; 2]; 4],
 }
 
 /// The keyframes of one value to copy or cut.

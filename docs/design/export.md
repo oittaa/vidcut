@@ -436,6 +436,7 @@ A Smooth Cut morphs its outgoing picture into its incoming picture ([spec §8.11
 - `FlatSide` draws these pieces with a `VideoFrames` of its own, into a float frame of the timeline size. Thus its tracks, transitions and titles take the usual path.
 - `FlatSide` keeps the alpha of the side, premultiplied. `VideoFrames::smooth_frame` mixes the alpha of the two sides at `Smooth::at` (`interpolate::matte_between`). A side that is a file or a generator is opaque.
 - A flat side in a compound clip keeps the `Placed` list of that compound clip (`VideoPiece::Flat`).
+- A nested timeline with an active timeline grade also renders through `VideoPiece::Flat` at the host timeline's size (`nested_flat_pieces`). `FlatSide` passes `timeline_grade`, `grade_from` and `grade_pace` into its inner `VideoFrames`.
 - With Faster, a gradient with keyframes stays on one source frame (`Generated::held`).
 - `VideoFrames::smooth_frame` draws the current frame of each side into 32-bit float RGB at the size of the timeline (`Look::fitted`, `Source::rgb_from`). `ColorSides` draws a generator's picture the same way.
 - `interpolate::between` makes the frame at `Smooth::at`.
@@ -581,6 +582,7 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - The mute and the solo of the VCAs act through `Track::in_mix`, as the mute and the solo of the track do.
   - The inner tracks of a compound clip get the track that holds it as their `host` (`Inner`).
   - The strip of an inner track goes `into` the strip of its host. `render::strip_for` makes the strip of a host before the strips that go into it.
+  - A nested timeline audio clip renders through `AudioPiece::Submix` (`Submix`, `AudioSubplan`) instead of expanding inner tracks directly. `SubmixReader` runs an inner `AudioMix` on Main 1 (`B1`) and feeds its channels into the host clip and track strip.
   - A piece is `silent` when a fader in its chain of hosts is at the bottom (`fader_silent`).
   - `AudioMix::planned` mixes the lanes of each strip apart. `Feed::levelled` runs the `Leveler`, and `Feed::pre_fx` applies Trim, Polarity and pre-FX stages.
   - `Feed::inserted` runs the inserts, then `Mixed::run_stages` runs post-FX stages in `EffectsOrder`, and `Mixed::finish_pan` applies unrouted pan.
@@ -809,7 +811,7 @@ Cancel:
 
 - `jobs.cancel`, or a foreground client that leaves, sets the cancel flag of the job ([live](live.md#jobs)).
 - The frame loop and the light and loudness measurements check this flag.
-- A GUI that quits during a job removes the partial files (`temp::remove_left`).
+- A GUI that quits removes leftover partial files in `threads::exit_now` (`temp::remove_left`).
 
 ## Timeline exports
 
@@ -1602,6 +1604,11 @@ The stills of the Color page ([spec §8.31](../spec/color-grades.md#831-gallery-
   - A `gallery.grab` with no `album` gets the open album (`Live::edit_at`). Thus a script grab and a GUI grab go into the same album.
   - `Workspace::album_list` draws the Albums list. A drag of a still carries `Dragged`, and a drop on an album sends `gallery.move`.
   - `Workspace::remove_album_window` asks before `gallery.album.remove`.
+  - `ops::gallery::export_stills` and `ops::gallery::import_stills` export and import stills with `StillFormat` images and `StillSidecar` `.drx` files.
+  - `still::export_still_image` encodes float32 OpenEXR stills to DPX, Cineon, TIFF, JPEG, PNG, PPM, BMP, XPM or OpenEXR, optionally baking a `Cube` display LUT.
+  - `still::import_still_image` decodes imported images (or creates a placeholder for `.drx`-only imports), optionally applies a `Cube` output LUT, and writes content-hashed OpenEXR files.
+  - `Workspace::export_stills_window` drives the Export Stills dialog. `ungraded_original` and `version_split_projects` build the Versions and Versions and Original split-screen cells.
+  - `number_outline` and `draw_clip_number` draw single or double rainbow outlines around graded clip numbers on the Thumbnail timeline.
 
 ## Color groups
 

@@ -90,6 +90,7 @@ impl Workspace {
             names: o.names,
             durations: o.durations,
             status: o.status,
+            speed_keyframes: o.speed_keyframes,
             clip_view: o.clip_view,
             waveforms: o.waveforms,
             wave: self.wave_look(),
@@ -926,8 +927,9 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|(_, _, on)| *on != geometry::OnVolume::Line);
                 let on_volume = on_volume.is_some();
-                let on_label = geometry::speed_label_at(&p, rows, scale, pos)
-                    .is_some_and(|(_, l)| l.speed > 0.0);
+                let on_label = self.timeline.options.speed_keyframes
+                    && geometry::speed_label_at(&p, rows, scale, pos)
+                        .is_some_and(|(_, l)| l.speed > 0.0);
                 let on_transition = rows
                     .at(pos.y)
                     .and_then(|r| {

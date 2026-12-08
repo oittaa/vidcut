@@ -29,6 +29,7 @@ pub struct Look {
     pub names: bool,
     pub durations: bool,
     pub status: bool,
+    pub speed_keyframes: bool,
     pub clip_view: ClipView,
     pub waveforms: bool,
     pub wave: Wave,
@@ -687,7 +688,7 @@ fn sound(
     }
     if look.status
         && !c.video
-        && speed_strip(tr, scale, c).is_none()
+        && (!look.speed_keyframes || speed_strip(tr, scale, c).is_none())
         && let Some(speed) = &c.speed
     {
         speed_badge(&ap, audio, speed);
@@ -792,7 +793,11 @@ fn clip(
     let controls = (look.elastic && assets.elastic_view == Some(c.id.as_str()))
         .then(|| elastic_strip(tr, scale, c))
         .flatten();
-    let strip = speed_strip(tr, scale, c).or(controls);
+    let strip = look
+        .speed_keyframes
+        .then(|| speed_strip(tr, scale, c))
+        .flatten()
+        .or(controls);
     if let Some(strip) = strip {
         let bottom = if c.audio.is_some() {
             rect.bottom()

@@ -480,10 +480,27 @@ pub(super) fn timeline_marks(
     }
 }
 
+pub(super) fn nested_timeline_marks(
+    p: &Project,
+    c: &vidcut_core::model::Clip,
+    k: &vidcut_core::model::Compound,
+) -> Marks {
+    let end = k.frames.max(1);
+    let to = |x: i64| vidcut_core::time::rescale(x, p.fps(), k.fps);
+    let (lo, hi) = c.shown();
+    let mark_in = to(lo).clamp(0, end - 1);
+    Marks {
+        mark_in: Some(mark_in),
+        mark_out: Some(to(hi).clamp(mark_in + 1, end)),
+        audio: None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum SourceContent {
     Clip(String),
     TimelineClip(String),
+    TimelineNestedClip(String),
     Tape,
     Multi(String),
     Generator,

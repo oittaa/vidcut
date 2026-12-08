@@ -175,10 +175,16 @@ impl Live {
         self.selection.keep_order();
         if let Some(t) = self.source_timeline.as_mut()
             && let Some(c) = p.clip(&t.clip)
-            && let Some(m) = p.media(&t.media)
         {
-            t.marks = timeline_marks(p, c, m);
-            self.sync_loop();
+            if let Some(id) = t.timeline.as_deref()
+                && let Some(k) = p.compound(id)
+            {
+                t.marks = nested_timeline_marks(p, c, k);
+                self.sync_loop();
+            } else if let Some(m) = p.media(&t.media) {
+                t.marks = timeline_marks(p, c, m);
+                self.sync_loop();
+            }
         }
         if self
             .source_media

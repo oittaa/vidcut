@@ -751,6 +751,8 @@ The bar and the Jobs button:
 - Loading a timeline to the Source Viewer sends `viewer.load` with `timeline`. `Live::load_source_timeline` holds its id in `Live.source_loaded_timeline`.
   - `SourceContent::Timeline` loads `render::timeline_tape` so the source player plays that timeline at its own rate.
   - `Snapshot::viewer_marks` reads that timeline's marks. `viewer.marks.set` and `viewer.marks.clear` write them through `media.marks.set` and `media.marks.clear` with `timeline`.
+  - `Live::swap_timeline_source` handles `viewer.swap` (`Action::SwapTimelineSource`). It exchanges the Source Viewer timeline and open timeline while keeping both playheads and marks.
+  - Dropping a timeline, compound clip or media item onto `Workspace.source_viewer_area` loads it into the Source Viewer. `PoolHover` tracks Filmstrip hover on media or timelines for In, Out and Mark Clip.
   - `StackedTimelines::source_open` shows that timeline in a read-only pane above the editable panes. `Workspace::edit_sources` and `ops::nested::placeable` edit it into the active timeline.
 - On the Edit page, `page_drop` makes the drop of a media item or a compound clip. It sends `edit.overwrite` at the frame under the pointer, on the track under it.
   - `Drag::keys` holds the keys of the drag. With Alt, the source has `video_only`, and with Shift, `audio_only` (`kinds`).
@@ -759,9 +761,9 @@ The bar and the Jobs button:
   - On a new top video track with no audio track of its number, `source_tracks` sends the sound to a new audio track after the last.
   - `Gesture::Media` holds the other selected media in `rest`, in the order of `shown_media`. `grab` is the place of the dragged clip among them. The overlay of the Timeline Viewer uses that clip. `page_drop` sends one `apply` with one edit for each, one after another.
 - F11, the Replace Clip button and the Replace item of the overlay call `Workspace::replace_clip`. It sends `edit.replace_clip` with the frame of the Source Viewer (`Snapshot::source_at`).
-- On the Edit page, a double-click on a timeline clip sends `viewer.load` with `clip`. `Live::load_timeline_clip` opens its file.
-  - `TimelineSource` holds the clip, its file, the name, the marks and the source playhead, in `Live.source_timeline`.
-  - `SourceContent::TimelineClip` shows it. `Live::refresh_source` drops it when another source shows.
+- On the Edit page, a double-click on a timeline clip or nested timeline clip sends `viewer.load` with `clip`. `Live::load_timeline_clip` opens its file or nested timeline.
+  - `TimelineSource` holds the clip, its file or `timeline`, the name, the marks and the source playhead, in `Live.source_timeline`.
+  - `SourceContent::TimelineClip` and `SourceContent::TimelineNestedClip` show it. `Live::refresh_source` drops it when another source shows.
   - Its source playhead is not in `Live.source_positions`. Why: the file keeps the playhead that it had in the Media Pool.
   - `player.state` gives its clip, name and marks under `source`, with the content `timeline_clip`.
   - The marks are the ends of the clip: its source range (`Clip::shown`, `Project::clip_span`). `Live::project_changed` sets them again after each change, also after an undo. `Media.marks` does not change.
@@ -806,6 +808,8 @@ The bar and the Jobs button:
   - A move snaps the middle of the picture as drawn, not its `position`.
   - With Transform, `Shown::path` gives the motion path (`MotionPath`): the anchor point of each frame between the first and the last Position keyframe.
   - A drag on a keyframe of the path (`Hold::Path`) changes that keyframe in the dragged picture. It ends in one `keyframes.set` (`Workspace::land_path`).
+  - Clicking a smoothed square selects it and shows its `PathHandle` Bezier end handles and acceleration handles.
+  - A drag on an end handle (`Hold::PathHandle`) or acceleration handle (`Hold::PathAccel`) previews live and commits `keyframes.set` (`Workspace::land_path_handle`).
   - The dragged picture of a path goes to the core as it is, not through `Picture::preview` (`Workspace::path_wanted`). Thus the picture follows the changed curve.
   - A right-click puts the keyframe under the pointer in `path_menu`. Then the menu of the viewer shows only Linear, Smooth and Delete Keyframe (`Workspace::path_menu`).
   - Smooth sends `keyframes.set` with `smooth`. The core gives each keyframe its handles (`keyframes::smooth`, `Picture::smooth_mark`). `Picture::smoothed` puts the check mark.
@@ -1099,6 +1103,7 @@ The bar and the Jobs button:
   - `picture.reframe` runs as a job of kind `reframe`. Reframe is grey while such a job runs.
 - `section` draws the Keyframe buttons of the Transform, Crop and Composite headers. `group_values` names the values of each section, and `group_mark` lights the buttons.
   - The button and its ease menu send a request for each value (`Workspace::key_group`). Previous and Next seek (`Workspace::step_group`).
+  - `Workspace::audio_section` uses `audio_group_mark`, `Workspace::key_audio_group`, `Workspace::step_audio_group` and `Workspace::reset_audio_group` for Volume and Pan.
 - With several clips, `number`, `section`, `speed_section` and `Workspace::audio_section` draw no keyframe buttons. `keyed_look` turns off a value with keyframes on one of the clips.
 - `key_diamond` draws each Keyframe button. It has the color `KEY_ON` when the playhead is on a keyframe. The mark on a clip with keyframes has this color too, and the clip's name starts after the mark.
 
@@ -1133,9 +1138,10 @@ The bar and the Jobs button:
   - Delete All Keyframes keeps its question in `Editor::deleting` until the user answers (`Workspace::delete_all_window`).
   - With the tab and the tray closed, `Workspace::speed_cmd` acts on the speed keyframes of the selected clips (`Workspace::speed_clips`).
   - `Workspace::speed_cmd_why` then gives the next steps.
-- The Speed row shows `Speed::keyframes`: the first frame of each section after the first, with its speed.
-  - `keyframes.add` and `keyframes.remove` with the `param` `speed` edit them in `ops::speed`.
+- The Speed group shows `KeyParam::RetimeFrame` and `KeyParam::Speed`, using `Speed::keyframes`. Stills are excluded (`takes_speed`).
+  - `keyframes.add` and `keyframes.remove` with `speed` or `retime_frame` edit them in `ops::speed`.
   - A speed keyframe does not move or copy (`fixed`). A change of its value sends `speed.set`.
+  - `Editor::legacy_speed_mode` switches `KeyParam::Speed` between eased ramps (`Pace::instantaneous_speed`) and stepped bars (`sample_legacy_speed`, `Kind::SpeedSection`).
   - Its ease menu has Linear and Ease In and Out (`key_eases`, `ops::speed::key_ease`). It sends `keyframes.set`.
   - The value field is off when the section is frozen or plays backward. Why: `speed.set` changes only a forward section.
   - Why: a speed keyframe is a cut between two sections. Its frame and its value come from the sections.
@@ -1147,12 +1153,13 @@ The bar and the Jobs button:
 - Step In and Step Out send `keyframes.step`, and Loop Type sends `keyframes.loop`, with the selected keyframes of the values that take them (`ops::keyframes::takes_shape`).
   - `picked_steps` gives the step of each segment between two selected keyframes. It sets the state of the two buttons.
   - `picked_loop` gives the repeat of the first selected keyframe of each value. It sets the check mark.
+  - `sample_curve` uses `keyframes::is_repeated` and `curve_runs` to draw repeated loop cycles with a broken line.
 - The Flat Handle button sets `Editor::flat_off`. Each ease of the editor goes through `send_eases`, which adds `"flat": false` while it is off.
   - The core turns the handles with `keyframes::tilt` after the ease (`Picture::tilt_ease` on a picture value). A turned key has no ease mark. `keyframes::reshape` keeps the handles of a key with no ease mark.
 - The tools of the graph are a `Tool` in `Editor::tool`. `hand_drag` moves the view. A click with Add Keyframes sends `keyframes.add`.
 - The Shape Box is a `ShapeBox`: its times, its values and its keyframes.
-  - A drag on a handle is a `Drag` of `Kind::Shape`. `scaled_of` gives the new keyframes, and `shown_lane` shows them (`Shift::scaled`).
-  - On release, `commit_shape` sends `keyframes.scale`. `ops::keyframes::scale` copies the keyframes, removes them and pastes them back at their new times and values.
+  - A drag on a handle is a `Drag` of `Kind::Shape`. `scaled_of` and `skewed_of` compute the new keyframes, and `shown_lane` shows them (`Shift::scaled`).
+  - On release, `commit_shape` sends `keyframes.scale` with `time`, `value` or `KeySkew`. `ops::keyframes::scale` maps them with `ops::keyframes::skew_point`.
   - `keep_shape` keeps the size of the box when its keyframes change in another way. The box takes the keyframes inside it.
 - `paint_curve` draws the handles of the selected keyframes, or of all with Show Handles (`Editor::handles_all`). `tip_text` gives the curve tooltip.
 - A Shift-click on a curve selects from `Editor::anchor` to the clicked keyframe (`ranged`).

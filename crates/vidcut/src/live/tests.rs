@@ -727,3 +727,140 @@ fn gui_show_inspector_resolves_track_and_clip_mode_targets() {
     assert_eq!(parse(json!({ "panel": "inspector" })), None);
     assert_eq!(parse(json!({ "panel": "inspector", "track": "" })), None);
 }
+
+struct NoRenderer;
+
+impl Renderer for NoRenderer {
+    fn present(&self, done: Presented) {
+        done(None);
+    }
+    fn capture_viewer(&self, done: Capture) {
+        done(Err(vidcut_core::Error::internal("headless")));
+    }
+    fn capture_window(&self, done: Capture) {
+        done(Err(vidcut_core::Error::internal("headless")));
+    }
+    fn window(&self, _: WindowChange) {}
+    fn quit(&self) {}
+}
+
+fn call(h: &Handle, method: &str, params: Value) -> Value {
+    let request: Request = serde_json::from_value(json!({ "method": method, "params": params }))
+        .expect("valid request");
+    h.call(Envelope::new(request), Origin::Ipc, None, &mut |_| true)
+        .expect("request succeeded")
+        .result
+}
+
+fn start_nested_live(
+    dir: &tempfile::TempDir,
+) -> (Handle, std::thread::JoinHandle<()>, String, String) {
+    let path = dir.path().join("nested.vidcut");
+    let mut p = preview_test_project();
+    let mut t1_tl = p.new_timeline("Main".into(), String::new());
+    t1_tl.tracks = std::mem::take(&mut p.tracks);
+    let t1 = t1_tl.id.clone();
+    p.add_timeline(t1_tl);
+    let t2_tl = p.new_timeline("Selects".into(), String::new());
+    let t2 = t2_tl.id.clone();
+    p.add_timeline(t2_tl);
+    let c_sel: vidcut_core::model::Clip = serde_json::from_value(json!({
+        "id": "c_sel", "media": "m1", "start": 0, "duration": 80,
+        "source_in": 10, "video": true, "enabled": true,
+    }))
+    .unwrap();
+    p.tracks[0].clips.push(c_sel);
+    p.open_timeline(&t1).unwrap();
+    let c_nest: vidcut_core::model::Clip = serde_json::from_value(json!({
+        "id": "c_nest", "media": "", "compound": t2, "start": 180, "duration": 40,
+        "source_in": 10, "video": true, "enabled": true,
+    }))
+    .unwrap();
+    p.tracks[0].clips.push(c_nest);
+    vidcut_core::ops::nested::synced(&mut p);
+    vidcut_core::Store::create(&path, &p).unwrap();
+    let (handle, thread) = start(Config {
+        project: Some(path),
+        create: false,
+        player: None,
+        preview_error: None,
+        renderer: Arc::new(NoRenderer),
+        notify: Arc::new(|| {}),
+        socket: None,
+    });
+    (handle, thread, t1, t2)
+}
+
+#[test]
+fn viewer_swap_exchanges_source_and_open_timeline_with_playheads_and_marks() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, thread, t1, t2) = start_nested_live(&dir);
+    call(&handle, "viewer.load", json!({ "timeline": t2 }));
+    call(
+        &handle,
+        "player.seek",
+        json!({ "at": 15, "viewer": "source_clip" }),
+    );
+    call(
+        &handle,
+        "player.seek",
+        json!({ "at": 25, "viewer": "timeline" }),
+    );
+    call(
+        &handle,
+        "media.marks.set",
+        json!({ "timeline": t2, "in": 5, "out": 50 }),
+    );
+
+    let swapped = call(&handle, "viewer.swap", json!({}));
+    assert_eq!(
+        handle.snapshot().project().unwrap().open_id(),
+        Some(t2.as_str())
+    );
+    assert_eq!(swapped["timeline"]["position"], json!(15));
+    assert_eq!(swapped["source"]["timeline"], json!(t1));
+    assert_eq!(swapped["source"]["position"], json!(25));
+    assert_eq!(handle.snapshot().project().unwrap().marks.mark_in, Some(5));
+
+    call(&handle, "viewer.swap", json!({}));
+    assert_eq!(
+        handle.snapshot().project().unwrap().open_id(),
+        Some(t1.as_str())
+    );
+    handle.shutdown();
+    thread.join().unwrap();
+}
+
+#[test]
+fn viewer_loads_nested_timeline_clip_for_trimming_and_matches_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, thread, _, t2) = start_nested_live(&dir);
+    let loaded = call(&handle, "viewer.load", json!({ "clip": "c_nest" }));
+    assert_eq!(loaded["source"]["content"], json!("timeline_clip"));
+    assert_eq!(loaded["source"]["timeline"], json!(t2));
+    call(&handle, "viewer.marks.set", json!({ "in": 16 }));
+    let trimmed = handle
+        .snapshot()
+        .project()
+        .unwrap()
+        .clip("c_nest")
+        .unwrap()
+        .clone();
+    assert_eq!((trimmed.source_in, trimmed.duration), (16, 34));
+
+    call(&handle, "viewer.set", json!({ "mode": "timeline" }));
+    call(
+        &handle,
+        "player.seek",
+        json!({ "at": 190, "viewer": "timeline" }),
+    );
+    let m1 = call(&handle, "viewer.match_frame", json!({}));
+    assert_eq!(m1["source"]["timeline"], json!(t2));
+    assert_eq!(m1["source"]["position"], json!(20));
+
+    let m2 = call(&handle, "viewer.match_frame", json!({ "inner": true }));
+    assert_eq!(m2["source"]["media"], json!("m1"));
+    assert_eq!(m2["source"]["position"], json!(24));
+    handle.shutdown();
+    thread.join().unwrap();
+}

@@ -661,12 +661,14 @@ pub(super) fn try_edit(
                 clip,
                 media,
                 compound,
+                timeline,
                 range,
             } => {
                 let id = resolve_clip(p, clip, playhead)?;
                 let params: SourceParams = serde_json::from_value(json!({
                     "media": media,
                     "compound": compound,
+                    "timeline": timeline,
                     "range": range,
                 }))
                 .map_err(|e| Error::usage(e.to_string()))?;
@@ -1284,10 +1286,11 @@ pub(super) fn try_edit(
                 keys,
                 time,
                 value,
+                skew,
             } => {
                 let id = resolve_holder(p, clip, playhead)?;
                 let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
-                let scaled = ops::keyframes::scale(p, &id, &picks, *time, *value)?;
+                let scaled = ops::keyframes::scale(p, &id, &picks, *time, *value, *skew)?;
                 json!({ "clip": id, "keyframes": scaled })
             }
             Request::KeyframesStep { clip, keys, step } => {

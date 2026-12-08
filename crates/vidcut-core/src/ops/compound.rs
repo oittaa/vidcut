@@ -821,7 +821,102 @@ fn spread(
             }
         }
     }
+    if super::nested::is_nested(p, cid) && p.compound_path.is_empty() {
+        spread_subtitles(p, cid, k.fps, block, lay)?;
+    }
     Ok(made)
+}
+
+fn spread_subtitles(
+    p: &mut Project,
+    cid: &str,
+    inner_fps: crate::time::Rational,
+    block: &Clip,
+    lay: Lay,
+) -> Result<()> {
+    let mut inner_subs: Vec<crate::model::SubtitleTrack> = p
+        .whole_timeline(cid)
+        .map(|t| t.subtitles.to_vec())
+        .unwrap_or_default();
+    if inner_subs.is_empty() {
+        return Ok(());
+    }
+    if let Some(r) = super::conform::Rates::new(inner_fps, p.fps()) {
+        for sub in &mut inner_subs {
+            for cue in &mut sub.cues {
+                super::conform::cue(cue, r);
+            }
+        }
+    }
+    let parts = pieces(block);
+    let mut next_slot = 0usize;
+    for sub in inner_subs {
+        let mut mapped: Vec<crate::model::Cue> = Vec::new();
+        for q in &sub.cues {
+            for part in &parts {
+                if let Some(m) = super::nested::map_cue(q, part) {
+                    mapped.push(m);
+                }
+            }
+        }
+        if mapped.is_empty() {
+            continue;
+        }
+        let any_shown = p.subtitles.iter().any(|t| t.shown);
+        let mut fresh_track = false;
+        let si = if next_slot >= p.subtitles.len() {
+            while p.subtitles.len() <= next_slot {
+                super::subtitles::add_track(p, None);
+                p.subtitles.last_mut().expect("added").shown = false;
+            }
+            let t = &mut p.subtitles[next_slot];
+            t.name = sub.name.clone();
+            t.language = sub.language.clone();
+            t.style = sub.style.clone();
+            t.shown = !any_shown && sub.shown;
+            fresh_track = true;
+            next_slot
+        } else {
+            match lay {
+                Lay::OnEdit => {
+                    super::subtitles::unlocked(p, next_slot)?;
+                    super::subtitles::overwrite(p, next_slot, block.start, block.end())?;
+                    next_slot
+                }
+                Lay::InPlace => {
+                    let busy = p.subtitles[next_slot].locked
+                        || p.subtitles[next_slot]
+                            .cues
+                            .iter()
+                            .any(|c| c.start < block.end() && c.end() > block.start);
+                    if busy {
+                        let mut tr =
+                            crate::model::SubtitleTrack::new(format!("S{}", next_slot + 1));
+                        tr.name = sub.name.clone();
+                        tr.language = sub.language.clone();
+                        tr.style = sub.style.clone();
+                        tr.shown = !any_shown && sub.shown;
+                        fresh_track = true;
+                        super::subtitles::insert_track_at(p, next_slot, tr)
+                    } else {
+                        next_slot
+                    }
+                }
+            }
+        };
+        if !fresh_track && p.subtitles[si].style != sub.style {
+            for m in &mut mapped {
+                let merged = sub.style.for_cue(m.style.as_ref());
+                m.style = (!merged.is_empty()).then_some(merged);
+            }
+        }
+        for mut m in mapped {
+            m.id = p.alloc_cue_id();
+            super::subtitles::place_cue(&mut p.subtitles[si], m);
+        }
+        next_slot += 1;
+    }
+    Ok(())
 }
 
 fn path_ids(p: &Project) -> impl Iterator<Item = String> + '_ {
@@ -3619,6 +3714,188 @@ mod tests {
         f.ok(req("history.redo", json!({})));
         let p = f.editor.project();
         assert_eq!(p.compound_path.len(), 1);
+        assert_eq!(crate::validate::everywhere(p), Vec::<String>::new());
+    }
+
+    #[test]
+    fn timeline_as_take_selector_and_refuses_self_nesting() {
+        let mut f = Fixture::new(&[(10.0, true), (10.0, false)]);
+        let t1 = f.editor.project().open_id().unwrap().to_string();
+        let c1 = f.append("m1", 0, 40);
+        f.ok(req("timeline.new", json!({"name": "Insert"})));
+        let t2 = f.editor.project().open_id().unwrap().to_string();
+        f.append("m2", 0, 30);
+        f.ok(req("timeline.open", json!({"timeline": t1})));
+        f.ok(req("take.add", json!({"clip": c1, "timeline": t2})));
+        let p = f.editor.project();
+        assert_eq!(p.clip(&c1).unwrap().compound.as_deref(), Some(t2.as_str()));
+        assert_eq!(p.clip(&c1).unwrap().takes.as_ref().unwrap().list.len(), 2);
+        let a1 = &p.track("A1").unwrap().clips[0];
+        assert_eq!(a1.compound.as_deref(), Some(t2.as_str()));
+        let err = f.err(req("take.add", json!({"clip": c1, "timeline": t1})));
+        assert!(err.message.contains("itself"));
+        f.ok(req("take.select", json!({"clip": c1, "take": 1})));
+        f.ok(req("timeline.delete", json!({"timeline": t2})));
+        assert_eq!(
+            f.editor
+                .project()
+                .clip(&c1)
+                .unwrap()
+                .takes
+                .as_ref()
+                .unwrap()
+                .list
+                .len(),
+            1
+        );
+        assert_eq!(
+            crate::validate::everywhere(f.editor.project()),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn create_timeline_using_selected_clips_mixes_timelines_compounds_and_media() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let t1 = f.editor.project().open_id().unwrap().to_string();
+        let c1 = f.append("m1", 0, 60);
+        let c2 = f.append("m1", 0, 40);
+        nest(&mut f, &[&c2]);
+        let kid = f.editor.project().compounds[0].id.clone();
+        f.ok(req("marks.set", json!({"in": "10f", "out": "40f"})));
+        f.ok(req(
+            "media.marks.set",
+            json!({"compound": kid, "in": "5f", "out": "25f"}),
+        ));
+        f.ok(req(
+            "media.marks.set",
+            json!({"media": "m1", "in": "10f", "out": "25f"}),
+        ));
+        let _ = c1;
+        f.ok(req(
+            "timeline.new",
+            json!({
+                "name": "Assembly",
+                "clips": [{"timeline": t1}, {"compound": kid}, {"media": "m1"}],
+                "use_marks": true,
+            }),
+        ));
+        let v1 = &f.editor.project().track("V1").unwrap().clips;
+        assert_eq!(v1.len(), 3);
+        assert_eq!(
+            (v1[0].compound.as_deref(), v1[0].start, v1[0].duration),
+            (Some(t1.as_str()), 0, 30)
+        );
+        assert_eq!(
+            (v1[1].compound.as_deref(), v1[1].start, v1[1].duration),
+            (Some(kid.as_str()), 30, 20)
+        );
+        assert_eq!(
+            (v1[2].media.as_str(), v1[2].start, v1[2].duration),
+            ("m1", 50, 15)
+        );
+        assert_eq!(
+            crate::validate::everywhere(f.editor.project()),
+            Vec::<String>::new()
+        );
+        f.ok(req(
+            "timeline.new",
+            json!({
+                "name": "Full",
+                "clips": [{"timeline": t1}],
+                "use_marks": false,
+            }),
+        ));
+        assert_eq!(
+            f.editor.project().track("V1").unwrap().clips[0].duration,
+            100
+        );
+    }
+
+    #[test]
+    fn mark_clip_and_match_frame_on_nested_timelines() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let t1 = f.editor.project().open_id().unwrap().to_string();
+        f.append("m1", 10, 40);
+        f.ok(req("timeline.new", json!({"name": "Mid"})));
+        let t2 = f.editor.project().open_id().unwrap().to_string();
+        f.ok(req("edit.append", json!({"timeline": t1})));
+        f.ok(req("timeline.new", json!({"name": "Host"})));
+        f.ok(req(
+            "edit.append",
+            json!({"timeline": t2, "range": "5f..25f"}),
+        ));
+        let host_clip = f.editor.project().track("V1").unwrap().clips[0].id.clone();
+
+        f.ok(req(
+            "marks.clip",
+            json!({"timeline": t2, "at": "10f", "auto_select": true}),
+        ));
+        let t2_marks = f
+            .editor
+            .project()
+            .sheets()
+            .find(|(t, _)| t.id == t2)
+            .unwrap()
+            .1
+            .marks;
+        assert_eq!((t2_marks.mark_in, t2_marks.mark_out), (Some(0), Some(30)));
+
+        let outer =
+            crate::ops::match_frame::source_of(f.editor.project(), &host_clip, 7, false).unwrap();
+        assert_eq!(outer.timeline.as_deref(), Some(t2.as_str()));
+        assert_eq!(outer.frame, 12);
+        assert_eq!(
+            (outer.marks.mark_in, outer.marks.mark_out),
+            (Some(5), Some(25))
+        );
+
+        let leaf =
+            crate::ops::match_frame::source_of(f.editor.project(), &host_clip, 7, true).unwrap();
+        assert_eq!(leaf.media, "m1");
+        assert_eq!(leaf.compound, None);
+        assert_eq!(leaf.timeline, None);
+        assert_eq!(leaf.frame, 22);
+
+        let k2 = f.editor.project().compound(&t2).unwrap();
+        assert_eq!(
+            crate::ops::match_frame::compound_on_timeline(f.editor.project(), k2, 12, 0).unwrap(),
+            7
+        );
+    }
+
+    #[test]
+    fn decompose_nested_timeline_places_subtitles_and_inserts_on_collision() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let t1 = f.editor.project().open_id().unwrap().to_string();
+        f.append("m1", 0, 60);
+        f.ok(req(
+            "subtitles.add",
+            json!({"at": "10f", "duration": "20f", "text": "Nested Line"}),
+        ));
+        f.ok(req("timeline.new", json!({"name": "Host"})));
+        f.ok(req(
+            "subtitles.add",
+            json!({"at": "10f", "duration": "15f", "text": "Host Line"}),
+        ));
+        f.ok(req(
+            "edit.append",
+            json!({"timeline": t1, "range": "5f..45f"}),
+        ));
+        let nested = f.editor.project().track("V1").unwrap().clips[0].id.clone();
+        f.ok(req("edit.decompose", json!({"clips": [nested]})));
+        let p = f.editor.project();
+        assert_eq!(p.subtitles.len(), 2);
+        assert_eq!(p.subtitles[0].cues.len(), 1);
+        assert_eq!(p.subtitles[0].cues[0].text, "Nested Line");
+        assert_eq!(
+            (
+                p.subtitles[0].cues[0].start,
+                p.subtitles[0].cues[0].duration
+            ),
+            (5, 20)
+        );
+        assert_eq!(p.subtitles[1].cues[0].text, "Host Line");
         assert_eq!(crate::validate::everywhere(p), Vec::<String>::new());
     }
 }

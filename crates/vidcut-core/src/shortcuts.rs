@@ -140,6 +140,7 @@ actions! {
     JumpBack "jump_back",
     TimelineOrSource "timeline_or_source",
     SourceTimeline "source_timeline",
+    SwapTimelineSource "swap_timeline_source",
     AudioScrubbing "audio_scrubbing",
     Loop "loop",
     Skim "skim",
@@ -1325,6 +1326,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Some(
             "On the Edit page, shows or hides the read-only timeline for the timeline loaded in \
              the Source Viewer.",
+        ),
+    ),
+    own(
+        Play,
+        Action::SwapTimelineSource,
+        &["Ctrl+PageUp"],
+        "Swap Timeline and Source Viewer",
+        Some(
+            "Swaps the timeline loaded in the Source Viewer with the open timeline, keeping each \
+             timeline's playhead and marks.",
         ),
     ),
     own(

@@ -223,6 +223,8 @@ pub struct Notice {
 pub struct TimelineSource {
     pub clip: String,
     pub media: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<String>,
     pub name: String,
     pub marks: Marks,
     pub position: i64,
@@ -394,14 +396,23 @@ impl Snapshot {
     }
 
     pub fn open_source_timeline(&self) -> Option<&vidcut_core::model::Timeline> {
-        self.loaded_source_timeline()
-            .filter(|_| self.viewer == ViewerMode::SourceClip)
+        self.loaded_source_timeline().filter(|_| {
+            self.viewer == ViewerMode::SourceClip && self.open_timeline_clip().is_none()
+        })
     }
 
     pub fn open_timeline_clip(&self) -> Option<&TimelineSource> {
         self.source_timeline.as_ref().filter(|t| {
             self.viewer == ViewerMode::SourceClip
-                && self.source_media.as_deref() == Some(t.media.as_str())
+                && match &t.timeline {
+                    Some(id) => {
+                        self.source_media.is_none()
+                            && self.source_compound.is_none()
+                            && self.source_generator.is_none()
+                            && self.source_loaded_timeline.as_deref() == Some(id.as_str())
+                    }
+                    None => self.source_media.as_deref() == Some(t.media.as_str()),
+                }
         })
     }
 
@@ -463,7 +474,11 @@ impl Snapshot {
     pub fn viewer_fps(&self) -> Rational {
         let p = self.project();
         let fps = p.map_or(Rational::new(30, 1).expect("valid"), |p| p.fps());
-        if let Some(t) = self.open_source_timeline() {
+        let tl = self.open_source_timeline().or_else(|| {
+            let id = self.open_timeline_clip()?.timeline.as_deref()?;
+            p?.find_timeline(id)
+        });
+        if let Some(t) = tl {
             return t.own.map_or(fps, |o| o.fps);
         }
         match (self.viewer, p, self.source_media.as_deref()) {
@@ -483,7 +498,11 @@ impl Snapshot {
             self.timer1_origin.zero(PlayerId::of(self.viewer)),
             self.source_media.as_deref(),
         );
-        if let (Some(p), Some(t)) = (self.project(), self.open_source_timeline()) {
+        let tl = self.open_source_timeline().or_else(|| {
+            let id = self.open_timeline_clip()?.timeline.as_deref()?;
+            self.project()?.find_timeline(id)
+        });
+        if let (Some(p), Some(t)) = (self.project(), tl) {
             apply_source_timeline_timecode(&mut view, p, t);
         }
         view

@@ -365,6 +365,7 @@ impl Workspace {
         self.bins.area = self.bins.area.map(|r| map.rect(r));
         if viewers {
             self.overlay_area = self.overlay_area.map(|r| map.rect(r));
+            self.source_viewer_area = self.source_viewer_area.map(|r| map.rect(r));
         }
         let Some(d) = &mut self.timeline.drag else {
             return;

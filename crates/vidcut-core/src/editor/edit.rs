@@ -134,6 +134,9 @@ pub(super) fn edited(
     if let Some(res) = super::edit_grade::try_edit(p, pg, request, env, playhead, dry_run) {
         return res;
     }
+    if let Some(res) = super::edit_gallery::try_edit(p, pg, request, env, dry_run) {
+        return res;
+    }
     if let Some(res) = super::edit_effects::try_edit(p, pg, request, env, playhead, dry_run) {
         return res;
     }

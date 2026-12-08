@@ -9,10 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use vidcut_core::model::{Hdr, Media, Project, Sharpness, Upscale, Upscaler, VideoInfo};
+use vidcut_core::model::{Media, Project, Sharpness, TimelineSpace, Upscale, Upscaler, VideoInfo};
 use vidcut_core::render::{RenderPlan, Shape, VideoPiece};
-
-use vidcut_core::catalog::{self, Measure};
 
 use crate::error::{Error, Result};
 use crate::models::Need;
@@ -45,30 +43,19 @@ pub fn off_here(_upscaler: Upscaler) -> bool {
     false
 }
 
-pub fn unfit(
-    m: &Media,
-    upscaler: Upscaler,
-    timeline: vidcut_core::model::TimelineSpace,
-) -> Option<&'static str> {
+pub fn unfit(m: &Media, upscaler: Upscaler, _timeline: TimelineSpace) -> Option<&'static str> {
     if off_here(upscaler) {
         return Some("pictures on macOS");
     }
     let v = m.video_as_read()?;
     let from = crate::export::video::display_of(shape_of(&v));
-    why_not(upscaler, from, v.hdr.is_some() && timeline.preserves_hdr())
+    why_not(upscaler, from)
 }
 
-const HDR_IN_HDR: &str = "HDR pictures in an HDR timeline";
-
-fn why_not(upscaler: Upscaler, from: (u32, u32), hdr: bool) -> Option<&'static str> {
+fn why_not(upscaler: Upscaler, from: (u32, u32)) -> Option<&'static str> {
     match upscaler {
-        Upscaler::AiSlow => {
-            let hdr = f64::from(u8::from(hdr));
-            let verdict = catalog::check(&catalog::FLASHVSR, &[(Measure::HdrPictures, hdr)]);
-            verdict.refusals.first().map(|_| HDR_IN_HDR)
-        }
         Upscaler::Macos => macos::too_large(from).then_some(macos::TOO_LARGE),
-        Upscaler::AiFast | Upscaler::Classic => None,
+        Upscaler::AiFast | Upscaler::AiSlow | Upscaler::Classic => None,
     }
 }
 
@@ -93,16 +80,11 @@ fn refused(upscaler: Upscaler, files: &str) -> Error {
     ))
 }
 
-pub(crate) fn refusal(
-    upscaler: Upscaler,
-    from: (u32, u32),
-    hdr: bool,
-    file: &str,
-) -> Option<Error> {
+pub(crate) fn refusal(upscaler: Upscaler, from: (u32, u32), file: &str) -> Option<Error> {
     if off_here(upscaler) {
         return Some(off(file));
     }
-    why_not(upscaler, from, hdr).map(|why| refused(upscaler, &format!("{file} ({why})")))
+    why_not(upscaler, from).map(|why| refused(upscaler, &format!("{file} ({why})")))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -371,6 +353,7 @@ pub(crate) fn open(
     upscaler: Upscaler,
     size: (u32, u32),
     made: (u32, u32),
+    space: TimelineSpace,
     want: i64,
     sink: Sink,
 ) -> Result<Box<dyn Run>> {
@@ -382,7 +365,7 @@ pub(crate) fn open(
     }
     match upscaler {
         Upscaler::AiFast | Upscaler::Classic => Ok(Box::new(nanovsr::Run::new(size, want, sink))),
-        Upscaler::AiSlow => Ok(Box::new(flashvsr::Run::open(size, made)?)),
+        Upscaler::AiSlow => Ok(Box::new(flashvsr::Run::open(size, made, space)?)),
         Upscaler::Macos => Ok(Box::new(macos::Run::open(size, made)?)),
     }
 }
@@ -421,11 +404,10 @@ struct Enlarging<'a> {
     upscaler: Upscaler,
     from: (u32, u32),
     made: (u32, u32),
-    hdr: bool,
 }
 
 fn enlarging<'a>(p: &'a Project, plans: &[&RenderPlan]) -> Vec<Enlarging<'a>> {
-    let mut probed: HashMap<PathBuf, Option<(Shape, Option<Hdr>)>> = HashMap::new();
+    let mut probed: HashMap<PathBuf, Option<Shape>> = HashMap::new();
     let mut work = Vec::new();
     for plan in plans {
         for (layer, _) in plan
@@ -450,43 +432,30 @@ fn enlarging<'a>(p: &'a Project, plans: &[&RenderPlan]) -> Vec<Enlarging<'a>> {
             let Some(m) = p.media(media) else {
                 continue;
             };
-            let (shape, hdr) = if path == &m.path {
+            let shape = if path == &m.path {
                 let Some(v) = m.video_as_read() else {
                     continue;
                 };
-                (shape_of(&v), v.hdr)
+                shape_of(&v)
             } else {
                 let entry = probed.entry(path.clone()).or_insert_with(|| {
                     crate::probe::probe(path, None)
                         .ok()
                         .and_then(|i| i.video)
-                        .map(|v| {
-                            let hdr = match v.transfer.as_str() {
-                                "smpte2084" => Some(Hdr::Pq),
-                                "arib-std-b67" => Some(Hdr::Hlg),
-                                _ => None,
-                            };
-                            (
-                                Shape {
-                                    size: (v.width, v.height),
-                                    sar: v.sar,
-                                    rotation: v.rotation,
-                                },
-                                hdr,
-                            )
+                        .map(|v| Shape {
+                            size: (v.width, v.height),
+                            sar: v.sar,
+                            rotation: v.rotation,
                         })
                 });
                 match *entry {
                     Some(found) => found,
                     None => match m.fresh_proxy() {
-                        Some(proxy) => (
-                            Shape {
-                                size: (proxy.width, proxy.height),
-                                sar: (1, 1),
-                                rotation: 0,
-                            },
-                            m.video_as_read().and_then(|v| v.hdr),
-                        ),
+                        Some(proxy) => Shape {
+                            size: (proxy.width, proxy.height),
+                            sar: (1, 1),
+                            rotation: 0,
+                        },
                         None => continue,
                     },
                 }
@@ -499,7 +468,6 @@ fn enlarging<'a>(p: &'a Project, plans: &[&RenderPlan]) -> Vec<Enlarging<'a>> {
                     upscaler: upscale.upscaler,
                     from,
                     made,
-                    hdr: hdr.is_some() && plan.colors.preserves_hdr(),
                 });
             }
         }
@@ -535,7 +503,7 @@ pub fn check<'a>(
             work.iter()
                 .filter(|w| w.upscaler == upscaler)
                 .filter_map(|w| {
-                    why_not(upscaler, w.from, w.hdr).map(|why| format!("{} ({why})", w.media.name))
+                    why_not(upscaler, w.from).map(|why| format!("{} ({why})", w.media.name))
                 }),
         );
         if !files.is_empty() {
@@ -566,4 +534,24 @@ pub fn check<'a>(
         macos::get_ready(download)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use vidcut_core::catalog::{FLASHVSR, Measure};
+    use vidcut_core::model::Upscaler;
+
+    use super::{off_here, refusal, why_not};
+
+    #[test]
+    fn ai_slow_accepts_hdr_and_large_pictures_outside_macos() {
+        assert_eq!(why_not(Upscaler::AiSlow, (3840, 2160)), None);
+        assert_eq!(why_not(Upscaler::AiFast, (3840, 2160)), None);
+        assert_eq!(
+            refusal(Upscaler::AiSlow, (3840, 2160), "hdr.mov").is_some(),
+            off_here(Upscaler::AiSlow)
+        );
+        assert_eq!(FLASHVSR.limits.len(), 1);
+        assert_eq!(FLASHVSR.limits[0].measure, Measure::Scale);
+    }
 }

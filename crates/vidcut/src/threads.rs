@@ -111,6 +111,7 @@ pub fn end_within(patience: std::time::Duration) {
 
 pub fn exit_now(code: i32) -> ! {
     use std::io::Write;
+    vidcut_core::temp::remove_left();
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     #[cfg(unix)]

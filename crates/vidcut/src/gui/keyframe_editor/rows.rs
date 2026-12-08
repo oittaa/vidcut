@@ -12,6 +12,7 @@ use eframe::egui::Pos2;
 use eframe::egui::Rect;
 use eframe::egui::RichText;
 use eframe::egui::Sense;
+use eframe::egui::Shape;
 use eframe::egui::Stroke;
 use eframe::egui::TextStyle;
 use eframe::egui::pos2;
@@ -26,19 +27,19 @@ use egui_phosphor::regular::WAVE_SINE;
 use serde_json::json;
 use std::time::Instant;
 use vidcut_core::keyframes::handle_point;
-use vidcut_core::keyframes::value_mapped;
 use vidcut_core::keyframes::value_paired;
 use vidcut_core::model::Clip;
 use vidcut_core::model::Keyframe;
 use vidcut_core::request::KeyParam;
 
 use super::curves::{
-    CurveArea, CurvePaint, CurveSpots, Press, dim_at, dim_curve, graphed, has_curve, lane_back,
-    row, row_head, sample_curve, send_parts, shape_rect, shape_sides, shared_values,
-    shown_group_time, side_cursor, tip_text,
+    CurveArea, CurvePaint, CurveSpots, Press, dim_at, dim_curve, eval_curve, graphed, has_curve,
+    lane_back, quad_handles, quad_points, row, row_head, sample_curve, sample_legacy_speed,
+    send_parts, shape_rect, shape_sides, shared_values, shown_group_time, side_cursor, tip_text,
 };
 use super::lanes::{
-    closest, curve_ends, diamond, dot, edge_arrows, lane_items, playhead, pressed_at, shown_lane,
+    closest, curve_ends_for, diamond, dot, edge_arrows, lane_items, playhead, pressed_at,
+    shown_lane, speed_section_at,
 };
 use super::model::{
     Axis, CURVE_H, DIMMED, DOT, Drag, GROUP_H, GraphScale, Kind, Lane, Mark, PAN_W, Pending, Plot,
@@ -153,7 +154,7 @@ impl Workspace {
         color: Color32,
     ) {
         let play = plot.play;
-        let speed = lane.param == KeyParam::Speed;
+        let speed = lane.param.is_speed();
         let reached = |t: i64| !speed || (clip.start <= t && t < clip.end());
         let times: Vec<i64> = lane
             .keys
@@ -193,10 +194,11 @@ impl Workspace {
                 ui.painter().rect_filled(head, 2.0, theme::colors().line);
             }
             if !plot.tray || graph {
+                let can_curve = has_curve(lane);
                 let c = ui
                     .add_enabled(
-                        has_curve(lane),
-                        egui::Button::selectable(curve && keyed, WAVE_SINE).frame(false),
+                        can_curve,
+                        egui::Button::selectable(curve && can_curve, WAVE_SINE).frame(false),
                     )
                     .on_hover_text("Curve");
                 if c.clicked() {
@@ -488,10 +490,10 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         clip: &Clip,
-        lane: &Lane,
-        rows: &[Shown],
+        (lane, rows): (&Lane, &[Shown]),
         plot: Plot,
         frame: &Frame,
+        shift: Option<&Shift>,
     ) {
         let (rect, resp) = row(ui, CURVE_H, plot, |_| {});
         let colors = theme::colors();
@@ -505,7 +507,15 @@ impl Workspace {
             frame,
             shared: None,
         };
-        let spots = self.paint_curve(ui, &area, lane, rows, [colors.text, colors.text_dim]);
+        let speed_drag = shift.and_then(|s| s.speed_drag);
+        let spots = self.paint_curve(
+            ui,
+            &area,
+            lane,
+            rows,
+            [colors.text, colors.text_dim],
+            speed_drag,
+        );
         if let Some(pos) = resp.hover_pos().filter(|p| spots.on_line(*p)) {
             self.curve_tip(&area, lane.param, rows, pos);
         }
@@ -523,7 +533,14 @@ impl Workspace {
             return;
         }
         let map = TimeMap::of(area.plot.lo, area.plot.hi, area.rect);
-        if let Some(text) = tip_text(area.clip, param, rows, map.time(pos.x), area.frame) {
+        if let Some(text) = tip_text(
+            area.clip,
+            param,
+            rows,
+            map.time(pos.x),
+            area.frame,
+            self.key_editor.legacy_speed_mode,
+        ) {
             area.resp.clone().on_hover_text_at_pointer(text);
         }
     }
@@ -540,20 +557,36 @@ impl Workspace {
         self.keep_shape(clip, lane);
         let painter = ui.painter_at(area.rect);
         let accent = theme::colors().accent;
+        let skewed = shift
+            .and_then(|s| s.scaled.as_ref())
+            .filter(|s| s.param == lane.param)
+            .and_then(|s| s.skew);
         let dragged = shift
             .and_then(|s| s.scaled.as_ref())
             .filter(|s| s.param == lane.param)
             .map(|s| (s.t, s.v));
         let held = self.key_editor.shape_box.as_ref().map(|b| (b.t, b.v));
-        let sides = dragged.or(held).map_or_else(Vec::new, |(t, v)| {
-            let r = shape_rect(at, t, v);
-            painter.rect_stroke(r, 0.0, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
-            let sides = shape_sides(r);
-            for (_, p) in &sides {
-                painter.rect_filled(Rect::from_center_size(*p, vec2(7.0, 7.0)), 1.0, accent);
+        let sides = if let Some(skew) = skewed {
+            let [tl, tr, bl, br] = quad_points(at, skew.corners);
+            painter.add(Shape::closed_line(
+                vec![tl, tr, br, bl],
+                Stroke::new(1.0, accent),
+            ));
+            for p in quad_handles([tl, tr, bl, br]) {
+                painter.rect_filled(Rect::from_center_size(p, vec2(7.0, 7.0)), 1.0, accent);
             }
-            sides
-        });
+            Vec::new()
+        } else {
+            dragged.or(held).map_or_else(Vec::new, |(t, v)| {
+                let r = shape_rect(at, t, v);
+                painter.rect_stroke(r, 0.0, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
+                let sides = shape_sides(r);
+                for (_, p) in &sides {
+                    painter.rect_filled(Rect::from_center_size(*p, vec2(7.0, 7.0)), 1.0, accent);
+                }
+                sides
+            })
+        };
         let side_at = |p: Pos2| closest(&sides, p, |(_, at)| *at).map(|(side, _)| *side);
         if let Some(side) = resp.hover_pos().and_then(side_at) {
             ui.ctx().set_cursor_icon(side_cursor(side));
@@ -681,16 +714,20 @@ impl Workspace {
     }
 
     pub(super) fn commit_shape(&mut self, clip: &Clip, rev: u64, shift: &Shift, s: &Scaled) {
-        if s.time.is_none() && s.value.is_none() {
+        if s.time.is_none() && s.value.is_none() && s.skew.is_none() {
             return;
         }
         let mut body =
             json!({ "clip": clip.id, "keys": [{ "param": s.param, "frames": s.frames }] });
-        if let Some((about, by)) = s.time {
-            body["time"] = json!({ "about": about, "by": by });
-        }
-        if let Some((about, by)) = s.value {
-            body["value"] = json!({ "about": about, "by": by });
+        if let Some(skew) = s.skew {
+            body["skew"] = json!(skew);
+        } else {
+            if let Some((about, by)) = s.time {
+                body["time"] = json!({ "about": about, "by": by });
+            }
+            if let Some((about, by)) = s.value {
+                body["value"] = json!({ "about": about, "by": by });
+            }
         }
         send_parts(self, vec![("keyframes.scale", body)]);
         self.key_editor.shape_box = Some(ShapeBox {
@@ -747,7 +784,13 @@ impl Workspace {
         frame: &Frame,
         shift: Option<&Shift>,
     ) -> Option<KeyParam> {
-        let shown = graphed(clip, lanes, &self.key_editor.graph_off);
+        let shown = graphed(
+            self.project(),
+            clip,
+            lanes,
+            &self.key_editor.graph_off,
+            self.key_editor.graph_active,
+        );
         let active = shown
             .iter()
             .find(|(lane, _)| Some(lane.param) == self.key_editor.graph_active)
@@ -765,19 +808,31 @@ impl Workspace {
             frame,
             shared: self.shared_scale(clip, &shown, shift, frame),
         };
+        let legacy_speed = self.key_editor.legacy_speed_mode;
+        let speed_drag = shift.and_then(|s| s.speed_drag);
         let mut dims = Vec::new();
         for (lane, color) in &shown {
             if active.is_some_and(|(a, _)| a.param == lane.param) {
                 continue;
             }
             let rows = shown_lane(lane, shift);
-            let lines = dim_curve(&area, &painter, lane, &rows, color.gamma_multiply(DIMMED));
+            let lines = dim_curve(
+                &area,
+                &painter,
+                lane,
+                &rows,
+                color.gamma_multiply(DIMMED),
+                legacy_speed,
+            );
             dims.extend(lines.into_iter().map(|line| (lane.param, line)));
         }
         let spots = active.map(|(lane, color)| {
             let rows = shown_lane(lane, shift);
             let lines = [color, color.gamma_multiply(DIMMED)];
-            (lane, self.paint_curve(ui, &area, lane, &rows, lines))
+            (
+                lane,
+                self.paint_curve(ui, &area, lane, &rows, lines, speed_drag),
+            )
         });
         let map = TimeMap::of(plot.lo, plot.hi, rect);
         if spots.is_none() {
@@ -878,9 +933,19 @@ impl Workspace {
         let mut lo = f64::MAX;
         let mut hi = f64::MIN;
         let mut least = 0.0f64;
+        let speed_drag = shift.and_then(|s| s.speed_drag);
         for (lane, _) in shown {
             let show = |v: f64| shown_value(lane.param, v, false, frame);
-            let (vlo, vhi) = curve_ends(&shown_lane(lane, shift), clip);
+            let (vlo, vhi) = curve_ends_for(
+                lane.param,
+                &shown_lane(lane, shift),
+                clip,
+                if lane.param == KeyParam::Speed {
+                    speed_drag
+                } else {
+                    None
+                },
+            );
             lo = lo.min(show(vlo));
             hi = hi.max(show(vhi));
             least = least.max(show(least_span(lane.param)) - show(0.0));
@@ -925,6 +990,7 @@ impl Workspace {
         lane: &Lane,
         rows: &[Shown],
         lines: [Color32; 2],
+        speed_drag: Option<(usize, i64, f64)>,
     ) -> CurveSpots {
         let CurveArea {
             rect,
@@ -934,7 +1000,7 @@ impl Workspace {
             ..
         } = *area;
         let map = TimeMap::of(plot.lo, plot.hi, rect);
-        let values = self.curve_values(lane, rows, area);
+        let values = self.curve_values(lane, rows, area, speed_drag);
         let painter = ui.painter_at(rect);
         let colors = theme::colors();
         if !matches!(
@@ -968,13 +1034,18 @@ impl Workspace {
             map,
             values,
         };
-        let line = sample_curve(&paint, 1.5, lines[0], |source| {
-            value_mapped(&keys, source, |i| keys[i].value)
-        });
+        let legacy_speed = self.key_editor.legacy_speed_mode;
+        let line = if lane.param == KeyParam::Speed && legacy_speed {
+            sample_legacy_speed(&paint, 1.5, lines[0], speed_drag)
+        } else {
+            sample_curve(&paint, 1.5, lines[0], &keys, |source| {
+                eval_curve(clip, lane.param, &keys, source, legacy_speed)
+            })
+        };
         let mut y_line = Vec::new();
         if rows.first().is_some_and(|r| r.paired) {
             let ys: Vec<f64> = rows.iter().map(|r| r.y).collect();
-            y_line = sample_curve(&paint, 1.0, lines[1], |source| {
+            y_line = sample_curve(&paint, 1.0, lines[1], &keys, |source| {
                 value_paired(&keys, source, |i| ys[i])
             });
         }
@@ -1052,6 +1123,7 @@ impl Workspace {
         lane: &Lane,
         rows: &[Shown],
         area: &CurveArea<'_>,
+        speed_drag: Option<(usize, i64, f64)>,
     ) -> ValueMap {
         let rect = area.rect;
         let frozen = self
@@ -1071,7 +1143,16 @@ impl Workspace {
         if let Some(shared) = area.shared {
             return shared_values(lane.param, shared, area.frame, rect);
         }
-        let (vlo, vhi) = curve_ends(rows, area.clip);
+        let (vlo, vhi) = curve_ends_for(
+            lane.param,
+            rows,
+            area.clip,
+            if lane.param == KeyParam::Speed {
+                speed_drag
+            } else {
+                None
+            },
+        );
         ValueMap::of(vlo, vhi, least_span(lane.param), rect)
     }
 
@@ -1083,10 +1164,14 @@ impl Workspace {
         at: &CurveSpots,
     ) {
         let CurveArea { resp, clip, .. } = *area;
-        if resp
-            .hover_pos()
-            .is_some_and(|p| at.part_at(clip, lane, p).is_some())
-        {
+        let legacy_bar = lane.param == KeyParam::Speed && self.key_editor.legacy_speed_mode;
+        if resp.hover_pos().is_some_and(|p| {
+            at.part_at(clip, lane, p).is_some()
+                || (legacy_bar
+                    && !at.hit(p)
+                    && at.on_line(p)
+                    && speed_section_at(clip, at.map.time(p.x)).is_some_and(|(_, _, s)| s > 0.0))
+        }) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         }
         self.add_on_line(ui, area, lane, at);

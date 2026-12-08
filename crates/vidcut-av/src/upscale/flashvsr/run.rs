@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use vidcut_core::model::TimelineSpace;
+
 use super::gemm::{self, Act, Gemm, Load, Store};
 use super::kernels::{
     self, Attend, DecInput, Grid, Last, Norm, Resize, Unshuffle, WinoIn, WinoOut,
@@ -113,9 +115,11 @@ struct Cache {
     range: u32,
 }
 
-struct Staged {
-    fresh: Vec<u64>,
-    done: Option<wgpu::SubmissionIndex>,
+struct PendingRead {
+    layer: usize,
+    copies: Vec<(usize, usize)>,
+    pair: crate::compute::PendingPair,
+    bytes: u64,
 }
 
 struct Mems {
@@ -135,6 +139,7 @@ struct Tables {
 
 pub(super) struct Stream {
     pub(super) g: Geometry,
+    space: u32,
     frames: wgpu::Buffer,
     tables: Tables,
     caches: Vec<Cache>,
@@ -146,6 +151,7 @@ pub(super) struct Stream {
     loaner: Option<(wgpu::Buffer, wgpu::Buffer)>,
     upload: Option<wgpu::SubmissionIndex>,
     staging: Option<(wgpu::Buffer, wgpu::Buffer)>,
+    pending_read: Option<PendingRead>,
     lent: Option<crate::player::LentMemory>,
     fed: u64,
     chunk: u64,
@@ -183,7 +189,7 @@ impl<'a> Enc<'a> {
 
     fn submit(&mut self) -> Option<wgpu::SubmissionIndex> {
         let enc = self.enc.take()?;
-        self.gpu.flush();
+        self.gpu.flush_keep();
         Some(self.gpu.queue.submit([enc.finish()]))
     }
 }
@@ -479,23 +485,18 @@ pub(super) fn chunk_work(g: &Geometry) -> u64 {
         + rows * stride() * 4 * 2
         + rows * 4
         + 12 * 256 * 4
-        + 12 * 4 * 4;
+        + 2 * 12 * 4 * 4;
     let wm = u64::from(g.wm);
     let out_frame = u64::from(g.w) * u64::from(g.h) * crate::screen::held::RGBAF32 as u64;
     let bands = u64::from(BAND + 4) * wm * 128 * 2
         + u64::from(BAND + 2) * wm * 128 * 2
         + u64::from(g.w) * u64::from(g.h) * (12 + 2 * 12);
-    let first = p8 * (784 + 3 * 512 + 4 * 256) * 2;
-    let second = p8 * 4 * (2 * 256 + 512) * 2;
-    let third = p8 * 4 * 512 * 2 + p8 * 16 * 2 * 128 * 2;
-    let staged = (16 * out_frame + first)
-        .max(16 * out_frame + second)
-        .max(19 * out_frame + third);
-    let decode = latent_buf + bands + wino_scratch(g) + staged;
+    let features = 3 * p8 * 16 * 128 * 2;
+    let decode = latent_buf + bands + wino_scratch(g) + 19 * out_frame + features;
     push_work.max(pad_work).max(lq).max(blocks).max(decode)
 }
 
-pub(super) fn wino_scratch(g: &Geometry) -> u64 {
+fn wino_scratch_pair(g: &Geometry) -> (u64, u64) {
     let stages = [
         (g.w8, g.h8, 784u64, 512u64),
         (g.w8, g.h8, 1024, 512),
@@ -509,7 +510,12 @@ pub(super) fn wino_scratch(g: &Geometry) -> u64 {
         max_v = max_v.max(16 * tiles * cin * 2);
         max_m = max_m.max(16 * tiles * cout * 4);
     }
-    max_v + max_m
+    (max_v, max_m)
+}
+
+pub(super) fn wino_scratch(g: &Geometry) -> u64 {
+    let (v, m) = wino_scratch_pair(g);
+    v + m
 }
 
 pub(super) fn host_path_bytes(g: &Geometry, max_host_keep: u32) -> u64 {
@@ -657,8 +663,23 @@ pub(super) fn plan(gpu: &Gpu, g: &Geometry) -> Result<Plan> {
     Ok(planned)
 }
 
+fn space_code(space: TimelineSpace) -> u32 {
+    match space {
+        TimelineSpace::Pq => 1,
+        TimelineSpace::Hlg => 2,
+        TimelineSpace::DaVinciWideGamut => 3,
+        _ => 0,
+    }
+}
+
 impl Stream {
-    pub(super) fn new(gpu: &Gpu, g: Geometry, plan: &Plan, dump: Option<PathBuf>) -> Result<Self> {
+    pub(super) fn new(
+        gpu: &Gpu,
+        g: Geometry,
+        space: TimelineSpace,
+        plan: &Plan,
+        dump: Option<PathBuf>,
+    ) -> Result<Self> {
         let (hb, hc, hk) = resize::coefficients(g.sw, g.w);
         let (vb, vc, vk) = resize::coefficients(g.sh, g.h);
         let tables = Tables {
@@ -697,16 +718,27 @@ impl Stream {
                 }
             })
             .collect::<Vec<_>>();
-        let loaner = caches
+        let max_host_keep = caches
             .iter()
             .filter(|c| matches!(c.keys, Keys::Host { .. }))
-            .map(|c| c.keep as usize * size)
+            .map(|c| c.keep)
             .max()
-            .map(|b| (gpu.buffer(b), gpu.buffer(b)));
+            .unwrap_or(0);
+        let (loaner, staging) = if max_host_keep > 0 {
+            let b0 = max_host_keep as usize * size;
+            let s0 = u64::from(max_host_keep.min(2)) * window(&g);
+            (
+                Some((gpu.buffer(b0), gpu.buffer(b0))),
+                Some((gpu.staging(s0), gpu.staging(s0))),
+            )
+        } else {
+            (None, None)
+        };
         let p8 = g.p8() as usize;
         let mem = |p: usize, n: usize| (0..3).map(|_| gpu.buffer(p * n * 2)).collect();
         let mut stream = Self {
             g,
+            space: space_code(space),
             frames: gpu.buffer((RING * u64::from(g.plane()) * TEXEL) as usize),
             tables,
             caches,
@@ -721,7 +753,8 @@ impl Stream {
             },
             loaner,
             upload: None,
-            staging: None,
+            staging,
+            pending_read: None,
             lent: None,
             fed: 0,
             chunk: 0,
@@ -731,6 +764,15 @@ impl Stream {
         };
         stream.lend_memory();
         Ok(stream)
+    }
+
+    fn unmap_pending(&mut self) {
+        if self.pending_read.take().is_some()
+            && let Some((sk, sv)) = self.staging.as_ref()
+        {
+            sk.unmap();
+            sv.unmap();
+        }
     }
 
     fn lend_memory(&mut self) {
@@ -755,20 +797,7 @@ impl Stream {
         }
         gpu.wait()?;
         while let Some(room) = crate::player::room_on(on) {
-            let max_host_keep = self
-                .caches
-                .iter()
-                .filter(|c| matches!(c.keys, Keys::Host { .. }))
-                .map(|c| c.keep)
-                .max()
-                .unwrap_or(0);
-            let staging_need = 2 * u64::from(max_host_keep.min(2)) * window(&g);
-            let staging_have = self
-                .staging
-                .as_ref()
-                .map_or(0, |(k, v)| k.size() + v.size());
-            let staging = staging_need.saturating_sub(staging_have);
-            let need = chunk_work(&g) + staging;
+            let need = chunk_work(&g);
             if need <= room {
                 break;
             }
@@ -809,14 +838,30 @@ impl Stream {
             hk[*slot as usize] = gpu.read(k, at, size)?;
             hv[*slot as usize] = gpu.read(v, at, size)?;
         }
+        let keep = cache.keep;
         cache.keys = Keys::Host { k: hk, v: hv };
-        let bytes = cache.keep as u64 * size;
+        let bytes = u64::from(keep) * size;
+        let stage_bytes = u64::from(keep.min(2)) * size;
         self.lend_memory();
-        if self.loaner.as_ref().is_none_or(|(k, _)| k.size() < bytes) {
-            self.loaner = None;
+        let grow_loaner = self.loaner.as_ref().is_none_or(|(k, _)| k.size() < bytes);
+        let grow_staging = self
+            .staging
+            .as_ref()
+            .is_none_or(|(k, _)| k.size() < stage_bytes);
+        if grow_loaner || grow_staging {
             self.upload = None;
-            gpu.wait()?;
-            self.loaner = Some((gpu.buffer(bytes as usize), gpu.buffer(bytes as usize)));
+            self.unmap_pending();
+            if grow_loaner {
+                self.loaner = None;
+                gpu.clear_groups();
+                gpu.wait()?;
+                self.loaner = Some((gpu.buffer(bytes as usize), gpu.buffer(bytes as usize)));
+            }
+            if grow_staging {
+                self.staging = None;
+                gpu.wait()?;
+                self.staging = Some((gpu.staging(stage_bytes), gpu.staging(stage_bytes)));
+            }
         }
         gpu.wait()
     }
@@ -844,7 +889,7 @@ impl Stream {
                 g.sh
             )));
         }
-        let temp = gpu.buffer((u64::from(g.sh * g.w) * TEXEL) as usize);
+        let (temp, _) = gpu.scratch(u64::from(g.sh * g.w) * TEXEL, 0);
         let mut e = Enc::new(gpu);
         let t = &self.tables;
         let base = self.slot(self.fed) * g.plane();
@@ -875,7 +920,6 @@ impl Stream {
             );
         });
         e.submit();
-        drop(temp);
         if let Some(dir) = self.dump.as_ref() {
             let size = TEXEL;
             let raw = gpu.read(
@@ -912,15 +956,19 @@ impl Stream {
         let first = self.emitted();
         let plane = u64::from(self.g.plane()) * TEXEL;
         while self.emitted() < real {
-            let mut e = Enc::new(gpu);
-            while self.fed < self.need() {
+            if self.fed < self.need() {
+                gpu.free_scratch();
                 let last = u64::from(self.slot(self.fed - 1)) * plane;
-                let next = u64::from(self.slot(self.fed)) * plane;
                 let scratch = gpu.buffer(plane as usize);
+                let mut e = Enc::new(gpu);
                 e.copy(&self.frames, last, &scratch, 0, plane);
-                e.copy(&scratch, 0, &self.frames, next, plane);
+                while self.fed < self.need() {
+                    let next = u64::from(self.slot(self.fed)) * plane;
+                    e.copy(&scratch, 0, &self.frames, next, plane);
+                    self.fed += 1;
+                }
                 e.submit();
-                self.fed += 1;
+                gpu.wait()?;
             }
             out.extend(self.run_chunk(gpu, model, Some(real))?);
         }
@@ -937,6 +985,7 @@ impl Stream {
     }
 
     fn run_chunk(&mut self, gpu: &Gpu, model: &Model, limit: Option<u64>) -> Result<Vec<Held>> {
+        gpu.free_scratch();
         self.fit(gpu)?;
         let g = self.g;
         let k = self.chunk;
@@ -979,14 +1028,26 @@ impl Stream {
                 gpu.wait()?;
                 projected = Instant::now();
             }
+            gpu.clear_groups();
             let work = Work::new(gpu, &g, x);
             self.dump_tensor(gpu, "x_in", &work.x, g.t, true)?;
-            for (i, block) in model.blocks.iter().enumerate() {
-                crate::cancel::stop()?;
-                self.block(gpu, model, &work, &table, i, block)?;
-                if matches!(i, 0 | 6 | 29) {
-                    self.dump_tensor(gpu, &format!("x_block{i}"), &work.x, g.t, true)?;
+            self.upload = None;
+            let block_res: Result<()> = (|| {
+                for (i, block) in model.blocks.iter().enumerate() {
+                    crate::cancel::stop()?;
+                    self.block(gpu, model, &work, &table, i, block)?;
+                    if matches!(i, 0 | 6 | 29) {
+                        self.dump_tensor(gpu, &format!("x_block{i}"), &work.x, g.t, true)?;
+                    }
                 }
+                self.drain_read(gpu)?;
+                Ok(())
+            })();
+            if let Err(err) = block_res {
+                self.unmap_pending();
+                self.upload = None;
+                gpu.clear_groups();
+                return Err(err);
             }
             let mut e = Enc::new(gpu);
             e.pass(|pass| {
@@ -1016,6 +1077,7 @@ impl Stream {
             gpu.wait()?;
             self.upload = None;
         }
+        gpu.clear_groups();
         if let Some(dir) = self.dump.as_ref() {
             let shape = [16, 4, g.h8 as usize, g.w8 as usize];
             crate::npy::write(&dir.join(format!("chunk{k}_noise.npy")), &shape, &noise_v)?;
@@ -1138,6 +1200,7 @@ impl Stream {
                     plane: g.plane(),
                     slot: s.slot(frame),
                     frame: s.map1[logical],
+                    space: s.space,
                 },
             );
         };
@@ -1210,6 +1273,8 @@ impl Stream {
     ) -> Result<()> {
         let g = self.g;
         let t = g.t;
+        let win = window(&g);
+        let host = matches!(self.caches[i].keys, Keys::Host { .. });
         let cache = &self.caches[i];
         let windows = cache.ring.len() as u32 + 2;
         let prune = g.prunes(cache.range, windows);
@@ -1229,12 +1294,8 @@ impl Stream {
             stride,
             src,
         };
-        let mut state = Vec::new();
-        for _ in 0..12 {
-            state.extend_from_slice(&[0u32, (g.topk + 1).min(u64::from(u32::MAX)) as u32, 0, 0]);
-        }
-        let state = gpu.upload(&words(&state));
         let mut e = Enc::new(gpu);
+        e.copy(&work.state_init, 0, &work.state, 0, work.state.size());
         e.pass(|pass| {
             kernels::layer_norm(
                 gpu,
@@ -1274,11 +1335,11 @@ impl Stream {
                     kernels::hist(
                         gpu,
                         pass,
-                        (&work.probs, &state, &work.hist),
+                        (&work.probs, &work.state, &work.hist),
                         g.qbs * stride,
                         shift,
                     );
-                    kernels::pick(gpu, pass, (&state, &work.hist), shift);
+                    kernels::pick(gpu, pass, (&work.state, &work.hist), shift);
                 }
             }
             kernels::select(
@@ -1286,29 +1347,68 @@ impl Stream {
                 pass,
                 &grid,
                 !prune,
-                (&work.probs, &state, &work.list, &work.counts),
+                (&work.probs, &work.state, &work.list, &work.counts),
             );
         });
-        let mut staged = self.stage(gpu, i, work, &mut e);
-        let done = e.submit();
-        if let Some(s) = staged.as_mut() {
-            s.done = done;
+        let kept_list = kept(cache);
+        let mut free: Vec<u32> = (0..cache.keep)
+            .filter(|s| !kept_list.contains(&i64::from(*s)))
+            .collect();
+        let mut new_ring = Vec::with_capacity(kept_list.len());
+        let mut updates = Vec::new();
+        for w in kept_list {
+            if w >= 0 {
+                new_ring.push(w as u32);
+            } else {
+                let j = (-w - 1) as u64;
+                let slot = free.remove(0);
+                updates.push((j, slot));
+                new_ring.push(slot);
+            }
         }
-        let (kc, vc, host) = match &self.caches[i].keys {
-            Keys::Gpu { k, v } => (k, v, false),
-            Keys::Host { k, v } => {
-                if let Some(done) = self.upload.take() {
-                    gpu.wait_for(done)?;
+        let mut stage_copies = Vec::new();
+        let mut stage_bytes = 0u64;
+        if host {
+            let (sk, sv) = self.staging.as_ref().expect("staging buffers");
+            for (n, &(j, slot)) in updates.iter().enumerate() {
+                let off = n as u64 * win;
+                e.copy(&work.k, j * win, sk, off, win);
+                e.copy(&work.v, j * win, sv, off, win);
+                stage_copies.push((n, slot as usize));
+            }
+            stage_bytes = win * stage_copies.len() as u64;
+        }
+        let done = e.submit();
+        if host {
+            let (sk, sv) = self.staging.as_ref().expect("staging buffers");
+            let pair = gpu.map_pair(sk, sv, stage_bytes, done);
+            self.pending_read = Some(PendingRead {
+                layer: i,
+                copies: stage_copies,
+                pair,
+                bytes: 2 * stage_bytes,
+            });
+            if !self.caches[i].ring.is_empty() {
+                if let Some(up) = self.upload.take() {
+                    gpu.wait_for(up)?;
                 }
                 let (lk, lv) = self.loaner.as_ref().expect("a loaner for the host caches");
-                let size = window(&g);
-                for rslot in &self.caches[i].ring {
-                    let at = u64::from(*rslot) * size;
-                    gpu.queue.write_buffer(lk, at, &k[*rslot as usize]);
-                    gpu.queue.write_buffer(lv, at, &v[*rslot as usize]);
-                    self.host_bytes += 2 * size;
+                let Keys::Host { k, v } = &self.caches[i].keys else {
+                    unreachable!("host branch");
+                };
+                for &rslot in &self.caches[i].ring {
+                    let at = u64::from(rslot) * win;
+                    gpu.write_parallel(lk, at, &k[rslot as usize]);
+                    gpu.write_parallel(lv, at, &v[rslot as usize]);
+                    self.host_bytes += 2 * win;
                 }
-                (lk, lv, true)
+            }
+        }
+        let (kc, vc) = match &self.caches[i].keys {
+            Keys::Gpu { k, v } => (k, v),
+            Keys::Host { .. } => {
+                let (lk, lv) = self.loaner.as_ref().expect("a loaner for the host caches");
+                (lk, lv)
             }
         };
         let attend = Attend {
@@ -1435,118 +1535,78 @@ impl Stream {
                 );
             });
         }
+        let pooled = u64::from(g.s) * 12 * 128 * 4;
+        let cache = &mut self.caches[i];
+        for &(j, slot) in &updates {
+            let to = u64::from(slot);
+            if let Keys::Gpu { k, v } = &cache.keys {
+                e.copy(&work.k, j * win, k, to * win, win);
+                e.copy(&work.v, j * win, v, to * win, win);
+            }
+            e.copy(&work.kp, j * pooled, &cache.pooled, to * pooled, pooled);
+        }
         e.submit();
-        self.keep(gpu, i, work, staged, &mut e)?;
-        e.submit();
+        if host {
+            self.drain_read(gpu)?;
+        }
+        self.caches[i].ring = new_ring;
         Ok(())
     }
 
-    fn stage(&mut self, gpu: &Gpu, i: usize, work: &Work, e: &mut Enc) -> Option<Staged> {
-        let cache = &self.caches[i];
-        if !matches!(cache.keys, Keys::Host { .. }) {
-            return None;
-        }
-        let window = window(&self.g);
-        let fresh: Vec<u64> = kept(cache)
-            .into_iter()
-            .filter(|w| *w < 0)
-            .map(|w| (-w - 1) as u64)
-            .collect();
-        let size = window * fresh.len() as u64;
-        let fits = self
-            .staging
-            .as_ref()
-            .is_some_and(|(k, v)| k.size() >= size && v.size() >= size);
-        if !fits {
-            self.staging = Some((gpu.staging(size), gpu.staging(size)));
-        }
+    fn drain_read(&mut self, gpu: &Gpu) -> Result<()> {
+        let Some(pending) = self.pending_read.take() else {
+            return Ok(());
+        };
         let (sk, sv) = self.staging.as_ref().expect("staging buffers");
-        for (n, j) in fresh.iter().enumerate() {
-            e.copy(&work.k, j * window, sk, n as u64 * window, window);
-            e.copy(&work.v, j * window, sv, n as u64 * window, window);
-        }
-        Some(Staged { fresh, done: None })
-    }
-
-    fn keep(
-        &mut self,
-        gpu: &Gpu,
-        i: usize,
-        work: &Work,
-        staged: Option<Staged>,
-        e: &mut Enc,
-    ) -> Result<()> {
-        let g = self.g;
-        let window = window(&g);
-        let cache = &mut self.caches[i];
-        let kept = kept(cache);
-        let mut free: Vec<u32> = (0..cache.keep)
-            .filter(|s| !kept.contains(&i64::from(*s)))
-            .collect();
-        let pooled = u64::from(g.s) * 12 * 128 * 4;
-        let mut ring = Vec::new();
-        let mut host_copies = Vec::new();
-        for w in kept {
-            if w >= 0 {
-                ring.push(w as u32);
-                continue;
+        let win = window(&self.g) as usize;
+        let Keys::Host { k, v } = &mut self.caches[pending.layer].keys else {
+            unreachable!("staged only for host caches");
+        };
+        for &(_, dst_slot) in &pending.copies {
+            if k[dst_slot].len() != win {
+                k[dst_slot] = vec![0u8; win];
             }
-            let j = (-w - 1) as u64;
-            let slot = free.remove(0);
-            let to = u64::from(slot);
-            match &cache.keys {
-                Keys::Gpu { k, v } => {
-                    e.copy(&work.k, j * window, k, to * window, window);
-                    e.copy(&work.v, j * window, v, to * window, window);
-                }
-                Keys::Host { .. } => {
-                    host_copies.push((j, slot as usize));
-                }
+            if v[dst_slot].len() != win {
+                v[dst_slot] = vec![0u8; win];
             }
-            e.copy(&work.kp, j * pooled, &cache.pooled, to * pooled, pooled);
-            ring.push(slot);
         }
-        if let Some(s) = staged {
-            let size = window * s.fresh.len() as u64;
-            let (sk, sv) = self.staging.as_ref().expect("staging buffers");
-            let Keys::Host { k, v } = &mut cache.keys else {
-                unreachable!("staged only for host caches");
-            };
-            let copies: Vec<(usize, usize)> = host_copies
-                .iter()
-                .map(|&(j, slot)| {
-                    let n = s
-                        .fresh
-                        .iter()
-                        .position(|f| *f == j)
-                        .expect("a staged window");
-                    (n, slot)
-                })
-                .collect();
-            let win = window as usize;
-            for &(_, slot) in &copies {
-                k[slot].resize(win, 0);
-                v[slot].resize(win, 0);
+        let waited = Instant::now();
+        gpu.finish_pair(sk, sv, pending.pair, |mk, mv| {
+            for &(n, dst_slot) in &pending.copies {
+                crate::compute::copy_bytes(&mk[n * win..(n + 1) * win], &mut k[dst_slot]);
+                crate::compute::copy_bytes(&mv[n * win..(n + 1) * win], &mut v[dst_slot]);
             }
-            let waited = Instant::now();
-            gpu.fetch_with(sk, size, s.done.clone(), |mapped| {
-                for &(n, slot) in &copies {
-                    k[slot].copy_from_slice(&mapped[n * win..(n + 1) * win]);
-                }
-            })?;
-            gpu.fetch_with(sv, size, s.done, |mapped| {
-                for &(n, slot) in &copies {
-                    v[slot].copy_from_slice(&mapped[n * win..(n + 1) * win]);
-                }
-            })?;
-            self.host_wait += waited.elapsed();
-            self.host_bytes += 2 * size;
-        }
-        cache.ring = ring;
+        })?;
+        self.host_wait += waited.elapsed();
+        self.host_bytes += pending.bytes;
         Ok(())
     }
 
     fn decode(
+        &mut self,
+        gpu: &Gpu,
+        model: &Model,
+        latents: &wgpu::Buffer,
+        limit: Option<u64>,
+    ) -> Result<Vec<Held>> {
+        let (sv, sm) = wino_scratch_pair(&self.g);
+        let _ = gpu.scratch(sv, sm);
+        let res = self.decode_latents(gpu, model, latents, limit);
+        match res {
+            Ok(frames) => {
+                gpu.wait()?;
+                gpu.free_scratch();
+                Ok(frames)
+            }
+            Err(err) => {
+                let _ = gpu.wait();
+                gpu.free_scratch();
+                Err(err)
+            }
+        }
+    }
+
+    fn decode_latents(
         &mut self,
         gpu: &Gpu,
         model: &Model,
@@ -1563,6 +1623,9 @@ impl Stream {
         let picture = gpu.buffer((g.w * g.h) as usize * 12);
         let low = (g.w * g.h * 3 * 4) as usize;
         let low = (gpu.buffer(low), gpu.buffer(low));
+        let g2 = half(p8 * 16, 128);
+        let mut cx = half(p8 * 16, 128);
+        let mut ct1 = half(p8 * 16, 128);
         let mut frames = Vec::new();
         for j in 0..4u32 {
             crate::cancel::stop()?;
@@ -1572,135 +1635,119 @@ impl Stream {
             }
             let slots = [0, 1, 2, 3].map(|i| self.slot((latent * 4 + i).saturating_sub(3)));
             let mut e = Enc::new(gpu);
-            let mut bx = half(p8 * 4, 256);
-            {
-                let din = half(p8, 784);
-                let (mut ax, mut at1, g1) = (half(p8, 512), half(p8, 512), half(p8, 512));
-                e.pass(|pass| {
-                    kernels::dec_input(
-                        gpu,
-                        pass,
-                        &DecInput {
-                            frames: &self.frames,
-                            latents,
-                            out: &din,
-                            w8,
-                            h8,
-                            wm: g.wm,
-                            plane: g.plane(),
-                            f: j,
-                            slots,
-                        },
-                    );
-                    let flat = |src, cin| Plane {
-                        w: w8,
-                        h: h8,
-                        y0: 0,
-                        rows: h8,
-                        src,
-                        cin,
-                        stride: cin / 2,
-                        offset: 0,
-                        two: None,
-                        up: false,
-                        sy0: 0,
-                    };
-                    plane(
-                        gpu,
-                        pass,
-                        &d.first,
-                        &flat(&din, 784),
-                        &at1,
-                        Store::Half(Act::Relu),
-                        None,
-                    );
-                    plane(
-                        gpu,
-                        pass,
-                        &d.deepen1,
-                        &flat(&at1, 512),
-                        &ax,
-                        Store::Half(Act::Relu),
-                        None,
-                    );
-                });
-                for (i, mb) in d.stage1.iter().enumerate() {
-                    e.pass(|pass| {
-                        mem_block(
-                            gpu,
-                            pass,
-                            mb,
-                            (w8, h8, 512),
-                            (&mut ax, &mut self.mems.a[i], &mut at1),
-                        )
-                    });
-                }
-                e.pass(|pass| {
-                    rows(
-                        gpu,
-                        pass,
-                        &d.grow1,
-                        p8,
-                        (&ax, &g1),
-                        (Store::Half(Act::None), None),
-                        &[],
-                    );
-                    let up = Plane {
-                        w: w8 * 2,
-                        h: h8 * 2,
-                        y0: 0,
-                        rows: h8 * 2,
-                        src: &g1,
-                        cin: 512,
-                        stride: 256,
-                        offset: 0,
-                        two: None,
-                        up: true,
-                        sy0: 0,
-                    };
-                    plane(
-                        gpu,
-                        pass,
-                        &d.narrow2,
-                        &up,
-                        &bx,
-                        Store::Half(Act::None),
-                        None,
-                    );
-                });
-                e.submit();
+            e.pass(|pass| {
+                kernels::dec_input(
+                    gpu,
+                    pass,
+                    &DecInput {
+                        frames: &self.frames,
+                        latents,
+                        out: &g2,
+                        w8,
+                        h8,
+                        wm: g.wm,
+                        plane: g.plane(),
+                        f: j,
+                        space: self.space,
+                        slots,
+                    },
+                );
+                let flat = |src, cin| Plane {
+                    w: w8,
+                    h: h8,
+                    y0: 0,
+                    rows: h8,
+                    src,
+                    cin,
+                    stride: cin / 2,
+                    offset: 0,
+                    two: None,
+                    up: false,
+                    sy0: 0,
+                };
+                plane(
+                    gpu,
+                    pass,
+                    &d.first,
+                    &flat(&g2, 784),
+                    &ct1,
+                    Store::Half(Act::Relu),
+                    None,
+                );
+                plane(
+                    gpu,
+                    pass,
+                    &d.deepen1,
+                    &flat(&ct1, 512),
+                    &cx,
+                    Store::Half(Act::Relu),
+                    None,
+                );
+            });
+            for (i, mb) in d.stage1.iter().enumerate() {
+                mem_block_copy(
+                    gpu,
+                    &mut e,
+                    mb,
+                    (w8, h8, 512),
+                    (&mut cx, &self.mems.a[i], &mut ct1),
+                );
             }
-            gpu.wait()?;
-            let g2 = half(p8 * 4, 512);
-            {
-                let mut bt1 = half(p8 * 4, 256);
-                for (i, mb) in d.stage2.iter().enumerate() {
-                    e.pass(|pass| {
-                        mem_block(
-                            gpu,
-                            pass,
-                            mb,
-                            (w8 * 2, h8 * 2, 256),
-                            (&mut bx, &mut self.mems.b[i], &mut bt1),
-                        )
-                    });
-                }
-                e.pass(|pass| {
-                    rows(
-                        gpu,
-                        pass,
-                        &d.grow2,
-                        p8 * 4,
-                        (&bx, &g2),
-                        (Store::Half(Act::None), None),
-                        &[],
-                    )
-                });
-                e.submit();
+            e.pass(|pass| {
+                rows(
+                    gpu,
+                    pass,
+                    &d.grow1,
+                    p8,
+                    (&cx, &g2),
+                    (Store::Half(Act::None), None),
+                    &[],
+                );
+                let up = Plane {
+                    w: w8 * 2,
+                    h: h8 * 2,
+                    y0: 0,
+                    rows: h8 * 2,
+                    src: &g2,
+                    cin: 512,
+                    stride: 256,
+                    offset: 0,
+                    two: None,
+                    up: true,
+                    sy0: 0,
+                };
+                plane(
+                    gpu,
+                    pass,
+                    &d.narrow2,
+                    &up,
+                    &cx,
+                    Store::Half(Act::None),
+                    None,
+                );
+            });
+            e.submit();
+            for (i, mb) in d.stage2.iter().enumerate() {
+                mem_block_copy(
+                    gpu,
+                    &mut e,
+                    mb,
+                    (w8 * 2, h8 * 2, 256),
+                    (&mut cx, &self.mems.b[i], &mut ct1),
+                );
             }
-            drop(bx);
-            gpu.wait()?;
-            let (mut cx, mut ct1) = (half(p8 * 16, 128), half(p8 * 16, 128));
+            e.pass(|pass| {
+                rows(
+                    gpu,
+                    pass,
+                    &d.grow2,
+                    p8 * 4,
+                    (&cx, &g2),
+                    (Store::Half(Act::None), None),
+                    &[],
+                )
+            });
+            e.submit();
             for part in 0..2u32 {
                 crate::cancel::stop()?;
                 e.pass(|pass| {
@@ -1764,6 +1811,7 @@ impl Stream {
                         out: &out,
                         wm: g.wm,
                         base: self.slot(index as u64) * g.plane(),
+                        space: self.space,
                     };
                     e.pass(|pass| {
                         crate::upscale::fix::run(gpu, pass, &pictures, (&low.0, &low.1), (g.w, g.h))
@@ -1783,10 +1831,8 @@ impl Stream {
                     }
                     frames.push(Held::new(out, (&gpu.device, &gpu.queue), gpu.id));
                 }
-                gpu.wait()?;
             }
         }
-        gpu.free_scratch();
         Ok(frames)
     }
 
@@ -1930,6 +1976,52 @@ fn mem_block(
     std::mem::swap(x, t1);
 }
 
+fn mem_block_copy(
+    gpu: &Gpu,
+    e: &mut Enc,
+    mb: &MemBlock,
+    (w, h, n): (u32, u32, u32),
+    (x, past, t1): (&mut wgpu::Buffer, &wgpu::Buffer, &mut wgpu::Buffer),
+) {
+    e.pass(|pass| {
+        plane(
+            gpu,
+            pass,
+            &mb.a,
+            &whole((w, h, n), x, Some(past)),
+            t1,
+            Store::Half(Act::Relu),
+            None,
+        );
+        plane(
+            gpu,
+            pass,
+            &mb.b,
+            &whole((w, h, n), t1, None),
+            past,
+            Store::Half(Act::Relu),
+            None,
+        );
+        plane(
+            gpu,
+            pass,
+            &mb.c,
+            &whole((w, h, n), past, None),
+            t1,
+            Store::Skip,
+            Some(x),
+        );
+    });
+    e.copy(
+        x,
+        0,
+        past,
+        0,
+        u64::from(w) * u64::from(h) * u64::from(n) * 2,
+    );
+    std::mem::swap(x, t1);
+}
+
 struct Work {
     x: wgpu::Buffer,
     h: wgpu::Buffer,
@@ -1944,6 +2036,8 @@ struct Work {
     list: wgpu::Buffer,
     counts: wgpu::Buffer,
     hist: wgpu::Buffer,
+    state: wgpu::Buffer,
+    state_init: wgpu::Buffer,
 }
 
 struct LqWork {
@@ -1970,6 +2064,10 @@ impl Work {
         let slab = SLAB.min(g.t) as usize;
         let stride = (GLOBAL_RANGE * GLOBAL_RANGE * (GLOBAL_KEEP + 2)) as usize;
         let rows = 12 * g.qbs as usize;
+        let mut init = Vec::with_capacity(12 * 4);
+        for _ in 0..12 {
+            init.extend_from_slice(&[0u32, (g.topk + 1).min(u64::from(u32::MAX)) as u32, 0, 0]);
+        }
         Self {
             x,
             h: half(t * DIM),
@@ -1984,6 +2082,8 @@ impl Work {
             list: gpu.buffer(rows * stride * 4),
             counts: gpu.buffer(rows * 4),
             hist: gpu.buffer(12 * 256 * 4),
+            state: gpu.buffer(12 * 4 * 4),
+            state_init: gpu.upload(&words(&init)),
         }
     }
 }
@@ -2038,10 +2138,21 @@ impl Stream {
 mod tests {
     use super::{
         GLOBAL_KEEP, Geometry, LOCAL_KEEP, LqWork, Stream, Work, bytes, chunk_work,
-        host_path_bytes, keep_of, persistent, plan_for_room, rope, rope_bytes, tables_bytes,
-        window, wino_scratch, words,
+        host_path_bytes, keep_of, persistent, plan_for_room, rope, rope_bytes, space_code,
+        tables_bytes, window, wino_scratch,
     };
     use crate::compute::Gpu;
+    use vidcut_core::model::TimelineSpace;
+
+    #[test]
+    fn space_code_maps_hdr_and_wide_timelines() {
+        assert_eq!(space_code(TimelineSpace::Sdr), 0);
+        assert_eq!(space_code(TimelineSpace::P3D65), 0);
+        assert_eq!(space_code(TimelineSpace::Rec2020), 0);
+        assert_eq!(space_code(TimelineSpace::Pq), 1);
+        assert_eq!(space_code(TimelineSpace::Hlg), 2);
+        assert_eq!(space_code(TimelineSpace::DaVinciWideGamut), 3);
+    }
 
     #[test]
     fn flashvsr_memory_plan_counts_tables_work_scratch_and_outputs() {
@@ -2086,7 +2197,7 @@ mod tests {
         let w = window(&g);
 
         let all_plan = plan_for_room(&g, None).unwrap();
-        let all_stream = Stream::new(&gpu, g, &all_plan, None).unwrap();
+        let all_stream = Stream::new(&gpu, g, super::TimelineSpace::Sdr, &all_plan, None).unwrap();
         let all_kv: u64 = (0..super::super::LAYERS)
             .map(|i| 2 * u64::from(keep_of(i)) * w)
             .sum();
@@ -2095,15 +2206,16 @@ mod tests {
 
         let partial_plan =
             plan_for_room(&g, Some(fixed + host_path_bytes(&g, LOCAL_KEEP) + 70 * w)).unwrap();
-        let partial_stream = Stream::new(&gpu, g, &partial_plan, None).unwrap();
+        let partial_stream =
+            Stream::new(&gpu, g, super::TimelineSpace::Sdr, &partial_plan, None).unwrap();
         let res_kv: u64 = (0..super::super::LAYERS)
             .filter(|&i| partial_plan.resident[i])
             .map(|i| 2 * u64::from(keep_of(i)) * w)
             .sum();
-        let loaner = 2 * u64::from(LOCAL_KEEP) * w;
+        let host_path = host_path_bytes(&g, LOCAL_KEEP);
         assert_eq!(
             partial_stream.persistent_gpu_bytes(),
-            persistent(&g) + res_kv + loaner
+            persistent(&g) + res_kv + host_path
         );
         drop(partial_stream);
 
@@ -2114,7 +2226,6 @@ mod tests {
         let lq_bytes = lq.c1.size() + lq.c2.size() + lq.c2h.size() + x.size() + table.size();
         drop(lq);
         let work = Work::new(&gpu, &g, x);
-        let state = gpu.upload(&words(&[0u32; 12 * 4]));
         let work_bytes = work.x.size()
             + work.h.size()
             + work.q.size()
@@ -2128,7 +2239,8 @@ mod tests {
             + work.list.size()
             + work.counts.size()
             + work.hist.size()
-            + state.size()
+            + work.state.size()
+            + work.state_init.size()
             + table.size();
         assert!(lq_bytes <= chunk_work(&g));
         assert!(work_bytes <= chunk_work(&g));

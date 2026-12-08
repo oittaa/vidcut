@@ -672,10 +672,10 @@ pub enum Request {
         #[serde(default)]
         back: bool,
     },
-    /// Set the Clip Color, the camera name, Date Created, the scene, shot and
-    /// take, the comment, the Input Color Space, the Input LUT and the Super
-    /// Scale of media items. Their clips show the Clip Color unless they have
-    /// their own.
+    /// Set the Clip Color, the camera name, the reel name, Date Created, the
+    /// scene, shot and take, the comment, the Input Color Space, the Input LUT
+    /// and the Super Scale of media items. Their clips show the Clip Color
+    /// unless they have their own.
     #[serde(rename = "media.set")]
     MediaSet {
         media: OneOrMany<String>,
@@ -686,6 +686,10 @@ pub enum Request {
         /// number. Empty string clears it.
         #[serde(default)]
         camera: Option<String>,
+        /// The reel name, such as a camera roll or tape name. Empty string
+        /// clears it.
+        #[serde(default)]
+        reel: Option<String>,
         /// Date Created, as `YYYY-MM-DD`. Empty string clears it.
         #[serde(default)]
         created: Option<String>,
@@ -1726,21 +1730,24 @@ pub enum Request {
     /// change takes no take requests but `take.finalize`.
     #[serde(rename = "take.create")]
     TakeCreate { clip: ClipRef },
-    /// Add a take to a take selector: media or a compound clip of the Media
-    /// Pool. A clip that is not a take selector becomes one. The new take
-    /// goes in use, as with `take.select`. A picture with a linked sound
-    /// clip takes no media with no sound. It takes a compound clip with no
-    /// sound. The media of a take has each audio stream and channel that its
-    /// sound clips use. Returns its number as `take`.
+    /// Add a take to a take selector: media, a compound clip or a timeline of
+    /// the Media Pool. A clip that is not a take selector becomes one. The new
+    /// take goes in use, as with `take.select`. A picture with a linked sound
+    /// clip takes no media with no sound. It takes a compound clip or timeline
+    /// with no sound. The media of a take has each audio stream and channel
+    /// that its sound clips use. Returns its number as `take`.
     #[serde(rename = "take.add")]
     TakeAdd {
         clip: ClipRef,
-        /// Media id (`m1`). Not with `compound`.
+        /// Media id (`m1`). Not with `compound` or `timeline`.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         media: String,
         /// A compound clip of the Media Pool, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// A timeline of the Media Pool, by id or name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
         /// The part of the source, as TimeSpecs from its start. Left out:
         /// its marks, else all of it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3506,17 +3513,19 @@ pub enum Request {
         #[serde(default)]
         keys: Option<Vec<KeyPicks>>,
     },
-    /// Shape Box: stretch keyframes of `clip`. `time` moves each one away
-    /// from the timeline frame `about` by the factor `by`, to the nearest
+    /// Shape Box: stretch or skew keyframes of `clip`. `time` moves each one
+    /// away from the timeline frame `about` by the factor `by`, to the nearest
     /// frame. `value` moves each value away from `about` by `by`, within
-    /// the limits of the value. The handles stretch with them. One of
-    /// them needs a `by` other than 1. Two keyframes of a value cannot land
-    /// on one frame. A keyframe takes the place of a keyframe on its new
-    /// frame. A value with two numbers takes no `value`. A stretched
-    /// keyframe loses its step, and a repeat that starts or ends on one
-    /// goes. `keys` picks as in `keyframes.copy`. Without `keys`, every
-    /// keyframe of the clip. Returns the `keyframes` with their clip, value
-    /// and source frame.
+    /// the limits of the value. `skew` maps the box `[from_t, from_v]`
+    /// bilinearly into `corners` and cannot be combined with `time` or
+    /// `value`. The handles stretch or skew with them. One of `time` or
+    /// `value` needs a `by` other than 1 when `skew` is absent. Two keyframes
+    /// of a value cannot land on one frame. A keyframe takes the place of a
+    /// keyframe on its new frame. A value with two numbers takes no `value`
+    /// scale, and `skew` moves only its times. A stretched or skewed keyframe
+    /// loses its step, and a repeat that starts or ends on one goes. `keys`
+    /// picks as in `keyframes.copy`. Without `keys`, every keyframe of the
+    /// clip. Returns the `keyframes` with their clip, value and source frame.
     #[serde(rename = "keyframes.scale")]
     KeyframesScale {
         clip: ClipRef,
@@ -3526,6 +3535,8 @@ pub enum Request {
         time: Option<KeyScale>,
         #[serde(default)]
         value: Option<KeyScale>,
+        #[serde(default)]
+        skew: Option<KeySkew>,
     },
     /// Step In or Step Out: each change between two keyframes of `clip`
     /// that are next to each other and both picked becomes a step. The
@@ -3608,7 +3619,7 @@ pub enum Request {
     },
     /// Mark Clip (X): set timeline In and Out around the clip (or gap) at `at`
     /// (the playhead) on the lowest track. With `auto_select`, skips tracks
-    /// with Auto Select off.
+    /// with Auto Select off. With `timeline`, marks that timeline's In and Out.
     #[serde(rename = "marks.clip")]
     MarksClip {
         #[serde(default)]
@@ -3616,6 +3627,9 @@ pub enum Request {
         /// Skip tracks with Auto Select off (Edit page).
         #[serde(default)]
         auto_select: bool,
+        /// A project timeline, by id or name. Default: the open timeline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
     },
     /// The Edit Index: a row for each clip and each transition of the
     /// timeline, in the order of their numbers. A clip of the Thumbnail
@@ -5410,6 +5424,60 @@ pub enum Request {
         stills: OneOrMany<String>,
         /// The id of the album (`a1`).
         album: String,
+    },
+    /// Export Gallery stills to disk: an image file in `format` and a matching
+    /// `.drx` grade sidecar (or `.drx` only when `format` is `drx`). `path` is
+    /// a file path for one still or a destination folder for one or more
+    /// stills. `with_display_lut` bakes the project's viewer or monitor LUT
+    /// into the exported image pixels.
+    #[serde(rename = "gallery.export")]
+    GalleryExport {
+        /// Still ids (`s1`, `pg1`). Left out, exports every still of `album`
+        /// (or of the open/first album).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stills: Option<OneOrMany<String>>,
+        /// Album to export when `stills` is empty.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        album: Option<String>,
+        /// Destination file path (for one still) or folder.
+        path: PathBuf,
+        /// Output format: `dpx`, `cin`, `tiff`, `jpeg`, `png`, `ppm`, `bmp`,
+        /// `xpm`, `exr` or `drx` (grade only). Left out, taken from `path`'s
+        /// extension or `dpx`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::StillFormat>,
+        /// Optional filename prefix when exporting to a folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prefix: Option<String>,
+        /// Include each still's label in its filename. Left out, follows the
+        /// project's `use_labels_on_still_export` setting.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        use_labels: Option<bool>,
+        /// Bake the project's viewer or monitor LUT into the exported image.
+        #[serde(default)]
+        with_display_lut: bool,
+    },
+    /// Import Gallery stills from disk into `album` (default: open album in
+    /// the GUI, else the first still album). Each path may be an image file, a
+    /// `.drx` sidecar, or both: matching stems in the same folder pair into
+    /// one still. `with_output_lut` applies a matching LUT file in the same
+    /// folder (or `output_lut`) when decoding the image. Returns the imported
+    /// still ids.
+    #[serde(rename = "gallery.import")]
+    GalleryImport {
+        /// File paths to import (`.drx`, `.dpx`, `.cin`, `.tif`, `.jpg`,
+        /// `.png`, `.ppm`, `.bmp`, `.xpm`, `.exr`).
+        paths: OneOrMany<PathBuf>,
+        /// Target still or PowerGrade album id (`a1`, `p1`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        album: Option<String>,
+        /// Apply a matching LUT file in the same folder (or `output_lut`) when
+        /// decoding imported images.
+        #[serde(default)]
+        with_output_lut: bool,
+        /// Explicit LUT file to bake into imported images.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_lut: Option<PathBuf>,
     },
     /// The still albums of the Gallery, in the order they were made. Each
     /// has its id, its name and its count of stills.
@@ -7216,12 +7284,16 @@ pub enum Request {
         /// The viewer to match from. Default: the viewer with the focus.
         #[serde(default)]
         viewer: Option<ViewerMode>,
-        /// Open the clip inside a compound clip (Match Frame to Source
-        /// Clip). From Source Clip: the clip inside the compound clip at the
-        /// source playhead, and the timeline playhead stays.
+        /// Open the clip inside a compound clip or nested timeline (Match Frame
+        /// to Source Clip). From Source Clip: the clip inside the compound clip
+        /// or timeline at the source playhead, and the timeline playhead stays.
         #[serde(default)]
         inner: bool,
     },
+    /// Swap the timeline loaded in the Source Viewer with the open timeline
+    /// (Ctrl+Page Up). Refused when no timeline is open in the Source Viewer.
+    #[serde(rename = "viewer.swap")]
+    ViewerSwap {},
     /// Play the viewer (`speed` < 0 plays backwards). With `viewer`, switch to it first.
     #[serde(rename = "player.play")]
     PlayerPlay {
@@ -7824,7 +7896,9 @@ pub enum Request {
     /// `tab_filter` and `tray_filter` choose which parameter tracks show.
     /// `params` sets the parameters shown when a filter is `selected`.
     /// `ruler` sets the time ruler unit of the Keyframes tab (`seconds` or
-    /// `frames`). `reset` restores the Keyframe UI options to their defaults.
+    /// `frames`). `legacy_speed_mode` switches the Retime Speed curve between
+    /// eased ramps (false) and flat stepped sections (true). `reset` restores
+    /// the Keyframe UI options to their defaults.
     /// Each value left out stays. Answers what `gui.state` does.
     #[serde(rename = "gui.keyframes")]
     GuiKeyframes {
@@ -7836,6 +7910,8 @@ pub enum Request {
         params: Option<Vec<KeyParam>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ruler: Option<TimeRulerUnit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        legacy_speed_mode: Option<bool>,
         #[serde(default)]
         reset: bool,
     },

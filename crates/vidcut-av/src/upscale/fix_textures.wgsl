@@ -31,3 +31,6 @@ fn finish(i: u32) {
     let v = clamp(made_at(i) + low_at(i), vec3<f32>(0.0), vec3<f32>(1.0));
     textureStore(out, at(i), vec4<f32>(v, 1.0));
 }
+
+fn extra(stage: u32, i: u32) {
+}

@@ -104,8 +104,7 @@
   - Resolve's Inspector also has a Keyframe button between Previous and Next arrows on each group.
     - The groups with buttons are Transform, Cropping, Composite, Speed Change, Lens Correction, Retime and Scaling, and Volume and Pan.
     - The button of a group adds or removes a keyframe at the playhead on each value of the group.
-    - vidcut has no group button for Volume and Pan ([todo](../todo/keyframes.md)).
-  - The Transform, Crop, Lens Correction and Composite sections have the group button, with one clip selected:
+  - The Transform, Crop, Lens Correction, Composite and Audio sections have the group button, with one clip selected:
     - On a frame with a keyframe of the section, it removes each keyframe of the section on that frame.
     - On any other frame, it adds a keyframe on each value of the section, at the value of that frame.
     - A right-click on the button sets the ease of the keyframes on that frame. The anchor point stays linear.
@@ -418,7 +417,10 @@
       - `keyframes.set` with `smooth` does what Smooth does. `ease: linear` does what Linear does.
       - vidcut: Smooth has the check mark when the X or the Y keyframe of the square has a handle.
       - vidcut: between two keyframes, X and Y each play their own curve. The path follows from the two curves ([todo](../todo/keyframes.md)).
-      - vidcut: the viewer does not show the Bezier handles of a square or their acceleration handles (p. 1253, [todo](../todo/keyframes.md)).
+      - A click on a smoothed square selects it and shows its Bezier handles and acceleration handles (p. 1253).
+      - A drag on a Bezier handle shapes the curve and mirrors the opposite handle. Holding Ctrl (Cmd on the Mac) breaks the tangent.
+      - A drag on an acceleration handle slides along the stem to adjust the handle frame reach on both X and Y together.
+      - Release sends `keyframes.set` on `position_x` and `position_y`.
     - While the Transform handles show, the wheel or a pinch over the picture zooms it as a corner does, 10% for each notch.
     - Alt+wheel turns it, 1° for each notch, counterclockwise for wheel up.
     - With Shift too, Alt+wheel turns it to the next multiple of 15°.

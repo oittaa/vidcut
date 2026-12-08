@@ -204,7 +204,7 @@
   - vidcut: Match Frame to Source Clip from the Timeline Viewer marks the range of the inner clip, with no extra frame ([gotchas](../gotchas.md#resolves-edits)).
   - vidcut: with more than one match before the timeline playhead, the first one in the timeline is the target.
   - vidcut: with no match, an error message shows.
-  - vidcut: nested timelines are still to do ([todo](../todo/edit-page.md)).
+  - vidcut: Match Frame and Match Frame to Source Clip also work on nested timelines.
 
 ### 4.5 Other viewer features
 - Full Screen (Shift+F) fills the display with the viewer.

@@ -300,6 +300,9 @@ impl Workspace {
     }
 
     pub(super) fn viewer_panel(&mut self, ui: &mut egui::Ui) {
+        if self.effects_page.page != Page::Edit {
+            self.source_viewer_area = None;
+        }
         self.viewer_keys(ui.ctx());
         let frame = self.snap.viewer_frame;
         super::window::show_fullscreen(ui.ctx(), frame == ViewerFrame::FullScreen);
@@ -687,6 +690,9 @@ impl Workspace {
         if one_picture && mode == ViewerMode::Timeline && self.effects_page.page == Page::Edit {
             self.overlay_area = Some(area);
         }
+        if mode.is_source() {
+            self.source_viewer_area = Some(area);
+        }
         let picture = {
             use eframe::emath::GuiRounding;
             fit(area.shrink(2.0), aspect).round_to_pixels(ppp)
@@ -937,17 +943,7 @@ impl Workspace {
                     self.invert_wipe();
                     ui.close();
                 }
-                let key = (self.snap.bindings.first(Action::SplitScreen)).unwrap_or_default();
-                if ui
-                    .add(
-                        egui::Button::selectable(self.gallery.split_screen_on, "Split Screen")
-                            .shortcut_text(key),
-                    )
-                    .clicked()
-                {
-                    self.toggle_split_screen();
-                    ui.close();
-                }
+                ui.menu_button("Split Screen", |ui| self.split_screen_menu(ui));
                 ui.separator();
             }
             if self.effects_page.page == Page::Edit && mode == ViewerMode::Timeline {

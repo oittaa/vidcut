@@ -128,6 +128,10 @@ pub struct Media {
     /// number. Left out until `media.set` gives one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<String>,
+    /// Its reel name: text, such as a camera roll or tape name. Left out
+    /// until `media.set` or container metadata gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reel: Option<String>,
     /// Date Created, as `YYYY-MM-DD`. Left out until `media.set` gives one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created: Option<String>,
@@ -407,11 +411,10 @@ pub enum Upscaler {
     /// upscaler of Auto on macOS, where the app calls it AI.
     #[cfg_attr(target_os = "macos", default)]
     Macos,
-    /// A diffusion network (FlashVSR+ Turbo) on the GPU, for SDR pictures:
-    /// slow, with more detail. It reads the frames of a clip in order from
-    /// its first frame. Its weights (7.0 GB) download at their first use. The
-    /// viewer and an export refuse a picture that it cannot take, where the
-    /// picture needs enlarging. Off on macOS.
+    /// A diffusion network (FlashVSR+ Turbo) on the GPU, for SDR and HDR
+    /// pictures: slow, with more detail. It reads the frames of a clip in
+    /// order from its first frame. Its weights (7.0 GB) download at their
+    /// first use. Off on macOS.
     AiSlow,
     /// A neural network (NanoVSR 5.4M) on the GPU, for SDR and HDR pictures.
     /// It reads 15 frames at a time. Its weights (25 MB) download at their
@@ -641,6 +644,7 @@ impl MulticamAudio {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MediaTags {
     pub camera: Option<String>,
+    pub reel: Option<String>,
     pub scene: Option<String>,
     pub take: Option<String>,
     pub comment: Option<String>,

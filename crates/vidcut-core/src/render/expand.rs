@@ -11,7 +11,7 @@ use crate::shared::{Shared, SharedVec};
 
 use super::audio::{AudioPiece, Curve, Strip};
 use super::follow::attach_follows;
-use super::pace::{FRAME_SLACK, paced, paced_keys, shown_between};
+use super::pace::{FRAME_SLACK, Pace, paced, paced_keys, shown_between};
 use super::plan::{LaneTrack, plan_lanes};
 use super::video::{Move, Placed, Ramp, Run, VideoPiece, plays_inside};
 use super::video_plan::middle;
@@ -155,8 +155,20 @@ pub const NESTED: usize = 8;
 
 pub(super) type Nesting<'a> = (Option<&'a Nest>, &'a [Placed]);
 
-pub(super) fn visible(t: &Track, c: &Clip) -> bool {
-    t.video_enabled && c.enabled && c.video && (!c.is_block() || c.generates() || c.adjustment)
+pub(super) fn graded_nested(p: &Project, c: &Clip) -> bool {
+    c.video
+        && c.compound
+            .as_deref()
+            .is_some_and(|id| crate::ops::nested::active_grade(p, id).is_some())
+        && p.clip_compound(c)
+            .is_some_and(|k| !k.tracks.is_empty() && k.has_picture())
+}
+
+pub(super) fn visible(p: &Project, t: &Track, c: &Clip) -> bool {
+    t.video_enabled
+        && c.enabled
+        && c.video
+        && (!c.is_block() || c.generates() || c.adjustment || graded_nested(p, c))
 }
 
 pub(super) fn pictures_at<'a>(p: &'a Project, c: &Clip, t: i64, depth: usize) -> Vec<&'a Clip> {
@@ -181,7 +193,7 @@ pub(super) fn pictures_at<'a>(p: &'a Project, c: &Clip, t: i64, depth: usize) ->
 pub(super) fn shown_inside(p: &Project, n: &Track, x: &Clip, t: i64, depth: usize) -> bool {
     let holds =
         n.video_enabled && x.enabled && !pictures_at(p, x, x.source_at(t), depth - 1).is_empty();
-    visible(n, x) || holds
+    visible(p, n, x) || holds
 }
 
 pub(super) fn crosses_inside(p: &Project, c: &Clip, t: i64) -> bool {
@@ -1017,6 +1029,62 @@ fn held_on(n: &Track, c: &Clip, t: &Transition, cut: i64) -> Laid {
         transitions: vec![t.clone()],
         held: true,
     }
+}
+
+pub(super) fn nested_flat_pieces(
+    p: &Project,
+    whole: &Clip,
+    frames: (i64, i64),
+) -> Result<(Arc<[VideoPiece]>, crate::model::Grade, i64, Pace)> {
+    let cid = whole.compound.as_deref().expect("nested timeline clip");
+    let (mut grade, inner_fps) =
+        crate::ops::nested::active_grade(p, cid).expect("active timeline grade");
+    let mut clip = widened(whole, frames);
+    clip.audio = None;
+    clip.picture = None;
+    let mut track = Track::new(crate::ops::MAIN, TrackKind::Video);
+    track.clips = vec![clip.clone()].into();
+    let mut alone = p.clone();
+    alone.tracks = vec![track].into();
+    if let Some(t) = alone.timelines.iter_mut().find(|t| t.id == cid) {
+        t.grade = None;
+    }
+    let pieces = super::plan::video_span(&alone, frames.0, frames.1)?;
+    if let Some(r) = crate::ops::conform::Rates::new(inner_fps, p.fps()) {
+        grade.map_key_frames(|f| r.frame(f));
+        grade.visit_nodes_mut(&mut |d| {
+            for w in &mut d.windows {
+                if let Some(f) = w.follow.as_mut() {
+                    f.reference = f.reference.map(|t| r.frame(t));
+                }
+            }
+        });
+    }
+    let grade_from = clip.source_at(frames.0);
+    let grade_pace = clip.pace().after(frames.0 - clip.start);
+    let (mut lo, mut hi) = (i64::MAX, i64::MIN);
+    for (a, b) in clip.runs(frames.0, frames.1) {
+        for s in [clip.source_at(a), clip.source_at(b - 1)] {
+            (lo, hi) = (lo.min(s), hi.max(s));
+        }
+    }
+    if lo <= hi {
+        let mut inner_p = p.clone();
+        let (mut inner_tracks, tracks_fps) = p
+            .clip_compound(&clip)
+            .map(|k| (p.compound_tracks(k).to_vec(), k.fps))
+            .unwrap_or_else(|| (Vec::new(), p.fps()));
+        if let Some(r) = crate::ops::conform::Rates::new(tracks_fps, p.fps()) {
+            for t in &mut inner_tracks {
+                crate::ops::conform::track(p, t, r);
+            }
+        }
+        inner_p.tracks = inner_tracks.into();
+        let flat = crate::ops::layers::flattened(&inner_p);
+        let target = flat.as_ref().unwrap_or(&inner_p);
+        super::follow::resolve_grade_follows(target, &mut grade, (lo, hi + 1), lo, None);
+    }
+    Ok((pieces.into(), grade, grade_from, grade_pace))
 }
 
 pub(super) fn flat_pieces(

@@ -97,6 +97,10 @@ pub trait Env {
     }
 
     fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| Error::new(ErrorCode::Export, format!("{}: {e}", parent.display())))?;
+        }
         crate::temp::write(path, bytes)
             .map_err(|e| Error::new(ErrorCode::Export, format!("{}: {e}", path.display())))
     }
@@ -237,6 +241,31 @@ pub trait Env {
             std::fs::read(&src).map_err(|e| Error::usage(format!("{}: {e}", src.display())))?;
         crate::temp::write(&dst, &bytes)
             .map_err(|e| Error::usage(format!("{}: {e}", dst.display())))
+    }
+
+    fn export_still_image(
+        &self,
+        src_exr: &Path,
+        format: crate::model::StillFormat,
+        display_lut: Option<&Path>,
+        out: &Path,
+    ) -> Result<()> {
+        let _ = (src_exr, format, display_lut, out);
+        Err(Error::usage(
+            "exporting still images runs in the vidcut program",
+        ))
+    }
+
+    fn import_still_image(
+        &self,
+        src_image: Option<&Path>,
+        output_lut: Option<&Path>,
+        dest_dir: &Path,
+    ) -> Result<String> {
+        let _ = (src_image, output_lut, dest_dir);
+        Err(Error::usage(
+            "importing still images runs in the vidcut program",
+        ))
     }
 
     fn subject_masks(

@@ -464,11 +464,7 @@ pub(super) fn shaped_keys(
     keys: Option<&[crate::request::KeyPicks]>,
     shape: ops::keyframes::Shape,
 ) -> Result<Value> {
-    if keys
-        .into_iter()
-        .flatten()
-        .any(|k| k.param == crate::request::KeyParam::Speed)
-    {
+    if keys.into_iter().flatten().any(|k| k.param.is_speed()) {
         return Err(Error::invalid("speed keyframes take no step or loop"));
     }
     let mut picks = ops::keyframes::chosen(p, &id, keys)?;
@@ -1364,6 +1360,8 @@ pub(super) fn uses_powergrades(request: &Request) -> bool {
         | Request::GalleryMemoryToStill { .. }
         | Request::GalleryRemove { .. }
         | Request::GalleryMove { .. }
+        | Request::GalleryImport { .. }
+        | Request::GalleryExport { .. }
         | Request::GalleryAlbumAdd { .. }
         | Request::GalleryAlbumRename { .. }
         | Request::GalleryAlbumRemove { .. }

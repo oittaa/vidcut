@@ -16,7 +16,7 @@ use vidcut_core::model::Project;
 use vidcut_core::request::KeyParam;
 
 use super::curves::{CurveSpots, Press, across_of, ease_combo, ranged, send_eases};
-use super::lanes::{closest, lanes_of, pressed_at};
+use super::lanes::{closest, lanes_of, pressed_at, speed_section_at};
 use super::model::{
     Axis, Drag, FIELD_W, HandleFix, Held, Kind, Lane, Mark, ValueMap, choose, dragged, ease_body,
     ease_parts, fixed, key_eases, lane_name, limits, linear, marks_eases, paired, places,
@@ -267,7 +267,12 @@ impl Workspace {
             | KeyParam::BackgroundCornerRadius => 0.01,
             _ => 1.0,
         };
-        let forward = !fixed(param) || raw > 0.0;
+        let forward = !fixed(param) || (param == KeyParam::Speed && raw > 0.0);
+        let disabled_why = if param == KeyParam::RetimeFrame {
+            "Retime Frame follows the speed sections"
+        } else {
+            "Only a forward section takes a speed"
+        };
         let r = ui
             .push_id(("key-value", lane_name(param), on_y), |ui| {
                 let mut drag = egui::DragValue::new(&mut v)
@@ -283,7 +288,7 @@ impl Workspace {
                         .range(shown_value(param, lo, on_y, f)..=shown_value(param, hi, on_y, f));
                 }
                 ui.add_enabled(forward, drag)
-                    .on_disabled_hover_text("Only a forward section takes a speed")
+                    .on_disabled_hover_text(disabled_why)
             })
             .inner;
         if r.drag_started() {
@@ -444,6 +449,25 @@ impl Workspace {
             return;
         }
         if resp.drag_started()
+            && lane.param == KeyParam::Speed
+            && self.key_editor.legacy_speed_mode
+            && !ui.input(|i| i.modifiers.alt)
+            && !at.hit(from)
+            && at.on_line(from)
+            && let Some((idx, mid, start_speed)) = speed_section_at(clip, map.time(from.x))
+            && start_speed > 0.0
+        {
+            self.switch_clip(&clip.id);
+            self.key_editor.drag = Some(Drag {
+                v_span: values.span(),
+                v_height: values.height,
+                frozen,
+                speed_section: Some((idx, mid, start_speed)),
+                ..Drag::new(clip, Kind::SpeedSection, pos, map, Vec::new())
+            });
+            return;
+        }
+        if resp.drag_started()
             && let Some(i) = at.part_at(clip, lane, from)
         {
             if ui.input(|i| i.modifiers.alt) || fixed(lane.param) {
@@ -533,7 +557,7 @@ impl Workspace {
             self.key_editor.menu = None;
             return;
         }
-        let lanes = lanes_of(clip, false);
+        let lanes = lanes_of(self.project(), clip, false);
         let marks: Vec<Mark> = match self.key_editor.menu {
             Some(m) if !self.key_editor.selected.contains(&m) => vec![m],
             _ => self.key_editor.selected.clone(),

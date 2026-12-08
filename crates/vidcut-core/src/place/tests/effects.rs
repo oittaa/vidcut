@@ -496,3 +496,60 @@ fn glow_spread_scales_sigma_and_grid_with_zoom() {
         (1267.2, [32, 32], 2534.4, [64, 64])
     );
 }
+
+#[test]
+fn film_grain_freeze_before_first_keyframe_uses_clip_start_frame() {
+    use crate::effect_keys::Keyed;
+    use crate::model::{Effect, EffectType, EffectValue, Picture};
+    use crate::place::Placing;
+    use crate::render::Placed;
+
+    let grain_frame = |e: &Effect, frame: i64, source: i64| -> i64 {
+        let p = Placed {
+            clip: "c1".into(),
+            picture: Picture {
+                effects: vec![e.clone()],
+                ..Picture::default()
+            },
+            mapped: None,
+            run: None,
+            source,
+            frame,
+            start: 0,
+            ready: true,
+            ramp: None,
+            crossing: false,
+            moving: None,
+            clock: Default::default(),
+            adjustment: false,
+            overlay: None,
+            mattes: Vec::new(),
+            follow: None,
+            effect_follows: Vec::new(),
+        };
+        let placed = Placing::whole(&[p], (1920.0, 1080.0));
+        match &placed.effects[0].work {
+            Work::Grain(g) => g.frame,
+            _ => panic!("expected grain"),
+        }
+    };
+
+    let mut single = EffectType::FilmGrain.made();
+    single.put_point(EffectValue::Freeze, 12, [1.0, 0.0]);
+    assert_eq!(grain_frame(&single, 0, 0), 0);
+    assert_eq!(grain_frame(&single, 5, 5), 0);
+    assert_eq!(grain_frame(&single, 12, 12), 12);
+    assert_eq!(grain_frame(&single, 18, 18), 12);
+
+    let mut trimmed = EffectType::FilmGrain.made();
+    trimmed.put_point(EffectValue::Freeze, 22, [1.0, 0.0]);
+    assert_eq!(grain_frame(&trimmed, 5, 15), 0);
+    assert_eq!(grain_frame(&trimmed, 15, 25), 12);
+
+    let mut ramp = EffectType::FilmGrain.made();
+    ramp.put_point(EffectValue::Freeze, 3, [0.0, 0.0]);
+    ramp.put_point(EffectValue::Freeze, 6, [1.0, 0.0]);
+    assert_eq!(grain_frame(&ramp, 4, 4), 4);
+    assert_eq!(grain_frame(&ramp, 5, 5), 3);
+    assert_eq!(grain_frame(&ramp, 7, 7), 6);
+}

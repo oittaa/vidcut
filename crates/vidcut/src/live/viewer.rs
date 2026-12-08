@@ -95,24 +95,39 @@ impl Live {
                 &self.source_generator,
             ) {
                 (Some(m), _, _, _)
-                    if self.source_timeline.as_ref().is_some_and(|t| t.media == *m) =>
+                    if self
+                        .source_timeline
+                        .as_ref()
+                        .is_some_and(|t| t.timeline.is_none() && t.media == *m) =>
                 {
                     SourceContent::TimelineClip(m.clone())
                 }
                 (Some(m), _, _, _) => SourceContent::Clip(m.clone()),
                 (None, Some(k), _, _) => SourceContent::Compound(k.clone()),
+                (None, None, Some(t), _)
+                    if self
+                        .source_timeline
+                        .as_ref()
+                        .is_some_and(|s| s.timeline.as_deref() == Some(t.as_str())) =>
+                {
+                    SourceContent::TimelineNestedClip(t.clone())
+                }
                 (None, None, Some(t), _) => SourceContent::Timeline(t.clone()),
                 (None, None, None, Some(_)) => SourceContent::Generator,
                 (None, None, None, None) => {
                     self.stash_source_position();
                     self.source_timeline = None;
                     self.source_content = None;
+                    self.player.set_source_subtitles(None);
                     self.player.unload(SOURCE);
                     return None;
                 }
             },
         };
-        if !matches!(want, SourceContent::TimelineClip(_)) {
+        if !matches!(
+            want,
+            SourceContent::TimelineClip(_) | SourceContent::TimelineNestedClip(_)
+        ) {
             self.source_timeline = None;
         }
         if matches!(want, SourceContent::Multi(_))
@@ -145,12 +160,13 @@ impl Live {
             SourceContent::Compound(k) => {
                 render::compound_tape(p, k).map(|plan| (plan, Vec::new()))
             }
-            SourceContent::Timeline(id) => {
+            SourceContent::Timeline(id) | SourceContent::TimelineNestedClip(id) => {
                 render::timeline_tape(p, id).map(|plan| (plan, Vec::new()))
             }
         };
         let Ok((plan, entries)) = made else {
             self.source_content = None;
+            self.player.set_source_subtitles(None);
             self.player.unload(SOURCE);
             return None;
         };
@@ -175,12 +191,20 @@ impl Live {
                     .peek(&format!("tl:{id}"))
                     .copied()
                     .unwrap_or(0),
-                SourceContent::TimelineClip(_) => {
+                SourceContent::TimelineClip(_) | SourceContent::TimelineNestedClip(_) => {
                     self.source_timeline.as_ref().map_or(0, |t| t.position)
                 }
                 SourceContent::Generator => self.generator_position,
             })
         };
+        let source_subs = match &want {
+            SourceContent::Timeline(id) | SourceContent::TimelineNestedClip(id) => {
+                vidcut_core::ops::nested::shown_subtitles_of(p, id)
+                    .map(|(style, cues)| vidcut_av::player::SubtitleView { style, cues })
+            }
+            _ => None,
+        };
+        self.player.set_source_subtitles(source_subs);
         let plan = self.preview_plan(plan);
         self.source_content = Some(want);
         self.player.load(SOURCE, plan, Vec::new(), at)
@@ -196,7 +220,20 @@ impl Live {
                 self.source_positions.insert(format!("tl:{id}"), pos);
             }
             Some(SourceContent::TimelineClip(m)) => {
-                if let Some(t) = self.source_timeline.as_mut().filter(|t| t.media == *m) {
+                if let Some(t) = self
+                    .source_timeline
+                    .as_mut()
+                    .filter(|t| t.timeline.is_none() && t.media == *m)
+                {
+                    t.position = pos;
+                }
+            }
+            Some(SourceContent::TimelineNestedClip(id)) => {
+                if let Some(t) = self
+                    .source_timeline
+                    .as_mut()
+                    .filter(|t| t.timeline.as_deref() == Some(id.as_str()))
+                {
                     t.position = pos;
                 }
             }
@@ -375,30 +412,58 @@ impl Live {
                 t.clip
             )));
         }
-        let m = p
-            .media(&t.media)
-            .ok_or_else(|| Error::not_found(format!("no media {}", t.media)))?;
         let (lo, hi) = c.shown();
-        let (first, end) = p.clip_span(m, (lo, hi));
-        let whole = Marks {
-            mark_in: Some(first),
-            mark_out: Some(end),
-            audio: None,
+        let (head, tail) = if let Some(tid) = t.timeline.as_deref() {
+            let k = p
+                .compound(tid)
+                .ok_or_else(|| Error::not_found(format!("no timeline {tid}")))?;
+            let to = |x: i64| vidcut_core::time::rescale(x, p.fps(), k.fps);
+            let whole = Marks {
+                mark_in: Some(to(lo)),
+                mark_out: Some(to(hi)),
+                audio: None,
+            };
+            if nested_timeline_marks(p, c, k) != whole {
+                return Err(Error::invalid(format!(
+                    "{} is longer than the viewer: trim it in the timeline",
+                    t.clip
+                )));
+            }
+            let first_at = |f: i64| {
+                let b = vidcut_core::time::rescale(f, k.fps, p.fps());
+                (b - 2..=b + 2).find(|&x| to(x) >= f).unwrap_or(b)
+            };
+            (
+                head.map(|i| first_at(i) - lo),
+                tail.map(|o| first_at(o) - hi).filter(|&n| n != 0),
+            )
+        } else {
+            let m = p
+                .media(&t.media)
+                .ok_or_else(|| Error::not_found(format!("no media {}", t.media)))?;
+            let (first, end) = p.clip_span(m, (lo, hi));
+            let whole = Marks {
+                mark_in: Some(first),
+                mark_out: Some(end),
+                audio: None,
+            };
+            if timeline_marks(p, c, m) != whole {
+                return Err(Error::invalid(format!(
+                    "{} is longer than the viewer: trim it in the timeline",
+                    t.clip
+                )));
+            }
+            let first_at = |f: i64| {
+                let k = p.on_timeline(m, (f, f)).0.0;
+                (k - 2..=k + 2)
+                    .find(|&k| p.clip_frame_at(m, k as f64) >= f)
+                    .unwrap_or(k)
+            };
+            (
+                head.map(|i| first_at(i) - lo),
+                tail.map(|o| first_at(o) - hi).filter(|&n| n != 0),
+            )
         };
-        if timeline_marks(p, c, m) != whole {
-            return Err(Error::invalid(format!(
-                "{} is longer than the viewer: trim it in the timeline",
-                t.clip
-            )));
-        }
-        let first_at = |f: i64| {
-            let k = p.on_timeline(m, (f, f)).0.0;
-            (k - 2..=k + 2)
-                .find(|&k| p.clip_frame_at(m, k as f64) >= f)
-                .unwrap_or(k)
-        };
-        let head = head.map(|i| first_at(i) - lo);
-        let tail = tail.map(|o| first_at(o) - hi).filter(|&n| n != 0);
         let parts: Vec<String> = std::iter::once(t.clip.clone())
             .chain(if alone { Vec::new() } else { p.tied(&t.clip) })
             .collect();
@@ -523,7 +588,15 @@ impl Live {
     pub(super) fn open_timeline_clip(&self) -> Option<&snapshot::TimelineSource> {
         self.source_timeline.as_ref().filter(|t| {
             self.viewer == ViewerMode::SourceClip
-                && self.source_media.as_deref() == Some(t.media.as_str())
+                && match &t.timeline {
+                    Some(id) => {
+                        self.source_media.is_none()
+                            && self.source_compound.is_none()
+                            && self.source_generator.is_none()
+                            && self.source_loaded_timeline.as_deref() == Some(id.as_str())
+                    }
+                    None => self.source_media.as_deref() == Some(t.media.as_str()),
+                }
         })
     }
 
@@ -747,6 +820,59 @@ impl Live {
         let c = p
             .clip(&id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+        let timeline_name = p.timeline().map_or("", |t| t.name.as_str());
+        let name = format!("{} - {timeline_name}", p.clip_name(c).unwrap_or_default());
+        if let Some(tid) = c
+            .compound
+            .as_deref()
+            .filter(|cid| vidcut_core::ops::nested::is_nested(p, cid))
+        {
+            let k = p
+                .compound(tid)
+                .ok_or_else(|| Error::invalid(format!("{id} plays no file")))?;
+            let marks = nested_timeline_marks(p, c, k);
+            let mark_in = marks.mark_in.unwrap_or(0);
+            let lined = vidcut_core::time::rescale(c.source_at(playhead), p.fps(), k.fps);
+            let position = match at {
+                Some(t) => {
+                    let base = vidcut_core::editor::timeline_context(p, tid, Some(lined))
+                        .ok_or_else(|| Error::not_found(format!("no timeline {tid}")))?;
+                    let context = TimeContext {
+                        mark_in: marks.mark_in,
+                        mark_out: marks.mark_out,
+                        ..base
+                    };
+                    context.resolve_from(t, lined)?
+                }
+                None if lined < 0 || lined >= k.frames.max(1) => mark_in,
+                None => lined,
+            };
+            let tid = tid.to_string();
+            self.stash_source_position();
+            self.source_timeline = Some(snapshot::TimelineSource {
+                clip: id,
+                media: String::new(),
+                timeline: Some(tid.clone()),
+                name,
+                marks,
+                position,
+            });
+            self.source_media = None;
+            self.source_generator = None;
+            self.source_compound = None;
+            self.source_loaded_timeline = Some(tid);
+            self.viewer = ViewerMode::SourceClip;
+            self.last_source = ViewerMode::SourceClip;
+            let loaded = self.refresh_source();
+            let shown = self.player.show(SOURCE);
+            let motion = match loaded {
+                Some(m) => Some(m),
+                None => self.seek(SOURCE, position, true).or(shown),
+            };
+            self.sync_loop();
+            self.dirty = true;
+            return Ok(motion);
+        }
         let m = p
             .pooled(&c.media)
             .filter(|_| c.compound.is_none() && !c.is_generator() && c.title.is_none())
@@ -766,13 +892,12 @@ impl Live {
             None if lined < 0 || lined >= p.clip_frames(m) => mark_in,
             None => lined,
         };
-        let timeline = p.timeline().map_or("", |t| t.name.as_str());
         let media = c.media.clone();
-        let name = format!("{} - {timeline}", p.clip_name(c).unwrap_or_default());
         self.stash_source_position();
         self.source_timeline = Some(snapshot::TimelineSource {
             clip: id,
             media: media.clone(),
+            timeline: None,
             name,
             marks,
             position,
@@ -792,6 +917,62 @@ impl Live {
         self.sync_loop();
         self.dirty = true;
         Ok(motion)
+    }
+
+    pub(super) fn swap_timeline_source(&mut self) -> Result<Option<u64>> {
+        let open = self.project.as_ref().ok_or_else(no_project)?;
+        let p = open.project();
+        let src_tid = self
+            .source_loaded_timeline
+            .as_deref()
+            .filter(|_| {
+                self.last_source == ViewerMode::SourceClip
+                    && self.source_media.is_none()
+                    && self.source_compound.is_none()
+                    && self.source_generator.is_none()
+            })
+            .filter(|id| p.find_timeline(id).is_some())
+            .map(str::to_string)
+            .ok_or_else(|| Error::usage("no timeline is loaded in the Source Viewer"))?;
+        let open_tid = p
+            .open_id()
+            .map(str::to_string)
+            .ok_or_else(|| Error::usage("no timeline is open"))?;
+        let src_pos = self.player.position(SOURCE);
+        let tl_pos = self.player.position(TIMELINE);
+        if src_tid == open_tid {
+            self.source_timeline = None;
+            let a = self.seek(TIMELINE, src_pos, false);
+            let b = self.seek(SOURCE, tl_pos, false);
+            self.sync_loop();
+            self.dirty = true;
+            return Ok(match self.viewer {
+                ViewerMode::Timeline => a.or(b),
+                _ => b.or(a),
+            });
+        }
+        self.source_timeline = None;
+        self.playheads.insert(src_tid.clone(), src_pos);
+        self.source_positions
+            .insert(format!("tl:{open_tid}"), tl_pos);
+        self.edit(
+            Envelope::new(Request::TimelineOpen { timeline: src_tid }),
+            Origin::Session,
+        )?;
+        self.source_media = None;
+        self.source_compound = None;
+        self.source_generator = None;
+        self.source_timeline = None;
+        self.source_loaded_timeline = Some(open_tid);
+        let src_loaded = self.refresh_source();
+        let src_seek = self.seek(SOURCE, tl_pos, false);
+        let tl_seek = self.seek(TIMELINE, src_pos, false);
+        self.sync_loop();
+        self.dirty = true;
+        Ok(match self.viewer {
+            ViewerMode::Timeline => tl_seek.or(src_seek).or(src_loaded),
+            _ => src_seek.or(src_loaded).or(tl_seek),
+        })
     }
 
     pub(super) fn viewer_load(
@@ -853,9 +1034,18 @@ impl Live {
                 .ok_or_else(|| Error::not_found("no clip at the playhead to match"))?,
         };
         let source = match_frame::source_of(p, &id, playhead, inner)?;
-        let compound = (self.source_compound.as_deref())
-            .filter(|_| self.last_source == ViewerMode::SourceClip && self.source_media.is_none())
-            .and_then(|k| p.pooled_compound(k));
+        let compound = (self.last_source == ViewerMode::SourceClip && self.source_media.is_none())
+            .then(|| {
+                self.source_compound
+                    .as_deref()
+                    .and_then(|k| p.pooled_compound(k))
+                    .or_else(|| {
+                        self.source_loaded_timeline
+                            .as_deref()
+                            .and_then(|t| p.compound(t))
+                    })
+            })
+            .flatten();
         if let Some(at) = compound.and_then(|k| match_frame::in_compound(p, k, &source)) {
             let shown = self.set_viewer(ViewerMode::SourceClip);
             return Ok(self.seek(SOURCE, at, true).or(shown));
@@ -863,11 +1053,25 @@ impl Live {
         self.show_match(source)
     }
 
+    fn open_source_compound<'a>(&self, p: &'a Project) -> Option<&'a vidcut_core::model::Compound> {
+        self.open_compound()
+            .and_then(|k| p.pooled_compound(k))
+            .or_else(|| {
+                self.open_source_timeline()
+                    .or_else(|| {
+                        self.open_timeline_clip()
+                            .and_then(|t| t.timeline.as_deref())
+                    })
+                    .and_then(|t| p.compound(t))
+            })
+    }
+
     pub(super) fn match_inside(&mut self) -> Result<Option<u64>> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
-        let k = (self.open_compound().and_then(|k| p.pooled_compound(k)))
-            .ok_or_else(|| Error::usage("Match Frame to Source Clip needs a compound clip"))?;
+        let k = self.open_source_compound(p).ok_or_else(|| {
+            Error::usage("Match Frame to Source Clip needs a compound clip or timeline")
+        })?;
         let source = match_frame::inside(p, k, self.player.position(SOURCE))?;
         self.show_match(source)
     }
@@ -875,15 +1079,16 @@ impl Live {
     pub(super) fn show_match(&mut self, source: match_frame::Source) -> Result<Option<u64>> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
-        let held = match &source.compound {
-            Some(k) => p.pooled_compound(k).map(|k| p.compound_sheet(k).marks),
-            None => p.media(&source.media).map(|m| &m.marks),
+        let held = match (&source.compound, &source.timeline) {
+            (Some(k), _) => p.pooled_compound(k).map(|k| p.compound_sheet(k).marks),
+            (None, Some(t)) => p.sheets().find(|(tl, _)| tl.id == *t).map(|(_, s)| s.marks),
+            (None, None) => p.media(&source.media).map(|m| &m.marks),
         };
         if held != Some(&source.marks) {
             let set = Request::MediaMarksSet {
                 media: source.media.clone(),
                 compound: source.compound.clone(),
-                timeline: None,
+                timeline: source.timeline.clone(),
                 part: None,
                 mark_in: source.marks.mark_in.map(TimeSpec::Frames),
                 out: source.marks.mark_out.map(TimeSpec::Frames),
@@ -892,9 +1097,10 @@ impl Live {
             self.edit(Envelope::new(set), Origin::Session)?;
         }
         let at = TimeSpec::Frames(source.frame);
-        match &source.compound {
-            Some(k) => self.load_compound(k, Some(&at)),
-            None => self.load_source(&source.media, Some(&at)),
+        match (&source.compound, &source.timeline) {
+            (Some(k), _) => self.load_compound(k, Some(&at)),
+            (None, Some(t)) => self.load_source_timeline(t, Some(&at)),
+            (None, None) => self.load_source(&source.media, Some(&at)),
         }
     }
 
@@ -903,7 +1109,7 @@ impl Live {
         let p = open.project();
         let after = self.player.position(TIMELINE);
         let at = self.player.position(SOURCE);
-        let found = match self.open_compound().and_then(|k| p.pooled_compound(k)) {
+        let found = match self.open_source_compound(p) {
             Some(k) => match_frame::compound_on_timeline(p, k, at, after)?,
             None => {
                 let media = (self.source_media.clone())
@@ -912,6 +1118,7 @@ impl Live {
                 let source = match_frame::Source {
                     media,
                     compound: None,
+                    timeline: None,
                     frame: at,
                     marks: Marks::default(),
                 };
@@ -969,6 +1176,7 @@ impl Live {
                 && self.source_media.is_none()
                 && self.source_compound.is_none()
                 && self.source_generator.is_none()
+                && self.open_timeline_clip().is_none()
         })
     }
 
@@ -1088,7 +1296,21 @@ impl Live {
                     (None, None, None, Some(g)) => {
                         source_context(p, g.frames, &g.marks, Some(position))
                     }
-                    (None, None, None, None) => return Err(Error::usage("no source clip is open")),
+                    (None, None, None, None) => {
+                        let Some(t) = self.open_timeline_clip() else {
+                            return Err(Error::usage("no source clip is open"));
+                        };
+                        let Some(id) = t.timeline.as_deref() else {
+                            return Err(Error::usage("no source clip is open"));
+                        };
+                        let base = vidcut_core::editor::timeline_context(p, id, Some(position))
+                            .ok_or_else(|| Error::usage("no source timeline is open"))?;
+                        TimeContext {
+                            mark_in: t.marks.mark_in,
+                            mark_out: t.marks.mark_out,
+                            ..base
+                        }
+                    }
                 }
             }
             ViewerMode::MultiSource => {
@@ -1442,7 +1664,10 @@ impl Live {
             _ => None,
         };
         let shown_timeline = match (&self.source_content, p) {
-            (Some(SourceContent::Timeline(id)), Some(p)) => p.find_timeline(id),
+            (
+                Some(SourceContent::Timeline(id) | SourceContent::TimelineNestedClip(id)),
+                Some(p),
+            ) => p.find_timeline(id),
             _ => None,
         };
         let source_rate = match (clip, shown_compound, shown_timeline, p) {
@@ -1500,6 +1725,16 @@ impl Live {
                 source["source_frame"] = json!(position);
                 None
             }
+            Some(SourceContent::TimelineNestedClip(id)) => {
+                source["timeline"] = json!(id);
+                if let Some(t) = &self.source_timeline {
+                    source["clip"] = json!(t.clip);
+                    source["name"] = json!(t.name);
+                    source["marks"] = json!(t.marks);
+                }
+                source["source_frame"] = json!(position);
+                None
+            }
             Some(SourceContent::Timeline(id)) => {
                 source["timeline"] = json!(id);
                 if let (Some(t), Some(p)) = (shown_timeline, p) {
@@ -1519,7 +1754,9 @@ impl Live {
         }
         source["content"] = json!(match &self.source_content {
             Some(SourceContent::Clip(_)) => "source_clip",
-            Some(SourceContent::TimelineClip(_)) => "timeline_clip",
+            Some(SourceContent::TimelineClip(_) | SourceContent::TimelineNestedClip(_)) => {
+                "timeline_clip"
+            }
             Some(SourceContent::Tape) => "source_tape",
             Some(SourceContent::Multi(_)) => "multi_source",
             Some(SourceContent::Generator) => "generator",

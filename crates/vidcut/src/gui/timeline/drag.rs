@@ -499,6 +499,32 @@ impl Workspace {
             self.timeline.snap_flipped = false;
             return true;
         }
+        if released
+            && !d.drag.from_source_clip
+            && self
+                .source_viewer_area
+                .is_some_and(|area| area.contains(pos))
+        {
+            let load = match &d.drag.gesture {
+                Gesture::Compound {
+                    compound,
+                    nested: true,
+                    ..
+                } => Some(json!({ "timeline": compound })),
+                Gesture::Compound {
+                    compound,
+                    nested: false,
+                    ..
+                } => Some(json!({ "compound": compound })),
+                Gesture::Media { media, .. } => Some(json!({ "media": media })),
+                _ => None,
+            };
+            if let Some(params) = load {
+                self.send("viewer.load", params);
+                self.timeline.snap_flipped = false;
+                return true;
+            }
+        }
         if clear_on_release {
             if released {
                 self.timeline.snap_flipped = false;
@@ -884,6 +910,7 @@ impl Workspace {
         }
         if !on_ruler
             && resp.clicked()
+            && self.timeline.options.speed_keyframes
             && let Some((clip, l)) =
                 geometry::speed_label_at(p, rows, &scale, pos).filter(|(_, l)| l.speed > 0.0)
         {
@@ -988,7 +1015,13 @@ impl Workspace {
             } else if let Hit::Clip(id) | Hit::Slip(id) = &what
                 && self.effects_page.page == Page::Edit
                 && p.clip(id).is_some_and(|c| {
-                    c.compound.is_none() && !c.is_generator() && p.pooled(&c.media).is_some()
+                    !c.is_generator()
+                        && c.title.is_none()
+                        && (c
+                            .compound
+                            .as_deref()
+                            .is_some_and(|cid| vidcut_core::ops::nested::is_nested(p, cid))
+                            || (c.compound.is_none() && p.pooled(&c.media).is_some()))
                 })
             {
                 self.send("viewer.load", json!({ "clip": id }));

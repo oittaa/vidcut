@@ -468,6 +468,8 @@ patch_struct! {
         durations: bool,
         /// Display Clip Status.
         status: bool,
+        /// Display Speed Keyframes.
+        speed_keyframes: bool,
         /// How a video clip shows its pictures.
         clip_view: ClipView,
         /// Display Audio Waveforms. Off, the audio tracks of the Edit page are
@@ -850,6 +852,21 @@ impl SourceControls {
     }
 }
 
+/// One source to place in a new timeline (`timeline.new`). Give exactly one of
+/// `media`, `compound` or `timeline`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TimelineSource {
+    /// Media id (`m1`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub media: String,
+    /// A compound clip of the Media Pool, by id or name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compound: Option<String>,
+    /// A timeline of the Media Pool, by id or name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<String>,
+}
+
 patch_struct! {
     /// A new timeline (File > New Timeline).
     pub struct TimelineNew {
@@ -868,6 +885,11 @@ patch_struct! {
         /// Its own settings in the place of the project's: each value given
         /// replaces the project's.
         own: TimelineFormat,
+        /// Sources from the Media Pool to append in order to the new timeline.
+        clips: Vec<TimelineSource>,
+        /// Use each source's marked In and Out when appending `clips`. Default:
+        /// `true`.
+        use_marks: bool,
     }
 
     /// A change to a timeline's settings.
@@ -1048,6 +1070,9 @@ patch_struct! {
         /// Preserve Number Of Nodes, from 0 to 10: an applied grade keeps the
         /// nodes 1 to this number of each clip. Usual: 0.
         preserve_nodes: u8,
+        /// Use labels on still export: include each still's label in exported
+        /// filenames when non-empty. Usual: false.
+        use_labels_on_still_export: bool,
         /// The names that the Version Name dialog offers, ten at most. Each
         /// name loses its spaces at its ends, and an empty name drops out.
         version_names: Vec<String>,

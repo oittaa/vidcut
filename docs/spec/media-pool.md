@@ -144,6 +144,10 @@
   - vidcut reads `scene`, `take` and `comment` from `moov/meta` and WAV `iXML` (`SCENE`, `TAKE`, `NOTE`). `com.apple.proapps.shot` sets `take`, and `com.apple.proapps.take` is ignored.
   - Clip details also show `Camera ID`, `Angle`, `Reel Number`, `Clip Number`, `Sound Roll #`, `Production Name` and camera tags.
   - vidcut does not read Date Created from a file.
+- **Reel Name** (pp. 154–155, 486–488, 4127):
+  - A media item has an optional reel name (`reel`).
+  - vidcut reads `reel` from `moov/meta` (`com.apple.proapps.reel`, `com.apple.quicktime.reel`), FFmpeg stream or container `reel_name` tags, and WAV `iXML` `TAPE`.
+  - The Reel Name row of Clip Info edits it. `media.set` sets `reel` on one or more items, and an empty value clears it. `media.get` shows it.
 - **Input LUT** (p. 3480, and [§13](order-of-operations.md#the-lut-tables)):
   - A media item with pictures has an Input LUT (`input_lut`). Each of its clips on the timeline gets it in place of the Input LUT of the project.
   - The `LUT` submenu of the pool's right-click menu and the LUT section of the Inspector set it. They list the LUTs of the LUT folders ([§13](order-of-operations.md#the-lut-tables)).
@@ -398,13 +402,12 @@
     - On macOS, the upscalers are AI and Classic. AI Fast and AI Slow are off there: exports and the viewer refuse them.
     - AI on macOS is the super-resolution scaler of macOS 26 and later. It takes SDR and HDR pictures up to 1920×1080, the limit of macOS for video.
     - macOS downloads its models only when the user agrees. macOS does not give their size.
-    - AI Slow is the one-step diffusion model FlashVSR+ Turbo, on the GPU. It has no setting.
+    - AI Slow is the one-step diffusion model FlashVSR+ Turbo, on the GPU. It has no setting. It takes SDR and HDR pictures.
     - AI Fast is the video model NanoVSR 5.4M, on the GPU. It has no Noise Reduction and no other setting. It takes SDR and HDR pictures of any size.
     - The weights of AI Slow (7.0 GB) and AI Fast (25 MB) download at their first use. vidcut does not ship them.
     - Classic has a Sharpness of Low, Medium or High, which selects the upscaler.
   - The first time that a change needs an AI upscaler, vidcut asks to download its weights.
   - AI takes the picture in the timeline color space (§13). In an SDR timeline, HDR media is tone-mapped first.
-  - In an HDR timeline, AI Slow refuses HDR media, and the Inspector shows a warning (X16).
   - vidcut refuses a picture when the picture needs enlarging and the upscaler cannot take it.
     - The viewer and an export use one rule and one message. The message names the file and the reason.
     - An export refuses before it starts. The viewer shows the same message over its picture.

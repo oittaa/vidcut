@@ -1,3 +1,4 @@
+use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::Instant;
@@ -160,6 +161,13 @@ fn slots(device: &wgpu::Device) -> wgpu::Buffer {
         SLOTS * SLOT as usize,
         wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     )
+}
+
+pub(crate) struct PendingPair {
+    rx_a: mpsc::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>,
+    rx_b: mpsc::Receiver<std::result::Result<(), wgpu::BufferAsyncError>>,
+    done: Option<wgpu::SubmissionIndex>,
+    size: u64,
 }
 
 impl Gpu {
@@ -629,6 +637,93 @@ impl Gpu {
             size as usize,
             wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         )
+    }
+
+    pub(crate) fn write_parallel(&self, dst: &wgpu::Buffer, offset: u64, data: &[u8]) {
+        let Some(size) = NonZeroU64::new(data.len() as u64) else {
+            return;
+        };
+        if let Some(mut view) = self.queue.write_buffer_with(dst, offset, size) {
+            compute::copy_write_only(data, view.slice(..));
+        } else {
+            self.queue.write_buffer(dst, offset, data);
+        }
+    }
+
+    pub(crate) fn map_pair(
+        &self,
+        a: &wgpu::Buffer,
+        b: &wgpu::Buffer,
+        size: u64,
+        done: Option<wgpu::SubmissionIndex>,
+    ) -> PendingPair {
+        let (tx_a, rx_a) = mpsc::channel();
+        let (tx_b, rx_b) = mpsc::channel();
+        if size > 0 {
+            a.slice(..size).map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx_a.send(r);
+            });
+            b.slice(..size).map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx_b.send(r);
+            });
+        }
+        PendingPair {
+            rx_a,
+            rx_b,
+            done,
+            size,
+        }
+    }
+
+    pub(crate) fn finish_pair(
+        &self,
+        a: &wgpu::Buffer,
+        b: &wgpu::Buffer,
+        pending: PendingPair,
+        read: impl FnOnce(&[u8], &[u8]),
+    ) -> Result<()> {
+        if pending.size == 0 {
+            return Ok(());
+        }
+        if let Err(e) = self
+            .device
+            .poll(wgpu::PollType::Wait {
+                submission_index: pending.done,
+                timeout: None,
+            })
+            .map_err(|e| self.error(e))
+        {
+            a.unmap();
+            b.unmap();
+            return Err(e);
+        }
+        let ra = pending
+            .rx_a
+            .recv()
+            .map_err(|e| self.error(e))
+            .and_then(|r| r.map_err(|e| self.error(e)));
+        let rb = pending
+            .rx_b
+            .recv()
+            .map_err(|e| self.error(e))
+            .and_then(|r| r.map_err(|e| self.error(e)));
+        if let Err(e) = ra.and(rb) {
+            a.unmap();
+            b.unmap();
+            return Err(e);
+        }
+        let slice_a = a.slice(..pending.size);
+        let slice_b = b.slice(..pending.size);
+        let res = match (slice_a.get_mapped_range(), slice_b.get_mapped_range()) {
+            (Ok(da), Ok(db)) => {
+                read(&da, &db);
+                Ok(())
+            }
+            (Err(e), _) | (_, Err(e)) => Err(self.error(e)),
+        };
+        a.unmap();
+        b.unmap();
+        res
     }
 
     pub(crate) fn fetch_with(
