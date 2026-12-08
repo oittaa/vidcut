@@ -23,7 +23,13 @@ pub struct Mixer {
     dragging: HashMap<String, f64>,
     rows: f32,
     pub(super) bus_format: Option<super::bus_format::BusFormat>,
+    pub(super) bus_assign: Option<super::bus_assign::BusAssign>,
+    pub(super) bus_sends: super::bus_sends::BusSendsUi,
+    pub(super) pending_sends: Option<(String, Vec<String>)>,
+    pub(super) selected: Vec<String>,
+    last_selected: Option<String>,
     pub(super) copied: Option<super::inserts::Copied>,
+    pub(super) copied_effect: Option<super::inserts::CopiedEffect>,
     pub(super) menu: Option<(String, usize)>,
 }
 
@@ -507,9 +513,43 @@ impl Workspace {
                     o.save();
                     ui.close();
                 }
+                let can_bus = p.compound_path.is_empty();
+                ui.separator();
+                if ui
+                    .add_enabled(can_bus, egui::Button::new("Bus Format…"))
+                    .clicked()
+                {
+                    self.open_bus_format();
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(can_bus, egui::Button::new("Bus Assign…"))
+                    .clicked()
+                {
+                    let _ = self.open_bus_assign();
+                    ui.close();
+                }
             });
         });
         ui.separator();
+        let mut order: Vec<String> = p
+            .tracks
+            .iter()
+            .filter(|t| t.has_sound())
+            .map(|t| t.id.clone())
+            .collect();
+        if p.compound_path.is_empty() {
+            order.extend(p.buses().iter().map(Bus::id));
+        }
+        self.mixer.selected.retain(|id| order.contains(id));
+        if self
+            .mixer
+            .last_selected
+            .as_ref()
+            .is_some_and(|id| !order.contains(id))
+        {
+            self.mixer.last_selected = None;
+        }
         let meters = self.timeline_levels();
         egui::ScrollArea::both().show(ui, |ui| {
             let s = &ui.spacing().scroll;
@@ -527,12 +567,12 @@ impl Workspace {
                         .find(|(id, _)| id == &t.id)
                         .map(|l| l.1.clone())
                         .unwrap_or_else(|| vec![0.0; project_channels(&p)]);
-                    rows = rows.max(self.strip(ui, &p, t, &level, line));
+                    rows = rows.max(self.strip(ui, &p, t, &level, line, &order));
                     ui.separator();
                 }
                 if p.compound_path.is_empty() {
                     for i in 0..p.buses().len() {
-                        rows = rows.max(self.bus_strip(ui, &p, i, line));
+                        rows = rows.max(self.bus_strip(ui, &p, i, line, &order));
                         ui.separator();
                     }
                     for v in p.vcas() {
@@ -564,6 +604,7 @@ impl Workspace {
         t: &Track,
         level: &[f32],
         line: f32,
+        order: &[String],
     ) -> f32 {
         let n = level.len().max(1);
         let vca = p.vca_level(t.vca.as_deref());
@@ -586,9 +627,23 @@ impl Workspace {
         ui.vertical(|ui| {
             ui.set_width(meter_column_width(n) + STRIP_SPARE_W);
             let name = t.name.clone().unwrap_or_else(|| t.id.clone());
-            let header = egui::Label::new(RichText::new(name).strong()).sense(egui::Sense::click());
+            let selected = self.mixer.selected.contains(&t.id);
+            let header =
+                egui::Button::selectable(selected, RichText::new(&name).strong()).truncate();
             ui.horizontal(|ui| {
-                ui.add(header).context_menu(|ui| self.strip_menu(ui, t));
+                let r = ui.add(header).on_hover_text(&name);
+                if r.clicked() {
+                    let mods = ui.input(|i| i.modifiers);
+                    select_strip(
+                        &mut self.mixer.selected,
+                        &mut self.mixer.last_selected,
+                        order,
+                        &t.id,
+                        mods.command,
+                        mods.shift,
+                    );
+                }
+                r.context_menu(|ui| self.strip_menu(ui, t));
                 if p.automation_on() && p.compound_path.is_empty() {
                     let arm = RichText::new("Arm").small();
                     if ui.selectable_label(t.automation_armed, arm).clicked() {
@@ -785,19 +840,36 @@ impl Workspace {
         (value, r.rect, None)
     }
 
-    fn bus_strip(&mut self, ui: &mut egui::Ui, p: &Project, i: usize, line: f32) -> f32 {
+    fn bus_strip(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        i: usize,
+        line: f32,
+        order: &[String],
+    ) -> f32 {
         let buses = p.buses();
         let b = &buses[i];
         let id = b.id();
         let vca = p.vca_level(b.vca.as_deref());
         ui.vertical(|ui| {
             ui.set_width(BUS_STRIP_W);
-            let header = egui::Label::new(RichText::new(&b.name).strong())
-                .truncate()
-                .sense(egui::Sense::click());
-            ui.add(header)
-                .on_hover_text(&b.name)
-                .context_menu(|ui| self.bus_strip_menu(ui, b));
+            let selected = self.mixer.selected.contains(&id);
+            let header =
+                egui::Button::selectable(selected, RichText::new(&b.name).strong()).truncate();
+            let r = ui.add(header).on_hover_text(&b.name);
+            if r.clicked() {
+                let mods = ui.input(|i| i.modifiers);
+                select_strip(
+                    &mut self.mixer.selected,
+                    &mut self.mixer.last_selected,
+                    order,
+                    &id,
+                    mods.command,
+                    mods.shift,
+                );
+            }
+            r.context_menu(|ui| self.bus_strip_menu(ui, b));
             let (number, _) = ui.allocate_exact_size(
                 vec2(
                     ui.available_width(),
@@ -944,6 +1016,11 @@ impl Workspace {
                         chosen = Some(toggled(outputs, &id, on));
                     }
                 }
+                ui.separator();
+                if ui.button("Bus Assign…").clicked() {
+                    let _ = self.open_bus_assign();
+                    ui.close();
+                }
             })
             .response
             .on_hover_text("Bus Outputs");
@@ -959,6 +1036,7 @@ impl Workspace {
         }
         let buses = p.buses();
         let mut asked: Option<(&str, serde_json::Value)> = None;
+        let mut open_sends = false;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.label(dim("Sends"));
@@ -966,33 +1044,97 @@ impl Workspace {
                 let name = Bus::position(&buses, &s.bus).map_or("", |k| buses[k].name.as_str());
                 let text = RichText::new(name).small();
                 let text = if s.heard() { text } else { text.weak() };
+                let btn = ui
+                    .small_button(text)
+                    .on_hover_text(format!("{name} {}", send_text(s.level_db)));
+                if btn.clicked() || btn.double_clicked() {
+                    open_sends = true;
+                }
+                btn.context_menu(|ui| {
+                    if let Some(a) = self.send_menu(ui, &buses, t, s, &mut open_sends) {
+                        asked = Some(a);
+                    }
+                });
                 let stays = egui::containers::menu::MenuConfig::new()
                     .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-                let (button, _) = egui::containers::menu::MenuButton::new(text)
+                let caret = RichText::new(egui_phosphor::regular::CARET_DOWN).small();
+                let (menu_btn, _) = egui::containers::menu::MenuButton::new(caret)
                     .config(stays)
                     .ui(ui, |ui| {
-                        if let Some(a) = self.send_menu(ui, t, s) {
+                        if let Some(a) = self.send_menu(ui, &buses, t, s, &mut open_sends) {
                             asked = Some(a);
                         }
                     });
-                button.on_hover_text(format!("{name} {}", send_text(s.level_db)));
+                menu_btn.on_hover_text("Bus Send Options");
             }
             if t.sends.len() < SENDS_MOST {
-                ui.menu_button(egui_phosphor::regular::PLUS, |ui| {
-                    for b in buses.iter() {
-                        let id = b.id();
-                        let taken = t.outputs.contains(&id) || t.sends.iter().any(|s| s.bus == id);
-                        let pick = egui::Button::new(format!("{id} {}", b.name));
-                        if ui.add_enabled(!taken, pick).clicked() {
-                            asked = Some(("send.add", json!({ "track": t.id, "bus": id })));
-                            ui.close();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Bus Sends");
+                let room = SENDS_MOST.saturating_sub(t.sends.len());
+                let stays = egui::containers::menu::MenuConfig::new()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                let (plus, inner) =
+                    egui::containers::menu::MenuButton::new(egui_phosphor::regular::PLUS)
+                        .config(stays)
+                        .ui(ui, |ui| {
+                            let ctrl = ui.input(|i| i.modifiers.command);
+                            let mut pending = match &mut self.mixer.pending_sends {
+                                Some((tid, list)) if *tid == t.id => std::mem::take(list),
+                                _ => Vec::new(),
+                            };
+                            pending.retain(|id| {
+                                !t.outputs.contains(id) && !t.sends.iter().any(|s| s.bus == *id)
+                            });
+                            for b in buses.iter() {
+                                let id = b.id();
+                                let taken =
+                                    t.outputs.contains(&id) || t.sends.iter().any(|s| s.bus == id);
+                                let ticked = pending.contains(&id);
+                                let can = !taken && (ticked || pending.len() < room);
+                                let prefix = if ticked {
+                                    egui_phosphor::regular::CHECK
+                                } else {
+                                    "   "
+                                };
+                                let label = format!("{prefix} {id} {}", b.name);
+                                if ui.add_enabled(can, egui::Button::new(label)).clicked()
+                                    && let Some(chosen) = super::bus_sends::pending_send_click(
+                                        &mut pending,
+                                        &id,
+                                        ctrl,
+                                        room,
+                                    )
+                                {
+                                    asked = super::bus_sends::send_add_commands(&t.id, &chosen);
+                                    ui.close();
+                                }
+                            }
+                            if pending.is_empty() {
+                                if self
+                                    .mixer
+                                    .pending_sends
+                                    .as_ref()
+                                    .is_some_and(|(tid, _)| *tid == t.id)
+                                {
+                                    self.mixer.pending_sends = None;
+                                }
+                            } else {
+                                self.mixer.pending_sends = Some((t.id.clone(), pending));
+                            }
+                        });
+                plus.on_hover_text("Bus Sends");
+                if inner.is_none()
+                    && self
+                        .mixer
+                        .pending_sends
+                        .as_ref()
+                        .is_some_and(|(tid, _)| *tid == t.id)
+                {
+                    self.mixer.pending_sends = None;
+                }
             }
         });
+        if open_sends {
+            let _ = self.open_bus_sends(&t.id);
+        }
         if let Some((method, params)) = asked {
             self.send(method, params);
         }
@@ -1001,8 +1143,10 @@ impl Workspace {
     fn send_menu(
         &mut self,
         ui: &mut egui::Ui,
+        buses: &[Bus],
         t: &Track,
         s: &BusSend,
+        open_sends: &mut bool,
     ) -> Option<(&'static str, serde_json::Value)> {
         let mut params = json!({ "track": t.id, "bus": s.bus });
         let mut changed = |key: &str, value: serde_json::Value| {
@@ -1042,9 +1186,22 @@ impl Workspace {
             asked = changed("pan", json!(v.round()));
         }
         ui.separator();
+        if ui.button("Bus Sends…").clicked() {
+            *open_sends = true;
+            ui.close();
+        }
         if ui.button("Remove Bus Send").clicked() {
             ui.close();
             asked = Some(("send.remove", json!({ "track": t.id, "bus": s.bus })));
+        }
+        ui.separator();
+        for (label, current) in super::bus_sends::send_menu_bus_rows(buses, &s.bus) {
+            let prefix = if current {
+                egui_phosphor::regular::CHECK
+            } else {
+                "   "
+            };
+            ui.add_enabled(false, egui::Button::new(format!("{prefix} {label}")));
         }
         asked
     }
@@ -1215,7 +1372,7 @@ struct Field {
     typed: fn(&str) -> Option<f64>,
 }
 
-fn send_text(db: f64) -> String {
+pub(super) fn send_text(db: f64) -> String {
     if vidcut_core::validate::fader_silent(db) {
         "-inf".into()
     } else {
@@ -1223,12 +1380,51 @@ fn send_text(db: f64) -> String {
     }
 }
 
-fn send_level(text: &str) -> Option<f64> {
+pub(super) fn send_level(text: &str) -> Option<f64> {
     let text = text.trim();
     if text.eq_ignore_ascii_case("-inf") {
         return Some(*vidcut_core::validate::FADER.start());
     }
     text.trim_end_matches("dB").trim().parse().ok()
+}
+
+pub(super) fn select_strip(
+    selected: &mut Vec<String>,
+    last: &mut Option<String>,
+    order: &[String],
+    id: &str,
+    ctrl: bool,
+    shift: bool,
+) {
+    if shift
+        && let Some(anchor) = last.as_deref()
+        && let (Some(a), Some(b)) = (
+            order.iter().position(|x| x == anchor),
+            order.iter().position(|x| x == id),
+        )
+    {
+        let (lo, hi) = (a.min(b), a.max(b));
+        if !ctrl {
+            selected.clear();
+        }
+        for item in &order[lo..=hi] {
+            if !selected.contains(item) {
+                selected.push(item.clone());
+            }
+        }
+        return;
+    }
+    if ctrl {
+        if let Some(pos) = selected.iter().position(|x| x == id) {
+            selected.remove(pos);
+        } else {
+            selected.push(id.to_string());
+        }
+    } else {
+        selected.clear();
+        selected.push(id.to_string());
+    }
+    *last = Some(id.to_string());
 }
 
 fn toggled(outputs: &[String], id: &str, on: bool) -> Vec<String> {
@@ -1354,5 +1550,25 @@ mod tests {
         let left = held_level(Some((0.9, 0.2)), 0.1);
         let right = held_level(Some((0.2, 0.2)), 0.4);
         assert_eq!((left, right), (0.9, 0.4));
+    }
+
+    #[test]
+    fn select_strip_handles_click_ctrl_toggle_and_shift_range() {
+        let order: Vec<String> = ["A1", "A2", "A3", "B1", "B2"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let mut selected = Vec::new();
+        let mut last = None;
+        select_strip(&mut selected, &mut last, &order, "A1", false, false);
+        assert_eq!(selected, vec!["A1"]);
+        select_strip(&mut selected, &mut last, &order, "A3", false, true);
+        assert_eq!(selected, vec!["A1", "A2", "A3"]);
+        select_strip(&mut selected, &mut last, &order, "A2", true, false);
+        assert_eq!(selected, vec!["A1", "A3"]);
+        select_strip(&mut selected, &mut last, &order, "B1", true, false);
+        assert_eq!(selected, vec!["A1", "A3", "B1"]);
+        select_strip(&mut selected, &mut last, &order, "B2", false, false);
+        assert_eq!(selected, vec!["B2"]);
     }
 }

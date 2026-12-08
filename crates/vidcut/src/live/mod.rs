@@ -108,6 +108,7 @@ pub enum GuiChange {
     Equalizer(String),
     Dynamics(String),
     PathSettings(String),
+    BusSends(String),
     Pan(String),
     Leveler(String),
     Insert(String, usize, Option<bool>),
@@ -4241,6 +4242,14 @@ impl Live {
                 None => Step::Now(Err(Error::usage("give the track of Path Settings"))),
             },
             Request::GuiShow {
+                panel: GuiPanel::BusSends,
+                track,
+                ..
+            } => match track {
+                Some(t) => self.gui_change(vec![GuiChange::BusSends(t)], |s| json!(s)),
+                None => Step::Now(Err(Error::usage("give the track of Bus Sends"))),
+            },
+            Request::GuiShow {
                 panel: GuiPanel::Pan,
                 track,
                 ..
@@ -6115,6 +6124,7 @@ impl Live {
             lead: 0,
             name: String::new(),
             colors,
+            output_colors: None,
             output_lut: None,
             timeline_grade: None,
             fields: false,

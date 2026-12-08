@@ -518,6 +518,7 @@ mod tests {
             lead: 0,
             name: "keys".into(),
             colors: vidcut_core::model::TimelineSpace::Sdr,
+            output_colors: None,
             output_lut: None,
             timeline_grade: None,
             fields: false,

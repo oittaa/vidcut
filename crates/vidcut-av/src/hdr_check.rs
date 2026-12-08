@@ -1569,6 +1569,8 @@ fn check_float_clips(dir: &Path) -> Result<()> {
         full_range: true,
         hdr: None,
         wide_gamut: false,
+        primaries: crate::color::Primaries::Bt709,
+        gamma26: false,
     });
     let mul3 = |m: [[f64; 3]; 3], c: [f64; 3]| -> [f64; 3] {
         [

@@ -633,10 +633,12 @@
   - The four menus are Use timeline by default.
   - Use timeline is the timeline color space of the project (D50):
     - SDR: Rec.709 and Gamma 2.4.
+    - P3-D65: P3-D65 and Gamma 2.6. P3-D65 Gamma 2.4: P3-D65 and Gamma 2.4.
+    - P3-DCI: P3-DCI and Gamma 2.6. P3-D60: P3-D60 and Gamma 2.6.
+    - Rec.2020 SDR: Rec.2020 and Gamma 2.4.
     - HDR PQ: Rec.2100 and Rec.2100 ST2084. HDR HLG: Rec.2100 and Rec.2100 HLG.
     - DaVinci Wide Gamut: DaVinci Wide Gamut and DaVinci Intermediate.
     - The output takes the same rule.
-    - vidcut has no Rec.2020 Gamma 2.4 timeline.
   - Tone Mapping Method has all six methods above, and its default is DaVinci.
     - Clip has Use Custom Max. Output and Max. Output.
     - Luminance Mapping, DaVinci and Saturation Preserving have the two Use Custom Max. boxes, Max. Input, Max. Output and Adaptation.

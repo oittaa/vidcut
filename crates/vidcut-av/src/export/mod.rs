@@ -245,7 +245,8 @@ pub fn bypass_plan(
     subs: &Subtitles,
 ) -> Option<BypassNote> {
     let v = settings.video.as_ref().filter(|v| v.bypass_reencode)?;
-    let enc = encode::resolve_video(v, available).ok()?;
+    let mut enc = encode::resolve_video(v, available).ok()?;
+    enc.output_space = plan.output_space(enc.hdr);
     let id = encoder::find_by_name(&enc.name)?.id();
     let timeline = (plan.width, plan.height);
     let sizes = (v.drawn_size(timeline), v.written_size(timeline));
@@ -365,7 +366,7 @@ pub fn choose_metadata(
     if plan.changes_light() {
         return Some(metadata::choose_graded(v));
     }
-    let sdr = plan.colors.is_sdr();
+    let sdr = plan.colors.is_sdr_range();
     Some(metadata::choose(
         v,
         &plan.video,
@@ -389,9 +390,10 @@ pub fn output_light(
     let Some(v) = settings.video.as_ref() else {
         return Ok(None);
     };
-    let Ok(enc) = encode::resolve_video(v, available) else {
+    let Ok(mut enc) = encode::resolve_video(v, available) else {
         return Ok(None);
     };
+    enc.output_space = plan.output_space(enc.hdr);
     let timeline = (plan.width, plan.height);
     let sizes = (v.drawn_size(timeline), v.written_size(timeline));
     let mut frames = frames_of(plan, &enc, enc.pixel, sizes, burned(subs), decoder)?
@@ -447,7 +449,7 @@ fn frames_of(
         drawn.0,
         drawn.1,
         pixel,
-        vidcut_core::model::TimelineSpace::from_hdr(enc.hdr),
+        enc.output_space,
     )
     .written_at(written)
     .in_frame((plan.width, plan.height))
@@ -503,11 +505,12 @@ pub fn choose_color(
 ) -> Option<ColorChoice> {
     let v = settings.video.as_ref()?;
     let share = color::picture_share(&plan.video, kind);
-    Some(color::choose(
+    Some(color::choose_output(
         v,
         &share,
         encode::abilities(v, available),
         plan.colors,
+        plan.output_colors,
     ))
 }
 
@@ -1680,7 +1683,7 @@ fn encode(
             let mut opened = None;
             let mut pass_files = None;
             for candidate in encode::video_encoders(v, available) {
-                let enc = match candidate {
+                let mut enc = match candidate {
                     Ok(enc) => enc,
                     Err(e) => {
                         crate::progress::note(Note::Tried(tried(None, &e)));
@@ -1688,6 +1691,7 @@ fn encode(
                         continue;
                     }
                 };
+                enc.output_space = plan.output_space(enc.hdr);
                 let stats = match enc.passes {
                     encode::Passes::TwoRuns { .. } => {
                         let files = PassFiles::new(output)?;
@@ -2435,7 +2439,7 @@ fn open_more(
     let mut failed: Vec<(Option<String>, Error)> = Vec::new();
     let mut opened = None;
     for candidate in encode::video_encoders(v, available) {
-        let enc = match candidate {
+        let mut enc = match candidate {
             Ok(enc) if enc.passes.runs() == 2 => {
                 let e = Error::Invalid("a more output runs in one pass".into());
                 failed.push((Some(enc.name.clone()), e));
@@ -2447,6 +2451,7 @@ fn open_more(
                 continue;
             }
         };
+        enc.output_space = plan.output_space(enc.hdr);
         if let Some((device, frames)) = gpu_output(&enc, w, h)
             && let Ok(o) = encode::open_video(
                 &enc,
@@ -2500,7 +2505,7 @@ fn open_more(
     };
     let out = video::MoreOut {
         pixel,
-        target: vidcut_core::model::TimelineSpace::from_hdr(enc.hdr),
+        target: enc.output_space,
         written: ((w, h) != drawn).then_some((w, h)),
         alpha: v.alpha.then_some(v.alpha_mode),
         handoff,
@@ -2586,7 +2591,7 @@ fn plan_copies(
         Some("the timeline has a grade")
     } else if enc.dynamic.hdr10plus || enc.dynamic.dolby_vision {
         Some("the output gets HDR10+ or Dolby Vision metadata")
-    } else if plan.colors != vidcut_core::model::TimelineSpace::from_hdr(enc.hdr) {
+    } else if plan.colors != enc.output_space {
         Some("the timeline colors are not those of the output")
     } else if drawn != written || written != (plan.width, plan.height) {
         Some("the output size is not the timeline size")
@@ -2606,7 +2611,7 @@ fn plan_copies(
         profile: enc.chosen.profile.as_deref(),
         pixel: enc.pixel,
         size: written,
-        hdr: enc.hdr,
+        colors: enc.output_space,
         alpha: v.alpha.then_some(v.alpha_mode),
     };
     let (copying, refused) = bypass::Copying::new(plan, &out, burned);
@@ -2780,5 +2785,85 @@ mod tests {
         let second = dir.path().join("clip_o0.00000001.exr");
         let meta = ::exr::meta::MetaData::read_from_file(&second, false).unwrap();
         assert!(meta.headers[0].shared_attributes.time_code.is_none());
+    }
+
+    #[test]
+    fn choose_metadata_ignores_hdr_source_meta_on_sdr_range_timelines() {
+        use vidcut_core::export::{HdrMetadata, HdrMode};
+        use vidcut_core::model::{Hdr, TimelineSpace};
+        use vidcut_core::render::VideoPiece;
+
+        let mut settings = cpu_settings(Container::Mp4, VideoCodec::Hevc);
+        let v = settings.video.as_mut().unwrap();
+        v.hdr = HdrMode::Pq;
+        v.hdr_metadata = HdrMetadata::Auto;
+        let hdr_meta = PieceMeta {
+            hdr: Some(Hdr::Pq),
+            hdr10plus: true,
+            ..PieceMeta::default()
+        };
+        let make_plan = |colors: TimelineSpace| RenderPlan {
+            fps: Rational::new(24, 1).unwrap(),
+            width: 1920,
+            height: 1080,
+            sample_rate: 48000,
+            channels: 2,
+            frames: 24,
+            video: vec![VideoPiece::Source {
+                media: "m1".into(),
+                path: PathBuf::from("/media/hdr.mp4"),
+                origin: 0.0,
+                source_frame: 0,
+                phase: 0.0,
+                per_frame: Rational::one(),
+                frames: 24,
+                image: None,
+                pace: Default::default(),
+                color_space: Default::default(),
+                alpha_mode: Default::default(),
+                upscale: Default::default(),
+                retime: Default::default(),
+                placed: Vec::new(),
+                cache: Default::default(),
+                excluded: false,
+                made: None,
+                input_lut: None,
+                camera_raw: None,
+            }],
+            audio: Vec::new(),
+            ducking: Vec::new(),
+            strips: Vec::new(),
+            buses: Vec::new(),
+            bus: 0,
+            range: (0, 24),
+            lead: 0,
+            name: "tl".into(),
+            colors,
+            output_colors: Some(TimelineSpace::Pq),
+            output_lut: None,
+            timeline_grade: None,
+            fields: false,
+        };
+        for space in [
+            TimelineSpace::Sdr,
+            TimelineSpace::P3D65,
+            TimelineSpace::P3D65Gamma24,
+            TimelineSpace::P3Dci,
+            TimelineSpace::P3D60,
+            TimelineSpace::Rec2020,
+        ] {
+            let plan = make_plan(space);
+            let mut called = false;
+            let choice = choose_metadata(&plan, &settings, |_| {
+                called = true;
+                hdr_meta
+            })
+            .unwrap();
+            assert!(!called, "{space:?} should not inspect HDR source meta");
+            assert_eq!(choice.mode, HdrMetadata::Static, "{space:?}");
+        }
+        let pq_choice =
+            choose_metadata(&make_plan(TimelineSpace::Pq), &settings, |_| hdr_meta).unwrap();
+        assert_eq!(pq_choice.mode, HdrMetadata::Hdr10plus);
     }
 }
