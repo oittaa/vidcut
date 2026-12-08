@@ -3,75 +3,75 @@
 - Display Individual Audio Channels in the clip menu of the timeline.
 - Convert to Linked Group for a stereo track.
 - Range mode and sample editing.
-- Audio track layers: measure Fit to Fill and Append in the layered mode.
+- Audio track layers: measure Fit to Fill and Append in the layered mode. (Resolve GUI)
 - Audio page: Place on Top, Replace and Ripple Overwrite are not available there. vidcut still does them from the keys and the Media tab.
-- Audio track layers: measure a paste in each mode, with the layers shown and with the layers hidden, on more timelines.
-- Audio track layers: measure a nudge onto the next clip on the Edit page, on more timelines.
-- Audio track layers: measure Replace, Ripple Overwrite and a ripple delete of a selected clip, with clips above. Also a ripple delete that moves a clip above before the start.
+- Audio track layers: measure a paste in each mode, with the layers shown and with the layers hidden, on more timelines. (Resolve GUI)
+- Audio track layers: measure a nudge onto the next clip on the Edit page, on more timelines. (Resolve GUI)
+- Audio track layers: measure Replace, Ripple Overwrite and a ripple delete of a selected clip, with clips above. Also a ripple delete that moves a clip above before the start. (Resolve GUI)
 - Audio track layers: open a compound clip that is on an upper layer.
-- Audio track layers: measure which pieces keep their link after Flatten, on more timelines.
+- Audio track layers: measure which pieces keep their link after Flatten, on more timelines. (Resolve GUI)
 - Audio track layers: the Inspector of a clip on an upper layer, and the lock hatching of a track that shows its layers.
 - Paste on the Audio page: the clips go in at the playhead, plus their distance from the playhead at the copy.
 - Effect inserts: the other effects of the "+" menu.
 - The Inspector of an audio track, with the Dialogue Leveler of the track.
 - One Bus Send shared across several buses (as one "Bus 3 + Bus 4" block in Bus Sends).
 - The Bus Sends of a bus, with -3 dB a channel from a Stereo bus to a Mono bus.
-- Measure the LFE of the sends of a 5.1 and a 7.1 track on two more timelines. Then send it as measured.
-- Measure the clip pan of a Stereo track on a send and an output to a Mono bus, on two more timelines.
-- Measure the LFE of a Pre send of a 5.1 track while another track is soloed, on two more timelines.
-- Measure an output to a bus that the track sends to. vidcut refuses it.
+- Measure the LFE of the sends of a 5.1 and a 7.1 track on two more timelines. Then send it as measured. (Resolve GUI)
+- Measure the clip pan of a Stereo track on a send and an output to a Mono bus, on two more timelines. (Resolve GUI)
+- Measure the LFE of a Pre send of a 5.1 track while another track is soloed, on two more timelines. (Resolve GUI)
+- Measure an output to a bus that the track sends to. vidcut refuses it. (Resolve GUI)
 - The VCA Assign window, a timeline track for each VCA, and VCA automation.
 - Alt and Ctrl+Alt in the VCA menu of the Mixer: the selected strips, and all strips.
 - VCA Assign in the VCA menu of a strip, and the VCA item of the Mixer options menu.
-- Measure a VCA solo with a bus on the VCA, and a click on the M of a member while its VCA is muted.
-- Measure a member that leaves a VCA with a sum above +10, and the field of a nested VCA.
-- Measure a move to another VCA from a VCA that is not at 0, and the VCA box of a strip on no VCA.
-- Measure the bus limits of Resolve 21.2.1: 256 buses, 2048 channels and the messages at a limit.
+- Measure a VCA solo with a bus on the VCA, and a click on the M of a member while its VCA is muted. (Resolve GUI)
+- Measure a member that leaves a VCA with a sum above +10, and the field of a nested VCA. (Resolve GUI)
+- Measure a move to another VCA from a VCA that is not at 0, and the VCA box of a strip on no VCA. (Resolve GUI)
+- Measure the bus limits of Resolve 21.2.1: 256 buses, 2048 channels and the messages at a limit. (Resolve GUI)
 - The pan grid of a 5.1 and a 7.1 bus in the Mixer. vidcut shows the bar of a Stereo pan.
-- Measure the pan of a Mono track into an LCR, an LRC, an LRCS and an LCRS bus.
-- Measure the pan of an Adaptive track on a bus.
+- Measure the pan of a Mono track into an LCR, an LRC, an LRCS and an LCRS bus. (Resolve GUI)
+- Measure the pan of an Adaptive track on a bus. (Resolve GUI)
 - All the channels of an Adaptive track of more than 24 channels. A track holds 24 now: the speakers of 22.2.
-- Find why 3 timelines, `bus-g9` to `bus-g11`, put channel 4 of an Adaptive 4 track on the C of Bus 2.
-- Find why one render split channels 5 and 6 of an Adaptive 6 track on Bus 2.
+- Find why 3 timelines, `bus-g9` to `bus-g11`, put channel 4 of an Adaptive 4 track on the C of Bus 2. (Resolve GUI)
+- Find why one render split channels 5 and 6 of an Adaptive 6 track on Bus 2. (Resolve GUI)
 - Timeline Track and All Timeline Tracks as an Output Track.
 - Count the layers of buses that output to buses: six at most.
 - An Output Track of a bus of three or four channels: the layout and the channel order of the bus.
 - Ls and Rs into the S of an LRCS and an LCRS bus.
-- Measure more pairs of buses: Stereo to 7.1, and the formats other than Mono, Stereo, 5.1 and 7.1.
+- Measure more pairs of buses: Stereo to 7.1, and the formats other than Mono, Stereo, 5.1 and 7.1. (Resolve GUI)
 - Two or more Output Tracks in one WAV stream, one track after the other.
 - Render one track per channel, and MXF OP-Atom and MXF OP1A exports.
 - The Channels field of Individual Clips in place of the Output Tracks.
-- The Output Tracks of the Export page after a switch of the timeline. Measure why one row kept Bus 2 and others became Bus 1.
-- Measure Make Up with each module off on two more timelines. vidcut applies it.
+- The Output Tracks of the Export page after a switch of the timeline. Measure why one row kept Bus 2 and others became Bus 1. (Resolve GUI)
+- Measure Make Up with each module off on two more timelines. vidcut applies it. (Resolve GUI)
 - Listen of the Sidechain: the bus Listen, the Bus Send of the track and the monitor source Sidechain. The render does not change.
 - The Sidechain of a track inside a compound clip. vidcut turns it off.
-- Automation recording: measure where Event ends its hold, the length of the Return ramp, and the end of the Snap glide on a moving line.
-- Automation recording: measure Trim on a strip that is not armed, the Mute in Trim, and On Stop in Trim.
-- Automation recording: measure the defaults of the Mode, Touch and On Stop, and whether the project or the user keeps them.
-- Automation recording: measure how many keyframes a pass writes on a slow move.
+- Automation recording: measure where Event ends its hold, the length of the Return ramp, and the end of the Snap glide on a moving line. (Resolve GUI)
+- Automation recording: measure Trim on a strip that is not armed, the Mute in Trim, and On Stop in Trim. (Resolve GUI)
+- Automation recording: measure the defaults of the Mode, Touch and On Stop, and whether the project or the user keeps them. (Resolve GUI)
+- Automation recording: measure how many keyframes a pass writes on a slow move. (Resolve GUI)
 - Automation recording: the arm button in the track header.
 - Automation recording: hear the pan, a fader move over a silent old line, and an unmute over mute points, during a pass.
 - Focus mode and Range mode on the Audio page. A range selection sets the In and Out marks.
-- Measure the range trim and the Pencil: where the bounding keyframes go, and which keyframes a drawn line makes and removes.
+- Measure the range trim and the Pencil: where the bounding keyframes go, and which keyframes a drawn line makes and removes. (Resolve GUI)
 - Automation: Preview, Active Range and the Mix List. All Read, Punch In, Punch Out, Fill Range, Glide Range and Join Mix of the Automation menu.
 - Automation: a step at each edge of a paste and a trim, with two points at one time. vidcut ramps over one frame there.
 - Automation: a cut and a delete of the Range Selection tool with Follows Edit on. They keep the line up to the In and hold the value at the Out.
-- Automation: measure Erase of the Automation menu on a range, on two more timelines. On one timeline, it changed nothing.
-- Automation: measure the drag of the whole line after Ctrl+A on two more timelines.
-- Automation: measure Ctrl+X on a range of a track with fader and pan points: which points it removes.
-- Measure whether Resolve keeps the Automation Follows Edit setting for each project or for each user.
+- Automation: measure Erase of the Automation menu on a range, on two more timelines. On one timeline, it changed nothing. (Resolve GUI)
+- Automation: measure the drag of the whole line after Ctrl+A on two more timelines. (Resolve GUI)
+- Automation: measure Ctrl+X on a range of a track with fader and pan points: which points it removes. (Resolve GUI)
+- Measure whether Resolve keeps the Automation Follows Edit setting for each project or for each user. (Resolve GUI)
 - Automation: the sends, the Dynamics, the EQ, the effects, the buses and the VCAs, with their Enables.
 - Automation: a right-click on a control of the Mixer picks the control of the row.
 - Automation: points between two frames.
 - Automation: the ducking by level of a source hears the fader and mute automation of the source.
 - Automation: the tracks of a compound clip.
-- Automation: measure the value of a keyframe from Alt+click near -20 dB. It rendered 0.6 to 0.8 dB under the line.
-- Automation: find the scale of the row for a drag of the line, and follow it. A drag of 40 px takes -20.1 to -33.1 dB. The vidcut fader scale gives -31.4.
-- Automation: check the fader ramps on the scale of the row.
-- Automation: find which value the tooltip shows during a drag of the line, and follow it. It showed the new value of an end keyframe, not of the line under the pointer.
-- Automation: measure the button of a new timeline, whether the button is an undo step, and F4.
-- Measure the clip pan into a 7.1 bus, and a clip pan plus a track pan past 100.
-- Measure a side of a 7.1 track into a 5.1 bus at more pans. Resolve gives 0.1 dB more on the near side.
+- Automation: measure the value of a keyframe from Alt+click near -20 dB. It rendered 0.6 to 0.8 dB under the line. (Resolve GUI)
+- Automation: find the scale of the row for a drag of the line, and follow it. A drag of 40 px takes -20.1 to -33.1 dB. The vidcut fader scale gives -31.4. (Resolve GUI)
+- Automation: check the fader ramps on the scale of the row. (Resolve GUI)
+- Automation: find which value the tooltip shows during a drag of the line, and follow it. It showed the new value of an end keyframe, not of the line under the pointer. (Resolve GUI)
+- Automation: measure the button of a new timeline, whether the button is an undo step, and F4. (Resolve GUI)
+- Measure the clip pan into a 7.1 bus, and a clip pan plus a track pan past 100. (Resolve GUI)
+- Measure a side of a 7.1 track into a 5.1 bus at more pans. Resolve gives 0.1 dB more on the near side. (Resolve GUI)
 - Front/Back, Rotate, Spread, Divergence and Boom of the Pan window.
 - The audio effects of the Effects Library.
 - VST and AU plugins.
@@ -83,11 +83,11 @@
 - Measure the channel order of a 5.1 Film clip on a timeline.
 - Measure the sound tracks of 5.1 streams from cameras and phones, and of AAC 7.1 from another encoder.
 - The Pitch and the Music Remixer of a clip in the Inspector.
-- Measure whether Pitch Correction off in the speed menu changes the sound of Elastic Wave.
-- Measure on more timelines whether Elastic View goes off after a switch of timelines and after a reopen of the project.
-- Measure the pitch of Varispeed on a third timeline.
-- Measure on more timelines whether a drag of a speed keyframe stops at the end of the clip.
-- Measure on more timelines whether an edge drag with Elastic View off is a trim.
-- Measure where the next clip goes after an end drag with the audio layers shown, on more timelines.
-- Measure on a third timeline whether the linked picture retimes with the sound, and an unlinked clip alone.
-- Measure Ctrl+drag of a speed keyframe on the waveform (p. 4003).
+- Measure whether Pitch Correction off in the speed menu changes the sound of Elastic Wave. (Resolve GUI)
+- Measure on more timelines whether Elastic View goes off after a switch of timelines and after a reopen of the project. (Resolve GUI)
+- Measure the pitch of Varispeed on a third timeline. (Resolve GUI)
+- Measure on more timelines whether a drag of a speed keyframe stops at the end of the clip. (Resolve GUI)
+- Measure on more timelines whether an edge drag with Elastic View off is a trim. (Resolve GUI)
+- Measure where the next clip goes after an end drag with the audio layers shown, on more timelines. (Resolve GUI)
+- Measure on a third timeline whether the linked picture retimes with the sound, and an unlinked clip alone. (Resolve GUI)
+- Measure Ctrl+drag of a speed keyframe on the waveform (p. 4003). (Resolve GUI)
