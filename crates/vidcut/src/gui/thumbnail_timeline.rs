@@ -48,6 +48,111 @@ struct Thumb {
     group: Option<String>,
     version: String,
     remote: Option<usize>,
+    graded: bool,
+    versions: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NumberOutline {
+    None,
+    Single,
+    Double,
+}
+
+fn number_outline(graded: bool, versions: usize) -> NumberOutline {
+    match (graded, versions > 1) {
+        (true, true) => NumberOutline::Double,
+        (true, false) => NumberOutline::Single,
+        (false, _) => NumberOutline::None,
+    }
+}
+
+fn active_version_count(p: &Project, c: &Clip) -> usize {
+    match &c.versions {
+        Some(v) if v.remote => p
+            .media(&c.media)
+            .map_or(1, |m| m.remote_versions.len().max(1)),
+        Some(v) => v.local.len().max(1),
+        None => 1,
+    }
+}
+
+fn paint_rainbow_box(painter: &egui::Painter, rect: Rect) {
+    let (l, r, t, b) = (rect.left(), rect.right(), rect.top(), rect.bottom());
+    let (mx, my) = (rect.center().x, rect.center().y);
+    let stops = [
+        (
+            pos2(l, t),
+            pos2(mx, t),
+            egui::Color32::from_rgb(64, 210, 235),
+        ),
+        (
+            pos2(mx, t),
+            pos2(r, t),
+            egui::Color32::from_rgb(120, 225, 110),
+        ),
+        (
+            pos2(r, t),
+            pos2(r, my),
+            egui::Color32::from_rgb(245, 215, 75),
+        ),
+        (
+            pos2(r, my),
+            pos2(r, b),
+            egui::Color32::from_rgb(245, 145, 65),
+        ),
+        (
+            pos2(r, b),
+            pos2(mx, b),
+            egui::Color32::from_rgb(235, 85, 145),
+        ),
+        (
+            pos2(mx, b),
+            pos2(l, b),
+            egui::Color32::from_rgb(170, 95, 235),
+        ),
+        (
+            pos2(l, b),
+            pos2(l, my),
+            egui::Color32::from_rgb(95, 130, 240),
+        ),
+        (
+            pos2(l, my),
+            pos2(l, t),
+            egui::Color32::from_rgb(64, 195, 235),
+        ),
+    ];
+    for (a, b, color) in stops {
+        painter.line_segment([a, b], egui::Stroke::new(1.25, color));
+    }
+}
+
+fn draw_clip_number(ui: &mut egui::Ui, number: usize, outline: NumberOutline) {
+    if outline == NumberOutline::None {
+        ui.label(dim(number.to_string()));
+        return;
+    }
+    let colors = theme::colors();
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout_no_wrap(number.to_string(), font, colors.text);
+    let box_size = (galley.size() + vec2(6.0, 2.0)).max(vec2(16.0, 14.0));
+    let extra = if outline == NumberOutline::Double {
+        vec2(2.0, 2.0)
+    } else {
+        vec2(0.0, 0.0)
+    };
+    let (slot, _) = ui.allocate_exact_size(box_size + extra, Sense::hover());
+    let front = Rect::from_min_size(pos2(slot.left(), slot.top() + extra.y), box_size);
+    let painter = ui.painter();
+    if outline == NumberOutline::Double {
+        let back = front.translate(vec2(2.0, -2.0));
+        paint_rainbow_box(painter, back);
+        painter.rect_filled(front, 1.0, colors.panel_dark);
+    }
+    paint_rainbow_box(painter, front);
+    painter.galley(front.center() - galley.size() * 0.5, galley, colors.text);
 }
 
 fn look(p: &Project, settings: &[u8], c: &Clip, m: Option<&Media>) -> String {
@@ -93,6 +198,8 @@ fn thumbs(p: &Project, filtered: bool, now: u64) -> (Vec<Thumb>, Option<u64>) {
                 group: c.color_group.clone(),
                 version: version_label(p, c),
                 remote: remote_in_use(c),
+                graded: clip_filter::is_graded(c),
+                versions: active_version_count(p, c),
             }
         })
         .collect();
@@ -153,7 +260,11 @@ impl Workspace {
                         let cell = ui.vertical(|ui| {
                             ui.set_width(PICTURE.x);
                             ui.horizontal(|ui| {
-                                ui.label(dim(t.number.to_string()));
+                                draw_clip_number(
+                                    ui,
+                                    t.number,
+                                    number_outline(t.graded, t.versions),
+                                );
                                 ui.add(egui::Label::new(dim(&t.timecode).small()).truncate());
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -479,4 +590,93 @@ enum Mark {
     In,
     Out,
     Clip,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_core::model::{GradeVersion, GradeVersions, MediaInfo, Settings};
+
+    #[test]
+    fn number_outline_distinguishes_ungraded_single_and_multi_version() {
+        assert_eq!(number_outline(false, 1), NumberOutline::None);
+        assert_eq!(number_outline(false, 3), NumberOutline::None);
+        assert_eq!(number_outline(true, 1), NumberOutline::Single);
+        assert_eq!(number_outline(true, 2), NumberOutline::Double);
+        assert_eq!(number_outline(true, 5), NumberOutline::Double);
+    }
+
+    #[test]
+    fn active_version_count_tracks_local_and_remote_lists() {
+        let mut p = Project::new(Settings::default());
+        let mut m: Media = serde_json::from_value(json!({
+            "id": "m1",
+            "path": "clip.mov",
+            "name": "clip.mov",
+            "size": 1,
+            "mtime_ns": 0,
+            "info": MediaInfo {
+                format: "mov".into(),
+                duration: 10.0,
+                start_time: 0.0,
+                video: None,
+                audio: Vec::new(),
+                timecode: None,
+            },
+        }))
+        .unwrap();
+        m.remote_versions = vec![
+            GradeVersion {
+                name: "R1".into(),
+                grade: None,
+                render_disabled: false,
+                flat_pass: false,
+            },
+            GradeVersion {
+                name: "R2".into(),
+                grade: None,
+                render_disabled: false,
+                flat_pass: false,
+            },
+            GradeVersion {
+                name: "R3".into(),
+                grade: None,
+                render_disabled: false,
+                flat_pass: false,
+            },
+        ];
+        p.media.push(m);
+        let mut c: Clip = serde_json::from_value(json!({
+            "id": "c1",
+            "media": "m1",
+            "start": 0,
+            "duration": 24,
+            "source_in": 0,
+            "video": true,
+            "enabled": true,
+        }))
+        .unwrap();
+        assert_eq!(active_version_count(&p, &c), 1);
+        c.versions = Some(GradeVersions {
+            current: 1,
+            remote: false,
+            local: vec![
+                GradeVersion {
+                    name: "V1".into(),
+                    grade: None,
+                    render_disabled: false,
+                    flat_pass: false,
+                },
+                GradeVersion {
+                    name: "V2".into(),
+                    grade: None,
+                    render_disabled: false,
+                    flat_pass: false,
+                },
+            ],
+        });
+        assert_eq!(active_version_count(&p, &c), 2);
+        c.versions.as_mut().unwrap().remote = true;
+        assert_eq!(active_version_count(&p, &c), 3);
+    }
 }

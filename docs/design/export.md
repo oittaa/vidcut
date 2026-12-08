@@ -809,7 +809,7 @@ Cancel:
 
 - `jobs.cancel`, or a foreground client that leaves, sets the cancel flag of the job ([live](live.md#jobs)).
 - The frame loop and the light and loudness measurements check this flag.
-- A GUI that quits during a job removes the partial files (`temp::remove_left`).
+- A GUI that quits removes leftover partial files in `threads::exit_now` (`temp::remove_left`).
 
 ## Timeline exports
 
@@ -1604,6 +1604,11 @@ The stills of the Color page ([spec §8.31](../spec/color-grades.md#831-gallery-
   - A `gallery.grab` with no `album` gets the open album (`Live::edit_at`). Thus a script grab and a GUI grab go into the same album.
   - `Workspace::album_list` draws the Albums list. A drag of a still carries `Dragged`, and a drop on an album sends `gallery.move`.
   - `Workspace::remove_album_window` asks before `gallery.album.remove`.
+  - `ops::gallery::export_stills` and `ops::gallery::import_stills` export and import stills with `StillFormat` images and `StillSidecar` `.drx` files.
+  - `still::export_still_image` encodes float32 OpenEXR stills to DPX, Cineon, TIFF, JPEG, PNG, PPM, BMP, XPM or OpenEXR, optionally baking a `Cube` display LUT.
+  - `still::import_still_image` decodes imported images (or creates a placeholder for `.drx`-only imports), optionally applies a `Cube` output LUT, and writes content-hashed OpenEXR files.
+  - `Workspace::export_stills_window` drives the Export Stills dialog. `ungraded_original` and `version_split_projects` build the Versions and Versions and Original split-screen cells.
+  - `number_outline` and `draw_clip_number` draw single or double rainbow outlines around graded clip numbers on the Thumbnail timeline.
 
 ## Color groups
 

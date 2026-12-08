@@ -823,6 +823,19 @@ fn bad_filename_char(c: char) -> bool {
     ) || c.is_control()
 }
 
+fn sanitize_reel(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| if bad_filename_char(c) { '_' } else { c })
+        .collect();
+    let s = s
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string();
+    if s.is_empty() { DEFAULT_REEL.into() } else { s }
+}
+
 pub fn sanitize(name: &str) -> String {
     let s: String = name
         .chars()
@@ -922,7 +935,7 @@ struct ClipName<'a> {
     media: &'a str,
     source: &'a Path,
     place: String,
-    reel: Option<&'static str>,
+    reel: Option<String>,
     folder: Option<String>,
     alt: Option<String>,
     count: i64,
@@ -1058,7 +1071,7 @@ fn clip_path(
     let mut dir = params.output.clone();
     let from = c.source.parent().unwrap_or(Path::new(""));
     dir.push(kept_levels(from, params.source_levels, params.levels_from)?);
-    if let Some(reel) = c.reel {
+    if let Some(reel) = &c.reel {
         dir.push(reel);
     }
     if let Some(folder) = &c.folder {
@@ -1800,7 +1813,12 @@ pub fn prepare(
                     media: &clip.media,
                     source: source_path,
                     place: place.clone(),
-                    reel: (params.commercial && params.reel_folders).then_some(DEFAULT_REEL),
+                    reel: (params.commercial && params.reel_folders).then(|| {
+                        p.media(&clip.media)
+                            .and_then(|m| m.reel.as_deref())
+                            .map(sanitize_reel)
+                            .unwrap_or_else(|| DEFAULT_REEL.to_string())
+                    }),
                     folder,
                     alt,
                     count,
@@ -3523,6 +3541,40 @@ mod tests {
         let prepared = prepare(&p, &params, None, &dir.0).unwrap();
         assert_eq!(
             prepared.outputs[0].path,
+            dir.0
+                .join("DefaultReelNum")
+                .join("00000000_00000023")
+                .join("orig00000000.mov")
+        );
+    }
+
+    #[test]
+    fn per_clip_commercial_reel_folders_uses_sanitized_media_reel() {
+        let dir = TempDir::new("reel-folders-named");
+        let mut p = named_24fps_project("Show");
+        p.media[0].reel = Some("A001/B:02".into());
+        let params: ExportParams = serde_json::from_value(json!({
+            "output": dir.0,
+            "preset": "h264-master",
+            "per_clip": true,
+            "commercial": true,
+            "reel_folders": true,
+            "clip_folders": true,
+            "overwrite": true,
+        }))
+        .unwrap();
+        let prepared = prepare(&p, &params, None, &dir.0).unwrap();
+        assert_eq!(
+            prepared.outputs[0].path,
+            dir.0
+                .join("A001_B_02")
+                .join("00000000_00000023")
+                .join("orig00000000.mov")
+        );
+        p.media[0].reel = Some("...".into());
+        let fallback = prepare(&p, &params, None, &dir.0).unwrap();
+        assert_eq!(
+            fallback.outputs[0].path,
             dir.0
                 .join("DefaultReelNum")
                 .join("00000000_00000023")

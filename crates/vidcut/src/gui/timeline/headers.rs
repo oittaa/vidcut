@@ -717,6 +717,7 @@ impl Workspace {
             ui.checkbox(&mut o.durations, "Display Clip Durations");
         }
         ui.checkbox(&mut o.status, "Display Clip Status");
+        ui.checkbox(&mut o.speed_keyframes, "Display Speed Keyframes");
         if !edit {
             view::clip_view_items(ui, &mut o.clip_view);
             ui.checkbox(&mut o.waveforms, "Waveforms");

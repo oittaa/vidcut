@@ -495,6 +495,9 @@ pub fn describe_at(
         "keyframes.remove" => format!("Remove {} of {}", d.keyframes(), d.clips("clips")),
         "keyframes.cut" => format!("Cut keyframes of {}", d.clips("clip")),
         "keyframes.reverse" => format!("Reverse keyframes of {}", d.clips("clip")),
+        "keyframes.scale" if d.params.get("skew").is_some() => {
+            format!("Skew keyframes of {}", d.clips("clip"))
+        }
         "keyframes.scale" => format!("Scale keyframes of {}", d.clips("clip")),
         "keyframes.step" => format!("Step keyframes of {}", d.clips("clip")),
         "keyframes.loop" => format!("Loop keyframes of {}", d.clips("clip")),
@@ -744,6 +747,11 @@ pub fn describe_at(
             [one] => format!("Move still {one} to album {}", d.text("album")),
             many => format!("Move {} stills to album {}", many.len(), d.text("album")),
         },
+        "gallery.import" => match d.list("paths").as_slice() {
+            [_] => "Import still".into(),
+            many => format!("Import {} stills", many.len()),
+        },
+        "gallery.export" => "Export stills".into(),
         "gallery.album.add" if d.text("kind") == "powergrade" => "Add PowerGrade Album".into(),
         "gallery.album.add" => "Add Still Album".into(),
         "color_group.add" => format!("Add {} into a new color group", d.clips("clips")),

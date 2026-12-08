@@ -294,6 +294,33 @@ pub fn query(
             let pg = env.load_powergrades()?;
             ops::gallery::get(p, &pg, &env.stills_dir(), &env.powergrades_dir())
         }
+        Request::GalleryExport {
+            stills,
+            album,
+            path,
+            format,
+            prefix,
+            use_labels,
+            with_display_lut,
+        } => {
+            let pg = env.load_powergrades()?;
+            let ids = stills.as_ref().map(|s| s.to_vec()).unwrap_or_default();
+            ops::gallery::export_stills(
+                p,
+                &pg,
+                env,
+                ops::gallery::StillExportParams {
+                    stills: &ids,
+                    album: album.as_deref(),
+                    path,
+                    format: *format,
+                    prefix: prefix.as_deref(),
+                    use_labels: *use_labels,
+                    with_display_lut: *with_display_lut,
+                },
+                dry_run,
+            )?
+        }
         Request::GalleryAlbumList {} => {
             let pg = env.load_powergrades()?;
             ops::gallery::albums(p, &pg)
@@ -1365,6 +1392,7 @@ pub(super) fn media_json(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) 
         v["camera"] = json!(c);
     }
     for (key, value) in [
+        ("reel", &m.reel),
         ("created", &m.created),
         ("scene", &m.scene),
         ("shot", &m.shot),

@@ -221,7 +221,7 @@ impl Background {
         marked
     }
 
-    fn stop(&mut self) {
+    pub(super) fn stop(&mut self) {
         if let Some(cancel) = self.running.take() {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -877,5 +877,16 @@ mod tests {
         std::fs::write(&file, b"frame").unwrap();
         assert_eq!(bg.delete_all(true), 1);
         assert_eq!(std::fs::read(&file).unwrap(), b"frame");
+    }
+
+    #[test]
+    fn stop_cancels_running_render_cache_job() {
+        let (tx, _rx) = mpsc::channel();
+        let mut bg = Background::new(tx, &Preferences::default());
+        let job = Arc::new(AtomicBool::new(false));
+        bg.running = Some(job.clone());
+        bg.stop();
+        assert!(job.load(Ordering::Relaxed));
+        assert!(bg.running.is_none());
     }
 }

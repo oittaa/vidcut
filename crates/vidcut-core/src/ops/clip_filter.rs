@@ -148,10 +148,14 @@ pub fn admits(p: &Project, c: &Clip, f: &ClipFilter) -> bool {
     admits_at(p, c, f, crate::editor::now_ms())
 }
 
+pub fn is_graded(c: &Clip) -> bool {
+    clip_grades(c.picture.as_deref()).any(|g| g.is_active())
+}
+
 pub fn admits_at(p: &Project, c: &Clip, f: &ClipFilter, now_ms: u64) -> bool {
     let picture = c.picture.as_deref();
     let media = p.media(&c.media);
-    let graded = || clip_grades(picture).any(|g| g.is_active());
+    let graded = || is_graded(c);
     let flagged = |color: Option<&str>| {
         media.is_some_and(|m| match color {
             None => !m.flags.is_empty(),

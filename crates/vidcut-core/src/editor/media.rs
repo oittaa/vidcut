@@ -122,6 +122,7 @@ pub(super) fn add_media(
         color: None,
         flags: Vec::new(),
         camera: probed.tags.camera,
+        reel: probed.tags.reel,
         created: None,
         scene: probed.tags.scene,
         shot: None,
@@ -658,6 +659,9 @@ pub(super) fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> R
             )));
         }
         p.settings.preserve_nodes = n;
+    }
+    if let Some(use_labels) = set.use_labels_on_still_export {
+        p.settings.use_labels_on_still_export = use_labels;
     }
     if let Some(names) = &set.version_names {
         let names: Vec<String> = (names.iter())

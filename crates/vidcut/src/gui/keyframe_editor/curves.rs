@@ -21,6 +21,7 @@ use egui_phosphor::regular::HAND;
 use egui_phosphor::regular::PLUS;
 use serde_json::Value;
 use serde_json::json;
+use vidcut_core::keyframes::is_repeated;
 use vidcut_core::keyframes::value_mapped;
 use vidcut_core::keyframes::value_paired;
 use vidcut_core::model::Clip;
@@ -28,13 +29,21 @@ use vidcut_core::model::Ease;
 use vidcut_core::model::Handle;
 use vidcut_core::model::KeyStep;
 use vidcut_core::model::Keyframe;
+use vidcut_core::model::Project;
+use vidcut_core::model::Speed;
+use vidcut_core::ops::keyframes::skew_handle;
+use vidcut_core::ops::keyframes::skew_point;
 use vidcut_core::ops::keyframes::takes_shape;
 use vidcut_core::request::KeyParam;
+use vidcut_core::request::KeySkew;
 use vidcut_core::request::KeyframeFilter;
 use vidcut_core::request::LoopType;
 use vidcut_core::request::StepType;
 
-use super::lanes::{clip_band, curve_ends, lanes_of, near, param_menu, playhead, shown_lane};
+use super::lanes::{
+    clip_band, clip_is_retimed, curve_ends_for, lanes_of, near, param_menu, playhead,
+    retime_frame_at, retime_speed_at, shown_lane, speed_segments,
+};
 use super::model::{
     Axis, Drag, Editor, GRAPH_ZOOM_MOST, GraphScale, HIT, HUES, HandleEdit, Kind, LEAST_SCALE,
     LINE_HIT, Lane, Lock, Mark, Plot, Scaled, ShapeFix, Shift, Shown, TimeMap, Tool, ValueMap,
@@ -47,6 +56,7 @@ pub(super) fn filter_menu(
     ui: &mut egui::Ui,
     filter: &mut KeyframeFilter,
     picked: &mut Vec<KeyParam>,
+    p: Option<&Project>,
     clips: &[Clip],
 ) {
     ui.radio_value(filter, KeyframeFilter::All, "Display All Parameters");
@@ -60,7 +70,7 @@ pub(super) fn filter_menu(
         KeyframeFilter::Video,
         "Display All Video Parameters",
     );
-    let menu = param_menu(clips);
+    let menu = param_menu(p, clips);
     let label = if *filter == KeyframeFilter::Selected {
         RichText::new("Display Selected Parameters").strong()
     } else {
@@ -129,11 +139,17 @@ pub(super) fn reset_ui_item(ui: &mut egui::Ui, editor: &mut Editor) {
     }
 }
 
-pub(super) fn tray_display_menu(ui: &mut egui::Ui, editor: &mut Editor, clips: &[Clip]) {
+pub(super) fn tray_display_menu(
+    ui: &mut egui::Ui,
+    editor: &mut Editor,
+    p: Option<&Project>,
+    clips: &[Clip],
+) {
     filter_menu(
         ui,
         &mut editor.tray_filter,
         &mut editor.picked_params,
+        p,
         clips,
     );
     ui.separator();
@@ -286,6 +302,7 @@ pub(super) fn curve_menu(
             }
         });
     });
+    ui.checkbox(&mut editor.legacy_speed_mode, "Legacy Speed Mode");
 }
 
 pub(super) fn ease_button(ui: &mut egui::Ui, e: Ease, on: bool) -> egui::Response {
@@ -501,10 +518,35 @@ pub(super) struct CurvePaint<'a> {
     pub(super) values: ValueMap,
 }
 
+pub(super) fn curve_runs(samples: &[(Pos2, bool)]) -> Vec<(bool, Vec<Pos2>)> {
+    let mut runs: Vec<(bool, Vec<Pos2>)> = Vec::new();
+    for &(pt, dashed) in samples {
+        match runs.last_mut() {
+            Some((cur, pts)) if *cur == dashed => pts.push(pt),
+            Some((cur, prev)) if *cur => {
+                prev.push(pt);
+                runs.push((false, vec![pt]));
+            }
+            Some((_, prev)) => {
+                let mut next = Vec::new();
+                if let Some(&last) = prev.last() {
+                    next.push(last);
+                }
+                next.push(pt);
+                runs.push((true, next));
+            }
+            None => runs.push((dashed, vec![pt])),
+        }
+    }
+    runs.retain(|(_, pts)| pts.len() >= 2);
+    runs
+}
+
 pub(super) fn sample_curve(
     paint: &CurvePaint<'_>,
     width: f32,
     color: Color32,
+    keys: &[Keyframe],
     at: impl Fn(f64) -> Option<f64>,
 ) -> Vec<Pos2> {
     let CurvePaint {
@@ -515,6 +557,8 @@ pub(super) fn sample_curve(
     } = *paint;
     let n = ((map.width / 3.0) as i32).clamp(2, 400);
     let mut pts = Vec::with_capacity(n as usize + 1);
+    let mut samples = Vec::with_capacity(n as usize + 1);
+    let repeats = keys.iter().any(|k| k.repeat.is_some());
     for i in 0..=n {
         let x = map.left + map.width * i as f32 / n as f32;
         let t = map.lo + f64::from((x - map.left) / map.width) * (map.hi - map.lo);
@@ -522,7 +566,64 @@ pub(super) fn sample_curve(
         let Some(v) = at(source) else {
             continue;
         };
-        pts.push(pos2(x, values.y(v)));
+        let pt = pos2(x, values.y(v));
+        pts.push(pt);
+        samples.push((pt, repeats && is_repeated(keys, source)));
+    }
+    let stroke = Stroke::new(width, color);
+    for (dashed, run) in curve_runs(&samples) {
+        if dashed {
+            painter.extend(Shape::dashed_line(&run, stroke, 5.0, 4.0));
+        } else {
+            painter.add(Shape::line(run, stroke));
+        }
+    }
+    pts
+}
+
+pub(super) fn eval_curve(
+    clip: &Clip,
+    param: KeyParam,
+    keys: &[Keyframe],
+    source: f64,
+    legacy_speed: bool,
+) -> Option<f64> {
+    match param {
+        KeyParam::RetimeFrame => {
+            let t = clip.time_of(source);
+            let clamped = t.clamp(clip.start as f64, clip.end() as f64);
+            Some(retime_frame_at(clip, clip.key_at(clamped)))
+        }
+        KeyParam::Speed => {
+            let t = clip.time_of(source);
+            let clamped = t.clamp(clip.start as f64, (clip.end() - 1).max(clip.start) as f64);
+            Some(retime_speed_at(clip, clip.key_at(clamped), legacy_speed))
+        }
+        _ => value_mapped(keys, source, |i| keys[i].value),
+    }
+}
+
+pub(super) fn sample_legacy_speed(
+    paint: &CurvePaint<'_>,
+    width: f32,
+    color: Color32,
+    speed_drag: Option<(usize, i64, f64)>,
+) -> Vec<Pos2> {
+    let CurvePaint {
+        painter,
+        clip,
+        map,
+        values,
+    } = *paint;
+    let mut pts = Vec::new();
+    for (i, a, b, speed) in speed_segments(clip) {
+        let v = match speed_drag {
+            Some((idx, _, next)) if idx == i => next,
+            _ => speed,
+        };
+        let y = values.y(v);
+        pts.push(pos2(map.x(a), y));
+        pts.push(pos2(map.x(b), y));
     }
     if pts.len() >= 2 {
         painter.add(Shape::line(pts.clone(), Stroke::new(width, color)));
@@ -531,25 +632,38 @@ pub(super) fn sample_curve(
 }
 
 pub(super) fn has_curve(lane: &Lane) -> bool {
-    !lane.keys.is_empty() && !linear(lane.param) && !fixed(lane.param)
+    lane.param.is_speed() || (!lane.keys.is_empty() && !linear(lane.param))
 }
 
 pub(super) fn graphed<'a>(
+    p: Option<&Project>,
     clip: &Clip,
     lanes: &'a [Lane],
     off: &[KeyParam],
+    active: Option<KeyParam>,
 ) -> Vec<(&'a Lane, Color32)> {
-    let all = lanes_of(clip, false);
+    let all = lanes_of(p, clip, false);
+    let retimed = clip_is_retimed(clip);
     lanes
         .iter()
-        .filter(|l| has_curve(l) && !off.contains(&l.param))
+        .filter(|l| {
+            let speed_ok =
+                !l.param.is_speed() || !l.keys.is_empty() || retimed || active == Some(l.param);
+            has_curve(l) && speed_ok && !off.contains(&l.param)
+        })
         .map(|l| (l, hue(&all, l.param)))
         .collect()
 }
 
 pub(super) fn hue(all: &[Lane], param: KeyParam) -> Color32 {
-    let i = all.iter().position(|l| l.param == param).unwrap_or(0);
-    HUES[i % HUES.len()]
+    match param {
+        KeyParam::RetimeFrame => Color32::from_rgb(110, 205, 120),
+        KeyParam::Speed => Color32::from_rgb(90, 210, 210),
+        _ => {
+            let i = all.iter().position(|l| l.param == param).unwrap_or(0);
+            HUES[i % HUES.len()]
+        }
+    }
 }
 
 pub(super) fn lane_back(
@@ -577,10 +691,15 @@ pub(super) fn tip_text(
     rows: &[Shown],
     t: f64,
     f: &Frame,
+    legacy_speed: bool,
 ) -> Option<String> {
     let keys: Vec<Keyframe> = rows.iter().map(|r| r.key).collect();
     let source = clip.key_at(t);
-    let x = value_text(param, value_mapped(&keys, source, |i| keys[i].value)?, f);
+    let x = value_text(
+        param,
+        eval_curve(clip, param, &keys, source, legacy_speed)?,
+        f,
+    );
     let name = lane_name(param);
     let ys: Vec<f64> = rows.iter().filter(|r| r.paired).map(|r| r.y).collect();
     let y = (ys.len() == keys.len())
@@ -614,11 +733,12 @@ pub(super) fn dim_curve(
     lane: &Lane,
     rows: &[Shown],
     color: Color32,
+    legacy_speed: bool,
 ) -> Vec<Vec<Pos2>> {
     let values = match area.shared {
         Some(shared) => shared_values(lane.param, shared, area.frame, area.rect),
         None => {
-            let (vlo, vhi) = curve_ends(rows, area.clip);
+            let (vlo, vhi) = curve_ends_for(lane.param, rows, area.clip, None);
             ValueMap::of(vlo, vhi, least_span(lane.param), area.rect)
         }
     };
@@ -629,12 +749,17 @@ pub(super) fn dim_curve(
         values,
     };
     let keys: Vec<Keyframe> = rows.iter().map(|r| r.key).collect();
-    let mut lines = vec![sample_curve(&paint, 1.0, color, |source| {
-        value_mapped(&keys, source, |i| keys[i].value)
-    })];
+    let main = if lane.param == KeyParam::Speed && legacy_speed {
+        sample_legacy_speed(&paint, 1.0, color, None)
+    } else {
+        sample_curve(&paint, 1.0, color, &keys, |source| {
+            eval_curve(area.clip, lane.param, &keys, source, legacy_speed)
+        })
+    };
+    let mut lines = vec![main];
     if rows.first().is_some_and(|r| r.paired) {
         let ys: Vec<f64> = rows.iter().map(|r| r.y).collect();
-        lines.push(sample_curve(&paint, 1.0, color, |source| {
+        lines.push(sample_curve(&paint, 1.0, color, &keys, |source| {
             value_paired(&keys, source, |i| ys[i])
         }));
     }
@@ -709,11 +834,38 @@ pub(super) fn dim_at(dims: &[(KeyParam, Vec<Pos2>)], pos: Pos2) -> Option<KeyPar
 pub(super) fn shift_of(clip: &Clip, lanes: &[Lane], drag: &Drag, pos: Pos2) -> Shift {
     let dx = pos.x - drag.origin.x;
     let dy = pos.y - drag.origin.y;
+    if drag.kind == Kind::SpeedSection
+        && let Some((idx, at, start_speed)) = drag.speed_section
+    {
+        let dv = d_value(drag.v_span, drag.v_height, dy);
+        let lo = if start_speed > 0.0 {
+            (*Speed::RANGE.start()).max(0.01)
+        } else {
+            *Speed::RANGE.start()
+        };
+        let next = ((start_speed + dv) * 100.0).round() / 100.0;
+        let clamped = next.clamp(lo, *Speed::RANGE.end());
+        return Shift {
+            marks: Vec::new(),
+            dt: 0,
+            dv: 0.0,
+            axis: Axis::None,
+            handles: Vec::new(),
+            snap: None,
+            scaled: None,
+            speed_drag: Some((idx, at, clamped)),
+        };
+    }
     if drag.kind == Kind::Shape
         && let Some(fix) = &drag.shape
     {
         let dt = f64::from(dx / drag.ppf.max(0.001));
         let dv = d_value(drag.v_span, drag.v_height, dy);
+        let scaled = if drag.apart && fix.side.0 != 0 && fix.side.1 != 0 {
+            skewed_of(clip, lanes, fix, dt, dv)
+        } else {
+            scaled_of(clip, lanes, fix, dt, dv)
+        };
         return Shift {
             marks: drag.marks.clone(),
             dt: 0,
@@ -721,7 +873,8 @@ pub(super) fn shift_of(clip: &Clip, lanes: &[Lane], drag: &Drag, pos: Pos2) -> S
             axis: Axis::None,
             handles: Vec::new(),
             snap: None,
-            scaled: Some(scaled_of(clip, lanes, fix, dt, dv)),
+            scaled: Some(scaled),
+            speed_drag: None,
         };
     }
     let px = [
@@ -747,6 +900,7 @@ pub(super) fn shift_of(clip: &Clip, lanes: &[Lane], drag: &Drag, pos: Pos2) -> S
             handles,
             snap: None,
             scaled: None,
+            speed_drag: None,
         };
     }
     let (dx, dy) = match (drag.kind, drag.lock) {
@@ -785,6 +939,7 @@ pub(super) fn shift_of(clip: &Clip, lanes: &[Lane], drag: &Drag, pos: Pos2) -> S
         handles: Vec::new(),
         snap: near.filter(|_| dt == by).map(|(_, at)| at),
         scaled: None,
+        speed_drag: None,
     }
 }
 
@@ -838,8 +993,150 @@ pub(super) fn scaled_of(clip: &Clip, lanes: &[Lane], fix: &ShapeFix, dt: f64, dv
         frames: fix.frames.clone(),
         time,
         value,
+        skew: None,
         t,
         v,
+        placed,
+    }
+}
+
+pub(super) fn skewed_of(clip: &Clip, lanes: &[Lane], fix: &ShapeFix, dt: f64, dv: f64) -> Scaled {
+    let lane = lanes.iter().find(|l| l.param == fix.param);
+    let keys: Vec<Keyframe> = lane
+        .map(|l| {
+            (l.keys.iter())
+                .filter(|k| fix.frames.contains(&k.frame))
+                .copied()
+                .collect()
+        })
+        .unwrap_or_default();
+    let pair = lane.is_some_and(|l| paired(l.param) && l.extra.len() == l.keys.len());
+    let tw = fix.t.1 - fix.t.0;
+    let vh = fix.v.1 - fix.v.0;
+    let base: Vec<(i64, Keyframe)> = keys.iter().map(|k| (k.frame, *k)).collect();
+    let corner = match fix.side {
+        (-1, 1) => Some(0),
+        (1, 1) => Some(1),
+        (-1, -1) => Some(2),
+        (1, -1) => Some(3),
+        _ => None,
+    };
+    let Some(idx) = corner.filter(|_| tw > 0.0 && vh > 0.0) else {
+        return Scaled {
+            param: fix.param,
+            frames: fix.frames.clone(),
+            time: None,
+            value: None,
+            skew: None,
+            t: fix.t,
+            v: fix.v,
+            placed: base,
+        };
+    };
+    let dv = if pair { 0.0 } else { dv };
+    let times: Vec<f64> = keys
+        .iter()
+        .map(|k| clip.key_time(k.frame).round())
+        .collect();
+    let (lo, hi) = limits_of(clip, fix.param, Axis::X);
+    let plain = [
+        [fix.t.0, fix.v.1],
+        [fix.t.1, fix.v.1],
+        [fix.t.0, fix.v.0],
+        [fix.t.1, fix.v.0],
+    ];
+    let build = |alpha: f64| -> Option<(KeySkew, Vec<(i64, Keyframe)>)> {
+        let mut corners = plain;
+        corners[idx][0] += dt * alpha;
+        corners[idx][1] += dv * alpha;
+        let skew = KeySkew {
+            from_t: [fix.t.0, fix.t.1],
+            from_v: [fix.v.0, fix.v.1],
+            corners,
+        };
+        let mut seen = Vec::with_capacity(keys.len());
+        let mut placed = Vec::with_capacity(keys.len());
+        for (k, &at) in keys.iter().zip(&times) {
+            let [nt, nv] = skew_point(&skew, at, k.value);
+            let rt = nt.round() as i64;
+            if seen.contains(&rt) {
+                return None;
+            }
+            seen.push(rt);
+            placed.push((
+                k.frame,
+                Keyframe {
+                    frame: clip.key_at(rt as f64).round() as i64,
+                    value: if pair { k.value } else { nv.clamp(lo, hi) },
+                    in_handle: k
+                        .in_handle
+                        .map(|h| skew_handle(&skew, at, k.value, h, false, pair)),
+                    out_handle: k
+                        .out_handle
+                        .map(|h| skew_handle(&skew, at, k.value, h, true, pair)),
+                    step: None,
+                    repeat: None,
+                },
+            ));
+        }
+        Some((skew, placed))
+    };
+    let (alpha, best) = match build(1.0) {
+        Some(res) => (1.0, res),
+        None => {
+            let mut lo_a = 0.0;
+            let mut hi_a = 1.0;
+            let mut best = build(0.0).unwrap_or((
+                KeySkew {
+                    from_t: [fix.t.0, fix.t.1],
+                    from_v: [fix.v.0, fix.v.1],
+                    corners: plain,
+                },
+                base,
+            ));
+            for _ in 0..14 {
+                let mid = (lo_a + hi_a) * 0.5;
+                match build(mid) {
+                    Some(res) => {
+                        lo_a = mid;
+                        best = res;
+                    }
+                    None => hi_a = mid,
+                }
+            }
+            (lo_a, best)
+        }
+    };
+    let (skew, placed) = best;
+    let changed = alpha > 0.0 && ((dt * alpha).abs() > 1e-9 || (dv * alpha).abs() > 1e-9);
+    let t_lo = skew
+        .corners
+        .iter()
+        .map(|c| c[0])
+        .fold(f64::INFINITY, f64::min);
+    let t_hi = skew
+        .corners
+        .iter()
+        .map(|c| c[0])
+        .fold(f64::NEG_INFINITY, f64::max);
+    let v_lo = skew
+        .corners
+        .iter()
+        .map(|c| c[1])
+        .fold(f64::INFINITY, f64::min);
+    let v_hi = skew
+        .corners
+        .iter()
+        .map(|c| c[1])
+        .fold(f64::NEG_INFINITY, f64::max);
+    Scaled {
+        param: fix.param,
+        frames: fix.frames.clone(),
+        time: None,
+        value: None,
+        skew: changed.then_some(skew),
+        t: (t_lo, t_hi),
+        v: (v_lo, v_hi),
         placed,
     }
 }
@@ -871,6 +1168,30 @@ pub(super) fn shape_rect(at: &CurveSpots, t: (f64, f64), v: (f64, f64)) -> Rect 
         pos2(at.map.x(t.0), at.values.y(v.1)),
         pos2(at.map.x(t.1), at.values.y(v.0)),
     )
+}
+
+pub(super) fn quad_points(at: &CurveSpots, corners: [[f64; 2]; 4]) -> [Pos2; 4] {
+    let pt = |c: [f64; 2]| pos2(at.map.x(c[0]), at.values.y(c[1]));
+    [
+        pt(corners[0]),
+        pt(corners[1]),
+        pt(corners[2]),
+        pt(corners[3]),
+    ]
+}
+
+pub(super) fn quad_handles([tl, tr, bl, br]: [Pos2; 4]) -> [Pos2; 8] {
+    let mid = |a: Pos2, b: Pos2| pos2((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+    [
+        tl,
+        mid(tl, tr),
+        tr,
+        mid(tr, br),
+        br,
+        mid(br, bl),
+        bl,
+        mid(bl, tl),
+    ]
 }
 
 pub(super) fn shape_sides(r: Rect) -> Vec<((i8, i8), Pos2)> {

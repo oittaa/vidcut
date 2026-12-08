@@ -468,6 +468,8 @@ patch_struct! {
         durations: bool,
         /// Display Clip Status.
         status: bool,
+        /// Display Speed Keyframes.
+        speed_keyframes: bool,
         /// How a video clip shows its pictures.
         clip_view: ClipView,
         /// Display Audio Waveforms. Off, the audio tracks of the Edit page are
@@ -1048,6 +1050,9 @@ patch_struct! {
         /// Preserve Number Of Nodes, from 0 to 10: an applied grade keeps the
         /// nodes 1 to this number of each clip. Usual: 0.
         preserve_nodes: u8,
+        /// Use labels on still export: include each still's label in exported
+        /// filenames when non-empty. Usual: false.
+        use_labels_on_still_export: bool,
         /// The names that the Version Name dialog offers, ten at most. Each
         /// name loses its spaces at its ends, and an empty name drops out.
         version_names: Vec<String>,

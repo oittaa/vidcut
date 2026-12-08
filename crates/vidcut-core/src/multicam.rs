@@ -2015,6 +2015,7 @@ mod tests {
             PathBuf::from("c1.mov"),
             MediaTags {
                 camera: Some("B".into()),
+                reel: None,
                 scene: Some("4A".into()),
                 take: Some("2".into()),
                 comment: Some("Wide".into()),

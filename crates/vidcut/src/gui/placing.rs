@@ -4,8 +4,8 @@ use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, ve
 use serde_json::{Value, json};
 use vidcut_core::keyframes::PictureValue;
 use vidcut_core::model::{
-    AutoColor, Clip, ClipScaling, CompositeMode, DynamicZoom, Ease, Picture, PictureTool, Project,
-    TrackKind, ZoomBox,
+    AutoColor, Clip, ClipScaling, CompositeMode, DynamicZoom, Ease, Handle, Keyframe, Picture,
+    PictureTool, Project, TrackKind, ZoomBox,
 };
 use vidcut_core::ops::grade::GradeOf;
 use vidcut_core::ops::picture::{has_picture, takes_effects, zoom_shown};
@@ -35,6 +35,9 @@ const STILL: Duration = Duration::from_millis(400);
 const TOOL_DOT: f32 = 3.0;
 const TOOL_DOT_ON: Color32 = Color32::from_rgb(230, 50, 50);
 const DIMMED: f32 = 0.45;
+const ACCEL_MIN: f64 = 0.15;
+const ACCEL_MAX: f64 = 0.85;
+const ACCEL_COLOR: Color32 = Color32::from_rgb(0, 128, 128);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Side {
@@ -105,6 +108,17 @@ enum Hold {
     ZoomMove(Boxed),
     ZoomSize(Boxed),
     Path(i64),
+    PathHandle(i64, bool),
+    PathAccel(i64, bool),
+}
+
+impl Hold {
+    fn is_path(self) -> bool {
+        matches!(
+            self,
+            Self::Path(_) | Self::PathHandle(..) | Self::PathAccel(..)
+        )
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -173,13 +187,25 @@ pub struct Grab {
     sent: Vec<(String, Picture)>,
     graded: Option<vidcut_core::model::Grade>,
     pub(crate) path_menu: Option<(String, i64)>,
+    path_selected: Option<(String, i64)>,
     path_landing: Option<(String, Picture, Instant, Picture)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PathHandle {
+    frame: i64,
+    out: bool,
+    origin: Pos2,
+    end: Pos2,
+    accel: Option<Pos2>,
 }
 
 #[derive(Debug, Default)]
 struct MotionPath {
     dots: Vec<Pos2>,
     points: Vec<(i64, Pos2)>,
+    selected: Option<i64>,
+    handles: Vec<PathHandle>,
 }
 
 impl Grab {
@@ -328,25 +354,70 @@ impl Shown {
         ]
     }
 
-    fn path(&self) -> MotionPath {
+    fn path_spot(&self, pos: [f64; 2], f: i64) -> Pos2 {
+        let at = Picture {
+            position: Some(pos),
+            anchor: Some(self.picture.channel_at(PictureValue::Anchor, f as f64)),
+            ..Picture::default()
+        };
+        self.at(anchored(&at, self.fit))
+    }
+
+    fn path(&self, selected: Option<i64>) -> MotionPath {
         let pic = &self.picture;
         let keys = pic.keys_of(PictureValue::Position);
         if keys.len() < 2 {
             return MotionPath::default();
         }
-        let spot = |f: i64| {
-            let at = Picture {
-                position: Some(pic.place_at(f as f64)),
-                anchor: Some(pic.channel_at(PictureValue::Anchor, f as f64)),
-                ..Picture::default()
-            };
-            self.at(anchored(&at, self.fit))
-        };
+        let spot = |f: i64| self.path_spot(pic.place_at(f as f64), f);
         let first = keys.iter().map(|k| k.frame).min().unwrap_or(0);
         let last = keys.iter().map(|k| k.frame).max().unwrap_or(0);
+        let points: Vec<(i64, Pos2)> = keys.iter().map(|k| (k.frame, spot(k.frame))).collect();
+        let selected = selected.filter(|f| points.iter().any(|(kf, _)| kf == f));
+        let mut handles = Vec::new();
+        if let Some(frame) = selected
+            && pic.smoothed(PictureValue::Position, frame)
+        {
+            let [px, py] = pic.place_at(frame as f64);
+            let origin = self.path_spot([px, py], frame);
+            for out in [false, true] {
+                let Some(gap) = path_gap(&keys, frame, out) else {
+                    continue;
+                };
+                let hx = axis_handle(&pic.position_keys, frame, out);
+                let hy = axis_handle(&pic.position_y_keys, frame, out);
+                if hx.is_none() && hy.is_none() {
+                    continue;
+                }
+                let vx = hx.map_or(0.0, |h| h.value);
+                let vy = hy.map_or(0.0, |h| h.value);
+                let end = self.path_spot([px + vx, py + vy], frame);
+                if end.distance(origin) <= 1.0 {
+                    continue;
+                }
+                let frames = match (hx, hy) {
+                    (Some(a), Some(b)) => (a.frames.abs() + b.frames.abs()) * 0.5,
+                    (Some(a), None) => a.frames.abs(),
+                    (None, Some(b)) => b.frames.abs(),
+                    (None, None) => 0.0,
+                };
+                let norm = (frames / gap).clamp(0.0, 1.0);
+                let frac = (ACCEL_MAX - norm * (ACCEL_MAX - ACCEL_MIN)) as f32;
+                let accel = (end.distance(origin) >= 14.0).then(|| origin + (end - origin) * frac);
+                handles.push(PathHandle {
+                    frame,
+                    out,
+                    origin,
+                    end,
+                    accel,
+                });
+            }
+        }
         MotionPath {
             dots: (first..=last).map(spot).collect(),
-            points: keys.iter().map(|k| (k.frame, spot(k.frame))).collect(),
+            points,
+            selected,
+            handles,
         }
     }
 
@@ -507,7 +578,12 @@ impl Shown {
             }
         };
         match hold {
-            Hold::Move | Hold::Anchor | Hold::ZoomMove(_) | Hold::Path(_) => CursorIcon::Move,
+            Hold::Move
+            | Hold::Anchor
+            | Hold::ZoomMove(_)
+            | Hold::Path(_)
+            | Hold::PathHandle(..)
+            | Hold::PathAccel(..) => CursorIcon::Move,
             Hold::Turn => CursorIcon::PointingHand,
             Hold::Corner => diagonal(p - self.pivot()),
             Hold::ZoomSize(e) => diagonal(p - self.end_middle(e)),
@@ -862,7 +938,7 @@ impl Workspace {
 
     fn path_wanted(&self) -> Option<(String, Picture)> {
         let g = &self.timeline.picture_grab;
-        if let Some(h) = g.held.as_ref().filter(|h| matches!(h.hold, Hold::Path(_))) {
+        if let Some(h) = g.held.as_ref().filter(|h| h.hold.is_path()) {
             return Some((h.clip.clone(), h.now.clone()));
         }
         let (clip, to, since, from) = g.path_landing.as_ref()?;
@@ -982,6 +1058,65 @@ impl Workspace {
         ));
     }
 
+    fn land_path_handle(&mut self, held: &Held, frame: i64) {
+        if held.now == held.start {
+            return;
+        }
+        let mut commands = Vec::new();
+        for (param, from_keys, to_keys) in [
+            (
+                PictureValue::PositionX.name(),
+                &held.start.position_keys,
+                &held.now.position_keys,
+            ),
+            (
+                PictureValue::PositionY.name(),
+                &held.start.position_y_keys,
+                &held.now.position_y_keys,
+            ),
+        ] {
+            let (Some(a), Some(b)) = (
+                from_keys.iter().find(|k| k.frame == frame),
+                to_keys.iter().find(|k| k.frame == frame),
+            ) else {
+                continue;
+            };
+            let mut params = json!({
+                "clips": [held.clip], "param": param, "frames": [frame],
+            });
+            let mut changed = false;
+            if a.in_handle != b.in_handle
+                && let Some(h) = b.in_handle
+            {
+                params["in"] = json!(h);
+                changed = true;
+            }
+            if a.out_handle != b.out_handle
+                && let Some(h) = b.out_handle
+            {
+                params["out"] = json!(h);
+                changed = true;
+            }
+            if changed {
+                commands.push(json!({ "method": "keyframes.set", "params": params }));
+            }
+        }
+        match commands.len() {
+            0 => return,
+            1 => {
+                let one = commands.remove(0);
+                self.send("keyframes.set", one["params"].clone());
+            }
+            _ => self.send("apply", json!({ "commands": commands })),
+        }
+        self.timeline.picture_grab.path_landing = Some((
+            held.clip.clone(),
+            held.now.clone(),
+            Instant::now(),
+            held.start.clone(),
+        ));
+    }
+
     pub(super) fn path_menu(&mut self, ui: &mut egui::Ui) -> bool {
         let Some((clip, frame)) = self.timeline.picture_grab.path_menu.clone() else {
             return false;
@@ -999,9 +1134,13 @@ impl Workspace {
         if ui.radio(smoothed, "Smooth").clicked() {
             params["smooth"] = json!(true);
             method = Some("keyframes.set");
+            self.timeline.picture_grab.path_selected = Some((clip.clone(), frame));
         }
         if ui.button("Delete Keyframe").clicked() {
             method = Some("keyframes.remove");
+            if self.timeline.picture_grab.path_selected.as_ref() == Some(&(clip.clone(), frame)) {
+                self.timeline.picture_grab.path_selected = None;
+            }
         }
         if let Some(method) = method {
             self.send(method, params);
@@ -1439,8 +1578,14 @@ impl Workspace {
         shape_of(&p, c, shown, picture, at)
     }
 
-    fn picture_moved(held: &Held, s: &Shown, to: Pos2, picture: Rect, mods: (bool, bool)) -> Held {
-        let (shift, alt) = mods;
+    fn picture_moved(
+        held: &Held,
+        s: &Shown,
+        to: Pos2,
+        picture: Rect,
+        mods: (bool, bool, bool),
+    ) -> Held {
+        let (shift, alt, ctrl) = mods;
         let mut next = held.clone();
         let p0 = &held.start;
         let pivot = s.pivot();
@@ -1495,6 +1640,171 @@ impl Workspace {
                     let y = at(y0 + f64::from(d.y / picture.height()) * ky);
                     next.now = p0.clone();
                     next.now.put_channel(PictureValue::Position, frame, [x, y]);
+                }
+            }
+            Hold::PathHandle(frame, out) => {
+                let d = to - held.from;
+                let [kx, ky] = s.per_frame();
+                let dvx = f64::from(d.x / picture.width()) * kx;
+                let dvy = f64::from(d.y / picture.height()) * ky;
+                next.now = p0.clone();
+                let hx0 = axis_handle(&p0.position_keys, frame, out);
+                let hy0 = axis_handle(&p0.position_y_keys, frame, out);
+                if hx0.is_some() || hy0.is_some() {
+                    let nx = rounded(hx0.map_or(0.0, |h| h.value) + dvx, 4);
+                    let ny = rounded(hy0.map_or(0.0, |h| h.value) + dvy, 4);
+                    let fallback_frames = hx0.or(hy0).map_or(0.0, |h| h.frames);
+                    if let Some(h) = hx0 {
+                        set_axis_handle(
+                            &mut next.now.position_keys,
+                            frame,
+                            out,
+                            Handle {
+                                frames: h.frames,
+                                value: nx,
+                            },
+                        );
+                    } else if next.now.position_keys.iter().any(|k| k.frame == frame) {
+                        set_axis_handle(
+                            &mut next.now.position_keys,
+                            frame,
+                            out,
+                            Handle {
+                                frames: fallback_frames,
+                                value: nx,
+                            },
+                        );
+                    }
+                    if let Some(h) = hy0 {
+                        set_axis_handle(
+                            &mut next.now.position_y_keys,
+                            frame,
+                            out,
+                            Handle {
+                                frames: h.frames,
+                                value: ny,
+                            },
+                        );
+                    } else if next.now.position_y_keys.iter().any(|k| k.frame == frame) {
+                        set_axis_handle(
+                            &mut next.now.position_y_keys,
+                            frame,
+                            out,
+                            Handle {
+                                frames: fallback_frames,
+                                value: ny,
+                            },
+                        );
+                    }
+                    if !ctrl {
+                        let ox_h = axis_handle(&p0.position_keys, frame, !out);
+                        let oy_h = axis_handle(&p0.position_y_keys, frame, !out);
+                        let len_new = nx.hypot(ny);
+                        if (ox_h.is_some() || oy_h.is_some()) && len_new > 1e-6 {
+                            let ox0 = ox_h.map_or(0.0, |h| h.value);
+                            let oy0 = oy_h.map_or(0.0, |h| h.value);
+                            let len_opp = ox0.hypot(oy0);
+                            let scale = if len_opp > 1e-6 {
+                                len_opp / len_new
+                            } else {
+                                1.0
+                            };
+                            let (ox, oy) = (rounded(-nx * scale, 4), rounded(-ny * scale, 4));
+                            let opp_frames = ox_h.or(oy_h).map_or(0.0, |h| h.frames);
+                            if let Some(h) = ox_h {
+                                set_axis_handle(
+                                    &mut next.now.position_keys,
+                                    frame,
+                                    !out,
+                                    Handle {
+                                        frames: h.frames,
+                                        value: ox,
+                                    },
+                                );
+                            } else if next.now.position_keys.iter().any(|k| k.frame == frame) {
+                                set_axis_handle(
+                                    &mut next.now.position_keys,
+                                    frame,
+                                    !out,
+                                    Handle {
+                                        frames: opp_frames,
+                                        value: ox,
+                                    },
+                                );
+                            }
+                            if let Some(h) = oy_h {
+                                set_axis_handle(
+                                    &mut next.now.position_y_keys,
+                                    frame,
+                                    !out,
+                                    Handle {
+                                        frames: h.frames,
+                                        value: oy,
+                                    },
+                                );
+                            } else if next.now.position_y_keys.iter().any(|k| k.frame == frame) {
+                                set_axis_handle(
+                                    &mut next.now.position_y_keys,
+                                    frame,
+                                    !out,
+                                    Handle {
+                                        frames: opp_frames,
+                                        value: oy,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            Hold::PathAccel(frame, out) => {
+                next.now = p0.clone();
+                let keys = p0.keys_of(PictureValue::Position);
+                let hx0 = axis_handle(&p0.position_keys, frame, out);
+                let hy0 = axis_handle(&p0.position_y_keys, frame, out);
+                if let Some(gap) = path_gap(&keys, frame, out)
+                    && (hx0.is_some() || hy0.is_some())
+                {
+                    let [px, py] = p0.place_at(frame as f64);
+                    let origin = s.path_spot([px, py], frame);
+                    let end = s.path_spot(
+                        [
+                            px + hx0.map_or(0.0, |h| h.value),
+                            py + hy0.map_or(0.0, |h| h.value),
+                        ],
+                        frame,
+                    );
+                    let stem = end - origin;
+                    let len_sq = stem.length_sq();
+                    if len_sq > 1.0 {
+                        let proj =
+                            f64::from((to - origin).dot(stem) / len_sq).clamp(ACCEL_MIN, ACCEL_MAX);
+                        let norm = ((ACCEL_MAX - proj) / (ACCEL_MAX - ACCEL_MIN)).clamp(0.0, 1.0);
+                        let mag = rounded(norm * gap, 2);
+                        let signed = if out { mag } else { -mag };
+                        if let Some(h) = hx0 {
+                            set_axis_handle(
+                                &mut next.now.position_keys,
+                                frame,
+                                out,
+                                Handle {
+                                    frames: signed,
+                                    value: h.value,
+                                },
+                            );
+                        }
+                        if let Some(h) = hy0 {
+                            set_axis_handle(
+                                &mut next.now.position_y_keys,
+                                frame,
+                                out,
+                                Handle {
+                                    frames: signed,
+                                    value: h.value,
+                                },
+                            );
+                        }
+                    }
                 }
             }
             Hold::Anchor => {
@@ -1649,10 +1959,33 @@ impl Workspace {
             self.end_picture_wheel();
         }
         let pointer = ui.input(|i| i.pointer.hover_pos());
-        let mods = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
+        let mods = ui.input(|i| {
+            (
+                i.modifiers.shift,
+                i.modifiers.alt,
+                i.modifiers.command || i.modifiers.ctrl,
+            )
+        });
         let held = self.timeline.picture_grab.held.clone();
+        if tool != PictureTool::Transform
+            || self
+                .timeline
+                .picture_grab
+                .path_selected
+                .as_ref()
+                .is_some_and(|(clip, _)| clip != &s.clip)
+        {
+            self.timeline.picture_grab.path_selected = None;
+        }
+        let selected_frame = self
+            .timeline
+            .picture_grab
+            .path_selected
+            .as_ref()
+            .filter(|(clip, _)| clip == &s.clip)
+            .map(|(_, f)| *f);
         let path = match tool {
-            PictureTool::Transform => s.path(),
+            PictureTool::Transform => s.path(selected_frame),
             _ => MotionPath::default(),
         };
         let on_point = |p: Pos2| {
@@ -1661,7 +1994,16 @@ impl Workspace {
                 .find(|(_, q)| q.distance(p) <= GRAB * 1.6)
                 .map(|(f, _)| *f)
         };
-        let grip = |p: Pos2| on_point(p).map(Hold::Path).or_else(|| s.grip(p, tool));
+        let grip = |p: Pos2| pick_path_grip(&path, p).or_else(|| s.grip(p, tool));
+        if resp.clicked()
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            if let Some(f) = on_point(p) {
+                self.timeline.picture_grab.path_selected = Some((s.clip.clone(), f));
+            } else if pick_path_grip(&path, p).is_none() {
+                self.timeline.picture_grab.path_selected = None;
+            }
+        }
         if resp.secondary_clicked() {
             self.timeline.picture_grab.path_menu =
                 pointer.and_then(on_point).map(|f| (s.clip.clone(), f));
@@ -1680,12 +2022,15 @@ impl Workspace {
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
             && let Some(hold) = grip(press)
         {
+            if let Hold::Path(f) = hold {
+                self.timeline.picture_grab.path_selected = Some((s.clip.clone(), f));
+            }
             let at = self.snap.player(crate::live::PlayerId::Timeline).position;
             let frame = self
                 .project_shared()
                 .and_then(|p| p.clip(&s.clip).map(|c| c.content_at(at)));
             let start = frame
-                .filter(|_| !matches!(hold, Hold::Path(_)))
+                .filter(|_| !hold.is_path())
                 .map(|f| s.picture.adopt(f as f64))
                 .unwrap_or_else(|| s.picture.clone());
             self.timeline.picture_grab.held = Some(Held {
@@ -1715,7 +2060,7 @@ impl Workspace {
             && resp.hovered()
             && pointer.is_some_and(|p| picture.contains(p))
         {
-            self.picture_wheel(ui, &s, mods);
+            self.picture_wheel(ui, &s, (mods.0, mods.1));
         }
         let mut busy = held.is_some() || hover.is_some();
         if resp.drag_stopped()
@@ -1724,6 +2069,9 @@ impl Workspace {
             busy = true;
             match held.hold {
                 Hold::Path(frame) => self.land_path(&held, frame),
+                Hold::PathHandle(frame, _) | Hold::PathAccel(frame, _) => {
+                    self.land_path_handle(&held, frame)
+                }
                 _ => self.land_picture(&held.clip, &held.start, &held.now),
             }
         }
@@ -1785,7 +2133,14 @@ impl Workspace {
                 for arm in [vec2(GRAB, 0.0), vec2(0.0, GRAB)] {
                     painter.line_segment([anchor - arm, anchor + arm], stroke);
                 }
-                paint_path(&painter, &s.path(), accent);
+                let selected_frame = self
+                    .timeline
+                    .picture_grab
+                    .path_selected
+                    .as_ref()
+                    .filter(|(clip, _)| clip == &s.clip)
+                    .map(|(_, f)| *f);
+                paint_path(&painter, &s.path(selected_frame), accent);
             }
             PictureTool::Crop => {
                 let whole = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].map(|uv| s.screen(uv));
@@ -1825,6 +2180,31 @@ impl Workspace {
     }
 }
 
+fn axis_handle(keys: &[Keyframe], frame: i64, out: bool) -> Option<Handle> {
+    let k = keys.iter().find(|k| k.frame == frame)?;
+    if out { k.out_handle } else { k.in_handle }
+}
+
+fn set_axis_handle(keys: &mut [Keyframe], frame: i64, out: bool, h: Handle) {
+    if let Some(k) = keys.iter_mut().find(|k| k.frame == frame) {
+        if out {
+            k.out_handle = Some(h);
+        } else {
+            k.in_handle = Some(h);
+        }
+    }
+}
+
+fn path_gap(keys: &[Keyframe], frame: i64, out: bool) -> Option<f64> {
+    let neighbor = if out {
+        keys.iter().map(|k| k.frame).filter(|f| *f > frame).min()?
+    } else {
+        keys.iter().map(|k| k.frame).filter(|f| *f < frame).max()?
+    };
+    let gap = (neighbor - frame).abs() as f64;
+    (gap > 0.0).then_some(gap)
+}
+
 fn paint_path(painter: &egui::Painter, path: &MotionPath, accent: Color32) {
     if path.dots.is_empty() {
         return;
@@ -1837,10 +2217,33 @@ fn paint_path(painter: &egui::Painter, path: &MotionPath, accent: Color32) {
     for d in &path.dots {
         painter.circle_filled(*d, 1.5, white);
     }
-    for (_, q) in &path.points {
+    for h in &path.handles {
+        painter.line_segment([h.origin, h.end], Stroke::new(1.2, white));
+        painter.circle_filled(h.end, GRAB * 0.7, Color32::WHITE);
+        painter.circle_stroke(h.end, GRAB * 0.7, Stroke::new(1.0, Color32::BLACK));
+        if let Some(a) = h.accel {
+            painter.circle_filled(a, GRAB * 0.55, ACCEL_COLOR);
+            painter.circle_stroke(a, GRAB * 0.55, Stroke::new(1.2, Color32::WHITE));
+        }
+    }
+    for (f, q) in &path.points {
         let r = Rect::from_center_size(*q, Vec2::splat(GRAB * 1.2));
-        painter.rect_filled(r, 1.0, Color32::BLACK);
-        painter.rect_stroke(r, 1.0, Stroke::new(1.5, accent), egui::StrokeKind::Middle);
+        let picked = path.selected == Some(*f);
+        painter.rect_filled(
+            r,
+            1.0,
+            if picked {
+                Color32::WHITE
+            } else {
+                Color32::BLACK
+            },
+        );
+        painter.rect_stroke(
+            r,
+            1.0,
+            Stroke::new(if picked { 2.0 } else { 1.5 }, accent),
+            egui::StrokeKind::Middle,
+        );
     }
 }
 
@@ -1957,6 +2360,37 @@ pub(super) fn changed(clip: &str, a: &Picture, b: &Picture) -> Option<Value> {
         .then_some(params)
 }
 
+fn pick_path_grip(path: &MotionPath, p: Pos2) -> Option<Hold> {
+    let point = path
+        .points
+        .iter()
+        .filter_map(|&(f, q)| {
+            let d = q.distance(p);
+            (d <= GRAB * 1.6).then_some((f, d))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    let handle = path
+        .handles
+        .iter()
+        .filter_map(|h| {
+            let d = h.end.distance(p);
+            (d <= GRAB * 1.4).then_some((Hold::PathHandle(h.frame, h.out), d))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((f, dp)) = point
+        && handle.is_none_or(|(_, dh)| dp <= dh)
+    {
+        return Some(Hold::Path(f));
+    }
+    if let Some((h, _)) = handle {
+        return Some(h);
+    }
+    path.handles
+        .iter()
+        .find(|h| h.accel.is_some_and(|a| a.distance(p) <= GRAB * 1.3))
+        .map(|h| Hold::PathAccel(h.frame, h.out))
+}
+
 #[cfg(test)]
 mod tests {
     use vidcut_core::model::{ClipCache, ClipRetime, Settings};
@@ -2008,7 +2442,7 @@ mod tests {
             now: Picture::default(),
             guides: (None, None),
         };
-        Workspace::picture_moved(&held, &s, to, picture, mods).now
+        Workspace::picture_moved(&held, &s, to, picture, (mods.0, mods.1, false)).now
     }
 
     #[test]
@@ -2103,5 +2537,125 @@ mod tests {
         g.hide();
         g.forget_hidden(GuiPanel::Crop);
         assert_eq!(g.hidden(), Some(Overlay::Tool(PictureTool::Transform)));
+    }
+
+    fn smoothed_picture() -> Picture {
+        let key = |frame: i64, value: f64, i: Option<Handle>, o: Option<Handle>| Keyframe {
+            frame,
+            value,
+            in_handle: i,
+            out_handle: o,
+            step: None,
+            repeat: None,
+        };
+        let h = |frames: f64, value: f64| Some(Handle { frames, value });
+        Picture {
+            position_keys: vec![
+                key(0, 0.2, None, h(5.0, 0.05)),
+                key(20, 0.5, h(-5.0, -0.075), h(5.0, 0.075)),
+                key(40, 0.8, h(-5.0, -0.05), None),
+            ],
+            position_y_keys: vec![
+                key(0, 0.5, None, h(5.0, 0.0)),
+                key(20, 0.5, h(-5.0, 0.0), h(5.0, 0.0)),
+                key(40, 0.5, h(-5.0, 0.0), None),
+            ],
+            ..Picture::default()
+        }
+    }
+
+    fn path_shown(pic: Picture) -> (Rect, Shown) {
+        let p = Project::new(Settings::default());
+        let c: Clip = serde_json::from_value(json!({
+            "id": "c1",
+            "media": "m1",
+            "start": 0,
+            "duration": 60,
+            "source_in": 0,
+            "video": true,
+            "enabled": true
+        }))
+        .unwrap();
+        let picture = Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0));
+        let s = shape_of(&p, &c, pic, picture, 20).expect("shown");
+        (picture, s)
+    }
+
+    #[test]
+    fn motion_path_bezier_handle_drag_mirrors_opposite_unless_ctrl_held() {
+        let start = smoothed_picture();
+        let (picture, s) = path_shown(start.clone());
+        let path = s.path(Some(20));
+        assert_eq!(path.handles.len(), 2);
+        let out_h = path.handles.iter().find(|h| h.out).unwrap();
+        assert!(out_h.accel.is_some());
+        let held = Held {
+            clip: "c1".into(),
+            hold: Hold::PathHandle(20, true),
+            from: out_h.end,
+            start: start.clone(),
+            now: start.clone(),
+            guides: (None, None),
+        };
+        let to = out_h.end + vec2(0.0, 54.0);
+        let linked = Workspace::picture_moved(&held, &s, to, picture, (false, false, false)).now;
+        assert_eq!(linked.position_keys[1].out_handle.unwrap().value, 0.075);
+        assert_eq!(linked.position_y_keys[1].out_handle.unwrap().value, 0.1);
+        assert_eq!(linked.position_keys[1].in_handle.unwrap().value, -0.045);
+        assert_eq!(linked.position_y_keys[1].in_handle.unwrap().value, -0.06);
+        let broken = Workspace::picture_moved(&held, &s, to, picture, (false, false, true)).now;
+        assert_eq!(broken.position_y_keys[1].out_handle.unwrap().value, 0.1);
+        assert_eq!(broken.position_keys[1].in_handle.unwrap().value, -0.075);
+        assert_eq!(broken.position_y_keys[1].in_handle.unwrap().value, 0.0);
+    }
+
+    #[test]
+    fn motion_path_accel_handle_drag_updates_frames_on_both_axes() {
+        let start = smoothed_picture();
+        let (picture, s) = path_shown(start.clone());
+        let path = s.path(Some(20));
+        let out_h = path.handles.iter().find(|h| h.out).unwrap();
+        let accel = out_h.accel.unwrap();
+        let held = Held {
+            clip: "c1".into(),
+            hold: Hold::PathAccel(20, true),
+            from: accel,
+            start: start.clone(),
+            now: start,
+            guides: (None, None),
+        };
+        let mid = out_h.origin + (out_h.end - out_h.origin) * 0.5;
+        let after = Workspace::picture_moved(&held, &s, mid, picture, (false, false, false)).now;
+        assert_eq!(after.position_keys[1].out_handle.unwrap().frames, 10.0);
+        assert_eq!(after.position_y_keys[1].out_handle.unwrap().frames, 10.0);
+        assert_eq!(after.position_keys[1].out_handle.unwrap().value, 0.075);
+        assert_eq!(after.position_y_keys[1].out_handle.unwrap().value, 0.0);
+    }
+
+    #[test]
+    fn zero_length_motion_path_handle_does_not_block_point_drag() {
+        let mut flat = smoothed_picture();
+        flat.position_keys[1].in_handle = Some(Handle {
+            frames: -5.0,
+            value: 0.0,
+        });
+        flat.position_keys[1].out_handle = Some(Handle {
+            frames: 5.0,
+            value: 0.0,
+        });
+        let (_, s) = path_shown(flat);
+        let path = s.path(Some(20));
+        assert!(path.handles.is_empty());
+        let (_, spot) = path.points.iter().find(|(f, _)| *f == 20).copied().unwrap();
+        assert_eq!(pick_path_grip(&path, spot), Some(Hold::Path(20)));
+
+        let (_, s2) = path_shown(smoothed_picture());
+        let path2 = s2.path(Some(20));
+        let out_h = path2.handles.iter().find(|h| h.out).unwrap();
+        assert_eq!(pick_path_grip(&path2, out_h.origin), Some(Hold::Path(20)));
+        assert_eq!(
+            pick_path_grip(&path2, out_h.end),
+            Some(Hold::PathHandle(20, true))
+        );
     }
 }

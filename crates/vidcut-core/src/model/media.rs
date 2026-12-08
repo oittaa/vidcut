@@ -128,6 +128,10 @@ pub struct Media {
     /// number. Left out until `media.set` gives one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera: Option<String>,
+    /// Its reel name: text, such as a camera roll or tape name. Left out
+    /// until `media.set` or container metadata gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reel: Option<String>,
     /// Date Created, as `YYYY-MM-DD`. Left out until `media.set` gives one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created: Option<String>,
@@ -641,6 +645,7 @@ impl MulticamAudio {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MediaTags {
     pub camera: Option<String>,
+    pub reel: Option<String>,
     pub scene: Option<String>,
     pub take: Option<String>,
     pub comment: Option<String>,

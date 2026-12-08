@@ -440,7 +440,7 @@ impl Workspace {
             self.open_speed_dialog();
             ui.close();
         }
-        if crate::gui::keyframe_editor::takes_speed(c) {
+        if crate::gui::keyframe_editor::takes_speed(self.project(), c) {
             let play = self.snap.timeline.position;
             let why = crate::gui::keyframe_editor::add_speed_key_why(&[c], play);
             let r = ui.add_enabled(why.is_none(), egui::Button::new("Add Speed Point"));

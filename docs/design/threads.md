@@ -142,13 +142,13 @@ When the GUI's window closes, `App::on_exit` runs on the UI thread:
 
 1. `threads::end_within` starts `vidcut-exit-watch`. `threads::ending` marks each stage.
 2. `Handle::shutdown` sends `Msg::Shutdown`, and the UI joins `vidcut-session`.
-   - `Live::shutdown` cancels the jobs and waits briefly.
-   - Then it deletes the partial files of the jobs that still run, answers the waiting clients, and unregisters.
+   - `Live::shutdown` stops the render cache (`Background::stop`), cancels active jobs, and waits briefly.
+   - Then it answers the waiting clients, closes the project, and unregisters.
 3. eframe drops the `App`.
    - The viewer thread is joined, and its engine is dropped on `vidcut-viewer-close`.
    - `Tiles` joins its workers. `Cells` closes the two-up.
 4. `gui::run` calls `threads::join_closing`. This joins those threads and the threads left to `ending`.
-   - Then `gui::run` calls `threads::exit_now`. This flushes the output. On Unix, it ends the process at once, without the exit handlers.
+   - Then `gui::run` calls `threads::exit_now`. It deletes leftover partial files (`temp::remove_left`) and flushes the output. On Unix, it ends the process at once, without the exit handlers.
 
 After these steps:
 

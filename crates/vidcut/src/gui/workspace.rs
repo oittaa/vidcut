@@ -723,8 +723,16 @@ impl Workspace {
                     tray_filter,
                     params,
                     ruler,
+                    legacy_speed_mode,
                     reset,
-                } => self.set_keyframes(tab_filter, tray_filter, params, ruler, reset),
+                } => self.set_keyframes(
+                    tab_filter,
+                    tray_filter,
+                    params,
+                    ruler,
+                    legacy_speed_mode,
+                    reset,
+                ),
                 live::GuiChange::StackedTimelines(c) => self.apply_stacked_action(c, ctx)?,
                 live::GuiChange::OfflineRef {
                     compare,

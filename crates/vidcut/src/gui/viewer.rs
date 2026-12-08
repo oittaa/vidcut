@@ -937,17 +937,7 @@ impl Workspace {
                     self.invert_wipe();
                     ui.close();
                 }
-                let key = (self.snap.bindings.first(Action::SplitScreen)).unwrap_or_default();
-                if ui
-                    .add(
-                        egui::Button::selectable(self.gallery.split_screen_on, "Split Screen")
-                            .shortcut_text(key),
-                    )
-                    .clicked()
-                {
-                    self.toggle_split_screen();
-                    ui.close();
-                }
+                ui.menu_button("Split Screen", |ui| self.split_screen_menu(ui));
                 ui.separator();
             }
             if self.effects_page.page == Page::Edit && mode == ViewerMode::Timeline {

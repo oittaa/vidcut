@@ -759,11 +759,14 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
     }
     let (timecode, time_reference) = clock_tags(&input, best_video);
     let timecode = timecode.or_else(|| dng_probed.and_then(|(m, _)| m.timecode));
-    let tags = if file {
+    let mut tags = if file {
         crate::media_tags::read(path, &format).media
     } else {
         Default::default()
     };
+    if tags.reel.is_none() {
+        tags.reel = reel_tag(&input);
+    }
     Ok(MediaInfo {
         path: path.to_path_buf(),
         format,
@@ -829,6 +832,19 @@ fn clock_tags(
         .get("time_reference")
         .and_then(|v| v.trim().parse().ok());
     (timecode, time_reference)
+}
+
+fn reel_tag(input: &ffmpeg::format::context::Input) -> Option<String> {
+    let tag = |d: ffmpeg::DictionaryRef| {
+        d.get("reel_name")
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(String::from)
+    };
+    input
+        .streams()
+        .find_map(|s| tag(s.metadata()))
+        .or_else(|| tag(input.metadata()))
 }
 
 pub fn clock(path: &Path) -> Result<(Option<String>, Option<u64>)> {

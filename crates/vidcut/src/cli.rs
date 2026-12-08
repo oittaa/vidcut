@@ -206,6 +206,8 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("grade.window.move.remove", &["window", "clip"]),
     ("gallery.remove", &["stills"]),
     ("gallery.move", &["album", "stills"]),
+    ("gallery.export", &["path", "stills"]),
+    ("gallery.import", &["paths"]),
     ("gallery.album.add", &["name"]),
     ("gallery.album.rename", &["album", "name"]),
     ("gallery.album.remove", &["album"]),
