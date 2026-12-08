@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+#[cfg(any(target_os = "linux", windows, test))]
 use crate::hw::Kind;
 use crate::player::{Picture, Sampling, TitleOver};
 use crate::thumbs::Image;
