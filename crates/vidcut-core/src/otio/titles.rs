@@ -282,7 +282,11 @@ fn scrolling(t: &Title, family: &str, points: f64, color: &str, origin: i64) -> 
             vec![
                 plain(
                     "font",
-                    json!(format!("{family},-1,58,5,50,0,0,0,0,0")),
+                    json!(if t.style.size_in_points {
+                        format!("{family},8.25,-1,5,50,0,0,0,0,0")
+                    } else {
+                        format!("{family},-1,58,5,50,0,0,0,0,0")
+                    }),
                     json!("Open Sans,-1,58,5,63,0,0,0,0,0"),
                     "String",
                 ),
@@ -1196,13 +1200,6 @@ fn from_scroll(all: &[&Value], height: u32) -> Option<Title> {
         .is_some_and(|p| p > 0.0);
     let size = look("size")
         .as_f64()
-        .map(|p| {
-            if in_points {
-                (p * Title::SCROLL_POINT).round()
-            } else {
-                p
-            }
-        })
         .map(|p| p / f64::from(height.max(1)))
         .filter(|s| size_fits(*s, Title::MOST_SIZE));
     let color = look("color")
@@ -1217,6 +1214,7 @@ fn from_scroll(all: &[&Value], height: u32) -> Option<Title> {
         style: TitleStyle {
             font,
             size,
+            size_in_points: in_points,
             line_spacing: None,
             tracking: None,
             case: None,
@@ -1528,6 +1526,7 @@ pub fn from_editor(reference: &Value, height: u32) -> Option<Title> {
         style: TitleStyle {
             font,
             size,
+            size_in_points: false,
             line_spacing,
             tracking,
             case,
