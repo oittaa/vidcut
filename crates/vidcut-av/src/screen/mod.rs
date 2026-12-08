@@ -465,6 +465,17 @@ const PRE_RESAMPLED: u32 = 32;
 
 const INLINE_CONVERT: u32 = 64;
 
+fn layer_kernel(base: u32, exported: bool, alpha: bool, alpha_out: bool) -> u32 {
+    let base = match base {
+        0 if exported => RESIZE | WIDENS,
+        k if exported => k | WIDENS,
+        k => k,
+    };
+    base | if alpha { ALPHA } else { 0 } | if alpha_out { ALPHA_OUT } else { 0 }
+}
+
+const ALPHA_OUT: u32 = 128;
+
 const PICTURE_RING_BYTES: usize = 256 << 10;
 
 const PICTURE_BINDS_KEPT: usize = 64;
@@ -1963,7 +1974,7 @@ struct Slot {
     rgb: Option<wgpu::Buffer>,
     rgb_matte: Option<wgpu::Buffer>,
     converted: Option<Converted>,
-    converted_from: Option<(std::sync::Weak<Picture>, TimelineSpace, Program)>,
+    converted_from: Option<(std::sync::Weak<Picture>, TimelineSpace, Program, bool)>,
     composer: Option<blur::Composer>,
     composed_params: Option<wgpu::Buffer>,
     own: Option<(wgpu::Texture, wgpu::TextureView)>,
@@ -2384,15 +2395,17 @@ impl Screen {
                     _ => Vec::new(),
                 };
                 let blurs = !effects.is_empty() || !live.is_empty();
+                let alpha_out = has_alpha_output(&effects) || has_alpha_output(&live);
                 let mode = placing
                     .as_ref()
                     .filter(|_| !colors_only)
                     .map_or(0, |(p, _)| p.mode.code());
-                let kernel = match kernels.get(i).copied().unwrap_or(0) {
-                    0 if exported => RESIZE | WIDENS,
-                    k if exported => k | WIDENS,
-                    k => k,
-                } | if alpha { ALPHA } else { 0 };
+                let kernel = layer_kernel(
+                    kernels.get(i).copied().unwrap_or(0),
+                    exported,
+                    alpha,
+                    alpha_out,
+                );
                 let made = made_with.filter(|_| blurs).and(placing.as_ref());
                 let open = made.map(|(p, l)| (blur::opened(p), *l));
                 let adds = match nests.layer_in_mix(i) {
@@ -3167,6 +3180,23 @@ fn clip_shot(
     })
 }
 
+type ConvertedFrom = (std::sync::Weak<Picture>, TimelineSpace, Program, bool);
+
+fn converted_matches(
+    from: Option<&ConvertedFrom>,
+    picture: &Arc<Picture>,
+    colors: TimelineSpace,
+    plan: &Program,
+    alpha_out: bool,
+) -> bool {
+    from.is_some_and(|(p, t, c, ao)| {
+        std::ptr::eq(p.as_ptr(), Arc::as_ptr(picture))
+            && *t == colors
+            && c == plan
+            && *ao == alpha_out
+    })
+}
+
 impl Slot {
     fn prepare(
         &mut self,
@@ -3433,9 +3463,14 @@ impl Slot {
         if inline_convert {
             return bound(&params_buf, &gpu.blank);
         }
-        let converted_hit = self.converted_from.as_ref().is_some_and(|(p, t, c)| {
-            std::ptr::eq(p.as_ptr(), Arc::as_ptr(picture)) && *t == how.2 && c == plan
-        });
+        let alpha_out = (how.1 & ALPHA_OUT) != 0;
+        let converted_hit = converted_matches(
+            self.converted_from.as_ref(),
+            picture,
+            how.2,
+            plan,
+            alpha_out,
+        );
         let converted_view = self.converted.as_ref().expect("made above").view.clone();
         if !converted_hit {
             let mips = self.converted.as_ref().expect("made above").mips.clone();
@@ -3565,7 +3600,7 @@ impl Slot {
                 let prev_bind = bound(&params_buf, &mips[k - 1]);
                 draw(encoder, &mips[k], &gpu.halving, &prev_bind);
             }
-            self.converted_from = Some((Arc::downgrade(picture), how.2, plan.clone()));
+            self.converted_from = Some((Arc::downgrade(picture), how.2, plan.clone(), alpha_out));
             self.resampled_key = None;
         }
         let shown_params = composed_buf.as_ref().unwrap_or(&params_buf);
@@ -5118,6 +5153,15 @@ fn halvings(
     }
 }
 
+fn has_alpha_output(effects: &[Working]) -> bool {
+    effects.iter().any(|e| {
+        matches!(
+            &e.work,
+            vidcut_core::place::Work::Grade { graded, .. } if graded.has_alpha_output()
+        )
+    })
+}
+
 fn bared(placing: &mut Placing, level: &mut f64) -> (Vec<Working>, f64) {
     let effects = std::mem::take(&mut placing.effects);
     if effects.is_empty() {
@@ -5608,5 +5652,566 @@ mod tests {
             [0.0; 4],
             (3840, 2160)
         ));
+    }
+
+    #[test]
+    fn has_alpha_output_is_false_without_alpha_output() {
+        use vidcut_core::model::{Grade, GradeTool};
+        use vidcut_core::place::Working;
+
+        let mut plain = Grade::usual([16.0, 16.0]);
+        if let GradeTool::Corrector(c) = &mut plain.nodes[0].tool {
+            c.gain = [1.2, 1.2, 1.2, 1.0];
+        }
+        let back = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+        let w_plain = Working::graded(&plain, back).expect("plain grade");
+        assert!(!super::has_alpha_output(&[w_plain]));
+    }
+
+    #[test]
+    fn has_alpha_output_is_true_with_alpha_output() {
+        use vidcut_core::model::{AlphaOutput, Grade};
+        use vidcut_core::place::Working;
+
+        let mut with_alpha = Grade::usual([16.0, 16.0]);
+        with_alpha.alpha = Some(AlphaOutput { link: None });
+        let back = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+        let w_alpha = Working::graded(&with_alpha, back).expect("alpha grade");
+        assert!(super::has_alpha_output(&[w_alpha]));
+    }
+
+    fn exr_split(left: [f32; 4], right: [f32; 4]) -> crate::ffmpeg::frame::Video {
+        use crate::ffmpeg::format::Pixel;
+        use crate::ffmpeg::util::color;
+
+        let mut f = crate::ffmpeg::frame::Video::new(Pixel::GBRAPF32LE, 16, 16);
+        f.set_color_primaries(color::Primaries::BT709);
+        f.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
+        f.set_color_space(color::Space::RGB);
+        f.set_color_range(color::Range::JPEG);
+        for (plane, ch) in [(0, 1), (1, 2), (2, 0), (3, 3)] {
+            let stride = f.stride(plane);
+            let data = f.data_mut(plane);
+            for y in 0..16 {
+                let row = &mut data[y * stride..y * stride + 16 * 4];
+                for x in 0..16 {
+                    let v = if x < 8 { left[ch] } else { right[ch] };
+                    row[x * 4..(x + 1) * 4].copy_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        f
+    }
+
+    fn read_rgba(f: &crate::ffmpeg::frame::Video, x: usize, y: usize) -> [f32; 4] {
+        let off = y * f.stride(0) + x * 16;
+        let d = &f.data(0)[off..off + 16];
+        [
+            f32::from_le_bytes([d[0], d[1], d[2], d[3]]),
+            f32::from_le_bytes([d[4], d[5], d[6], d[7]]),
+            f32::from_le_bytes([d[8], d[9], d[10], d[11]]),
+            f32::from_le_bytes([d[12], d[13], d[14], d[15]]),
+        ]
+    }
+
+    fn placed_with_grade(grade: Option<vidcut_core::model::Grade>) -> vidcut_core::render::Placed {
+        let picture = vidcut_core::model::Picture {
+            grade,
+            ..Default::default()
+        };
+        vidcut_core::render::Placed {
+            clip: "c1".into(),
+            picture,
+            mapped: None,
+            run: None,
+            source: 0,
+            frame: 0,
+            start: 0,
+            ready: false,
+            ramp: None,
+            crossing: false,
+            moving: None,
+            clock: vidcut_core::render::FileClock::default(),
+            adjustment: false,
+            overlay: None,
+            mattes: Vec::new(),
+            follow: None,
+            effect_follows: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn layer_kernel_sets_alpha_out_flag() {
+        assert_eq!(
+            super::layer_kernel(0, true, true, true),
+            super::RESIZE | super::WIDENS | super::ALPHA | super::ALPHA_OUT
+        );
+    }
+
+    #[test]
+    fn layer_kernel_leaves_alpha_out_clear_when_disabled() {
+        assert_eq!(
+            super::layer_kernel(0, true, true, false),
+            super::RESIZE | super::WIDENS | super::ALPHA
+        );
+    }
+
+    #[test]
+    fn slot_converted_matches_when_alpha_out_is_unchanged() {
+        use vidcut_core::model::TimelineSpace;
+
+        let pic = Arc::new(crate::player::Picture::new(
+            exr_split([0.8, 0.2, 0.1, 1.0], [0.8, 0.2, 0.1, 0.0]),
+            0,
+            None,
+            None,
+        ));
+        let plan = super::Program::default();
+        let slot = super::Slot {
+            converted_from: Some((Arc::downgrade(&pic), TimelineSpace::Sdr, plan.clone(), true)),
+            ..Default::default()
+        };
+        assert!(super::converted_matches(
+            slot.converted_from.as_ref(),
+            &pic,
+            TimelineSpace::Sdr,
+            &plan,
+            true
+        ));
+    }
+
+    #[test]
+    fn slot_converted_misses_when_alpha_out_changes() {
+        use vidcut_core::model::TimelineSpace;
+
+        let pic = Arc::new(crate::player::Picture::new(
+            exr_split([0.8, 0.2, 0.1, 1.0], [0.8, 0.2, 0.1, 0.0]),
+            0,
+            None,
+            None,
+        ));
+        let plan = super::Program::default();
+        let slot = super::Slot {
+            converted_from: Some((
+                Arc::downgrade(&pic),
+                TimelineSpace::Sdr,
+                plan.clone(),
+                false,
+            )),
+            ..Default::default()
+        };
+        assert!(!super::converted_matches(
+            slot.converted_from.as_ref(),
+            &pic,
+            TimelineSpace::Sdr,
+            &plan,
+            true
+        ));
+    }
+
+    fn offscreen_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn assert_rgba(got: [f32; 4], want: [f32; 4]) {
+        for i in 0..4 {
+            assert!(
+                (got[i] - want[i]).abs() < 1e-4,
+                "channel {i}: got {got:?}, want {want:?}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn alpha_output_preserves_straight_rgb_where_media_alpha_is_zero() {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{AlphaMode, AlphaOutput, Grade, GradeLink, TimelineSpace};
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let pic = Arc::new(
+            crate::player::Picture::new(
+                exr_split([0.8, 0.2, 0.1, 1.0], [0.8, 0.2, 0.1, 0.0]),
+                0,
+                None,
+                None,
+            )
+            .with_alpha_mode(AlphaMode::Straight),
+        );
+        let mut grade = Grade::usual([16.0, 16.0]);
+        grade.nodes[0].key.gain = 0.5;
+        grade.alpha = Some(AlphaOutput {
+            link: Some(GradeLink::key(1)),
+        });
+        let placed = [vec![placed_with_grade(Some(grade))]];
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            16,
+            16,
+        );
+        let out = screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded");
+        assert_rgba(read_rgba(&out, 4, 8), [0.4, 0.1, 0.05, 0.5]);
+        assert_rgba(read_rgba(&out, 12, 8), [0.4, 0.1, 0.05, 0.5]);
+    }
+
+    #[test]
+    #[ignore]
+    fn alpha_output_composites_zero_alpha_rgb_over_background() {
+        use crate::ffmpeg::format::Pixel;
+        use crate::player::Over;
+        use vidcut_core::model::{AlphaMode, AlphaOutput, Grade, GradeLink, TimelineSpace};
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let bg = crate::player::Picture::new(
+            exr_split([0.2, 0.4, 0.6, 1.0], [0.2, 0.4, 0.6, 1.0]),
+            0,
+            None,
+            None,
+        );
+        let fg = Arc::new(
+            crate::player::Picture::new(
+                exr_split([0.8, 0.2, 0.1, 1.0], [0.8, 0.2, 0.1, 0.0]),
+                0,
+                None,
+                None,
+            )
+            .with_alpha_mode(AlphaMode::Straight),
+        );
+        let base = Arc::new(bg.with_over(vec![Over {
+            picture: fg,
+            weight: vidcut_core::render::WHOLE,
+        }]));
+        let mut grade = Grade::usual([16.0, 16.0]);
+        grade.nodes[0].key.gain = 0.5;
+        grade.alpha = Some(AlphaOutput {
+            link: Some(GradeLink::key(1)),
+        });
+        let placed = [
+            vec![placed_with_grade(None)],
+            vec![placed_with_grade(Some(grade))],
+        ];
+        let mut screen = super::Screen::for_export();
+        screen.draw(
+            &on.gpu,
+            Some(&base),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            16,
+            16,
+        );
+        let out = screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded");
+        assert_rgba(read_rgba(&out, 12, 8), [0.5, 0.3, 0.35, 1.0]);
+    }
+
+    #[test]
+    #[ignore]
+    fn alpha_output_preserves_premultiplied_rgb_where_media_alpha_is_zero() {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{AlphaMode, AlphaOutput, Grade, TimelineSpace};
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let pic = Arc::new(
+            crate::player::Picture::new(
+                exr_split([0.4, 0.1, 0.05, 0.5], [0.8, 0.2, 0.1, 0.0]),
+                0,
+                None,
+                None,
+            )
+            .with_alpha_mode(AlphaMode::Premultiplied),
+        );
+        let mut grade = Grade::usual([16.0, 16.0]);
+        grade.alpha = Some(AlphaOutput { link: None });
+        let placed = [vec![placed_with_grade(Some(grade))]];
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            16,
+            16,
+        );
+        let out = screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded");
+        assert_rgba(read_rgba(&out, 4, 8), [0.8, 0.2, 0.1, 1.0]);
+        assert_rgba(read_rgba(&out, 12, 8), [0.8, 0.2, 0.1, 1.0]);
+    }
+
+    #[test]
+    #[ignore]
+    fn without_alpha_output_straight_alpha_still_zeroes_transparent_rgb() {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{AlphaMode, Grade, GradeTool, TimelineSpace};
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let pic = Arc::new(
+            crate::player::Picture::new(
+                exr_split([0.8, 0.2, 0.1, 1.0], [0.8, 0.2, 0.1, 0.0]),
+                0,
+                None,
+                None,
+            )
+            .with_alpha_mode(AlphaMode::Straight),
+        );
+        let mut grade = Grade::usual([16.0, 16.0]);
+        if let GradeTool::Corrector(c) = &mut grade.nodes[0].tool {
+            c.gain = [0.5, 0.5, 0.5, 0.5];
+        }
+        let placed = [vec![placed_with_grade(Some(grade))]];
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            16,
+            16,
+        );
+        let out = screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded");
+        assert_rgba(read_rgba(&out, 4, 8), [0.4, 0.1, 0.05, 1.0]);
+        assert_rgba(read_rgba(&out, 12, 8), [0.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    #[ignore]
+    fn alpha_output_grades_zero_alpha_rgb() {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{AlphaMode, AlphaOutput, Grade, GradeTool, TimelineSpace};
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let pic = Arc::new(
+            crate::player::Picture::new(
+                exr_split([0.8, 0.4, 0.2, 0.0], [0.8, 0.4, 0.2, 1.0]),
+                0,
+                None,
+                None,
+            )
+            .with_alpha_mode(AlphaMode::Straight),
+        );
+        let mut grade = Grade::usual([16.0, 16.0]);
+        if let GradeTool::Corrector(c) = &mut grade.nodes[0].tool {
+            c.gain = [0.5, 0.5, 0.5, 0.5];
+        }
+        grade.alpha = Some(AlphaOutput { link: None });
+        let placed = [vec![placed_with_grade(Some(grade))]];
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            16,
+            16,
+        );
+        let out = screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded");
+        assert_rgba(read_rgba(&out, 4, 8), [0.4, 0.2, 0.1, 1.0]);
+    }
+
+    #[test]
+    #[ignore]
+    fn alpha_output_keeps_cropped_region_black() {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{AlphaMode, AlphaOutput, Crop, Grade, TimelineSpace};
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let pic = Arc::new(
+            crate::player::Picture::new(
+                exr_split([0.8, 0.4, 0.2, 0.0], [0.8, 0.4, 0.2, 1.0]),
+                0,
+                None,
+                None,
+            )
+            .with_alpha_mode(AlphaMode::Straight),
+        );
+        let mut grade = Grade::usual([16.0, 16.0]);
+        grade.alpha = Some(AlphaOutput { link: None });
+        let mut placed_item = placed_with_grade(Some(grade));
+        placed_item.picture.crop = Crop {
+            right: 0.5,
+            ..Crop::default()
+        };
+        let placed = [vec![placed_item]];
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            16,
+            16,
+        );
+        let out = screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded");
+        assert_rgba(read_rgba(&out, 12, 8), [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    #[ignore]
+    fn without_alpha_output_graded_premultiplied_still_zeroes_zero_alpha() {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{AlphaMode, Grade, GradeTool, TimelineSpace};
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let pic = Arc::new(
+            crate::player::Picture::new(
+                exr_split([0.4, 0.1, 0.05, 0.5], [0.8, 0.2, 0.1, 0.0]),
+                0,
+                None,
+                None,
+            )
+            .with_alpha_mode(AlphaMode::Premultiplied),
+        );
+        let mut grade = Grade::usual([16.0, 16.0]);
+        if let GradeTool::Corrector(c) = &mut grade.nodes[0].tool {
+            c.gain = [0.5, 0.5, 0.5, 0.5];
+        }
+        let placed = [vec![placed_with_grade(Some(grade))]];
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            16,
+            16,
+        );
+        let out = screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded");
+        assert_rgba(read_rgba(&out, 4, 8), [0.2, 0.05, 0.025, 0.5]);
+        assert_rgba(read_rgba(&out, 12, 8), [0.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    #[ignore]
+    fn alpha_output_on_last_node_stack_layer_keeps_zero_alpha_rgb() {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{AlphaMode, AlphaOutput, Grade, GradeLink, TimelineSpace};
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let pic = Arc::new(
+            crate::player::Picture::new(
+                exr_split([0.8, 0.2, 0.1, 1.0], [0.0, 0.6, 0.9, 0.0]),
+                0,
+                None,
+                None,
+            )
+            .with_alpha_mode(AlphaMode::Straight),
+        );
+        let mut grade = Grade::usual([16.0, 16.0]);
+        grade.nodes[0].key.gain = 0.25;
+        grade.alpha = Some(AlphaOutput {
+            link: Some(GradeLink::key(1)),
+        });
+        let mut layer2 = Grade::usual([16.0, 16.0]);
+        layer2.alpha = Some(AlphaOutput { link: None });
+        grade.layers.push(layer2);
+        let placed = [vec![placed_with_grade(Some(grade))]];
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            16,
+            16,
+        );
+        let out = screen
+            .encoded(
+                &on.gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded");
+        assert_rgba(read_rgba(&out, 12, 8), [0.0, 0.6, 0.9, 1.0]);
     }
 }

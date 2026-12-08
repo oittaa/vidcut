@@ -599,7 +599,7 @@
       - A deleted node whose input comes from a splitter leaves the Alpha Output with no link.
     - The value takes the place of the alpha of the clip. The alpha of the media is not in it.
       - The crop and the soft edge of the clip are not in it either. Outside the crop, the RGB is 0.
-      - Where the alpha of the media is 0, the picture has no colors. There, the RGB is 0, not fg × A ([todo](../todo/color-page.md)).
+      - Where the alpha of the media is 0, the picture keeps its colors through the grade. There, the RGB is fg × A.
     - An Alpha Output with no link gives A = 1.
     - The colors stay as the output gives them. The composite, the viewer and an export with alpha give the values above.
     - Only a clip grade has an Alpha Output. The timeline grade and the grades of a color group have none.
