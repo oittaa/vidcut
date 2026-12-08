@@ -14,6 +14,8 @@ use vidcut_core::model::KeyInput;
 use vidcut_core::model::KeyMix;
 use vidcut_core::model::KeyOutput;
 use vidcut_core::model::MatteNode;
+use vidcut_core::model::MorphMode;
+use vidcut_core::model::QUALIFIER_BLUR_MAX;
 use vidcut_core::model::Qualifier;
 use vidcut_core::model::Qualifier3dMode;
 use vidcut_core::model::Qualifier3dSpace;
@@ -159,6 +161,13 @@ pub(super) const QUALIFIER_MODES: [(QualifierMode, &str); 4] = [
     (QualifierMode::ThreeD, "3D"),
 ];
 
+pub(super) const QUALIFIER_MORPH_MODES: [(MorphMode, &str); 4] = [
+    (MorphMode::Shrink, "Shrink"),
+    (MorphMode::Grow, "Grow"),
+    (MorphMode::Opening, "Opening"),
+    (MorphMode::Closing, "Closing"),
+];
+
 pub(super) const RANGE_TEXTS: [&str; 4] = ["Low", "High", "L.Soft", "H.Soft"];
 
 pub(super) const RGB_ROWS: [(&str, &str, [&str; 4]); 3] = [
@@ -270,9 +279,7 @@ pub(super) fn qualifier_body(
     });
     if q.mode == QualifierMode::ThreeD {
         qualifier_3d_body(ui, changes, &q);
-        return;
-    }
-    if q.mode == QualifierMode::Rgb {
+    } else if q.mode == QualifierMode::Rgb {
         let on = [q.red, q.green, q.blue];
         let ranges = [
             [q.red_low, q.red_high, q.red_low_soft, q.red_high_soft],
@@ -288,32 +295,90 @@ pub(super) fn qualifier_body(
             let values = [0, 1, 2, 3].map(|i| (RANGE_TEXTS[i], fields[i], v[i]));
             qualifier_row(ui, changes, ((text, part), on), values);
         }
-        return;
+    } else {
+        let hsl = q.mode == QualifierMode::Hsl;
+        ui.add_enabled_ui(hsl, |ui| {
+            let hue = [
+                ("Center", "qualifier_hue_center", q.hue_center),
+                ("Width", "qualifier_hue_width", q.hue_width),
+                ("Soft", "qualifier_hue_soft", q.hue_soft),
+                ("Sym", "qualifier_hue_sym", q.hue_sym),
+            ];
+            qualifier_row(ui, changes, (("Hue", "qualifier_hue"), q.hue), hue);
+            let sat = [
+                ("Low", "qualifier_sat_low", q.sat_low),
+                ("High", "qualifier_sat_high", q.sat_high),
+                ("L.Soft", "qualifier_sat_low_soft", q.sat_low_soft),
+                ("H.Soft", "qualifier_sat_high_soft", q.sat_high_soft),
+            ];
+            qualifier_row(ui, changes, (("Sat", "qualifier_sat"), q.sat), sat);
+        });
+        let lum = [
+            ("Low", "qualifier_lum_low", q.lum_low),
+            ("High", "qualifier_lum_high", q.lum_high),
+            ("L.Soft", "qualifier_lum_low_soft", q.lum_low_soft),
+            ("H.Soft", "qualifier_lum_high_soft", q.lum_high_soft),
+        ];
+        qualifier_row(ui, changes, (("Lum", "qualifier_lum"), q.lum), lum);
     }
-    let hsl = q.mode == QualifierMode::Hsl;
-    ui.add_enabled_ui(hsl, |ui| {
-        let hue = [
-            ("Center", "qualifier_hue_center", q.hue_center),
-            ("Width", "qualifier_hue_width", q.hue_width),
-            ("Soft", "qualifier_hue_soft", q.hue_soft),
-            ("Sym", "qualifier_hue_sym", q.hue_sym),
-        ];
-        qualifier_row(ui, changes, (("Hue", "qualifier_hue"), q.hue), hue);
-        let sat = [
-            ("Low", "qualifier_sat_low", q.sat_low),
-            ("High", "qualifier_sat_high", q.sat_high),
-            ("L.Soft", "qualifier_sat_low_soft", q.sat_low_soft),
-            ("H.Soft", "qualifier_sat_high_soft", q.sat_high_soft),
-        ];
-        qualifier_row(ui, changes, (("Sat", "qualifier_sat"), q.sat), sat);
+    qualifier_finesse(ui, changes, &q);
+}
+
+fn qualifier_finesse(ui: &mut Ui, changes: &mut Vec<Change>, q: &Qualifier) {
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label("Matte Finesse");
+        slider(
+            ui,
+            changes,
+            ("Blur Radius", "qualifier_blur_radius"),
+            q.blur_radius,
+            0.5,
+            (0.0, QUALIFIER_BLUR_MAX),
+        );
+        slider(
+            ui,
+            changes,
+            ("Clean Black", "qualifier_clean_black"),
+            q.clean_black,
+            0.25,
+            (0.0, 100.0),
+        );
+        slider(
+            ui,
+            changes,
+            ("Clean White", "qualifier_clean_white"),
+            q.clean_white,
+            0.25,
+            (0.0, 100.0),
+        );
+        let chosen = QUALIFIER_MORPH_MODES
+            .iter()
+            .find(|(m, _)| *m == q.morph_mode)
+            .map_or("Shrink", |(_, text)| *text);
+        ui.label("Morph");
+        egui::ComboBox::from_id_salt("qual-morph-mode")
+            .selected_text(chosen)
+            .width(76.0)
+            .show_ui(ui, |ui| {
+                for (m, text) in QUALIFIER_MORPH_MODES {
+                    if ui.selectable_label(q.morph_mode == m, text).clicked() && q.morph_mode != m {
+                        changes.push(Change {
+                            field: "qualifier_morph_mode",
+                            value: ChangeValue::MorphMode(m),
+                        });
+                    }
+                }
+            });
+        slider(
+            ui,
+            changes,
+            ("Morph Radius", "qualifier_morph_radius"),
+            q.morph_radius,
+            0.25,
+            (0.0, 100.0),
+        );
     });
-    let lum = [
-        ("Low", "qualifier_lum_low", q.lum_low),
-        ("High", "qualifier_lum_high", q.lum_high),
-        ("L.Soft", "qualifier_lum_low_soft", q.lum_low_soft),
-        ("H.Soft", "qualifier_lum_high_soft", q.lum_high_soft),
-    ];
-    qualifier_row(ui, changes, (("Lum", "qualifier_lum"), q.lum), lum);
 }
 
 pub(super) fn qualifier_3d_body(ui: &mut Ui, changes: &mut Vec<Change>, q: &Qualifier) {
@@ -661,6 +726,11 @@ pub(super) fn qualified(mut q: Qualifier, c: &Change) -> Qualifier {
         ("luma_low_soft_3d", ChangeValue::Float(v)) => q.luma_low_soft_3d = *v,
         ("luma_high_soft_3d", ChangeValue::Float(v)) => q.luma_high_soft_3d = *v,
         ("strokes", ChangeValue::Strokes(v)) => q.strokes.clone_from(v),
+        ("blur_radius", ChangeValue::Float(v)) => q.blur_radius = *v,
+        ("clean_black", ChangeValue::Float(v)) => q.clean_black = *v,
+        ("clean_white", ChangeValue::Float(v)) => q.clean_white = *v,
+        ("morph_mode", ChangeValue::MorphMode(v)) => q.morph_mode = *v,
+        ("morph_radius", ChangeValue::Float(v)) => q.morph_radius = *v,
         _ => {}
     }
     q
@@ -721,6 +791,11 @@ pub(super) fn qualifier_changes(from: &Qualifier, to: &Qualifier) -> Map<String,
         luma_low_soft_3d,
         luma_high_soft_3d,
         strokes,
+        blur_radius,
+        clean_black,
+        clean_white,
+        morph_mode,
+        morph_radius,
     } = to;
     let mut out = Map::new();
     put_diff(&mut out, "qualifier_mode", &from.mode, mode);
@@ -878,6 +953,36 @@ pub(super) fn qualifier_changes(from: &Qualifier, to: &Qualifier) -> Map<String,
         luma_high_soft_3d,
     );
     put_diff(&mut out, "qualifier_strokes", &from.strokes, strokes);
+    put_diff(
+        &mut out,
+        "qualifier_blur_radius",
+        &from.blur_radius,
+        blur_radius,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_clean_black",
+        &from.clean_black,
+        clean_black,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_clean_white",
+        &from.clean_white,
+        clean_white,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_morph_mode",
+        &from.morph_mode,
+        morph_mode,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_morph_radius",
+        &from.morph_radius,
+        morph_radius,
+    );
     out
 }
 

@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::grade::scaled_key;
+use super::grade::{MorphMode, scaled_key};
 
 /// How the key input of a corrector takes the key that comes in. The key
 /// in is `gain` times the key plus `offset`, or 1 minus that with
@@ -60,6 +60,12 @@ pub const QUALIFIER_SYM_HARD: [f64; 2] = [30.0, 70.0];
 pub const QUALIFIER_SYM_SPAN: f64 = 20.0;
 pub const QUALIFIER_RGB_PICK: [f64; 2] = [2.0, 1.0];
 pub const QUALIFIER_LUM_PICK: [f64; 2] = [5.0, 2.5];
+pub const QUALIFIER_BLUR_STEP: f64 = 9.9e-5;
+pub const QUALIFIER_BLUR_MAX: f64 = 2000.0;
+pub const QUALIFIER_CLEAN_STEP: f64 = 2.05 / 1440.0;
+pub const QUALIFIER_CLEAN_SCALE: f64 = 0.6;
+pub const QUALIFIER_CLEAN_WEIGHT_POWER: f64 = 0.15;
+pub const QUALIFIER_MORPH_DIVISOR: f64 = 20.0;
 
 pub const MAX_QUALIFIER_STROKES: usize = 64;
 pub const MAX_STROKE_SAMPLES: usize = 32;
@@ -309,6 +315,17 @@ pub struct Qualifier {
     /// The sampled strokes of `3d`. Left out when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub strokes: Vec<QualifierStroke>,
+    /// Blur Radius of Matte Finesse, from 0 to 2000. 0 for none. Usual: 0.
+    pub blur_radius: f64,
+    /// Clean Black of Matte Finesse, from 0 to 100. Usual: 0.
+    pub clean_black: f64,
+    /// Clean White of Matte Finesse, from 0 to 100. Usual: 0.
+    pub clean_white: f64,
+    /// Morph Operation of Matte Finesse: `shrink`, `grow`, `opening` or
+    /// `closing`. Usual: `shrink`.
+    pub morph_mode: MorphMode,
+    /// Morph Radius of Matte Finesse, from 0 to 100. 0 for none. Usual: 0.
+    pub morph_radius: f64,
 }
 
 impl Default for Qualifier {
@@ -364,6 +381,11 @@ impl Default for Qualifier {
             luma_low_soft_3d: 20.0,
             luma_high_soft_3d: 20.0,
             strokes: Vec::new(),
+            blur_radius: 0.0,
+            clean_black: 0.0,
+            clean_white: 0.0,
+            morph_mode: MorphMode::Shrink,
+            morph_radius: 0.0,
         }
     }
 }
@@ -401,8 +423,55 @@ impl Qualifier {
         }
     }
 
-    pub fn all_on(&self) -> bool {
-        self.mode != QualifierMode::Lum && self.parts().iter().all(|on| *on)
+    pub fn uses_phi(&self) -> bool {
+        match self.mode {
+            QualifierMode::Lum => true,
+            QualifierMode::Hsl => !self.parts().iter().all(|on| *on),
+            QualifierMode::Rgb | QualifierMode::ThreeD => false,
+        }
+    }
+
+    pub fn has_post_phi_finesse(&self) -> bool {
+        self.clean_black > 0.0 || self.clean_white > 0.0 || self.morph_radius > 0.0
+    }
+
+    pub fn has_finesse(&self) -> bool {
+        self.blur_radius > 0.0 || self.has_post_phi_finesse()
+    }
+
+    pub fn blur_sigma(blur_radius: f64, frame_height: f64) -> f64 {
+        if blur_radius <= 0.0 || frame_height <= 0.0 {
+            return 0.0;
+        }
+        QUALIFIER_BLUR_STEP * blur_radius * frame_height
+    }
+
+    pub fn clean_sigma([frame_w, frame_h]: [f64; 2]) -> f64 {
+        if frame_w <= 0.0 || frame_h <= 0.0 {
+            return 0.0;
+        }
+        QUALIFIER_CLEAN_STEP * (frame_w * frame_h).sqrt()
+    }
+
+    pub fn clean_params(amount: f64) -> (f64, f64) {
+        let c = (amount / 100.0).clamp(0.0, 1.0);
+        if c <= 0.0 {
+            return (0.0, 0.0);
+        }
+        (
+            QUALIFIER_CLEAN_SCALE * c.sqrt(),
+            c.powf(QUALIFIER_CLEAN_WEIGHT_POWER),
+        )
+    }
+
+    pub fn morph_radius_px(morph_radius: f64, frame_height: f64) -> u32 {
+        if morph_radius <= 0.0 || frame_height <= 0.0 {
+            return 0;
+        }
+        let r = morph_radius / 100.0;
+        ((frame_height / QUALIFIER_MORPH_DIVISOR) * r * r)
+            .floor()
+            .max(0.0) as u32
     }
 
     pub fn place(value: f64) -> f64 {

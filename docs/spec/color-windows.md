@@ -443,6 +443,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The RGB key is the smallest key of the channels. It is not the product.
   - With the three switches on, the RGB key has no Q.
   - A switch off makes the fields of its channel gray. The key does not use that channel.
+  - RGB never applies Q, even with one or two switches off. With all three switches off, the key is 1.
+  - A hard RGB edge computes `4 * f32(slider / 100) - 2` in 32-bit float. High tests `<` and Low tests `>=`, so Low is `1 - High`.
   - The LUM key is the HSL key with Hue and Sat off. It is Q of the Lum key.
     - Y has the exact Rec. 601 weights.
   - One click of the picker on a flat patch:
@@ -451,7 +453,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The LUM values are not rounded.
     - In LUM, the picker also sets the gray Hue and Sat values.
   - The Lum fields show 0.1 more than the typed value ([gotchas](../gotchas.md#resolves-edits)).
-  - Blur Radius 20 of Matte Finesse blurs an RGB key of a 1920×1080 frame. The blur is a Gaussian with an sd of 2.14 px.
+  - Matte Finesse of the Qualifier:
+    - Blur Radius goes from 0 to 2000. It applies an isotropic Gaussian blur with sigma `9.9e-5 * BlurRadius * H` pixels before Q.
+    - Clean Black and Clean White go from 0 to 100. They are exact duals: `CleanWhite(A, c) = 1 - CleanBlack(1 - A, c)`.
+    - On smooth areas after Q, Clean Black gives `clamp((A - b) / (1 - b), 0, 1)` with `b = 0.6 * sqrt(c)` and `c = value / 100`.
+    - Clean Black removes small bright speckles and erodes bright pixels near 0 without raising 0. Clean White fills dark holes without lowering 1.
+    - Morph supports Shrink, Grow, Opening and Closing with Morph Radius from 0 to 100.
+    - Its kernel is a circular disk of integer radius `floor((H / 20) * (MorphRadius / 100)^2)` pixels.
 - vidcut:
   - Qualifier at the top of the palette selects the Qualifier palette. A switch selects HSL, RGB, LUM or 3D. Each mode has the key above.
   - RGB shows a Red, a Green and a Blue row. LUM shows the HSL rows with Hue and Sat gray.
@@ -460,15 +468,20 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Each 3D stroke toggles on or off by clicking its average-color swatch, or deletes individually. Paths toggles stroke overlays in the viewer.
   - `grade.set` with `qualifier_mode` sets the mode (`hsl`, `rgb`, `lum` or `3d`). The `qualifier_red_`, `qualifier_green_`, `qualifier_blue_` and 3D `qualifier_` fields set each mode's values.
   - In RGB, the usual values are Low 0, High 100 and soft 0, with the three switches on.
-  - In RGB with a switch off, the key goes through Q, as in HSL. With the three switches off, the key is 1.
+  - In RGB, turning switches off does not apply Q. With the three switches off, the key is 1.
   - LUM uses the Lum values of HSL. A change of mode keeps the values of the other modes.
   - The picker works in RGB, LUM and 3D. A click or drag on the viewer, or `grade.qualifier.pick` with `place` or `places`, reads pixels of the picture that comes into the corrector.
     - `op` selects `pick`, `add` (Add Color Range), `subtract` (Subtract Color Range), `add_soft` or `subtract_soft`. Shift adds and Alt subtracts during a click or drag.
     - It sets or refines the ranges or 3D strokes, with out-of-range values clamped. It is one undo step.
     - It leaves the switches. In LUM, it leaves the Hue and Sat values.
     - A locked node refuses it, as it refuses `grade.set`. The viewer then shows no picker.
-    - A channel value exactly on a hard edge gives the key 1.
-  - The HSL picker and Matte Finesse come later ([todo](../todo/color-page.md)).
+    - A hard RGB edge matches the 32-bit float `<` and `>=` rule above.
+  - Matte Finesse works in every mode. `grade.set` sets `qualifier_blur_radius`, `qualifier_clean_black`, `qualifier_clean_white`, `qualifier_morph_mode` and `qualifier_morph_radius`.
+    - Blur Radius runs before Q with an isotropic Gaussian of sigma `9.9e-5 * BlurRadius * H` pixels.
+    - Clean White and Clean Black run after Q as exact duals with `b = 0.6 * sqrt(c)`, plus a spatial pass that removes speckles and fills holes.
+    - Morph runs last with a circular disk of integer radius `floor((H / 20) * (MorphRadius / 100)^2)` pixels.
+    - The Qualifier palette shows Matte Finesse below the mode controls. Reset in the Qualifier palette resets Matte Finesse.
+  - The HSL picker comes later ([todo](../todo/color-page.md)).
   - The palette has Invert, and the switch and the four values of each part.
   - The Key palette has the Qualifier row after the Key Output: Invert, Matte, Gain and Offset.
   - `grade.set` with the `qualifier_` values. It refuses a value past an end, and a Soft above 2 times Width.

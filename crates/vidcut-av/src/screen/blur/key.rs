@@ -5,7 +5,7 @@ use vidcut_core::grade::{
 use vidcut_core::model::{
     KeyOutput, MaskFinesse, MaskStroke, MatteTiming, MatteTransform, MorphMode, MorphShape,
     QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE, QUALIFIER_LUMA,
-    QUALIFIER_SAT_SCALE, QualifierMode,
+    QUALIFIER_SAT_SCALE, Qualifier, QualifierMode,
 };
 use vidcut_core::window_key::{
     CURVE_SAMPLE, FAR_OUTSIDE, Keying, Outline as WindowOutline, Shaped, texel_map,
@@ -13,11 +13,15 @@ use vidcut_core::window_key::{
 
 use super::super::{Gpu, begin};
 use super::{
-    BORDER_CLAMP, Pass, Spare, StoragePool, Texture, Views, blurred_between, cells_buffer,
-    draw_step, flag, float_bytes, passes, spare_ready,
+    BORDER_CLAMP, Pass, REACH, Spare, StoragePool, Texture, Views, blurred_between, cells_buffer,
+    draw_step, flag, float_bytes, passes, passes_within, spare_ready,
 };
 
 pub(super) const KEY_SLOTS: [u32; 2] = [8, 9];
+
+const QUALIFIER_BLUR_MOST: f64 = 4.0;
+
+const MORPH_DIRECT_MAX: f64 = 8.0;
 
 const CURVE_CHANNELS: usize = 4;
 
@@ -393,17 +397,174 @@ pub(super) fn key_fold_into(
     );
 }
 
+fn key_fold_single_into(
+    gpu: &Gpu,
+    on: &Texture,
+    (alone, output): (bool, Option<KeyOutput>),
+    scratch: &Texture,
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let (finish, out) = match output {
+        Some(out) => (true, out),
+        None => (false, KeyOutput::default()),
+    };
+    let bytes = float_bytes(&[
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        flag(finish),
+        1.0,
+        out.gain,
+        out.offset,
+        flag(out.invert),
+        flag(alone),
+        0.0,
+        0.0,
+    ]);
+    draw_step(
+        gpu,
+        (&gpu.blur().key_fold, &bytes[..]),
+        Views::same(&on.view),
+        &scratch.view,
+        encoder,
+    );
+    encoder.copy_texture_to_texture(
+        scratch.texture.as_image_copy(),
+        on.texture.as_image_copy(),
+        on.texture.size(),
+    );
+}
+
+fn key_clean_into(
+    gpu: &Gpu,
+    on: &Texture,
+    (amount, white, spot): (f64, bool, &Spot),
+    scratch: &[Texture; 2],
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let (b, w) = Qualifier::clean_params(amount);
+    let sigma = Qualifier::clean_sigma(spot.frame);
+    let size = on.texture.size();
+    let [sx, sy] = texel_spread(spot, (size.width, size.height), sigma);
+    let low = if sx.max(sy) > 0.0 {
+        encoder.copy_texture_to_texture(
+            on.texture.as_image_copy(),
+            scratch[0].texture.as_image_copy(),
+            size,
+        );
+        spread_within_into(
+            gpu,
+            &scratch[0],
+            ([sigma, sigma], spot),
+            &scratch[1],
+            QUALIFIER_BLUR_MOST,
+            encoder,
+        );
+        &scratch[0].view
+    } else {
+        &on.view
+    };
+    let bytes = float_bytes(&[b, w, flag(white), 0.0]);
+    let views = Views::with(&on.view, low);
+    draw_step(
+        gpu,
+        (&gpu.blur().key_clean, &bytes[..]),
+        views,
+        &scratch[1].view,
+        encoder,
+    );
+    encoder.copy_texture_to_texture(
+        scratch[1].texture.as_image_copy(),
+        on.texture.as_image_copy(),
+        size,
+    );
+}
+
+fn key_morph_disk_into(
+    gpu: &Gpu,
+    on: &Texture,
+    (mode, radius_px, spot): (MorphMode, u32, &Spot),
+    scratch: &[Texture; 2],
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let size = on.texture.size();
+    let [rx, ry] = texel_spread(spot, (size.width, size.height), f64::from(radius_px));
+    if rx.max(ry) < 1.0 {
+        return;
+    }
+    let ways: &[bool] = match mode {
+        MorphMode::Shrink => &[false],
+        MorphMode::Grow => &[true],
+        MorphMode::Opening => &[false, true],
+        MorphMode::Closing => &[true, false],
+    };
+    let use_bounds = rx.max(ry) > MORPH_DIRECT_MAX;
+    for &grow in ways {
+        let bounds = if use_bounds {
+            let h_bytes = float_bytes(&[rx, ry, 0.0, 0.0]);
+            draw_step(
+                gpu,
+                (&gpu.blur().key_morph_box, &h_bytes[..]),
+                Views::same(&on.view),
+                &scratch[1].view,
+                encoder,
+            );
+            let v_bytes = float_bytes(&[rx, ry, 1.0, 0.0]);
+            draw_step(
+                gpu,
+                (&gpu.blur().key_morph_box, &v_bytes[..]),
+                Views::same(&scratch[1].view),
+                &scratch[0].view,
+                encoder,
+            );
+            &scratch[0].view
+        } else {
+            &on.view
+        };
+        let bytes = float_bytes(&[rx, ry, flag(use_bounds), flag(grow)]);
+        draw_step(
+            gpu,
+            (&gpu.blur().key_morph_disk, &bytes[..]),
+            Views::with(&on.view, bounds),
+            &scratch[1].view,
+            encoder,
+        );
+        encoder.copy_texture_to_texture(
+            scratch[1].texture.as_image_copy(),
+            on.texture.as_image_copy(),
+            size,
+        );
+    }
+}
+
 pub(super) fn key_qualify_into(
     gpu: &Gpu,
     storage: &mut StoragePool,
     (from, to): (&Texture, &Texture),
-    how: &Qualifying,
+    (how, spot): (&Qualifying, &Spot),
+    scratch: &[Texture; 2],
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let q = &how.qualifier;
-    let (direct, out) = match how.output {
-        Some(out) => (true, out),
-        None => (false, KeyOutput::default()),
+    let blur_sigma = Qualifier::blur_sigma(q.blur_radius, spot.frame[1]);
+    let morph_px = Qualifier::morph_radius_px(q.morph_radius, spot.frame[1]);
+    let has_blur = blur_sigma > 0.0;
+    let has_clean_white = q.clean_white > 0.0;
+    let has_clean_black = q.clean_black > 0.0;
+    let has_morph = morph_px > 0;
+    let has_post_phi = has_clean_white || has_clean_black || has_morph;
+    let (out_mode, out, mut output_done) = match (has_blur, has_post_phi, how.phi, how.output) {
+        (false, false, false, None) => (0.0, KeyOutput::default(), true),
+        (false, false, false, Some(out)) => (1.0, out, true),
+        (false, false, true, Some(out)) => (2.0, out, true),
+        (false, false, true, None) => (3.0, KeyOutput::default(), true),
+        (false, true, true, _) => (3.0, KeyOutput::default(), false),
+        (false, true, false, _) | (true, ..) => (0.0, KeyOutput::default(), false),
     };
     let [hue, sat, lum] = [q.hue_edges(), q.sat_edges(), q.lum_edges()];
     let [r, g, b] = QUALIFIER_LUMA;
@@ -435,7 +596,7 @@ pub(super) fn key_qualify_into(
     values.extend_from_slice(&[flag(one), flag(two), flag(three), flag(q.invert)]);
     values.extend_from_slice(&[r, g, b, QUALIFIER_LUM_SCALE]);
     values.extend_from_slice(&[cr, cb, QUALIFIER_SAT_SCALE, QUALIFIER_LUM_MIDDLE]);
-    values.extend_from_slice(&[flag(direct), out.gain, out.offset, flag(out.invert)]);
+    values.extend_from_slice(&[out_mode, out.gain, out.offset, flag(out.invert)]);
     for edges in q.rgb_edges() {
         values.extend_from_slice(&edges);
     }
@@ -452,6 +613,38 @@ pub(super) fn key_qualify_into(
         &to.view,
         encoder,
     );
+    if has_blur {
+        spread_within_into(
+            gpu,
+            to,
+            ([blur_sigma, blur_sigma], spot),
+            &scratch[0],
+            QUALIFIER_BLUR_MOST,
+            encoder,
+        );
+        if how.phi {
+            let final_out = (!has_post_phi).then_some(how.output).flatten();
+            key_fold_single_into(gpu, to, (false, final_out), &scratch[0], encoder);
+            if !has_post_phi {
+                output_done = true;
+            }
+        }
+    }
+    if has_clean_white {
+        key_clean_into(gpu, to, (q.clean_white, true, spot), scratch, encoder);
+    }
+    if has_clean_black {
+        key_clean_into(gpu, to, (q.clean_black, false, spot), scratch, encoder);
+    }
+    if has_morph {
+        key_morph_disk_into(gpu, to, (q.morph_mode, morph_px, spot), scratch, encoder);
+    }
+    if !output_done
+        && let Some(out) = how.output
+        && !out.is_usual()
+    {
+        key_fold_single_into(gpu, to, (true, Some(out)), &scratch[0], encoder);
+    }
 }
 
 pub(super) fn mask_into(
@@ -677,6 +870,38 @@ pub(super) fn spread_into(
     let ways: Vec<(Pass, bool)> = (passes([across; 4]).into_iter().map(|p| (p, false)))
         .chain(passes([down; 4]).into_iter().map(|p| (p, true)))
         .collect();
+    let zero = ([0.0; 4], [0.0; 4]);
+    let out = blurred_between(gpu, (&ways, BORDER_CLAMP), zero, (on, scratch), encoder);
+    if !std::ptr::eq(out, on) {
+        encoder.copy_texture_to_texture(
+            out.texture.as_image_copy(),
+            on.texture.as_image_copy(),
+            on.texture.size(),
+        );
+    }
+}
+
+fn spread_within_into(
+    gpu: &Gpu,
+    on: &Texture,
+    ([sx, sy], spot): ([f64; 2], &Spot),
+    scratch: &Texture,
+    most: f64,
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let size = on.texture.size();
+    let size = (size.width, size.height);
+    let across = texel_spread(spot, size, sx)[0];
+    let down = texel_spread(spot, size, sy)[1];
+    let ways: Vec<(Pass, bool)> = (passes_within([across; 4], most, REACH)
+        .into_iter()
+        .map(|p| (p, false)))
+    .chain(
+        passes_within([down; 4], most, REACH)
+            .into_iter()
+            .map(|p| (p, true)),
+    )
+    .collect();
     let zero = ([0.0; 4], [0.0; 4]);
     let out = blurred_between(gpu, (&ways, BORDER_CLAMP), zero, (on, scratch), encoder);
     if !std::ptr::eq(out, on) {

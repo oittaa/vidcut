@@ -112,6 +112,47 @@ mod suite {
     }
 
     #[test]
+    fn qualified_and_qualifier_changes_handle_matte_finesse_fields() {
+        use vidcut_core::model::MorphMode;
+
+        let from = Qualifier::default();
+        let changes = [
+            Change {
+                field: "qualifier_blur_radius",
+                value: ChangeValue::Float(25.0),
+            },
+            Change {
+                field: "qualifier_clean_black",
+                value: ChangeValue::Float(20.0),
+            },
+            Change {
+                field: "qualifier_clean_white",
+                value: ChangeValue::Float(35.0),
+            },
+            Change {
+                field: "qualifier_morph_mode",
+                value: ChangeValue::MorphMode(MorphMode::Closing),
+            },
+            Change {
+                field: "qualifier_morph_radius",
+                value: ChangeValue::Float(50.0),
+            },
+        ];
+        let to = changes.iter().fold(from.clone(), qualified);
+        let diff = qualifier_changes(&from, &to);
+        assert_eq!(diff.len(), 5);
+        assert_eq!(diff["qualifier_blur_radius"], json!(25.0));
+        assert_eq!(diff["qualifier_clean_black"], json!(20.0));
+        assert_eq!(diff["qualifier_clean_white"], json!(35.0));
+        assert_eq!(diff["qualifier_morph_mode"], json!("closing"));
+        assert_eq!(diff["qualifier_morph_radius"], json!(50.0));
+        assert_eq!(usual("qualifier_blur_radius"), 0.0);
+        assert_eq!(usual("qualifier_clean_black"), 0.0);
+        assert_eq!(usual("qualifier_clean_white"), 0.0);
+        assert_eq!(usual("qualifier_morph_radius"), 0.0);
+    }
+
+    #[test]
     fn badges_reflect_primaries_log_auto_and_curves_without_no_badge_fields() {
         let mut c = Corrector {
             pivot: 0.5,

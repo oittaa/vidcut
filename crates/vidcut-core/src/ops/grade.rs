@@ -165,6 +165,10 @@ impl GradeNodeChange {
             self.qualifier_luma_high_3d,
             self.qualifier_luma_low_soft_3d,
             self.qualifier_luma_high_soft_3d,
+            self.qualifier_blur_radius,
+            self.qualifier_clean_black,
+            self.qualifier_clean_white,
+            self.qualifier_morph_radius,
         ];
         let flags = [
             self.qualifier_hue,
@@ -184,6 +188,7 @@ impl GradeNodeChange {
             || self.qualifier_space_3d.is_some()
             || self.qualifier_mode_3d.is_some()
             || self.qualifier_strokes.is_some()
+            || self.qualifier_morph_mode.is_some()
     }
 
     fn qualifier_changed(&self, q: Qualifier) -> Qualifier {
@@ -264,6 +269,11 @@ impl GradeNodeChange {
                 q.luma_high_soft_3d
             }),
             strokes: self.qualifier_strokes.clone().unwrap_or(q.strokes),
+            blur_radius: self.qualifier_blur_radius.unwrap_or(q.blur_radius),
+            clean_black: self.qualifier_clean_black.unwrap_or(q.clean_black),
+            clean_white: self.qualifier_clean_white.unwrap_or(q.clean_white),
+            morph_mode: self.qualifier_morph_mode.unwrap_or(q.morph_mode),
+            morph_radius: self.qualifier_morph_radius.unwrap_or(q.morph_radius),
             ..q
         };
         match (self.qualifier_hue_width, self.qualifier_hue_soft) {
@@ -620,6 +630,14 @@ fn qualifier_checked(q: &Qualifier) -> Result<()> {
         (0.0, 100.0),
         "qualifier_luma_high_soft_3d",
     )?;
+    within(
+        q.blur_radius,
+        (0.0, crate::model::QUALIFIER_BLUR_MAX),
+        "qualifier_blur_radius",
+    )?;
+    within(q.clean_black, (0.0, 100.0), "qualifier_clean_black")?;
+    within(q.clean_white, (0.0, 100.0), "qualifier_clean_white")?;
+    within(q.morph_radius, (0.0, 100.0), "qualifier_morph_radius")?;
     if q.strokes.len() > crate::model::MAX_QUALIFIER_STROKES {
         return Err(Error::invalid(format!(
             "qualifier_strokes holds at most {} strokes",
@@ -3196,5 +3214,70 @@ mod tests {
             ]
         );
         let _ = n1;
+    }
+
+    #[test]
+    fn qualifier_finesse_validates_blends_and_resets_via_rpc() {
+        use crate::model::{MorphMode, Qualifier};
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(4.0, false)]);
+        let a = f.append("m1", 0, 30);
+        f.ok(json!({
+            "method": "grade.set",
+            "params": {
+                "clips": a,
+                "node": 1,
+                "qualifier_blur_radius": 20.0,
+                "qualifier_clean_black": 30.0,
+                "qualifier_clean_white": 40.0,
+                "qualifier_morph_mode": "opening",
+                "qualifier_morph_radius": 50.0
+            }
+        }));
+        let q = &super::whole(f.editor.project(), &a).unwrap().unwrap().nodes[0].qualifier;
+        assert_eq!(
+            (
+                q.blur_radius,
+                q.clean_black,
+                q.clean_white,
+                q.morph_mode,
+                q.morph_radius,
+            ),
+            (20.0, 30.0, 40.0, MorphMode::Opening, 50.0)
+        );
+        let mid = Qualifier::default().blended(q, 0.5);
+        assert_eq!(
+            (
+                mid.blur_radius,
+                mid.clean_black,
+                mid.clean_white,
+                mid.morph_mode,
+                mid.morph_radius,
+            ),
+            (10.0, 15.0, 20.0, MorphMode::Shrink, 25.0)
+        );
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.set",
+                "params": { "clips": a, "node": 1, "qualifier_blur_radius": 2001.0 }
+            }))
+            .message,
+            "qualifier_blur_radius must be from 0 to 2000"
+        );
+        assert_eq!(
+            f.err(json!({
+                "method": "grade.set",
+                "params": { "clips": a, "node": 1, "qualifier_clean_black": 101.0 }
+            }))
+            .message,
+            "qualifier_clean_black must be from 0 to 100"
+        );
+        f.ok(json!({
+            "method": "grade.clear",
+            "params": { "clips": a, "node": 1, "palette": "qualifier" }
+        }));
+        assert!(super::whole(f.editor.project(), &a).unwrap().is_none());
     }
 }

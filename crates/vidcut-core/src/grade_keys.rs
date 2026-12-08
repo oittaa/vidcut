@@ -339,6 +339,10 @@ impl Qualifier {
             luma_high_3d: one(self.luma_high_3d, to.luma_high_3d),
             luma_low_soft_3d: one(self.luma_low_soft_3d, to.luma_low_soft_3d),
             luma_high_soft_3d: one(self.luma_high_soft_3d, to.luma_high_soft_3d),
+            blur_radius: one(self.blur_radius, to.blur_radius),
+            clean_black: one(self.clean_black, to.clean_black),
+            clean_white: one(self.clean_white, to.clean_white),
+            morph_radius: one(self.morph_radius, to.morph_radius),
             ..self.clone()
         }
     }
@@ -433,6 +437,11 @@ impl Qualifier {
             } else {
                 now.strokes.clone()
             },
+            blur_radius: p(&self.blur_radius, &was.blur_radius, &now.blur_radius),
+            clean_black: p(&self.clean_black, &was.clean_black, &now.clean_black),
+            clean_white: p(&self.clean_white, &was.clean_white, &now.clean_white),
+            morph_mode: pick(&self.morph_mode, &was.morph_mode, &now.morph_mode),
+            morph_radius: p(&self.morph_radius, &was.morph_radius, &now.morph_radius),
         }
     }
 }

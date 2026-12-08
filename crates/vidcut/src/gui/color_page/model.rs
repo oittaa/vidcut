@@ -18,6 +18,7 @@ use vidcut_core::model::GradeTool;
 use vidcut_core::model::KeyInput;
 use vidcut_core::model::KeyOutput;
 use vidcut_core::model::MATTE_KEYS;
+use vidcut_core::model::MorphMode;
 use vidcut_core::model::NEUTRAL_CURVE;
 use vidcut_core::model::Qualifier;
 use vidcut_core::model::Qualifier3dMode;
@@ -305,6 +306,7 @@ pub(super) enum ChangeValue {
     QualifierMode(QualifierMode),
     Qualifier3dSpace(Qualifier3dSpace),
     Qualifier3dMode(Qualifier3dMode),
+    MorphMode(MorphMode),
     Strokes(Vec<QualifierStroke>),
 }
 

@@ -235,7 +235,14 @@ fn pass_into(
             from,
             to,
             qualifying,
-        } => key_qualify_into(gpu, storage, (at[*from], at[*to]), qualifying, encoder),
+        } => key_qualify_into(
+            gpu,
+            storage,
+            (at[*from], at[*to]),
+            (qualifying, spot),
+            scratch,
+            encoder,
+        ),
         GradePass::Mask { to, masking } => {
             mask_into(gpu, storage, at[*to], (masking, spot), &scratch[0], encoder);
         }
