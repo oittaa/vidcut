@@ -88,6 +88,90 @@ pub(super) struct Model {
     pub(super) bytes: u64,
 }
 
+impl Linear {
+    fn gpu_bytes(&self) -> u64 {
+        let wino = self.wino.as_ref().map_or(0, |u| {
+            u.u.iter().map(wgpu::Buffer::size).sum::<u64>() + u.zero.size()
+        });
+        self.w.size() + self.b.size() + wino
+    }
+}
+
+impl Block {
+    fn gpu_bytes(&self) -> u64 {
+        self.q.gpu_bytes()
+            + self.k.gpu_bytes()
+            + self.v.gpu_bytes()
+            + self.o.gpu_bytes()
+            + self.norm_q.size()
+            + self.norm_k.size()
+            + self.cq.gpu_bytes()
+            + self.co.gpu_bytes()
+            + self.cnorm_q.size()
+            + self.ctx_k.size()
+            + self.ctx_v.size()
+            + self.ffn1.gpu_bytes()
+            + self.ffn2.gpu_bytes()
+            + self.mul_msa.size()
+            + self.add_msa.size()
+            + self.gate_msa.size()
+            + self.mul_mlp.size()
+            + self.add_mlp.size()
+            + self.gate_mlp.size()
+            + self.mul3.size()
+            + self.add3.size()
+    }
+}
+
+impl Lq {
+    fn gpu_bytes(&self) -> u64 {
+        self.conv1.gpu_bytes()
+            + self.norm1.size()
+            + self.conv2.gpu_bytes()
+            + self.norm2.size()
+            + self.linear.gpu_bytes()
+    }
+}
+
+impl MemBlock {
+    fn gpu_bytes(&self) -> u64 {
+        self.a.gpu_bytes() + self.b.gpu_bytes() + self.c.gpu_bytes()
+    }
+}
+
+impl Decoder {
+    fn gpu_bytes(&self) -> u64 {
+        let stages = |s: &[MemBlock]| s.iter().map(MemBlock::gpu_bytes).sum::<u64>();
+        self.first.gpu_bytes()
+            + self.deepen1.gpu_bytes()
+            + stages(&self.stage1)
+            + self.grow1.gpu_bytes()
+            + self.narrow2.gpu_bytes()
+            + stages(&self.stage2)
+            + self.grow2.gpu_bytes()
+            + self.narrow3.gpu_bytes()
+            + stages(&self.stage3)
+            + self.grow3[0].gpu_bytes()
+            + self.grow3[1].gpu_bytes()
+            + self.last1.gpu_bytes()
+            + self.deepen2.gpu_bytes()
+            + self.last2.gpu_bytes()
+    }
+}
+
+impl Model {
+    pub(super) fn gpu_bytes(&self) -> u64 {
+        self.patch.gpu_bytes()
+            + self.blocks.iter().map(Block::gpu_bytes).sum::<u64>()
+            + self.head.gpu_bytes()
+            + self.head_mul.size()
+            + self.head_add.size()
+            + self.lq.gpu_bytes()
+            + self.dec.gpu_bytes()
+            + self.ones.size()
+    }
+}
+
 fn conv_order(w: &[f32], n: usize, cin: usize, taps: usize) -> Vec<f32> {
     let mut out = vec![0f32; w.len()];
     for o in 0..n {
@@ -354,7 +438,6 @@ pub(super) struct Paths<'a> {
 }
 
 pub(super) fn load(gpu: &Gpu, paths: &Paths) -> Result<Model> {
-    let before = gpu.uploaded();
     let mut st = Safetensors::open(paths.dit, TITLE)?;
     let (t_emb, t_mod) = times(&mut st)?;
     let pw = st.floats("patch_embedding.weight", &[DIM, 16, 1, 2, 2])?;
@@ -373,14 +456,12 @@ pub(super) fn load(gpu: &Gpu, paths: &Paths) -> Result<Model> {
         (0..DIM).map(|c| 1.0 + f64::from(hm[DIM + c]) + t_emb[c]),
     ));
     let ones = gpu.upload(&bytes(&vec![1f32; FFN]));
-    let kept = gpu.uploaded() - before;
     let zeros = gpu.upload(&bytes(&vec![0f32; FFN]));
     context(gpu, &mut st, paths.prompt, &mut blocks, &zeros)?;
-    let after = gpu.uploaded();
     drop(st);
     let lq = lq(gpu, paths.lq)?;
     let dec = decoder(gpu, paths.decoder)?;
-    Ok(Model {
+    let mut model = Model {
         patch,
         blocks,
         head,
@@ -389,8 +470,10 @@ pub(super) fn load(gpu: &Gpu, paths: &Paths) -> Result<Model> {
         lq,
         dec,
         ones,
-        bytes: kept + (gpu.uploaded() - after) + 2 * (LAYERS * PROMPT * DIM * 2) as u64,
-    })
+        bytes: 0,
+    };
+    model.bytes = model.gpu_bytes();
+    Ok(model)
 }
 
 const PROMPT: usize = 512;
