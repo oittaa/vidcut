@@ -9572,6 +9572,8 @@ impl MatteTransform {
             rotate: self.rotate,
             width: self.width,
             height: self.height,
+            pitch: 0.0,
+            yaw: 0.0,
             flip_horizontal: self.flip_horizontal,
             flip_vertical: self.flip_vertical,
         }
