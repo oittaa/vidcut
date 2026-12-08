@@ -15,7 +15,7 @@ use crate::model::{
     Clip, ClipAudio, Ease, Effect, EffectValue, Generator, Gradient, Handle, KeyRepeat, KeyStep,
     Keyframe, LowerThirdLine, Picture, Project, Title, TitleKind,
 };
-use crate::request::{CopiedKey, EffectParam, KeyParam, KeyPicks, KeyScale, KeyValue};
+use crate::request::{CopiedKey, EffectParam, KeyParam, KeyPicks, KeyScale, KeySkew, KeyValue};
 use crate::validate::{GAIN, PAN};
 
 const ANCHOR_LINEAR: &str = "the anchor point's keyframes are linear: they take no ease or handles";
@@ -333,7 +333,7 @@ pub fn add(
     ease: Option<Ease>,
 ) -> Result<Vec<(String, i64)>> {
     picture_only(p, ids, param)?;
-    if param == KeyParam::Speed {
+    if param.is_speed() {
         if value.is_some() || ease.is_some() {
             return Err(Error::usage(SPEED_ADD));
         }
@@ -502,7 +502,7 @@ pub fn set(
     if change.smooth && !position {
         return Err(Error::invalid(SMOOTH_POSITION));
     }
-    if param == KeyParam::Speed {
+    if param.is_speed() {
         let shaped = change.value.is_some()
             || change.by.is_some()
             || change.in_handle.is_some()
@@ -600,7 +600,7 @@ pub fn shift(
     to: Option<i64>,
 ) -> Result<()> {
     picture_only(p, ids, param)?;
-    if param == KeyParam::Speed {
+    if param.is_speed() {
         return Err(Error::invalid("speed keyframes don't move"));
     }
     if let Some(v) = picture_param(param) {
@@ -677,7 +677,7 @@ fn shift_number(
 
 pub fn remove(p: &mut Project, ids: &[String], param: KeyParam, pick: &Pick) -> Result<()> {
     picture_only(p, ids, param)?;
-    if param == KeyParam::Speed {
+    if param.is_speed() {
         return super::speed::remove_keyframes(p, ids, pick);
     }
     if let Some(v) = picture_param(param) {
@@ -899,7 +899,7 @@ fn picture_only(p: &Project, ids: &[String], param: KeyParam) -> Result<()> {
 
 fn keys_of(c: &Clip, param: KeyParam) -> Cow<'_, [Keyframe]> {
     match (param, picture_param(param)) {
-        (KeyParam::Speed, _) => Cow::Borrowed(&[]),
+        (KeyParam::Speed | KeyParam::RetimeFrame, _) => Cow::Borrowed(&[]),
         (_, Some(v)) if param.on_text() => {
             Cow::Borrowed(c.title.as_ref().map_or(&[], |t| t.keys_of(v)))
         }
@@ -912,6 +912,7 @@ fn param_name(param: KeyParam) -> String {
     match param {
         KeyParam::Pan => "pan".to_string(),
         KeyParam::Speed => "speed".to_string(),
+        KeyParam::RetimeFrame => "retime_frame".to_string(),
         KeyParam::CenterX => "center_x".to_string(),
         KeyParam::CenterY => "center_y".to_string(),
         KeyParam::Effect(q) => q.value.name(),
@@ -979,7 +980,7 @@ pub fn chosen(p: &Project, id: &str, picks: Option<&[KeyPicks]>) -> Result<Vec<C
     };
     let mut out: Vec<ChosenKeys> = Vec::new();
     for (param, frames) in wanted {
-        if param == KeyParam::Speed {
+        if param.is_speed() {
             return Err(Error::invalid("speed keyframes don't copy"));
         }
         let (value, line) = param.on_line();
@@ -1032,7 +1033,7 @@ impl Shape {
 pub fn takes_shape(param: KeyParam) -> bool {
     !matches!(
         param.on_line().0,
-        KeyParam::Anchor | KeyParam::TextPosition | KeyParam::Speed
+        KeyParam::Anchor | KeyParam::TextPosition | KeyParam::Speed | KeyParam::RetimeFrame
     )
 }
 
@@ -1180,13 +1181,185 @@ fn first_time(whole: &Clip, picks: &[ChosenKeys]) -> Option<i64> {
         .min()
 }
 
+pub fn skew_point(skew: &KeySkew, t: f64, val: f64) -> [f64; 2] {
+    let tw = skew.from_t[1] - skew.from_t[0];
+    let vh = skew.from_v[1] - skew.from_v[0];
+    let u = (t - skew.from_t[0]) / tw;
+    let v = (val - skew.from_v[0]) / vh;
+    let [tl, tr, bl, br] = skew.corners;
+    let w_tl = (1.0 - u) * v;
+    let w_tr = u * v;
+    let w_bl = (1.0 - u) * (1.0 - v);
+    let w_br = u * (1.0 - v);
+    [
+        w_tl * tl[0] + w_tr * tr[0] + w_bl * bl[0] + w_br * br[0],
+        w_tl * tl[1] + w_tr * tr[1] + w_bl * bl[1] + w_br * br[1],
+    ]
+}
+
+pub fn skew_handle(
+    skew: &KeySkew,
+    t: f64,
+    val: f64,
+    h: Handle,
+    out: bool,
+    keep_value: bool,
+) -> Handle {
+    let tw = skew.from_t[1] - skew.from_t[0];
+    let vh = skew.from_v[1] - skew.from_v[0];
+    let u = (t - skew.from_t[0]) / tw;
+    let v = (val - skew.from_v[0]) / vh;
+    let [tl, tr, bl, br] = skew.corners;
+    let dpt_du = v * (tr[0] - tl[0]) + (1.0 - v) * (br[0] - bl[0]);
+    let dpv_du = v * (tr[1] - tl[1]) + (1.0 - v) * (br[1] - bl[1]);
+    let dpt_dv = (1.0 - u) * (tl[0] - bl[0]) + u * (tr[0] - br[0]);
+    let dpv_dv = (1.0 - u) * (tl[1] - bl[1]) + u * (tr[1] - br[1]);
+    let du = h.frames / tw;
+    let dv = h.value / vh;
+    let frames = dpt_du * du + dpt_dv * dv;
+    Handle {
+        frames: if out {
+            frames.max(0.0)
+        } else {
+            frames.min(0.0)
+        },
+        value: if keep_value {
+            h.value
+        } else {
+            dpv_du * du + dpv_dv * dv
+        },
+    }
+}
+
+fn valid_skew(skew: &KeySkew) -> Result<()> {
+    let all = [
+        skew.from_t[0],
+        skew.from_t[1],
+        skew.from_v[0],
+        skew.from_v[1],
+        skew.corners[0][0],
+        skew.corners[0][1],
+        skew.corners[1][0],
+        skew.corners[1][1],
+        skew.corners[2][0],
+        skew.corners[2][1],
+        skew.corners[3][0],
+        skew.corners[3][1],
+    ];
+    if all.iter().any(|n| !n.is_finite()) {
+        return Err(Error::invalid("a skew needs finite numbers"));
+    }
+    if skew.from_t[1] <= skew.from_t[0] || skew.from_v[1] <= skew.from_v[0] {
+        return Err(Error::invalid(
+            "a skew needs `from_t` and `from_v` with end more than start",
+        ));
+    }
+    let plain = [
+        [skew.from_t[0], skew.from_v[1]],
+        [skew.from_t[1], skew.from_v[1]],
+        [skew.from_t[0], skew.from_v[0]],
+        [skew.from_t[1], skew.from_v[0]],
+    ];
+    if skew
+        .corners
+        .iter()
+        .zip(&plain)
+        .all(|(a, b)| (a[0] - b[0]).abs() < 1e-12 && (a[1] - b[1]).abs() < 1e-12)
+    {
+        return Err(Error::usage("give `skew` corners different from the box"));
+    }
+    Ok(())
+}
+
+fn skew_keys(p: &mut Project, id: &str, picks: &[ChosenKeys], skew: KeySkew) -> Result<Vec<Value>> {
+    valid_skew(&skew)?;
+    let whole = holder(p, id)?;
+    let Some(first) = first_time(&whole, picks) else {
+        return Err(Error::invalid(format!("{id} has no keyframes")));
+    };
+    let copied = copy(p, id, picks)?;
+    let far = (i64::MAX / 4) as f64;
+    let mapped = copied
+        .iter()
+        .map(|k| {
+            let t = (first + k.offset) as f64;
+            let val = match k.value {
+                KeyValue::Scalar(n) => n,
+                KeyValue::Pair([x, _]) => x,
+            };
+            let [nt, nv] = skew_point(&skew, t, val);
+            let rt = nt.round();
+            match rt.abs() <= far {
+                true => Ok((rt as i64, nv, t, val)),
+                false => Err(Error::invalid("the skew moves a keyframe too far")),
+            }
+        })
+        .collect::<Result<Vec<(i64, f64, f64, f64)>>>()?;
+    for (i, k) in copied.iter().enumerate() {
+        if copied[..i]
+            .iter()
+            .zip(&mapped)
+            .any(|(o, (t, ..))| o.param == k.param && *t == mapped[i].0)
+        {
+            return Err(Error::invalid(
+                "two keyframes of a value would land on one frame",
+            ));
+        }
+    }
+    let Some(low) = mapped.iter().map(|(t, ..)| *t).min() else {
+        return Err(Error::invalid(format!("{id} has no keyframes")));
+    };
+    let mut skewed = Vec::new();
+    for (k, &(t, nv, old_t, old_v)) in copied.iter().zip(&mapped) {
+        let plain = k.param.on_line().0;
+        let pair = matches!(k.value, KeyValue::Pair(_));
+        let v = match k.value {
+            KeyValue::Scalar(_) => KeyValue::Scalar(match picture_param(plain) {
+                Some(pv) => {
+                    let (low, high) = value_limits(pv);
+                    nv.clamp(low, high)
+                }
+                None => Number::of(plain).limited(&of_line(&whole, k.param.on_line().1), nv),
+            }),
+            KeyValue::Pair(v) => KeyValue::Pair(v),
+        };
+        skewed.push(CopiedKey {
+            offset: t - low,
+            value: v,
+            in_handle: k
+                .in_handle
+                .map(|h| skew_handle(&skew, old_t, old_v, h, false, pair)),
+            out_handle: k
+                .out_handle
+                .map(|h| skew_handle(&skew, old_t, old_v, h, true, pair)),
+            ..*k
+        });
+    }
+    let ids = [id.to_string()];
+    for (param, frames) in picks {
+        let pick = Pick {
+            frames: Some(frames.clone()),
+            at: None,
+        };
+        on_line(p, &ids, *param, |p, param| remove(p, &ids, param, &pick))?;
+    }
+    paste(p, &ids, low, &skewed)
+}
+
 pub fn scale(
     p: &mut Project,
     id: &str,
     picks: &[ChosenKeys],
     time: Option<KeyScale>,
     value: Option<KeyScale>,
+    skew: Option<KeySkew>,
 ) -> Result<Vec<Value>> {
+    if let Some(skew) = skew {
+        if time.is_some() || value.is_some() {
+            return Err(Error::usage("give `skew` without `time` or `value`"));
+        }
+        return skew_keys(p, id, picks, skew);
+    }
     if [time, value]
         .into_iter()
         .flatten()
@@ -1382,6 +1555,7 @@ fn picture_param(param: KeyParam) -> Option<PictureValue> {
         KeyParam::Distortion => Some(PictureValue::Distortion),
         KeyParam::Opacity => Some(PictureValue::Opacity),
         KeyParam::Speed
+        | KeyParam::RetimeFrame
         | KeyParam::Effect(_)
         | KeyParam::ShadowOffset
         | KeyParam::ShadowBlur
@@ -2204,5 +2378,63 @@ mod tests {
             .unwrap()
             .gain_keys;
         assert_eq!((keys[1].frame, keys[1].value), (10, -6.0));
+    }
+
+    #[test]
+    fn scale_skew_bilinearly_maps_keys_and_handles_and_rejects_collisions() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        f.append("m1", 0, 100);
+        for (at, value) in [(10, 0.0), (20, 0.5), (30, 1.0)] {
+            f.ok(req(
+                "keyframes.add",
+                json!({"clips": "c1", "param": "opacity", "at": at, "value": value}),
+            ));
+        }
+        f.ok(req(
+            "keyframes.set",
+            json!({"clips": "c1", "param": "opacity", "at": 20, "out": {"frames": 4.0, "value": 0.2}}),
+        ));
+        f.ok(req(
+            "keyframes.scale",
+            json!({
+                "clip": "c1",
+                "keys": [{"param": "opacity", "frames": [10, 20, 30]}],
+                "skew": {
+                    "from_t": [10.0, 30.0],
+                    "from_v": [0.0, 1.0],
+                    "corners": [[10.0, 1.0], [50.0, 0.6], [10.0, 0.0], [30.0, 0.0]]
+                }
+            }),
+        ));
+        let keys = &f
+            .editor
+            .project()
+            .clip("c1")
+            .unwrap()
+            .picture
+            .as_ref()
+            .unwrap()
+            .opacity_keys;
+        assert_eq!(keys.len(), 3);
+        assert_eq!((keys[0].frame, keys[1].frame, keys[2].frame), (10, 25, 50));
+        assert!((keys[0].value - 0.0).abs() < 1e-6);
+        assert!((keys[1].value - 0.4).abs() < 1e-6);
+        assert!((keys[2].value - 0.6).abs() < 1e-6);
+        let out = keys[1].out_handle.unwrap();
+        assert!((out.frames - 8.0).abs() < 1e-6);
+        assert!((out.value - 0.12).abs() < 1e-6);
+        let err = f.err(req(
+            "keyframes.scale",
+            json!({
+                "clip": "c1",
+                "keys": [{"param": "opacity", "frames": [10, 25, 50]}],
+                "skew": {
+                    "from_t": [10.0, 50.0],
+                    "from_v": [0.0, 1.0],
+                    "corners": [[10.0, 1.0], [10.0, 1.0], [10.0, 0.0], [10.0, 0.0]]
+                }
+            }),
+        ));
+        assert!(err.message.contains("one frame"), "{}", err.message);
     }
 }

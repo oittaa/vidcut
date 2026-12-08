@@ -714,6 +714,116 @@ impl Workspace {
         }
     }
 
+    pub(super) fn step_audio_group(&mut self, dir: i64, sounds: &[Sound]) {
+        let at = self.snap.timeline.position;
+        let Some(p) = self.project_shared() else {
+            return;
+        };
+        let Some(c) = sounds.first().and_then(|s| p.clip(&s.id)) else {
+            return;
+        };
+        let times = key_times(c, Key::Volume)
+            .into_iter()
+            .chain(key_times(c, Key::Pan));
+        if let Some(t) = next_key(times, at, dir) {
+            self.seek(PlayerId::Timeline, t, false);
+        }
+    }
+
+    pub(super) fn key_audio_group(&mut self, ease: Option<Ease>, sounds: &[Sound]) {
+        let at = self.snap.timeline.position;
+        let Some(p) = self.project_shared() else {
+            return;
+        };
+        let Some(c) = sounds.first().and_then(|s| p.clip(&s.id)) else {
+            return;
+        };
+        let keys = [Key::Volume, Key::Pan];
+        let keyed: Vec<Key> = keys
+            .iter()
+            .copied()
+            .filter(|k| key_times(c, *k).contains(&at))
+            .collect();
+        let each = |ks: &[Key]| -> Vec<Value> {
+            ks.iter()
+                .filter_map(|k| {
+                    let param = param_name(*k)?;
+                    Some(json!({ "clips": [c.id], "param": param, "at": at }))
+                })
+                .collect()
+        };
+        match ease {
+            Some(ease) => {
+                let mut list = each(&keyed);
+                for params in &mut list {
+                    params["ease"] = json!(ease);
+                }
+                self.send_each("keyframes.set", list);
+            }
+            None if keyed.is_empty() => self.send_each("keyframes.add", each(&keys)),
+            None => self.send_each("keyframes.remove", each(&keyed)),
+        }
+    }
+
+    pub(super) fn reset_audio_group(&mut self, sounds: &[Sound]) {
+        let gain_keyed: Vec<&str> = sounds
+            .iter()
+            .filter(|s| s.keyed)
+            .map(|s| s.id.as_str())
+            .collect();
+        let pan_keyed: Vec<&str> = sounds
+            .iter()
+            .filter(|s| s.pan_keyed)
+            .map(|s| s.id.as_str())
+            .collect();
+        let gain_reset: Vec<&str> = sounds
+            .iter()
+            .filter(|s| s.keyed || s.gain != Key::Volume.usual())
+            .map(|s| s.id.as_str())
+            .collect();
+        let pan_reset: Vec<&str> = sounds
+            .iter()
+            .filter(|s| s.pan_keyed || s.pan != Key::Pan.usual())
+            .map(|s| s.id.as_str())
+            .collect();
+        let mut commands = Vec::new();
+        if !gain_keyed.is_empty() {
+            commands.push(json!({
+                "method": "keyframes.remove",
+                "params": { "clips": gain_keyed, "param": "volume" }
+            }));
+        }
+        if !pan_keyed.is_empty() {
+            commands.push(json!({
+                "method": "keyframes.remove",
+                "params": { "clips": pan_keyed, "param": "pan" }
+            }));
+        }
+        if !gain_reset.is_empty() {
+            commands.push(json!({
+                "method": "clip.set",
+                "params": { "clips": gain_reset, "gain_db": Key::Volume.usual() }
+            }));
+        }
+        if !pan_reset.is_empty() {
+            commands.push(json!({
+                "method": "clip.set",
+                "params": { "clips": pan_reset, "pan": Key::Pan.usual() }
+            }));
+        }
+        match commands.len() {
+            0 => {}
+            1 => {
+                let one = commands.remove(0);
+                self.send(
+                    one["method"].as_str().unwrap_or("clip.set"),
+                    one["params"].clone(),
+                );
+            }
+            _ => self.send("apply", json!({ "commands": commands })),
+        }
+    }
+
     pub(super) fn key_effect(&mut self, n: usize, ease: Option<Ease>, chosen: &[Chosen]) {
         let at = self.snap.timeline.position;
         let params = match ease {

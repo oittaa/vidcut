@@ -59,6 +59,7 @@ impl Workspace {
         tray_filter: Option<KeyframeFilter>,
         params: Option<Vec<KeyParam>>,
         ruler: Option<TimeRulerUnit>,
+        legacy_speed_mode: Option<bool>,
         reset: bool,
     ) {
         if reset {
@@ -76,6 +77,9 @@ impl Workspace {
         if let Some(r) = ruler {
             self.key_editor.ruler = r;
         }
+        if let Some(on) = legacy_speed_mode {
+            self.key_editor.legacy_speed_mode = on;
+        }
     }
 
     pub(in crate::gui) fn keyframes_state(&self) -> KeyframesState {
@@ -84,6 +88,7 @@ impl Workspace {
             tray_filter: self.key_editor.tray_filter,
             params: self.key_editor.picked_params.clone(),
             ruler: self.key_editor.ruler,
+            legacy_speed_mode: self.key_editor.legacy_speed_mode,
         }
     }
 
@@ -135,7 +140,7 @@ impl Workspace {
         let rows: usize = self.project_shared().map_or(0, |p| {
             (self.tray_clips(&p).iter())
                 .map(|c| {
-                    let lanes = filter_lanes(c, filter, picked);
+                    let lanes = filter_lanes(Some(&p), c, filter, picked);
                     let groups = groups_of(c)
                         .into_iter()
                         .filter(|g| lanes.iter().any(|l| group_of(l.param) == *g))
@@ -181,19 +186,19 @@ impl Workspace {
         self.key_editor.tray = true;
         self.key_editor.seen.clear();
         let Some(clip) = active_tray_clip(&clips, self.key_editor.clip.as_deref()).cloned() else {
-            self.tray_header(ui, &clips, base, None);
+            self.tray_header(ui, &p, &clips, base, None);
             ui.label(dim(SELECT_ONE));
             return;
         };
         self.switch_clip(&clip.id);
         let filter = self.key_editor.tray_filter;
         let picked = self.key_editor.picked_params.clone();
-        let lanes = filter_lanes(&clip, filter, &picked);
-        self.tray_header(ui, &clips, base, Some((&clip, &lanes)));
+        let lanes = filter_lanes(Some(&p), &clip, filter, &picked);
+        self.tray_header(ui, &p, &clips, base, Some((&clip, &lanes)));
         let filter = self.key_editor.tray_filter;
         let picked = self.key_editor.picked_params.clone();
-        let lanes = filter_lanes(&clip, filter, &picked);
-        let all_lanes = lanes_of(&clip, false);
+        let lanes = filter_lanes(Some(&p), &clip, filter, &picked);
+        let all_lanes = lanes_of(Some(&p), &clip, false);
         self.select_fresh(&clip, &all_lanes);
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.key_editor.drag = None;
@@ -237,7 +242,7 @@ impl Workspace {
                         let c_lanes = if c.id == clip.id {
                             lanes.clone()
                         } else {
-                            filter_lanes(c, filter, &picked)
+                            filter_lanes(Some(&p), c, filter, &picked)
                         };
                         let c_frame = shape(&p, c);
                         let c_shift = is_active.then_some(shift.as_ref()).flatten();
@@ -253,7 +258,7 @@ impl Workspace {
         let (active_lanes, active_shift) = if active_after.id == clip.id {
             (all_lanes, shift)
         } else {
-            (lanes_of(active_after, false), None)
+            (lanes_of(Some(&p), active_after, false), None)
         };
         self.box_select(ui, rect, active_after);
         let live = live_marks(&active_lanes, active_shift.as_ref());
@@ -264,6 +269,7 @@ impl Workspace {
     pub(super) fn tray_header(
         &mut self,
         ui: &mut egui::Ui,
+        p: &Project,
         clips: &[Clip],
         plot: Plot,
         shown: Option<(&Clip, &[Lane])>,
@@ -294,7 +300,7 @@ impl Workspace {
                             ui.separator();
                             reset_ui_item(ui, editor);
                         }
-                        _ => tray_display_menu(ui, editor, clips),
+                        _ => tray_display_menu(ui, editor, Some(p), clips),
                     });
                 });
             });
@@ -345,8 +351,9 @@ impl Workspace {
             self.switch_clip(&clip.id);
         }
         let active = self.key_editor.clip.as_deref() == Some(clip.id.as_str());
-        let all_lanes = lanes_of(&clip, false);
+        let all_lanes = lanes_of(Some(&p), &clip, false);
         let lanes = filter_lanes(
+            Some(&p),
             &clip,
             self.key_editor.tab_filter,
             &self.key_editor.picked_params,
@@ -367,6 +374,7 @@ impl Workspace {
         let view = self.key_editor.view.unwrap_or_else(|| clip_span(&clip));
         self.key_header(ui, &p, (&clip, &lanes), view, play);
         let lanes = filter_lanes(
+            Some(&p),
             &clip,
             self.key_editor.tab_filter,
             &self.key_editor.picked_params,
@@ -457,7 +465,7 @@ impl Workspace {
         shift: Option<&Shift>,
     ) {
         let graph = self.graphing(plot);
-        let all = lanes_of(clip, false);
+        let all = lanes_of(self.project(), clip, false);
         for group in groups_of(clip) {
             let members: Vec<&Lane> = lanes
                 .iter()
@@ -474,8 +482,8 @@ impl Workspace {
                 let rows = shown_lane(lane, shift);
                 self.track_row(ui, clip, lane, &rows, plot, hue(&all, lane.param));
                 let curve = !plot.tray && self.key_editor.curves.contains(&lane.param);
-                if !graph && curve && !lane.keys.is_empty() {
-                    self.curve_row(ui, clip, lane, &rows, plot, frame);
+                if !graph && curve && (!lane.keys.is_empty() || lane.param.is_speed()) {
+                    self.curve_row(ui, clip, (lane, &rows), plot, frame, shift);
                 }
             }
         }
@@ -589,9 +597,9 @@ impl Workspace {
                 .project_shared()
                 .and_then(|p| {
                     let id = self.key_editor.clip.as_deref()?;
-                    p.key_holder(id)
+                    let clip = p.key_holder(id)?;
+                    Some(live_marks(&lanes_of(Some(&p), &clip, false), None))
                 })
-                .map(|clip| live_marks(&lanes_of(&clip, false), None))
                 .unwrap_or_default(),
         };
         self.key_editor.selected = marks;
@@ -663,7 +671,7 @@ impl Workspace {
         if marks.is_empty() {
             return;
         }
-        let lanes = lanes_of(&clip, false);
+        let lanes = lanes_of(Some(&p), &clip, false);
         let by = match step {
             Nudge::Left => -1,
             Nudge::Right => 1,
@@ -680,6 +688,7 @@ impl Workspace {
                     handles: Vec::new(),
                     snap: None,
                     scaled: None,
+                    speed_drag: None,
                 };
                 self.commit(&clip, p.rev, &shift);
             }
@@ -801,14 +810,14 @@ impl Workspace {
         let mut shown = Vec::new();
         if self.key_tray {
             shown.extend(
-                filter_lanes(&clip, e.tray_filter, &e.picked_params)
+                filter_lanes(Some(&p), &clip, e.tray_filter, &e.picked_params)
                     .into_iter()
                     .map(|l| l.param),
             );
         }
         if self.tab_shown() {
             shown.extend(
-                filter_lanes(&clip, e.tab_filter, &e.picked_params)
+                filter_lanes(Some(&p), &clip, e.tab_filter, &e.picked_params)
                     .into_iter()
                     .map(|l| l.param),
             );
@@ -821,7 +830,7 @@ impl Workspace {
             .collect();
         let marks = if mine { e.selected.clone() } else { Vec::new() };
         Ok(Target {
-            lanes: lanes_of(&clip, false),
+            lanes: lanes_of(Some(&p), &clip, false),
             clip,
             marks,
             rows,
@@ -850,7 +859,10 @@ impl Workspace {
         if picked.is_empty() {
             return Err("Select a clip first");
         }
-        let clips: Vec<Clip> = picked.into_iter().filter(takes_speed).collect();
+        let clips: Vec<Clip> = picked
+            .into_iter()
+            .filter(|c| takes_speed(Some(&p), c))
+            .collect();
         if clips.is_empty() {
             return Err("Clips with no source media have no speed keyframes");
         }
@@ -917,9 +929,10 @@ impl Workspace {
         let speed = KeyParam::Speed;
         match cmd {
             KeyCmd::Add => {
+                let p = self.project_shared();
                 let ids: Vec<&str> = clips
                     .iter()
-                    .filter(|c| adds_speed_key(c, play))
+                    .filter(|c| adds_speed_key(p.as_deref(), c, play))
                     .map(|c| c.id.as_str())
                     .collect();
                 self.send(
@@ -984,6 +997,7 @@ impl Workspace {
                 KeyCmd::Add if self.tab_shown() => "Click a parameter name, such as Opacity",
                 KeyCmd::Add
                     if filter_lanes(
+                        self.project(),
                         &t.clip,
                         self.key_editor.tray_filter,
                         &self.key_editor.picked_params,
@@ -1167,6 +1181,7 @@ impl Workspace {
                         ui,
                         &mut editor.tab_filter,
                         &mut editor.picked_params,
+                        Some(p),
                         std::slice::from_ref(clip),
                     );
                     ui.separator();
@@ -1508,6 +1523,12 @@ impl Workspace {
     }
 
     pub(super) fn commit(&mut self, clip: &Clip, rev: u64, shift: &Shift) {
+        if let Some((_, at, speed)) = shift.speed_drag {
+            let mut params = json!({ "clips": [clip.id], "at": at, "speed": speed });
+            self.retime_fit(&mut params);
+            self.send_asking("speed.set", params);
+            return;
+        }
         if let Some(s) = &shift.scaled {
             self.commit_shape(clip, rev, shift, s);
             return;

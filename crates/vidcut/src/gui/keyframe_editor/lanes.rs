@@ -16,6 +16,7 @@ use vidcut_core::model::KeyRepeat;
 use vidcut_core::model::Keyframe;
 use vidcut_core::model::LowerThirdLine;
 use vidcut_core::model::Picture;
+use vidcut_core::model::Project;
 use vidcut_core::ops::picture::has_picture;
 use vidcut_core::request::EffectParam;
 use vidcut_core::request::KeyParam;
@@ -25,6 +26,118 @@ use super::model::{
     Axis, GROUPS, Group, HIT, Lane, Plot, Shift, Shown, TimeMap, effect_name, group_of, is_cue,
     paired, speed_keys, takes_speed,
 };
+
+pub(super) fn retime_frame_at(clip: &Clip, source: f64) -> f64 {
+    let pace = clip.pace();
+    let k = clip.time_of(source) - clip.start as f64;
+    let x = pace.skip as f64 + k;
+    clip.source_in as f64 + pace.position(x) - pace.shown() as f64
+}
+
+pub(super) fn retime_speed_at(clip: &Clip, source: f64, legacy: bool) -> f64 {
+    let pace = clip.pace();
+    let k = clip.time_of(source) - clip.start as f64;
+    let x = pace.skip as f64 + k;
+    if legacy {
+        pace.section_speed(x)
+    } else {
+        pace.instantaneous_speed(x)
+    }
+}
+
+pub(super) fn retime_frame_keys(clip: &Clip) -> Vec<Keyframe> {
+    speed_keys(clip)
+        .into_iter()
+        .map(|k| Keyframe {
+            value: retime_frame_at(clip, k.frame as f64),
+            ..k
+        })
+        .collect()
+}
+
+pub(super) fn speed_segments(clip: &Clip) -> Vec<(usize, f64, f64, f64)> {
+    let pace = clip.pace();
+    let start = clip.start as f64;
+    let end = clip.end() as f64;
+    let mut out = Vec::new();
+    for (i, s) in pace.map.iter().enumerate() {
+        let a = (start + (s.at - pace.skip) as f64).max(start);
+        let b = pace
+            .map
+            .get(i + 1)
+            .map_or(end, |n| (start + (n.at - pace.skip) as f64).min(end));
+        if b > a {
+            out.push((i, a, b, s.speed));
+        }
+    }
+    out
+}
+
+pub(super) fn speed_section_at(clip: &Clip, t: f64) -> Option<(usize, i64, f64)> {
+    for (i, a, b, speed) in speed_segments(clip) {
+        if t >= a && t <= b {
+            let mid = ((a + b) * 0.5).floor() as i64;
+            let at = mid.clamp(a.ceil() as i64, (b.ceil() as i64 - 1).max(a.ceil() as i64));
+            return Some((i, at, speed));
+        }
+    }
+    None
+}
+
+pub(super) fn clip_is_retimed(clip: &Clip) -> bool {
+    clip.speed.as_ref().is_some_and(|s| {
+        s.sections.len() > 1
+            || s.sections
+                .first()
+                .is_some_and(|x| (x.speed - 1.0).abs() > 1e-6)
+    })
+}
+
+pub(super) fn curve_ends_for(
+    param: KeyParam,
+    rows: &[Shown],
+    clip: &Clip,
+    speed_drag: Option<(usize, i64, f64)>,
+) -> (f64, f64) {
+    match param {
+        KeyParam::RetimeFrame => {
+            let mut lo = f64::MAX;
+            let mut hi = f64::MIN;
+            let mut push = |v: f64| {
+                lo = lo.min(v);
+                hi = hi.max(v);
+            };
+            push(retime_frame_at(clip, clip.key_at(clip.start as f64)));
+            push(retime_frame_at(clip, clip.key_at(clip.end() as f64)));
+            for row in rows {
+                push(row.key.value);
+            }
+            if !lo.is_finite() {
+                (0.0, 1.0)
+            } else {
+                (lo, hi)
+            }
+        }
+        KeyParam::Speed => {
+            let mut lo = f64::MAX;
+            let mut hi = f64::MIN;
+            for (i, _, _, speed) in speed_segments(clip) {
+                let v = match speed_drag {
+                    Some((idx, _, next)) if idx == i => next,
+                    _ => speed,
+                };
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+            if !lo.is_finite() {
+                (0.0, 2.0)
+            } else {
+                (lo, hi)
+            }
+        }
+        _ => curve_ends(rows, clip),
+    }
+}
 
 pub(super) fn curve_ends(rows: &[Shown], clip: &Clip) -> (f64, f64) {
     let (lo, hi) = value_ends(rows);
@@ -87,7 +200,7 @@ pub(super) fn clip_band(map: TimeMap, clip: &Clip, rect: Rect) -> Rect {
     Rect::from_x_y_ranges(a..=b.max(a), rect.y_range())
 }
 
-pub(super) fn lanes_of(clip: &Clip, keyed_only: bool) -> Vec<Lane> {
+pub(super) fn lanes_of(p: Option<&Project>, clip: &Clip, keyed_only: bool) -> Vec<Lane> {
     let mut out = Vec::new();
     if let Some(Generator::FourColorGradient(g)) = &clip.generator {
         for (param, axis) in [
@@ -160,7 +273,12 @@ pub(super) fn lanes_of(clip: &Clip, keyed_only: bool) -> Vec<Lane> {
         }
     }
     let speed = speed_keys(clip);
-    if takes_speed(clip) && (!keyed_only || !speed.is_empty()) {
+    if takes_speed(p, clip) && (!keyed_only || !speed.is_empty()) {
+        out.push(Lane {
+            param: KeyParam::RetimeFrame,
+            keys: retime_frame_keys(clip),
+            extra: Vec::new(),
+        });
         out.push(Lane {
             param: KeyParam::Speed,
             keys: speed,
@@ -188,15 +306,20 @@ pub(super) fn lanes_of(clip: &Clip, keyed_only: bool) -> Vec<Lane> {
     out
 }
 
-pub(super) fn filter_lanes(clip: &Clip, filter: KeyframeFilter, picked: &[KeyParam]) -> Vec<Lane> {
+pub(super) fn filter_lanes(
+    p: Option<&Project>,
+    clip: &Clip,
+    filter: KeyframeFilter,
+    picked: &[KeyParam],
+) -> Vec<Lane> {
     match filter {
-        KeyframeFilter::All => lanes_of(clip, false),
-        KeyframeFilter::Keyed => lanes_of(clip, true),
-        KeyframeFilter::Video => lanes_of(clip, false)
+        KeyframeFilter::All => lanes_of(p, clip, false),
+        KeyframeFilter::Keyed => lanes_of(p, clip, true),
+        KeyframeFilter::Video => lanes_of(p, clip, false)
             .into_iter()
             .filter(|l| group_of(l.param) != Group::Audio)
             .collect(),
-        KeyframeFilter::Selected => lanes_of(clip, false)
+        KeyframeFilter::Selected => lanes_of(p, clip, false)
             .into_iter()
             .filter(|l| picked.contains(&l.param))
             .collect(),
@@ -215,8 +338,8 @@ impl ParamMenu {
     }
 }
 
-pub(super) fn param_menu(clips: &[Clip]) -> ParamMenu {
-    let all: Vec<Vec<Lane>> = clips.iter().map(|c| lanes_of(c, false)).collect();
+pub(super) fn param_menu(p: Option<&Project>, clips: &[Clip]) -> ParamMenu {
+    let all: Vec<Vec<Lane>> = clips.iter().map(|c| lanes_of(p, c, false)).collect();
     let mut video = Vec::new();
     for group in GROUPS {
         if group == Group::Audio {

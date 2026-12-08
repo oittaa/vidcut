@@ -4,7 +4,7 @@ use super::{
     linked, plain_speed_edit, repaced, retimed, ripple_tail_group_across, split_clip,
 };
 use crate::error::{Error, Result};
-use crate::model::{Clip, Ease, ElasticWave, Project, Section, Speed};
+use crate::model::{Clip, Ease, ElasticWave, Media, Project, Section, Speed};
 use crate::render::source_frame;
 use crate::request::KeyTiming;
 
@@ -15,6 +15,11 @@ fn clip_of(p: &Project, id: &str) -> Result<Clip> {
     if !c.takes_speed() {
         return Err(Error::invalid(format!(
             "{id} has no source media: it has no speed keyframes"
+        )));
+    }
+    if p.media(&c.media).is_some_and(Media::is_still) {
+        return Err(Error::invalid(format!(
+            "{id} is a still: it has no speed keyframes"
         )));
     }
     Ok(c.clone())
@@ -312,14 +317,7 @@ pub fn set(p: &mut Project, ids: &[String], t: i64, speed: f64, fit: Refit) -> R
             let mut trims = Vec::new();
             let mut freezes = Vec::new();
             for (id, lead) in group_with_links(p, &group) {
-                let Some(c) = p.clip(&id).cloned() else {
-                    continue;
-                };
-                if !c.takes_speed() {
-                    return Err(Error::invalid(format!(
-                        "{id} has no source media: it has no speed keyframes"
-                    )));
-                }
+                let c = clip_of(p, &id)?;
                 let plain = c.speed.as_ref().is_none_or(|s| s.sections.len() < 2);
                 if plain && Speed::freezes(speed) && t >= c.start {
                     if lead {

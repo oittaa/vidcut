@@ -881,6 +881,7 @@ impl Workspace {
         }
         if !on_ruler
             && resp.clicked()
+            && self.timeline.options.speed_keyframes
             && let Some((clip, l)) =
                 geometry::speed_label_at(p, rows, &scale, pos).filter(|(_, l)| l.speed > 0.0)
         {

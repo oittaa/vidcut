@@ -17,13 +17,15 @@ mod suite {
     use vidcut_core::request::KeyframeFilter;
     use vidcut_core::request::TimeRulerUnit;
 
-    use super::super::curves::{dim_at, line_distance, lined_up, live_marks, shift_of};
+    use super::super::curves::{
+        curve_runs, dim_at, eval_curve, hue, line_distance, lined_up, live_marks, shift_of,
+    };
     use super::super::lanes::{filter_lanes, lanes_of, param_menu, value_ends};
     use super::super::model::{
-        Axis, Drag, Editor, Group, Kind, Lane, Lock, Mark, Shown, Tool, active_tray_clip, by_body,
-        choose, dragged, ease_body, ease_parts, fitted, frames_moved, group_at, handle_body,
-        handle_of, locked, move_body, ruler_label, shown_value, stored_value, tick_step_frames,
-        zoom_link_body,
+        Axis, Drag, Editor, Group, Kind, Lane, Lock, Mark, ShapeFix, Shown, Tool, active_tray_clip,
+        by_body, choose, dragged, ease_body, ease_parts, fitted, frames_moved, group_at,
+        handle_body, handle_of, locked, move_body, ruler_label, shown_value, stored_value,
+        tick_step_frames, zoom_link_body,
     };
 
     fn mark(param: KeyParam, frame: i64) -> Mark {
@@ -301,12 +303,12 @@ mod suite {
             }
         }))
         .unwrap();
-        let keyed: Vec<KeyParam> = filter_lanes(&c, KeyframeFilter::Keyed, &[])
+        let keyed: Vec<KeyParam> = filter_lanes(None, &c, KeyframeFilter::Keyed, &[])
             .into_iter()
             .map(|l| l.param)
             .collect();
         assert_eq!(keyed, vec![KeyParam::Opacity]);
-        let video: Vec<KeyParam> = filter_lanes(&c, KeyframeFilter::Video, &[])
+        let video: Vec<KeyParam> = filter_lanes(None, &c, KeyframeFilter::Video, &[])
             .into_iter()
             .map(|l| l.param)
             .collect();
@@ -318,7 +320,7 @@ mod suite {
             value: EffectValue::Strength,
         })));
         let picked = [KeyParam::Opacity, KeyParam::Volume];
-        let selected: Vec<KeyParam> = filter_lanes(&c, KeyframeFilter::Selected, &picked)
+        let selected: Vec<KeyParam> = filter_lanes(None, &c, KeyframeFilter::Selected, &picked)
             .into_iter()
             .map(|l| l.param)
             .collect();
@@ -334,7 +336,7 @@ mod suite {
             "picture": { "effects": [{ "kind": "gaussian_blur" }] }
         }))
         .unwrap();
-        let menu = param_menu(&[c]);
+        let menu = param_menu(None, &[c]);
         assert_eq!(menu.audio, vec![KeyParam::Volume, KeyParam::Pan]);
         assert!(menu.video.iter().flatten().any(|p| *p == KeyParam::ZoomX));
         assert!(menu.video.iter().flatten().any(|p| *p == KeyParam::Opacity));
@@ -461,9 +463,9 @@ mod suite {
             param: KeyParam::Volume,
             frame: 10,
         };
-        let video_only = filter_lanes(&c, KeyframeFilter::Video, &[]);
+        let video_only = filter_lanes(None, &c, KeyframeFilter::Video, &[]);
         assert!(!live_marks(&video_only, None).contains(&mark));
-        let all = lanes_of(&c, false);
+        let all = lanes_of(None, &c, false);
         assert!(live_marks(&all, None).contains(&mark));
         let drag = Drag {
             clip: c.id.clone(),
@@ -480,8 +482,175 @@ mod suite {
             apart: false,
             lock: None,
             snap: None,
+            speed_section: None,
         };
         let shift = shift_of(&c, &all, &drag, pos2(50.0, 25.0));
         assert_eq!((shift.dt, shift.dv), (5, 3.0));
+    }
+
+    #[test]
+    fn curve_runs_splits_solid_and_dashed_loop_spans() {
+        let pts = [
+            (pos2(0.0, 1.0), false),
+            (pos2(1.0, 2.0), false),
+            (pos2(2.0, 3.0), true),
+            (pos2(3.0, 4.0), true),
+            (pos2(4.0, 5.0), false),
+            (pos2(5.0, 6.0), false),
+        ];
+        assert_eq!(
+            curve_runs(&pts),
+            vec![
+                (false, vec![pos2(0.0, 1.0), pos2(1.0, 2.0)]),
+                (
+                    true,
+                    vec![
+                        pos2(1.0, 2.0),
+                        pos2(2.0, 3.0),
+                        pos2(3.0, 4.0),
+                        pos2(4.0, 5.0),
+                    ]
+                ),
+                (false, vec![pos2(4.0, 5.0), pos2(5.0, 6.0)]),
+            ]
+        );
+    }
+
+    #[test]
+    fn shape_box_alt_corner_drag_skews_only_dragged_corner() {
+        let c: Clip = serde_json::from_value(json!({
+            "id": "c1", "media": "m1", "start": 0, "duration": 100,
+            "source_in": 0, "video": true, "enabled": true,
+            "picture": {
+                "opacity_keys": [
+                    { "frame": 10, "value": 0.0 },
+                    { "frame": 20, "value": 0.5 },
+                    { "frame": 30, "value": 1.0 }
+                ]
+            }
+        }))
+        .unwrap();
+        let all = lanes_of(None, &c, false);
+        let drag = Drag {
+            clip: c.id.clone(),
+            kind: Kind::Shape,
+            origin: pos2(300.0, 0.0),
+            ppf: 10.0,
+            v_span: 1.0,
+            v_height: 100.0,
+            marks: vec![],
+            axis: Axis::None,
+            fix: None,
+            shape: Some(ShapeFix {
+                param: KeyParam::Opacity,
+                side: (1, 1),
+                t: (10.0, 30.0),
+                v: (0.0, 1.0),
+                frames: vec![10, 20, 30],
+            }),
+            frozen: None,
+            apart: true,
+            lock: None,
+            snap: None,
+            speed_section: None,
+        };
+        let shift = shift_of(&c, &all, &drag, pos2(500.0, 40.0));
+        let scaled = shift.scaled.unwrap();
+        let skew = scaled.skew.unwrap();
+        assert_eq!(skew.corners[0], [10.0, 1.0]);
+        assert_eq!(skew.corners[2], [10.0, 0.0]);
+        assert_eq!(skew.corners[3], [30.0, 0.0]);
+        assert!((skew.corners[1][0] - 50.0).abs() < 1e-6);
+        assert!((skew.corners[1][1] - 0.6).abs() < 1e-6);
+        assert_eq!(
+            (
+                scaled.placed[0].1.frame,
+                scaled.placed[1].1.frame,
+                scaled.placed[2].1.frame
+            ),
+            (10, 25, 50)
+        );
+        assert!((scaled.placed[1].1.value - 0.4).abs() < 1e-6);
+    }
+
+    #[test]
+    fn speed_group_has_retime_frame_and_speed_and_skips_stills() {
+        use eframe::egui::Color32;
+        use vidcut_core::model::{Media, Settings};
+
+        let mut p = Project::new(Settings::default());
+        for (id, path, codec, still) in [
+            ("m_vid", "a.mp4", "h264", false),
+            ("m_still", "b.png", "png", true),
+        ] {
+            let m: Media = serde_json::from_value(json!({
+                "id": id,
+                "path": path,
+                "name": path,
+                "size": 100,
+                "mtime_ns": 0,
+                "info": {
+                    "format": codec,
+                    "duration": 4.0,
+                    "start_time": 0.0,
+                    "video": {
+                        "codec": codec,
+                        "width": 1920,
+                        "height": 1080,
+                        "sar": [1, 1],
+                        "pix_fmt": "yuv420p",
+                        "fps": "24/1",
+                        "vfr": false,
+                        "first_pts": 0.0,
+                        "duration": 4.0,
+                        "rotation": 0,
+                        "fields": null,
+                        "hdr": null,
+                        "still": still
+                    },
+                    "audio": []
+                }
+            }))
+            .unwrap();
+            p.media.push(m);
+        }
+        let vid: Clip = serde_json::from_value(json!({
+            "id": "c1", "media": "m_vid", "start": 0, "duration": 60,
+            "source_in": 10, "video": true, "enabled": true,
+            "speed": {
+                "sections": [
+                    { "at": 0, "from": 0.0, "speed": 1.0 },
+                    { "at": 20, "from": 20.0, "speed": 3.0, "ease": [-10.0, 10.0] }
+                ]
+            }
+        }))
+        .unwrap();
+        let still: Clip = serde_json::from_value(json!({
+            "id": "c2", "media": "m_still", "start": 0, "duration": 60,
+            "source_in": 0, "video": true, "enabled": true
+        }))
+        .unwrap();
+        let vid_lanes = lanes_of(Some(&p), &vid, false);
+        assert!(vid_lanes.iter().any(|l| l.param == KeyParam::RetimeFrame));
+        assert!(vid_lanes.iter().any(|l| l.param == KeyParam::Speed));
+        assert_eq!(
+            hue(&vid_lanes, KeyParam::RetimeFrame),
+            Color32::from_rgb(110, 205, 120)
+        );
+        assert_eq!(
+            hue(&vid_lanes, KeyParam::Speed),
+            Color32::from_rgb(90, 210, 210)
+        );
+        let smooth_mid = eval_curve(&vid, KeyParam::Speed, &[], 20.0, false).unwrap();
+        let legacy_before = eval_curve(&vid, KeyParam::Speed, &[], 19.0, true).unwrap();
+        let legacy_after = eval_curve(&vid, KeyParam::Speed, &[], 20.0, true).unwrap();
+        assert!((smooth_mid - 2.0).abs() < 1e-6);
+        assert_eq!((legacy_before, legacy_after), (1.0, 3.0));
+        assert_eq!(
+            eval_curve(&vid, KeyParam::RetimeFrame, &[], 0.0, false),
+            Some(10.0)
+        );
+        let still_lanes = lanes_of(Some(&p), &still, false);
+        assert!(!still_lanes.iter().any(|l| l.param.is_speed()));
     }
 }

@@ -18,6 +18,7 @@ use vidcut_core::model::Handle;
 use vidcut_core::model::KeyRepeat;
 use vidcut_core::model::KeyStep;
 use vidcut_core::model::Keyframe;
+use vidcut_core::model::Media;
 use vidcut_core::model::Picture;
 use vidcut_core::model::Project;
 use vidcut_core::model::Speed;
@@ -26,6 +27,7 @@ use vidcut_core::model::Title;
 use vidcut_core::model::TitleShadow;
 use vidcut_core::ops::keyframes::takes_shape;
 use vidcut_core::request::KeyParam;
+use vidcut_core::request::KeySkew;
 use vidcut_core::request::KeyframeFilter;
 use vidcut_core::request::LoopType;
 use vidcut_core::request::TimeRulerUnit;
@@ -114,6 +116,7 @@ pub(super) enum Kind {
     Handle,
     Line,
     Shape,
+    SpeedSection,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -132,6 +135,7 @@ pub(super) struct Shift {
     pub(super) handles: Vec<HandleEdit>,
     pub(super) snap: Option<i64>,
     pub(super) scaled: Option<Scaled>,
+    pub(super) speed_drag: Option<(usize, i64, f64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -140,6 +144,7 @@ pub(super) struct Scaled {
     pub(super) frames: Vec<i64>,
     pub(super) time: Option<(f64, f64)>,
     pub(super) value: Option<(f64, f64)>,
+    pub(super) skew: Option<KeySkew>,
     pub(super) t: (f64, f64),
     pub(super) v: (f64, f64),
     pub(super) placed: Vec<(i64, Keyframe)>,
@@ -179,6 +184,7 @@ pub(super) struct Drag {
     pub(super) apart: bool,
     pub(super) lock: Option<Lock>,
     pub(super) snap: Option<i64>,
+    pub(super) speed_section: Option<(usize, i64, f64)>,
 }
 
 impl Drag {
@@ -204,6 +210,7 @@ impl Drag {
             apart: false,
             lock: None,
             snap: None,
+            speed_section: None,
         }
     }
 }
@@ -349,8 +356,12 @@ pub(super) struct Deleting {
     pub(super) fresh: bool,
 }
 
-pub(in crate::gui) fn takes_speed(c: &Clip) -> bool {
-    c.takes_speed() && !is_cue(c)
+pub(in crate::gui) fn takes_speed(p: Option<&Project>, c: &Clip) -> bool {
+    c.takes_speed()
+        && !is_cue(c)
+        && !p
+            .and_then(|p| p.media(&c.media))
+            .is_some_and(Media::is_still)
 }
 
 pub(super) fn is_cue(c: &Clip) -> bool {
@@ -399,12 +410,12 @@ pub(in crate::gui) fn add_speed_key_why(clips: &[&Clip], play: i64) -> Option<&'
     None
 }
 
-pub(in crate::gui) fn adds_speed_key(c: &Clip, play: i64) -> bool {
-    takes_speed(c) && c.start < play && play < c.end() && !speed_key_at(c, play)
+pub(in crate::gui) fn adds_speed_key(p: Option<&Project>, c: &Clip, play: i64) -> bool {
+    takes_speed(p, c) && c.start < play && play < c.end() && !speed_key_at(c, play)
 }
 
 pub(super) fn fixed(param: KeyParam) -> bool {
-    param == KeyParam::Speed
+    param.is_speed()
 }
 
 pub(super) fn key_eases(clip: &Clip, lane: &Lane, i: usize) -> (Option<Ease>, Vec<Ease>) {
@@ -429,7 +440,9 @@ impl Target {
     pub(super) fn takes(&self, param: KeyParam) -> bool {
         match param {
             KeyParam::Volume | KeyParam::Pan => self.clip.audio.is_some(),
-            KeyParam::Speed => self.clip.start < self.play && self.play < self.clip.end(),
+            KeyParam::Speed | KeyParam::RetimeFrame => {
+                self.clip.start < self.play && self.play < self.clip.end()
+            }
             _ => true,
         }
     }
@@ -494,6 +507,7 @@ pub struct Editor {
     pub(super) ruler: TimeRulerUnit,
     pub(super) snap_off: bool,
     pub(super) flat_off: bool,
+    pub(super) legacy_speed_mode: bool,
     pub(super) closed: Vec<Group>,
     pub(super) curves: Vec<KeyParam>,
     pub(super) names_off: bool,
@@ -542,6 +556,7 @@ impl Default for Editor {
             ruler: TimeRulerUnit::Seconds,
             snap_off: false,
             flat_off: false,
+            legacy_speed_mode: false,
             closed: Vec::new(),
             curves: Vec::new(),
             names_off: false,
@@ -601,6 +616,7 @@ impl Editor {
         self.tips_off = false;
         self.snap_off = false;
         self.flat_off = false;
+        self.legacy_speed_mode = false;
     }
 }
 
@@ -624,7 +640,7 @@ pub(super) fn group_of(param: KeyParam) -> Group {
         | KeyParam::CropSoftness => Group::Crop,
         KeyParam::Distortion => Group::LensCorrection,
         KeyParam::Opacity => Group::Composite,
-        KeyParam::Speed => Group::Speed,
+        KeyParam::Speed | KeyParam::RetimeFrame => Group::Speed,
         KeyParam::CenterX
         | KeyParam::CenterY
         | KeyParam::TextPosition
@@ -745,7 +761,8 @@ pub(super) fn plain_lane_name(param: KeyParam) -> &'static str {
         KeyParam::CropSoftness => "Softness",
         KeyParam::Distortion => "Distortion",
         KeyParam::Opacity => "Opacity",
-        KeyParam::Speed => "Speed",
+        KeyParam::Speed => "Retime Speed",
+        KeyParam::RetimeFrame => "Retime Frame",
         KeyParam::CenterX => "Center X",
         KeyParam::CenterY => "Center Y",
         KeyParam::ShadowOffset => "Shadow Offset",
@@ -793,6 +810,7 @@ pub(super) fn limits(param: KeyParam) -> (f64, f64) {
         KeyParam::Distortion => (-Picture::DISTORTION, Picture::DISTORTION),
         KeyParam::Opacity => (0.0, 1.0),
         KeyParam::Speed => (*Speed::RANGE.start(), *Speed::RANGE.end()),
+        KeyParam::RetimeFrame => (f64::MIN, f64::MAX),
         KeyParam::CenterX | KeyParam::CenterY => (*CENTER.start(), *CENTER.end()),
         KeyParam::ShadowOffset | KeyParam::BackgroundCenter => (-Picture::REACH, Picture::REACH),
         KeyParam::ShadowBlur => TitleShadow::BLURS,
@@ -843,6 +861,8 @@ pub(super) fn least_span(param: KeyParam) -> f64 {
         | KeyParam::LowerRotation
         | KeyParam::CropSoftness => 10.0,
         KeyParam::Pitch | KeyParam::Yaw | KeyParam::Distortion => 0.1,
+        KeyParam::Speed => 0.5,
+        KeyParam::RetimeFrame => 10.0,
         KeyParam::TextSize => 0.01,
         KeyParam::TextTracking | KeyParam::TextLineSpacing | KeyParam::TextOutlineSize => 1.0,
         _ => 0.05,
@@ -903,6 +923,7 @@ pub(super) fn value_affine(param: KeyParam, y: bool, f: &Frame) -> (f64, f64) {
         | KeyParam::TextTracking
         | KeyParam::TextLineSpacing
         | KeyParam::TextOutlineSize
+        | KeyParam::RetimeFrame
         | KeyParam::Effect(_) => (0.0, 1.0),
     }
 }
@@ -1115,7 +1136,8 @@ pub(super) fn nudge_step(param: KeyParam, sign: f64, y: bool) -> f64 {
         KeyParam::ShadowBlur
         | KeyParam::BackgroundOutlineWidth
         | KeyParam::TextTracking
-        | KeyParam::TextLineSpacing => 1.0,
+        | KeyParam::TextLineSpacing
+        | KeyParam::RetimeFrame => 1.0,
         KeyParam::TextOutlineSize => 0.1,
         KeyParam::Position
         | KeyParam::PositionX

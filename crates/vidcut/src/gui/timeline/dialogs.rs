@@ -1121,6 +1121,7 @@ impl Workspace {
         o.names = set.names.unwrap_or(o.names);
         o.durations = set.durations.unwrap_or(o.durations);
         o.status = set.status.unwrap_or(o.status);
+        o.speed_keyframes = set.speed_keyframes.unwrap_or(o.speed_keyframes);
         o.clip_view = set.clip_view.unwrap_or(o.clip_view);
         o.waveforms = set.waveforms.unwrap_or(o.waveforms);
         o.boring = set.boring.unwrap_or(o.boring);
@@ -1167,6 +1168,7 @@ impl Workspace {
             names: o.names,
             durations: o.durations,
             status: o.status,
+            speed_keyframes: o.speed_keyframes,
             clip_view: o.clip_view,
             waveforms: o.waveforms,
             subtitle_tracks: o.subtitle_tracks,

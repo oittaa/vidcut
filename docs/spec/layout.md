@@ -33,9 +33,10 @@
       - The Zoom X track of a clip shows a link icon. A click toggles `zoom_link`, and turning it on matches Zoom Y to Zoom X.
     - Then come the groups Cropping (Crop Left, Crop Right, Crop Top, Crop Bottom and Softness), Composite (Opacity) and Lens Correction (Distortion).
     - An effect adds a group with one track for each of its values.
-    - A clip that plays from a sequence has a Speed group. A still has none ([todo](../todo/keyframes.md)).
-      - Resolve's Speed group has two tracks: Retime Frame and Retime Speed.
-      - vidcut: Speed is one track. It shows the speed keyframes of the clip (D48, [gotchas](../gotchas.md#resolves-edits)).
+    - A clip that plays from a sequence has a Speed group. A still has none.
+      - The Speed group has two tracks: Retime Frame and Retime Speed.
+      - Both tracks share the clip's speed keyframes (D48, [gotchas](../gotchas.md#resolves-edits)).
+      - Retime Frame shows the source frame curve in green. Retime Speed shows the speed curve in cyan.
     - Dynamic Zoom has no track in the tab or in the tray. Its boxes stay at the ends of the clip.
       - Display Selected Parameters > Video in the tray has no Dynamic Zoom item either.
     - Volume and Pan are tracks in an Audio group.
@@ -71,8 +72,8 @@
         - A drag on a corner does both, about the opposite corner.
         - The keyframes outside the box do not change.
         - After an undo of a drag, the box keeps its dragged size.
-        - The manual says that Alt (Option on the Mac) on a corner skews the keyframes (p. 1265).
-        - vidcut: Alt does not skew ([todo](../todo/keyframes.md)).
+        - Alt (Option on the Mac) on a corner skews the keyframes inside the box (p. 1265). Only that corner moves, while the other three stay pinned.
+        - `keyframes.scale` takes `skew` to apply the bilinear corner mapping. On a value with X and Y, `skew` moves only the times.
         - vidcut: the box takes the keyframes of the active curve. A box with no keyframe goes away.
         - vidcut: a click in the graph removes the box and clears the selection. Another tool, curve or clip also removes the box.
         - vidcut: when its keyframes change in another way, the box keeps its size and takes the keyframes inside it.
@@ -211,10 +212,9 @@
       - Before f, the curve does not change. A step in the span repeats with it.
       - With no keyframe after l, the repeat goes on to the end of the clip.
       - A keyframe after l stops the repeat. That keyframe has its own value, and the curve from it on does not change.
-      - The curve view draws the repeats with a broken line.
+      - The curve view draws the repeats with a broken line in the same color as the curve.
       - `keyframes.loop` does this, and `none` is No Loop.
       - vidcut: Loop Type is in the ⋯ menu of the Keyframes tab and of the tray's curve view.
-      - vidcut: the curve view draws the repeats with a solid line ([todo](../todo/keyframes.md)).
       - vidcut: with a Relative repeat, the curve view fits the values up to the end of the clip.
       - vidcut: Loop Type is off when no selected keyframe takes a loop.
       - vidcut: the check mark shows the repeat of the first selected keyframe of each value, when all of them are the same.
@@ -282,7 +282,9 @@
       - vidcut: the time of the curve view is the time of the lower timeline.
       - vidcut: the zoom is the Graph Height Zoom slider. It shows with Auto Zoom Graph Height Off.
       - vidcut: Hand Mode moves only the values, with Auto Zoom Graph Height Off.
-      - vidcut: the ⋯ menu has no Legacy Speed Mode ([todo](../todo/keyframes.md)).
+      - Legacy Speed Mode switches Retime Speed between eased speed ramps (off, the default) and flat stepped section bars (on).
+      - In Legacy Speed Mode, a vertical drag on a forward section bar changes its speed via `speed.set`.
+      - `gui.keyframes` sets `legacy_speed_mode`, and `gui.state` reports it.
       - vidcut: the curve view has the greatest height of the tray.
       - vidcut: the tray and the tab share the tool, the active curve and the curves that show.
         - They also share Flat Handle Mode and the items of the ⋯ menu of the curve view.
@@ -310,7 +312,8 @@
 - **Timeline menus** (pp. 645–646):
   - **Timeline Options:**
     - Ripple On, Snap, Fixed Playhead, Trim to Audio, Trim with Safe Edit.
-    - Display Clip Names, Durations and Status.
+    - Display Clip Names, Durations, Status and Display Speed Keyframes.
+      - Display Speed Keyframes toggles the speed strips on retimed clips on the timeline. `gui.timeline` sets `speed_keyframes`, and `gui.state` reports it.
     - Minimize Subtitle Track, Boring Detector.
     - vidcut also has Filmstrip, Thumbnail and None, and Waveforms. The Edit page has them in Timeline View Options.
     - The toolbar of the Edit page has no Ripple On (pp. 827–828). vidcut: Timeline Options has no Ripple On on the Edit page.
