@@ -3,8 +3,8 @@ use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, PLUS, X};
 use serde_json::{Value, json};
 use vidcut_core::equalizer::track as equalizer;
 use vidcut_core::model::{
-    Bus, EffectsOrder, Insert, InsertEffect, Project, Sidechain, Track, TrackDynamics,
-    TrackEqualizer,
+    AudioPlugin, Bus, EffectsOrder, Insert, InsertEffect, NoiseReduction, Project, Reverb,
+    Sidechain, Track, TrackDynamics, TrackEqualizer,
 };
 use vidcut_core::ops::inserts::INSERTS_MOST;
 
@@ -49,6 +49,13 @@ impl Applies {
         let kinds = |l: &[Insert]| l.iter().map(Insert::effect).collect::<Vec<_>>();
         kinds(&now) != kinds(was) || now.get(n - 1) != was.get(n - 1)
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CopiedEffect {
+    NoiseReduction(NoiseReduction),
+    Reverb(Reverb),
+    Plugin(AudioPlugin),
 }
 
 #[derive(Debug, Clone)]
@@ -211,6 +218,50 @@ impl Copied {
             v["dynamics"] = d;
         }
         Some(v)
+    }
+
+    pub(super) fn paste_selected_request(
+        &self,
+        p: &Project,
+        selected: &[String],
+    ) -> Option<(&'static str, Value)> {
+        let mut commands = Vec::new();
+        match self {
+            Self::Track(_) => {
+                for t in p.tracks.iter().filter(|t| t.has_sound()) {
+                    if selected.iter().any(|id| id == &t.id)
+                        && let Some(params) = self.track_request(Some(p), t)
+                    {
+                        commands.push(("track.set", params));
+                    }
+                }
+            }
+            Self::Bus(_) => {
+                let buses = p.buses();
+                for b in buses.iter() {
+                    let id = b.id();
+                    if selected.iter().any(|s| s == &id)
+                        && let Some(params) = self.bus_request(Some(p), b)
+                    {
+                        commands.push(("bus.set", params));
+                    }
+                }
+            }
+        }
+        match commands.len() {
+            0 => None,
+            1 => commands.into_iter().next(),
+            _ => {
+                let batch: Vec<Value> = commands
+                    .into_iter()
+                    .map(|(method, params)| json!({ "method": method, "params": params }))
+                    .collect();
+                Some((
+                    "apply",
+                    json!({ "commands": batch, "label": "Paste to Selected" }),
+                ))
+            }
+        }
     }
 }
 
@@ -550,6 +601,24 @@ impl Workspace {
             }
             ui.close();
         }
+        let pasted_selected = self
+            .mixer
+            .copied
+            .as_ref()
+            .zip(project.as_deref())
+            .and_then(|(c, p)| c.paste_selected_request(p, &self.mixer.selected));
+        if ui
+            .add_enabled(
+                pasted_selected.is_some(),
+                egui::Button::new("Paste to Selected"),
+            )
+            .clicked()
+        {
+            if let Some((method, params)) = pasted_selected {
+                self.send(method, params);
+            }
+            ui.close();
+        }
     }
 
     pub(super) fn bus_strip_menu(&mut self, ui: &mut egui::Ui, b: &Bus) {
@@ -569,6 +638,24 @@ impl Workspace {
         {
             if let Some(params) = pasted {
                 self.send("bus.set", params);
+            }
+            ui.close();
+        }
+        let pasted_selected = self
+            .mixer
+            .copied
+            .as_ref()
+            .zip(project.as_deref())
+            .and_then(|(c, p)| c.paste_selected_request(p, &self.mixer.selected));
+        if ui
+            .add_enabled(
+                pasted_selected.is_some(),
+                egui::Button::new("Paste to Selected"),
+            )
+            .clicked()
+        {
+            if let Some((method, params)) = pasted_selected {
+                self.send(method, params);
             }
             ui.close();
         }
@@ -653,5 +740,59 @@ mod tests {
             json!({ "on": false, "source": null })
         );
         assert!(req["dynamics"].get("expander").is_none());
+    }
+
+    #[test]
+    fn paste_to_selected_batches_selected_tracks_and_skips_buses() {
+        let mut p = Project::new(Settings::default());
+        vidcut_core::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        if p.track("A1").is_none() {
+            p.tracks.push(Track::new("A1", TrackKind::Audio));
+        }
+        p.tracks.push(Track::new("A2", TrackKind::Audio));
+        p.tracks.push(Track::new("A3", TrackKind::Audio));
+        let mut src = Track::new("A1", TrackKind::Audio);
+        src.volume_db = -6.0;
+        let copied = Copied::of_track(&src);
+        let one = copied
+            .paste_selected_request(&p, &["A2".into(), "B1".into()])
+            .unwrap();
+        assert_eq!(one.0, "track.set");
+        assert_eq!(one.1["track"], json!("A2"));
+        assert_eq!(one.1["volume_db"], json!(-6.0));
+        let many = copied
+            .paste_selected_request(&p, &["A2".into(), "A3".into(), "B1".into()])
+            .unwrap();
+        assert_eq!(many.0, "apply");
+        assert_eq!(many.1["label"], json!("Paste to Selected"));
+        let cmds = many.1["commands"].as_array().unwrap();
+        assert_eq!(cmds.len(), 2);
+        assert_eq!(cmds[0]["method"], json!("track.set"));
+        assert_eq!(cmds[0]["params"]["track"], json!("A2"));
+        assert_eq!(cmds[1]["params"]["track"], json!("A3"));
+        assert!(copied.paste_selected_request(&p, &["B1".into()]).is_none());
+    }
+
+    #[test]
+    fn paste_to_selected_batches_selected_buses_and_skips_tracks() {
+        let mut p = Project::new(Settings::default());
+        vidcut_core::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        let mut b1 = Bus::first();
+        b1.volume_db = -3.5;
+        let b2 = Bus::new(2, TrackFormat::Stereo);
+        let b3 = Bus::new(3, TrackFormat::Mono);
+        *p.buses_mut().unwrap() = vec![b1.clone(), b2, b3];
+        let copied = Copied::of_bus(&b1);
+        let many = copied
+            .paste_selected_request(&p, &["A1".into(), "B2".into(), "B3".into()])
+            .unwrap();
+        assert_eq!(many.0, "apply");
+        let cmds = many.1["commands"].as_array().unwrap();
+        assert_eq!(cmds.len(), 2);
+        assert_eq!(cmds[0]["method"], json!("bus.set"));
+        assert_eq!(cmds[0]["params"]["bus"], json!("B2"));
+        assert_eq!(cmds[0]["params"]["volume_db"], json!(-3.5));
+        assert_eq!(cmds[1]["params"]["bus"], json!("B3"));
+        assert!(copied.paste_selected_request(&p, &["A1".into()]).is_none());
     }
 }

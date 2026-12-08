@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use vidcut_core::Project;
 use vidcut_core::luts::LutList;
 use vidcut_core::model::{
-    DynamicsProfile, LoudnessScale, MonitorLut, ProjectRetime, ProjectUpscaler, Scaling,
-    TimelineColors, TimelineSettings, TimelineSpace,
+    DynamicsProfile, LoudnessScale, MonitorLut, OutputColors, ProjectRetime, ProjectUpscaler,
+    Scaling, TimelineColors, TimelineSettings, TimelineSpace,
 };
 use vidcut_core::time::{Rational, STANDARD_RATES, TimeSpec};
 
@@ -39,6 +39,7 @@ pub(super) struct Format {
     drop_frame: bool,
     start: String,
     colors: TimelineColors,
+    output_colors: OutputColors,
     scaling: Scaling,
     auto: TimelineSpace,
     retime: ProjectRetime,
@@ -89,6 +90,7 @@ impl Default for Format {
             drop_frame: false,
             start: "01:00:00:00".into(),
             colors: TimelineColors::Auto,
+            output_colors: OutputColors::SameAsTimeline,
             scaling: Scaling::Fit,
             auto: TimelineSpace::Sdr,
             retime: ProjectRetime::Auto,
@@ -109,12 +111,29 @@ impl Default for Format {
     }
 }
 
-const COLORS: [TimelineColors; 5] = [
+const COLORS: [TimelineColors; 10] = [
     TimelineColors::Auto,
     TimelineColors::Sdr,
+    TimelineColors::P3D65,
+    TimelineColors::P3D65Gamma24,
+    TimelineColors::P3Dci,
+    TimelineColors::P3D60,
+    TimelineColors::Rec2020,
     TimelineColors::Pq,
     TimelineColors::Hlg,
     TimelineColors::DaVinciWideGamut,
+];
+
+const OUTPUT_COLORS: [OutputColors; 9] = [
+    OutputColors::SameAsTimeline,
+    OutputColors::Sdr,
+    OutputColors::P3D65,
+    OutputColors::P3D65Gamma24,
+    OutputColors::P3Dci,
+    OutputColors::P3D60,
+    OutputColors::Rec2020,
+    OutputColors::Pq,
+    OutputColors::Hlg,
 ];
 
 fn colors_name(space: TimelineSpace) -> &'static str {
@@ -131,6 +150,7 @@ impl Format {
             drop_frame: s.drop_frame,
             start: p.timecode(0),
             colors: s.timeline_colors,
+            output_colors: s.output_colors,
             scaling: s.scaling,
             auto: vidcut_core::render::auto_colors(p),
             retime: p.settings.retime,
@@ -166,6 +186,7 @@ impl Format {
             drop_frame: own.drop_frame,
             start: tc,
             colors: own.timeline_colors,
+            output_colors: own.output_colors,
             scaling: own.scaling,
             ..Self::of(p)
         }
@@ -186,6 +207,7 @@ impl Format {
             "height": self.height,
             "drop_frame": self.drop_frame(),
             "timeline_colors": self.colors,
+            "output_colors": self.output_colors,
             "scaling": self.scaling,
         }))
     }
@@ -204,6 +226,9 @@ impl Format {
         }
         if self.colors != was.colors {
             set.insert("timeline_colors".into(), json!(self.colors));
+        }
+        if self.output_colors != was.output_colors {
+            set.insert("output_colors".into(), json!(self.output_colors));
         }
         if self.scaling != was.scaling {
             set.insert("scaling".into(), json!(self.scaling));
@@ -377,6 +402,11 @@ impl Format {
         match colors {
             TimelineColors::Auto => format!("Auto ({})", colors_name(self.auto)),
             TimelineColors::Sdr => colors_name(TimelineSpace::Sdr).into(),
+            TimelineColors::P3D65 => colors_name(TimelineSpace::P3D65).into(),
+            TimelineColors::P3D65Gamma24 => colors_name(TimelineSpace::P3D65Gamma24).into(),
+            TimelineColors::P3Dci => colors_name(TimelineSpace::P3Dci).into(),
+            TimelineColors::P3D60 => colors_name(TimelineSpace::P3D60).into(),
+            TimelineColors::Rec2020 => colors_name(TimelineSpace::Rec2020).into(),
             TimelineColors::Pq => colors_name(TimelineSpace::Pq).into(),
             TimelineColors::Hlg => colors_name(TimelineSpace::Hlg).into(),
             TimelineColors::DaVinciWideGamut => colors_name(TimelineSpace::DaVinciWideGamut).into(),
@@ -404,7 +434,7 @@ impl Format {
                 let label = ui.label("Timeline Color Space");
                 egui::ComboBox::from_id_salt("timeline colors")
                     .selected_text(self.colors_text(self.colors))
-                    .width(190.0)
+                    .width(210.0)
                     .show_ui(ui, |ui| {
                         for c in COLORS {
                             if ui
@@ -413,6 +443,18 @@ impl Format {
                             {
                                 self.colors = c;
                             }
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+                ui.end_row();
+                let label = ui.label("Output Color Space");
+                egui::ComboBox::from_id_salt("output colors")
+                    .selected_text(self.output_colors.title())
+                    .width(210.0)
+                    .show_ui(ui, |ui| {
+                        for c in OUTPUT_COLORS {
+                            ui.selectable_value(&mut self.output_colors, c, c.title());
                         }
                     })
                     .response
@@ -1006,6 +1048,9 @@ fn changes(now: &Format, was: &Format) -> Value {
     }
     if now.colors != was.colors {
         set.insert("timeline_colors".into(), json!(now.colors));
+    }
+    if now.output_colors != was.output_colors {
+        set.insert("output_colors".into(), json!(now.output_colors));
     }
     if now.scaling != was.scaling {
         set.insert("scaling".into(), json!(now.scaling));

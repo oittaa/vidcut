@@ -173,8 +173,12 @@
   - These rules hold without color management. Deviation X2 tells how they differ with it.
   - Frame i of an n-frame dissolve shows the incoming picture at (i + ½)/n, and the outgoing picture at the rest.
   - The mix is in the code values of the timeline color space, not in linear light.
-  - The timeline color space is a setting of the project: Auto, SDR (BT.709), HDR PQ, HDR HLG or DaVinci Wide Gamut.
+  - The timeline color space is a project or timeline setting. It selects Auto, SDR, P3-D65, P3-D65 Gamma 2.4, P3-DCI, P3-D60, Rec.2020 SDR, HDR PQ, HDR HLG or DaVinci Wide Gamut.
+  - P3-D65, P3-DCI and P3-D60 use P3 primaries with gamma 2.6. P3-D65 Gamma 2.4 uses P3 primaries with gamma 2.4. Rec.2020 SDR uses BT.2020 primaries with gamma 2.4.
+  - Chromatic adaptation between different white points uses CAT02 (D65, DCI `[0.314, 0.351]` and D60 `[0.32169, 0.3378]`).
+  - Gamma curves use signed power (`sign(x) * |x|^g`). Float pipelines keep negative and above-1 values without clipping.
   - DaVinci Wide Gamut uses the DaVinci Wide Gamut primaries and the DaVinci Intermediate curve, with 1.0 in linear light at 203 nits.
+  - The output color space defaults to Same as Timeline. It can also pick any SDR or HDR space independently of the timeline.
   - Auto is HDR when more than half of the timeline's pictures are HDR, by duration. It is HLG when every HDR picture is HLG, else PQ.
   - Each picture is converted into the timeline color space first, with the conversions of D35.
   - Dissolves, wipes, placed pictures, titles and subtitles mix there.

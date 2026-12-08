@@ -35,10 +35,11 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - With color management, every mix occurs before the output transform. The timeline color space changes the mix.
   - In a Rec.2100 ST2084 timeline, a dissolve is not a straight line in the PQ code values. Its working space is not known (measured in 21.1.1).
 - **vidcut:**
-  - The Timeline Color Space is Auto, SDR, HDR PQ, HDR HLG or DaVinci Wide Gamut ([D50](spec/dissolves.md#decisions)).
-  - Each clip goes into it from the tags of the clip. Where the tags are wrong, it uses the Input Color Space of the media ([D35](spec/order-of-operations.md#decisions)).
+  - The Timeline Color Space is Auto, SDR, P3-D65, P3-D65 Gamma 2.4, P3-DCI, P3-D60, Rec.2020 SDR, HDR PQ, HDR HLG or DaVinci Wide Gamut ([D50](spec/dissolves.md#decisions)).
+  - The Output Color Space defaults to Same as Timeline, or selects any SDR or HDR output space independently.
+  - Each clip goes into the timeline color space from its tags. Where the tags are wrong, it uses the Input Color Space of the media ([D35](spec/order-of-operations.md#decisions)).
   - Every mix is a straight line in the code values of the timeline.
-  - Each export converts the mixed frame to the colors that it selects ([D44](spec/export.md#decisions)). The viewer uses the same math.
+  - Each export converts the mixed frame from the timeline color space to the output color space ([D44](spec/export.md#decisions)). The viewer uses the same math.
 - **Why:**
   - With Auto, mixed phone, camera and screen footage comes out correctly without color settings. The HDR video of a phone stays HDR.
   - The working space of Resolve's color management is not known. A straight line in the code values is what Resolve does without color management.

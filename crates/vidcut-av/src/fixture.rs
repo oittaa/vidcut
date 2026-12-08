@@ -649,7 +649,10 @@ impl VideoTrack {
         }
         enc.set_flags(flags);
         if spec.hdr.is_some() {
-            crate::color::tag(unsafe { enc.as_mut_ptr() }, spec.hdr);
+            crate::color::tag(
+                unsafe { enc.as_mut_ptr() },
+                vidcut_core::model::TimelineSpace::from_hdr(spec.hdr),
+            );
         }
         if let Some(meta) = spec.hdr_meta {
             unsafe { crate::hdr::set_on_encoder(enc.as_mut_ptr(), &meta.values())? };
