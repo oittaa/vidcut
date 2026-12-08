@@ -1,7 +1,9 @@
 use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, RichText, Sense};
 use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
 use serde_json::{Value, json};
-use vidcut_core::model::{AngleStep, AngleTracks, Clip, MulticamGrid, Project, TrackKind};
+use vidcut_core::model::{
+    AngleStep, AngleTracks, Clip, FindModel, MulticamGrid, Project, Subject, TrackKind,
+};
 use vidcut_core::multicam::{angle_count, angle_names, multicam_at};
 use vidcut_core::ops::smart_switch::{
     DELAY_RANGE, MIN_DURATION_RANGE, SmartSwitchFrequency, SmartSwitchQuality, SmartSwitchSettings,
@@ -437,7 +439,7 @@ impl Workspace {
             ui.separator();
             let switch_angles = self.switch_angles();
             if ui
-                .add_enabled(switch_angles >= 2, egui::Button::new("SmartSwitch..."))
+                .add_enabled(switch_angles >= 2, egui::Button::new("SmartSwitch\u{2026}"))
                 .clicked()
             {
                 let selected: Vec<String> = self.project().map_or_else(Vec::new, |p| {
@@ -477,7 +479,7 @@ impl Workspace {
                 }
             }
         });
-        if names.len() >= 2 && ui.button("Multicam SmartSwitch...").clicked() {
+        if names.len() >= 2 && ui.button("Multicam SmartSwitch\u{2026}").clicked() {
             self.open_smart_switch(vec![c.id.clone()]);
             ui.close();
         }
@@ -512,8 +514,6 @@ impl Workspace {
         };
         let mut open = true;
         let (mut apply, mut cancel) = (false, false);
-        let wide_enabled =
-            (!d.settings.audio_only && d.settings.auto_wide) || d.settings.wide_angle.is_some();
         dialog::window_of(ctx, "Multicam SmartSwitch", &mut open, 460.0, |ui| {
             dialog::form(ui, "smart-switch-form", |ui| {
                 dialog::row(ui, "Minimum Edit Duration", |ui| {
@@ -558,6 +558,8 @@ impl Workspace {
                             }
                         });
                 });
+                let wide_enabled = (!d.settings.audio_only && d.settings.auto_wide)
+                    || d.settings.wide_angle.is_some();
                 dialog::row(ui, "Wide Angle Frequency", |ui| {
                     ui.add_enabled_ui(wide_enabled, |ui| {
                         dialog::switch(ui, |ui| {
@@ -609,7 +611,12 @@ impl Workspace {
                     });
                 });
                 dialog::row(ui, "", |ui| {
-                    ui.checkbox(&mut d.settings.audio_only, "Use Audio Only Fast Analysis");
+                    if ui
+                        .checkbox(&mut d.settings.audio_only, "Use Audio Only Fast Analysis")
+                        .changed()
+                    {
+                        ui.ctx().request_repaint();
+                    }
                 });
             });
             dialog::footer(ui, |ui| {
@@ -637,7 +644,14 @@ impl Workspace {
             if let Some(wide) = &d.settings.wide_angle {
                 params["wide_angle"] = json!(wide);
             }
-            self.send("multicam.smart_switch", params);
+            if d.settings.audio_only {
+                self.send("multicam.smart_switch", params);
+            } else {
+                self.ask(
+                    vec![("multicam.smart_switch", params)],
+                    super::inspector::Wanted::Finder(Subject::Face, FindModel::Fast),
+                );
+            }
         } else if open && !cancel {
             self.smart_switch = Some(d);
         }

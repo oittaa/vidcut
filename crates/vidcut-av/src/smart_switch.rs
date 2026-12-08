@@ -3,10 +3,8 @@ use std::path::Path;
 
 use vidcut_core::analysis::SoundEnvelope;
 
-use crate::decode::decode_stream;
-use crate::error::{Error, Result};
-use crate::export::audio::{Resampler, discard_others};
-use crate::ffmpeg::{codec, frame, media};
+use crate::analysis::{Level, levels_with};
+use crate::error::Result;
 
 pub const BETTER_PER_SECOND: u32 = 100;
 pub const FASTER_PER_SECOND: u32 = 25;
@@ -91,7 +89,7 @@ impl SpeechBand {
     }
 
     fn tick(&mut self, s: f32) -> f64 {
-        let mut v = f64::from(s);
+        let mut v = if s.is_finite() { f64::from(s) } else { 0.0 };
         if let Some(hp) = &mut self.hp {
             v = hp.tick(v);
         }
@@ -144,7 +142,8 @@ pub fn speech_band_rms(
         }
         let v = match &mut filter {
             Some(f) => f.tick(s),
-            None => f64::from(s),
+            None if s.is_finite() => f64::from(s),
+            None => 0.0,
         };
         current.add(v);
     }
@@ -155,106 +154,45 @@ pub fn speech_band_rms(
 }
 
 pub fn angle_activity(path: &Path, ordinal: u32, better: bool) -> Result<SoundEnvelope> {
-    crate::cancel::stop()?;
-    crate::init();
-    let mut input = crate::decode::open_file(path)?;
-    let stream = input
-        .streams()
-        .filter(|s| s.parameters().medium() == media::Type::Audio)
-        .nth(ordinal as usize)
-        .ok_or_else(|| Error::Invalid(format!("{}: no audio stream {ordinal}", path.display())))?;
-    let (index, tb, start_pts) = (stream.index(), stream.time_base(), stream.start_time());
-    let params = stream.parameters();
-    let tick = f64::from(tb);
-    discard_others(&input, index);
-    let file_end = crate::decode::container_end(&input, start_pts, tick);
-    let id = params.id();
-    let mut decoder = crate::parts::decoder_opened(
-        codec::context::Context::from_parameters(params).and_then(|mut c| {
-            // SAFETY: pkt_timebase is a plain field on an initialized AVCodecContext.
-            unsafe { (*c.as_mut_ptr()).pkt_timebase = tb.into() };
-            c.decoder().audio()
-        }),
-        id,
-        "audio",
-    )?;
     let per_second = if better {
         BETTER_PER_SECOND
     } else {
         FASTER_PER_SECOND
     };
-    let mut resampler: Option<(Resampler, u32, usize)> = None;
+    let mut last_rate = 0u32;
     let mut filters: Vec<SpeechBand> = Vec::new();
-    let mut samples = Vec::new();
-    let mut rms = Vec::new();
-    let mut current: Vec<Bucket> = Vec::new();
-    let (mut n, mut filled) = (0u64, 0usize);
-    let mut start: Option<f64> = None;
-    let mut next_in: Option<f64> = None;
-    let handle = |f: &frame::Audio| -> Result<()> {
-        let t = f.timestamp().map(|t| t as f64 * tick);
-        if start.is_none() {
-            start = t;
-        }
-        if resampler.as_ref().is_none_or(|(r, _, _)| !r.matches(f)) {
-            let channels = f.channels().max(1);
-            let rate = f.rate().max(1);
-            resampler = Some((
-                Resampler::new(f, rate, channels)?,
-                rate,
-                usize::from(channels),
-            ));
-            if better {
-                filters = vec![SpeechBand::new(rate); usize::from(channels)];
+    let (per_second, start, series) = levels_with(
+        path,
+        ordinal,
+        per_second,
+        Level::Rms,
+        true,
+        |ch, rate, s| {
+            if !better {
+                return if s.is_finite() { s } else { 0.0 };
             }
-        }
-        let (r, rate, channels) = resampler.as_mut().expect("set");
-        let frame_end = t.map(|t| t + f.samples() as f64 / f64::from(*rate));
-        if let (Some(t), Some(next)) = (t, std::mem::replace(&mut next_in, frame_end)) {
-            let gap = crate::decode::audio_gap(next, t, file_end);
-            if gap > 0.0 {
-                n += (gap * f64::from(*rate)).round() as u64;
+            if rate != last_rate {
+                last_rate = rate;
+                filters.clear();
             }
-        }
-        samples.clear();
-        r.convert(Some(f), &mut samples)?;
-        for frame in samples.chunks_exact(*channels) {
-            let bucket = (n * u64::from(per_second) / u64::from(*rate)) as usize;
-            if current.len() < *channels {
-                current.resize(*channels, Bucket::default());
+            if filters.len() <= ch {
+                filters.resize(ch + 1, SpeechBand::new(rate));
             }
-            while filled < bucket {
-                let peak = current.iter().map(Bucket::rms).fold(0.0f32, f32::max);
-                rms.push(peak);
-                current.fill(Bucket::default());
-                filled += 1;
-            }
-            for (k, &s) in frame.iter().enumerate() {
-                let v = if better {
-                    filters[k].tick(s)
-                } else {
-                    f64::from(s)
-                };
-                current[k].add(v);
-            }
-            n += 1;
-        }
-        Ok(())
-    };
-    decode_stream(
-        &mut input,
-        index,
-        &mut decoder,
-        &mut frame::Audio::empty(),
-        handle,
+            filters[ch].tick(s) as f32
+        },
     )?;
-    if n > 0 {
-        let peak = current.iter().map(Bucket::rms).fold(0.0f32, f32::max);
-        rms.push(peak);
-    }
+    let len = series.iter().map(Vec::len).max().unwrap_or(0);
+    let rms = (0..len)
+        .map(|i| {
+            series
+                .iter()
+                .filter_map(|c| c.get(i).copied())
+                .fold(0.0f32, f32::max)
+        })
+        .collect();
     Ok(SoundEnvelope {
         per_second,
-        start: start.unwrap_or(0.0),
+        start,
         rms,
     })
 }
@@ -282,5 +220,15 @@ mod tests {
     fn unfiltered_rms_keeps_full_band_energy() {
         let hum = speech_band_rms(&sine(50.0, 48_000, 0.2), 48_000, 100, false);
         assert!(hum[2] > 0.65);
+    }
+
+    #[test]
+    fn speech_filter_ignores_non_finite_samples() {
+        let mut samples = sine(1000.0, 48_000, 0.2);
+        samples[500] = f32::NAN;
+        samples[501] = f32::INFINITY;
+        let rms = speech_band_rms(&samples, 48_000, 100, true);
+        assert!(rms.iter().all(|v| v.is_finite()));
+        assert!(rms[15] > 0.6);
     }
 }

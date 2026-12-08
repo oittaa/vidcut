@@ -332,8 +332,8 @@ pub enum Request {
         /// to 2.0. Default: 0.3.
         #[serde(default = "smart_switch_delay")]
         delay: f64,
-        /// Automatically pick a quiet or wide angle when `wide_angle` is unset
-        /// and `audio_only` is false. Default: true.
+        /// Automatically detect a wide angle from visual framing when
+        /// `wide_angle` is unset and `audio_only` is false. Default: true.
         #[serde(default = "yes")]
         auto_wide: bool,
         /// Explicit wide angle name, media stem without extension, or 1-based
@@ -359,9 +359,14 @@ pub enum Request {
         /// Analysis quality: `better` (default) or `faster`.
         #[serde(default)]
         quality: crate::ops::smart_switch::SmartSwitchQuality,
-        /// Audio-only fast analysis. Overrides `auto_wide`. Default: false.
+        /// Audio-only fast analysis, skipping face detection and overriding
+        /// `auto_wide`. Default: false.
         #[serde(default)]
         audio_only: bool,
+        /// Download the face detection model if missing when `audio_only` is
+        /// false. Default: false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        download: bool,
     },
     /// Set the rows of a synced group. A row has its `camera`, `locked`, the
     /// sync lock, and its `clips`. A clip has its `media`, the frame `at` of

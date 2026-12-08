@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::path::Path;
 use std::sync::Arc;
@@ -6,11 +6,11 @@ use std::sync::Arc;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::analysis::SoundEnvelope;
+use crate::analysis::{Detections, Look, SoundEnvelope};
 use crate::editor::Env;
 use crate::error::{Error, Result};
-use crate::model::{Clip, Compound, Project, Track, TrackKind};
-use crate::multicam::{angle_count, angle_names};
+use crate::model::{Clip, Compound, FindModel, Media, Project, Subject, Track, TrackKind};
+use crate::multicam::{angle_count, angle_names, multicam_at};
 use crate::ops;
 
 pub const MIN_DURATION_RANGE: RangeInclusive<f64> = 0.5..=10.0;
@@ -22,8 +22,11 @@ const NOISE_FLOOR: f32 = 0.005;
 const ADAPTIVE_CAP: f32 = 0.03;
 const ADAPTIVE_MULT: f32 = 2.5;
 const DOMINANCE_RATIO: f32 = 1.6;
-const AUTO_WIDE_DOMINANCE: f32 = 1.4;
-const AUTO_WIDE_MAX_SHARE: f64 = 0.05;
+const FACE_SCORE: f32 = 0.6;
+const FACE_STEP_BETTER: f64 = 0.5;
+const FACE_STEP_FASTER: f64 = 1.0;
+const WIDE_MULTI_FACE_SHARE: f64 = 0.25;
+const WIDE_AREA_RATIO: f32 = 0.55;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -71,6 +74,7 @@ pub struct SmartSwitchSettings {
     pub switch: SmartSwitchTracks,
     pub quality: SmartSwitchQuality,
     pub audio_only: bool,
+    pub download: bool,
 }
 
 impl Default for SmartSwitchSettings {
@@ -86,6 +90,7 @@ impl Default for SmartSwitchSettings {
             switch: SmartSwitchTracks::Both,
             quality: SmartSwitchQuality::Better,
             audio_only: false,
+            download: false,
         }
     }
 }
@@ -112,6 +117,13 @@ impl SmartSwitchSettings {
     pub fn better_audio(&self) -> bool {
         self.quality == SmartSwitchQuality::Better && !self.audio_only
     }
+
+    fn face_step(&self) -> f64 {
+        match self.quality {
+            SmartSwitchQuality::Better => FACE_STEP_BETTER,
+            SmartSwitchQuality::Faster => FACE_STEP_FASTER,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -128,6 +140,21 @@ pub struct SmartSwitchResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wide_angle: Option<u32>,
     pub segments: Vec<SmartSwitchSegment>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AngleFaces {
+    pub frames_checked: usize,
+    pub frames_with_face: usize,
+    pub multi_face_frames: usize,
+    pub face_areas: Vec<f32>,
+    pub has_face: Vec<bool>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SmartSwitchLooks {
+    pub envelopes: Vec<(Media, u32, bool)>,
+    pub faces: Vec<(Media, Look, bool)>,
 }
 
 #[derive(Clone, Copy)]
@@ -150,6 +177,11 @@ impl Run {
     }
 }
 
+struct TargetGroup {
+    compound_id: String,
+    clips: Vec<String>,
+}
+
 fn percentile_floor(values: &[f32]) -> f32 {
     if values.is_empty() {
         return 0.0;
@@ -158,6 +190,20 @@ fn percentile_floor(values: &[f32]) -> f32 {
     sorted.sort_by(f32::total_cmp);
     let idx = (sorted.len() * 15) / 100;
     sorted[idx.min(sorted.len() - 1)]
+}
+
+fn median_f32(values: &[f32]) -> f32 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let mid = sorted.len() / 2;
+    if sorted.len() % 2 == 1 {
+        sorted[mid]
+    } else {
+        (sorted[mid - 1] + sorted[mid]) * 0.5
+    }
 }
 
 fn threshold_for(values: &[f32]) -> f32 {
@@ -180,88 +226,57 @@ fn smooth_series(values: &[f32], radius: usize) -> Vec<f32> {
     out
 }
 
-pub fn detect_wide_angle(
-    activities: &[Vec<f32>],
-    names: &[String],
-    thresholds: &[f32],
-) -> Option<usize> {
-    let n = activities.len();
+pub fn detect_wide_angle_visual(faces: &[AngleFaces], names: &[String]) -> Option<usize> {
+    let n = faces.len();
     if n < 2 {
         return None;
     }
-    let frames = activities.first().map_or(0, Vec::len);
-    if frames == 0 {
-        return None;
-    }
-    let mut active_frames = vec![0usize; n];
-    let mut unique_frames = vec![0usize; n];
-    let mut mean_rms = vec![0.0f64; n];
-    let mut total_active = 0usize;
-    for f in 0..frames {
-        let mut best: Option<(usize, f32)> = None;
-        let mut second = 0.0f32;
-        for (a, series) in activities.iter().enumerate() {
-            let v = series[f];
-            mean_rms[a] += f64::from(v);
-            if v >= thresholds[a] {
-                active_frames[a] += 1;
-                match best {
-                    None => best = Some((a, v)),
-                    Some((_, bv)) if v > bv => {
-                        second = bv;
-                        best = Some((a, v));
-                    }
-                    Some(_) => second = second.max(v),
-                }
-            }
+    let areas: Vec<f32> = faces.iter().map(|af| median_f32(&af.face_areas)).collect();
+    let multi_share = |a: usize| {
+        let af = &faces[a];
+        if af.frames_with_face == 0 {
+            0.0
+        } else {
+            af.multi_face_frames as f64 / af.frames_with_face as f64
         }
-        if let Some((ba, bv)) = best {
-            total_active += 1;
-            if bv >= second * AUTO_WIDE_DOMINANCE {
-                unique_frames[ba] += 1;
-            }
-        }
-    }
-    if total_active == 0 {
-        return None;
-    }
-    for m in &mut mean_rms {
-        *m /= frames as f64;
-    }
-    let speakers = (0..n)
-        .filter(|&a| unique_frames[a] as f64 / total_active as f64 >= AUTO_WIDE_MAX_SHARE)
-        .count();
-    if speakers == 0 {
-        return None;
-    }
+    };
+    let multi: Vec<usize> = (0..n)
+        .filter(|&a| faces[a].frames_with_face > 0 && multi_share(a) >= WIDE_MULTI_FACE_SHARE)
+        .collect();
+    let single: Vec<usize> = (0..n)
+        .filter(|&a| faces[a].frames_with_face > 0 && multi_share(a) < WIDE_MULTI_FACE_SHARE)
+        .collect();
     let is_named_wide = |a: usize| {
         names
             .get(a)
             .is_some_and(|s| s.to_ascii_lowercase().contains("wide"))
     };
-    let quiet: Vec<usize> = (0..n)
-        .filter(|&a| {
-            let share = unique_frames[a] as f64 / total_active as f64;
-            share < AUTO_WIDE_MAX_SHARE && active_frames[a] * 2 < frames
-        })
-        .collect();
-    if !quiet.is_empty() {
-        return quiet
-            .iter()
-            .copied()
-            .find(|&a| is_named_wide(a))
-            .or_else(|| {
-                quiet
-                    .into_iter()
-                    .min_by(|&a, &b| mean_rms[a].total_cmp(&mean_rms[b]).then_with(|| a.cmp(&b)))
-            });
-    }
-    if n >= 3 {
-        return (0..n).filter(|&a| is_named_wide(a)).min_by(|&a, &b| {
-            unique_frames[a]
-                .cmp(&unique_frames[b])
-                .then_with(|| a.cmp(&b))
+    if !multi.is_empty() && !single.is_empty() {
+        return multi.into_iter().max_by(|&a, &b| {
+            multi_share(a)
+                .total_cmp(&multi_share(b))
+                .then_with(|| areas[b].total_cmp(&areas[a]))
+                .then_with(|| is_named_wide(a).cmp(&is_named_wide(b)))
+                .then_with(|| b.cmp(&a))
         });
+    }
+    let with_face: Vec<(usize, f32)> = (0..n)
+        .filter(|&a| faces[a].frames_with_face > 0 && areas[a] > 0.0)
+        .map(|a| (a, areas[a]))
+        .collect();
+    if with_face.len() >= 2 {
+        let &(w, w_area) = with_face
+            .iter()
+            .min_by(|(a, aa), (b, ba)| aa.total_cmp(ba).then_with(|| a.cmp(b)))?;
+        let others: Vec<f32> = with_face
+            .iter()
+            .filter(|&&(a, _)| a != w)
+            .map(|&(_, area)| area)
+            .collect();
+        let other_median = median_f32(&others);
+        if other_median > 0.0 && w_area <= other_median * WIDE_AREA_RATIO {
+            return Some(w);
+        }
     }
     None
 }
@@ -307,33 +322,51 @@ fn enforce_min_duration(runs: &mut Vec<Run>, min_frames: i64) {
     }
 }
 
-fn insert_high_wide_cutaways(runs: &mut Vec<Run>, wide: usize, min_frames: i64) {
-    let min_long = min_frames * 4;
+fn insert_wide_cutaways(
+    runs: &mut Vec<Run>,
+    wide: usize,
+    min_frames: i64,
+    frequency: SmartSwitchFrequency,
+) {
+    let (stride, cutaway) = match frequency {
+        SmartSwitchFrequency::Low => return,
+        SmartSwitchFrequency::Medium => (min_frames * 6, min_frames),
+        SmartSwitchFrequency::High => (min_frames * 3, min_frames * 2),
+    };
     let mut out = Vec::with_capacity(runs.len());
     for r in runs.iter().copied() {
-        if r.angle != wide && r.len() >= min_long {
-            let mid = r.start + (r.len() - min_frames) / 2;
-            let mid_end = mid + min_frames;
-            if mid - r.start >= min_frames && r.end - mid_end >= min_frames {
+        if r.angle == wide || r.len() < stride {
+            out.push(r);
+            continue;
+        }
+        let pieces = (r.len() / stride).max(1);
+        let step = r.len() / (pieces + 1);
+        let mut cursor = r.start;
+        for k in 1..=pieces {
+            let center = r.start + step * k;
+            let cut_start = center - cutaway / 2;
+            let cut_end = cut_start + cutaway;
+            if cut_start - cursor >= min_frames && r.end - cut_end >= min_frames {
                 out.push(Run {
-                    start: r.start,
-                    end: mid,
+                    start: cursor,
+                    end: cut_start,
                     angle: r.angle,
                 });
                 out.push(Run {
-                    start: mid,
-                    end: mid_end,
+                    start: cut_start,
+                    end: cut_end,
                     angle: wide,
                 });
-                out.push(Run {
-                    start: mid_end,
-                    end: r.end,
-                    angle: r.angle,
-                });
-                continue;
+                cursor = cut_end;
             }
         }
-        out.push(r);
+        if cursor < r.end {
+            out.push(Run {
+                start: cursor,
+                end: r.end,
+                angle: r.angle,
+            });
+        }
     }
     *runs = out;
     coalesce(runs);
@@ -355,8 +388,37 @@ fn apply_delay(runs: &mut [Run], total_frames: i64, min_frames: i64, delay_frame
     }
 }
 
+fn active_candidates(
+    smooth: &[Vec<f32>],
+    thresholds: &[f32],
+    faces: Option<&[AngleFaces]>,
+    frame: usize,
+) -> Vec<(usize, f32)> {
+    let mut active: Vec<(usize, f32)> = smooth
+        .iter()
+        .enumerate()
+        .filter_map(|(a, series)| {
+            let v = series[frame];
+            if v < thresholds[a] {
+                return None;
+            }
+            if let Some(angle_faces) = faces
+                && angle_faces.get(a).is_some_and(|af| {
+                    af.frames_checked > 0 && !af.has_face.get(frame).copied().unwrap_or(false)
+                })
+            {
+                return None;
+            }
+            Some((a, v))
+        })
+        .collect();
+    active.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    active
+}
+
 pub fn solve(
     activities: &[Vec<f32>],
+    faces: Option<&[AngleFaces]>,
     names: &[String],
     fps: f64,
     settings: &SmartSwitchSettings,
@@ -377,39 +439,27 @@ pub fn solve(
     let thresholds: Vec<f32> = smooth.iter().map(|s| threshold_for(s)).collect();
     let wide = explicit_wide.or_else(|| {
         (settings.auto_wide && !settings.audio_only)
-            .then(|| detect_wide_angle(&smooth, names, &thresholds))
+            .then(|| faces.and_then(|f| detect_wide_angle_visual(f, names)))
             .flatten()
     });
+    let visual = !settings.audio_only;
+    let default_angle = (0..n).find(|&a| Some(a) != wide).unwrap_or(0);
     let mut states = vec![FrameState::Silent; total_frames];
     for (f, slot) in states.iter_mut().enumerate() {
-        let mut best: Option<(usize, f32)> = None;
-        let mut second: Option<(usize, f32)> = None;
-        for a in 0..n {
-            if Some(a) == wide {
-                continue;
+        let active = active_candidates(&smooth, &thresholds, faces, f);
+        *slot = match active.as_slice() {
+            [] => FrameState::Silent,
+            [(a, _)] => FrameState::Solo(*a),
+            [(a, av), (_, bv), ..] if *av >= *bv * DOMINANCE_RATIO => FrameState::Solo(*a),
+            [(a, _), (b, _)]
+                if wide.is_some()
+                    && (!visual || settings.wide_frequency != SmartSwitchFrequency::High)
+                    && (Some(*a) == wide || Some(*b) == wide) =>
+            {
+                let closeup = if Some(*a) == wide { *b } else { *a };
+                FrameState::Solo(closeup)
             }
-            let v = smooth[a][f];
-            if v < thresholds[a] {
-                continue;
-            }
-            match best {
-                None => best = Some((a, v)),
-                Some((_, bv)) if v > bv => {
-                    second = best;
-                    best = Some((a, v));
-                }
-                Some(_) => {
-                    if second.is_none_or(|(_, sv)| v > sv) {
-                        second = Some((a, v));
-                    }
-                }
-            }
-        }
-        *slot = match (best, second) {
-            (None, _) => FrameState::Silent,
-            (Some((a, _)), None) => FrameState::Solo(a),
-            (Some((a, av)), Some((_, bv))) if av >= bv * DOMINANCE_RATIO => FrameState::Solo(a),
-            (Some(_), Some(_)) => FrameState::Overlap,
+            _ => FrameState::Overlap,
         };
     }
     let first_speech = states.iter().position(|s| !matches!(s, FrameState::Silent));
@@ -418,7 +468,11 @@ pub fn solve(
         .rposition(|s| !matches!(s, FrameState::Silent))
         .map(|i| i + 1);
     let (Some(first_speech), Some(last_speech)) = (first_speech, last_speech) else {
-        let angle = wide.unwrap_or(0) as u32 + 1;
+        let angle = match wide {
+            Some(w) if settings.wide_intro_outro || settings.wide_silence => w,
+            _ => default_angle,
+        } as u32
+            + 1;
         return (
             wide,
             vec![SmartSwitchSegment {
@@ -446,88 +500,115 @@ pub fn solve(
                 }
                 let o_end = f;
                 let span_len = (o_end - o_start) as i64;
-                if let Some(w) = wide
-                    && settings.wide_frequency == SmartSwitchFrequency::High
-                    && span_len >= min_frames
+                let overlap_wide_min = if visual {
+                    match settings.wide_frequency {
+                        SmartSwitchFrequency::Low => None,
+                        SmartSwitchFrequency::Medium => Some(min_frames * 2),
+                        SmartSwitchFrequency::High => Some(min_frames),
+                    }
+                } else {
+                    None
+                };
+                if let (Some(w), Some(limit)) = (wide, overlap_wide_min)
+                    && span_len >= limit
                 {
                     for slot in &mut resolved[o_start..o_end] {
                         *slot = Some(w);
                     }
                     continue;
                 }
-                let mut hold = (0..o_start)
-                    .rev()
-                    .find_map(|i| resolved[i].filter(|&a| Some(a) != wide))
-                    .unwrap_or(0);
+                let mut hold = (0..o_start).rev().find_map(|i| resolved[i]);
                 for (i, slot) in resolved[o_start..o_end].iter_mut().enumerate() {
                     let frame = o_start + i;
-                    let mut best_a = hold;
-                    let mut best_v = -1.0f32;
-                    let mut tie = false;
-                    for (a, series) in smooth.iter().enumerate() {
-                        if Some(a) == wide {
-                            continue;
-                        }
-                        let v = series[frame];
-                        if v > best_v * 1.02 {
-                            best_v = v;
-                            best_a = a;
-                            tie = false;
-                        } else if best_v > 0.0 && (v - best_v).abs() <= best_v * 0.02 {
-                            tie = true;
-                        }
+                    let mut active = active_candidates(&smooth, &thresholds, faces, frame);
+                    if let Some(w) = wide
+                        && active.iter().any(|&(a, _)| a != w)
+                    {
+                        active.retain(|&(a, _)| a != w);
                     }
-                    let chosen = if tie { hold } else { best_a };
-                    hold = chosen;
+                    if active.is_empty() {
+                        *slot = hold.or(Some(default_angle));
+                        continue;
+                    }
+                    let best_v = active[0].1;
+                    let tied: Vec<usize> = active
+                        .iter()
+                        .filter(|&&(_, v)| v >= best_v * 0.98)
+                        .map(|&(a, _)| a)
+                        .collect();
+                    let chosen = if tied.len() > 1
+                        && let Some(h) = hold
+                        && tied.contains(&h)
+                    {
+                        h
+                    } else {
+                        tied[0]
+                    };
+                    hold = Some(chosen);
                     *slot = Some(chosen);
                 }
             }
         }
     }
-    let first_speaker = resolved[first_speech].unwrap_or(0);
+    let first_speaker = resolved[first_speech].unwrap_or(default_angle);
     let last_speaker = resolved[last_speech - 1].unwrap_or(first_speaker);
-    let mut raw = vec![0usize; total_frames];
+    let min_silence_wide = if visual && settings.wide_frequency == SmartSwitchFrequency::Low {
+        min_frames * 2
+    } else {
+        min_frames
+    };
+    let mut raw = vec![default_angle; total_frames];
+    let intro_angle = match wide {
+        Some(w) if settings.wide_intro_outro => w,
+        _ => first_speaker,
+    };
+    for slot in &mut raw[..first_speech] {
+        *slot = intro_angle;
+    }
+    let outro_angle = match wide {
+        Some(w) if settings.wide_intro_outro => w,
+        _ => last_speaker,
+    };
+    for slot in &mut raw[last_speech..] {
+        *slot = outro_angle;
+    }
     let mut prev = first_speaker;
-    for i in 0..total_frames {
-        if i < first_speech {
-            raw[i] = match wide {
-                Some(w) if settings.wide_intro_outro || settings.wide_silence => w,
-                _ => first_speaker,
-            };
-        } else if i >= last_speech {
-            raw[i] = match wide {
-                Some(w) if settings.wide_intro_outro || settings.wide_silence => w,
-                _ => last_speaker,
-            };
-        } else if let Some(a) = resolved[i] {
+    let mut i = first_speech;
+    while i < last_speech {
+        if let Some(a) = resolved[i] {
             raw[i] = a;
-            if Some(a) != wide {
-                prev = a;
-            }
+            prev = a;
+            i += 1;
         } else {
-            raw[i] = match wide {
-                Some(w) if settings.wide_silence => w,
+            let s_start = i;
+            while i < last_speech && resolved[i].is_none() {
+                i += 1;
+            }
+            let s_len = (i - s_start) as i64;
+            let fill = match wide {
+                Some(w) if settings.wide_silence && s_len >= min_silence_wide => w,
                 _ => prev,
             };
+            for slot in &mut raw[s_start..i] {
+                *slot = fill;
+            }
         }
     }
     let mut runs: Vec<Run> = Vec::new();
-    for (i, &angle) in raw.iter().enumerate() {
-        let i = i as i64;
+    for (idx, &angle) in raw.iter().enumerate() {
+        let idx = idx as i64;
         match runs.last_mut() {
-            Some(last) if last.angle == angle => last.end = i + 1,
+            Some(last) if last.angle == angle => last.end = idx + 1,
             _ => runs.push(Run {
-                start: i,
-                end: i + 1,
+                start: idx,
+                end: idx + 1,
                 angle,
             }),
         }
     }
     enforce_min_duration(&mut runs, min_frames);
-    if let Some(w) = wide
-        && settings.wide_frequency == SmartSwitchFrequency::High
-    {
-        insert_high_wide_cutaways(&mut runs, w, min_frames);
+    if visual && let Some(w) = wide {
+        insert_wide_cutaways(&mut runs, w, min_frames, settings.wide_frequency);
     }
     apply_delay(&mut runs, total_frames as i64, min_frames, delay_frames);
     let segments = runs
@@ -597,6 +678,12 @@ fn angle_audio_track(tracks: &[Track], angle: usize) -> Option<&Track> {
         .or(audio)
 }
 
+fn angle_video_track(tracks: &[Track], angle: usize) -> Option<&Track> {
+    tracks
+        .iter()
+        .find(|t| t.kind == TrackKind::Video && t.number() == angle)
+}
+
 fn envelope_peak(env: &SoundEnvelope, from_secs: f64, to_secs: f64) -> f32 {
     if env.rms.is_empty() || env.per_second == 0 {
         return 0.0;
@@ -613,17 +700,75 @@ fn envelope_peak(env: &SoundEnvelope, from_secs: f64, to_secs: f64) -> f32 {
     env.rms[lo..hi].iter().copied().fold(0.0f32, f32::max)
 }
 
+fn clip_linear_gain(track: &Track, ac: &Clip, inner: i64) -> f32 {
+    let Some(au) = &ac.audio else {
+        return 10f64.powf(track.volume_db / 20.0) as f32;
+    };
+    let db =
+        crate::keyframes::Gain::of(au, track.volume_db, 0.0, 1.0).at(ac.content_at(inner) as f64);
+    let (into, out) = au.fade_lengths(ac.duration);
+    let pos = (inner - ac.start) as f64;
+    let dur = ac.duration as f64;
+    let mut fade = 1.0f64;
+    if let Some(f) = au.fade_in.filter(|_| into > 0.0 && pos < into) {
+        fade *= f.along(pos / into, false);
+    }
+    if let Some(f) = au.fade_out.filter(|_| out > 0.0 && pos > dur - out) {
+        fade *= f.along((pos - (dur - out)) / out, true);
+    }
+    (10f64.powf(db / 20.0) * fade) as f32
+}
+
+fn covering_clip(clips: &[Clip], frame: i64) -> Option<&Clip> {
+    clips
+        .iter()
+        .find(|c| c.video && c.start <= frame && frame < c.end())
+        .or_else(|| clips.iter().find(|c| c.start <= frame && frame < c.end()))
+}
+
+fn face_look_for(
+    media: &Media,
+    vc: &Clip,
+    inner_lo: i64,
+    inner_hi: i64,
+    k_fps: f64,
+    every: f64,
+) -> Option<Look> {
+    media.info.video.as_ref()?;
+    let a = inner_lo.max(vc.start);
+    let b = inner_hi.min(vc.end());
+    if a >= b {
+        return None;
+    }
+    let origin = media.origin();
+    let s0 = origin + vc.source_at(a) as f64 / k_fps;
+    let s1 = origin + vc.source_at(b - 1) as f64 / k_fps + 1.0 / k_fps;
+    let (from, to) = (s0.min(s1).max(0.0), s0.max(s1));
+    if to <= from {
+        return None;
+    }
+    Some(Look {
+        from,
+        to,
+        every,
+        side: None,
+        model: FindModel::Fast,
+    })
+}
+
 fn sample_angles(
     p: &Project,
     env: &dyn Env,
     k: &Compound,
-    reference: &Clip,
+    piece_clips: &[Clip],
     span_start: i64,
     span_frames: usize,
     better: bool,
 ) -> Result<Vec<Vec<f32>>> {
-    let count = angle_count(p, reference).unwrap_or(0) as usize;
+    let lead = &piece_clips[0];
+    let count = angle_count(p, lead).unwrap_or(0) as usize;
     let tracks = p.compound_tracks(k);
+    let any_solo = tracks.iter().any(|t| t.kind == TrackKind::Audio && t.solo);
     let host_fps = p.fps();
     let k_fps = k.fps.as_f64().max(1.0);
     let step = k_fps / host_fps.as_f64().max(1.0);
@@ -633,7 +778,7 @@ fn sample_angles(
         let Some(track) = angle_audio_track(tracks, idx + 1) else {
             continue;
         };
-        if track.muted {
+        if !track.in_mix(track.muted, Default::default(), any_solo) {
             continue;
         }
         for ac in &track.clips {
@@ -653,8 +798,11 @@ fn sample_angles(
             }
         }
         for (f, slot) in series.iter_mut().enumerate() {
-            let inner =
-                crate::time::rescale(reference.source_at(span_start + f as i64), host_fps, k.fps);
+            let t = span_start + f as i64;
+            let Some(outer) = covering_clip(piece_clips, t) else {
+                continue;
+            };
+            let inner = crate::time::rescale(outer.source_at(t), host_fps, k.fps);
             let Some(ci) = track.clip_at(inner) else {
                 continue;
             };
@@ -672,35 +820,191 @@ fn sample_angles(
             let origin = media.origin();
             let t0 = origin + ac.sound_at(inner as f64) / k_fps;
             let t1 = origin + ac.sound_at(inner as f64 + step) / k_fps;
-            let gain = ac
-                .audio
-                .as_ref()
-                .map_or(1.0, |a| 10f64.powf(a.gain_db / 20.0)) as f32;
+            let gain = clip_linear_gain(track, ac, inner);
             *slot = envelope_peak(e, t0.min(t1), t0.max(t1)) * gain;
         }
     }
     Ok(activities)
 }
 
-fn target_clips(
+fn sample_faces(
+    p: &Project,
+    env: &dyn Env,
+    k: &Compound,
+    piece_clips: &[Clip],
+    span_start: i64,
+    span_frames: usize,
+    settings: &SmartSwitchSettings,
+) -> Result<Vec<AngleFaces>> {
+    let lead = &piece_clips[0];
+    let count = angle_count(p, lead).unwrap_or(0) as usize;
+    let tracks = p.compound_tracks(k);
+    let host_fps = p.fps();
+    let k_fps = k.fps.as_f64().max(1.0);
+    let every = settings.face_step();
+    let (mut inner_lo, mut inner_hi) = (i64::MAX, i64::MIN);
+    for f in 0..span_frames {
+        let t = span_start + f as i64;
+        if let Some(outer) = covering_clip(piece_clips, t) {
+            let inner = crate::time::rescale(outer.source_at(t), host_fps, k.fps);
+            inner_lo = inner_lo.min(inner);
+            inner_hi = inner_hi.max(inner + 1);
+        }
+    }
+    let mut results = vec![
+        AngleFaces {
+            has_face: vec![false; span_frames],
+            ..Default::default()
+        };
+        count
+    ];
+    if inner_lo >= inner_hi {
+        return Ok(results);
+    }
+    let mut cache: HashMap<(String, u64, u64), Arc<Detections>> = HashMap::new();
+    for (idx, af) in results.iter_mut().enumerate() {
+        let Some(track) = angle_video_track(tracks, idx + 1) else {
+            continue;
+        };
+        if !track.video_enabled {
+            continue;
+        }
+        let mut clip_dets: Vec<(usize, Arc<Detections>)> = Vec::new();
+        for (ci, vc) in track.clips.iter().enumerate() {
+            if !vc.enabled {
+                continue;
+            }
+            let Some(media) = p.media(&vc.media) else {
+                continue;
+            };
+            let Some(look) = face_look_for(media, vc, inner_lo, inner_hi, k_fps, every) else {
+                continue;
+            };
+            let key = (media.id.clone(), look.from.to_bits(), look.to.to_bits());
+            let det = match cache.get(&key) {
+                Some(d) => d.clone(),
+                None => {
+                    let d = env.subjects(media, Subject::Face, look, settings.download)?;
+                    cache.insert(key, d.clone());
+                    d
+                }
+            };
+            clip_dets.push((ci, det));
+        }
+        for f in 0..span_frames {
+            let t = span_start + f as i64;
+            let Some(outer) = covering_clip(piece_clips, t) else {
+                continue;
+            };
+            let inner = crate::time::rescale(outer.source_at(t), host_fps, k.fps);
+            let Some(ci) = track.clip_at(inner) else {
+                continue;
+            };
+            let Some((_, det)) = clip_dets.iter().find(|&&(i, _)| i == ci) else {
+                continue;
+            };
+            let vc = &track.clips[ci];
+            let Some(media) = p.media(&vc.media) else {
+                continue;
+            };
+            af.frames_checked += 1;
+            let src_t = media.origin() + vc.source_at(inner) as f64 / k_fps;
+            let good: Vec<_> = det
+                .shown(src_t)
+                .iter()
+                .filter(|b| b.score >= FACE_SCORE)
+                .collect();
+            if !good.is_empty() {
+                af.has_face[f] = true;
+                af.frames_with_face += 1;
+                if good.len() >= 2 {
+                    af.multi_face_frames += 1;
+                }
+                let max_area = good
+                    .iter()
+                    .map(|b| b.size[0] * b.size[1])
+                    .fold(0.0f32, f32::max);
+                if max_area > 0.0 {
+                    af.face_areas.push(max_area);
+                }
+            }
+        }
+    }
+    Ok(results)
+}
+
+fn is_through_edit_pair(t: &Track, a: &Clip, b: &Clip) -> bool {
+    let between = |x: &crate::model::Transition| {
+        x.from.as_deref() == Some(a.id.as_str()) && x.to.as_deref() == Some(b.id.as_str())
+    };
+    if a.compound.is_none()
+        || a.compound != b.compound
+        || a.end() != b.start
+        || t.transitions.iter().any(between)
+    {
+        return false;
+    }
+    let mut whole = a.clone();
+    whole.duration += b.duration;
+    let mut rest = whole.clone();
+    rest.move_head(a.duration);
+    rest.id.clone_from(&b.id);
+    rest.link = b.link;
+    rest.linked_at = b.linked_at;
+    rest.angle = b.angle;
+    rest == *b
+}
+
+fn expand_through_edits(p: &Project, seed: &[String], switch: SmartSwitchTracks) -> Vec<String> {
+    let mut wanted: HashSet<String> = seed.iter().cloned().collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let snapshot: Vec<String> = wanted.iter().cloned().collect();
+        for id in ops::linked::with_ties(p, &snapshot) {
+            if let Some((ti, _)) = p.find_clip(&id)
+                && !p.tracks[ti].locked
+                && switch.takes(p.tracks[ti].kind)
+                && wanted.insert(id)
+            {
+                changed = true;
+            }
+        }
+        for t in &p.tracks {
+            if t.locked || !switch.takes(t.kind) {
+                continue;
+            }
+            for w in t.clips.windows(2) {
+                if !is_through_edit_pair(t, &w[0], &w[1]) {
+                    continue;
+                }
+                if wanted.contains(&w[0].id) && wanted.insert(w[1].id.clone()) {
+                    changed = true;
+                }
+                if wanted.contains(&w[1].id) && wanted.insert(w[0].id.clone()) {
+                    changed = true;
+                }
+            }
+        }
+    }
+    wanted.into_iter().collect()
+}
+
+fn target_groups(
     p: &Project,
     ids: &[String],
     at: Option<i64>,
     switch: SmartSwitchTracks,
-) -> Result<Vec<String>> {
+) -> Result<Vec<TargetGroup>> {
     let raw: Vec<String> = if !ids.is_empty() {
         ops::linked::with_ties(p, ids)
     } else {
         let frame = at.ok_or_else(|| Error::usage("give `clips` or `at`"))?;
-        p.tracks
-            .iter()
-            .filter(|t| !t.locked && switch.takes(t.kind))
-            .filter_map(|t| t.clips.iter().find(|c| c.start <= frame && frame < c.end()))
-            .filter(|c| angle_count(p, c).is_some())
-            .map(|c| c.id.clone())
-            .collect()
+        let lead =
+            multicam_at(p, frame).ok_or_else(|| Error::invalid("no multicam clip to switch"))?;
+        expand_through_edits(p, std::slice::from_ref(&lead.id), switch)
     };
-    let mut out = Vec::new();
+    let mut eligible: Vec<String> = Vec::new();
     for id in raw {
         let Some((ti, ci)) = p.find_clip(&id) else {
             continue;
@@ -709,14 +1013,112 @@ fn target_clips(
             continue;
         }
         let c = &p.tracks[ti].clips[ci];
-        if angle_count(p, c).is_some() && !out.contains(&id) {
-            out.push(id);
+        if angle_count(p, c).is_some() && !eligible.contains(&id) {
+            eligible.push(id);
         }
     }
-    if out.is_empty() {
+    if eligible.is_empty() {
         return Err(Error::invalid("no multicam clip to switch"));
     }
-    out.sort_by_key(|id| {
+    eligible.sort_by_key(|id| {
+        p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
+            let c = &p.tracks[ti].clips[ci];
+            let kind = match p.tracks[ti].kind {
+                TrackKind::Video => 0,
+                TrackKind::Audio => 1,
+            };
+            (kind, c.start)
+        })
+    });
+    type SpanList = Vec<(i64, i64, String)>;
+    let mut by_compound: Vec<(String, SpanList)> = Vec::new();
+    for id in eligible {
+        let Some(c) = p.clip(&id) else {
+            continue;
+        };
+        let Some(cid) = c.compound.clone() else {
+            continue;
+        };
+        let entry = (c.start, c.end(), id);
+        if let Some((_, list)) = by_compound.iter_mut().find(|(k, _)| *k == cid) {
+            list.push(entry);
+        } else {
+            by_compound.push((cid, vec![entry]));
+        }
+    }
+    let mut groups: Vec<(i64, TargetGroup)> = Vec::new();
+    for (compound_id, mut items) in by_compound {
+        items.sort_by_key(|(s, e, _)| (*s, *e));
+        let mut cur_start = items[0].0;
+        let mut cur_end = items[0].1;
+        let mut cur_ids = vec![items[0].2.clone()];
+        for (s, e, id) in items.into_iter().skip(1) {
+            if s <= cur_end {
+                cur_end = cur_end.max(e);
+                cur_ids.push(id);
+            } else {
+                groups.push((
+                    cur_start,
+                    TargetGroup {
+                        compound_id: compound_id.clone(),
+                        clips: std::mem::take(&mut cur_ids),
+                    },
+                ));
+                cur_start = s;
+                cur_end = e;
+                cur_ids.push(id);
+            }
+        }
+        groups.push((
+            cur_start,
+            TargetGroup {
+                compound_id,
+                clips: cur_ids,
+            },
+        ));
+    }
+    groups.sort_by_key(|(s, _)| *s);
+    for (_, g) in &mut groups {
+        g.clips.sort_by_key(|id| {
+            p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
+                let kind = match p.tracks[ti].kind {
+                    TrackKind::Video => 0,
+                    TrackKind::Audio => 1,
+                };
+                (kind, p.tracks[ti].clips[ci].start)
+            })
+        });
+    }
+    Ok(groups.into_iter().map(|(_, g)| g).collect())
+}
+
+fn heal_group(p: &mut Project, ids: &[String]) -> Vec<String> {
+    let mut wanted: HashSet<String> = ids.iter().cloned().collect();
+    for ti in 0..p.tracks.len() {
+        let mut ci = 0;
+        while ci + 1 < p.tracks[ti].clips.len() {
+            let pair = wanted.contains(&p.tracks[ti].clips[ci].id)
+                && wanted.contains(&p.tracks[ti].clips[ci + 1].id)
+                && is_through_edit_pair(
+                    &p.tracks[ti],
+                    &p.tracks[ti].clips[ci],
+                    &p.tracks[ti].clips[ci + 1],
+                );
+            if pair {
+                let right = p.tracks[ti].clips.remove(ci + 1);
+                wanted.remove(&right.id);
+                p.tracks[ti].clips[ci].duration += right.duration;
+            } else {
+                ci += 1;
+            }
+        }
+    }
+    let mut kept: Vec<String> = ids
+        .iter()
+        .filter(|id| wanted.contains(*id) && p.find_clip(id).is_some())
+        .cloned()
+        .collect();
+    kept.sort_by_key(|id| {
         p.find_clip(id).map_or((2usize, 0i64), |(ti, ci)| {
             let kind = match p.tracks[ti].kind {
                 TrackKind::Video => 0,
@@ -725,7 +1127,7 @@ fn target_clips(
             (kind, p.tracks[ti].clips[ci].start)
         })
     });
-    Ok(out)
+    kept
 }
 
 fn set_piece_angles(p: &mut Project, pieces: &[String], segments: &[SmartSwitchSegment]) {
@@ -740,6 +1142,119 @@ fn set_piece_angles(p: &mut Project, pieces: &[String], segments: &[SmartSwitchS
     }
 }
 
+pub fn looks(
+    p: &Project,
+    ids: &[String],
+    at: Option<i64>,
+    settings: &SmartSwitchSettings,
+) -> SmartSwitchLooks {
+    let mut out = SmartSwitchLooks::default();
+    if settings.checked().is_err() {
+        return out;
+    }
+    let Ok(groups) = target_groups(p, ids, at, settings.switch) else {
+        return out;
+    };
+    let better = settings.better_audio();
+    let every = settings.face_step();
+    let host_fps = p.fps();
+    let mut seen_env: HashSet<(String, u32)> = HashSet::new();
+    let mut seen_face: HashSet<(String, u64, u64)> = HashSet::new();
+    for g in groups {
+        let Some(k) = p.compound(&g.compound_id).filter(|k| k.multicam) else {
+            continue;
+        };
+        let piece_clips: Vec<Clip> = g
+            .clips
+            .iter()
+            .filter_map(|id| p.clip(id).cloned())
+            .collect();
+        let Some(lead) = piece_clips.first() else {
+            continue;
+        };
+        let count = angle_count(p, lead).unwrap_or(0) as usize;
+        if count < 2 {
+            continue;
+        }
+        let tracks = p.compound_tracks(k);
+        let any_solo = tracks.iter().any(|t| t.kind == TrackKind::Audio && t.solo);
+        for idx in 0..count {
+            let Some(track) = angle_audio_track(tracks, idx + 1) else {
+                continue;
+            };
+            if !track.in_mix(track.muted, Default::default(), any_solo) {
+                continue;
+            }
+            for ac in &track.clips {
+                if !ac.enabled || ac.audio.as_ref().is_some_and(|a| a.muted) {
+                    continue;
+                }
+                let Some(media) = p.media(&ac.media) else {
+                    continue;
+                };
+                if media.info.audio.is_empty() {
+                    continue;
+                }
+                let stream = ac.audio.as_ref().map_or(0, |a| a.stream);
+                if seen_env.insert((media.id.clone(), stream)) {
+                    out.envelopes.push((media.clone(), stream, better));
+                }
+            }
+        }
+        if settings.audio_only {
+            continue;
+        }
+        let span_start = piece_clips
+            .iter()
+            .map(|c| c.start)
+            .min()
+            .unwrap_or(lead.start);
+        let span_end = piece_clips
+            .iter()
+            .map(Clip::end)
+            .max()
+            .unwrap_or_else(|| lead.end());
+        let span_frames = (span_end - span_start).max(0) as usize;
+        let k_fps = k.fps.as_f64().max(1.0);
+        let (mut inner_lo, mut inner_hi) = (i64::MAX, i64::MIN);
+        for f in 0..span_frames {
+            let t = span_start + f as i64;
+            if let Some(outer) = covering_clip(&piece_clips, t) {
+                let inner = crate::time::rescale(outer.source_at(t), host_fps, k.fps);
+                inner_lo = inner_lo.min(inner);
+                inner_hi = inner_hi.max(inner + 1);
+            }
+        }
+        if inner_lo >= inner_hi {
+            continue;
+        }
+        for idx in 0..count {
+            let Some(track) = angle_video_track(tracks, idx + 1) else {
+                continue;
+            };
+            if !track.video_enabled {
+                continue;
+            }
+            for vc in &track.clips {
+                if !vc.enabled {
+                    continue;
+                }
+                let Some(media) = p.media(&vc.media) else {
+                    continue;
+                };
+                let Some(look) = face_look_for(media, vc, inner_lo, inner_hi, k_fps, every) else {
+                    continue;
+                };
+                let key = (media.id.clone(), look.from.to_bits(), look.to.to_bits());
+                if seen_face.insert(key) {
+                    out.faces.push((media.clone(), look, settings.download));
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn apply(
     p: &mut Project,
     env: &dyn Env,
@@ -748,85 +1263,118 @@ pub fn apply(
     settings: &SmartSwitchSettings,
 ) -> Result<SmartSwitchResult> {
     settings.checked()?;
-    let chosen = target_clips(p, ids, at, settings.switch)?;
-    let lead_id = chosen[0].clone();
-    let lead = p
-        .clip(&lead_id)
-        .ok_or_else(|| Error::invalid("no multicam clip to switch"))?
-        .clone();
-    let count = angle_count(p, &lead).unwrap_or(0);
-    if count < 2 {
-        return Err(Error::invalid("SmartSwitch needs two angles or more"));
-    }
-    let compound_id = lead
-        .compound
-        .clone()
-        .ok_or_else(|| Error::invalid("no multicam clip to switch"))?;
-    let k = p
-        .compound(&compound_id)
-        .filter(|k| k.multicam)
-        .ok_or_else(|| Error::invalid("no multicam clip to switch"))?
-        .clone();
-    let explicit_wide = match &settings.wide_angle {
-        Some(name) => resolve_wide_angle(p, &lead, name)?,
-        None => None,
-    };
-    let same_mc: Vec<String> = chosen
-        .into_iter()
-        .filter(|id| {
-            p.clip(id)
-                .is_some_and(|c| c.compound.as_deref() == Some(compound_id.as_str()))
-        })
-        .collect();
-    let span_start = same_mc
-        .iter()
-        .filter_map(|id| p.clip(id).map(|c| c.start))
-        .min()
-        .unwrap_or(lead.start);
-    let span_end = same_mc
-        .iter()
-        .filter_map(|id| p.clip(id).map(Clip::end))
-        .max()
-        .unwrap_or_else(|| lead.end());
-    let span_frames = (span_end - span_start).max(0) as usize;
-    if span_frames == 0 {
-        return Err(Error::invalid("the multicam clip has no frames"));
-    }
-    let names = angle_names(p, &lead);
-    let activities = sample_angles(
-        p,
-        env,
-        &k,
-        &lead,
-        span_start,
-        span_frames,
-        settings.better_audio(),
-    )?;
-    let fps = p.fps().as_f64();
-    let (wide, rel_segments) = solve(&activities, &names, fps, settings, explicit_wide);
-    let segments: Vec<SmartSwitchSegment> = rel_segments
-        .into_iter()
-        .map(|s| SmartSwitchSegment {
-            start: span_start + s.start,
-            end: span_start + s.end,
-            angle: s.angle,
-        })
-        .collect();
-    let cuts: Vec<i64> = segments[1..].iter().map(|s| s.start).collect();
-    let mut clips_out = Vec::new();
-    for id in &same_mc {
-        let created = ops::split_clip(p, id, &cuts)?;
-        let mut pieces = Vec::with_capacity(1 + created.len());
-        pieces.push(id.clone());
-        pieces.extend(created);
-        set_piece_angles(p, &pieces, &segments);
-        clips_out.extend(pieces);
+    let groups = target_groups(p, ids, at, settings.switch)?;
+    let mut all_clips = Vec::new();
+    let mut all_segments = Vec::new();
+    let mut total_cuts = 0usize;
+    let mut first_wide: Option<u32> = None;
+    for group in groups {
+        let healed = heal_group(p, &group.clips);
+        ops::linked::end_lone(p);
+        let piece_clips: Vec<Clip> = healed.iter().filter_map(|id| p.clip(id).cloned()).collect();
+        let lead = piece_clips
+            .first()
+            .ok_or_else(|| Error::invalid("no multicam clip to switch"))?
+            .clone();
+        let count = angle_count(p, &lead).unwrap_or(0);
+        if count < 2 {
+            return Err(Error::invalid("SmartSwitch needs two angles or more"));
+        }
+        let k = p
+            .compound(&group.compound_id)
+            .filter(|k| k.multicam)
+            .ok_or_else(|| Error::invalid("no multicam clip to switch"))?
+            .clone();
+        let explicit_wide = match &settings.wide_angle {
+            Some(name) => resolve_wide_angle(p, &lead, name)?,
+            None => None,
+        };
+        let span_start = piece_clips
+            .iter()
+            .map(|c| c.start)
+            .min()
+            .unwrap_or(lead.start);
+        let span_end = piece_clips
+            .iter()
+            .map(Clip::end)
+            .max()
+            .unwrap_or_else(|| lead.end());
+        let span_frames = (span_end - span_start).max(0) as usize;
+        if span_frames == 0 {
+            return Err(Error::invalid("the multicam clip has no frames"));
+        }
+        let names = angle_names(p, &lead);
+        let activities = sample_angles(
+            p,
+            env,
+            &k,
+            &piece_clips,
+            span_start,
+            span_frames,
+            settings.better_audio(),
+        )?;
+        let faces = if settings.audio_only {
+            None
+        } else {
+            let found = sample_faces(p, env, &k, &piece_clips, span_start, span_frames, settings)?;
+            if found.iter().any(|af| af.frames_checked > 0)
+                && found.iter().all(|af| af.frames_with_face == 0)
+            {
+                return Err(Error::invalid(
+                    "no faces found in any angle; enable audio_only for audio-only SmartSwitch",
+                ));
+            }
+            Some(found)
+        };
+        let fps = p.fps().as_f64();
+        let (wide, rel_segments) = solve(
+            &activities,
+            faces.as_deref(),
+            &names,
+            fps,
+            settings,
+            explicit_wide,
+        );
+        if first_wide.is_none() {
+            first_wide = wide.map(|i| i as u32 + 1);
+        }
+        let segments: Vec<SmartSwitchSegment> = rel_segments
+            .into_iter()
+            .map(|s| SmartSwitchSegment {
+                start: span_start + s.start,
+                end: span_start + s.end,
+                angle: s.angle,
+            })
+            .collect();
+        let cuts: Vec<i64> = segments[1..].iter().map(|s| s.start).collect();
+        total_cuts += cuts.len();
+        for id in &healed {
+            let Some(c) = p.clip(id) else {
+                continue;
+            };
+            let local_cuts: Vec<i64> = cuts
+                .iter()
+                .copied()
+                .filter(|&cut| c.start < cut && cut < c.end())
+                .collect();
+            let created = if local_cuts.is_empty() {
+                Vec::new()
+            } else {
+                ops::split_clip(p, id, &local_cuts)?
+            };
+            let mut pieces = Vec::with_capacity(1 + created.len());
+            pieces.push(id.clone());
+            pieces.extend(created);
+            set_piece_angles(p, &pieces, &segments);
+            all_clips.extend(pieces);
+        }
+        all_segments.extend(segments);
     }
     Ok(SmartSwitchResult {
-        clips: clips_out,
-        cuts: cuts.len(),
-        wide_angle: wide.map(|i| i as u32 + 1),
-        segments,
+        clips: all_clips,
+        cuts: total_cuts,
+        wide_angle: first_wide,
+        segments: all_segments,
     })
 }
 
@@ -837,6 +1385,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::analysis::Found;
     use crate::test_support::{Fixture, levels};
 
     const FPS: f64 = 24.0;
@@ -867,6 +1416,24 @@ mod tests {
         )
     }
 
+    fn face_detections(secs: f64, boxes: Vec<Found>) -> Arc<Detections> {
+        let steps = (secs * 2.0).ceil() as usize + 1;
+        Arc::new(Detections {
+            pts: (0..steps).map(|i| i as f64 * 0.5).collect(),
+            scene: vec![0.0; steps],
+            found: (0..steps).map(|_| boxes.clone()).collect(),
+        })
+    }
+
+    fn face_box(cx: f32, side: f32) -> Found {
+        Found {
+            center: [cx, 0.45],
+            size: [side, side],
+            rotation: 0.0,
+            score: 0.95,
+        }
+    }
+
     fn seg_tuples(segs: &[SmartSwitchSegment]) -> Vec<(i64, i64, u32)> {
         segs.iter().map(|s| (s.start, s.end, s.angle)).collect()
     }
@@ -880,7 +1447,7 @@ mod tests {
             quality: SmartSwitchQuality::Faster,
             ..Default::default()
         };
-        let (wide, segs) = solve(&act, &names, FPS, &settings, None);
+        let (wide, segs) = solve(&act, None, &names, FPS, &settings, Some(2));
         assert_eq!(wide, Some(2));
         assert_eq!(
             seg_tuples(&segs),
@@ -889,10 +1456,20 @@ mod tests {
                 (36, 120, 1),
                 (120, 222, 2),
                 (222, 276, 3),
-                (276, 312, 2),
-                (312, 348, 1),
+                (276, 348, 3),
                 (348, 384, 3),
             ]
+            .into_iter()
+            .fold(Vec::new(), |mut acc: Vec<(i64, i64, u32)>, seg| {
+                if let Some(last) = acc.last_mut()
+                    && last.2 == seg.2
+                {
+                    last.1 = seg.1;
+                } else {
+                    acc.push(seg);
+                }
+                acc
+            })
         );
     }
 
@@ -902,6 +1479,7 @@ mod tests {
         let zero = SmartSwitchSettings {
             min_duration: 1.0,
             delay: 0.0,
+            wide_frequency: SmartSwitchFrequency::Low,
             quality: SmartSwitchQuality::Faster,
             ..Default::default()
         };
@@ -909,16 +1487,14 @@ mod tests {
             delay: 0.30,
             ..zero.clone()
         };
-        let (_, base) = solve(&act, &names, FPS, &zero, None);
-        let (_, shifted) = solve(&act, &names, FPS, &delayed, None);
-        let base_cuts: Vec<i64> = base[1..].iter().map(|s| s.start).collect();
-        let shifted_cuts: Vec<i64> = shifted[1..].iter().map(|s| s.start).collect();
-        let deltas: Vec<i64> = shifted_cuts
+        let (_, base) = solve(&act, None, &names, FPS, &zero, Some(2));
+        let (_, shifted) = solve(&act, None, &names, FPS, &delayed, Some(2));
+        let deltas: Vec<i64> = shifted[1..]
             .iter()
-            .zip(&base_cuts)
-            .map(|(a, b)| a - b)
+            .zip(&base[1..])
+            .map(|(a, b)| a.start - b.start)
             .collect();
-        assert_eq!(deltas, vec![7, 7, 7, 7, 7, 7]);
+        assert_eq!(deltas, vec![7; base.len() - 1]);
     }
 
     #[test]
@@ -927,10 +1503,11 @@ mod tests {
         let settings = SmartSwitchSettings {
             min_duration: 1.0,
             delay: 1.0,
+            wide_frequency: SmartSwitchFrequency::Low,
             quality: SmartSwitchQuality::Faster,
             ..Default::default()
         };
-        let (_, segs) = solve(&act, &names, FPS, &settings, None);
+        let (_, segs) = solve(&act, None, &names, FPS, &settings, Some(2));
         assert_eq!(segs[0].end, 60);
         assert_eq!(segs[1].end, 144);
         assert_eq!(segs.last().unwrap().start, 360);
@@ -946,7 +1523,7 @@ mod tests {
             quality: SmartSwitchQuality::Faster,
             ..Default::default()
         };
-        let (_, segs) = solve(&act, &names, FPS, &settings, None);
+        let (_, segs) = solve(&act, None, &names, FPS, &settings, Some(2));
         assert!(segs.iter().all(|s| s.end - s.start >= 60));
         assert_eq!(segs.first().unwrap().start, 0);
         assert_eq!(segs.last().unwrap().end, 384);
@@ -964,7 +1541,7 @@ mod tests {
             quality: SmartSwitchQuality::Faster,
             ..Default::default()
         };
-        let (_, segs) = solve(&[cam_a, cam_b], &names, FPS, &settings, None);
+        let (_, segs) = solve(&[cam_a, cam_b], None, &names, FPS, &settings, None);
         assert_eq!(
             seg_tuples(&segs),
             vec![(0, 120, 1), (120, 144, 2), (144, 384, 1)]
@@ -983,7 +1560,7 @@ mod tests {
             quality: SmartSwitchQuality::Faster,
             ..Default::default()
         };
-        let (wide, segs) = solve(&act, &names, FPS, &settings, None);
+        let (wide, segs) = solve(&act, None, &names, FPS, &settings, None);
         assert_eq!(wide, None);
         assert_eq!(
             seg_tuples(&segs),
@@ -1003,12 +1580,13 @@ mod tests {
         let settings = SmartSwitchSettings {
             min_duration: 1.0,
             delay: 0.0,
+            wide_frequency: SmartSwitchFrequency::Low,
             wide_intro_outro: true,
             wide_silence: false,
             quality: SmartSwitchQuality::Faster,
             ..Default::default()
         };
-        let (_, segs) = solve(&act, &names, FPS, &settings, Some(2));
+        let (_, segs) = solve(&act, None, &names, FPS, &settings, Some(2));
         assert_eq!(
             seg_tuples(&segs),
             vec![
@@ -1024,24 +1602,49 @@ mod tests {
     }
 
     #[test]
-    fn wide_silence_without_wide_intro_outro_still_uses_wide_on_silent_ends() {
+    fn wide_silence_without_wide_intro_outro_keeps_speakers_on_ends() {
         let (act, names) = measured_three_angles();
         let settings = SmartSwitchSettings {
             min_duration: 1.0,
             delay: 0.0,
+            wide_frequency: SmartSwitchFrequency::Low,
             wide_intro_outro: false,
             wide_silence: true,
             quality: SmartSwitchQuality::Faster,
             ..Default::default()
         };
-        let (_, segs) = solve(&act, &names, FPS, &settings, Some(2));
-        assert_eq!(segs.first().unwrap().angle, 3);
-        assert_eq!(segs.last().unwrap().angle, 3);
+        let (_, segs) = solve(&act, None, &names, FPS, &settings, Some(2));
+        assert_eq!(segs.first().unwrap().angle, 1);
+        assert_eq!(segs.last().unwrap().angle, 1);
+        assert!(segs.iter().any(|s| s.angle == 3 && s.start == 222));
     }
 
     #[test]
     fn audio_only_overrides_auto_wide_detection() {
         let (act, names) = measured_three_angles();
+        let faces = vec![
+            AngleFaces {
+                frames_checked: TOTAL,
+                frames_with_face: TOTAL,
+                multi_face_frames: 0,
+                face_areas: vec![0.12; 10],
+                has_face: vec![true; TOTAL],
+            },
+            AngleFaces {
+                frames_checked: TOTAL,
+                frames_with_face: TOTAL,
+                multi_face_frames: 0,
+                face_areas: vec![0.12; 10],
+                has_face: vec![true; TOTAL],
+            },
+            AngleFaces {
+                frames_checked: TOTAL,
+                frames_with_face: TOTAL,
+                multi_face_frames: TOTAL,
+                face_areas: vec![0.04; 10],
+                has_face: vec![true; TOTAL],
+            },
+        ];
         let settings = SmartSwitchSettings {
             min_duration: 1.0,
             delay: 0.0,
@@ -1049,32 +1652,210 @@ mod tests {
             audio_only: true,
             ..Default::default()
         };
-        let (wide, segs) = solve(&act, &names, FPS, &settings, None);
+        let (wide, segs) = solve(&act, Some(&faces), &names, FPS, &settings, None);
         assert_eq!(wide, None);
         assert_eq!(segs[0].angle, 1);
     }
 
     #[test]
-    fn wide_frequency_high_cuts_to_wide_on_sustained_overlap() {
-        let cam_a = series(&[(24, 96, 0.5), (168, 264, 0.5)]);
-        let cam_b = series(&[(96, 168, 0.5), (168, 264, 0.5)]);
-        let cam_wide = series(&[]);
+    fn wide_frequency_low_medium_high_produce_distinct_wide_cut_counts() {
+        let long_a = vec![0.5; 240];
+        let quiet_b = vec![0.001; 240];
+        let quiet_w = vec![0.001; 240];
+        let act = vec![long_a, quiet_b, quiet_w];
         let names = vec!["cam_a".into(), "cam_b".into(), "cam_wide".into()];
+        let count_wide = |freq| {
+            let settings = SmartSwitchSettings {
+                min_duration: 1.0,
+                delay: 0.0,
+                wide_frequency: freq,
+                quality: SmartSwitchQuality::Faster,
+                ..Default::default()
+            };
+            let (_, segs) = solve(&act, None, &names, FPS, &settings, Some(2));
+            segs.iter().filter(|s| s.angle == 3).count()
+        };
+        let low = count_wide(SmartSwitchFrequency::Low);
+        let med = count_wide(SmartSwitchFrequency::Medium);
+        let high = count_wide(SmartSwitchFrequency::High);
+        assert_eq!((low, med, high), (0, 1, 2));
+    }
+
+    #[test]
+    fn audio_only_wide_frequency_produces_identical_cuts_across_levels() {
+        let long_a = vec![0.5; 240];
+        let quiet_b = vec![0.001; 240];
+        let quiet_w = vec![0.001; 240];
+        let act = vec![long_a, quiet_b, quiet_w];
+        let names = vec!["cam_a".into(), "cam_b".into(), "cam_wide".into()];
+        let run = |freq| {
+            let settings = SmartSwitchSettings {
+                min_duration: 1.0,
+                delay: 0.0,
+                wide_frequency: freq,
+                audio_only: true,
+                ..Default::default()
+            };
+            solve(&act, None, &names, FPS, &settings, Some(2)).1
+        };
+        let low = run(SmartSwitchFrequency::Low);
+        assert_eq!(low, run(SmartSwitchFrequency::Medium));
+        assert_eq!(low, run(SmartSwitchFrequency::High));
+    }
+
+    #[test]
+    fn visual_mode_refuses_to_cut_to_faceless_speaker_angle() {
+        let cam_a = series(&[(36, 156, 0.5)]);
+        let cam_b = series(&[(156, 276, 0.5)]);
+        let cam_w = series(&[]);
+        let faceless = AngleFaces {
+            frames_checked: TOTAL,
+            frames_with_face: 0,
+            multi_face_frames: 0,
+            face_areas: Vec::new(),
+            has_face: vec![false; TOTAL],
+        };
+        let face_cu = AngleFaces {
+            frames_checked: TOTAL,
+            frames_with_face: TOTAL,
+            multi_face_frames: 0,
+            face_areas: vec![0.12; 10],
+            has_face: vec![true; TOTAL],
+        };
+        let face_wide = AngleFaces {
+            frames_checked: TOTAL,
+            frames_with_face: TOTAL,
+            multi_face_frames: TOTAL,
+            face_areas: vec![0.04; 10],
+            has_face: vec![true; TOTAL],
+        };
+        let names = vec!["slide".into(), "cam_b".into(), "cam_wide".into()];
         let settings = SmartSwitchSettings {
             min_duration: 1.0,
             delay: 0.0,
-            wide_frequency: SmartSwitchFrequency::High,
             quality: SmartSwitchQuality::Faster,
             ..Default::default()
         };
-        let (_, segs) = solve(&[cam_a, cam_b, cam_wide], &names, FPS, &settings, Some(2));
+        let (wide, segs) = solve(
+            &[cam_a, cam_b, cam_w],
+            Some(&[faceless, face_cu, face_wide]),
+            &names,
+            FPS,
+            &settings,
+            None,
+        );
+        assert_eq!(wide, Some(2));
+        assert!(segs.iter().all(|s| s.angle != 1));
+    }
+
+    #[test]
+    fn visual_auto_wide_picks_multi_face_shot_and_ignores_quiet_closeup() {
+        let closeup = AngleFaces {
+            frames_checked: 20,
+            frames_with_face: 20,
+            multi_face_frames: 0,
+            face_areas: vec![0.12; 20],
+            has_face: vec![true; 20],
+        };
+        let quiet_closeup = closeup.clone();
+        let two_shot = AngleFaces {
+            frames_checked: 20,
+            frames_with_face: 20,
+            multi_face_frames: 18,
+            face_areas: vec![0.04; 20],
+            has_face: vec![true; 20],
+        };
+        let names = vec!["a".into(), "b".into(), "c".into()];
         assert_eq!(
-            seg_tuples(&segs),
-            vec![(0, 24, 3), (24, 96, 1), (96, 168, 2), (168, 384, 3)]
+            detect_wide_angle_visual(&[closeup.clone(), quiet_closeup.clone()], &names[..2]),
+            None
+        );
+        assert_eq!(
+            detect_wide_angle_visual(&[closeup, quiet_closeup, two_shot], &names),
+            Some(2)
         );
     }
 
-    fn multicam_fixture() -> Fixture {
+    #[test]
+    fn visual_auto_wide_picks_smaller_face_framing_wide_angle() {
+        let closeup = AngleFaces {
+            frames_checked: 20,
+            frames_with_face: 20,
+            multi_face_frames: 0,
+            face_areas: vec![0.12; 20],
+            has_face: vec![true; 20],
+        };
+        let wider = AngleFaces {
+            frames_checked: 20,
+            frames_with_face: 20,
+            multi_face_frames: 0,
+            face_areas: vec![0.04; 20],
+            has_face: vec![true; 20],
+        };
+        let names = vec!["wide_shot".into(), "close_a".into(), "close_b".into()];
+        assert_eq!(
+            detect_wide_angle_visual(&[wider, closeup.clone(), closeup], &names),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn wide_angle_at_index_zero_is_not_chosen_as_default_fallback() {
+        let cam_wide = series(&[]);
+        let cam_a = series(&[]);
+        let names = vec!["wide".into(), "cam_a".into()];
+        let settings = SmartSwitchSettings {
+            min_duration: 1.0,
+            delay: 0.0,
+            wide_frequency: SmartSwitchFrequency::Low,
+            wide_intro_outro: false,
+            wide_silence: false,
+            quality: SmartSwitchQuality::Faster,
+            ..Default::default()
+        };
+        let (_, segs) = solve(&[cam_wide, cam_a], None, &names, FPS, &settings, Some(0));
+        assert_eq!(seg_tuples(&segs), vec![(0, 384, 2)]);
+    }
+
+    #[test]
+    fn wide_angle_solo_speech_cuts_to_wide_angle() {
+        let cam_wide = series(&[(96, 192, 0.5)]);
+        let cam_a = series(&[(0, 96, 0.5), (192, 384, 0.5)]);
+        let names = vec!["wide".into(), "cam_a".into()];
+        let settings = SmartSwitchSettings {
+            min_duration: 1.0,
+            delay: 0.0,
+            wide_frequency: SmartSwitchFrequency::Low,
+            wide_intro_outro: false,
+            wide_silence: false,
+            quality: SmartSwitchQuality::Faster,
+            ..Default::default()
+        };
+        let (_, segs) = solve(&[cam_wide, cam_a], None, &names, FPS, &settings, Some(0));
+        assert_eq!(
+            seg_tuples(&segs),
+            vec![(0, 96, 2), (96, 192, 1), (192, 384, 2)]
+        );
+    }
+
+    #[test]
+    fn three_speaker_overlap_tie_does_not_hold_silent_speaker() {
+        let cam_a = series(&[(0, 96, 0.5)]);
+        let cam_b = series(&[(96, 240, 0.5)]);
+        let cam_c = series(&[(96, 240, 0.5)]);
+        let names = vec!["a".into(), "b".into(), "c".into()];
+        let settings = SmartSwitchSettings {
+            min_duration: 1.0,
+            delay: 0.0,
+            auto_wide: false,
+            quality: SmartSwitchQuality::Faster,
+            ..Default::default()
+        };
+        let (_, segs) = solve(&[cam_a, cam_b, cam_c], None, &names, FPS, &settings, None);
+        assert_eq!(seg_tuples(&segs), vec![(0, 96, 1), (96, 384, 2)]);
+    }
+
+    fn multicam_fixture(with_faces: bool) -> Fixture {
         let mut f = Fixture::new(&[(10.0, true), (10.0, true), (10.0, true)]);
         f.env
             .levels
@@ -1085,6 +1866,20 @@ mod tests {
         f.env
             .levels
             .insert(PathBuf::from("/media/3.mp4"), levels(10.0, &[]));
+        if with_faces {
+            f.env.subjects.insert(
+                PathBuf::from("/media/1.mp4"),
+                face_detections(10.0, vec![face_box(0.5, 0.35)]),
+            );
+            f.env.subjects.insert(
+                PathBuf::from("/media/2.mp4"),
+                face_detections(10.0, vec![face_box(0.5, 0.35)]),
+            );
+            f.env.subjects.insert(
+                PathBuf::from("/media/3.mp4"),
+                face_detections(10.0, vec![face_box(0.3, 0.16), face_box(0.7, 0.16)]),
+            );
+        }
         let made = f.ok(json!({
             "method": "multicam.clip",
             "params": {
@@ -1101,8 +1896,8 @@ mod tests {
     }
 
     #[test]
-    fn multicam_smart_switch_creates_named_undoable_through_edits() {
-        let mut f = multicam_fixture();
+    fn multicam_smart_switch_visual_mode_detects_wide_and_creates_undoable_edits() {
+        let mut f = multicam_fixture(true);
         let before = f.editor.project().clone();
         let res = f.ok(json!({
             "method": "multicam.smart_switch",
@@ -1137,8 +1932,37 @@ mod tests {
     }
 
     #[test]
+    fn multicam_smart_switch_visual_mode_rejects_faceless_video() {
+        let mut f = multicam_fixture(false);
+        f.err(json!({
+            "method": "multicam.smart_switch",
+            "params": {
+                "at": "0f",
+                "min_duration": 1.0,
+                "delay": 0.0
+            }
+        }));
+    }
+
+    #[test]
+    fn multicam_smart_switch_audio_only_works_without_faces() {
+        let mut f = multicam_fixture(false);
+        let res = f.ok(json!({
+            "method": "multicam.smart_switch",
+            "params": {
+                "at": "0f",
+                "min_duration": 1.0,
+                "delay": 0.0,
+                "audio_only": true
+            }
+        }));
+        assert_eq!(res.result["cuts"], json!(1));
+        assert!(res.result.get("wide_angle").is_none());
+    }
+
+    #[test]
     fn multicam_smart_switch_video_only_leaves_audio_track_uncut() {
-        let mut f = multicam_fixture();
+        let mut f = multicam_fixture(true);
         let a1_id = f.editor.project().track("A1").unwrap().clips[0].id.clone();
         f.ok(json!({
             "method": "multicam.smart_switch",
@@ -1155,19 +1979,96 @@ mod tests {
     }
 
     #[test]
-    fn multicam_smart_switch_rejects_invalid_settings_and_unknown_wide_angle() {
-        let mut f = multicam_fixture();
-        f.err(json!({
+    fn multicam_smart_switch_rerun_heals_previous_through_edits() {
+        let mut f = multicam_fixture(true);
+        f.ok(json!({
             "method": "multicam.smart_switch",
-            "params": { "at": "0f", "min_duration": 0.2 }
+            "params": { "at": "0f", "min_duration": 1.0, "delay": 0.0 }
         }));
-        f.err(json!({
+        let rerun = f.ok(json!({
             "method": "multicam.smart_switch",
-            "params": { "at": "0f", "delay": 3.0 }
+            "params": { "at": "0f", "min_duration": 1.0, "delay": 0.0, "audio_only": true }
         }));
+        assert_eq!(rerun.result["cuts"], json!(1));
+        assert_eq!(f.editor.project().track("V1").unwrap().clips.len(), 2);
+        assert_eq!(f.editor.project().track("A1").unwrap().clips.len(), 2);
+    }
+
+    #[test]
+    fn multicam_smart_switch_handles_gap_between_two_clips_without_bridging() {
+        let mut f = multicam_fixture(true);
+        f.ok(json!({
+            "method": "edit.split",
+            "params": { "at": ["100f", "175f"] }
+        }));
+        let mid_id = f.editor.project().track("V1").unwrap().clips[1].id.clone();
+        f.ok(json!({
+            "method": "edit.delete",
+            "params": { "clips": [mid_id], "lift": true }
+        }));
+        let ids: Vec<String> = f
+            .editor
+            .project()
+            .track("V1")
+            .unwrap()
+            .clips
+            .iter()
+            .map(|c| c.id.clone())
+            .collect();
+        let res = f.ok(json!({
+            "method": "multicam.smart_switch",
+            "params": { "clips": ids, "min_duration": 1.0, "delay": 0.0 }
+        }));
+        let segs = res.result["segments"].as_array().unwrap();
+        assert!(segs.iter().all(|s| {
+            let a = s["start"].as_i64().unwrap();
+            let b = s["end"].as_i64().unwrap();
+            b <= 100 || a >= 175
+        }));
+    }
+
+    #[test]
+    fn multicam_smart_switch_respects_inner_track_solo() {
+        let mut f = multicam_fixture(false);
+        let cid = f.editor.project().compounds[0].id.clone();
+        f.ok(json!({ "method": "compound.open", "params": { "compound": cid } }));
+        f.ok(json!({ "method": "track.set", "params": { "track": "A1", "solo": true } }));
+        f.ok(json!({ "method": "compound.close", "params": {} }));
+        let res = f.ok(json!({
+            "method": "multicam.smart_switch",
+            "params": { "at": "0f", "min_duration": 1.0, "delay": 0.0, "audio_only": true }
+        }));
+        assert_eq!(res.result["cuts"], json!(0));
+        assert_eq!(
+            f.editor.project().track("V1").unwrap().clips[0].angle,
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn multicam_smart_switch_rejects_invalid_min_duration() {
+        let mut f = multicam_fixture(false);
         f.err(json!({
             "method": "multicam.smart_switch",
-            "params": { "at": "0f", "wide_angle": "missing_cam" }
+            "params": { "at": "0f", "min_duration": 0.2, "audio_only": true }
+        }));
+    }
+
+    #[test]
+    fn multicam_smart_switch_rejects_invalid_delay() {
+        let mut f = multicam_fixture(false);
+        f.err(json!({
+            "method": "multicam.smart_switch",
+            "params": { "at": "0f", "delay": 3.0, "audio_only": true }
+        }));
+    }
+
+    #[test]
+    fn multicam_smart_switch_rejects_unknown_wide_angle() {
+        let mut f = multicam_fixture(false);
+        f.err(json!({
+            "method": "multicam.smart_switch",
+            "params": { "at": "0f", "wide_angle": "missing_cam", "audio_only": true }
         }));
     }
 }
