@@ -35,6 +35,10 @@ use super::helpers::*;
 use super::player;
 use super::*;
 
+pub(super) fn inspector_track_target(track: Option<String>) -> Option<String> {
+    track.filter(|t| !t.is_empty())
+}
+
 impl Live {
     pub(super) fn dispatch(&mut self, envelope: Envelope, job: &Job) -> Step {
         let request = envelope.request.clone();
@@ -758,6 +762,14 @@ impl Live {
                 self.renderer.quit();
                 Step::Now(Ok(answer(Value::Null)))
             }
+            Request::GuiShow {
+                panel: GuiPanel::Inspector,
+                track,
+                ..
+            } => self.gui_change(
+                vec![GuiChange::InspectTrack(inspector_track_target(track))],
+                |s| json!(s),
+            ),
             Request::GuiShow {
                 panel: GuiPanel::Equalizer,
                 track,
@@ -1726,7 +1738,7 @@ impl Live {
         let source = vidcut_core::ops::attributes::source(&self.clipboard);
         Some(Arc::new(CopiedClip {
             name: p.clip_name(first).unwrap_or_default(),
-            picked: vidcut_core::ops::attributes::picked_at_open(&source),
+            picked: vidcut_core::ops::attributes::picked_at_open(p, &source),
             copy: self.copies,
         }))
     }

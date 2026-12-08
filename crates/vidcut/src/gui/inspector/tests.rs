@@ -99,6 +99,40 @@ mod suite {
     }
 
     #[test]
+    fn mixer_reclick_reopens_track_mode_after_clip_switch() {
+        use super::super::sections::next_audio_track;
+
+        let is_audio = |id: &str| id.starts_with('A');
+        let mut seen = Vec::new();
+        assert_eq!(
+            next_audio_track(Some("A1".into()), &["A1".into()], &mut seen, is_audio),
+            Some("A1".into())
+        );
+        assert_eq!(seen, vec!["A1"]);
+        assert_eq!(
+            next_audio_track(None, &["A1".into()], &mut seen, is_audio),
+            None
+        );
+        assert_eq!(
+            next_audio_track(Some("A1".into()), &["A1".into()], &mut seen, is_audio),
+            Some("A1".into())
+        );
+        assert_eq!(
+            next_audio_track(None, &["B1".into()], &mut seen, is_audio),
+            None
+        );
+        assert_eq!(seen, vec!["B1"]);
+        assert_eq!(
+            next_audio_track(None, &["A1".into(), "A2".into()], &mut seen, is_audio),
+            Some("A2".into())
+        );
+        assert_eq!(
+            next_audio_track(None, &["A1".into()], &mut seen, is_audio),
+            Some("A1".into())
+        );
+    }
+
+    #[test]
     fn text_modifier_inspector_renders_all_modifiers_and_builds_key_params() {
         use eframe::egui;
         use vidcut_core::model::{

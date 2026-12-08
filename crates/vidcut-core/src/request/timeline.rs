@@ -220,6 +220,8 @@ pub struct ExportParams {
 pub enum ClipAttribute {
     /// Its own Clip Color.
     ClipColor,
+    /// The flags of its media.
+    Flags,
     /// The Composite Mode.
     CompositeMode,
     /// The Opacity and its keyframes.
@@ -268,7 +270,7 @@ pub enum ClipAttribute {
     AudioEffects,
     /// The equalizer.
     Equalizer,
-    /// The speed (Retime Effects). A speed with keyframes does not paste.
+    /// The speed (Retime Effects), including speed keyframes.
     Speed,
     /// Voice Isolation. Only `clip.remove_attributes` takes it.
     VoiceIsolation,

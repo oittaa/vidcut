@@ -174,7 +174,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn pan_controls(&mut self, ui: &mut egui::Ui, it: PanOf) -> Option<f64> {
+    pub(super) fn pan_controls(&mut self, ui: &mut egui::Ui, it: PanOf) -> Option<Option<f64>> {
         let pan = match it.automated {
             true => it.pan,
             false => self.shown_pan(&it),
@@ -209,11 +209,19 @@ impl Workspace {
                 self.track_pan.dragging = Some((it.id.clone(), to));
             }
             if it.records {
-                let held = (r.dragged()).then(|| self.shown_pan(&it));
-                if held.is_none() {
-                    self.track_pan.dragging = None;
+                if r.dragged() {
+                    return Some(Some(self.shown_pan(&it)));
                 }
-                return held;
+                if self
+                    .track_pan
+                    .dragging
+                    .as_ref()
+                    .is_some_and(|(o, _)| o == &it.id)
+                {
+                    self.track_pan.dragging = None;
+                    return Some(None);
+                }
+                return None;
             }
             if r.drag_stopped() {
                 self.put_pan(&it, self.shown_pan(&it).round());

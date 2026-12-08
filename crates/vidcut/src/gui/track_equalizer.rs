@@ -9,7 +9,9 @@ use vidcut_core::model::{EqKind, Project, Track, TrackEqualizer};
 
 use super::compressor::value_row_if;
 use super::dialog;
-use super::equalizer::{Draft, Limits, band_changes, band_row, curve, graph};
+use super::equalizer::{
+    CopiedEqualizer, Draft, Limits, band_changes, band_row, curve, full_bands, graph,
+};
 use super::theme;
 use super::timeline::tools::landing;
 use super::workspace::{Workspace, dim};
@@ -22,6 +24,17 @@ const MENU_WIDTH: f32 = 64.0;
 pub struct TrackEqualizerUi {
     open: Option<String>,
     draft: Option<Draft<TrackEqualizer>>,
+}
+
+pub(super) fn full_track(eq: &TrackEqualizer) -> Value {
+    json!({
+        "on": eq.on,
+        "type": eq.r#type,
+        "hi_pass_slope": eq.hi_pass_slope,
+        "lo_pass_slope": eq.lo_pass_slope,
+        "gain_db": eq.gain_db,
+        "bands": full_bands(&eq.bands),
+    })
 }
 
 pub(super) fn change(from: &TrackEqualizer, to: &TrackEqualizer) -> Option<Value> {
@@ -125,7 +138,31 @@ impl Workspace {
             let points = curve(&bands, p.settings.sample_rate, rect.shrink(1.0), GRAPH_DB);
             painter.add(Shape::line(points, Stroke::new(1.0, color)));
             let r = r.on_hover_text("Click To Bypass, Double-Click To Open");
-            if r.double_clicked() {
+            let has_copy = self.copied_equalizer.is_some();
+            let (mut menu_copy, mut menu_paste) = (false, false);
+            r.context_menu(|ui| {
+                if ui.button("Copy").clicked() {
+                    menu_copy = true;
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(has_copy, egui::Button::new("Paste"))
+                    .clicked()
+                {
+                    menu_paste = true;
+                    ui.close();
+                }
+            });
+            if menu_copy {
+                self.copied_equalizer = Some(CopiedEqualizer::Track(eq));
+            } else if menu_paste
+                && let Some(target) = self.copied_equalizer.as_ref().map(|c| c.for_track(&eq))
+            {
+                self.send(
+                    "track.set",
+                    json!({ "track": t.id, "equalizer": full_track(&target) }),
+                );
+            } else if r.double_clicked() {
                 let _ = self.open_track_equalizer(&t.id);
             } else if r.clicked() {
                 self.send(
@@ -159,7 +196,9 @@ impl Workspace {
         let name = t.name.clone().unwrap_or_else(|| t.id.clone());
         let rate = p.settings.sample_rate;
         let mut open = true;
-        let (mut held, mut reset, mut close) = (false, false, false);
+        let (mut held, mut reset, mut close, mut copy, mut paste) =
+            (false, false, false, false, false);
+        let has_copy = self.copied_equalizer.is_some();
         let title = format!("Equalizer - {name}");
         dialog::window_of(ctx, &title, &mut open, WIDTH, |ui| {
             dialog::form(ui, "track-equalizer-form", |ui| {
@@ -222,6 +261,10 @@ impl Workspace {
                 reset = ui
                     .add_enabled(changed, egui::Button::new("Reset"))
                     .clicked();
+                paste = ui
+                    .add_enabled(has_copy, egui::Button::new("Paste"))
+                    .clicked();
+                copy = ui.button("Copy").clicked();
             });
         });
         for (band, was) in eq.bands.iter_mut().zip(&shown.bands) {
@@ -236,7 +279,18 @@ impl Workspace {
             to,
             since,
         };
-        self.track_equalizer.draft = if reset {
+        self.track_equalizer.draft = if copy {
+            self.copied_equalizer = Some(CopiedEqualizer::Track(shown));
+            draft
+        } else if paste
+            && let Some(target) = self.copied_equalizer.as_ref().map(|c| c.for_track(&shown))
+        {
+            self.send(
+                "track.set",
+                json!({ "track": id, "equalizer": full_track(&target) }),
+            );
+            Some(draft_of(stored, target, now))
+        } else if reset {
             self.send("track.set", json!({ "track": id, "equalizer": null }));
             Some(draft_of(stored, track::usual(), now))
         } else if held {

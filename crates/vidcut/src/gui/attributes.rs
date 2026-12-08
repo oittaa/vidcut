@@ -1,11 +1,13 @@
 use eframe::egui;
-use serde_json::json;
+use serde_json::{Value, json};
 use vidcut_core::request::{ClipAttribute, KeyTiming};
 
 use super::dialog;
 use super::workspace::Workspace;
 
 type A = ClipAttribute;
+
+const CLIP: [A; 2] = [A::ClipColor, A::Flags];
 
 const ZOOM: [A; 2] = [A::ZoomX, A::ZoomY];
 const CROP: [A; 5] = [
@@ -55,6 +57,7 @@ pub struct AttributesDialog {
     picked: Vec<A>,
     timing: KeyTiming,
     ripple: bool,
+    hide: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -63,11 +66,27 @@ pub struct PasteChoice {
     picked: Vec<A>,
     timing: KeyTiming,
     ripple: bool,
+    hide: bool,
+}
+
+fn paste_request(clips: &[String], picked: &[A], timing: KeyTiming, ripple: bool) -> Value {
+    json!({
+        "clips": clips,
+        "attributes": picked,
+        "keyframes": timing,
+        "ripple": ripple && picked.contains(&A::Speed),
+    })
+}
+
+fn instant_paste(last: Option<&PasteChoice>, copy: u64, clips: &[String]) -> Option<Value> {
+    let l = last.filter(|l| l.copy == copy && l.hide && !l.picked.is_empty())?;
+    (!clips.is_empty()).then(|| paste_request(clips, &l.picked, l.timing, l.ripple))
 }
 
 fn title(a: A) -> &'static str {
     match a {
         A::ClipColor => "Clip Color",
+        A::Flags => "Flags",
         A::CompositeMode => "Composite Mode",
         A::Opacity => "Opacity",
         A::Position => "Position",
@@ -156,6 +175,10 @@ impl Workspace {
             return;
         };
         let last = self.timeline.paste_last.clone();
+        if let Some(params) = instant_paste(last.as_ref(), copied.copy, &clips) {
+            self.send("clip.paste_attributes", params);
+            return;
+        }
         let d = match last.filter(|l| l.copy == copied.copy) {
             Some(l) => AttributesDialog {
                 clips,
@@ -163,6 +186,7 @@ impl Workspace {
                 picked: l.picked,
                 timing: l.timing,
                 ripple: l.ripple,
+                hide: l.hide,
             },
             None => AttributesDialog {
                 clips,
@@ -170,6 +194,7 @@ impl Workspace {
                 picked: copied.picked.clone(),
                 timing: KeyTiming::Maintain,
                 ripple: false,
+                hide: false,
             },
         };
         self.timeline.attributes = Some(d);
@@ -182,6 +207,7 @@ impl Workspace {
             picked: Vec::new(),
             timing: KeyTiming::Maintain,
             ripple: false,
+            hide: false,
         });
     }
 
@@ -237,8 +263,12 @@ impl Workspace {
             ui.columns(2, |cols| {
                 video(&mut cols[0], &mut d.picked);
                 let ui = &mut cols[1];
-                group(ui, "Clip Attributes", &[A::ClipColor], &mut d.picked);
-                indented(ui, |ui| item(ui, A::ClipColor, &mut d.picked));
+                group(ui, "Clip Attributes", &CLIP, &mut d.picked);
+                indented(ui, |ui| {
+                    for a in CLIP {
+                        item(ui, a, &mut d.picked);
+                    }
+                });
                 ui.add_space(8.0);
                 let sound: &[A] = if d.paste { &AUDIO } else { &AUDIO_REMOVED };
                 audio(ui, sound, &mut d.picked);
@@ -252,36 +282,76 @@ impl Workspace {
             dialog::footer(ui, |ui| {
                 apply = dialog::main_button(ui, "Apply", !d.picked.is_empty());
                 done = ui.button("Cancel").clicked();
+                if d.paste {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.checkbox(&mut d.hide, "Don't show until next copy");
+                    });
+                }
             });
         });
         if apply {
-            let ripple = d.ripple && d.picked.contains(&A::Speed);
             match d.paste {
                 true => {
                     self.send(
                         "clip.paste_attributes",
-                        json!({
-                            "clips": d.clips,
-                            "attributes": d.picked,
-                            "keyframes": d.timing,
-                            "ripple": ripple,
-                        }),
+                        paste_request(&d.clips, &d.picked, d.timing, d.ripple),
                     );
                     self.timeline.paste_last = from.map(|(_, copy)| PasteChoice {
                         copy,
                         picked: d.picked.clone(),
                         timing: d.timing,
                         ripple: d.ripple,
+                        hide: d.hide,
                     });
                 }
-                false => self.send(
-                    "clip.remove_attributes",
-                    json!({ "clips": d.clips, "attributes": d.picked, "ripple": ripple }),
-                ),
+                false => {
+                    let ripple = d.ripple && d.picked.contains(&A::Speed);
+                    self.send(
+                        "clip.remove_attributes",
+                        json!({ "clips": d.clips, "attributes": d.picked, "ripple": ripple }),
+                    );
+                }
             }
         }
         if open && !done && !apply {
             self.timeline.attributes = Some(d);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dont_show_until_next_copy_skips_dialog_only_for_same_copy() {
+        let choice = PasteChoice {
+            copy: 3,
+            picked: vec![A::Flags, A::Speed],
+            timing: KeyTiming::Stretch,
+            ripple: true,
+            hide: true,
+        };
+        let clips = vec!["c2".to_string()];
+        assert_eq!(
+            instant_paste(Some(&choice), 3, &clips),
+            Some(json!({
+                "clips": ["c2"],
+                "attributes": ["flags", "speed"],
+                "keyframes": "stretch",
+                "ripple": true,
+            }))
+        );
+        assert_eq!(instant_paste(Some(&choice), 4, &clips), None);
+        assert_eq!(instant_paste(Some(&choice), 3, &[]), None);
+        let shown_again = PasteChoice {
+            hide: false,
+            ..choice
+        };
+        assert_eq!(instant_paste(Some(&shown_again), 3, &clips), None);
+        assert_eq!(
+            paste_request(&clips, &[A::Flags], KeyTiming::Maintain, true)["ripple"],
+            json!(false)
+        );
     }
 }

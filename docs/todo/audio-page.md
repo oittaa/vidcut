@@ -13,7 +13,6 @@
 - Audio track layers: the Inspector of a clip on an upper layer, and the lock hatching of a track that shows its layers.
 - Paste on the Audio page: the clips go in at the playhead, plus their distance from the playhead at the copy.
 - Effect inserts: the other effects of the "+" menu.
-- The Inspector of an audio track, with the Dialogue Leveler of the track.
 - One Bus Send shared across several buses (as one "Bus 3 + Bus 4" block in Bus Sends).
 - The Bus Sends of a bus, with -3 dB a channel from a Stereo bus to a Mono bus.
 - Measure the LFE of the sends of a 5.1 and a 7.1 track on two more timelines. Then send it as measured. (Resolve GUI)

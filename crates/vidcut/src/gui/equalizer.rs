@@ -229,6 +229,49 @@ pub(super) fn band_changes(from: &[EqBand; 6], to: &[EqBand; 6]) -> Vec<Value> {
         .collect()
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum CopiedEqualizer {
+    Clip(Equalizer),
+    Track(TrackEqualizer),
+}
+
+impl CopiedEqualizer {
+    pub(super) fn for_clip(&self) -> Equalizer {
+        match self {
+            Self::Clip(eq) => eq.clone(),
+            Self::Track(eq) => equalizer::from_track(eq),
+        }
+    }
+
+    pub(super) fn for_track(&self, base: &TrackEqualizer) -> TrackEqualizer {
+        match self {
+            Self::Track(eq) => eq.clone(),
+            Self::Clip(eq) => equalizer::track::from_clip(eq, base),
+        }
+    }
+}
+
+pub(super) fn full_bands(bands: &[EqBand; 6]) -> Vec<Value> {
+    bands
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            json!({
+                "band": i + 1,
+                "on": b.on,
+                "kind": b.kind,
+                "freq": b.freq,
+                "gain": b.gain,
+                "q": b.q,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn full_clip(eq: &Equalizer) -> Value {
+    json!({ "on": eq.on, "bands": full_bands(&eq.bands) })
+}
+
 fn change(from: &Equalizer, to: &Equalizer) -> Option<Value> {
     let bands = band_changes(&from.bands, &to.bands);
     (from.on != to.on || !bands.is_empty()).then(|| json!({ "on": to.on, "bands": bands }))
@@ -253,43 +296,51 @@ impl Workspace {
             .map_or_else(|| stored.clone(), |d| d.to.clone());
         let mut eq = shown.clone();
         let changed = clips.iter().any(|id| stored_of(id) != equalizer::usual());
+        let has_copy = self.copied_equalizer.is_some();
         let count = clips.len();
         let header = |ui: &mut egui::Ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let reset = ui.add_enabled(changed, egui::Button::new("Reset"));
+                let reset = ui
+                    .add_enabled(changed, egui::Button::new("Reset"))
+                    .clicked();
+                let paste = ui
+                    .add_enabled(has_copy, egui::Button::new("Paste"))
+                    .clicked();
+                let copy = ui.button("Copy").clicked();
                 if count > 1 {
                     ui.label(dim(format!("{count} clips")));
                 }
-                reset.clicked()
+                (copy, paste, reset)
             })
             .inner
         };
         let rate = p.settings.sample_rate;
         let mut held = false;
-        let (flipped, reset) = switched_fold(ui, "Equalizer", Some(shown.on), header, |ui| {
-            ui.add_enabled_ui(eq.on, |ui| {
-                held |= graph(ui, &mut eq, rate, GAIN, GRAPH_DB);
-                egui::Grid::new("inspector-equalizer")
-                    .num_columns(5)
-                    .spacing([6.0, 6.0])
-                    .show(ui, |ui| {
-                        for name in ["Band", "Filter", "Frequency", "Gain", "Q"] {
-                            ui.label(dim(name));
-                        }
-                        ui.end_row();
-                        for (i, band) in eq.bands.iter_mut().enumerate() {
-                            let limits = Limits {
-                                kinds: kinds(i),
-                                gain: GAIN,
-                                q: Q,
-                                takes_q: &equalizer::takes_q,
-                            };
-                            held |= band_row(ui, i, band, &limits);
+        let (flipped, (copy, paste, reset)) =
+            switched_fold(ui, "Equalizer", Some(shown.on), header, |ui| {
+                ui.add_enabled_ui(eq.on, |ui| {
+                    held |= graph(ui, &mut eq, rate, GAIN, GRAPH_DB);
+                    egui::Grid::new("inspector-equalizer")
+                        .num_columns(5)
+                        .spacing([6.0, 6.0])
+                        .show(ui, |ui| {
+                            for name in ["Band", "Filter", "Frequency", "Gain", "Q"] {
+                                ui.label(dim(name));
+                            }
                             ui.end_row();
-                        }
-                    });
+                            for (i, band) in eq.bands.iter_mut().enumerate() {
+                                let limits = Limits {
+                                    kinds: kinds(i),
+                                    gain: GAIN,
+                                    q: Q,
+                                    takes_q: &equalizer::takes_q,
+                                };
+                                held |= band_row(ui, i, band, &limits);
+                                ui.end_row();
+                            }
+                        });
+                });
             });
-        });
         let draft_of = |from: Equalizer, to: Equalizer, since: Option<Instant>| Draft {
             owners: clips.to_vec(),
             from,
@@ -297,7 +348,21 @@ impl Workspace {
             since,
         };
         let now = Some(Instant::now());
-        if reset {
+        if copy {
+            self.copied_equalizer = Some(CopiedEqualizer::Clip(shown));
+            self.timeline.equalizer = draft;
+        } else if paste
+            && let Some(target) = self
+                .copied_equalizer
+                .as_ref()
+                .map(CopiedEqualizer::for_clip)
+        {
+            self.send(
+                "clip.set",
+                json!({ "clips": clips, "equalizer": full_clip(&target) }),
+            );
+            self.timeline.equalizer = Some(draft_of(stored, target, now));
+        } else if reset {
             let ids: Vec<&String> = clips
                 .iter()
                 .filter(|id| stored_of(id) != equalizer::usual())
@@ -324,5 +389,25 @@ impl Workspace {
         } else {
             self.timeline.equalizer = draft;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copied_equalizer_roundtrips_clip_and_track_payloads() {
+        let mut clip_eq = equalizer::first();
+        clip_eq.bands[3].gain = 18.0;
+        let copied = CopiedEqualizer::Clip(clip_eq.clone());
+        assert_eq!(copied.for_clip(), clip_eq);
+        let payload = full_clip(&copied.for_clip());
+        let set: vidcut_core::request::EqualizerSet = serde_json::from_value(payload).unwrap();
+        assert!(equalizer::check(&set).is_ok());
+
+        let tr = copied.for_track(&equalizer::track::first());
+        assert_eq!(tr.bands[3].gain, 18.0);
+        assert_eq!(CopiedEqualizer::Track(tr).for_clip().bands[3].gain, 18.0);
     }
 }
