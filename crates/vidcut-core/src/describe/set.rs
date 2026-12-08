@@ -1125,7 +1125,13 @@ impl Words<'_> {
         s.put("use_proxies", "Proxies", &raw, |x| json!(x.use_proxies));
         let colors = |v: &Value| match v.as_str() {
             Some("auto") => "Auto".to_string(),
+            Some("same_as_timeline") => "Same as Timeline".to_string(),
             Some("sdr") => "SDR".to_string(),
+            Some("p3_d65") => "P3-D65".to_string(),
+            Some("p3_d65_gamma24") => "P3-D65 Gamma 2.4".to_string(),
+            Some("p3_dci") => "P3-DCI".to_string(),
+            Some("p3_d60") => "P3-D60".to_string(),
+            Some("rec2020") => "Rec.2020 SDR".to_string(),
             Some("pq") => "HDR PQ".to_string(),
             Some("hlg") => "HDR HLG".to_string(),
             Some("davinci_wide_gamut") => "DaVinci Wide Gamut".to_string(),
@@ -1133,6 +1139,9 @@ impl Words<'_> {
         };
         s.put("timeline_colors", "Timeline Color Space", &colors, |x| {
             json!(x.timeline_colors)
+        });
+        s.put("output_colors", "Output Color Space", &colors, |x| {
+            json!(x.output_colors)
         });
         s.put("retime", "Retime Process", &retime, |x| json!(x.retime));
         s.put("scaling", "Mismatched Resolution Files", &scaling, |x| {

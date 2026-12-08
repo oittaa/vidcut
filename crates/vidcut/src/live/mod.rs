@@ -5873,6 +5873,7 @@ impl Live {
             lead: 0,
             name: String::new(),
             colors,
+            output_colors: None,
             output_lut: None,
             timeline_grade: None,
             fields: false,

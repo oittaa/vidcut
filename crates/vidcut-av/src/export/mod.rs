@@ -244,7 +244,8 @@ pub fn bypass_plan(
     subs: &Subtitles,
 ) -> Option<BypassNote> {
     let v = settings.video.as_ref().filter(|v| v.bypass_reencode)?;
-    let enc = encode::resolve_video(v, available).ok()?;
+    let mut enc = encode::resolve_video(v, available).ok()?;
+    enc.output_space = plan.output_space(enc.hdr);
     let id = encoder::find_by_name(&enc.name)?.id();
     let timeline = (plan.width, plan.height);
     let sizes = (v.drawn_size(timeline), v.written_size(timeline));
@@ -388,9 +389,10 @@ pub fn output_light(
     let Some(v) = settings.video.as_ref() else {
         return Ok(None);
     };
-    let Ok(enc) = encode::resolve_video(v, available) else {
+    let Ok(mut enc) = encode::resolve_video(v, available) else {
         return Ok(None);
     };
+    enc.output_space = plan.output_space(enc.hdr);
     let timeline = (plan.width, plan.height);
     let sizes = (v.drawn_size(timeline), v.written_size(timeline));
     let mut frames = frames_of(plan, &enc, enc.pixel, sizes, burned(subs), decoder)?
@@ -446,7 +448,7 @@ fn frames_of(
         drawn.0,
         drawn.1,
         pixel,
-        vidcut_core::model::TimelineSpace::from_hdr(enc.hdr),
+        enc.output_space,
     )
     .written_at(written)
     .in_frame((plan.width, plan.height))
@@ -502,11 +504,12 @@ pub fn choose_color(
 ) -> Option<ColorChoice> {
     let v = settings.video.as_ref()?;
     let share = color::picture_share(&plan.video, kind);
-    Some(color::choose(
+    Some(color::choose_output(
         v,
         &share,
         encode::abilities(v, available),
         plan.colors,
+        plan.output_colors,
     ))
 }
 
@@ -1657,7 +1660,7 @@ fn encode(
             let mut opened = None;
             let mut pass_files = None;
             for candidate in encode::video_encoders(v, available) {
-                let enc = match candidate {
+                let mut enc = match candidate {
                     Ok(enc) => enc,
                     Err(e) => {
                         crate::progress::note(Note::Tried(tried(None, &e)));
@@ -1665,6 +1668,7 @@ fn encode(
                         continue;
                     }
                 };
+                enc.output_space = plan.output_space(enc.hdr);
                 let stats = match enc.passes {
                     encode::Passes::TwoRuns { .. } => {
                         let files = PassFiles::new(output)?;
@@ -2365,7 +2369,7 @@ fn open_more(
     let mut failed: Vec<(Option<String>, Error)> = Vec::new();
     let mut opened = None;
     for candidate in encode::video_encoders(v, available) {
-        let enc = match candidate {
+        let mut enc = match candidate {
             Ok(enc) if enc.passes.runs() == 2 => {
                 let e = Error::Invalid("a more output runs in one pass".into());
                 failed.push((Some(enc.name.clone()), e));
@@ -2377,6 +2381,7 @@ fn open_more(
                 continue;
             }
         };
+        enc.output_space = plan.output_space(enc.hdr);
         if let Some((device, frames)) = gpu_output(&enc, w, h)
             && let Ok(o) = encode::open_video(
                 &enc,
@@ -2430,7 +2435,7 @@ fn open_more(
     };
     let out = video::MoreOut {
         pixel,
-        target: vidcut_core::model::TimelineSpace::from_hdr(enc.hdr),
+        target: enc.output_space,
         written: ((w, h) != drawn).then_some((w, h)),
         alpha: v.alpha.then_some(v.alpha_mode),
         handoff,
@@ -2515,7 +2520,7 @@ fn plan_copies(
         Some("the timeline has a grade")
     } else if enc.dynamic.hdr10plus || enc.dynamic.dolby_vision {
         Some("the output gets HDR10+ or Dolby Vision metadata")
-    } else if plan.colors != vidcut_core::model::TimelineSpace::from_hdr(enc.hdr) {
+    } else if plan.colors != enc.output_space {
         Some("the timeline colors are not those of the output")
     } else if drawn != written || written != (plan.width, plan.height) {
         Some("the output size is not the timeline size")
@@ -2535,7 +2540,7 @@ fn plan_copies(
         profile: enc.chosen.profile.as_deref(),
         pixel: enc.pixel,
         size: written,
-        hdr: enc.hdr,
+        colors: enc.output_space,
         alpha: v.alpha.then_some(v.alpha_mode),
     };
     let (copying, refused) = bypass::Copying::new(plan, &out, burned);

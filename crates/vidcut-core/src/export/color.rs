@@ -142,24 +142,37 @@ pub fn choose(
     can: Abilities,
     timeline: TimelineSpace,
 ) -> ColorChoice {
+    choose_output(v, share, can, timeline, None)
+}
+
+pub fn choose_output(
+    v: &VideoSettings,
+    share: &PictureShare,
+    can: Abilities,
+    timeline: TimelineSpace,
+    output: Option<TimelineSpace>,
+) -> ColorChoice {
     let asked_depth = v
         .bit_depth
         .map(|d| (d, "asked for"))
         .or_else(|| fixed_depth(v));
     let codec = codec_name(v.codec);
-    let auto_hdr = match timeline {
-        TimelineSpace::Sdr => None,
+    let target = output.unwrap_or(timeline);
+    let auto_hdr = match target {
         TimelineSpace::Pq => Some(Hdr::Pq),
         TimelineSpace::Hlg => Some(Hdr::Hlg),
         TimelineSpace::DaVinciWideGamut => share.mostly_hdr().then(|| share.transfer()),
+        _ => None,
     };
-    let timeline_part = |t: Hdr| match timeline {
+    let explicit_output = output.is_some();
+    let source_part = |t: Hdr| match target {
         TimelineSpace::DaVinciWideGamut => {
             format!(
                 "the timeline is DaVinci Wide Gamut with mostly HDR ({})",
                 transfer_name(t)
             )
         }
+        _ if explicit_output => format!("the output is HDR ({})", transfer_name(t)),
         _ => format!("the timeline is HDR ({})", transfer_name(t)),
     };
     let (hdr, hdr_why): (Option<Hdr>, String) = match (v.hdr, auto_hdr) {
@@ -168,20 +181,22 @@ pub fn choose(
         (HdrMode::Sdr, _) => (None, "SDR: asked for".into()),
         (HdrMode::Auto, None) => (
             None,
-            match timeline {
+            match target {
                 TimelineSpace::DaVinciWideGamut => "SDR: the timeline is DaVinci Wide Gamut".into(),
-                _ => "SDR: the timeline is SDR".into(),
+                _ if explicit_output => format!("SDR: the output is {}", target.title()),
+                TimelineSpace::Sdr => "SDR: the timeline is SDR".into(),
+                other => format!("SDR: the timeline is {}", other.title()),
             },
         ),
         (HdrMode::Auto, Some(t)) if !carries_hdr(v.codec) => (
             None,
-            format!("SDR: {} but {codec} can't carry HDR", timeline_part(t)),
+            format!("SDR: {} but {codec} can't carry HDR", source_part(t)),
         ),
         (HdrMode::Auto, Some(t)) if asked_depth.is_some_and(|(d, _)| d == 8) => (
             None,
             format!(
                 "SDR: {} but 8 bits are set ({})",
-                timeline_part(t),
+                source_part(t),
                 asked_depth.map_or("", |(_, w)| w)
             ),
         ),
@@ -189,18 +204,19 @@ pub fn choose(
             None,
             format!(
                 "SDR: {} but no 10-bit {codec} encoder works here",
-                timeline_part(t)
+                source_part(t)
             ),
         ),
         (HdrMode::Auto, Some(t)) => (
             Some(t),
-            match timeline {
+            match target {
                 TimelineSpace::DaVinciWideGamut => {
                     format!(
                         "HDR ({}): DaVinci Wide Gamut timeline with mostly HDR",
                         transfer_name(t)
                     )
                 }
+                _ if explicit_output => format!("HDR ({}): as the output", transfer_name(t)),
                 _ => format!("HDR ({}): as the timeline", transfer_name(t)),
             },
         ),
@@ -503,6 +519,48 @@ mod tests {
         assert_eq!(
             (mapped.hdr, mapped.bit_depth, mapped.tone_mapped),
             (HdrMode::Sdr, 8, 100)
+        );
+    }
+
+    #[test]
+    fn explicit_output_color_space_drives_auto_hdr_and_sdr_choice() {
+        let all = Abilities {
+            ten_bit: true,
+            ten_bit_first: true,
+            first: Some("libx265"),
+        };
+        let to_pq = choose_output(
+            &video(VideoCodec::Hevc),
+            &share(&[("sdr", 100)]),
+            all,
+            TimelineSpace::Sdr,
+            Some(TimelineSpace::Pq),
+        );
+        assert_eq!(
+            (to_pq.hdr, to_pq.bit_depth, to_pq.tone_mapped),
+            (HdrMode::Pq, 10, 0)
+        );
+        let to_p3 = choose_output(
+            &video(VideoCodec::Hevc),
+            &share(&[("pq", 100)]),
+            all,
+            TimelineSpace::Pq,
+            Some(TimelineSpace::P3D65),
+        );
+        assert_eq!(
+            (to_p3.hdr, to_p3.bit_depth, to_p3.tone_mapped),
+            (HdrMode::Sdr, 10, 100)
+        );
+        let rec2020 = choose_output(
+            &video(VideoCodec::Hevc),
+            &share(&[("sdr", 100)]),
+            all,
+            TimelineSpace::Rec2020,
+            None,
+        );
+        assert_eq!(
+            (rec2020.hdr, rec2020.bit_depth, rec2020.tone_mapped),
+            (HdrMode::Sdr, 8, 0)
         );
     }
 }

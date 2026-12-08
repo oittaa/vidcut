@@ -671,12 +671,7 @@ fn params(
     {
         bytes.extend([f(row[0]), f(row[1]), f(row[2]), f(0.0)]);
     }
-    let transfer = match colors {
-        TimelineSpace::Sdr => 0,
-        TimelineSpace::Pq => 1,
-        TimelineSpace::Hlg => 2,
-        TimelineSpace::DaVinciWideGamut => 3,
-    };
+    let transfer = super::transfer_of(colors) as u32;
     bytes.extend([
         n(transfer),
         n(LOCUS.len() as u32),

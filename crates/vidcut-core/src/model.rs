@@ -966,6 +966,9 @@ pub struct TimelineSettings {
     /// The timeline color space (decision D50); left out when `auto`.
     #[serde(default, skip_serializing_if = "TimelineColors::is_auto")]
     pub timeline_colors: TimelineColors,
+    /// The output color space; left out when it follows the timeline.
+    #[serde(default, skip_serializing_if = "OutputColors::is_same")]
+    pub output_colors: OutputColors,
     /// How the pictures of its clips go into its frame, for the clips that
     /// follow it; left out at `fit`.
     #[serde(default, skip_serializing_if = "Scaling::is_fit")]
@@ -980,6 +983,7 @@ impl TimelineSettings {
             height: s.height,
             drop_frame: s.drop_frame,
             timeline_colors: s.timeline_colors,
+            output_colors: s.output_colors,
             scaling: s.scaling,
         }
     }
@@ -1166,6 +1170,9 @@ pub struct Settings {
     /// The timeline color space (decision D50); left out when `auto`.
     #[serde(default, skip_serializing_if = "TimelineColors::is_auto")]
     pub timeline_colors: TimelineColors,
+    /// The output color space; left out when it follows the timeline.
+    #[serde(default, skip_serializing_if = "OutputColors::is_same")]
+    pub output_colors: OutputColors,
     /// How the pictures of clips go into the frame of each timeline that
     /// uses the project's settings, for the clips that follow it; left out
     /// at `fit`.
@@ -1302,6 +1309,7 @@ impl Default for Settings {
             use_proxies: false,
             fillers: BTreeMap::new(),
             timeline_colors: TimelineColors::Auto,
+            output_colors: OutputColors::SameAsTimeline,
             scaling: Scaling::Fit,
             retime: ProjectRetime::Auto,
             upscaler: ProjectUpscaler::Auto,
@@ -2368,6 +2376,16 @@ pub enum TimelineColors {
     Auto,
     /// SDR in BT.709: HDR pictures are tone-mapped.
     Sdr,
+    /// P3 primaries with D65 white and gamma 2.6.
+    P3D65,
+    /// P3 primaries with D65 white and gamma 2.4.
+    P3D65Gamma24,
+    /// P3 primaries with DCI white and gamma 2.6.
+    P3Dci,
+    /// P3 primaries with D60 white and gamma 2.6.
+    P3D60,
+    /// SDR in Rec.2020 with gamma 2.4.
+    Rec2020,
     /// HDR in BT.2100 PQ.
     Pq,
     /// HDR in BT.2100 HLG.
@@ -2383,6 +2401,59 @@ impl TimelineColors {
     }
 }
 
+/// The output color space of exports. When left at `same_as_timeline`, each
+/// export targets the timeline color space.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputColors {
+    /// Match the timeline color space.
+    #[default]
+    SameAsTimeline,
+    /// SDR in BT.709.
+    Sdr,
+    /// P3 primaries with D65 white and gamma 2.6.
+    P3D65,
+    /// P3 primaries with D65 white and gamma 2.4.
+    P3D65Gamma24,
+    /// P3 primaries with DCI white and gamma 2.6.
+    P3Dci,
+    /// P3 primaries with D60 white and gamma 2.6.
+    P3D60,
+    /// SDR in Rec.2020 with gamma 2.4.
+    Rec2020,
+    /// HDR in BT.2100 PQ.
+    Pq,
+    /// HDR in BT.2100 HLG.
+    Hlg,
+}
+
+impl OutputColors {
+    pub fn is_same(&self) -> bool {
+        *self == Self::SameAsTimeline
+    }
+
+    pub fn space(self) -> Option<TimelineSpace> {
+        match self {
+            Self::SameAsTimeline => None,
+            Self::Sdr => Some(TimelineSpace::Sdr),
+            Self::P3D65 => Some(TimelineSpace::P3D65),
+            Self::P3D65Gamma24 => Some(TimelineSpace::P3D65Gamma24),
+            Self::P3Dci => Some(TimelineSpace::P3Dci),
+            Self::P3D60 => Some(TimelineSpace::P3D60),
+            Self::Rec2020 => Some(TimelineSpace::Rec2020),
+            Self::Pq => Some(TimelineSpace::Pq),
+            Self::Hlg => Some(TimelineSpace::Hlg),
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self.space() {
+            None => "Same as Timeline",
+            Some(space) => space.title(),
+        }
+    }
+}
+
 /// A resolved timeline color space: the space every mix, grade and effect
 /// works in (decision D50).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -2391,6 +2462,16 @@ pub enum TimelineSpace {
     /// SDR in BT.709.
     #[default]
     Sdr,
+    /// P3 primaries with D65 white and gamma 2.6.
+    P3D65,
+    /// P3 primaries with D65 white and gamma 2.4.
+    P3D65Gamma24,
+    /// P3 primaries with DCI white and gamma 2.6.
+    P3Dci,
+    /// P3 primaries with D60 white and gamma 2.6.
+    P3D60,
+    /// SDR in Rec.2020 with gamma 2.4.
+    Rec2020,
     /// HDR in BT.2100 PQ.
     Pq,
     /// HDR in BT.2100 HLG.
@@ -2405,19 +2486,39 @@ impl TimelineSpace {
         *self == Self::Sdr
     }
 
+    pub fn is_sdr_range(self) -> bool {
+        matches!(
+            self,
+            Self::Sdr
+                | Self::P3D65
+                | Self::P3D65Gamma24
+                | Self::P3Dci
+                | Self::P3D60
+                | Self::Rec2020
+        )
+    }
+
+    pub fn gamma(self) -> Option<f64> {
+        match self {
+            Self::Sdr | Self::P3D65Gamma24 | Self::Rec2020 => Some(2.4),
+            Self::P3D65 | Self::P3Dci | Self::P3D60 => Some(2.6),
+            Self::Pq | Self::Hlg | Self::DaVinciWideGamut => None,
+        }
+    }
+
     pub fn is_wide(self) -> bool {
         self == Self::DaVinciWideGamut
     }
 
     pub fn preserves_hdr(self) -> bool {
-        !self.is_sdr()
+        matches!(self, Self::Pq | Self::Hlg | Self::DaVinciWideGamut)
     }
 
     pub fn hdr(self) -> Option<Hdr> {
         match self {
             Self::Pq => Some(Hdr::Pq),
             Self::Hlg => Some(Hdr::Hlg),
-            Self::Sdr | Self::DaVinciWideGamut => None,
+            _ => None,
         }
     }
 
@@ -2432,6 +2533,11 @@ impl TimelineSpace {
     pub fn name(self) -> &'static str {
         match self {
             Self::Sdr => "sdr",
+            Self::P3D65 => "p3_d65",
+            Self::P3D65Gamma24 => "p3_d65_gamma24",
+            Self::P3Dci => "p3_dci",
+            Self::P3D60 => "p3_d60",
+            Self::Rec2020 => "rec2020",
             Self::Pq => "pq",
             Self::Hlg => "hlg",
             Self::DaVinciWideGamut => "davinci_wide_gamut",
@@ -2441,6 +2547,11 @@ impl TimelineSpace {
     pub fn title(self) -> &'static str {
         match self {
             Self::Sdr => "SDR",
+            Self::P3D65 => "P3-D65",
+            Self::P3D65Gamma24 => "P3-D65 Gamma 2.4",
+            Self::P3Dci => "P3-DCI",
+            Self::P3D60 => "P3-D60",
+            Self::Rec2020 => "Rec.2020 SDR",
             Self::Pq => "HDR PQ",
             Self::Hlg => "HDR HLG",
             Self::DaVinciWideGamut => "DaVinci Wide Gamut",
@@ -16297,6 +16408,7 @@ impl Project {
             height: f.height,
             drop_frame: f.drop_frame,
             timeline_colors: f.timeline_colors,
+            output_colors: f.output_colors,
             scaling: f.scaling,
             ..self.settings.clone()
         }
@@ -16416,6 +16528,10 @@ impl Project {
 
     pub fn timeline_colors(&self) -> TimelineColors {
         self.format().timeline_colors
+    }
+
+    pub fn output_colors(&self) -> OutputColors {
+        self.format().output_colors
     }
 
     pub fn scaling(&self) -> Scaling {

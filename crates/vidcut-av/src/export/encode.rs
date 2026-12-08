@@ -15,6 +15,7 @@ pub struct VideoEncoder {
     pub device: Option<String>,
     pub options: Vec<(String, String)>,
     pub hdr: Option<vidcut_core::model::Hdr>,
+    pub output_space: vidcut_core::model::TimelineSpace,
     pub passes: Passes,
     pub metadata: crate::hdr::Static,
     pub dynamic: crate::hdr::Dynamic,
@@ -486,6 +487,7 @@ fn video_encoder(
         device: status.device.clone(),
         options,
         hdr: v.hdr.transfer(),
+        output_space: vidcut_core::model::TimelineSpace::from_hdr(v.hdr.transfer()),
         passes,
         metadata,
         dynamic,
@@ -819,6 +821,7 @@ fn cpu_video(v: &VideoSettings, ten: bool) -> Result<VideoEncoder> {
         device: None,
         options,
         hdr: v.hdr.transfer(),
+        output_space: vidcut_core::model::TimelineSpace::from_hdr(v.hdr.transfer()),
         passes: passes(v, name, ffmpeg::codec::version())?,
         metadata,
         dynamic,
@@ -1110,7 +1113,7 @@ pub(crate) fn open_video(
     if let Some(r) = rate {
         ctx.set_frame_rate(Some(r));
     }
-    crate::color::tag(unsafe { ctx.as_mut_ptr() }, enc.hdr);
+    crate::color::tag(unsafe { ctx.as_mut_ptr() }, enc.output_space);
     // SAFETY: a plain field of the context made above.
     unsafe {
         (*ctx.as_mut_ptr()).chroma_sample_location = crate::color::chroma_location(enc.pixel)
@@ -1341,6 +1344,7 @@ fn try_gpu(
         device: device.map(String::from),
         options: Vec::new(),
         hdr: None,
+        output_space: vidcut_core::model::TimelineSpace::Sdr,
         passes: Passes::One,
         metadata: Default::default(),
         dynamic: Default::default(),
@@ -1623,6 +1627,7 @@ mod tests {
             device: None,
             options: vec![("preset".into(), "medium".into())],
             hdr: None,
+            output_space: vidcut_core::model::TimelineSpace::Sdr,
             passes: Passes::One,
             metadata: Default::default(),
             dynamic: Default::default(),

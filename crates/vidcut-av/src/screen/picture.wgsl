@@ -259,23 +259,36 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
     return decode(c, p.flags.x, p.matrix.w);
 }
 
-fn encode(c_in: vec3<f32>, transfer: u32) -> vec3<f32> {
+fn encode_nits(c_in: vec3<f32>, transfer: u32, nits: f32) -> vec3<f32> {
+    if transfer == 0u || transfer == 5u {
+        return signed_pow3(c_in, 1.0 / 2.4);
+    }
+    if transfer == 4u {
+        return signed_pow3(c_in, 1.0 / 2.6);
+    }
     if transfer == 3u {
         return di_encode(c_in);
     }
     let c = max(c_in, vec3<f32>(0.0));
     if transfer == 1u {
-        let y = pow(c * (203.0 / 10000.0), vec3<f32>(0.1593017578125));
+        let y = pow(c * (nits / 10000.0), vec3<f32>(0.1593017578125));
         return pow((vec3<f32>(0.8359375) + 18.8515625 * y) / (vec3<f32>(1.0) + 18.6875 * y), vec3<f32>(78.84375));
     }
-    return hlg_signal(pow(c * (203.0 / 1000.0), vec3<f32>(1.0 / 1.2)));
+    return hlg_signal(pow(c * (nits / 1000.0), vec3<f32>(1.0 / 1.2)));
+}
+
+fn encode(c_in: vec3<f32>, transfer: u32) -> vec3<f32> {
+    return encode_nits(c_in, transfer, 203.0);
+}
+
+fn tone_mapped_linear(c_in: vec3<f32>, tone: vec4<f32>) -> vec3<f32> {
+    let sig = max(max(max(c_in.r, c_in.g), c_in.b), 1e-6);
+    let mapped = select(tone.y * (sig + tone.z) / (sig + tone.w), sig, sig <= tone.x);
+    return c_in * (mapped / sig);
 }
 
 fn tone_mapped(c_in: vec3<f32>, tone: vec4<f32>) -> vec3<f32> {
-    let sig = max(max(max(c_in.r, c_in.g), c_in.b), 1e-6);
-    let mapped = select(tone.y * (sig + tone.z) / (sig + tone.w), sig, sig <= tone.x);
-    let c = c_in * (mapped / sig);
-    return pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4));
+    return pow(max(tone_mapped_linear(c_in, tone), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4));
 }
 
 fn coded(s: vec3<f32>) -> vec3<f32> {
@@ -322,27 +335,27 @@ fn in_codes(c: vec3<f32>) -> vec3<f32> {
 
 fn rgb(s: vec3<f32>) -> vec3<f32> {
     var c = coded(s);
-    if p.per.z == 3u && p.flags.x == 3u {
+    if p.gamut1.w > 0.5 {
         return c;
     }
-    if p.per.z != 0u {
-        if p.flags.x != 0u {
-            c = to_linear(c);
-        } else {
-            c = pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.4));
+    let src = p.flags.x;
+    let dst = p.per.z;
+    c = to_linear(c);
+    c = vec3<f32>(dot(p.gamut0.xyz, c), dot(p.gamut1.xyz, c), dot(p.gamut2.xyz, c));
+    let src_hdr = src == 1u || src == 2u || src == 3u;
+    let dst_sdr = dst == 0u || dst == 4u || dst == 5u;
+    if dst_sdr {
+        if src_hdr {
+            c = tone_mapped_linear(c, p.tone);
+            let g = select(1.0 / 2.4, 1.0 / 2.6, dst == 4u);
+            return pow(max(c, vec3<f32>(0.0)), vec3<f32>(g));
         }
-        c = vec3<f32>(dot(p.gamut0.xyz, c), dot(p.gamut1.xyz, c), dot(p.gamut2.xyz, c));
-        if p.per.z == 3u {
-            return encode(c, 3u);
-        }
-        return clamp(encode(c, p.per.z), vec3<f32>(0.0), vec3<f32>(1.0));
+        return encode(c, dst);
     }
-    if p.flags.x != 0u {
-        c = to_linear(c);
-        c = vec3<f32>(dot(p.gamut0.xyz, c), dot(p.gamut1.xyz, c), dot(p.gamut2.xyz, c));
-        c = tone_mapped(c, p.tone);
+    if dst == 3u {
+        return encode(c, 3u);
     }
-    return c;
+    return clamp(encode(c, dst), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 fn cut(a: vec4<f32>, b: vec4<f32>, s: vec4<f32>, px: vec2<f32>, outset: f32) -> vec3<f32> {
@@ -1341,10 +1354,10 @@ fn fs_title(in: Out) -> @location(0) vec4<f32> {
     return shown * m.w;
 }
 
-fn widened(rgb: vec3<f32>, transfer: u32) -> vec3<f32> {
+fn widened(rgb: vec3<f32>, space: u32) -> vec3<f32> {
     let s = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     let lin = select(pow((s + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), s / 12.92, s <= vec3<f32>(0.04045));
-    if transfer == 3u {
+    if space == 3u {
         let wide = vec3<f32>(
             dot(vec3<f32>(0.56276746, 0.32351659, 0.11371596), lin),
             dot(vec3<f32>(0.07775464, 0.74957735, 0.17266802), lin),
@@ -1352,12 +1365,40 @@ fn widened(rgb: vec3<f32>, transfer: u32) -> vec3<f32> {
         );
         return encode(wide, 3u);
     }
+    if space == 4u || space == 5u {
+        let wide = vec3<f32>(
+            dot(vec3<f32>(0.82246197, 0.17753803, 0.0), lin),
+            dot(vec3<f32>(0.03319420, 0.96680580, 0.0), lin),
+            dot(vec3<f32>(0.01708263, 0.07239744, 0.91051993), lin),
+        );
+        let g = select(1.0 / 2.4, 1.0 / 2.6, space == 4u);
+        return clamp(signed_pow3(wide, g), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if space == 6u {
+        let wide = vec3<f32>(
+            dot(vec3<f32>(0.87590534, 0.12206976, 0.00202490), lin),
+            dot(vec3<f32>(0.03533194, 0.96454159, 0.00012647), lin),
+            dot(vec3<f32>(0.01638207, 0.06376677, 0.91985116), lin),
+        );
+        return clamp(signed_pow3(wide, 1.0 / 2.6), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if space == 7u {
+        let wide = vec3<f32>(
+            dot(vec3<f32>(0.80641020, 0.19193683, 0.00165297), lin),
+            dot(vec3<f32>(0.03252790, 0.96745405, 0.00001804), lin),
+            dot(vec3<f32>(0.01670718, 0.06863964, 0.91465318), lin),
+        );
+        return clamp(signed_pow3(wide, 1.0 / 2.6), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
     let wide = vec3<f32>(
-        dot(vec3<f32>(0.6274, 0.3293, 0.0433), lin),
-        dot(vec3<f32>(0.0691, 0.9195, 0.0114), lin),
-        dot(vec3<f32>(0.0164, 0.0880, 0.8956), lin),
+        dot(vec3<f32>(0.62740389, 0.32928304, 0.04331307), lin),
+        dot(vec3<f32>(0.06909729, 0.91954040, 0.01136232), lin),
+        dot(vec3<f32>(0.01639144, 0.08801331, 0.89559525), lin),
     );
-    return clamp(encode(wide, transfer), vec3<f32>(0.0), vec3<f32>(1.0));
+    if space == 8u {
+        return clamp(signed_pow3(wide, 1.0 / 2.4), vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    return clamp(encode(wide, space), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 struct Motion {
@@ -1537,6 +1578,10 @@ fn fs_screen(in: Out) -> @location(0) vec4<f32> {
     }
     var c = decode(code, transfer, screen.mode.y);
     c = vec3<f32>(dot(screen.gamut0.xyz, c), dot(screen.gamut1.xyz, c), dot(screen.gamut2.xyz, c));
+    if transfer == 4u || transfer == 5u {
+        let out = pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4));
+        return vec4<f32>(clamp(out, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    }
     return vec4<f32>(clamp(tone_mapped(c, screen.tone), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }
 
@@ -1557,26 +1602,26 @@ struct Encoding {
 fn encoded_rgb(code: vec3<f32>) -> vec3<f32> {
     let coded = encoding.how.x;
     let wanted = encoding.how.y;
-    if coded == wanted && encoding.plane.x >= 7u {
-        return code;
+    let same = encoding.alpha.y != 0u;
+    let is_float = encoding.plane.x >= 7u;
+    if same {
+        return select(clamp(code, vec3<f32>(0.0), vec3<f32>(1.0)), code, is_float);
     }
-    if coded == wanted {
-        return clamp(code, vec3<f32>(0.0), vec3<f32>(1.0));
-    }
-    var c: vec3<f32>;
-    if coded == 0u {
-        c = pow(max(code, vec3<f32>(0.0)), vec3<f32>(2.4));
-    } else {
-        c = decode(code, coded, encoding.matrix.z);
-    }
+    var c = decode(code, coded, encoding.matrix.z);
     c = vec3<f32>(dot(encoding.gamut0.xyz, c), dot(encoding.gamut1.xyz, c), dot(encoding.gamut2.xyz, c));
-    if wanted == 0u {
-        return clamp(tone_mapped(c, encoding.tone), vec3<f32>(0.0), vec3<f32>(1.0));
+    let from_hdr = coded == 1u || coded == 2u || coded == 3u;
+    let to_sdr = wanted == 0u || wanted == 4u || wanted == 5u;
+    var out: vec3<f32>;
+    if to_sdr && from_hdr {
+        let g = select(1.0 / 2.4, 1.0 / 2.6, wanted == 4u);
+        out = pow(max(tone_mapped_linear(c, encoding.tone), vec3<f32>(0.0)), vec3<f32>(g));
+    } else {
+        out = encode_nits(c, wanted, encoding.matrix.w);
     }
-    if wanted == 3u {
-        return encode(c, 3u);
+    if is_float || wanted == 3u {
+        return out;
     }
-    return clamp(encode(c, wanted), vec3<f32>(0.0), vec3<f32>(1.0));
+    return clamp(out, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 fn drawn_at(x: i32, y: i32) -> vec4<f32> {

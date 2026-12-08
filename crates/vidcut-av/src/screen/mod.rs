@@ -1150,12 +1150,28 @@ impl Below {
     }
 }
 
-fn transfer_of(colors: TimelineSpace) -> f64 {
+pub(super) fn transfer_of(colors: TimelineSpace) -> f64 {
     match colors {
         TimelineSpace::Sdr => 0.0,
         TimelineSpace::Pq => 1.0,
         TimelineSpace::Hlg => 2.0,
         TimelineSpace::DaVinciWideGamut => 3.0,
+        TimelineSpace::P3D65 | TimelineSpace::P3Dci | TimelineSpace::P3D60 => 4.0,
+        TimelineSpace::P3D65Gamma24 | TimelineSpace::Rec2020 => 5.0,
+    }
+}
+
+fn space_code(colors: TimelineSpace) -> f64 {
+    match colors {
+        TimelineSpace::Sdr => 0.0,
+        TimelineSpace::Pq => 1.0,
+        TimelineSpace::Hlg => 2.0,
+        TimelineSpace::DaVinciWideGamut => 3.0,
+        TimelineSpace::P3D65 => 4.0,
+        TimelineSpace::P3D65Gamma24 => 5.0,
+        TimelineSpace::P3Dci => 6.0,
+        TimelineSpace::P3D60 => 7.0,
+        TimelineSpace::Rec2020 => 8.0,
     }
 }
 
@@ -1320,7 +1336,7 @@ fn motion_bytes(m: &Moving, size: (u32, u32), colors: TimelineSpace) -> Vec<u8> 
         band,
         [edge[0], edge[1], facing[0], facing[1]],
         [blur[0], blur[1], blur[2], border],
-        [r, g, b, transfer_of(colors)],
+        [r, g, b, space_code(colors)],
         wipe,
     ];
     let flags = [upper_in, feather, mixes_blur, still].map(u32::from);
@@ -5192,8 +5208,8 @@ fn level_floats(level: Option<&Level>) -> Vec<f64> {
 
 fn lettering_of(map: [f64; 8], keep: [f64; 4], alpha: f64, colors: TimelineSpace) -> Vec<u8> {
     let [a, b, e, c, d, f, g, h] = map;
-    let transfer = transfer_of(colors);
-    let mut floats = vec![a, b, e, alpha, c, d, f, 0.0, g, h, transfer, 0.0];
+    let space = space_code(colors);
+    let mut floats = vec![a, b, e, alpha, c, d, f, 0.0, g, h, space, 0.0];
     floats.extend(keep);
     floats
         .into_iter()
@@ -5379,14 +5395,27 @@ fn params_of(
     let c_off = 128.0 * unit;
     let range = [y_off / code, code / y_span, c_off / code, code / c_span];
     let kg = 1.0 - colors.kr - colors.kb;
+    let src_space = crate::color::Source::of(picture.frame()).timeline_space();
+    let same = src_space == timeline;
     let hdr = if colors.wide_gamut {
         3u32
-    } else {
-        match colors.hdr {
-            None => 0u32,
-            Some(Hdr::Pq) => 1,
-            Some(Hdr::Hlg) => 2,
+    } else if let Some(h) = colors.hdr {
+        match h {
+            Hdr::Pq => 1,
+            Hdr::Hlg => 2,
         }
+    } else if colors.gamma26 {
+        4u32
+    } else if matches!(
+        colors.primaries,
+        crate::color::Primaries::P3D65
+            | crate::color::Primaries::P3Dci
+            | crate::color::Primaries::P3D60
+            | crate::color::Primaries::Bt2020
+    ) {
+        5u32
+    } else {
+        0u32
     };
     let g = crate::color::to_timeline(picture.colors(), timeline);
     let floats: [[f64; 4]; 8] = [
@@ -5396,7 +5425,7 @@ fn params_of(
         [colors.kr, colors.kb, kg, colors.linear_scale],
         colors.tone,
         [g[0][0], g[0][1], g[0][2], max / code],
-        [g[1][0], g[1][1], g[1][2], 0.0],
+        [g[1][0], g[1][1], g[1][2], f64::from(u8::from(same))],
         [g[2][0], g[2][1], g[2][2], 0.0],
     ];
     let mut out = Vec::with_capacity(PARAMS);
@@ -5809,7 +5838,7 @@ mod tests {
         ));
     }
 
-    fn offscreen_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    pub(super) fn offscreen_test_lock() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }

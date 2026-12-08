@@ -91,6 +91,8 @@ pub fn hdr_of_transfer(trc: ffi::AVColorTransferCharacteristic) -> Option<Hdr> {
 pub(crate) struct Source {
     pub hdr: Option<Hdr>,
     pub wide_gamut: bool,
+    pub primaries: Primaries,
+    pub gamma26: bool,
     matrix: Matrix,
     full_range: bool,
     rgb: bool,
@@ -109,6 +111,8 @@ pub struct Colors {
     pub full_range: bool,
     pub hdr: Option<Hdr>,
     pub wide_gamut: bool,
+    pub primaries: Primaries,
+    pub gamma26: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -118,6 +122,8 @@ pub struct ShaderColors {
     pub full_range: bool,
     pub hdr: Option<Hdr>,
     pub wide_gamut: bool,
+    pub primaries: Primaries,
+    pub gamma26: bool,
     pub linear_scale: f64,
     pub gamut: [[f64; 3]; 3],
     pub tone: [f64; 4],
@@ -131,12 +137,15 @@ pub fn shader_colors(colors: Colors) -> ShaderColors {
     };
     let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     let (scale, a, b) = mobius();
+    let src = source_primaries(colors);
     ShaderColors {
         kr,
         kb,
         full_range: colors.full_range,
         hdr: colors.hdr,
         wide_gamut: colors.wide_gamut,
+        primaries: src,
+        gamma26: colors.gamma26,
         linear_scale: if colors.wide_gamut {
             1.0
         } else {
@@ -150,22 +159,35 @@ pub fn shader_colors(colors: Colors) -> ShaderColors {
             gamut(Primaries::DaVinciWideGamut, Primaries::Bt709)
         } else if colors.hdr.is_some() {
             gamut(Primaries::Bt2020, Primaries::Bt709)
-        } else {
+        } else if matches!(src, Primaries::Bt709 | Primaries::Smpte170m) {
             identity
+        } else {
+            gamut(src, Primaries::Bt709)
         },
         tone: [KNEE, scale, a, b],
     }
 }
 
+pub fn timeline_matrix(space: TimelineSpace) -> Matrix {
+    match space {
+        TimelineSpace::Rec2020 | TimelineSpace::Pq | TimelineSpace::Hlg => Matrix::Bt2020,
+        TimelineSpace::Sdr
+        | TimelineSpace::P3D65
+        | TimelineSpace::P3D65Gamma24
+        | TimelineSpace::P3Dci
+        | TimelineSpace::P3D60
+        | TimelineSpace::DaVinciWideGamut => Matrix::Bt709,
+    }
+}
+
 pub fn timeline_shader(space: TimelineSpace) -> ShaderColors {
     shader_colors(Colors {
-        matrix: match space {
-            TimelineSpace::Pq | TimelineSpace::Hlg => Matrix::Bt2020,
-            TimelineSpace::Sdr | TimelineSpace::DaVinciWideGamut => Matrix::Bt709,
-        },
+        matrix: timeline_matrix(space),
         full_range: false,
         hdr: space.hdr(),
         wide_gamut: space.is_wide(),
+        primaries: timeline(space),
+        gamma26: space.gamma() == Some(2.6),
     })
 }
 
@@ -173,11 +195,10 @@ fn source_primaries(colors: Colors) -> Primaries {
     if colors.wide_gamut {
         return Primaries::DaVinciWideGamut;
     }
-    match (colors.hdr, colors.matrix) {
-        (Some(_), _) | (None, Matrix::Bt2020) => Primaries::Bt2020,
-        (None, Matrix::Bt709) => Primaries::Bt709,
-        (None, Matrix::Bt601) => Primaries::Smpte170m,
+    if colors.hdr.is_some() {
+        return Primaries::Bt2020;
     }
+    colors.primaries
 }
 
 pub fn to_bt2020(colors: Colors) -> [[f64; 3]; 3] {
@@ -198,6 +219,8 @@ pub fn colors_of(f: &frame::Video) -> Colors {
         full_range: s.full_range,
         hdr: s.hdr,
         wide_gamut: s.wide_gamut,
+        primaries: s.primaries,
+        gamma26: s.gamma26,
     }
 }
 
@@ -218,6 +241,8 @@ pub(crate) fn pq_light(f: &frame::Video) -> PqLight {
         full_range: s.full_range,
         hdr: s.hdr,
         wide_gamut: s.wide_gamut,
+        primaries: s.primaries,
+        gamma26: s.gamma26,
     });
     PqLight {
         kr: sc.kr,
@@ -259,21 +284,51 @@ pub(crate) struct Tags {
 }
 
 impl Tags {
-    pub(crate) fn output(hdr: Option<Hdr>) -> Self {
+    pub(crate) fn for_space(space: TimelineSpace) -> Self {
         use ffi::AVColorPrimaries as P;
         use ffi::AVColorSpace as S;
         use ffi::AVColorTransferCharacteristic as T;
-        let (matrix, primaries, transfer) = match hdr {
-            None => (S::AVCOL_SPC_BT709, P::AVCOL_PRI_BT709, T::AVCOL_TRC_BT709),
-            Some(Hdr::Pq) => (
+        let (matrix, primaries, transfer) = match space {
+            TimelineSpace::Sdr => (S::AVCOL_SPC_BT709, P::AVCOL_PRI_BT709, T::AVCOL_TRC_BT709),
+            TimelineSpace::P3D65 => (
+                S::AVCOL_SPC_BT709,
+                P::AVCOL_PRI_SMPTE432,
+                T::AVCOL_TRC_SMPTE428,
+            ),
+            TimelineSpace::P3D65Gamma24 => (
+                S::AVCOL_SPC_BT709,
+                P::AVCOL_PRI_SMPTE432,
+                T::AVCOL_TRC_UNSPECIFIED,
+            ),
+            TimelineSpace::P3Dci => (
+                S::AVCOL_SPC_BT709,
+                P::AVCOL_PRI_SMPTE431,
+                T::AVCOL_TRC_SMPTE428,
+            ),
+            TimelineSpace::P3D60 => (
+                S::AVCOL_SPC_BT709,
+                P::AVCOL_PRI_UNSPECIFIED,
+                T::AVCOL_TRC_SMPTE428,
+            ),
+            TimelineSpace::Rec2020 => (
+                S::AVCOL_SPC_BT2020_NCL,
+                P::AVCOL_PRI_BT2020,
+                T::AVCOL_TRC_UNSPECIFIED,
+            ),
+            TimelineSpace::Pq => (
                 S::AVCOL_SPC_BT2020_NCL,
                 P::AVCOL_PRI_BT2020,
                 T::AVCOL_TRC_SMPTE2084,
             ),
-            Some(Hdr::Hlg) => (
+            TimelineSpace::Hlg => (
                 S::AVCOL_SPC_BT2020_NCL,
                 P::AVCOL_PRI_BT2020,
                 T::AVCOL_TRC_ARIB_STD_B67,
+            ),
+            TimelineSpace::DaVinciWideGamut => (
+                S::AVCOL_SPC_BT709,
+                P::AVCOL_PRI_UNSPECIFIED,
+                T::AVCOL_TRC_UNSPECIFIED,
             ),
         };
         Self {
@@ -320,7 +375,7 @@ pub(crate) fn default_site(f: &mut frame::Video, codec: crate::ffmpeg::codec::Id
 
 pub(crate) fn tag_frame(f: &mut frame::Video, space: TimelineSpace) {
     let chroma = chroma_location(crate::hw::sw_format(f));
-    let tags = Tags::output(space.hdr());
+    let tags = Tags::for_space(space);
     let range = match f.format() {
         format::Pixel::RGB24 | format::Pixel::RGBA => ffi::AVColorRange::AVCOL_RANGE_JPEG,
         _ => tags.range,
@@ -338,9 +393,12 @@ pub(crate) fn tag_frame(f: &mut frame::Video, space: TimelineSpace) {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Primaries {
+pub enum Primaries {
     Bt709,
     Smpte170m,
+    P3D65,
+    P3Dci,
+    P3D60,
     Bt2020,
     DaVinciWideGamut,
 }
@@ -350,21 +408,19 @@ impl Primaries {
         if src.wide_gamut {
             return Self::DaVinciWideGamut;
         }
-        match src.primaries() {
-            "2020" => Self::Bt2020,
-            "170m" => Self::Smpte170m,
-            _ => Self::Bt709,
-        }
+        src.primaries
     }
 
     fn xy(self) -> ([Xy; 3], Xy) {
-        let p = match self {
-            Self::Bt709 => color_spaces::BT709,
-            Self::Smpte170m => color_spaces::SMPTE170M,
-            Self::Bt2020 => color_spaces::BT2020,
-            Self::DaVinciWideGamut => color_spaces::DAVINCI_WIDE_GAMUT,
-        };
-        (p, color_spaces::D65)
+        match self {
+            Self::Bt709 => (color_spaces::BT709, color_spaces::D65),
+            Self::Smpte170m => (color_spaces::SMPTE170M, color_spaces::D65),
+            Self::P3D65 => (color_spaces::P3, color_spaces::D65),
+            Self::P3Dci => (color_spaces::P3, color_spaces::DCI_WHITE),
+            Self::P3D60 => (color_spaces::P3, color_spaces::D60_WHITE),
+            Self::Bt2020 => (color_spaces::BT2020, color_spaces::D65),
+            Self::DaVinciWideGamut => (color_spaces::DAVINCI_WIDE_GAMUT, color_spaces::D65),
+        }
     }
 
     fn to_xyz(self) -> [[f64; 3]; 3] {
@@ -376,7 +432,10 @@ impl Primaries {
 fn timeline(space: TimelineSpace) -> Primaries {
     match space {
         TimelineSpace::Sdr => Primaries::Bt709,
-        TimelineSpace::Pq | TimelineSpace::Hlg => Primaries::Bt2020,
+        TimelineSpace::P3D65 | TimelineSpace::P3D65Gamma24 => Primaries::P3D65,
+        TimelineSpace::P3Dci => Primaries::P3Dci,
+        TimelineSpace::P3D60 => Primaries::P3D60,
+        TimelineSpace::Rec2020 | TimelineSpace::Pq | TimelineSpace::Hlg => Primaries::Bt2020,
         TimelineSpace::DaVinciWideGamut => Primaries::DaVinciWideGamut,
     }
 }
@@ -394,7 +453,8 @@ pub fn output_gamut(from: TimelineSpace, to: TimelineSpace) -> [[f64; 3]; 3] {
 }
 
 fn gamut(from: Primaries, to: Primaries) -> [[f64; 3]; 3] {
-    color_spaces::between(from.xy(), to.xy())
+    let (a, b) = (from.xy(), to.xy());
+    color_spaces::adapted(a, b, [a.1, b.1])
 }
 
 fn mobius() -> (f64, f64, f64) {
@@ -415,11 +475,20 @@ impl Source {
     pub(crate) fn of(f: &frame::Video) -> Self {
         let raw = unsafe { &*f.as_ptr() };
         let mut s = Self::tagged(
-            (raw.colorspace, raw.color_trc, raw.color_range),
+            (
+                raw.color_primaries,
+                raw.colorspace,
+                raw.color_trc,
+                raw.color_range,
+            ),
             f.format(),
             (f.width(), f.height()),
         );
         s.wide_gamut = is_wide_gamut(f);
+        if s.wide_gamut {
+            s.primaries = Primaries::DaVinciWideGamut;
+            s.gamma26 = false;
+        }
         s
     }
 
@@ -427,14 +496,15 @@ impl Source {
         let pixel =
             crate::buffers::pixel_format(p.format).map_or(format::Pixel::None, format::Pixel::from);
         Self::tagged(
-            (p.color_space, p.color_trc, p.color_range),
+            (p.color_primaries, p.color_space, p.color_trc, p.color_range),
             pixel,
             (p.width.max(0) as u32, p.height.max(0) as u32),
         )
     }
 
     fn tagged(
-        (space, transfer, range): (
+        (primaries_tag, space, transfer, range): (
+            ffi::AVColorPrimaries,
             ffi::AVColorSpace,
             ffi::AVColorTransferCharacteristic,
             ffi::AVColorRange,
@@ -442,9 +512,12 @@ impl Source {
         pixel: format::Pixel,
         (width, height): (u32, u32),
     ) -> Self {
+        use ffi::AVColorPrimaries as P;
         use ffi::AVColorSpace as S;
-        use format::Pixel as P;
+        use ffi::AVColorTransferCharacteristic as T;
+        use format::Pixel as Px;
         let hdr = hdr_of_transfer(transfer);
+        let gamma26 = transfer == T::AVCOL_TRC_SMPTE428;
         let matrix = match space {
             S::AVCOL_SPC_BT709 => Matrix::Bt709,
             S::AVCOL_SPC_BT470BG | S::AVCOL_SPC_SMPTE170M | S::AVCOL_SPC_FCC => Matrix::Bt601,
@@ -453,12 +526,29 @@ impl Source {
             _ if is_deep_rgb(pixel) => Matrix::Bt709,
             _ => untagged_matrix(width, height),
         };
+        let primaries = match primaries_tag {
+            P::AVCOL_PRI_BT709 => Primaries::Bt709,
+            P::AVCOL_PRI_SMPTE170M | P::AVCOL_PRI_BT470BG | P::AVCOL_PRI_SMPTE240M => {
+                Primaries::Smpte170m
+            }
+            P::AVCOL_PRI_SMPTE431 => Primaries::P3Dci,
+            P::AVCOL_PRI_SMPTE432 => Primaries::P3D65,
+            P::AVCOL_PRI_BT2020 => Primaries::Bt2020,
+            _ if gamma26 => Primaries::P3D60,
+            _ => match (hdr, matrix) {
+                (Some(_), _) | (None, Matrix::Bt2020) => Primaries::Bt2020,
+                (None, Matrix::Bt709) => Primaries::Bt709,
+                (None, Matrix::Bt601) => Primaries::Smpte170m,
+            },
+        };
         Self {
             hdr,
             wide_gamut: false,
+            primaries,
+            gamma26,
             matrix,
             full_range: range == ffi::AVColorRange::AVCOL_RANGE_JPEG
-                || matches!(pixel, P::YUVJ420P | P::YUVJ422P | P::YUVJ444P),
+                || matches!(pixel, Px::YUVJ420P | Px::YUVJ422P | Px::YUVJ444P),
             rgb: is_rgb(pixel),
         }
     }
@@ -466,25 +556,23 @@ impl Source {
     pub(crate) fn timeline_space(self) -> TimelineSpace {
         if self.wide_gamut {
             TimelineSpace::DaVinciWideGamut
+        } else if let Some(hdr) = self.hdr {
+            TimelineSpace::from_hdr(Some(hdr))
         } else {
-            TimelineSpace::from_hdr(self.hdr)
+            match (self.primaries, self.gamma26) {
+                (Primaries::P3D65, true) => TimelineSpace::P3D65,
+                (Primaries::P3D65, false) => TimelineSpace::P3D65Gamma24,
+                (Primaries::P3Dci, _) => TimelineSpace::P3Dci,
+                (Primaries::P3D60, _) => TimelineSpace::P3D60,
+                (Primaries::Bt2020, _) => TimelineSpace::Rec2020,
+                _ => TimelineSpace::Sdr,
+            }
         }
     }
 
-    pub(crate) fn is_output(self, hdr: Option<Hdr>) -> bool {
-        let matrix = match hdr {
-            None => Matrix::Bt709,
-            Some(_) => Matrix::Bt2020,
-        };
-        !self.rgb && !self.full_range && self.hdr == hdr && self.matrix == matrix
-    }
-
-    fn primaries(self) -> &'static str {
-        match (self.hdr, self.matrix) {
-            (Some(_), _) | (None, Matrix::Bt2020) => "2020",
-            (None, Matrix::Bt709) => "709",
-            (None, Matrix::Bt601) => "170m",
-        }
+    pub(crate) fn is_output(self, space: TimelineSpace) -> bool {
+        let matrix = timeline_matrix(space);
+        !self.rgb && !self.full_range && self.timeline_space() == space && self.matrix == matrix
     }
 }
 
@@ -504,28 +592,13 @@ pub(crate) fn keep(f: &frame::Video) -> String {
     format!("in_color_matrix={matrix}:in_range={range}:out_color_matrix={matrix}:out_range={range}")
 }
 
-pub(crate) fn tag(ctx: *mut ffi::AVCodecContext, hdr: Option<Hdr>) {
-    use ffi::AVColorPrimaries as P;
-    use ffi::AVColorSpace as S;
-    use ffi::AVColorTransferCharacteristic as T;
-    let (p, t, s) = match hdr {
-        None => (P::AVCOL_PRI_BT709, T::AVCOL_TRC_BT709, S::AVCOL_SPC_BT709),
-        Some(Hdr::Pq) => (
-            P::AVCOL_PRI_BT2020,
-            T::AVCOL_TRC_SMPTE2084,
-            S::AVCOL_SPC_BT2020_NCL,
-        ),
-        Some(Hdr::Hlg) => (
-            P::AVCOL_PRI_BT2020,
-            T::AVCOL_TRC_ARIB_STD_B67,
-            S::AVCOL_SPC_BT2020_NCL,
-        ),
-    };
+pub(crate) fn tag(ctx: *mut ffi::AVCodecContext, space: TimelineSpace) {
+    let tags = Tags::for_space(space);
     unsafe {
-        (*ctx).color_primaries = p;
-        (*ctx).color_trc = t;
-        (*ctx).colorspace = s;
-        (*ctx).color_range = ffi::AVColorRange::AVCOL_RANGE_MPEG;
+        (*ctx).color_primaries = tags.primaries;
+        (*ctx).color_trc = tags.transfer;
+        (*ctx).colorspace = tags.matrix;
+        (*ctx).color_range = tags.range;
     }
 }
 
@@ -574,6 +647,8 @@ mod tests {
                 full_range: true,
                 hdr: None,
                 wide_gamut: false,
+                primaries: Primaries::Bt709,
+                gamma26: false,
             },
             TimelineSpace::DaVinciWideGamut,
         );
@@ -612,5 +687,93 @@ mod tests {
         assert!(is_wide_gamut(&cloned));
         mark_wide_gamut(&mut f, false);
         assert!(!is_wide_gamut(&f));
+    }
+
+    #[test]
+    fn nclc_tags_match_p3_rec2020_and_hdr_spaces() {
+        use ffi::AVColorPrimaries as P;
+        use ffi::AVColorSpace as S;
+        use ffi::AVColorTransferCharacteristic as T;
+        for (space, pri, trc, mat) in [
+            (
+                TimelineSpace::Sdr,
+                P::AVCOL_PRI_BT709,
+                T::AVCOL_TRC_BT709,
+                S::AVCOL_SPC_BT709,
+            ),
+            (
+                TimelineSpace::P3D65,
+                P::AVCOL_PRI_SMPTE432,
+                T::AVCOL_TRC_SMPTE428,
+                S::AVCOL_SPC_BT709,
+            ),
+            (
+                TimelineSpace::P3D65Gamma24,
+                P::AVCOL_PRI_SMPTE432,
+                T::AVCOL_TRC_UNSPECIFIED,
+                S::AVCOL_SPC_BT709,
+            ),
+            (
+                TimelineSpace::P3Dci,
+                P::AVCOL_PRI_SMPTE431,
+                T::AVCOL_TRC_SMPTE428,
+                S::AVCOL_SPC_BT709,
+            ),
+            (
+                TimelineSpace::P3D60,
+                P::AVCOL_PRI_UNSPECIFIED,
+                T::AVCOL_TRC_SMPTE428,
+                S::AVCOL_SPC_BT709,
+            ),
+            (
+                TimelineSpace::Rec2020,
+                P::AVCOL_PRI_BT2020,
+                T::AVCOL_TRC_UNSPECIFIED,
+                S::AVCOL_SPC_BT2020_NCL,
+            ),
+            (
+                TimelineSpace::Pq,
+                P::AVCOL_PRI_BT2020,
+                T::AVCOL_TRC_SMPTE2084,
+                S::AVCOL_SPC_BT2020_NCL,
+            ),
+            (
+                TimelineSpace::Hlg,
+                P::AVCOL_PRI_BT2020,
+                T::AVCOL_TRC_ARIB_STD_B67,
+                S::AVCOL_SPC_BT2020_NCL,
+            ),
+        ] {
+            let tags = Tags::for_space(space);
+            assert_eq!(
+                (tags.primaries, tags.transfer, tags.matrix),
+                (pri, trc, mat),
+                "{space:?}"
+            );
+            let mut f = frame::Video::new(format::Pixel::YUV420P, 16, 16);
+            tag_frame(&mut f, space);
+            assert_eq!(Source::of(&f).timeline_space(), space, "{space:?}");
+            assert!(Source::of(&f).is_output(space), "{space:?}");
+        }
+    }
+
+    #[test]
+    fn cat02_output_gamut_for_p3_dci_and_p3_d60_preserves_white() {
+        for space in [TimelineSpace::P3Dci, TimelineSpace::P3D60] {
+            let m = output_gamut(TimelineSpace::Sdr, space);
+            for row in m {
+                assert!(
+                    (row.iter().sum::<f64>() - 1.0).abs() < 1e-9,
+                    "{space:?}: {m:?}"
+                );
+            }
+            let back = color_spaces::mat_mul(output_gamut(space, TimelineSpace::Sdr), m);
+            for r in 0..3 {
+                for c in 0..3 {
+                    let want = if r == c { 1.0 } else { 0.0 };
+                    assert!((back[r][c] - want).abs() < 1e-9, "{space:?}: {back:?}");
+                }
+            }
+        }
     }
 }
