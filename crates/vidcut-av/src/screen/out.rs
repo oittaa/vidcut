@@ -444,7 +444,6 @@ pub(crate) struct Writing {
     premultiplied: bool,
     written: Option<(u32, u32)>,
     whole: Option<Wide>,
-    scale_h: Option<super::blur::Texture>,
     resampler: super::blur::ResampleScratch,
     encoded: Encoded,
 }
@@ -993,7 +992,7 @@ impl Screen {
                 to,
                 writing.alpha,
                 self.resize_filter,
-                (&mut writing.scale_h, &mut writing.resampler),
+                &mut writing.resampler,
                 enc,
             );
         }
@@ -1233,10 +1232,7 @@ fn scale_whole(
     to: &Wide,
     keep_alpha: bool,
     filter: vidcut_core::model::ResizeFilter,
-    (horiz, resampler): (
-        &mut Option<super::blur::Texture>,
-        &mut super::blur::ResampleScratch,
-    ),
+    resampler: &mut super::blur::ResampleScratch,
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let level = vidcut_core::place::Level::centered(from.size, to.size);
@@ -1258,7 +1254,7 @@ fn scale_whole(
         && spec.origin == [0, 0]
         && spec.dst == to.size
     {
-        super::blur::resample_direct(gpu, horiz, &from.view, &to.view, spec, encoder);
+        resampler.resample_into(gpu, &from.view, &to.view, spec, encoder);
         return;
     }
     let (view, bind_kernel, origin) = match spec {

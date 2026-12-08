@@ -1819,11 +1819,11 @@ The draw:
     - The pixels outside the foreground are 0, and the sum of the weights still counts them. A reach with no pixel of the foreground gives 0 at once.
     - Thus the work for one pixel of the output is at most the size of the foreground.
     - With the other edges, each pixel of the output reads the whole reach. A full read in one pass at a small Size can stop the GPU.
-    - Thus a read along the axes of a foreground that gets smaller goes in two passes (`merge_columns`). `fs_merge_across` reads across into a work picture (`across_room`).
+    - Thus a read along the axes of a separable kernel goes in passes (`merge_columns`). `fs_merge_across` reads across into a work picture (`across_room`).
     - The work picture has a column for each column of the first step, also outside the frame with a turn. It has the rows of the foreground.
-    - Then `merge_read` reads down that picture, with `merge_along`. Each pass reads at most `MERGE_ALONG_MOST` pixels. Where the kernel is wider, it reads every n-th pixel.
-    - A read through a corner pin is not along the axes. It reads at most `MERGE_CHUNK` pixels across and down, in one pass.
-    - A read with a `place::Fold` also goes in one pass. Why: the work picture holds the columns of one map, and the fold breaks that map.
+    - With a turn, `fs_merge_down` also reads down into a second work picture (`merge_rows`, `down_room`). `merge_fore` then reads four pixels from it (`merge_down_at`).
+    - Without a turn, `merge_read` reads down that picture with `merge_along`. Each pass reads at most `MERGE_ALONG_MOST` pixels. Wider kernels step over pixels.
+    - An axis-aligned `place::Fold` also splits into passes. A tilted fold or a corner pin stays in one 2D pass (`MERGE_FILTERED_MOST`).
     - The reach ends at `MERGE_SPAN` pixels from the corner of the foreground. Why: a Size near 0 would otherwise overflow the pixel numbers.
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.
