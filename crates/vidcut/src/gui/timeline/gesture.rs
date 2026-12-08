@@ -3002,4 +3002,75 @@ mod tests {
             ))
         );
     }
+
+    #[test]
+    fn linked_audio_transition_beats_audio_edit_outside_roll_and_respects_lock() {
+        use super::super::geometry::{fade_edge_at, transition_at};
+        let mut w = audio_world();
+        w.p.track_mut("V1").unwrap().clips[0].link = Some(1);
+        w.p.track_mut("A1").unwrap().clips[0].link = Some(1);
+        w.p.track_mut("V1").unwrap().clips[1].link = Some(2);
+        w.p.track_mut("A1").unwrap().clips[1].link = Some(2);
+        w.rows.bands = super::super::geometry::Bands::of(&w.p);
+        let shape = vidcut_core::ops::Shape::Length(20, vidcut_core::ops::Align::Center);
+        vidcut_core::ops::dissolve(
+            &mut w.p,
+            "V1",
+            100,
+            shape,
+            true,
+            true,
+            false,
+            &PictureTransition::Dissolve,
+            None,
+        )
+        .unwrap();
+        let scale = Scale::fit(0.0, 1000.0, 1000);
+        let a1 = w.p.track("A1").unwrap();
+        let a1_row = w.rows.get("A1").unwrap();
+        let v1 = w.p.track("V1").unwrap();
+        let v1_row = w.rows.get("V1").unwrap();
+        let cut_x = scale.xf(100);
+        let at_cut = pos2(cut_x + 1.0, 230.0);
+        assert_eq!(transition_at(&w.p, a1, &scale, &a1_row.rect, at_cut), None);
+        assert!(matches!(
+            hit_rows(&w.p, &w.rows, &scale, at_cut).1,
+            Hit::AudioEdit { .. }
+        ));
+        let in_body = pos2(cut_x + 6.0, 230.0);
+        assert_eq!(
+            transition_at(&w.p, a1, &scale, &a1_row.rect, in_body),
+            Some(100)
+        );
+        assert!(!matches!(
+            hit_rows(&w.p, &w.rows, &scale, in_body).1,
+            Hit::AudioEdit { .. }
+        ));
+        let v1_audio_band = pos2(cut_x + 6.0, v1_row.rect.audio_top + 2.0);
+        assert_eq!(
+            transition_at(&w.p, v1, &scale, &v1_row.rect, v1_audio_band),
+            None
+        );
+        assert!(matches!(
+            hit_rows(&w.p, &w.rows, &scale, v1_audio_band).1,
+            Hit::AudioEdit { .. }
+        ));
+        let at_edge = pos2(scale.xf(110), 230.0);
+        assert_eq!(
+            fade_edge_at(&w.p, a1, &scale, &a1_row.rect, at_edge),
+            Some((100, true))
+        );
+        let mut locked = w.p.clone();
+        locked.track_mut("A1").unwrap().locked = true;
+        assert_eq!(
+            fade_edge_at(
+                &locked,
+                locked.track("A1").unwrap(),
+                &scale,
+                &a1_row.rect,
+                at_edge
+            ),
+            None
+        );
+    }
 }

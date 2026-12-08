@@ -296,6 +296,9 @@ fn put(
     kind: &PictureTransition,
     audio: Option<AudioTransition>,
 ) -> Option<Made> {
+    if p.tracks[ti].locked {
+        return None;
+    }
     let sound = is_sound(p, ti);
     let (from, to, before, after) = plan(p, ti, e, shape)?;
     let cuts = Cuts::of(p, &p.tracks[ti]);
@@ -308,6 +311,10 @@ fn put(
     let kind = match old {
         Some((x, _)) => resized(x, kind, before + after),
         None => kind.clone(),
+    };
+    let audio = match (sound, audio, old) {
+        (true, None, Some((x, _))) => transitions::audio_kind_of(x),
+        (_, explicit, _) => explicit,
     };
     let mut t = Transition {
         id: String::new(),
@@ -370,6 +377,9 @@ pub fn dissolve(
     let ti = p
         .track_index(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
+    if p.tracks[ti].locked {
+        return Err(Error::invalid(format!("track {track} is locked")));
+    }
     let mut made = Vec::new();
     if all {
         for e in edits(p, ti) {
@@ -453,17 +463,25 @@ pub fn dissolve_clips(
 ) -> Result<Vec<Made>> {
     checked(kind)?;
     let beside_picture = |c: &Clip| !c.video && p.tied(&c.id).iter().any(|x| clips.contains(x));
-    let mut points: Vec<(usize, i64)> = p
-        .tracks
-        .iter()
-        .enumerate()
-        .flat_map(|(ti, t)| {
-            t.clips
-                .iter()
-                .filter(|c| clips.contains(&c.id) && !beside_picture(c))
-                .flat_map(move |c| [(ti, c.start), (ti, c.end())])
-        })
-        .collect();
+    let mut locked = Vec::new();
+    let mut points: Vec<(usize, i64)> = Vec::new();
+    for (ti, t) in p.tracks.iter().enumerate() {
+        for c in &t.clips {
+            if clips.contains(&c.id) && !beside_picture(c) {
+                if t.locked {
+                    locked.push(t.id.clone());
+                } else {
+                    points.push((ti, c.start));
+                    points.push((ti, c.end()));
+                }
+            }
+        }
+    }
+    if points.is_empty()
+        && let Some(id) = locked.first()
+    {
+        return Err(Error::invalid(format!("track {id} is locked")));
+    }
     points.sort_unstable();
     points.dedup();
     let mut made = Vec::new();
@@ -515,7 +533,7 @@ fn sound_edits(p: &Project, from: Option<&str>, to: Option<&str>) -> Vec<(usize,
         p.tracks[ti].clips.iter().find(|c| tied.contains(&c.id))
     };
     (0..p.tracks.len())
-        .filter(|&ti| is_sound(p, ti))
+        .filter(|&ti| is_sound(p, ti) && !p.tracks[ti].locked)
         .filter_map(|ti| {
             let e = match (on(from, ti), on(to, ti)) {
                 (Some(f), Some(g)) => (f.end() == g.start).then_some(g.start)?,
@@ -548,6 +566,9 @@ pub fn set_transition(
     let ti = p
         .track_index(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
+    if p.tracks[ti].locked {
+        return Err(Error::invalid(format!("track {track} is locked")));
+    }
     if is_sound(p, ti) {
         return Err(Error::invalid(format!("{track} has no picture transition")));
     }
@@ -582,6 +603,9 @@ pub fn set_audio_transition(
     let ti = p
         .track_index(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
+    if p.tracks[ti].locked {
+        return Err(Error::invalid(format!("track {track} is locked")));
+    }
     if !is_sound(p, ti) {
         return Err(Error::invalid(format!("{track} has no audio transition")));
     }
@@ -617,6 +641,9 @@ pub fn to_cut(
     let ti = p
         .track_index(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
+    if p.tracks[ti].locked {
+        return Err(Error::invalid(format!("track {track} is locked")));
+    }
     let own = if is_sound(p, ti) { sound } else { picture };
     let points: Vec<i64> = match all {
         true => edits(p, ti),
@@ -1253,5 +1280,97 @@ mod tests {
                 "audio_transition": {"type": "cross_fade", "curve": "zero_db"}
             }
         }));
+    }
+
+    #[test]
+    fn resizing_or_realigning_paired_video_transition_preserves_custom_audio_cross_fade() {
+        let mut f = fixture();
+        f.append("m1", 0, 50);
+        f.append("m2", 10, 60);
+        req(&mut f, "edit.dissolve", json!({"at": 50, "length": "12f"}));
+        req(
+            &mut f,
+            "edit.transition",
+            json!({
+                "at": 50,
+                "track": "A1",
+                "audio_transition": {
+                    "type": "cross_fade",
+                    "curve": "plus_3_db",
+                    "fade_in": "zero_db",
+                    "fade_out": "minus_3_db"
+                }
+            }),
+        );
+        req(
+            &mut f,
+            "edit.dissolve",
+            json!({
+                "at": 50,
+                "track": "V1",
+                "before": "8f",
+                "after": "8f",
+                "sound": true,
+                "transition": {"type": "dissolve"}
+            }),
+        );
+        let a1 = &f.editor.project().track("A1").unwrap().transitions[0];
+        assert_eq!((a1.before, a1.after), (8, 8));
+        assert_eq!(
+            crate::otio::transitions::cross_fade_curves(a1),
+            Some((crate::render::Curve::Minus3Db, crate::render::Curve::ZeroDb))
+        );
+        req(
+            &mut f,
+            "edit.dissolve",
+            json!({
+                "at": 50,
+                "track": "V1",
+                "length": "10f",
+                "align": "start",
+                "sound": true,
+                "transition": {"type": "dissolve"}
+            }),
+        );
+        let a1 = &f.editor.project().track("A1").unwrap().transitions[0];
+        assert_eq!((a1.before, a1.after), (0, 10));
+        assert_eq!(
+            crate::otio::transitions::cross_fade_curves(a1),
+            Some((crate::render::Curve::Minus3Db, crate::render::Curve::ZeroDb))
+        );
+    }
+
+    #[test]
+    fn locked_tracks_refuse_transition_edits_and_paired_dissolve_skips_locked_audio() {
+        let mut f = fixture();
+        f.append("m1", 0, 50);
+        f.append("m2", 10, 60);
+        req(&mut f, "edit.dissolve", json!({"at": 50, "length": "12f"}));
+        req(&mut f, "track.set", json!({"track": "A1", "locked": true}));
+        f.err(json!({
+            "method": "edit.dissolve",
+            "params": {"at": 50, "track": "A1", "picture": false, "sound": true, "length": "8f"}
+        }));
+        f.err(json!({
+            "method": "edit.transition",
+            "params": {
+                "at": 50,
+                "track": "A1",
+                "audio_transition": {"type": "cross_fade", "curve": "zero_db"}
+            }
+        }));
+        f.err(json!({
+            "method": "edit.remove_transition",
+            "params": {"at": 50, "track": "A1"}
+        }));
+        req(
+            &mut f,
+            "edit.dissolve",
+            json!({"at": 50, "track": "V1", "length": "8f", "sound": true}),
+        );
+        let v1 = &f.editor.project().track("V1").unwrap().transitions[0];
+        let a1 = &f.editor.project().track("A1").unwrap().transitions[0];
+        assert_eq!((v1.before, v1.after), (4, 4));
+        assert_eq!((a1.before, a1.after), (6, 6));
     }
 }

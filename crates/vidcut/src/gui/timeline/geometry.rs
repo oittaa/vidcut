@@ -1054,7 +1054,8 @@ pub fn fade_edge_at(
     tr: &TrackRect,
     pos: Pos2,
 ) -> Option<(i64, bool)> {
-    if !tr.rect.contains(pos)
+    if track.locked
+        || !tr.rect.contains(pos)
         || !matches!(track.kind, TrackKind::Video | TrackKind::Audio)
         || (track.kind == TrackKind::Video && tr.in_audio(pos.y))
     {
@@ -1153,7 +1154,13 @@ pub fn in_drop_row(p: &Project, rows: &Rows, track: &str, y: f32) -> bool {
 fn hit_top(p: &Project, rows: &Rows, t: &Track, scale: &Scale, tr: &TrackRect, pos: Pos2) -> Hit {
     match rows.audio_page {
         true => hit_clips(t, scale, tr, pos),
-        false => band_hit(p, rows, t, scale, tr, pos).unwrap_or_else(|| hit(t, scale, tr, pos)),
+        false => band_hit(p, rows, t, scale, tr, pos).unwrap_or_else(|| {
+            if t.kind == TrackKind::Audio && transition_at(p, t, scale, tr, pos).is_some() {
+                hit_clips(t, scale, tr, pos)
+            } else {
+                hit(t, scale, tr, pos)
+            }
+        }),
     }
 }
 

@@ -262,7 +262,14 @@ impl Workspace {
             ui.close();
             return;
         };
-        if ui.button("Change Transition Duration…").clicked() {
+        let locked = self
+            .project()
+            .and_then(|p| p.track(&e.track.id()))
+            .is_some_and(|t| t.locked);
+        if ui
+            .add_enabled(!locked, egui::Button::new("Change Transition Duration…"))
+            .clicked()
+        {
             self.open_fade_dialog();
             ui.close();
         }
@@ -270,7 +277,7 @@ impl Workspace {
         let now = alignment(&x);
         for (align, label) in ALIGNMENTS {
             if ui
-                .add_enabled(now != align, egui::Button::new(label))
+                .add_enabled(!locked && now != align, egui::Button::new(label))
                 .clicked()
             {
                 self.realign_transition(e.track, e.at, align);

@@ -917,7 +917,7 @@ impl Workspace {
         let what = hit_rows(p, rows, &scale, pos).1;
         let faded = rows
             .at(pos.y)
-            .filter(|_| !on_ruler && !matches!(what, Hit::Roll { .. } | Hit::AudioEdit { .. }))
+            .filter(|_| !on_ruler && !matches!(what, Hit::Roll { .. }))
             .and_then(|r| {
                 let at = geometry::transition_at(p, p.track(&r.track)?, &scale, &r.rect, pos)?;
                 Some((TrackRef::of(&r.track)?, at))
