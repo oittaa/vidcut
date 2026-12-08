@@ -460,12 +460,16 @@
   - Tone Mapping Method has None, Clip, Simple, Luminance Mapping, DaVinci and Saturation Preserving (p. 3543). None does no tone mapping.
   - Gamut Mapping Method has None, Saturation Compression and Clip (p. 3544). None does no gamut mapping.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation (p. 3544).
-    - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are grey when the output gamma is not HDR.
+    - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are active when either input or output gamma is HDR.
   - The OOTF boxes change with the menus:
-    - Output Rec.2100 ST2084, Rec.2100 HLG or ST2084 300 nit: both OOTF boxes are grey and off.
-    - Output Rec.2100 ST2084 (Scene): Apply Forward OOTF is grey and off. Apply Inverse OOTF is grey and on.
-    - Input Sony S-Log3 and output Gamma 2.4: Apply Forward OOTF comes on.
-    - With an HDR output, Use HDR Standard Conversion off makes both OOTF boxes active and off.
+    - Each gamma is Scene, Display or Linear.
+      - Scene: camera logs, Rec.709, DaVinci Intermediate, ACEScct, Rec.2100 ST2084 (Scene), Rec.2100 HLG (Scene) and ARIB STD-B67 HLG.
+      - Display: Gamma 2.2, Gamma 2.4, Gamma 2.5, Gamma 2.6, sRGB, Adobe RGB, Rec.709-A, DCI, Rec.2100 ST2084, Rec.2100 HLG and ST2084.
+      - Linear: Linear.
+    - Apply Forward OOTF turns on when input is Scene and output is Display. Apply Inverse OOTF turns on when input is Display and output is Scene.
+    - Otherwise both OOTF boxes turn off.
+    - When either gamma is HDR and Use HDR Standard Conversion is on, both OOTF boxes are grey and keep their values.
+    - Turning Use HDR Standard Conversion off makes both OOTF boxes active.
   - The defaults:
     - The four menus are Use timeline. Tone Mapping Method is DaVinci. Gamut Mapping Method is None.
     - Use Custom Max. Input and Use Custom Max. Output are off. Max. Input and Max. Output are 100 nits.
@@ -489,8 +493,10 @@
   - The gammas, with Rec.709 as both color spaces and both methods at None:
     - Linear to Linear and Gamma 2.4 to Gamma 2.4 give the picture unchanged.
     - sRGB and Rec.709 are a line below their cut, also below 0. Above it, they are the curves of IEC 61966-2-1 and ITU-R BT.709.
-    - Gamma 2.2, 2.4, 2.5 and 2.6 are pure powers. Adobe RGB is a pure power of 563 / 256. They mirror below 0.
-    - DCI is a power of 2.6 of the light × 48 / 52.37, the X'Y'Z' of SMPTE ST 428-1. It mirrors below 0.
+    - Gamma 2.2, 2.4, 2.5 and 2.6 are pure powers. Rec.709-A is a pure power of 1.961. Adobe RGB is a pure power of 563 / 256. They mirror below 0.
+    - DCI is a power of 2.6 of the light × 48 / 52.37, the X'Y'Z' of SMPTE ST 428-1. Its decode is v^2.6 × 52.37 / 48, and it mirrors below 0.
+    - Cineon Film Log and REDlogFilm are the same Kodak 95 / 685 / 300 curve. Values below −0.005651 encode as 0.
+    - Stops (18% Gray) maps 0.18 to 0.5 and 100 to 1.0 as 0.5 + 0.5 × log2(x / 0.18) / log2(100 / 0.18).
     - These curves are those of the papers of their makers, also outside 0 to 1:
       - ACEScct, Apple Log, ARRI LogC3 at EI 800, ARRI LogC4, Blackmagic Design Film Gen 5, DaVinci Intermediate, DJI D-Log.
       - Fujifilm F-Log2, Leica L-Log, Panasonic V-Log, RED Log3G10, Sony S-Log, Sony S-Log2 and Sony S-Log3.
@@ -535,17 +541,17 @@
     - The steps, in order: the decode, Apply Inverse OOTF, the step to scene light, the clip of the input and the matrix.
     - Then the step to display light, Apply Forward OOTF, the clip of the display light, the encode and the clip of the code.
     - Each gamma has a kind of light:
-      - Display: Gamma 2.2, Gamma 2.4, Gamma 2.5, Gamma 2.6, sRGB and Adobe RGB. Linear is a kind of its own.
+      - Display: Gamma 2.2, Gamma 2.4, Gamma 2.5, Gamma 2.6, sRGB, Adobe RGB, Rec.709-A and DCI. Linear is a kind of its own.
       - HDR: each ST2084 item and each HLG item.
-      - Scene: ACEScct, the camera curves, Rec.709 and DaVinci Intermediate.
-      - vidcut: with Apply Inverse OOTF on, the input is scene light. With Apply Forward OOTF on, the output is scene light.
+      - Scene: ACEScct, the camera curves, Cineon Film Log, REDlogFilm, Stops (18% Gray), Rec.709 and DaVinci Intermediate.
+      - vidcut: when Apply Inverse OOTF or Apply Forward OOTF is on, Tone Mapping skips the matching automatic OOTF step.
     - An HDR side always takes its step.
     - A display or Linear side takes its step when the other side is not scene light. Linear to Linear takes no step.
     - For a display or Linear side, the step to scene light is the inverse OOTF of Gamma 2.4. The step to display light is the forward OOTF.
     - An HDR side uses the same curves with a scale S = inv(2.03): y = inv(L × 2.03) / S, and L = fwd(S × y) / 2.03.
     - L is the linear light of the HDR gamma.
     - The peak of a side, in y:
-      - Display and Linear: 1. A scene gamma: the decode of its code 1, for example 38.42 for Sony S-Log3.
+      - Display and Linear: 1, except DCI whose display peak is 52.37 / 48 (1.091042). A scene gamma: the decode of its code 1, for example 38.42 for Sony S-Log3.
       - ACEScct is different. Its output does not stop at the decode of its code 1, 222.86. It does not stop at 247.9 or 65504 either.
       - The input 1024 gives 1.125571, with Tone Mapping None and Clip. ACEScc gives the same value.
       - Rec.2100 ST2084, Rec.2100 ST2084 (Scene) and each HLG item: 1000 nits. ST2084: 10000 nits.
@@ -583,7 +589,7 @@
       - The forward OOTF encodes the light in nits / 1200 with the HLG camera curve. Then the HLG curve of the output decodes it.
       - The inverse OOTF is its reverse. The HLG curve of the input encodes the light, and the HLG camera curve decodes it.
       - It comes out 1.1308 times larger.
-    - vidcut: with both OOTF boxes on, Apply Inverse OOTF does nothing.
+    - With both OOTF boxes on, Apply Inverse OOTF does nothing. The output is bit-equal to Apply Forward OOTF alone.
 - **How the color space transform works in vidcut:**
   - It decodes the Input Gamma to linear light, and the inverse OOTF and Tone Mapping can follow. A 3 × 3 matrix changes the primaries.
   - Gamut Mapping and the forward OOTF can follow. Then it encodes the Output Gamma.
@@ -629,7 +635,7 @@
   - An OTIO export of Resolve does not hold the effect. A clip with the effect has only a Dynamic Zoom effect, off.
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
-  - vidcut has 26 of the 48 color spaces and 42 of the 66 gammas ([todo](../todo/color-space-transform.md)).
+  - vidcut has 26 of the 48 color spaces and 46 of the 66 gammas ([todo](../todo/color-space-transform.md)).
   - The four menus are Use timeline by default.
   - Use timeline is the timeline color space of the project (D50):
     - SDR: Rec.709 and Gamma 2.4.
@@ -646,11 +652,17 @@
     - Max. Input and Max. Output are grey until their Use Custom box is on.
   - Gamut Mapping Method has None, Saturation Compression and Clip, and its default is None.
     - Saturation Compression has Saturation Knee and Saturation Max.
-  - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation. They are always active, and the menus do not change them.
-  - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are grey when the output gamma is not HDR.
-    - Their values work also then. An output at Use timeline is HDR in an HDR timeline.
+  - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation.
+    - Changing Input Gamma or Output Gamma sets Apply Forward OOTF and Apply Inverse OOTF from the Scene, Display and Linear rule above.
+    - Explicit OOTF flags in `effects.set` or `comp.set` keep their given values.
+  - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White.
+    - They are active when either Input Gamma or Output Gamma is HDR. An input or output at Use timeline is HDR in an HDR timeline.
+    - When either gamma is HDR and Use HDR Standard Conversion is on, both OOTF boxes are grey and keep their values.
   - Use HDR Standard Conversion off works as above.
     - The HLG OOTF uses the HLG curve of the menus twice. Its camera curve is that curve with a gamma of 1.
+  - On the Effects page, Color Space Transform is a node (`ToolType::ColorSpaceTransform`) with Pre-Divide / Post-Multiply (`pre_divide_post_multiply`, on by default).
+    - With Pre-Divide / Post-Multiply on, the node divides RGB by alpha before the transform and multiplies by alpha afterward.
+    - With Pre-Divide / Post-Multiply off, the node transforms raw premultiplied RGB.
   - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
   - The seven sliders take keyframes. The menus and the boxes take none.
   - `effects.set` takes these values:

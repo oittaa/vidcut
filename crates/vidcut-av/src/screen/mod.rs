@@ -1034,6 +1034,8 @@ struct Target {
 struct Wide {
     size: (u32, u32),
     colors: TimelineSpace,
+    alpha: bool,
+    params: wgpu::Buffer,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     bind: wgpu::BindGroup,
@@ -1097,10 +1099,22 @@ impl Wide {
         Self {
             size,
             colors: space,
+            alpha: false,
+            params,
             texture,
             view,
             bind,
         }
+    }
+
+    fn set_alpha(&mut self, gpu: &Gpu, alpha: bool) {
+        if self.alpha == alpha {
+            return;
+        }
+        self.alpha = alpha;
+        let flag = if alpha { 1.0f32 } else { 0.0f32 };
+        gpu.queue
+            .write_buffer(&self.params, 76, &flag.to_le_bytes());
     }
 }
 
@@ -1225,6 +1239,7 @@ pub struct Screen {
     looked_up: Option<lut::LookedUp>,
     scoping: bool,
     drawn_scoping: bool,
+    drawn_alpha: bool,
     draws: u64,
     plots: scope::Plots,
     scope_wanted: Vec<(Scope, (u32, u32))>,
@@ -2107,6 +2122,10 @@ impl Screen {
         Self::default()
     }
 
+    pub fn set_alpha(&mut self, alpha: bool) {
+        self.alpha = alpha;
+    }
+
     pub fn view(&self) -> Option<&wgpu::TextureView> {
         self.target.as_ref().map(|t| &t.view)
     }
@@ -2253,6 +2272,7 @@ impl Screen {
                 && self.drawn_timeline_grade == self.timeline_grade
                 && self.drawn_wipe == self.wipe
                 && self.drawn_scoping == self.scoping
+                && self.drawn_alpha == self.alpha
                 && !self.shots.stale();
             if same {
                 return Drawn::Same;
@@ -3014,7 +3034,13 @@ impl Screen {
         keep_canvas(&mut self.scoped, scoping, gpu, (size, colors));
     }
 
-    fn after_timeline(&self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) {
+    fn after_timeline(&mut self, gpu: &Gpu, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(w) = self.wide.as_mut() {
+            w.set_alpha(gpu, self.alpha);
+        }
+        if let Some(d) = self.displayed.as_mut() {
+            d.set_alpha(gpu, self.alpha);
+        }
         let (Some(w), Some(target)) = (self.wide.as_ref(), self.target.as_ref()) else {
             return;
         };
@@ -3053,7 +3079,11 @@ impl Screen {
             }
             _ => &w.bind,
         };
-        let mut pass = begin(encoder, &target.view, Some(wgpu::Color::BLACK));
+        let clear = match self.alpha {
+            true => wgpu::Color::TRANSPARENT,
+            false => wgpu::Color::BLACK,
+        };
+        let mut pass = begin(encoder, &target.view, Some(clear));
         pass.set_pipeline(&gpu.screen);
         pass.set_bind_group(0, shown, &[]);
         pass.draw(0..3, 0..1);
@@ -3076,6 +3106,7 @@ impl Screen {
         self.drawn_timeline_grade = self.timeline_grade.clone();
         self.drawn_wipe = self.wipe.clone();
         self.drawn_scoping = self.scoping;
+        self.drawn_alpha = self.alpha;
         self.draws += 1;
     }
 }
@@ -7201,6 +7232,414 @@ mod tests {
                 want[c]
             );
         }
+    }
+
+    fn run_cst_gpu(
+        gpu: &super::Gpu,
+        pixels: &[[f32; 4]],
+        alpha: vidcut_core::model::AlphaMode,
+        item: vidcut_core::render::Placed,
+    ) -> Vec<[f32; 4]> {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::TimelineSpace;
+
+        let tile = 4usize;
+        let w = (pixels.len() * tile) as u32;
+        let h = tile as u32;
+        let mut f = crate::ffmpeg::frame::Video::new(Pixel::GBRAPF32LE, w, h);
+        crate::screen::held::tag(&mut f, TimelineSpace::Sdr);
+        for (plane, ch) in [(0, 1), (1, 2), (2, 0), (3, 3)] {
+            let stride = f.stride(plane);
+            let data = f.data_mut(plane);
+            for y in 0..tile {
+                let row = &mut data[y * stride..y * stride + w as usize * 4];
+                for (i, px) in pixels.iter().enumerate() {
+                    let bytes = px[ch].to_le_bytes();
+                    for dx in 0..tile {
+                        let x = i * tile + dx;
+                        row[x * 4..(x + 1) * 4].copy_from_slice(&bytes);
+                    }
+                }
+            }
+        }
+        let pic = Arc::new(crate::player::Picture::new(f, 0, None, None).with_alpha_mode(alpha));
+        let placed = [vec![item]];
+        let mut screen = super::Screen::for_export();
+        screen.keep_alpha(true);
+        screen.premultiply(true);
+        screen.draw(
+            gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let out = screen
+            .encoded(
+                gpu,
+                Pixel::RGBAF32LE,
+                (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                super::Sink::Memory,
+            )
+            .expect("encoded");
+        (0..pixels.len())
+            .map(|i| read_rgba(&out, i * tile + 2, 2))
+            .collect()
+    }
+
+    fn cst_effect_item(
+        t: vidcut_core::model::ColorSpaceTransform,
+        use_alpha: bool,
+    ) -> vidcut_core::render::Placed {
+        let mut item = placed_with_grade(None);
+        let mut e = vidcut_core::model::EffectType::ColorSpaceTransform.made();
+        e.kind = vidcut_core::model::EffectKind::ColorSpaceTransform(t);
+        e.use_alpha = use_alpha;
+        item.picture.effects.push(e);
+        item
+    }
+
+    fn run_cst_gray(
+        gpu: &super::Gpu,
+        t: vidcut_core::model::ColorSpaceTransform,
+        vals: &[f32],
+    ) -> Vec<f32> {
+        let pixels: Vec<_> = vals.iter().map(|&v| [v, v, v, 1.0]).collect();
+        run_cst_gpu(
+            gpu,
+            &pixels,
+            vidcut_core::model::AlphaMode::Straight,
+            cst_effect_item(t, true),
+        )
+        .into_iter()
+        .map(|p| p[0])
+        .collect()
+    }
+
+    fn assert_close_slice(got: &[f32], want: &[f32], tag: &str) {
+        for (i, (&g, &w)) in got.iter().zip(want).enumerate() {
+            assert!((g - w).abs() < 1e-4, "{tag}[{i}] got={g} want={w}");
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_cst_new_gammas_match_rec709a_cineon_redlogfilm_and_stops() {
+        use vidcut_core::model::{ColorSpaceTransform, TransformGamma as G, TransformToneMapping};
+
+        let _guard = offscreen_test_lock();
+        let on = super::offscreen().expect("offscreen GPU");
+        let run = |in_g, out_g, vals: &[f32]| -> Vec<f32> {
+            run_cst_gray(
+                &on.gpu,
+                ColorSpaceTransform {
+                    input_gamma: Some(in_g),
+                    output_gamma: Some(out_g),
+                    tone_mapping: Some(TransformToneMapping::None),
+                    ..Default::default()
+                },
+                vals,
+            )
+        };
+        assert_close_slice(
+            &run(G::Linear, G::Rec709A, &[0.18, 0.5, -0.25]),
+            &[0.417_091, 0.702_250, -0.493_155],
+            "709a_enc",
+        );
+        assert_close_slice(
+            &run(G::Rec709A, G::Linear, &[0.5, -0.5]),
+            &[0.256_850, -0.256_850],
+            "709a_dec",
+        );
+        let cin_enc = run(G::Linear, G::CineonFilmLog, &[-0.02, 0.0, 0.18, 1.0]);
+        let rlf_enc = run(G::Linear, G::RedLogFilm, &[-0.02, 0.0, 0.18, 1.0]);
+        assert_eq!(cin_enc, rlf_enc);
+        assert_close_slice(
+            &cin_enc,
+            &[0.0, 0.092_864, 0.457_320, 0.669_599],
+            "cineon_enc",
+        );
+        assert_close_slice(
+            &run(G::CineonFilmLog, G::Linear, &[0.0, 0.5, 1.0]),
+            &[-0.005_651, 0.256_005, 13.521_695],
+            "cineon_dec",
+        );
+        assert_close_slice(
+            &run(G::Linear, G::Stops18Gray, &[0.0, 0.18, 1.0, 100.0]),
+            &[0.0, 0.5, 0.635_665, 1.0],
+            "stops_enc",
+        );
+        assert_close_slice(
+            &run(G::Stops18Gray, G::Linear, &[0.0, 0.5, 1.0]),
+            &[0.000_324, 0.18, 100.0],
+            "stops_dec",
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_cst_dci_decode_and_clip() {
+        use vidcut_core::model::{
+            ColorSpaceTransform, TransformGamma as G, TransformToneMapping as TM,
+        };
+
+        let _guard = offscreen_test_lock();
+        let on = super::offscreen().expect("offscreen GPU");
+        assert_close_slice(
+            &run_cst_gray(
+                &on.gpu,
+                ColorSpaceTransform {
+                    input_gamma: Some(G::Dci),
+                    output_gamma: Some(G::Linear),
+                    tone_mapping: Some(TM::None),
+                    ..Default::default()
+                },
+                &[1.0],
+            ),
+            &[1.091_042],
+            "dci_dec",
+        );
+        assert_close_slice(
+            &run_cst_gray(
+                &on.gpu,
+                ColorSpaceTransform {
+                    input_gamma: Some(G::Dci),
+                    output_gamma: Some(G::Linear),
+                    tone_mapping: Some(TM::Clip),
+                    ..Default::default()
+                },
+                &[1.0],
+            ),
+            &[1.0],
+            "dci_to_lin_clip",
+        );
+        assert_close_slice(
+            &run_cst_gray(
+                &on.gpu,
+                ColorSpaceTransform {
+                    input_gamma: Some(G::Linear),
+                    output_gamma: Some(G::Dci),
+                    tone_mapping: Some(TM::Clip),
+                    ..Default::default()
+                },
+                &[1.0, 1.5],
+            ),
+            &[0.967_043, 1.0],
+            "lin_to_dci_clip",
+        );
+        for fwd in [false, true] {
+            assert_close_slice(
+                &run_cst_gray(
+                    &on.gpu,
+                    ColorSpaceTransform {
+                        input_gamma: Some(G::SonySLog3),
+                        output_gamma: Some(G::Dci),
+                        tone_mapping: Some(TM::Clip),
+                        custom_max_output: Some(true),
+                        max_output: Some(48.0),
+                        forward_ootf: Some(fwd),
+                        ..Default::default()
+                    },
+                    &[1.0],
+                ),
+                &[0.729_199],
+                "slog3_to_dci_48",
+            );
+        }
+        assert_close_slice(
+            &run_cst_gray(
+                &on.gpu,
+                ColorSpaceTransform {
+                    input_gamma: Some(G::Dci),
+                    output_gamma: Some(G::Rec2100St2084),
+                    tone_mapping: Some(TM::Clip),
+                    ..Default::default()
+                },
+                &[0.5, 1.0, 1.5, 2.0, 4.0],
+            ),
+            &[0.416_144, 0.589_608, 0.700_262, 0.751_609, 0.751_609],
+            "dci_to_pq_clip",
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_cst_both_ootf_matches_forward_only() {
+        use vidcut_core::model::{
+            ColorSpaceTransform, TransformGamma as G, TransformToneMapping as TM,
+        };
+
+        let _guard = offscreen_test_lock();
+        let on = super::offscreen().expect("offscreen GPU");
+        let fwd_only = ColorSpaceTransform {
+            input_gamma: Some(G::Rec2100Hlg),
+            output_gamma: Some(G::Rec2100St2084),
+            tone_mapping: Some(TM::None),
+            hdr_standard_conversion: Some(false),
+            forward_ootf: Some(true),
+            ..Default::default()
+        };
+        let both = ColorSpaceTransform {
+            inverse_ootf: Some(true),
+            ..fwd_only.clone()
+        };
+        assert_eq!(
+            run_cst_gray(&on.gpu, both, &[0.2, 0.5, 0.8]),
+            run_cst_gray(&on.gpu, fwd_only, &[0.2, 0.5, 0.8])
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn gpu_cst_comp_pre_divide_post_multiply_and_clip_use_alpha() {
+        use vidcut_core::model::{
+            AlphaMode, ColorSpaceTransform, Composition, EffectKind, Node, Tool,
+            TransformGamma as G, TransformToneMapping as TM,
+        };
+
+        let _guard = offscreen_test_lock();
+        let on = super::offscreen().expect("offscreen GPU");
+        let px = [[0.4f32, 0.1, 0.05, 0.5]];
+        let cst = ColorSpaceTransform {
+            input_gamma: Some(G::Linear),
+            output_gamma: Some(G::Gamma24),
+            tone_mapping: Some(TM::None),
+            ..Default::default()
+        };
+        let run_node = |pre_div: bool| -> [f32; 4] {
+            let mut comp = Composition::plain();
+            let mut node = Node::new(
+                "ColorSpaceTransform1",
+                Tool::Effect(EffectKind::ColorSpaceTransform(cst.clone())),
+                [1.0, 0.0],
+            );
+            node.input = Some("MediaIn1".into());
+            node.pre_divide_post_multiply = pre_div;
+            comp.nodes.push(node);
+            comp.nodes[1].input = Some("ColorSpaceTransform1".into());
+            let mut item = placed_with_grade(None);
+            item.picture.composition = Some(comp);
+            run_cst_gpu(&on.gpu, &px, AlphaMode::Premultiplied, item)[0]
+        };
+        let pre_on = run_node(true);
+        let pre_off = run_node(false);
+        let clip_on = run_cst_gpu(
+            &on.gpu,
+            &px,
+            AlphaMode::Premultiplied,
+            cst_effect_item(cst.clone(), true),
+        )[0];
+        let clip_off = run_cst_gpu(
+            &on.gpu,
+            &px,
+            AlphaMode::Premultiplied,
+            cst_effect_item(cst, false),
+        )[0];
+        assert_eq!(clip_on, clip_off);
+        for (c, want) in [0.455_607f32, 0.255_701, 0.191_559, 0.5]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(
+                (pre_on[c] - want).abs() < 1e-4,
+                "pre_on[{c}]={} want={want}",
+                pre_on[c]
+            );
+            assert!(
+                (clip_on[c] - want).abs() < 1e-4,
+                "clip_on[{c}]={} want={want}",
+                clip_on[c]
+            );
+        }
+        for (c, want) in [0.682_640f32, 0.383_119, 0.287_015, 0.5]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(
+                (pre_off[c] - want).abs() < 1e-4,
+                "pre_off[{c}]={} want={want}",
+                pre_off[c]
+            );
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn screen_viewer_alpha_keeps_clear_areas_and_opaque_clip() {
+        use vidcut_core::model::TimelineSpace;
+
+        let _guard = offscreen_test_lock();
+        let Ok(on) = super::offscreen() else {
+            return;
+        };
+        let (w, h) = (64, 36);
+        let pic = Arc::new(crate::player::Picture::new(uv_ramp(w, h), 0, None, None));
+        let mut item = placed_with_grade(None);
+        item.picture.zoom = Some([0.5, 0.5]);
+        let placed = [vec![item]];
+        let at = |img: &super::Image, x: u32, y: u32| -> [u8; 4] {
+            let i = ((y * img.width + x) * 4) as usize;
+            [
+                img.rgba[i],
+                img.rgba[i + 1],
+                img.rgba[i + 2],
+                img.rgba[i + 3],
+            ]
+        };
+
+        let mut screen = super::Screen::new();
+        screen.set_alpha(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let direct = screen.read(&on.gpu).expect("direct viewer read");
+        assert_eq!(at(&direct, 2, 2), [0, 0, 0, 0]);
+        assert_eq!(at(&direct, 32, 18)[3], 255);
+
+        screen.scoping(true);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let wide_sdr = screen.read(&on.gpu).expect("wide sdr viewer read");
+        assert_eq!(at(&wide_sdr, 2, 2), [0, 0, 0, 0]);
+        assert_eq!(at(&wide_sdr, 32, 18)[3], 255);
+
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Pq),
+            w,
+            h,
+        );
+        let wide_pq = screen.read(&on.gpu).expect("wide pq viewer read");
+        assert_eq!(at(&wide_pq, 2, 2), [0, 0, 0, 0]);
+        assert_eq!(at(&wide_pq, 32, 18)[3], 255);
+
+        screen.set_alpha(false);
+        screen.scoping(false);
+        screen.draw(
+            &on.gpu,
+            Some(&pic),
+            &[],
+            (&placed, &[], TimelineSpace::Sdr),
+            w,
+            h,
+        );
+        let opaque = screen.read(&on.gpu).expect("opaque viewer read");
+        assert_eq!(at(&opaque, 2, 2), [0, 0, 0, 255]);
+        assert_eq!(at(&opaque, 32, 18)[3], 255);
     }
 
     #[test]

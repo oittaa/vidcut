@@ -1836,7 +1836,8 @@ fn live(method: &str, r: &Response) -> Option<()> {
         | "gui.node_view"
         | "gui.gallery"
         | "gui.viewers"
-        | "gui.page_time" => {
+        | "gui.page_time"
+        | "gui.keyframes" => {
             let t = &v["timeline"];
             let nodes: Vec<&str> = v["nodes"]
                 .as_array()
@@ -1990,6 +1991,10 @@ fn live(method: &str, r: &Response) -> Option<()> {
                     src
                 );
             }
+            println!(
+                "viewer background {}",
+                t["viewer_background"].as_str().unwrap_or("-")
+            );
             println!(
                 "windows {}",
                 if windows.is_empty() {

@@ -139,6 +139,8 @@ pub struct Workspace {
     pub(super) target: Option<String>,
     pub(super) drag: Option<Drag>,
     pub(super) timeline: TimelineView,
+    pub(super) viewer_background: vidcut_core::request::ViewerBackground,
+    pub(super) checker_tex: Option<egui::TextureHandle>,
     pub(super) trim_anchor: Option<super::trim_strips::TrimAnchor>,
     pub(super) cells: Option<super::cells::Cells>,
     pub(super) screens: Option<super::cells::Screens>,
@@ -324,6 +326,8 @@ impl Workspace {
                 options: super::timeline::Options::load(),
                 ..TimelineView::default()
             },
+            viewer_background: load_viewer_background(),
+            checker_tex: None,
             trim_anchor: None,
             cells: None,
             screens: None,
@@ -650,6 +654,13 @@ impl Workspace {
                 }
                 live::GuiChange::ColorGroup(group) => self.set_color_group(group)?,
                 live::GuiChange::PageTime(t) => self.page_time(t)?,
+                live::GuiChange::Keyframes {
+                    tab_filter,
+                    tray_filter,
+                    params,
+                    ruler,
+                    reset,
+                } => self.set_keyframes(tab_filter, tray_filter, params, ruler, reset),
                 live::GuiChange::StackedTimelines(c) => self.apply_stacked_action(c, ctx)?,
             }
         }
@@ -930,7 +941,10 @@ impl Workspace {
                 .target
                 .clone()
                 .unwrap_or_else(|| vidcut_core::ops::MAIN.into()),
-            timeline: self.timeline_state(),
+            timeline: crate::live::TimelineViewState {
+                base: self.timeline_state(),
+                viewer_background: self.viewer_background,
+            },
             audio_zoom: self.audio_zoom(),
             dual_screen: self.edit_page.dual,
             full_screen_timeline: self.edit_page.full_timeline,
@@ -951,6 +965,7 @@ impl Workspace {
                 .project()
                 .and_then(|p| self.elastic_clip(p))
                 .map(str::to_string),
+            keyframes: self.keyframes_state(),
             stacked_timelines: self.stacked_state(),
         }
     }
@@ -1233,6 +1248,7 @@ impl Workspace {
         ViewState {
             folders: self.folders.forget(),
             options: std::mem::take(&mut self.timeline.options),
+            viewer_background: std::mem::take(&mut self.viewer_background),
             recent: std::mem::take(&mut self.recent),
         }
     }
@@ -1240,12 +1256,14 @@ impl Workspace {
     pub(super) fn restore_view_state(&mut self, old: ViewState) {
         self.folders.restore(old.folders);
         self.timeline.options = old.options;
+        self.viewer_background = old.viewer_background;
         self.recent = old.recent;
     }
 
     pub(super) fn after_reset(&mut self) {
         self.folders = super::folders::Folders::load();
         self.timeline.options = super::timeline::Options::load();
+        self.viewer_background = load_viewer_background();
         self.recent = recent_projects();
     }
 
@@ -2261,6 +2279,7 @@ impl Workspace {
         self.sync_numbers(ctx);
         self.multi_numbers(ctx);
         self.color_keys(ctx);
+        self.keyframe_keys(ctx);
         let input = ctx.input(|i| i.clone());
         let fired = Fired::of(&bindings, &input);
         for combo in super::shortcuts::conflicted(&bindings, Panel::App, &input) {
@@ -2302,16 +2321,16 @@ impl Workspace {
 
         for (action, how) in [(Action::Copy, Clipping::Copy), (Action::Cut, Clipping::Cut)] {
             let cut = how == Clipping::Cut;
-            if !fired.pressed(action)
-                || self.copy_editor_keys(cut)
-                || self.copy_line_keys(cut)
-                || self.copy_automation(cut)
-            {
+            if !fired.pressed(action) || self.copy_line_keys(cut) || self.copy_automation(cut) {
                 continue;
             }
             self.clip_selection(ctx, how);
         }
-        if fired.pressed(Action::Paste) && !self.paste_editor_keys() && !self.paste_automation() {
+        if fired.pressed(Action::Paste)
+            && !self.paste_line_keys()
+            && self.snap.key_clipboard == 0
+            && !self.paste_automation()
+        {
             self.paste_clips(false);
         }
         if self.effects_page.page == Page::Edit {
@@ -2591,10 +2610,7 @@ impl Workspace {
                 let selected = self.snap.selection.media.clone();
                 self.removing = (!selected.is_empty()).then_some(selected);
             } else if self.source_timeline_focused() || self.active_tab_empty() {
-            } else if !self.delete_automation_points(!gap && !lift)
-                && !self.delete_editor_keys()
-                && !self.delete_keys()
-            {
+            } else if !self.delete_automation_points(!gap && !lift) && !self.delete_keys() {
                 self.delete_key(lift, gap);
             }
         }
@@ -3522,6 +3538,27 @@ const NOTICE_FADE: f64 = 1.0;
 
 pub(super) const BOTTOM_SHARE: f32 = 0.6;
 
+fn viewer_background_path() -> PathBuf {
+    crate::paths::config_dir().join("viewer_background.json")
+}
+
+fn load_viewer_background() -> vidcut_core::request::ViewerBackground {
+    std::fs::read_to_string(viewer_background_path())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub(super) fn save_viewer_background(bg: vidcut_core::request::ViewerBackground) {
+    let path = viewer_background_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&bg) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
 fn recent_projects() -> Vec<PathBuf> {
     std::fs::read_to_string(crate::paths::state_dir().join("recent.json"))
         .ok()
@@ -3574,6 +3611,7 @@ pub(super) fn dim(text: impl Into<String>) -> RichText {
 pub(super) struct ViewState {
     folders: super::folders::Folders,
     options: super::timeline::Options,
+    viewer_background: vidcut_core::request::ViewerBackground,
     recent: Vec<PathBuf>,
 }
 

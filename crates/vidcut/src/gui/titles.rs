@@ -874,6 +874,7 @@ impl Workspace {
         let out = egui::TextEdit::multiline(&mut d.text)
             .desired_rows(3)
             .desired_width(f32::INFINITY)
+            .lock_focus(true)
             .hint_text("Its text; Enter starts a new line")
             .show(ui);
         if let Some(range) = out.cursor_range {

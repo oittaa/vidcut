@@ -91,6 +91,7 @@ const LIBRARY: [(&str, &[ToolType]); 6] = [
             ToolType::FilmGrain,
             ToolType::Vignette,
             ToolType::Sharpen,
+            ToolType::ColorSpaceTransform,
         ],
     ),
 ];

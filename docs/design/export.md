@@ -1037,7 +1037,9 @@ The effects of a picture ([spec §8.16](../spec/effects.md#816-effects-pp-765-35
     - With Use HDR Standard Conversion off, an HLG gamma has the HLG OOTF. Its curves are `Curve::HlgCamera` and `Curve::Hlg`.
     - `Curve::HlgCamera` is the HLG kind with a gamma of 1: the HLG camera curve alone.
     - Thus the OOTF uses the curves of the menus, and no second copy of them.
-  - With that box off and both OOTF boxes on, `Converting::of` gives no inverse OOTF.
+  - With both OOTF boxes on, `Converting::of` gives no inverse OOTF.
+  - `color_spaces::auto_ootf` sets the two OOTF boxes from `OotfDomain` when an edit changes an input or output gamma.
+  - `Converting::pre_divide_post_multiply` defaults to true. An Effects-page `ToolType::ColorSpaceTransform` node sets it from `Node::pre_divide_post_multiply`.
   - The same input and output, no OOTF, no gamut mapping and no tone mapping is no work at all (`Converting::still`).
   - Use timeline is an item of `TransformSpace` and `TransformGamma`. `TransformSpace::on` and `TransformGamma::on` give the item for a timeline.
     - `Screen::draw` sets each Use timeline to the timeline color space before it places the layers (`Picture::on_timeline`).
