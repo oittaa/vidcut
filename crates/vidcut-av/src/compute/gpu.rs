@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::Instant;
 
@@ -57,7 +57,6 @@ pub(crate) struct Gpu {
     subgroup_min: u32,
     subgroup_max: u32,
     coop_tile: Option<u32>,
-    uploaded: AtomicU64,
     pipes: Mutex<vidcut_core::lru::Lru<String, wgpu::ComputePipeline, PIPES_KEPT>>,
     ring: Mutex<Ring>,
     groups: Mutex<vidcut_core::lru::Lru<Key, wgpu::BindGroup, GROUPS_KEPT>>,
@@ -208,7 +207,6 @@ impl Gpu {
             subgroup_min,
             subgroup_max,
             coop_tile,
-            uploaded: AtomicU64::new(0),
             pipes: Mutex::new(vidcut_core::lru::Lru::new()),
             ring: Mutex::new(Ring {
                 buffer,
@@ -302,13 +300,11 @@ impl Gpu {
         compute::buffer(&self.device, "vidcut-compute", size, storage())
     }
 
-    pub(crate) fn uploaded(&self) -> u64 {
-        self.uploaded.load(Ordering::Relaxed)
+    pub(crate) fn ring_bytes(&self) -> u64 {
+        SLOTS as u64 * SLOT
     }
 
     pub(crate) fn upload(&self, data: &[u8]) -> wgpu::Buffer {
-        self.uploaded
-            .fetch_add(data.len() as u64, Ordering::Relaxed);
         compute::buffer_with(&self.device, "vidcut-compute", data, storage())
     }
 
