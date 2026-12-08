@@ -9,7 +9,7 @@ use vidcut_core::reverb::{
 };
 
 use super::dialog;
-use super::inserts::Applies;
+use super::inserts::{Applies, CopiedEffect};
 use super::workspace::Workspace;
 
 #[derive(Debug, Clone)]
@@ -97,7 +97,31 @@ impl Workspace {
             return;
         }
         let (mut open, mut done, mut apply) = (true, false, false);
+        let mut copy_effect = false;
+        let pasted = match self.mixer.copied_effect {
+            Some(CopiedEffect::Reverb(s)) => Some(s),
+            _ => None,
+        };
         dialog::window(ctx, "Reverb", &mut open, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.menu_button(egui_phosphor::regular::DOTS_THREE, |ui| {
+                    if ui.button("Copy").clicked() {
+                        copy_effect = true;
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(pasted.is_some(), egui::Button::new("Paste"))
+                        .clicked()
+                    {
+                        if let Some(settings) = pasted {
+                            d.settings = settings;
+                        }
+                        ui.close();
+                    }
+                })
+                .response
+                .on_hover_text("Options");
+            });
             let r = &mut d.settings;
             dialog::form(ui, "reverb-on", |ui| {
                 dialog::row(ui, "On", |ui| ui.checkbox(&mut r.on, ""));
@@ -186,6 +210,9 @@ impl Workspace {
                 done = ui.button("Cancel").clicked();
             });
         });
+        if copy_effect {
+            self.mixer.copied_effect = Some(CopiedEffect::Reverb(d.settings));
+        }
         if apply {
             let (method, params) = d.applies.request("reverb", json!(d.settings));
             self.send(method, params);

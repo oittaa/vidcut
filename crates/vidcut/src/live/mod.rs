@@ -108,6 +108,7 @@ pub enum GuiChange {
     Equalizer(String),
     Dynamics(String),
     PathSettings(String),
+    BusSends(String),
     Pan(String),
     Leveler(String),
     Insert(String, usize, Option<bool>),
@@ -179,6 +180,32 @@ pub enum GuiChange {
     },
     ColorGroup(String),
     PageTime(PageTime),
+    StackedTimelines(StackedTimelinesChange),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StackedTimelinesChange {
+    pub action: vidcut_core::request::StackedTimelineAction,
+    pub pane: Option<usize>,
+    pub tab: Option<usize>,
+    pub timeline: Option<String>,
+    pub to_pane: Option<usize>,
+    pub to_tab: Option<usize>,
+    pub source: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct StackedPaneState {
+    pub tabs: Vec<Option<String>>,
+    pub active_tab: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct StackedTimelinesState {
+    pub active_pane: usize,
+    pub panes: Vec<StackedPaneState>,
+    pub source_open: bool,
+    pub source_timeline: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
@@ -230,6 +257,7 @@ pub struct TimelineState {
     pub clip_view: vidcut_core::request::ClipView,
     pub waveforms: bool,
     pub subtitle_tracks: bool,
+    pub stacked_timelines: bool,
     pub video_height: f32,
     pub audio_height: f32,
     pub track_heights: std::collections::BTreeMap<String, f32>,
@@ -313,6 +341,7 @@ pub struct GuiState {
     pub automation_rows: std::collections::BTreeMap<String, vidcut_core::automation::Param>,
     pub automation_pencil: bool,
     pub elastic_view: Option<String>,
+    pub stacked_timelines: StackedTimelinesState,
 }
 
 pub type GuiDone = Box<dyn FnOnce(std::result::Result<GuiState, String>) + Send>;
@@ -401,6 +430,13 @@ impl Answer {
                 Some(Err(Error::no_instance("the vidcut GUI is shutting down")))
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn settled(result: Result<Response>) -> Self {
+        let (tx, rx) = channel();
+        let _ = tx.send(ReplyEvent::Done(result));
+        Self(rx)
     }
 }
 
@@ -751,6 +787,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         source_media: None,
         source_generator: None,
         source_compound: None,
+        source_loaded_timeline: None,
+        timeline_open_seq: 0,
         source_timeline: None,
         source_grid: Default::default(),
         multi_marks: Default::default(),
@@ -842,6 +880,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         show_thumbnails: prefs.color.show_thumbnails,
         disable_thumbnail_refresh: prefs.color.disable_thumbnail_refresh,
         bindings: Arc::new(crate::preferences::bindings()),
+        index_layout: prefs.index_layout.clone(),
+        index_layouts: Arc::new(prefs.index_layouts.clone()),
         masks_making: false,
         after_tracks: Vec::new(),
         masks_failed: Lru::new(),
@@ -955,6 +995,7 @@ enum SourceContent {
     Multi(String),
     Generator,
     Compound(String),
+    Timeline(String),
 }
 
 enum Until {
@@ -1086,6 +1127,8 @@ struct Live {
     source_media: Option<String>,
     source_generator: Option<snapshot::SourceGenerator>,
     source_compound: Option<String>,
+    source_loaded_timeline: Option<String>,
+    timeline_open_seq: u64,
     source_timeline: Option<snapshot::TimelineSource>,
     generator_position: i64,
     source_grid: Arc<vidcut_core::multicam::SourceGrid>,
@@ -1175,6 +1218,9 @@ struct Live {
     show_thumbnails: bool,
     disable_thumbnail_refresh: bool,
     bindings: Arc<vidcut_core::shortcuts::Bindings>,
+    index_layout: Option<String>,
+    index_layouts:
+        Arc<std::collections::BTreeMap<String, vidcut_core::preferences::IndexColumnLayout>>,
     masks_making: bool,
     after_tracks: Vec<(String, Envelope, Job)>,
     masks_failed: Lru<String, (), MASK_FAILS_KEPT>,
@@ -1542,6 +1588,14 @@ impl Live {
                     self.bindings = Arc::new(bindings);
                     changed = true;
                 }
+                if self.index_layout != prefs.index_layout {
+                    self.index_layout = prefs.index_layout.clone();
+                    changed = true;
+                }
+                if *self.index_layouts != prefs.index_layouts {
+                    self.index_layouts = Arc::new(prefs.index_layouts.clone());
+                    changed = true;
+                }
                 if self.thumbs_on != prefs.thumbnails.disk_cache {
                     self.thumbs_on = prefs.thumbnails.disk_cache;
                     self.thumbs = Arc::new(HashSet::new());
@@ -1866,7 +1920,15 @@ impl Live {
             source_media: self.source_media.clone(),
             source_generator: self.source_generator.clone(),
             source_compound: self.source_compound.clone(),
+            source_loaded_timeline: self.source_loaded_timeline.clone(),
+            timeline_open_seq: self.timeline_open_seq,
             source_timeline: self.source_timeline.clone(),
+            playheads: Arc::new(
+                self.playheads
+                    .iter()
+                    .map(|(k, &v)| (k.clone(), v))
+                    .collect(),
+            ),
             source_grid: self.source_grid.clone(),
             multi_marks: self.multi_marks.clone(),
             multi_alone: self.multi_alone,
@@ -1924,6 +1986,8 @@ impl Live {
             show_thumbnails: self.show_thumbnails,
             disable_thumbnail_refresh: self.disable_thumbnail_refresh,
             bindings: self.bindings.clone(),
+            index_layout: self.index_layout.clone(),
+            index_layouts: self.index_layouts.clone(),
             preview_error: self.preview_error.clone(),
             theme: self.theme.clone(),
             history_preview: self.history_preview.clone(),
@@ -3710,6 +3774,17 @@ impl Live {
                 let clear = Request::MediaMarksClear {
                     media: String::new(),
                     compound,
+                    timeline: None,
+                    part: None,
+                };
+                Step::Now(self.edit(Envelope::new(clear), Origin::Session))
+            }
+            Request::ViewerMarksClear {} if self.open_source_timeline().is_some() => {
+                let timeline = self.open_source_timeline().map(str::to_string);
+                let clear = Request::MediaMarksClear {
+                    media: String::new(),
+                    compound: None,
+                    timeline,
                     part: None,
                 };
                 Step::Now(self.edit(Envelope::new(clear), Origin::Session))
@@ -3724,6 +3799,7 @@ impl Live {
                 media,
                 clip,
                 compound,
+                timeline,
                 generator,
                 settings,
                 at,
@@ -3731,8 +3807,8 @@ impl Live {
                 &media,
                 clip.as_deref(),
                 compound.as_deref(),
-                generator,
-                &settings,
+                timeline.as_deref(),
+                (generator, &settings),
                 at.as_ref(),
             ) {
                 Ok(motion) => self.end_multicam().shown(motion),
@@ -4166,6 +4242,14 @@ impl Live {
                 None => Step::Now(Err(Error::usage("give the track of Path Settings"))),
             },
             Request::GuiShow {
+                panel: GuiPanel::BusSends,
+                track,
+                ..
+            } => match track {
+                Some(t) => self.gui_change(vec![GuiChange::BusSends(t)], |s| json!(s)),
+                None => Step::Now(Err(Error::usage("give the track of Bus Sends"))),
+            },
+            Request::GuiShow {
                 panel: GuiPanel::Pan,
                 track,
                 ..
@@ -4423,6 +4507,26 @@ impl Live {
                 self.gui_change(vec![GuiChange::Target(track)], |s| json!(s))
             }
             Request::GuiTimeline(o) => self.gui_change(vec![GuiChange::Timeline(o)], |s| json!(s)),
+            Request::GuiStackedTimelines {
+                action,
+                pane,
+                tab,
+                timeline,
+                to_pane,
+                to_tab,
+                source,
+            } => self.gui_change(
+                vec![GuiChange::StackedTimelines(StackedTimelinesChange {
+                    action,
+                    pane,
+                    tab,
+                    timeline,
+                    to_pane,
+                    to_tab,
+                    source,
+                })],
+                |s| json!(s),
+            ),
             Request::GuiAudioZoom { seconds } => {
                 self.gui_change(vec![GuiChange::AudioZoom(seconds)], |s| json!(s))
             }
@@ -4530,6 +4634,7 @@ impl Live {
             | Request::FrameRender { .. }
             | Request::FrameScope { .. }
             | Request::StoryboardRender { .. }
+            | Request::MarkersExport { .. }
             | Request::AnalyzeSilence { .. }
             | Request::AnalyzeScenes { .. }
             | Request::AnalyzeBlack { .. }
@@ -4953,7 +5058,8 @@ impl Live {
             | Request::AnalyzeBlack { .. }
             | Request::AnalyzeLoudness { .. }
             | Request::AnalyzeDucking { .. }
-            | Request::StoryboardRender { .. } => Work::Job,
+            | Request::StoryboardRender { .. }
+            | Request::MarkersExport { .. } => Work::Job,
             _ => Work::Interactive,
         };
         Step::Task(
@@ -5152,19 +5258,27 @@ impl Live {
             Request::MediaMarksSet {
                 media,
                 compound,
+                timeline,
                 mark_in,
                 out,
                 ..
             } => {
-                let shown = compound.as_ref().and_then(|q| {
+                let shown_compound = compound.as_ref().and_then(|q| {
                     let p = self.project.as_ref()?.project();
                     let id = vidcut_core::ops::compound::pooled_id(p, q).ok()?;
                     (self.open_compound() == Some(id.as_str())).then_some(id)
                 });
-                let base = match (compound, &shown) {
-                    (Some(_), Some(_)) => Some(self.player.position(SOURCE)),
-                    (Some(_), None) => None,
-                    (None, _) => self.source_frame_of(media),
+                let shown_timeline = timeline.as_ref().and_then(|q| {
+                    let p = self.project.as_ref()?.project();
+                    let id = vidcut_core::ops::timelines::find(p, q).ok()?;
+                    (self.open_source_timeline() == Some(id.as_str())).then_some(id)
+                });
+                let base = match (compound, &shown_compound, timeline, &shown_timeline) {
+                    (Some(_), Some(_), _, _) | (_, _, Some(_), Some(_)) => {
+                        Some(self.player.position(SOURCE))
+                    }
+                    (Some(_), None, _, _) | (_, _, Some(_), None) => None,
+                    (None, _, None, _) => self.source_frame_of(media),
                 };
                 for spec in [mark_in, out].into_iter().flatten() {
                     if let Some(frame) = base
@@ -5175,11 +5289,14 @@ impl Live {
                     {
                         let resolved = self.project.as_ref().and_then(|p| {
                             let p = p.project();
-                            let c = match &shown {
-                                Some(id) => {
+                            let c = match (&shown_compound, &shown_timeline) {
+                                (Some(id), _) => {
                                     compound_context(p, p.pooled_compound(id)?, Some(frame))
                                 }
-                                None => media_context(p, p.media(media)?, Some(frame)),
+                                (None, Some(id)) => {
+                                    vidcut_core::editor::timeline_context(p, id, Some(frame))?
+                                }
+                                (None, None) => media_context(p, p.media(media)?, Some(frame)),
                             };
                             c.resolve_from(spec, frame).ok()
                         });
@@ -5251,6 +5368,10 @@ impl Live {
             self.project_changed(result.as_ref().ok());
         }
         if let Ok(r) = &result {
+            if !r.dry_run && request_opens_timeline(&request) {
+                self.timeline_open_seq += 1;
+                self.dirty = true;
+            }
             match &request {
                 Request::EditCopy { .. } | Request::EditCut { .. } => {
                     self.clipboard_fps = serde_json::from_value(r.result["fps"].clone()).ok();
@@ -5354,6 +5475,7 @@ impl Live {
         self.source_media = None;
         self.source_generator = None;
         self.source_compound = None;
+        self.source_loaded_timeline = None;
         self.source_timeline = None;
         self.generator_position = 0;
         self.multi_marks = Default::default();
@@ -5497,6 +5619,14 @@ impl Live {
         {
             self.source_compound = None;
         }
+        let source_timeline_open = self.source_loaded_timeline.is_some();
+        if self
+            .source_loaded_timeline
+            .as_ref()
+            .is_some_and(|id| p.find_timeline(id).is_none())
+        {
+            self.source_loaded_timeline = None;
+        }
         let _ = response;
         self.check_media();
         self.schedule_timeline();
@@ -5505,7 +5635,7 @@ impl Live {
             prev_project.as_deref(),
             &project,
             proxy_dir_changed,
-            compound_open,
+            compound_open || source_timeline_open,
             self.source_generator.is_some(),
             prev_colors != Some(colors),
         ) {
@@ -5728,6 +5858,10 @@ impl Live {
                     .as_ref()
                     .and_then(|k| p.pooled_compound(k))
                     .map(|k| vidcut_core::ops::compound::length(p, k)))
+                .or(self
+                    .source_loaded_timeline
+                    .as_deref()
+                    .and_then(|id| timeline_source_length(p, id)))
                 .unwrap_or(0),
             ViewerMode::SourceTape | ViewerMode::MultiSource => {
                 let at = self.player.position(SOURCE);
@@ -5990,6 +6124,7 @@ impl Live {
             lead: 0,
             name: String::new(),
             colors,
+            output_colors: None,
             output_lut: None,
             timeline_grade: None,
             fields: false,
@@ -6217,15 +6352,19 @@ impl Live {
             _ => match (
                 &self.source_media,
                 &self.source_compound,
+                &self.source_loaded_timeline,
                 &self.source_generator,
             ) {
-                (Some(m), _, _) if self.source_timeline.as_ref().is_some_and(|t| t.media == *m) => {
+                (Some(m), _, _, _)
+                    if self.source_timeline.as_ref().is_some_and(|t| t.media == *m) =>
+                {
                     SourceContent::TimelineClip(m.clone())
                 }
-                (Some(m), _, _) => SourceContent::Clip(m.clone()),
-                (None, Some(k), _) => SourceContent::Compound(k.clone()),
-                (None, None, Some(_)) => SourceContent::Generator,
-                (None, None, None) => {
+                (Some(m), _, _, _) => SourceContent::Clip(m.clone()),
+                (None, Some(k), _, _) => SourceContent::Compound(k.clone()),
+                (None, None, Some(t), _) => SourceContent::Timeline(t.clone()),
+                (None, None, None, Some(_)) => SourceContent::Generator,
+                (None, None, None, None) => {
                     self.stash_source_position();
                     self.source_timeline = None;
                     self.source_content = None;
@@ -6267,6 +6406,9 @@ impl Live {
             SourceContent::Compound(k) => {
                 render::compound_tape(p, k).map(|plan| (plan, Vec::new()))
             }
+            SourceContent::Timeline(id) => {
+                render::timeline_tape(p, id).map(|plan| (plan, Vec::new()))
+            }
         };
         let Ok((plan, entries)) = made else {
             self.source_content = None;
@@ -6289,6 +6431,11 @@ impl Live {
                 SourceContent::Clip(m) | SourceContent::Compound(m) => {
                     self.source_positions.peek(m).copied().unwrap_or(0)
                 }
+                SourceContent::Timeline(id) => self
+                    .source_positions
+                    .peek(&format!("tl:{id}"))
+                    .copied()
+                    .unwrap_or(0),
                 SourceContent::TimelineClip(_) => {
                     self.source_timeline.as_ref().map_or(0, |t| t.position)
                 }
@@ -6305,6 +6452,9 @@ impl Live {
         match &self.source_content {
             Some(SourceContent::Clip(m) | SourceContent::Compound(m)) => {
                 self.source_positions.insert(m.clone(), pos);
+            }
+            Some(SourceContent::Timeline(id)) => {
+                self.source_positions.insert(format!("tl:{id}"), pos);
             }
             Some(SourceContent::TimelineClip(m)) => {
                 if let Some(t) = self.source_timeline.as_mut().filter(|t| t.media == *m) {
@@ -6387,6 +6537,7 @@ impl Live {
             let clear = Request::MediaMarksClear {
                 media: media.clone(),
                 compound: None,
+                timeline: None,
                 part: None,
             };
             self.edit(Envelope::new(clear), Origin::Session)?;
@@ -6395,6 +6546,7 @@ impl Live {
             let set = Request::MediaMarksSet {
                 media,
                 compound: None,
+                timeline: None,
                 part: None,
                 mark_in: want.mark_in.map(TimeSpec::Frames),
                 out: want.mark_out.map(TimeSpec::Frames),
@@ -6413,13 +6565,26 @@ impl Live {
     ) -> Result<Response> {
         if !self.has_viewer_marks() {
             return Err(Error::usage(
-                "viewer.marks.set goes with the Multi Source viewer, a generator, a timeline clip or a compound clip",
+                "viewer.marks.set goes with the Multi Source viewer, a generator, a timeline clip, a compound clip or a timeline",
             ));
         }
         if let Some(k) = self.open_compound().map(str::to_string) {
             let set = Request::MediaMarksSet {
                 media: String::new(),
                 compound: Some(k),
+                timeline: None,
+                part: None,
+                mark_in: mark_in.cloned(),
+                out: out.cloned(),
+                duration: duration.cloned(),
+            };
+            return self.edit(Envelope::new(set), Origin::Session);
+        }
+        if let Some(t) = self.open_source_timeline().map(str::to_string) {
+            let set = Request::MediaMarksSet {
+                media: String::new(),
+                compound: None,
+                timeline: Some(t),
                 part: None,
                 mark_in: mark_in.cloned(),
                 out: out.cloned(),
@@ -6612,6 +6777,7 @@ impl Live {
         self.viewer == ViewerMode::MultiSource
             || (self.viewer == ViewerMode::SourceClip && self.source_generator.is_some())
             || self.open_compound().is_some()
+            || self.open_source_timeline().is_some()
             || self.open_timeline_clip().is_some()
     }
 
@@ -6681,7 +6847,7 @@ impl Live {
             self.timer1_origin.zero(id)
         };
         let target = if let Some(text) = &paste {
-            let view = timecode_view(
+            let mut view = timecode_view(
                 self.project.as_ref().map(|open| open.project()),
                 viewer,
                 playhead,
@@ -6690,6 +6856,16 @@ impl Live {
                 zero,
                 self.source_media.as_deref(),
             );
+            if viewer == ViewerMode::SourceClip
+                && self.source_media.is_none()
+                && self.source_compound.is_none()
+                && self.source_generator.is_none()
+                && let (Some(open), Some(id)) =
+                    (&self.project, self.source_loaded_timeline.as_deref())
+                && let Some(t) = open.project().find_timeline(id)
+            {
+                snapshot::apply_source_timeline_timecode(&mut view, open.project(), t);
+            }
             match seek_frame(text, &view) {
                 Ok(frame) => Some(frame),
                 Err(e) => return Step::Now(Err(e)),
@@ -6734,6 +6910,7 @@ impl Live {
             self.source_media = Some(a.to_string());
             self.source_generator = None;
             self.source_compound = None;
+            self.source_loaded_timeline = None;
             self.multi_media = Some(a.to_string());
             self.selection.media = vec![a.to_string()];
         }
@@ -6756,8 +6933,13 @@ impl Live {
             return None;
         }
         let opens_grid = mode == ViewerMode::MultiSource && self.last_source != mode;
+        let leaves_clip = matches!(mode, ViewerMode::SourceTape | ViewerMode::MultiSource)
+            && self.last_source != mode;
         if self.last_source == ViewerMode::MultiSource && mode.is_source() {
             self.multi_media = self.source_media.clone();
+        }
+        if leaves_clip {
+            self.source_loaded_timeline = None;
         }
         if opens_grid {
             self.source_media = self.multi_media.clone();
@@ -6798,6 +6980,7 @@ impl Live {
         self.source_media = Some(media.to_string());
         self.source_generator = None;
         self.source_compound = None;
+        self.source_loaded_timeline = None;
         self.viewer = ViewerMode::SourceClip;
         self.last_source = ViewerMode::SourceClip;
         let loaded = self.refresh_source();
@@ -6850,6 +7033,7 @@ impl Live {
         self.source_media = Some(media);
         self.source_generator = None;
         self.source_compound = None;
+        self.source_loaded_timeline = None;
         self.viewer = ViewerMode::SourceClip;
         self.last_source = ViewerMode::SourceClip;
         let loaded = self.refresh_source();
@@ -6868,17 +7052,26 @@ impl Live {
         media: &str,
         clip: Option<&str>,
         compound: Option<&str>,
-        generator: Option<GeneratorKind>,
-        settings: &GeneratorSettings,
+        timeline: Option<&str>,
+        (generator, settings): (Option<GeneratorKind>, &GeneratorSettings),
         at: Option<&TimeSpec>,
     ) -> Result<Option<u64>> {
         if let Some(c) = clip {
-            if !media.is_empty() || generator.is_some() || compound.is_some() {
+            if !media.is_empty() || generator.is_some() || compound.is_some() || timeline.is_some()
+            {
                 return Err(Error::usage(
-                    "give one of media, clip, generator or compound",
+                    "give one of media, clip, generator, compound or timeline",
                 ));
             }
             return self.load_timeline_clip(c, at);
+        }
+        if let Some(t) = timeline {
+            if !media.is_empty() || generator.is_some() || compound.is_some() {
+                return Err(Error::usage(
+                    "give one of media, clip, generator, compound or timeline",
+                ));
+            }
+            return self.load_source_timeline(t, at);
         }
         if let Some(k) = compound {
             if !media.is_empty() || generator.is_some() {
@@ -6890,7 +7083,9 @@ impl Live {
         match (generator.zip(made), media.is_empty()) {
             (Some(_), false) => Err(Error::usage("give media or generator, not both")),
             (Some((kind, made)), true) => self.load_generator(kind, made, settings, at),
-            (None, true) => Err(Error::usage("viewer.load needs media or generator")),
+            (None, true) => Err(Error::usage(
+                "viewer.load needs media, clip, compound, timeline or generator",
+            )),
             (None, false) => self.load_source(media, at),
         }
     }
@@ -6941,6 +7136,7 @@ impl Live {
             let set = Request::MediaMarksSet {
                 media: source.media.clone(),
                 compound: source.compound.clone(),
+                timeline: None,
                 part: None,
                 mark_in: source.marks.mark_in.map(TimeSpec::Frames),
                 out: source.marks.mark_out.map(TimeSpec::Frames),
@@ -6996,6 +7192,7 @@ impl Live {
         }
         self.source_media = None;
         self.source_generator = None;
+        self.source_loaded_timeline = None;
         self.source_compound = Some(id);
         self.viewer = ViewerMode::SourceClip;
         self.last_source = ViewerMode::SourceClip;
@@ -7013,6 +7210,50 @@ impl Live {
         self.source_compound
             .as_deref()
             .filter(|_| self.viewer == ViewerMode::SourceClip && self.source_media.is_none())
+    }
+
+    fn open_source_timeline(&self) -> Option<&str> {
+        self.source_loaded_timeline.as_deref().filter(|_| {
+            self.viewer == ViewerMode::SourceClip
+                && self.source_media.is_none()
+                && self.source_compound.is_none()
+                && self.source_generator.is_none()
+        })
+    }
+
+    fn load_source_timeline(&mut self, query: &str, at: Option<&TimeSpec>) -> Result<Option<u64>> {
+        let open = self.project.as_ref().ok_or_else(no_project)?;
+        let p = open.project();
+        let id = vidcut_core::ops::timelines::find(p, query)?;
+        let key = format!("tl:{id}");
+        let position = match at {
+            Some(t) => {
+                let current = self.source_positions.peek(&key).copied().unwrap_or(0);
+                let ctx = vidcut_core::editor::timeline_context(p, &id, Some(current))
+                    .ok_or_else(|| Error::not_found(format!("no timeline {query}")))?;
+                Some(ctx.resolve_from(t, current)?)
+            }
+            None => None,
+        };
+        self.stash_source_position();
+        if let Some(pos) = position {
+            self.source_positions.insert(key, pos);
+        }
+        self.source_media = None;
+        self.source_generator = None;
+        self.source_compound = None;
+        self.source_timeline = None;
+        self.source_loaded_timeline = Some(id);
+        self.viewer = ViewerMode::SourceClip;
+        self.last_source = ViewerMode::SourceClip;
+        self.dirty = true;
+        let loaded = self.refresh_source();
+        let motion = self.player.show(SOURCE).or(loaded);
+        Ok(match (motion, position) {
+            (Some(m), _) => Some(m),
+            (None, Some(pos)) => self.seek(SOURCE, pos, true),
+            (None, None) => None,
+        })
     }
 
     fn load_generator(
@@ -7033,6 +7274,7 @@ impl Live {
         self.stash_source_position();
         self.source_media = None;
         self.source_compound = None;
+        self.source_loaded_timeline = None;
         self.source_generator = Some(snapshot::SourceGenerator {
             kind,
             settings: settings.clone(),
@@ -7069,9 +7311,10 @@ impl Live {
                 match (
                     self.source_media.as_ref().and_then(|m| p.media(m)),
                     self.open_compound().and_then(|k| p.pooled_compound(k)),
+                    self.open_source_timeline(),
                     &self.source_generator,
                 ) {
-                    (Some(m), _, _) => {
+                    (Some(m), _, _, _) => {
                         let context = media_context(p, m, Some(position));
                         match self.open_timeline_clip() {
                             Some(t) => TimeContext {
@@ -7082,9 +7325,15 @@ impl Live {
                             None => context,
                         }
                     }
-                    (None, Some(k), _) => compound_context(p, k, Some(position)),
-                    (None, None, Some(g)) => source_context(p, g.frames, &g.marks, Some(position)),
-                    (None, None, None) => return Err(Error::usage("no source clip is open")),
+                    (None, Some(k), _, _) => compound_context(p, k, Some(position)),
+                    (None, None, Some(id), _) => {
+                        vidcut_core::editor::timeline_context(p, id, Some(position))
+                            .ok_or_else(|| Error::usage("no source timeline is open"))?
+                    }
+                    (None, None, None, Some(g)) => {
+                        source_context(p, g.frames, &g.marks, Some(position))
+                    }
+                    (None, None, None, None) => return Err(Error::usage("no source clip is open")),
                 }
             }
             ViewerMode::MultiSource => {
@@ -7437,12 +7686,22 @@ impl Live {
             (Some(SourceContent::Compound(k)), Some(p)) => p.pooled_compound(k),
             _ => None,
         };
-        let source_rate = match (clip, shown_compound, p) {
-            (Some(m), _, Some(p)) => {
+        let shown_timeline = match (&self.source_content, p) {
+            (Some(SourceContent::Timeline(id)), Some(p)) => p.find_timeline(id),
+            _ => None,
+        };
+        let source_rate = match (clip, shown_compound, shown_timeline, p) {
+            (Some(m), _, _, Some(p)) => {
                 let (rate, drop) = p.clip_rate(m);
                 (rate, drop, 0)
             }
-            (None, Some(k), _) => (k.fps, k.counts_drop_frame(), 0),
+            (None, Some(k), _, _) => (k.fps, k.counts_drop_frame(), 0),
+            (None, None, Some(t), Some(p)) => {
+                let own = t
+                    .own
+                    .unwrap_or_else(|| vidcut_core::model::TimelineSettings::of(&p.settings));
+                (own.fps, own.counts_drop_frame(), t.start_tc)
+            }
             _ => (fps, drop, 0),
         };
         let mut source = player(SOURCE, source_rate);
@@ -7486,6 +7745,17 @@ impl Live {
                 source["source_frame"] = json!(position);
                 None
             }
+            Some(SourceContent::Timeline(id)) => {
+                source["timeline"] = json!(id);
+                if let (Some(t), Some(p)) = (shown_timeline, p) {
+                    source["name"] = json!(t.name);
+                    if let Some((_, sheet)) = p.sheets().find(|(tl, _)| tl.id == t.id) {
+                        source["marks"] = json!(sheet.marks);
+                    }
+                }
+                source["source_frame"] = json!(position);
+                None
+            }
             None => None,
         };
         if let Some((m, f)) = under {
@@ -7499,6 +7769,7 @@ impl Live {
             Some(SourceContent::Multi(_)) => "multi_source",
             Some(SourceContent::Generator) => "generator",
             Some(SourceContent::Compound(_)) => "compound",
+            Some(SourceContent::Timeline(_)) => "timeline",
             None => "none",
         });
         json!({
@@ -7768,6 +8039,19 @@ fn still_open(asked: Option<PathBuf>, open: Option<PathBuf>) -> Result<()> {
 
 fn no_project() -> Error {
     Error::usage("no project is open in this vidcut GUI (project.open opens one)")
+}
+
+fn timeline_source_length(p: &Project, id: &str) -> Option<i64> {
+    let (_, sheet) = p.sheets().find(|(t, _)| t.id == id)?;
+    Some(vidcut_core::ops::compound::end_of(sheet.tracks))
+}
+
+fn request_opens_timeline(r: &Request) -> bool {
+    match r {
+        Request::TimelineOpen { .. } => true,
+        Request::Apply { commands, .. } => commands.iter().any(request_opens_timeline),
+        _ => false,
+    }
 }
 
 fn source_needs_refresh(

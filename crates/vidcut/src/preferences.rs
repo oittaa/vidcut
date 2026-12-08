@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 use vidcut_core::disk_cache::{self, Policy};
 use vidcut_core::key_sets::{self, OWN};
-use vidcut_core::preferences::{Preferences, PreferencesPatch};
+use vidcut_core::preferences::{IndexColumnLayout, Preferences, PreferencesPatch};
+use vidcut_core::request::IndexColumn;
 use vidcut_core::shortcuts::{
     Action, Bindings, Combo, Custom, Keys, SHORTCUTS, Shortcut, key_name,
 };
@@ -86,8 +87,15 @@ fn known() -> toml::Table {
     every.cache.gb = Some(1);
     every.key_set = Some(OWN.to_string());
     every.keys = Action::ALL.iter().map(|a| (*a, Vec::new())).collect();
+    every.index_layout = Some(String::new());
     match toml::Value::try_from(every) {
-        Ok(toml::Value::Table(t)) => t,
+        Ok(toml::Value::Table(mut t)) => {
+            t.insert(
+                "index_layouts".into(),
+                toml::Value::Table(toml::Table::new()),
+            );
+            t
+        }
         _ => toml::Table::new(),
     }
 }
@@ -497,6 +505,89 @@ pub fn keys_import(
     Ok(out)
 }
 
+pub fn index_layout(name: &str) -> Option<IndexColumnLayout> {
+    read().ok()?.index_layouts.remove(name.trim())
+}
+
+pub fn index_layouts_list() -> Result<Value> {
+    let p = read()?;
+    Ok(json!({
+        "active": p.index_layout,
+        "layouts": p.index_layouts,
+    }))
+}
+
+pub fn index_layouts_save(
+    name: &str,
+    columns: &[IndexColumn],
+    widths: &[f32],
+    overwrite: bool,
+    dry_run: bool,
+) -> Result<Value> {
+    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let name = name.trim().to_string();
+    let layout = IndexColumnLayout {
+        columns: columns.to_vec(),
+        widths: widths.to_vec(),
+    };
+    layout.check(&name)?;
+    let mut p = load()?;
+    if !overwrite && p.index_layouts.contains_key(&name) {
+        return Err(Error::invalid(format!(
+            "column layout {name:?} exists; pass overwrite to replace it"
+        )));
+    }
+    p.index_layouts.insert(name.clone(), layout.clone());
+    p.index_layout = Some(name.clone());
+    p.check()?;
+    if !dry_run {
+        write(&p)?;
+    }
+    Ok(json!({ "name": name, "layout": layout }))
+}
+
+pub fn index_layouts_use(name: Option<&str>, dry_run: bool) -> Result<Value> {
+    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut p = load()?;
+    let active = name.map(str::trim).filter(|s| !s.is_empty());
+    let layout = match active {
+        Some(n) => {
+            let l = p
+                .index_layouts
+                .get(n)
+                .cloned()
+                .ok_or_else(|| Error::not_found(format!("no column layout {n:?}")))?;
+            p.index_layout = Some(n.to_string());
+            Some(l)
+        }
+        None => {
+            p.index_layout = None;
+            None
+        }
+    };
+    if !dry_run {
+        write(&p)?;
+    }
+    Ok(json!({ "active": p.index_layout, "layout": layout }))
+}
+
+pub fn index_layouts_delete(name: &str, dry_run: bool) -> Result<Value> {
+    let _one = SETTING.lock().unwrap_or_else(|e| e.into_inner());
+    let name = name.trim();
+    let mut p = load()?;
+    if p.index_layouts.remove(name).is_none() {
+        return Err(Error::not_found(format!("no column layout {name:?}")));
+    }
+    let was_active = p.index_layout.as_deref() == Some(name);
+    if was_active {
+        p.index_layout = None;
+    }
+    if !dry_run {
+        write(&p)?;
+    }
+    Ok(json!({ "deleted": name, "was_active": was_active }))
+}
+
 fn write(p: &Preferences) -> Result<()> {
     let path = path();
     let dir = path.parent().expect("in the config dir");
@@ -656,4 +747,30 @@ fn describe(p: &Preferences) -> Value {
         "player_memory_lent_mb": vidcut_av::player::memory_lent().map(|b| b >> 20),
         "system_memory_mb": vidcut_av::player::system_memory().map(|b| b >> 20),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prune_keeps_user_named_index_layouts_when_dropping_unknown_keys() {
+        let raw = r#"
+bogus_key = 1
+index_layout = "compact"
+
+[index_layouts.compact]
+columns = ["number", "track", "name"]
+widths = [38.0, 34.0, 160.0]
+"#;
+        let mut table: toml::Table = toml::from_str(raw).unwrap();
+        let ignored = prune(&mut table, &known(), "");
+        assert_eq!(ignored, vec!["bogus_key".to_string()]);
+        let parsed: Preferences = toml::Value::Table(table).try_into().unwrap();
+        assert_eq!(parsed.index_layout.as_deref(), Some("compact"));
+        assert_eq!(
+            parsed.index_layouts["compact"].columns,
+            vec![IndexColumn::Number, IndexColumn::Track, IndexColumn::Name]
+        );
+    }
 }

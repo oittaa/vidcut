@@ -98,6 +98,14 @@ impl Denoiser {
         }
     }
 
+    pub(crate) fn set_adc(&mut self, on: bool) {
+        self.skip = if on {
+            (self.size - self.hop) * self.channels
+        } else {
+            0
+        };
+    }
+
     fn band_step(&mut self, c: usize) {
         let (size, hop, spread) = (
             self.size,

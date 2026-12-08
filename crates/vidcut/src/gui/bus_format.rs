@@ -53,27 +53,66 @@ impl Workspace {
         p: &vidcut_core::model::Project,
     ) -> egui::Response {
         let buses = p.buses();
-        let now = p.monitor();
-        let name = buses.get(now).map_or("", |b| b.name.as_str());
-        if buses.len() < 2 || !p.compound_path.is_empty() {
-            return ui.label(name);
+        let mon_track = p.monitor_track();
+        let tracks: Vec<&vidcut_core::model::Track> = if p.compound_path.is_empty() {
+            p.tracks
+                .iter()
+                .filter(|t| t.kind == vidcut_core::model::TrackKind::Audio && t.monitor)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let now_bus = p.monitor();
+        let current_id = mon_track
+            .map(str::to_string)
+            .unwrap_or_else(|| buses.get(now_bus).map(Bus::id).unwrap_or_default());
+        let label = match mon_track.and_then(|id| p.track(id)) {
+            Some(t) => match &t.name {
+                Some(n) if !n.is_empty() => format!("{} {n}", t.id),
+                _ => t.id.clone(),
+            },
+            None => buses
+                .get(now_bus)
+                .map_or_else(String::new, |b| b.name.clone()),
+        };
+        if (buses.len() < 2 && tracks.is_empty()) || !p.compound_path.is_empty() {
+            return ui.label(label);
         }
         let mut to = None;
-        let r = ui.menu_button(name, |ui| {
-            for (i, b) in buses.iter().enumerate() {
-                let tick = if i == now {
+        let r = ui.menu_button(label, |ui| {
+            for b in buses.iter() {
+                let id = b.id();
+                let tick = if current_id == id {
                     egui_phosphor::regular::CHECK
                 } else {
                     "   "
                 };
                 if ui.button(format!("{tick}  {}", b.name)).clicked() {
-                    to = Some(b.id());
+                    to = Some(id);
                     ui.close();
                 }
             }
+            if !tracks.is_empty() {
+                ui.separator();
+                for t in &tracks {
+                    let tick = if current_id == t.id {
+                        egui_phosphor::regular::CHECK
+                    } else {
+                        "   "
+                    };
+                    let title = match &t.name {
+                        Some(n) if !n.is_empty() => format!("{} {n}", t.id),
+                        _ => t.id.clone(),
+                    };
+                    if ui.button(format!("{tick}  {title}")).clicked() {
+                        to = Some(t.id.clone());
+                        ui.close();
+                    }
+                }
+            }
         });
-        if let Some(bus) = to.filter(|b| buses.get(now).is_none_or(|n| n.id() != *b)) {
-            self.send("timeline.set", json!({ "monitor": bus }));
+        if let Some(target) = to.filter(|id| *id != current_id) {
+            self.send("timeline.set", json!({ "monitor": target }));
         }
         r.response
     }
@@ -85,6 +124,13 @@ impl Workspace {
             .clicked()
         {
             self.open_bus_format();
+            ui.close();
+        }
+        if ui
+            .add_enabled(can, egui::Button::new("Bus Assign…"))
+            .clicked()
+        {
+            let _ = self.open_bus_assign();
             ui.close();
         }
         ui.menu_button("Automation", |ui| self.automation_edit_menu(ui));

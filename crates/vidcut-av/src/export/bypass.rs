@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 use vidcut_core::export::AlphaOut;
-use vidcut_core::model::{AlphaMode, Hdr, Picture};
+use vidcut_core::model::{AlphaMode, Picture, TimelineSpace};
 use vidcut_core::render::{Over, RenderPlan, VideoPiece};
 use vidcut_core::time::Rational;
 
@@ -48,7 +48,7 @@ pub(crate) struct Output<'a> {
     pub(crate) profile: Option<&'a str>,
     pub(crate) pixel: format::Pixel,
     pub(crate) size: (u32, u32),
-    pub(crate) hdr: Option<Hdr>,
+    pub(crate) colors: TimelineSpace,
     pub(crate) alpha: Option<AlphaOut>,
 }
 
@@ -489,7 +489,7 @@ impl File {
         if !takes_profile(out, p.profile) {
             return Err(format!("its profile is {}", profile_name(id, p.profile)));
         }
-        if !crate::color::Source::of_stream(p).is_output(out.hdr) {
+        if !crate::color::Source::of_stream(p).is_output(out.colors) {
             return Err("its colors are not those of the output".into());
         }
         if !matches!(

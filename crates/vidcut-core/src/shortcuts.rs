@@ -129,6 +129,7 @@ actions! {
     JumpForward "jump_forward",
     JumpBack "jump_back",
     TimelineOrSource "timeline_or_source",
+    SourceTimeline "source_timeline",
     AudioScrubbing "audio_scrubbing",
     Loop "loop",
     Skim "skim",
@@ -217,6 +218,7 @@ actions! {
     DynamicZoom "dynamic_zoom",
     ViewerOverlay "viewer_overlay",
     Automation "automation",
+    BusAssign "bus_assign",
     VoiceIsolation "voice_isolation",
     Ducking "ducking",
     ChangeDuration "change_duration",
@@ -1205,6 +1207,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
     ),
     own(
         Play,
+        Action::SourceTimeline,
+        &["Alt+Q"],
+        "Source timeline view",
+        Some(
+            "On the Edit page, shows or hides the read-only timeline for the timeline loaded in \
+             the Source Viewer.",
+        ),
+    ),
+    own(
+        Play,
         Action::AudioScrubbing,
         &["Shift+S"],
         "Audio scrubbing on or off",
@@ -1830,6 +1842,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["F4"],
         "Automation on or off",
         Some("On the Audio page, the rows of the audio tracks show their automation."),
+    ),
+    own(
+        Clips,
+        Action::BusAssign,
+        &[],
+        "Bus Assign",
+        Some("Opens the Bus Assign window for the open timeline."),
     ),
     own(
         Clips,
