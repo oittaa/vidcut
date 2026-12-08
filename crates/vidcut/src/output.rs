@@ -1893,6 +1893,10 @@ fn live(method: &str, r: &Response) -> Option<()> {
             );
             println!("subtitle tracks minimized {}", on("minimize_subtitles"));
             println!(
+                "viewer background {}",
+                t["viewer_background"].as_str().unwrap_or("-")
+            );
+            println!(
                 "windows {}",
                 if windows.is_empty() {
                     "-".to_string()

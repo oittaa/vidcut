@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, CursorIcon, Rect, Sense, pos2};
 use vidcut_core::model::{Project, Track, TrackKind};
-use vidcut_core::request::{ClipView, Page, TimelineOptions};
+use vidcut_core::request::{ClipView, Page, TimelineOptions, ViewerBackground};
 use vidcut_core::shortcuts::Action;
 
 use super::paint::Wave;
@@ -158,6 +158,12 @@ impl Workspace {
             let set = set.track_heights.iter().map(|(id, h)| (id.clone(), *h));
             heights.tracks.extend(set);
         }
+        if let Some(bg) = set.viewer_background
+            && bg != self.viewer_background
+        {
+            self.viewer_background = bg;
+            crate::gui::workspace::save_viewer_background(bg);
+        }
         if self.timeline.options != before {
             self.timeline.options.save();
         }
@@ -189,6 +195,24 @@ impl Workspace {
         ui.checkbox(&mut o.durations, "Display Clip Durations");
         ui.separator();
         clip_view_items(ui, &mut o.clip_view);
+        ui.separator();
+        let mut bg = self.viewer_background;
+        ui.menu_button("Viewer Background", |ui| {
+            for (v, name) in [
+                (ViewerBackground::Checkerboard, "Checkerboard"),
+                (ViewerBackground::Black, "Black"),
+                (ViewerBackground::Grey, "Grey"),
+                (ViewerBackground::AlertRed, "Alert Red"),
+            ] {
+                if ui.radio_value(&mut bg, v, name).clicked() {
+                    ui.close();
+                }
+            }
+        });
+        if bg != self.viewer_background {
+            self.viewer_background = bg;
+            crate::gui::workspace::save_viewer_background(bg);
+        }
         ui.separator();
         ui.checkbox(&mut o.fixed_playhead, "Fixed Playhead");
         ui.separator();

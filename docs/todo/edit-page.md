@@ -15,7 +15,6 @@
 - The Annotations and Immersive modes of the Source Viewer.
 - Measure the Audio Track mode: the choices and the first state of the zoom menu, where the playhead stands, and what a drag does (p. 815).
 - Display Stacked Timelines: the open timelines as tabs, one over the other (pp. 826, 847).
-- Viewer Background in Timeline View Options: Checkerboard, Black, Grey and Alert Red (p. 847).
 - Measure Display Scaled Waveforms (p. 847).
 - Measure whether a project keeps the track heights of each timeline after it opens again.
 - Measure the first state of the four Audio View Options (p. 847).

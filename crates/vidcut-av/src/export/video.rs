@@ -1897,6 +1897,7 @@ pub struct VideoFrames {
     smoother: Option<(Retime, crate::interpolate::User)>,
     colors: bool,
     alpha: bool,
+    clear_gaps: bool,
     written_alpha: Option<AlphaOut>,
     written: Option<(u32, u32)>,
     output_lut: Option<crate::screen::Lut>,
@@ -2460,6 +2461,7 @@ impl VideoFrames {
             smoother: None,
             colors: false,
             alpha: false,
+            clear_gaps: false,
             written_alpha: None,
             written: None,
             output_lut: None,
@@ -2636,6 +2638,11 @@ impl VideoFrames {
     pub(crate) fn writing_alpha(mut self, form: Option<AlphaOut>) -> Self {
         self.alpha = form.is_some();
         self.written_alpha = form;
+        self
+    }
+
+    pub(crate) fn clear_gaps(mut self) -> Self {
+        self.clear_gaps = true;
         self
     }
 
@@ -3193,7 +3200,7 @@ impl VideoFrames {
     fn solid_frame(&mut self, color: [u8; 3]) -> Result<frame::Video> {
         let black = color == vidcut_core::render::BLACK;
         let mut out = match black {
-            true if self.written_alpha.is_some() => frame_ref(self.clear()?)?,
+            true if self.written_alpha.is_some() || self.clear_gaps => frame_ref(self.clear()?)?,
             true => frame_ref(self.black()?)?,
             false => frame_ref(self.colored(color))?,
         };

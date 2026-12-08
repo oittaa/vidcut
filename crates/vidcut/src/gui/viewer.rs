@@ -22,6 +22,47 @@ use super::workspace::{Drag, PasteWatch, TimecodeEntry, Workspace, dim, fit};
 use crate::live::{PlayerId, seek_frame};
 
 pub(super) const ACTIVE_ANGLE: Color32 = Color32::from_rgb(230, 50, 50);
+const VIEWER_CHECKER_TILE: f32 = 8.0;
+
+fn paint_viewer_background(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    picture: Rect,
+    background: vidcut_core::request::ViewerBackground,
+    checker_tex: &mut Option<egui::TextureHandle>,
+) {
+    use vidcut_core::request::ViewerBackground;
+    match background {
+        ViewerBackground::Black => {
+            painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
+        }
+        ViewerBackground::Grey => {
+            painter.rect_filled(picture, CornerRadius::ZERO, Color32::from_gray(128));
+        }
+        ViewerBackground::AlertRed => {
+            painter.rect_filled(picture, CornerRadius::ZERO, Color32::from_rgb(255, 0, 0));
+        }
+        ViewerBackground::Checkerboard => {
+            let tex = checker_tex.get_or_insert_with(|| {
+                let image = egui::ColorImage::from_rgb(
+                    [2, 2],
+                    &[153, 153, 153, 102, 102, 102, 102, 102, 102, 153, 153, 153],
+                );
+                ui.ctx().load_texture(
+                    "viewer-checkerboard",
+                    image,
+                    egui::TextureOptions::NEAREST_REPEAT,
+                )
+            });
+            let span = 2.0 * VIEWER_CHECKER_TILE;
+            let uv = Rect::from_min_max(
+                Pos2::ZERO,
+                pos2(picture.width() / span, picture.height() / span),
+            );
+            painter.image(tex.id(), picture, uv, Color32::WHITE);
+        }
+    }
+}
 
 pub(super) struct GridCell {
     pub number: Option<usize>,
@@ -856,8 +897,17 @@ impl Workspace {
         ui.add_space(4.0);
         if tools {
             ui.allocate_ui(vec2(ui.available_width(), TOOLS_ROW), |ui| {
-                ui.horizontal_centered(|ui| self.picture_tools_row(ui));
+                egui::ScrollArea::horizontal()
+                    .id_salt(("tools-row", mode))
+                    .scroll_bar_visibility(
+                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                    )
+                    .show(ui, |ui| {
+                        ui.horizontal_centered(|ui| self.picture_tools_row(ui));
+                    });
             });
+        } else {
+            self.leave_transform_tools();
         }
         if mode.is_source() {
             self.source_scroll_row(ui);
@@ -875,7 +925,7 @@ impl Workspace {
     }
 
     fn paint_picture(
-        &self,
+        &mut self,
         ui: &mut egui::Ui,
         area: Rect,
         picture: Rect,
@@ -888,6 +938,13 @@ impl Workspace {
         let played = texture.filter(|_| player.loaded);
         match played {
             Some(tex) => {
+                paint_viewer_background(
+                    ui,
+                    &painter,
+                    picture,
+                    self.viewer_background,
+                    &mut self.checker_tex,
+                );
                 painter.image(
                     tex,
                     picture,

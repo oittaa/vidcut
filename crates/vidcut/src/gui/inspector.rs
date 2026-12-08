@@ -49,6 +49,7 @@ use crate::live::PlayerId;
 
 const SAME: f64 = 1e-9;
 const FIELD_WIDTH: f32 = 76.0;
+const TOOL_FIELD_WIDTH: f32 = 54.0;
 const TEXT_SIZE_SPEED: f64 = 0.0005;
 const NAME_WIDTH: f32 = 140.0;
 const BLUR_SIZE: [f64; 2] = [1.3, 1.3];
@@ -3384,52 +3385,70 @@ impl Workspace {
     }
 
     fn node_acts(&mut self, acts: Vec<Act>, clip: &Clip, (stored, shown): (&Node, &Node)) {
-        let held_on = |i: &Inspector, f: Key| i.held.as_ref().is_some_and(|h| h.field == f);
+        let held_on = |i: &Inspector, owner: egui::Id, f: Key| {
+            i.held
+                .as_ref()
+                .is_some_and(|h| h.field == f && h.owner == owner)
+        };
         for act in acts {
             match act {
-                Act::Hold(field, value) => {
+                Act::Hold(owner, field, value) => {
                     self.inspector.held = Some(Held {
+                        owner,
                         field,
                         value,
                         from: value,
                         start: Vec::new(),
                         dragging: true,
+                        from_tools: false,
                     });
                 }
-                Act::Drag(field, value) => {
-                    if let Some(h) = self.inspector.held.as_mut().filter(|h| h.field == field) {
+                Act::Drag(owner, field, value) => {
+                    if let Some(h) = self
+                        .inspector
+                        .held
+                        .as_mut()
+                        .filter(|h| h.field == field && h.owner == owner)
+                    {
                         h.value = value;
                     }
                 }
-                Act::Land(field) => {
+                Act::Land(owner, field) => {
                     let held = self
                         .inspector
                         .held
-                        .take_if(|h| h.field == field && h.dragging);
+                        .take_if(|h| h.field == field && h.owner == owner && h.dragging);
                     if let Some(h) = held.filter(|h| h.value != h.from) {
                         self.put_node(field, h.value, clip, shown);
                     }
                 }
                 Act::Put(field, value) => {
-                    if held_on(&self.inspector, field) {
+                    if self
+                        .inspector
+                        .held
+                        .as_ref()
+                        .is_some_and(|h| h.field == field)
+                    {
                         self.inspector.held = None;
                     }
                     self.put_node(field, value, clip, shown);
                 }
-                Act::Edit(field, value) => {
-                    if !held_on(&self.inspector, field) {
+                Act::Edit(owner, field, value) => {
+                    if !held_on(&self.inspector, owner, field) {
                         self.inspector.held = Some(Held {
+                            owner,
                             field,
                             value,
                             from: value,
                             start: Vec::new(),
                             dragging: false,
+                            from_tools: false,
                         });
                     }
                 }
-                Act::Release(field) => {
+                Act::Release(owner, field) => {
                     let mine = self.inspector.held.as_ref();
-                    if mine.is_some_and(|h| h.field == field && !h.dragging) {
+                    if mine.is_some_and(|h| h.field == field && h.owner == owner && !h.dragging) {
                         self.inspector.held = None;
                     }
                 }
@@ -3764,6 +3783,7 @@ struct Retimed {
 struct Look<'a> {
     speed: Option<f64>,
     units: Option<[f64; 2]>,
+    width: Option<f32>,
     off: bool,
     why: Option<&'static str>,
     timecode: Option<(&'a Project, i64)>,
@@ -3772,11 +3792,13 @@ struct Look<'a> {
 
 #[derive(Debug, Clone)]
 struct Held {
+    owner: egui::Id,
     field: Key,
     value: f64,
     from: f64,
     start: Vec<Chosen>,
     dragging: bool,
+    from_tools: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -3904,12 +3926,12 @@ fn color_rows(c: &Clip) -> Vec<ColorRow> {
 }
 
 enum Act {
-    Hold(Key, f64),
-    Drag(Key, f64),
-    Land(Key),
+    Hold(egui::Id, Key, f64),
+    Drag(egui::Id, Key, f64),
+    Land(egui::Id, Key),
     Put(Key, f64),
-    Edit(Key, f64),
-    Release(Key),
+    Edit(egui::Id, Key, f64),
+    Release(egui::Id, Key),
     Compress(bool),
     Denoise(bool),
     Reverb(bool),
@@ -4247,10 +4269,12 @@ fn drag(
     look: &Look<'_>,
     acts: &mut Vec<Act>,
 ) {
-    let held = i.held.as_ref().filter(|h| h.field == f);
+    let owner = ui.scope_id().with(f);
+    let held = i.held.as_ref().filter(|h| h.field == f && h.owner == owner);
     let mut v = held.map_or(shown, |h| h.value);
     let before = v;
     let (fewest, most) = f.decimals();
+    let width = look.width.unwrap_or(FIELD_WIDTH);
     let r = ui
         .push_id(f, |ui| {
             let mut drag = egui::DragValue::new(&mut v)
@@ -4263,7 +4287,7 @@ fn drag(
                 .prefix(f.prefix())
                 .suffix(f.suffix())
                 .custom_parser(typed)
-                .min_size(vec2(FIELD_WIDTH, ui.spacing().interact_size.y));
+                .min_size(vec2(width, ui.spacing().interact_size.y));
             let axis = match f {
                 Key::Node(_, _, a) | Key::Part(_, _, _, a) => a,
                 _ => 0,
@@ -4289,19 +4313,19 @@ fn drag(
         None => r,
     };
     if r.drag_started() {
-        acts.push(Act::Hold(f, before));
+        acts.push(Act::Hold(owner, f, before));
     }
     if r.dragged() && r.changed() {
-        acts.push(Act::Drag(f, v));
+        acts.push(Act::Drag(owner, f, v));
     }
     if r.drag_stopped() || (held.is_some_and(|h| h.dragging) && !r.dragged()) {
-        acts.push(Act::Land(f));
+        acts.push(Act::Land(owner, f));
     } else if r.changed() && !r.dragged() {
         acts.push(Act::Put(f, v));
     } else if r.has_focus() {
-        acts.push(Act::Edit(f, v));
+        acts.push(Act::Edit(owner, f, v));
     } else if held.is_some() && !r.dragged() {
-        acts.push(Act::Release(f));
+        acts.push(Act::Release(owner, f));
     }
 }
 
@@ -6377,14 +6401,15 @@ fn speed_section(
 
 impl Workspace {
     fn chosen(&self) -> Vec<Chosen> {
+        self.chosen_of(&self.snap.selection.clips)
+    }
+
+    fn chosen_of(&self, ids: &[String]) -> Vec<Chosen> {
         let Some(p) = self.project_shared() else {
             return Vec::new();
         };
         let wanted = self.picture_wanted();
-        self.snap
-            .selection
-            .clips
-            .iter()
+        ids.iter()
             .filter_map(|id| {
                 let (ti, ci) = p.find_clip(id)?;
                 let c = &p.tracks[ti].clips[ci];
@@ -6591,6 +6616,76 @@ impl Workspace {
             "speed.set",
             json!({ "clips": clips, "at": at, "speed": speed }),
         );
+    }
+
+    pub(super) fn transform_tools(&mut self, ui: &mut egui::Ui, clip: Option<&str>) {
+        let ids: Vec<String> = clip.map(str::to_string).into_iter().collect();
+        let chosen = self.chosen_of(&ids);
+        let first = chosen.first();
+        let found = first.is_some();
+        if !found {
+            self.leave_transform_tools();
+        }
+        let fallback_pic = Picture::default();
+        let fallback_shape = {
+            let frame = self.project().map_or([1920.0, 1080.0], |p| {
+                [f64::from(p.width().max(1)), f64::from(p.height().max(1))]
+            });
+            Shape {
+                frame,
+                mapped: frame,
+                crop: frame,
+            }
+        };
+        let (pic, sh, frame) = match first {
+            Some(c) => (&c.shown, &c.shape, Some(c.frame)),
+            None => (&fallback_pic, &fallback_shape, None),
+        };
+        let linked = pic.zoom_link != Some(false);
+        let zoom = match linked {
+            true => [Field::Zoom, Field::LinkedZoomY],
+            false => [Field::ZoomX, Field::ZoomY],
+        };
+        let look = Look {
+            width: Some(TOOL_FIELD_WIDTH),
+            ..Look::default()
+        };
+        let mut acts = Vec::new();
+        ui.push_id("tools-transform", |ui| {
+            ui.add_enabled_ui(found, |ui| {
+                let box_of = |ui: &mut egui::Ui, f: Field, acts: &mut Vec<Act>| {
+                    let shown = f.read(pic, sh, frame);
+                    let range = f.range(sh);
+                    drag(
+                        ui,
+                        Key::Picture(f),
+                        &self.inspector,
+                        (shown, range),
+                        &look,
+                        acts,
+                    );
+                };
+                ui.label("Zoom");
+                box_of(ui, zoom[0], &mut acts);
+                link_button(ui, linked, &mut acts);
+                box_of(ui, zoom[1], &mut acts);
+                ui.label("Position");
+                box_of(ui, Field::X, &mut acts);
+                box_of(ui, Field::Y, &mut acts);
+                ui.label("Rotation");
+                box_of(ui, Field::Rotation, &mut acts);
+                ui.label("Pitch");
+                box_of(ui, Field::Pitch, &mut acts);
+                ui.label("Yaw");
+                box_of(ui, Field::Yaw, &mut acts);
+            });
+        });
+        if found {
+            for act in acts {
+                self.end_picture_wheel();
+                self.inspect_from(act, (&chosen, &[], &[]), true);
+            }
+        }
     }
 
     pub(super) fn speed_tools(&mut self, ui: &mut egui::Ui, clip: Option<&str>) {
@@ -6983,9 +7078,13 @@ impl Workspace {
     }
 
     pub(super) fn leave_inspector(&mut self) {
-        self.inspector.held = None;
+        self.inspector.held.take_if(|h| !h.from_tools);
         self.inspector.seen = None;
         self.close_forms();
+    }
+
+    pub(super) fn leave_transform_tools(&mut self) {
+        self.inspector.held.take_if(|h| h.from_tools);
     }
 
     pub(super) fn close_forms(&mut self) {
@@ -7802,8 +7901,16 @@ impl Workspace {
         }
     }
 
-    fn inspect(&mut self, act: Act, (chosen, sounds, paced): Lists<'_>) {
-        let held_on = |i: &Inspector, f: Key| i.held.as_ref().is_some_and(|h| h.field == f);
+    fn inspect(&mut self, act: Act, lists: Lists<'_>) {
+        self.inspect_from(act, lists, false);
+    }
+
+    fn inspect_from(&mut self, act: Act, (chosen, sounds, paced): Lists<'_>, from_tools: bool) {
+        let held_on = |i: &Inspector, owner: egui::Id, f: Key| {
+            i.held
+                .as_ref()
+                .is_some_and(|h| h.field == f && h.owner == owner)
+        };
         match act {
             Act::NodeReset | Act::NodeActive | Act::ViewOn(_) | Act::Element(_) => {}
             Act::Denoise(on) => {
@@ -7824,28 +7931,35 @@ impl Workspace {
                     json!({ "clips": ids, "compressor": { "on": on } }),
                 );
             }
-            Act::Hold(field, value) => {
+            Act::Hold(owner, field, value) => {
                 self.inspector.held = Some(Held {
+                    owner,
                     field,
                     value,
                     from: value,
                     start: chosen.to_vec(),
                     dragging: true,
+                    from_tools,
                 });
             }
-            Act::Drag(field, value) => {
-                if let Some(h) = self.inspector.held.as_mut().filter(|h| h.field == field) {
+            Act::Drag(owner, field, value) => {
+                if let Some(h) = self
+                    .inspector
+                    .held
+                    .as_mut()
+                    .filter(|h| h.field == field && h.owner == owner)
+                {
                     h.value = match field {
                         Key::Speed => value.max(*SpeedDialog::PERCENT.start()),
                         _ => value,
                     };
                 }
             }
-            Act::Land(field) => {
+            Act::Land(owner, field) => {
                 let Some(h) = self
                     .inspector
                     .held
-                    .take_if(|h| h.field == field && h.dragging)
+                    .take_if(|h| h.field == field && h.owner == owner && h.dragging)
                 else {
                     return;
                 };
@@ -7854,28 +7968,35 @@ impl Workspace {
                 }
             }
             Act::Put(field, value) => {
-                if held_on(&self.inspector, field) {
+                if self
+                    .inspector
+                    .held
+                    .as_ref()
+                    .is_some_and(|h| h.field == field)
+                {
                     self.inspector.held = None;
                 }
                 self.put(field, value, (chosen, sounds, paced));
             }
-            Act::Edit(field, value) => {
-                if !held_on(&self.inspector, field) {
+            Act::Edit(owner, field, value) => {
+                if !held_on(&self.inspector, owner, field) {
                     self.inspector.held = Some(Held {
+                        owner,
                         field,
                         value,
                         from: value,
                         start: Vec::new(),
                         dragging: false,
+                        from_tools,
                     });
                 }
             }
-            Act::Release(field) => {
+            Act::Release(owner, field) => {
                 if self
                     .inspector
                     .held
                     .as_ref()
-                    .is_some_and(|h| h.field == field && !h.dragging)
+                    .is_some_and(|h| h.field == field && h.owner == owner && !h.dragging)
                 {
                     self.inspector.held = None;
                 }
@@ -8155,7 +8276,12 @@ impl Workspace {
             Key::Volume | Key::Pan => sounds.is_empty(),
             Key::Speed | Key::Rate | Key::Length => paced.is_empty(),
         };
-        if self.inspector.held.as_ref().is_some_and(|h| gone(h.field)) {
+        if self
+            .inspector
+            .held
+            .as_ref()
+            .is_some_and(|h| !h.from_tools && gone(h.field))
+        {
             self.inspector.held = None;
         }
         let mut acts = Vec::new();
@@ -8349,5 +8475,39 @@ mod tests {
         assert_eq!(effect_usual(&grain, EffectValue::Opacity, 0), 0.5);
         assert_eq!(effect_usual(&glow, EffectValue::Saturation, 0), 1.0);
         assert_eq!(effect_usual(&grain, EffectValue::Saturation, 0), 0.0);
+    }
+
+    #[test]
+    fn transform_tool_fields_update_zoom_link_position_rotation_pitch_yaw() {
+        let shape = Shape {
+            frame: [1920.0, 1080.0],
+            mapped: [1920.0, 1080.0],
+            crop: [1920.0, 1080.0],
+        };
+        let p = Field::Zoom.put_at(&Picture::default(), &shape, 1.5, Some(0));
+        assert_eq!(p.zoom, Some([1.5, 1.5]));
+        let p = Field::LinkedZoomY.put_at(&p, &shape, 2.0, Some(0));
+        assert_eq!(p.zoom, Some([2.0, 2.0]));
+        let p = Picture {
+            zoom_link: Some(false),
+            ..p
+        };
+        let p = Field::ZoomX.put_at(&p, &shape, 1.25, Some(0));
+        let p = Field::ZoomY.put_at(&p, &shape, 0.75, Some(0));
+        assert_eq!(p.zoom, Some([1.25, 0.75]));
+        let p = Field::X.put_at(&p, &shape, 240.0, Some(0));
+        let p = Field::Y.put_at(&p, &shape, -135.0, Some(0));
+        assert_eq!(p.position, Some([0.625, 0.625]));
+        let p = Field::Rotation.put_at(&p, &shape, 45.0, Some(0));
+        let p = Field::Pitch.put_at(&p, &shape, 0.25, Some(0));
+        let p = Field::Yaw.put_at(&p, &shape, -0.5, Some(0));
+        assert_eq!(p.rotation, Some(45.0));
+        assert_eq!(p.pitch, Some(0.25));
+        assert_eq!(p.yaw, Some(-0.5));
+        assert_eq!(Field::X.read(&p, &shape, Some(0)), 240.0);
+        assert_eq!(Field::Y.read(&p, &shape, Some(0)), -135.0);
+        assert_eq!(Field::Rotation.read(&p, &shape, Some(0)), 45.0);
+        assert_eq!(Field::Pitch.read(&p, &shape, Some(0)), 0.25);
+        assert_eq!(Field::Yaw.read(&p, &shape, Some(0)), -0.5);
     }
 }

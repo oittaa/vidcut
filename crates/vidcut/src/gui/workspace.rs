@@ -137,6 +137,8 @@ pub struct Workspace {
     pub(super) target: Option<String>,
     pub(super) drag: Option<Drag>,
     pub(super) timeline: TimelineView,
+    pub(super) viewer_background: vidcut_core::request::ViewerBackground,
+    pub(super) checker_tex: Option<egui::TextureHandle>,
     pub(super) trim_anchor: Option<super::trim_strips::TrimAnchor>,
     pub(super) cells: Option<super::cells::Cells>,
     pub(super) screens: Option<super::cells::Screens>,
@@ -320,6 +322,8 @@ impl Workspace {
                 options: super::timeline::Options::load(),
                 ..TimelineView::default()
             },
+            viewer_background: load_viewer_background(),
+            checker_tex: None,
             trim_anchor: None,
             cells: None,
             screens: None,
@@ -915,7 +919,10 @@ impl Workspace {
                 .target
                 .clone()
                 .unwrap_or_else(|| vidcut_core::ops::MAIN.into()),
-            timeline: self.timeline_state(),
+            timeline: crate::live::TimelineViewState {
+                base: self.timeline_state(),
+                viewer_background: self.viewer_background,
+            },
             audio_zoom: self.audio_zoom(),
             dual_screen: self.edit_page.dual,
             full_screen_timeline: self.edit_page.full_timeline,
@@ -1214,6 +1221,7 @@ impl Workspace {
         ViewState {
             folders: self.folders.forget(),
             options: std::mem::take(&mut self.timeline.options),
+            viewer_background: std::mem::take(&mut self.viewer_background),
             recent: std::mem::take(&mut self.recent),
         }
     }
@@ -1221,12 +1229,14 @@ impl Workspace {
     pub(super) fn restore_view_state(&mut self, old: ViewState) {
         self.folders.restore(old.folders);
         self.timeline.options = old.options;
+        self.viewer_background = old.viewer_background;
         self.recent = old.recent;
     }
 
     pub(super) fn after_reset(&mut self) {
         self.folders = super::folders::Folders::load();
         self.timeline.options = super::timeline::Options::load();
+        self.viewer_background = load_viewer_background();
         self.recent = recent_projects();
     }
 
@@ -3429,6 +3439,27 @@ const NOTICE_FADE: f64 = 1.0;
 
 pub(super) const BOTTOM_SHARE: f32 = 0.6;
 
+fn viewer_background_path() -> PathBuf {
+    crate::paths::config_dir().join("viewer_background.json")
+}
+
+fn load_viewer_background() -> vidcut_core::request::ViewerBackground {
+    std::fs::read_to_string(viewer_background_path())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+pub(super) fn save_viewer_background(bg: vidcut_core::request::ViewerBackground) {
+    let path = viewer_background_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&bg) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
 fn recent_projects() -> Vec<PathBuf> {
     std::fs::read_to_string(crate::paths::state_dir().join("recent.json"))
         .ok()
@@ -3481,6 +3512,7 @@ pub(super) fn dim(text: impl Into<String>) -> RichText {
 pub(super) struct ViewState {
     folders: super::folders::Folders,
     options: super::timeline::Options,
+    viewer_background: vidcut_core::request::ViewerBackground,
     recent: Vec<PathBuf>,
 }
 
