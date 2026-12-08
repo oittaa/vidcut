@@ -283,10 +283,10 @@ fn pre_sampled(px: vec2<f32>) -> vec4<f32> {
     return textureLoad(halved, q, 0);
 }
 
-fn sharp(u: vec2<f32>, spans: vec2<f32>) -> vec3<f32> {
+fn sharp_rgba(u: vec2<f32>, spans: vec2<f32>) -> vec4<f32> {
     let kind = kernel_kind(p.flags.w);
     if kind == 4u {
-        return resized(u, spans).rgb;
+        return resized(u, spans);
     }
     let level = clamp(ceil(log2(max(spans.x, spans.y) / 4.0)), 0.0, p.shrunk.x);
     let scale = exp2(level);
@@ -299,7 +299,7 @@ fn sharp(u: vec2<f32>, spans: vec2<f32>) -> vec3<f32> {
     let base = floor(t);
     let f = t - base;
     let half = vec2<f32>(0.5) / size;
-    var sum = vec3<f32>(0.0);
+    var sum = vec4<f32>(0.0);
     var total = 0.0;
     for (var j = lo.y; j <= reach.y; j++) {
         let wy = weight((f32(j) - f.y) / wide.y, kind);
@@ -313,11 +313,15 @@ fn sharp(u: vec2<f32>, spans: vec2<f32>) -> vec3<f32> {
             }
             let w = wx * wy;
             let q = (base + vec2<f32>(f32(i), f32(j)) + 0.5) / size;
-            sum += sample_at(clamp(q, half, vec2<f32>(1.0) - half), level).rgb * w;
+            sum += sample_at(clamp(q, half, vec2<f32>(1.0) - half), level) * w;
             total += w;
         }
     }
     return sum / total;
+}
+
+fn sharp(u: vec2<f32>, spans: vec2<f32>) -> vec3<f32> {
+    return sharp_rgba(u, spans).rgb;
 }
 
 fn to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -583,7 +587,7 @@ fn sample_shown(px: vec2<f32>) -> vec4<f32> {
             let q = select(at_uv, clamp(at_uv, half, vec2<f32>(1.0) - half), lens != 0.0);
             c = textureSampleLevel(halved, bilinear, q, 0.0);
             if resamples(q, spans) {
-                c = resized(q, spans);
+                c = sharp_rgba(q, spans);
             }
         }
         if c.a <= 0.0 {

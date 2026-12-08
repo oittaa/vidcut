@@ -8433,4 +8433,63 @@ mod tests {
             .fold(f32::NEG_INFINITY, f32::max);
         assert!(sinc_peak > 1.10, "rotated Sinc peak={sinc_peak}");
     }
+
+    #[test]
+    #[ignore]
+    fn gpu_sizing_filter_compound_canvas_honors_non_sharper_filter() {
+        use crate::ffmpeg::format::Pixel;
+        use vidcut_core::model::{AlphaMode, ResizeFilter as F, TimelineSpace};
+
+        let _guard = offscreen_test_lock();
+        let on = super::offscreen().expect("offscreen GPU");
+        let step_128 = || {
+            planar_rgba_frame(128, 128, |x, _| {
+                let v = if x < 64 { 0.0 } else { 1.0 };
+                [v, v, v, 1.0]
+            })
+        };
+        let run = |filter: F| -> Vec<f32> {
+            let pic = Arc::new(
+                crate::player::Picture::new(step_128(), 0, None, None)
+                    .with_alpha_mode(AlphaMode::Straight),
+            );
+            let inner = placed_with_grade(None);
+            let mut outer = placed_with_grade(None);
+            outer.clip = "comp1".into();
+            outer.picture.zoom = Some([4.0, 4.0]);
+            outer.picture.rotation = Some(15.0);
+            let mut screen = super::Screen::for_export();
+            screen.keep_alpha(true);
+            screen.premultiply(true);
+            screen.set_resize_filter(filter);
+            screen.draw(
+                &on.gpu,
+                Some(&pic),
+                &[],
+                (&[vec![inner, outer]], &[], TimelineSpace::Sdr),
+                128,
+                128,
+            );
+            let out = screen
+                .encoded(
+                    &on.gpu,
+                    Pixel::RGBAF32LE,
+                    (TimelineSpace::Sdr, TimelineSpace::Sdr),
+                    super::Sink::Memory,
+                )
+                .expect("encoded");
+            (32..96).map(|x| read_rgba(&out, x, 64)[0]).collect()
+        };
+        let box_row = run(F::Box);
+        assert!(
+            box_row
+                .iter()
+                .all(|&v| v.abs() < 1e-4 || (v - 1.0).abs() < 1e-4)
+        );
+        let bil_row = run(F::Bilinear);
+        assert!(bil_row.iter().all(|&v| (-1e-4..=1.0001).contains(&v)));
+        assert!(bil_row.iter().any(|&v| (0.1..0.9).contains(&v)));
+        let sinc_peak = run(F::Sinc).into_iter().fold(f32::NEG_INFINITY, f32::max);
+        assert!(sinc_peak > 1.10, "compound Sinc peak={sinc_peak}");
+    }
 }

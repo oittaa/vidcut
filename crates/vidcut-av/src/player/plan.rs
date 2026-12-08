@@ -376,8 +376,8 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
             let made = if !retime.is_nearest() {
                 let placed = pictures();
                 format!(
-                    "|{upscale:?}|{}x{}|{:?}|{placed:?}|{retime:?}",
-                    plan.width, plan.height, plan.colors
+                    "|{upscale:?}|{}x{}|{:?}|{:?}|{placed:?}|{retime:?}",
+                    plan.width, plan.height, plan.colors, plan.resize_filter
                 )
             } else if shape.is_some() {
                 format!("|{:?}", pictures())
@@ -416,8 +416,8 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
                 .map(vidcut_core::cube::stamp)
                 .collect();
             format!(
-                "flat|{}x{}|{:?}|{pieces:?}|{luts:?}",
-                plan.width, plan.height, plan.colors
+                "flat|{}x{}|{:?}|{:?}|{pieces:?}|{luts:?}",
+                plan.width, plan.height, plan.colors, plan.resize_filter
             )
             .into()
         }
@@ -589,5 +589,24 @@ mod tests {
         let before = source_key(&piece(ai, Retime::Nearest, 2.0, 0), &plan());
         let after = source_key(&piece(ai, Retime::Nearest, 2.0, 48), &plan());
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn source_key_tracks_resize_filter_on_retimed_and_flat_pieces() {
+        use vidcut_core::model::ResizeFilter;
+
+        let off = Upscale::default();
+        let retimed = piece(off, Retime::FrameBlend, 2.0, 0);
+        let flat = VideoPiece::Flat {
+            frames: 1,
+            pieces: std::sync::Arc::from([VideoPiece::black(1)]),
+            placed: Vec::new(),
+        };
+        let mut sharper = plan();
+        sharper.resize_filter = ResizeFilter::Sharper;
+        let mut boxed = plan();
+        boxed.resize_filter = ResizeFilter::Box;
+        assert_ne!(source_key(&retimed, &sharper), source_key(&retimed, &boxed));
+        assert_ne!(source_key(&flat, &sharper), source_key(&flat, &boxed));
     }
 }

@@ -3750,11 +3750,13 @@ impl Placing {
         let [u0, v0, u1, v1] = own.edge;
         let quad = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(|c| ahead(own.area(), c));
         let at = p.source as f64;
+        let sizing = p.picture.input_sizing.as_ref().map(|s| s.at(at));
         let plain = full
             && p.picture.crop_at(at).is_none()
             && p.picture.channel_at(PictureValue::CropSoftness, at)[0] >= 0.0
             && p.picture.channel_at(PictureValue::Pitch, at)[0] == 0.0
-            && p.picture.channel_at(PictureValue::Yaw, at)[0] == 0.0;
+            && p.picture.channel_at(PictureValue::Yaw, at)[0] == 0.0
+            && sizing.is_none_or(|s| s.pitch == 0.0 && s.yaw == 0.0);
         if plain && u0 < u1 && v0 < v1 && no_bars(quad, frame) {
             own.edge = [-1.0, -1.0, 2.0, 2.0];
             own.soft = Soft::default();
@@ -5619,5 +5621,49 @@ mod tests {
             (1920.0, 1080.0),
         );
         assert_eq!(placing.level.outset, LEAN_OUTSET);
+    }
+
+    #[test]
+    fn input_sizing_pitch_keeps_exact_edge_bounds_in_placing() {
+        let make = |pitch: f64| {
+            let p = Picture {
+                input_sizing: Some(InputSizing {
+                    values: crate::model::Sizing {
+                        pitch,
+                        ..Default::default()
+                    },
+                    keys: Vec::new(),
+                }),
+                ..Default::default()
+            };
+            let placed = crate::render::Placed {
+                clip: "c1".into(),
+                picture: p,
+                mapped: None,
+                run: None,
+                source: 0,
+                frame: 0,
+                start: 0,
+                ready: false,
+                ramp: None,
+                crossing: false,
+                moving: None,
+                clock: crate::render::FileClock::default(),
+                adjustment: false,
+                overlay: None,
+                mattes: Vec::new(),
+                follow: None,
+                effect_follows: Vec::new(),
+            };
+            Placing::new(
+                &[placed],
+                (1920.0, 1080.0),
+                [0.0, 0.0, 1920.0, 1080.0],
+                (1920.0, 1080.0),
+            )
+        };
+        assert_eq!(make(0.0).level.edge, [-1.0, -1.0, 2.0, 2.0]);
+        assert_eq!(make(0.5).level.edge, [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(make(1e-6).level.edge, [0.0, 0.0, 1.0, 1.0]);
     }
 }
