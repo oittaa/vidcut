@@ -8568,35 +8568,60 @@ pub struct ExportParams {
     #[serde(default)]
     pub encoder: Option<EncoderChoice>,
     /// Per-clip file name: text with `{source}` (the name of the clip's
-    /// source file), `{index}`, `{index:03}`, `{name}`, `{clip}` and
-    /// `{media}`. Default: `{source}`. The frame count and `suffix` follow
-    /// it.
+    /// source file), `{index}`, `{index:03}`, `{name}`, `{clip}`, `{media}`
+    /// and `%` metadata tags. Default: `{source}`. The frame count and
+    /// `suffix` follow it.
     #[serde(default)]
     pub name: Option<String>,
+    /// Name a single-clip export after the open timeline instead of the file
+    /// name in `output`. Not with `per_clip`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timeline_name: bool,
     /// Name each per-clip file after its source file, with no `name`,
-    /// frame count or `suffix`. Not with an image sequence.
+    /// frame count or `suffix`. With an image sequence, writes
+    /// `<source>.<digits>.<ext>`.
     #[serde(default)]
     pub source_names: bool,
-    /// Per-clip text after the name and its frame count. A `unique` suffix
-    /// goes after it. Not with an image sequence.
+    /// Text added to the file name (supports `%` metadata tags): before the
+    /// extension of a movie, or after the frame number of an image sequence.
+    /// With `per_clip`, ignored when `source_names` is on; a `unique` suffix
+    /// goes after it for movies.
     #[serde(default)]
     pub suffix: Option<String>,
-    /// Leave the frame count out of the per-clip names. The count is the
+    /// Leave the frame count out of per-clip movie names. The count is the
     /// source timecode of the clip's first frame, in frames of the source,
     /// with `video.filename_digits` digits (8 when unset). A name that ends
-    /// in a digit gets `_` before it. An image sequence numbers its frames
-    /// from it. Not with an image sequence.
+    /// in a digit gets `_` before it. With an image sequence, frame numbers
+    /// stay and each clip goes into an `Event__TTTT_CCCC` folder.
     #[serde(default)]
     pub no_frame_count: bool,
     /// Put the clip's track and its place on the track (`V1-0001`) before
-    /// each per-clip name, or after its `suffix`. The frame count stays.
-    /// Not with `source_names` or an image sequence.
+    /// each per-clip name, or after its `suffix`. With an image sequence,
+    /// both `prefix` and `suffix` put `V1-0001_` before the name so the
+    /// frame digits stay at the end.
     #[serde(default)]
     pub unique: Option<UniqueAs>,
-    /// A folder for the per-clip files, in the folders that
-    /// `source_levels` and `separate_folders` make.
+    /// A relative folder path for exported files inside the output folder
+    /// (for output 1 in single-clip exports, or after `source_levels` and
+    /// `separate_folders` with `per_clip`).
     #[serde(default)]
     pub subfolder: Option<String>,
+    /// Render without timecode: omit the timecode track or header from the
+    /// exported media.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_timecode: bool,
+    /// Start timeline timecode at: override the start timecode of a
+    /// single-clip export for its timecode track, header and image-sequence
+    /// frame count. Not with `per_clip`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_tc: Option<TimeSpec>,
+    /// With `per_clip`: bake timeline effects into each exported clip.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub timeline_effects: bool,
+    /// With `per_clip`: render each clip at the display resolution of its
+    /// source media instead of the timeline resolution.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source_resolution: bool,
     /// Put each per-clip file in a folder of its own: `Event__`, the number
     /// of its track and its place on the track, 4 digits each
     /// (`Event__0001_0002`). It goes in the `source_levels` folders. Not
@@ -8616,6 +8641,10 @@ pub struct ExportParams {
     /// of `Alt02` by two times this length, and so on. Left out: no offset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alt_offset: Option<DurationSpec>,
+    /// With `commercial`: place each reel in a folder of its own
+    /// (`DefaultReelNum` when a clip has no reel name).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reel_folders: bool,
     /// With `commercial`: put the files of each clip in a folder
     /// `FIRST_LAST`, in the `source_levels` folders.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

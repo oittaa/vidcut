@@ -578,6 +578,9 @@ pub fn run(
             first: plan.range.0,
             record: plan.range.0,
             drop_frame: false,
+            timecode: true,
+            separator: "",
+            suffix: String::new(),
         },
         &[],
         available,
@@ -726,14 +729,14 @@ pub fn run_decoding_on(
             settings: &c.0,
             part: part.path(),
             output: &m.output,
-            numbering: m.numbering,
+            numbering: &m.numbering,
         })
         .collect();
     let first = Target {
         settings,
         part: part.path(),
         output,
-        numbering,
+        numbering: &numbering,
     };
     let mut reports = encode(
         plan,
@@ -830,11 +833,17 @@ impl FrameFiles {
         let path = self.dir.path().join(self.written.to_string());
         let data = packet.data().unwrap_or_default();
         if let Some(exr) = &self.exr {
-            let time = vidcut_core::time::packed_timecode(
-                self.numbering.record + self.written,
-                self.fps,
-                self.numbering.drop_frame,
-            );
+            let time = self
+                .numbering
+                .timecode
+                .then(|| {
+                    vidcut_core::time::packed_timecode(
+                        self.numbering.record + self.written,
+                        self.fps,
+                        self.numbering.drop_frame,
+                    )
+                })
+                .flatten();
             exr.write(data, time, &path)?;
             self.written += 1;
             return Ok(());
@@ -855,9 +864,11 @@ impl FrameFiles {
 
     fn keep(&self) -> Result<()> {
         for i in 0..self.written {
-            let file = self
-                .settings
-                .frame_file(&self.output, self.numbering.first + i);
+            let file = self.settings.numbered_file(
+                &self.output,
+                &self.numbering,
+                self.numbering.first + i,
+            );
             std::fs::rename(self.dir.path().join(i.to_string()), file)?;
         }
         Ok(())
@@ -1857,7 +1868,7 @@ fn encode(
                     true => Some(FrameFiles::new(
                         settings,
                         output,
-                        numbering,
+                        numbering.clone(),
                         plan.fps,
                         (w, h),
                     )?),
@@ -1949,6 +1960,7 @@ fn encode(
         (None, _) => None,
     };
 
+    set_timecode(&mut octx, settings, numbering, plan.fps);
     write_header(&mut octx, settings)?;
     if let Some(v) = video_out.as_mut() {
         v.stream_tb = octx.stream(0).expect("video stream").time_base();
@@ -2155,7 +2167,7 @@ fn encode(
     let more_memory = report.more_through_memory;
     let seconds = started.elapsed().as_secs_f64();
     let mut reports = vec![Report {
-        output: settings.first_file(output, numbering.first),
+        output: settings.first_file(output, numbering),
         frames: plan.frames,
         samples: if audio_encoder.is_some() {
             plan.samples()
@@ -2190,7 +2202,7 @@ fn encode(
         });
         let hears = f.audio_encoder.is_some();
         reports.push(Report {
-            output: t.settings.first_file(t.output, t.numbering.first),
+            output: t.settings.first_file(t.output, t.numbering),
             frames: plan.frames,
             samples: if hears { plan.samples() } else { 0 },
             gpu_frames,
@@ -2223,7 +2235,7 @@ struct Target<'a> {
     settings: &'a ExportSettings,
     part: &'a Path,
     output: &'a Path,
-    numbering: Numbering,
+    numbering: &'a Numbering,
 }
 
 fn none_opened(mut failed: Vec<(Option<String>, Error)>) -> Error {
@@ -2313,6 +2325,52 @@ fn open_audio(
         fifo: Vec::new(),
         sent: 0,
     })
+}
+
+fn can_mux_timecode(tc: &str, fps: Rational) -> bool {
+    let Ok(raw) = std::ffi::CString::new(tc) else {
+        return false;
+    };
+    let mut parsed = std::mem::MaybeUninit::<ffi::AVTimecode>::zeroed();
+    let rate = ffmpeg_rate(fps);
+    let av_rate = ffi::AVRational {
+        num: rate.numerator(),
+        den: rate.denominator(),
+    };
+    // SAFETY: `parsed` is valid writable storage and `raw` is a NUL-terminated string.
+    unsafe {
+        ffi::av_timecode_init_from_string(
+            parsed.as_mut_ptr(),
+            av_rate,
+            raw.as_ptr(),
+            std::ptr::null_mut(),
+        ) >= 0
+    }
+}
+
+fn set_timecode(
+    octx: &mut format::context::Output,
+    settings: &ExportSettings,
+    numbering: &Numbering,
+    fps: Rational,
+) {
+    if !numbering.timecode || numbering.record < 0 || settings.video.is_none() {
+        return;
+    }
+    if !matches!(
+        settings.container,
+        Container::Mp4 | Container::Mov | Container::Mkv
+    ) {
+        return;
+    }
+    let tc = vidcut_core::time::format_timecode(numbering.record, fps, 0, numbering.drop_frame);
+    if matches!(settings.container, Container::Mp4 | Container::Mov) && !can_mux_timecode(&tc, fps)
+    {
+        return;
+    }
+    let mut tags = ffmpeg::Dictionary::new();
+    tags.set("timecode", &tc);
+    octx.set_metadata(tags);
 }
 
 fn write_header(octx: &mut format::context::Output, settings: &ExportSettings) -> Result<()> {
@@ -2440,7 +2498,7 @@ fn open_more(
         true => Some(FrameFiles::new(
             t.settings,
             t.output,
-            t.numbering,
+            t.numbering.clone(),
             plan.fps,
             (w, h),
         )?),
@@ -2474,6 +2532,7 @@ fn open_more(
         subtitles.push(out);
         subtitle_streams.push(note);
     }
+    set_timecode(&mut octx, t.settings, t.numbering, plan.fps);
     write_header(&mut octx, t.settings)?;
     video_out.stream_tb = octx.stream(0).expect("video stream").time_base();
     for a in &mut audio {
@@ -2554,4 +2613,160 @@ fn rounded_by_encoder(part: &Path, asked: (u32, u32), encoder: &str) -> Option<R
     let v = crate::probe::probe(part, None).ok()?.video?;
     let written = (v.width, v.height);
     (written != asked).then(|| Rounded::by_encoder(asked, written, encoder))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_core::export::{AudioSettings, VideoCodec};
+
+    fn cpu_settings(container: Container, codec: VideoCodec) -> ExportSettings {
+        let mut video = VideoSettings::new(codec, EncoderChoice::Cpu);
+        video.width = Some(16);
+        video.height = Some(16);
+        ExportSettings {
+            container,
+            video: Some(video),
+            audio: Option::<AudioSettings>::None,
+            declick: true,
+            render_speed: None,
+        }
+    }
+
+    fn mux_one_frame(out: &Path, settings: &ExportSettings, numbering: &Numbering, fps: Rational) {
+        crate::init();
+        let rate = ffmpeg_rate(fps);
+        let mut octx = format::output_as(out, settings.container.muxer()).unwrap();
+        let global_header = octx.format().flags().contains(format::Flags::GLOBAL_HEADER);
+        let codec = encoder::find_by_name("mpeg4").unwrap();
+        let mut ost = octx.add_stream(codec).unwrap();
+        let mut ctx = ffmpeg::codec::context::Context::new_with_codec(codec)
+            .encoder()
+            .video()
+            .unwrap();
+        ctx.set_width(16);
+        ctx.set_height(16);
+        ctx.set_format(format::Pixel::YUV420P);
+        ctx.set_time_base(rate.invert());
+        ctx.set_frame_rate(Some(rate));
+        if global_header {
+            ctx.set_flags(ffmpeg::codec::Flags::GLOBAL_HEADER);
+        }
+        let mut enc = ctx.open_as(codec).unwrap();
+        ost.set_parameters(&enc);
+        ost.set_time_base(rate.invert());
+        ost.set_avg_frame_rate(rate);
+        set_timecode(&mut octx, settings, numbering, fps);
+        write_header(&mut octx, settings).unwrap();
+        let stream_tb = octx.stream(0).unwrap().time_base();
+        let mut frame = ffmpeg::frame::Video::new(format::Pixel::YUV420P, 16, 16);
+        frame.set_pts(Some(0));
+        enc.send_frame(&frame).unwrap();
+        enc.send_eof().unwrap();
+        let mut pkt = ffmpeg::Packet::empty();
+        while enc.receive_packet(&mut pkt).is_ok() {
+            pkt.set_stream(0);
+            pkt.rescale_ts(rate.invert(), stream_tb);
+            pkt.write_interleaved(&mut octx).unwrap();
+        }
+        octx.write_trailer().unwrap();
+    }
+
+    #[test]
+    fn set_timecode_writes_movie_timecode_and_omits_it_when_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let fps = Rational::new(24, 1).unwrap();
+        for (container, codec, file, record, tc_on, expected) in [
+            (
+                Container::Mov,
+                VideoCodec::Prores,
+                "with_tc.mov",
+                173040,
+                true,
+                Some("02:00:10:00"),
+            ),
+            (
+                Container::Mov,
+                VideoCodec::Prores,
+                "no_tc.mov",
+                173040,
+                false,
+                None,
+            ),
+            (
+                Container::Mp4,
+                VideoCodec::H264,
+                "with_tc.mp4",
+                172800,
+                true,
+                Some("02:00:00:00"),
+            ),
+            (
+                Container::Mkv,
+                VideoCodec::H264,
+                "with_tc.mkv",
+                86400,
+                true,
+                Some("01:00:00:00"),
+            ),
+        ] {
+            let out = dir.path().join(file);
+            let settings = cpu_settings(container, codec);
+            let mut n = settings.numbering(record, false);
+            n.timecode = tc_on;
+            mux_one_frame(&out, &settings, &n, fps);
+            let probed = crate::probe::probe(&out, None).unwrap();
+            assert_eq!(probed.timecode.as_deref(), expected, "container {file}");
+        }
+    }
+
+    #[test]
+    fn frame_files_applies_separator_suffix_and_omits_exr_timecode_when_disabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let fps = Rational::new(24, 1).unwrap();
+        let settings = cpu_settings(Container::Exr, VideoCodec::Exr);
+        let with_tc = Numbering {
+            first: 86400,
+            record: 86400,
+            drop_frame: false,
+            timecode: true,
+            separator: "_",
+            suffix: "_v2".into(),
+        };
+        let mut files = FrameFiles::new(
+            &settings,
+            &dir.path().join("stem1.exr"),
+            with_tc,
+            fps,
+            (1, 1),
+        )
+        .unwrap();
+        files.write(&ffmpeg::Packet::copy(&[0; 12])).unwrap();
+        files.keep().unwrap();
+        let first = dir.path().join("stem1_00086400_v2.exr");
+        let meta = ::exr::meta::MetaData::read_from_file(&first, false).unwrap();
+        assert!(meta.headers[0].shared_attributes.time_code.is_some());
+
+        let no_tc = Numbering {
+            first: 1,
+            record: 86400,
+            drop_frame: false,
+            timecode: false,
+            separator: ".",
+            suffix: String::new(),
+        };
+        let mut files = FrameFiles::new(
+            &settings,
+            &dir.path().join("clip_o0.exr"),
+            no_tc,
+            fps,
+            (1, 1),
+        )
+        .unwrap();
+        files.write(&ffmpeg::Packet::copy(&[0; 12])).unwrap();
+        files.keep().unwrap();
+        let second = dir.path().join("clip_o0.00000001.exr");
+        let meta = ::exr::meta::MetaData::read_from_file(&second, false).unwrap();
+        assert!(meta.headers[0].shared_attributes.time_code.is_none());
+    }
 }
