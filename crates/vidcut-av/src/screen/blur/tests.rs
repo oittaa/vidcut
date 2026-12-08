@@ -1,0 +1,485 @@
+use vidcut_core::model::{FilterMethod, Merge, WindowMethod};
+use vidcut_core::place::{Lookup, Masks, Merging};
+
+#[test]
+fn a_sinc_merge_sends_its_filter_and_its_window_by_their_places_in_the_menus() {
+    let usual = Merging::of(&Merge::default(), 1.0, (4.0, 4.0), Masks::default());
+    let m = Merging {
+        filter: FilterMethod::Sinc,
+        window: WindowMethod::Blackman,
+        ..usual
+    };
+    let bytes = super::merge_bytes(&m, false, None);
+    let at = |k: usize| f32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
+    assert_eq!((at(17), at(18)), (9.0, 2.0));
+}
+
+#[test]
+fn a_bilinear_corner_lookup_sends_its_kind_its_affine_and_its_corners() {
+    let usual = Merging::of(&Merge::default(), 1.0, (4.0, 4.0), Masks::default());
+    let m = Merging {
+        back: Some(Lookup::Bilinear {
+            corners: [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0]],
+            affine: [10.0, 0.0, 0.5, 0.0, 20.0, -0.5],
+            inverse: true,
+        }),
+        widens: false,
+        ..usual
+    };
+    let bytes = super::merge_bytes(&m, false, None);
+    let floats: Vec<f32> = (0..bytes.len() / 4)
+        .map(|k| f32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap()))
+        .collect();
+    let sent = [&floats[..8], &floats[19..20], &floats[36..48]].concat();
+    assert_eq!(
+        sent,
+        [
+            10.0, 0.0, 0.5, 1.0, 0.0, 20.0, -0.5, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0, 4.0,
+            5.0, 6.0, 7.0, 8.0
+        ]
+    );
+}
+
+#[test]
+fn color_transform_uniforms_pack_tone_gamut_and_drt_sliders() {
+    use vidcut_core::color_spaces::{Curve, IDENTITY, Light};
+    use vidcut_core::model::TransformToneMapping;
+    use vidcut_core::place::{Converting, GamutMapping, Toning, Work, Working};
+
+    let converting = Converting {
+        input: Curve::Linear,
+        output: Curve::Linear,
+        white: 203.0,
+        matrix: IDENTITY,
+        inverse: None,
+        forward: None,
+        gamut: GamutMapping::Compress {
+            knee: 0.8,
+            max: 1.1,
+            luma: [0.2126, 0.7152, 0.0722],
+        },
+        tone: Some(Toning {
+            method: TransformToneMapping::SaturationPreserving,
+            input: Light::Linear,
+            output: Light::Linear,
+            to_scene: false,
+            to_display: false,
+            max_input: Some(1000.0),
+            max_output: Some(100.0),
+            adaptation: 25.0,
+            sat_rolloff_start: 50.0,
+            sat_rolloff_limit: 2000.0,
+            in_luma: [0.2627, 0.678, 0.0593],
+        }),
+        pre_divide_post_multiply: true,
+    };
+    let working = Working {
+        work: Work::Convert(Box::new(converting)),
+        blend: 1.0,
+        use_alpha: true,
+        masks: Masks::default(),
+    };
+    let bytes = super::convert_bytes(&converting, &working);
+    let u = |k: usize| u32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
+    let f = |k: usize| f32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
+    assert_eq!(
+        (
+            bytes.len(),
+            u(138),
+            u(139),
+            [f(140), f(141), f(142), f(143)],
+            f(147),
+            f(151),
+            f(7),
+        ),
+        (608, 5, 2, [10.0, 0.25, 0.5, 20.0], 0.8, 1.1, 0.0)
+    );
+    let raw_converting = Converting {
+        pre_divide_post_multiply: false,
+        ..converting
+    };
+    let raw_bytes = super::convert_bytes(&raw_converting, &working);
+    assert_eq!(
+        f32::from_le_bytes(raw_bytes[28..32].try_into().unwrap()),
+        1.0
+    );
+}
+
+#[test]
+fn simple_sdr_to_scene_and_hdr_pack_distinct_output_light_codes() {
+    use vidcut_core::color_spaces::{Curve, IDENTITY, Light};
+    use vidcut_core::model::{TransformGamma, TransformToneMapping};
+    use vidcut_core::place::{Converting, GamutMapping, Toning, Work, Working};
+
+    let pack = |output: Light, to_ootf: bool| {
+        let converting = Converting {
+            input: TransformGamma::Gamma24.curve(),
+            output: Curve::Linear,
+            white: 203.0,
+            matrix: IDENTITY,
+            inverse: None,
+            forward: None,
+            gamut: GamutMapping::None,
+            tone: Some(Toning {
+                method: TransformToneMapping::Simple,
+                input: Light::Display,
+                output,
+                to_scene: to_ootf,
+                to_display: to_ootf,
+                max_input: None,
+                max_output: None,
+                adaptation: 9.0,
+                sat_rolloff_start: 100.0,
+                sat_rolloff_limit: 10000.0,
+                in_luma: [0.2126, 0.7152, 0.0722],
+            }),
+            pre_divide_post_multiply: true,
+        };
+        let working = Working {
+            work: Work::Convert(Box::new(converting)),
+            blend: 1.0,
+            use_alpha: true,
+            masks: Masks::default(),
+        };
+        let bytes = super::convert_bytes(&converting, &working);
+        let u = |k: usize| u32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
+        (u(3), u(136), u(137), u(138))
+    };
+    assert_eq!(
+        (
+            pack(Light::Scene { top: None }, false),
+            pack(
+                Light::Hdr {
+                    nits: 1000.0,
+                    limit: 1000.0
+                },
+                true
+            ),
+        ),
+        ((32, 0, 2, 2), (56, 0, 3, 2))
+    );
+}
+
+#[test]
+fn separable_resample_skips_rotated_and_tilted_levels() {
+    let mut rotated = vidcut_core::place::Level::centered((3840, 2160), (1920, 1080));
+    rotated.back[1] = 1e-4;
+    let mut tilted = vidcut_core::place::Level::centered((3840, 2160), (1920, 1080));
+    tilted.back[6] = 1e-4;
+    let how = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
+    let bounds = [0, 0, 1920, 1080];
+    assert_eq!(
+        (
+            super::ResampleSpec::of_level(&rotated, (3840, 2160), bounds, how, 8192).is_some(),
+            super::ResampleSpec::of_level(&tilted, (3840, 2160), bounds, how, 8192).is_some(),
+        ),
+        (false, false)
+    );
+}
+
+#[test]
+fn separable_resample_skips_unscaled_whole_pixel_rect() {
+    let how = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
+    let whole = super::ResampleSpec::of_rect(
+        [0.0, 0.0, 1920.0, 1080.0],
+        (1920, 1080),
+        (1920, 1080),
+        how,
+        8192,
+    );
+    let shifted = super::ResampleSpec::of_rect(
+        [0.25, 0.0, 1920.0, 1080.0],
+        (1920, 1080),
+        (1920, 1080),
+        how,
+        8192,
+    );
+    assert_eq!((whole.is_some(), shifted.is_some()), (false, true));
+}
+
+#[test]
+fn separable_resample_rejects_odd_mip_dimensions() {
+    let level = vidcut_core::place::Level::centered((1921, 1081), (192, 108));
+    let how = (super::super::RESIZE | super::super::WIDENS, 4, 0, false);
+    let spec = super::ResampleSpec::of_level(&level, (1921, 1081), [0, 0, 192, 108], how, 8192);
+    assert!(spec.is_none());
+}
+
+#[test]
+fn separable_resample_clips_flipped_level_to_destination_box() {
+    let mut level = vidcut_core::place::Level::centered((400, 200), (200, 100));
+    level.back = [-1.0 / 100.0, 0.0, 1.5, 0.0, 1.0 / 50.0, -0.5, 0.0, 0.0];
+    let how = (super::super::RESIZE | super::super::WIDENS, 0, 0, false);
+    let spec =
+        super::ResampleSpec::of_level(&level, (400, 200), [0, 0, 200, 100], how, 8192).unwrap();
+    assert_eq!(
+        (spec.origin, spec.dst, spec.spans),
+        ([48, 23], (104, 54), [4.0, 4.0])
+    );
+}
+
+#[test]
+fn write_rgba_bytes_packs_hdr_and_negative_floats() {
+    let src = [[-0.25_f32, 0.5, 1.5, 1.0]];
+    let mut dst = [0u8; 16];
+    super::write_rgba_bytes(&src, &mut dst);
+    let got: [f32; 4] =
+        std::array::from_fn(|i| f32::from_le_bytes(dst[4 * i..4 * i + 4].try_into().unwrap()));
+    assert_eq!(got, [-0.25, 0.5, 1.5, 1.0]);
+}
+
+#[test]
+fn image_fill_and_soft_over_bytes_pack_unmasked_flag() {
+    use crate::burn::Imaged;
+    use vidcut_core::model::{ImageEdges, ImageSampling, ShadingMapping};
+
+    let f = |b: &[u8], k: usize| f32::from_le_bytes(b[4 * k..4 * k + 4].try_into().unwrap());
+    let img = Imaged {
+        fit: ShadingMapping::MaintainAspect,
+        edges: ImageEdges::Wrap,
+        sampling: ImageSampling::Pixel,
+        soft_fill: false,
+    };
+    let off = super::image_fill_bytes(img, true, [0, 0, 64, 32]);
+    let on = super::image_fill_bytes(img, false, [0, 0, 64, 32]);
+    assert_eq!((f(&off, 2), f(&on, 2)), (1.0, 0.0));
+    let over_off = super::soft_over_bytes(2.0, 0.5, true, [10, 20, 64, 32]);
+    let over_on = super::soft_over_bytes(2.0, 0.5, false, [10, 20, 64, 32]);
+    assert_eq!(
+        (
+            [f(&over_off, 0), f(&over_off, 1), f(&over_off, 2)],
+            [f(&over_on, 0), f(&over_on, 1), f(&over_on, 2)],
+        ),
+        ([2.0, 0.5, 1.0], [2.0, 0.5, 0.0])
+    );
+}
+
+#[test]
+fn matte_map_respects_lock_pan_tilt_zoom_and_clockwise_rotate() {
+    use vidcut_core::model::MatteTransform;
+
+    let edit_back = [
+        1.0 / 64.0,
+        0.0,
+        -10.0 / 64.0,
+        0.0,
+        1.0 / 36.0,
+        0.0,
+        0.0,
+        0.0,
+    ];
+    let free = vidcut_core::place::frame_back((64.0, 36.0));
+    let spot = super::Spot::of(&edit_back, free, [64.0, 36.0]);
+    let eval = |m: [f64; 9], x: f64, y: f64| -> [f64; 2] {
+        let z = m[6] * x + m[7] * y + m[8];
+        [
+            (m[0] * x + m[1] * y + m[2]) / z,
+            (m[3] * x + m[4] * y + m[5]) / z,
+        ]
+    };
+    assert_eq!(eval(super::matte_map(&spot, None), 10.5, 0.5), [0.5, 0.5]);
+    let tr = MatteTransform {
+        pan: 1024.0,
+        tilt: 1024.0,
+        ..MatteTransform::default()
+    };
+    assert_eq!(
+        eval(super::matte_map(&spot, Some(&tr)), 16.5, 0.5),
+        [0.5, 9.5]
+    );
+    let rot = MatteTransform {
+        rotate: 90.0,
+        ..MatteTransform::default()
+    };
+    let p = eval(super::matte_map(&spot, Some(&rot)), 32.0, 28.0);
+    assert!((p[0] - 42.0).abs() < 1e-9 && (p[1] - 18.0).abs() < 1e-9);
+}
+
+#[test]
+fn grain_bytes_packs_skew_flag_only_off_center() {
+    use vidcut_core::model::BlendMode;
+    use vidcut_core::place::{GrainTile, Graining, Masks, Work, Working};
+
+    let make = |skewed: bool, only: bool| {
+        let grain = Graining {
+            tile: GrainTile {
+                ring: 0.16,
+                width: 0.1,
+                scale: 1.0,
+                aspect: 1.0,
+                seed: 1,
+            },
+            frame: 0,
+            amount: 0.265,
+            saturation: 1.0,
+            curve: [0.0, 1.0, 0.0, 0.0],
+            tails: [1.0, 1.0, 0.09],
+            gains: [1.0; 3],
+            offset: 0.5,
+            softness: 0.0,
+            detail: 0.0,
+            tones: [0.5; 3],
+            opacity: 1.0,
+            mode: BlendMode::Overlay,
+            only,
+            skewed,
+        };
+        let working = Working {
+            work: Work::Grain(Box::new(grain.clone())),
+            blend: 1.0,
+            use_alpha: true,
+            masks: Masks::default(),
+        };
+        let bytes = super::grain_bytes(&grain, &working, ([0, 0], false));
+        i32::from_le_bytes(bytes[92..96].try_into().unwrap())
+    };
+    assert_eq!(
+        (
+            make(false, false),
+            make(false, true),
+            make(true, false),
+            make(true, true)
+        ),
+        (0, 1, 4, 5)
+    );
+}
+
+#[test]
+fn glow_grid_at_wide_spread_covers_mirror_bounds() {
+    use vidcut_core::place::GlowSpread;
+
+    let spread = GlowSpread {
+        across: [1267.2; 3],
+        down: [1267.2; 3],
+        grid: [32, 32],
+    };
+    let grid = super::GlowGrid::of(&spread, (1920, 1080), false);
+    assert_eq!(
+        (
+            grid.step,
+            grid.low,
+            grid.last,
+            grid.nodes,
+            grid.ways().len()
+        ),
+        ([8, 8], [-16, -16], [1904, 1072], [241, 137], 2)
+    );
+}
+
+#[test]
+fn merge_bytes_packs_multi_step_fold_chain_and_frame_size() {
+    use vidcut_core::model::MergeEdges;
+    use vidcut_core::place::{Fold, FoldStep};
+
+    let usual = Merging::of(&Merge::default(), 1.0, (512.0, 256.0), Masks::default());
+    let m = Merging {
+        fold: Some(Box::new(Fold {
+            steps: vec![
+                FoldStep {
+                    place: [1.0, 0.0, 100.0, 0.0, 1.0, 0.0],
+                    edges: MergeEdges::Duplicate,
+                },
+                FoldStep {
+                    place: [1.0, 0.0, 50.0, 0.0, 1.0, -10.0],
+                    edges: MergeEdges::Wrap,
+                },
+            ],
+            after: [1.0, 0.0, 25.0, 0.0, 1.0, 5.0],
+            frame: [512.0, 256.0],
+        })),
+        ..usual
+    };
+    let bytes = super::merge_bytes(&m, false, None);
+    assert_eq!(bytes.len(), 496);
+    let f: Vec<f32> = (0..bytes.len() / 4)
+        .map(|k| f32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap()))
+        .collect();
+    assert_eq!(&f[48..52], &[2.0, 512.0, 256.0, 0.0]);
+    assert_eq!(&f[52..60], &[1.0, 0.0, 25.0, 0.0, 0.0, 1.0, 5.0, 0.0]);
+    assert_eq!(&f[60..68], &[1.0, 0.0, 100.0, 2.0, 0.0, 1.0, 0.0, 0.0]);
+    assert_eq!(&f[68..76], &[1.0, 0.0, 50.0, 1.0, 0.0, 1.0, -10.0, 0.0]);
+    assert_eq!(&f[76..84], &[0.0; 8]);
+}
+
+#[test]
+fn merge_columns_enables_two_pass_for_canvas_and_axis_aligned_fold_chain() {
+    use vidcut_core::model::MergeEdges;
+    use vidcut_core::place::{Fold, FoldStep};
+
+    let small = Merge {
+        size: Some(0.05),
+        filter_method: Some(FilterMethod::Sinc),
+        ..Merge::default()
+    };
+    let canvas = Merging::of(&small, 1.0, (512.0, 256.0), Masks::default());
+    assert_eq!(super::merge_columns(&canvas, (512, 256)), Some((0, 512)));
+    let aligned_fold = Merging {
+        edges: MergeEdges::Wrap,
+        fold: Some(Box::new(Fold {
+            steps: vec![
+                FoldStep {
+                    place: [1.0, 0.0, 100.0, 0.0, 1.0, 0.0],
+                    edges: MergeEdges::Duplicate,
+                },
+                FoldStep {
+                    place: [1.0, 0.0, 100.0, 0.0, 1.0, 0.0],
+                    edges: MergeEdges::Wrap,
+                },
+            ],
+            after: [20.0, 0.0, -4864.0, 0.0, 20.0, -2432.0],
+            frame: [512.0, 256.0],
+        })),
+        ..canvas.clone()
+    };
+    assert_eq!(
+        super::merge_columns(&aligned_fold, (512, 256)),
+        Some((0, 512))
+    );
+    let tilted_fold = Merging {
+        fold: Some(Box::new(Fold {
+            steps: vec![FoldStep {
+                place: [0.866, -0.5, 0.0, 0.5, 0.866, 0.0],
+                edges: MergeEdges::Wrap,
+            }],
+            after: [20.0, 0.0, 0.0, 0.0, 20.0, 0.0],
+            frame: [512.0, 256.0],
+        })),
+        ..aligned_fold
+    };
+    assert_eq!(super::merge_columns(&tilted_fold, (512, 256)), None);
+}
+
+#[test]
+fn separable_resample_unpacks_high_bit_bilinear_and_box_kernels() {
+    use vidcut_core::model::ResizeFilter;
+
+    for (filter, want_kind) in [(ResizeFilter::Bilinear, 8u32), (ResizeFilter::Box, 9u32)] {
+        let kernel = super::super::filter_kernel(filter) | super::super::WIDENS;
+        let scaled = super::ResampleSpec::of_rect(
+            [0.0, 0.0, 128.0, 64.0],
+            (32, 16),
+            (128, 64),
+            (kernel, 0, 0, false),
+            8192,
+        )
+        .expect("scaled spec");
+        assert_eq!(scaled.kind, want_kind);
+        let shifted = super::ResampleSpec::of_rect(
+            [0.25, 0.0, 32.0, 16.0],
+            (32, 16),
+            (32, 16),
+            (kernel, 0, 0, false),
+            8192,
+        )
+        .expect("subpixel shifted spec");
+        assert_eq!(shifted.kind, want_kind);
+        let whole = super::ResampleSpec::of_rect(
+            [0.0, 0.0, 32.0, 16.0],
+            (32, 16),
+            (32, 16),
+            (kernel, 0, 0, false),
+            8192,
+        );
+        assert!(whole.is_none());
+    }
+}
