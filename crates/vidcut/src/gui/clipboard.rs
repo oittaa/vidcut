@@ -14,10 +14,13 @@ pub enum Clipping {
 
 impl Workspace {
     pub(super) fn clip_selection(&mut self, ctx: &egui::Context, how: Clipping) {
-        if self.timeline.stacked.source_open && self.timeline.stacked.source_focused {
+        if self.source_timeline_focused() {
             if how == Clipping::Copy {
                 let _ = self.copy_source_timeline_selection(ctx);
             }
+            return;
+        }
+        if self.active_tab_empty() {
             return;
         }
         let method = match how {
@@ -50,6 +53,9 @@ impl Workspace {
     }
 
     pub(super) fn paste_clips(&mut self, insert: bool) {
+        if self.active_tab_empty() {
+            return;
+        }
         let clips = self.snap.clipboard > 0;
         let mut params = match self.effects_page.page {
             Page::Cut => json!({ "insert": clips }),
@@ -66,18 +72,24 @@ impl Workspace {
         let open = self.snap.project.is_some()
             && !matches!(self.effects_page.page, Page::Export | Page::Effects);
         let edit = open && self.effects_page.page == Page::Edit;
-        let chosen = !self.snap.selection.clips.is_empty() || !self.snap.selection.cues.is_empty();
-        let copy_chosen = chosen
-            || (self.timeline.stacked.source_open
-                && self.timeline.stacked.source_focused
-                && !self.timeline.stacked.source_selection.is_empty());
+        let source_focus = self.source_timeline_focused();
+        let empty_tab = self.active_tab_empty();
+        let chosen = !source_focus
+            && !empty_tab
+            && (!self.snap.selection.clips.is_empty() || !self.snap.selection.cues.is_empty());
+        let copy_chosen =
+            chosen || (source_focus && !self.timeline.stacked.source_selection.is_empty());
         let pasted = self.snap.clipboard > 0;
         let items = [
             ("Cut", Action::Cut, open && chosen),
             ("Copy", Action::Copy, open && copy_chosen),
-            ("Paste", Action::Paste, open),
+            ("Paste", Action::Paste, open && !empty_tab),
             ("Ripple Cut", Action::RippleCut, edit && chosen),
-            ("Paste Insert", Action::PasteInsert, edit && pasted),
+            (
+                "Paste Insert",
+                Action::PasteInsert,
+                edit && pasted && !empty_tab,
+            ),
         ];
         for (label, action, on) in items {
             let mut button = egui::Button::new(label);

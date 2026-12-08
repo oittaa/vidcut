@@ -1899,6 +1899,48 @@ fn live(method: &str, r: &Response) -> Option<()> {
                 t["jump_frames"]
             );
             println!("subtitle tracks minimized {}", on("minimize_subtitles"));
+            if let Some(st) = v["stacked_timelines"].as_object() {
+                let active = st.get("active_pane").and_then(Value::as_u64).unwrap_or(0);
+                let panes: Vec<String> = st
+                    .get("panes")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let cur = p["active_tab"].as_u64().unwrap_or(0) as usize;
+                        let tabs: Vec<String> = p["tabs"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .enumerate()
+                            .map(|(ti, tab)| {
+                                let name = tab.as_str().unwrap_or("-");
+                                if ti == cur {
+                                    format!("*{name}")
+                                } else {
+                                    name.to_string()
+                                }
+                            })
+                            .collect();
+                        let mark = if i as u64 == active { "*" } else { "" };
+                        format!("{mark}p{i}[{}]", tabs.join(","))
+                    })
+                    .collect();
+                let src = if st.get("source_open").and_then(Value::as_bool) == Some(true) {
+                    st.get("source_timeline")
+                        .and_then(Value::as_str)
+                        .unwrap_or("-")
+                } else {
+                    "off"
+                };
+                println!(
+                    "stacked timelines {} ({}, source {})",
+                    on("stacked_timelines"),
+                    panes.join(" "),
+                    src
+                );
+            }
             println!(
                 "windows {}",
                 if windows.is_empty() {

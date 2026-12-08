@@ -740,16 +740,20 @@ pub enum Request {
     /// Set a media item's source In and/or Out (I/O in a source viewer or over
     /// a pool thumbnail). Source time, `out` exclusive. Edits without a `range`
     /// use these marks. With `compound`, the marks of a compound clip of the
-    /// Media tab: the In and Out of its own timeline. Without `part`, the
-    /// mark is for the video and the audio.
+    /// Media tab: the In and Out of its own timeline. With `timeline`, the
+    /// In and Out of that timeline. Without `part`, the mark is for the video
+    /// and the audio.
     #[serde(rename = "media.marks.set")]
     MediaMarksSet {
-        /// Media id (`m1`). Omitted when `compound` is set.
+        /// Media id (`m1`). Omitted when `compound` or `timeline` is set.
         #[serde(default)]
         media: String,
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// A timeline of the project, by id or name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
         /// A split mark: the In or Out of the video or of the audio only
         /// (Mark Split).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -792,15 +796,18 @@ pub enum Request {
         color: Option<String>,
     },
     /// Clear a media item's source In and Out, or those of a compound clip
-    /// of the Media tab.
+    /// of the Media tab, or of a timeline.
     #[serde(rename = "media.marks.clear")]
     MediaMarksClear {
-        /// Media id (`m1`). Omitted when `compound` is set.
+        /// Media id (`m1`). Omitted when `compound` or `timeline` is set.
         #[serde(default)]
         media: String,
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compound: Option<String>,
+        /// A timeline of the project, by id or name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeline: Option<String>,
         /// Clear only the video In and Out, or only the audio In and Out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part: Option<MarkPart>,
@@ -2259,6 +2266,10 @@ pub enum Request {
         /// frames are counted again by time. Default: this timeline's rate.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fps: Option<Rational>,
+        /// Keep each clip on the track named in `clips` instead of moving it to
+        /// an Auto Select track.
+        #[serde(default)]
+        exact_tracks: bool,
     },
 
     /// The tracks, with their header and mixer settings and how many clips

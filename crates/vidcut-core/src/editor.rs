@@ -3713,6 +3713,23 @@ pub fn compound_context(p: &Project, k: &Compound, playhead: Option<i64>) -> Tim
     }
 }
 
+pub fn timeline_context(p: &Project, id: &str, playhead: Option<i64>) -> Option<TimeContext> {
+    let (t, sheet) = p.sheets().find(|(t, _)| t.id == id)?;
+    let own = t
+        .own
+        .unwrap_or_else(|| crate::model::TimelineSettings::of(&p.settings));
+    let end = ops::compound::end_of(sheet.tracks);
+    Some(TimeContext {
+        fps: own.fps,
+        start_tc: t.start_tc,
+        drop_frame: own.counts_drop_frame(),
+        end,
+        mark_in: sheet.marks.mark_in,
+        mark_out: sheet.marks.mark_out,
+        playhead,
+    })
+}
+
 fn resolve_sources(p: &Project, params: &SourceParams, env: &dyn Env) -> Result<Vec<Source>> {
     let sources = if params.tape {
         if !params.media.is_empty()
@@ -4173,12 +4190,33 @@ fn marked_parts(
     }
 }
 
-fn marked_compound(p: &Project, media: &str, compound: Option<&str>) -> Result<Option<String>> {
-    match compound {
-        Some(_) if !media.is_empty() => Err(Error::usage("give media or compound, not both")),
-        Some(q) => ops::compound::pooled_id(p, q).map(Some),
-        None => Ok(None),
+enum MarkTarget {
+    Media,
+    Compound(String),
+    Timeline(String),
+}
+
+fn mark_target(
+    p: &Project,
+    media: &str,
+    compound: Option<&str>,
+    timeline: Option<&str>,
+) -> Result<MarkTarget> {
+    let count = usize::from(!media.is_empty())
+        + usize::from(compound.is_some())
+        + usize::from(timeline.is_some());
+    if count > 1 {
+        return Err(Error::usage(
+            "give media, compound or timeline, not more than one",
+        ));
     }
+    if let Some(q) = compound {
+        return ops::compound::pooled_id(p, q).map(MarkTarget::Compound);
+    }
+    if let Some(q) = timeline {
+        return ops::timelines::find(p, q).map(MarkTarget::Timeline);
+    }
+    Ok(MarkTarget::Media)
 }
 
 fn compound_source(p: &Project, params: &SourceParams, query: &str) -> Result<Source> {
@@ -4817,21 +4855,33 @@ fn edited(
         Request::MediaMarksSet {
             media,
             compound,
+            timeline,
             part,
             mark_in,
             out,
             duration,
         } => {
-            let compound = marked_compound(p, media, compound.as_deref())?;
-            let (c, held) = match &compound {
-                Some(id) => {
+            let target = mark_target(p, media, compound.as_deref(), timeline.as_deref())?;
+            let (c, held) = match &target {
+                MarkTarget::Compound(id) => {
                     let k = p.pooled_compound(id).expect("found above");
                     (
                         compound_context(p, k, None),
                         p.compound_sheet(k).marks.clone(),
                     )
                 }
-                None => {
+                MarkTarget::Timeline(id) => {
+                    let c = timeline_context(p, id, None).expect("found above");
+                    let held = p
+                        .sheets()
+                        .find(|(t, _)| t.id == *id)
+                        .expect("found above")
+                        .1
+                        .marks
+                        .clone();
+                    (c, held)
+                }
+                MarkTarget::Media => {
                     let m = p
                         .pooled(media)
                         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
@@ -4848,9 +4898,14 @@ fn edited(
                     "media.marks.set needs `in`, `out` or `duration`",
                 ));
             }
-            let marks = match &compound {
-                Some(id) => ops::compound::set_marks(p, id, *part, i.map(Some), o.map(Some))?,
-                None => {
+            let marks = match &target {
+                MarkTarget::Compound(id) => {
+                    ops::compound::set_marks(p, id, *part, i.map(Some), o.map(Some))?
+                }
+                MarkTarget::Timeline(id) => {
+                    ops::timelines::set_marks(p, id, *part, i.map(Some), o.map(Some))?
+                }
+                MarkTarget::Media => {
                     ops::set_media_marks(p, media, *part, i.map(Some), o.map(Some))?;
                     p.media(media).expect("exists").marks.clone()
                 }
@@ -4860,13 +4915,17 @@ fn edited(
         Request::MediaMarksClear {
             media,
             compound,
+            timeline,
             part,
         } => {
-            match marked_compound(p, media, compound.as_deref())? {
-                Some(id) => {
+            match mark_target(p, media, compound.as_deref(), timeline.as_deref())? {
+                MarkTarget::Compound(id) => {
                     ops::compound::set_marks(p, &id, *part, Some(None), Some(None))?;
                 }
-                None => ops::set_media_marks(p, media, *part, Some(None), Some(None))?,
+                MarkTarget::Timeline(id) => {
+                    ops::timelines::set_marks(p, &id, *part, Some(None), Some(None))?;
+                }
+                MarkTarget::Media => ops::set_media_marks(p, media, *part, Some(None), Some(None))?,
             }
             Value::Null
         }
@@ -6456,6 +6515,7 @@ fn edited(
             duration,
             clear_marks,
             fps,
+            exact_tracks,
         } => {
             let at = match at {
                 Some(t) => resolve(p, t, playhead)?,
@@ -6491,7 +6551,7 @@ fn edited(
                 Some(d) => ops::cut_to(&clips, length(p, d)?),
                 None => clips,
             };
-            if !*insert || *across {
+            if !*exact_tracks && (!*insert || *across) {
                 ops::auto_select_tracks(p, &mut clips);
             }
             let from_main = clips.iter().any(|c| c.track == ops::MAIN);
@@ -16783,5 +16843,105 @@ mod tests {
         let copied = f.editor.apply(copy, &f.env, None).unwrap();
         assert_eq!(copied.result["clips"].as_array().unwrap().len(), 2);
         assert_eq!(f.editor.project().open_id(), Some(t1.as_str()));
+    }
+
+    #[test]
+    fn media_marks_on_timeline_undo_and_sync_nested() {
+        use crate::request::Envelope;
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let t1 = f.editor.project().open_id().unwrap().to_string();
+        let make = Envelope::from_json(json!({
+            "method": "timeline.new",
+            "params": { "name": "Source" }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(make, &f.env, None).unwrap();
+        let t2 = f.editor.project().open_id().unwrap().to_string();
+        let _ = f.append("m1", 0, 60);
+        let back = Envelope::from_json(json!({
+            "method": "timeline.open",
+            "params": { "timeline": t1 }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(back, &f.env, None).unwrap();
+
+        let set = Envelope::from_json(json!({
+            "method": "media.marks.set",
+            "params": { "timeline": t2, "in": "10f", "out": "40f" }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(set, &f.env, None).unwrap();
+        let p = f.editor.project();
+        let k = p.compound(&t2).unwrap();
+        assert_eq!(crate::ops::nested::span(p, k), (10, 40));
+
+        let undo = Envelope::from_json(json!({ "method": "history.undo", "params": {} })).unwrap();
+        let _ = f.editor.apply(undo, &f.env, None).unwrap();
+        let p = f.editor.project();
+        let k = p.compound(&t2).unwrap();
+        assert_eq!(crate::ops::nested::span(p, k), (0, 60));
+
+        let redo = Envelope::from_json(json!({ "method": "history.redo", "params": {} })).unwrap();
+        let _ = f.editor.apply(redo, &f.env, None).unwrap();
+        let p = f.editor.project();
+        let k = p.compound(&t2).unwrap();
+        assert_eq!(crate::ops::nested::span(p, k), (10, 40));
+
+        let clear = Envelope::from_json(json!({
+            "method": "media.marks.clear",
+            "params": { "timeline": t2 }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(clear, &f.env, None).unwrap();
+        let p = f.editor.project();
+        let k = p.compound(&t2).unwrap();
+        assert_eq!(crate::ops::nested::span(p, k), (0, 60));
+    }
+
+    #[test]
+    fn edit_paste_exact_tracks_ignores_auto_select_off() {
+        use crate::request::Envelope;
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let c = f.append("m1", 0, 30);
+        let add = Envelope::from_json(json!({
+            "method": "track.add",
+            "params": { "kind": "video" }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(add, &f.env, None).unwrap();
+        let off = Envelope::from_json(json!({
+            "method": "track.set",
+            "params": { "track": "V2", "auto_select": false }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(off, &f.env, None).unwrap();
+
+        let copy = Envelope::from_json(json!({
+            "method": "edit.copy",
+            "params": { "clips": [c] }
+        }))
+        .unwrap();
+        let mut clips = f.editor.apply(copy, &f.env, None).unwrap().result["clips"].clone();
+        clips[0]["track"] = json!("V2");
+        let paste = Envelope::from_json(json!({
+            "method": "edit.paste",
+            "params": {
+                "clips": [clips[0].clone()],
+                "at": "40f",
+                "insert": false,
+                "exact_tracks": true
+            }
+        }))
+        .unwrap();
+        let pasted = f.editor.apply(paste, &f.env, None).unwrap();
+        let id = pasted.result["clips"][0].as_str().unwrap();
+        let (ti, _) = f.editor.project().find_clip(id).unwrap();
+        assert_eq!(f.editor.project().tracks[ti].id, "V2");
     }
 }

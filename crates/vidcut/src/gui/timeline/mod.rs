@@ -2357,6 +2357,16 @@ impl Workspace {
                 )
             });
         }
+        if let Some(t) = self.snap.open_source_timeline() {
+            let k = p.compound(&t.id)?;
+            let sound = k.has_sound().then_some(TrackFormat::Stereo);
+            return (!self.snap.decompose_on_edit).then(|| {
+                (
+                    k.has_picture() || !k.has_sound(),
+                    sound.into_iter().collect(),
+                )
+            });
+        }
         if self.snap.viewer != vidcut_core::request::ViewerMode::SourceClip {
             return None;
         }
@@ -4155,10 +4165,17 @@ impl Workspace {
             clips,
             from,
             grab,
+            start,
             len,
             ..
         } = &d.drag.gesture
-            && self.cross_pane_drop_from_active(p, clips, from, (*grab, *len), (pos, released))
+            && self.cross_pane_drop_from_active(
+                p,
+                clips,
+                from,
+                ((*grab - *start as f64).max(0.0), *len),
+                (pos, released),
+            )
         {
             if released {
                 self.timeline.snap_flipped = false;

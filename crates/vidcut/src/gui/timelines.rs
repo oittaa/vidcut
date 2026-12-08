@@ -104,7 +104,7 @@ impl Workspace {
             return;
         };
         if ui.button("Open").clicked() {
-            self.send("timeline.open", json!({ "timeline": id }));
+            self.open_timeline_from_ui(id);
             ui.close();
         }
         if ui.button("Load Timeline to Source Viewer").clicked() {
@@ -148,9 +148,13 @@ impl Workspace {
         }
         let open = p.open_id().map(str::to_string);
         let highlighted = self.timeline.stacked.highlighted_timeline.clone();
+        let stacked = self.stacked_active();
+        let active_tab = self.timeline.stacked.active_timeline().map(str::to_string);
         ui.horizontal_wrapped(|ui| {
             for (id, name) in shown {
-                let on = open.as_deref() == Some(id.as_str()) && p.compound_path.is_empty();
+                let on = open.as_deref() == Some(id.as_str())
+                    && p.compound_path.is_empty()
+                    && (!stacked || active_tab.as_deref() == Some(id.as_str()));
                 let lit = highlighted.as_deref() == Some(id.as_str());
                 let text = format!(
                     "{}  {name}  {}",
@@ -172,7 +176,7 @@ impl Workspace {
                 }
                 if r.double_clicked() && !on {
                     self.timeline.stacked.highlighted_timeline = None;
-                    self.send("timeline.open", json!({ "timeline": id }));
+                    self.open_timeline_from_ui(&id);
                 }
                 if r.drag_started()
                     && let Some(press) = r.ctx.input(|i| i.pointer.press_origin())
@@ -201,12 +205,17 @@ impl Workspace {
             .filter_map(|id| Some((id.clone(), name_of(p, id)?)))
             .collect();
         let title = timeline_title(p);
+        let stacked = self.stacked_active();
+        let active_tab = self.timeline.stacked.active_timeline().map(str::to_string);
+        let compound_empty = p.compound_path.is_empty();
         ui.menu_button(shown(title), |ui| {
             for (id, name) in recent {
-                let on = open.as_deref() == Some(id.as_str());
+                let on = open.as_deref() == Some(id.as_str())
+                    && compound_empty
+                    && (!stacked || active_tab.as_deref() == Some(id.as_str()));
                 if ui.selectable_label(on, name).clicked() {
                     if !on {
-                        self.send("timeline.open", json!({ "timeline": id }));
+                        self.open_timeline_from_ui(&id);
                     }
                     ui.close();
                 }

@@ -77,13 +77,23 @@ impl Workspace {
         self.effects_page.page == Page::Edit
     }
 
-    pub(super) fn row_height(&self, t: &Track) -> f32 {
+    pub(super) fn row_height_for(&self, key: Option<&str>, t: &Track) -> f32 {
         if t.kind == TrackKind::Audio && !self.timeline.options.waveforms {
             return LEAST_ROW;
         }
-        self.shown_heights()
+        let heights = key.and_then(|k| self.timeline.heights.get(k));
+        heights
             .and_then(|h| h.tracks.get(&t.id).copied())
-            .unwrap_or_else(|| self.kind_row(t.kind))
+            .unwrap_or_else(|| {
+                heights
+                    .map(|h| h.of(t.kind))
+                    .unwrap_or_else(|| TrackHeights::default().of(t.kind))
+            })
+    }
+
+    pub(super) fn row_height(&self, t: &Track) -> f32 {
+        let key = self.project().and_then(shown_key);
+        self.row_height_for(key, t)
     }
 
     pub(super) fn subtitle_row(&self) -> Option<f32> {
