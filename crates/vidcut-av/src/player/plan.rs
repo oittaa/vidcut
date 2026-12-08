@@ -522,6 +522,7 @@ mod tests {
             output_lut: None,
             timeline_grade: None,
             fields: false,
+            resize_filter: Default::default(),
         }
     }
 

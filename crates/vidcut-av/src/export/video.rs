@@ -1905,6 +1905,7 @@ pub struct VideoFrames {
     graded_from: i64,
     fields: bool,
     frame_size: Option<(u32, u32)>,
+    resize_filter: vidcut_core::model::ResizeFilter,
     whole: Option<(u32, u32)>,
     input_luts: vidcut_core::lru::Lru<String, crate::screen::Lut, INPUT_LUTS_KEPT>,
     kept: crate::hdr::Dynamic,
@@ -2469,6 +2470,7 @@ impl VideoFrames {
             graded_from: 0,
             fields: false,
             frame_size: None,
+            resize_filter: Default::default(),
             whole: None,
             input_luts: Default::default(),
             kept: Default::default(),
@@ -2543,6 +2545,18 @@ impl VideoFrames {
     pub fn in_frame(mut self, size: (u32, u32)) -> Self {
         self.frame_size = Some(size);
         self
+    }
+
+    pub fn with_resize_filter(mut self, filter: vidcut_core::model::ResizeFilter) -> Self {
+        self.set_resize_filter(filter);
+        self
+    }
+
+    pub fn set_resize_filter(&mut self, filter: vidcut_core::model::ResizeFilter) {
+        self.resize_filter = filter;
+        if let Some(drawer) = &mut self.drawer {
+            drawer.screen.set_resize_filter(filter);
+        }
     }
 
     fn whole_of(&self, placed: &[Vec<Placed>]) -> Option<(u32, u32)> {
@@ -2712,6 +2726,7 @@ impl VideoFrames {
                 .screen
                 .set_timeline_grade(self.timeline_grade.as_ref());
             drawer.screen.set_frame_size(self.frame_size);
+            drawer.screen.set_resize_filter(self.resize_filter);
             self.max_texture = Some(drawer.on.gpu.device.limits().max_texture_dimension_2d);
             let (out, reading) = (self.maker.out(), self.maker.reading());
             self.maker = Maker::new(out, drawer.keeps(), reading).holding().drawing();

@@ -259,13 +259,26 @@ In vidcut:
 
 The default Resize Filter of a project is Sharper.
 
+- Project Settings, Timeline Settings and the Inspector Scaling group set Resize Filter.
+- A clip defaults to Project Settings and uses the timeline filter.
+- `project.set`, `timeline.new`, `timeline.set` and `picture.set` take `resize_filter`.
 - An export uses this filter for a zoom, a fit to the timeline, a rotation and a move by a fraction of a pixel.
 - It also uses this filter when it rounds an odd frame size for an encoder.
-- For each output pixel, the filter reads 16 source pixels across and 16 down. A rotated picture reads along its own axes.
-- `d` is the distance from the output pixel to a source pixel, in source pixels.
-- `s` is the output size divided by the source size. `s` is 1 when the picture enlarges.
-- At each half pixel of `d`, the weight is `s × sinc(s × d) × (0.5 + 0.5 × cos(π × d / 8))`. From `d` = 8, the weight is 0.
-- Between two half pixels, the weight is on a straight line.
+- The ten filters are:
+  - `Sharper`: 16-tap half-pixel Hann-windowed sinc.
+  - `Smoother` and `Mitchell`: Mitchell-Netravali cubic (`B = 1/3`, `C = 1/3`, radius 2).
+  - `Bicubic`: Catmull-Rom cubic (`B = 0`, `C = 1/2`, radius 2).
+  - `Lanczos`: 3-lobe Lanczos (radius 3).
+  - `Sinc`: 4-lobe Hann-windowed sinc (radius 4).
+  - `Quadratic`: quadratic B-spline (radius 1.5).
+  - `Bilinear`: linear triangle filter (radius 1).
+  - `Box` and `Nearest Neighbor`: box averaging filter (radius 0.5).
+- For `Sharper`, each output pixel reads 16 source pixels across and 16 down. A rotated picture reads along its own axes.
+  - `d` is the distance from the output pixel to a source pixel, in source pixels.
+  - `s` is the output size divided by the source size. `s` is 1 when the picture enlarges.
+  - At each half pixel of `d`, the weight is `s × sinc(s × d) × (0.5 + 0.5 × cos(π × d / 8))`. From `d` = 8, the weight is 0.
+  - Between two half pixels, the weight is on a straight line.
+- For the other filters, a shrink widens the support by the scale ratio up to 4× before halving mip levels.
 - The weights of each axis are divided by their sum.
 - A read past the edge of the picture takes the edge pixel.
 - The filter works in the timeline gamma.
@@ -294,8 +307,9 @@ These rules are for a project that scales a picture to fit.
   - Scale entire image to fit: the default. The picture fits in the frame, with bars at two sides.
   - Stretch frame to all corners: the picture fills the frame on each axis.
 - A timeline with its own settings has its own value.
-- The Scaling row of the Inspector sets the value of a clip (pp. 739–740). It is in the group Retime and Scaling.
-  - Its menu is Project Settings, Crop, Fit, Fill and Stretch.
+- The Scaling group of the Inspector sets Scaling and Resize Filter for a clip (pp. 739–740).
+  - Its Scaling menu is Project Settings, Crop, Fit, Fill and Stretch.
+  - Its Resize Filter menu is Project Settings and the ten resize filters ([the scaling filter](#the-scaling-filter)).
   - Project Settings uses the value of the timeline.
   - Crop, Fill, Fit and Stretch give the same pixels as the four timeline values, in that order.
 - The maps:

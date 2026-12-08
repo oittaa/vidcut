@@ -1835,7 +1835,7 @@ impl ResampleSpec {
         (kernel, halvings, turns, copy_alpha): (u32, u32, u32, bool),
         max_tex: u32,
     ) -> Option<Self> {
-        let kind = kernel & 7;
+        let kind = super::kernel_kind(kernel);
         if kind == 0 || upright.0 == 0 || upright.1 == 0 {
             return None;
         }
@@ -1850,12 +1850,10 @@ impl ResampleSpec {
         let needed = if widens {
             if (spans[0] - 1.0).abs() > 1e-4 || (spans[1] - 1.0).abs() > 1e-4 {
                 true
-            } else if kind == super::RESIZE {
+            } else {
                 let tx = (map[0] * 0.5 + map[1]) * f64::from(upright.0) - 0.5;
                 let ty = (map[2] * 0.5 + map[3]) * f64::from(upright.1) - 0.5;
                 (tx - tx.round()).abs() > 1e-3 || (ty - ty.round()).abs() > 1e-3
-            } else {
-                false
             }
         } else {
             spans[0].max(spans[1]) < 1.0
@@ -5004,5 +5002,40 @@ mod tests {
             ..aligned_fold
         };
         assert_eq!(super::merge_columns(&tilted_fold, (512, 256)), None);
+    }
+
+    #[test]
+    fn separable_resample_unpacks_high_bit_bilinear_and_box_kernels() {
+        use vidcut_core::model::ResizeFilter;
+
+        for (filter, want_kind) in [(ResizeFilter::Bilinear, 8u32), (ResizeFilter::Box, 9u32)] {
+            let kernel = super::super::filter_kernel(filter) | super::super::WIDENS;
+            let scaled = super::ResampleSpec::of_rect(
+                [0.0, 0.0, 128.0, 64.0],
+                (32, 16),
+                (128, 64),
+                (kernel, 0, 0, false),
+                8192,
+            )
+            .expect("scaled spec");
+            assert_eq!(scaled.kind, want_kind);
+            let shifted = super::ResampleSpec::of_rect(
+                [0.25, 0.0, 32.0, 16.0],
+                (32, 16),
+                (32, 16),
+                (kernel, 0, 0, false),
+                8192,
+            )
+            .expect("subpixel shifted spec");
+            assert_eq!(shifted.kind, want_kind);
+            let whole = super::ResampleSpec::of_rect(
+                [0.0, 0.0, 32.0, 16.0],
+                (32, 16),
+                (32, 16),
+                (kernel, 0, 0, false),
+                8192,
+            );
+            assert!(whole.is_none());
+        }
     }
 }

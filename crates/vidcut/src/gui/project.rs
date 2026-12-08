@@ -7,7 +7,7 @@ use vidcut_core::Project;
 use vidcut_core::luts::LutList;
 use vidcut_core::model::{
     DynamicsProfile, LoudnessScale, MonitorLut, OutputColors, ProjectRetime, ProjectUpscaler,
-    Scaling, TimelineColors, TimelineSettings, TimelineSpace,
+    ResizeFilter, Scaling, TimelineColors, TimelineSettings, TimelineSpace,
 };
 use vidcut_core::time::{Rational, STANDARD_RATES, TimeSpec};
 
@@ -41,6 +41,7 @@ pub(super) struct Format {
     colors: TimelineColors,
     output_colors: OutputColors,
     scaling: Scaling,
+    resize_filter: ResizeFilter,
     auto: TimelineSpace,
     retime: ProjectRetime,
     upscaler: ProjectUpscaler,
@@ -92,6 +93,7 @@ impl Default for Format {
             colors: TimelineColors::Auto,
             output_colors: OutputColors::SameAsTimeline,
             scaling: Scaling::Fit,
+            resize_filter: ResizeFilter::Sharper,
             auto: TimelineSpace::Sdr,
             retime: ProjectRetime::Auto,
             upscaler: ProjectUpscaler::Auto,
@@ -152,6 +154,7 @@ impl Format {
             colors: s.timeline_colors,
             output_colors: s.output_colors,
             scaling: s.scaling,
+            resize_filter: s.resize_filter,
             auto: vidcut_core::render::auto_colors(p),
             retime: p.settings.retime,
             upscaler: p.settings.upscaler,
@@ -188,6 +191,7 @@ impl Format {
             colors: own.timeline_colors,
             output_colors: own.output_colors,
             scaling: own.scaling,
+            resize_filter: own.resize_filter,
             ..Self::of(p)
         }
     }
@@ -209,6 +213,7 @@ impl Format {
             "timeline_colors": self.colors,
             "output_colors": self.output_colors,
             "scaling": self.scaling,
+            "resize_filter": self.resize_filter,
         }))
     }
 
@@ -233,6 +238,9 @@ impl Format {
         if self.scaling != was.scaling {
             set.insert("scaling".into(), json!(self.scaling));
         }
+        if self.resize_filter != was.resize_filter {
+            set.insert("resize_filter".into(), json!(self.resize_filter));
+        }
         Value::Object(set)
     }
 
@@ -248,6 +256,18 @@ impl Format {
                     .show_ui(ui, |ui| {
                         for s in SCALINGS {
                             ui.selectable_value(&mut self.scaling, s, s.title());
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+                ui.end_row();
+                let label = ui.label("Resize Filter");
+                egui::ComboBox::from_id_salt("timeline resize filter")
+                    .selected_text(self.resize_filter.title())
+                    .width(240.0)
+                    .show_ui(ui, |ui| {
+                        for f in ResizeFilter::ALL {
+                            ui.selectable_value(&mut self.resize_filter, f, f.title());
                         }
                     })
                     .response
@@ -1054,6 +1074,9 @@ fn changes(now: &Format, was: &Format) -> Value {
     }
     if now.scaling != was.scaling {
         set.insert("scaling".into(), json!(now.scaling));
+    }
+    if now.resize_filter != was.resize_filter {
+        set.insert("resize_filter".into(), json!(now.resize_filter));
     }
     if now.retime != was.retime {
         set.insert("retime".into(), json!(now.retime));

@@ -101,6 +101,9 @@ fn own_of(base: TimelineSettings, f: &TimelineFormat) -> Result<TimelineSettings
     if let Some(scaling) = f.scaling {
         own.scaling = scaling;
     }
+    if let Some(filter) = f.resize_filter {
+        own.resize_filter = filter;
+    }
     Ok(own)
 }
 
@@ -113,6 +116,7 @@ fn settings_with(p: &Project, f: TimelineSettings) -> Settings {
         timeline_colors: f.timeline_colors,
         output_colors: f.output_colors,
         scaling: f.scaling,
+        resize_filter: f.resize_filter,
         ..p.settings.clone()
     }
 }

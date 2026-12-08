@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use vidcut_core::model::{Grade, TimelineSpace};
+use vidcut_core::model::{Grade, ResizeFilter, TimelineSpace};
 use vidcut_core::render::VideoPiece;
 use vidcut_core::time::Rational;
 
@@ -10,7 +10,12 @@ use crate::thumbs::Image;
 
 use super::video::VideoFrames;
 
-pub type Finish<'a> = (TimelineSpace, Option<&'a Path>, Option<&'a Grade>);
+pub type Finish<'a> = (
+    TimelineSpace,
+    Option<&'a Path>,
+    Option<&'a Grade>,
+    ResizeFilter,
+);
 
 type Opened = (
     Rational,
@@ -44,14 +49,14 @@ impl FrameReader {
         piece: &VideoPiece,
         fps: Rational,
         (width, height): (u32, u32),
-        (colors, lut, grade): Finish<'_>,
+        (colors, lut, grade, filter): Finish<'_>,
     ) -> Result<Image> {
         crate::cancel::stop()?;
         crate::init();
         let same = matches!(&self.frames, Some((f, w, h, c, l, _))
             if (*f, *w, *h, *c) == (fps, width, height, colors) && l.as_deref() == lut);
         if !same {
-            let finish = (colors, lut, grade);
+            let finish = (colors, lut, grade, filter);
             let frames = frames(fps, (width, height), RGBA, finish, self.decoder.as_ref())?;
             self.frames = Some((
                 fps,
@@ -64,6 +69,7 @@ impl FrameReader {
         }
         let (.., frames) = self.frames.as_mut().expect("set above");
         frames.set_timeline_grade(grade);
+        frames.set_resize_filter(filter);
         frames.read_piece(&piece.part(0, 1));
         let frame = frames
             .next_frame()?
@@ -88,13 +94,14 @@ pub(crate) fn stream(
     fps: Rational,
     (width, height): (u32, u32),
     pixel: format::Pixel,
-    (colors, lut, grade): Finish<'_>,
+    (colors, lut, grade, filter): Finish<'_>,
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<VideoFrames> {
     let frames = VideoFrames::new(&[], fps, width, height, pixel, TimelineSpace::Sdr)
         .with_timeline(colors)
         .with_output_lut(lut)?
-        .with_timeline_grade(grade);
+        .with_timeline_grade(grade)
+        .with_resize_filter(filter);
     Ok(match decoder {
         Some(d) => frames.decode_on(d.clone()),
         None => frames,

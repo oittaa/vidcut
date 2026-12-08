@@ -2660,7 +2660,7 @@ pub fn frame(
     playhead: Option<i64>,
 ) -> Result<Value> {
     let fps = p.fps();
-    let (piece, (w, h), frame, colors, lut, grade) = match (media, generator) {
+    let (piece, (w, h), frame, colors, lut, grade, filter) = match (media, generator) {
         (Some(_), Some(_)) => {
             return Err(Error::usage("give media or generator, not both"));
         }
@@ -2680,6 +2680,7 @@ pub fn frame(
                 plan.colors,
                 plan.output_lut,
                 plan.timeline_grade,
+                plan.resize_filter,
             )
         }
         (None, None) => {
@@ -2698,6 +2699,7 @@ pub fn frame(
                 plan.colors,
                 plan.output_lut,
                 plan.timeline_grade,
+                plan.resize_filter,
             )
         }
         (Some(id), None) => {
@@ -2728,6 +2730,7 @@ pub fn frame(
                 vidcut_core::model::TimelineSpace::Sdr,
                 None,
                 None,
+                p.resize_filter(),
             )
         }
     };
@@ -2742,7 +2745,7 @@ pub fn frame(
     let decoder = crate::preferences::gpu_decoding().own_decoder();
     let size = (w.max(2), h.max(2));
     let grade = grade.map(|g| g.at(frame as f64).into_owned());
-    let colors = (colors, lut.as_deref(), grade.as_ref());
+    let colors = (colors, lut.as_deref(), grade.as_ref(), filter);
     let sizes = (size, frame_size);
     vidcut_av::export::still::write_png(&piece, fps, sizes, colors, out, decoder.as_ref())
         .map_err(from_av)?;
@@ -2755,7 +2758,12 @@ pub fn still(plan: &RenderPlan, out: &Path) -> Result<()> {
     let frame = plan.range.0;
     let decoder = crate::preferences::gpu_decoding().own_decoder();
     let grade = (plan.timeline_grade.as_ref()).map(|g| g.at(frame as f64).into_owned());
-    let colors = (plan.colors, plan.output_lut.as_deref(), grade.as_ref());
+    let colors = (
+        plan.colors,
+        plan.output_lut.as_deref(),
+        grade.as_ref(),
+        plan.resize_filter,
+    );
     let size = (plan.width, plan.height);
     vidcut_av::export::still::write_exr(piece, plan.fps, size, colors, out, decoder.as_ref())
         .map_err(from_av)

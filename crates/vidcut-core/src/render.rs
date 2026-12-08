@@ -11,9 +11,9 @@ use crate::generators::{Axis, Pattern};
 use crate::model::{
     AlphaMode, BusSend, Chart, Clip, ClipCache, ClipRetime, ClipScaling, ColorSpace, CompositeMode,
     Compound, DuckDetect, Generator, Grade, GradeWindow, Gradient, Hdr, Keyframe, Media,
-    MediaUpscale, Node, PathFollow, Picture, PictureTransition, Project, PushPreset, Retime,
-    Section, Settings, SlidePreset, SmoothMode, TimelineColors, TimelineSpace, Title, Tool, Track,
-    TrackFormat, TrackKind, Transition, Upscale, VcaLevel, WindowTrack,
+    MediaUpscale, Node, PathFollow, Picture, PictureTransition, Project, PushPreset, ResizeFilter,
+    Retime, Section, Settings, SlidePreset, SmoothMode, TimelineColors, TimelineSpace, Title, Tool,
+    Track, TrackFormat, TrackKind, Transition, Upscale, VcaLevel, WindowTrack,
 };
 use crate::motion::{FollowPose, FollowedPath};
 use crate::otio::transitions;
@@ -66,6 +66,10 @@ pub struct RenderPlan {
     /// Left out when exports follow the timeline color space.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_colors: Option<TimelineSpace>,
+    /// The resize filter for scaled pictures on this timeline; left out at
+    /// `sharper`.
+    #[serde(default, skip_serializing_if = "ResizeFilter::is_sharper")]
+    pub resize_filter: ResizeFilter,
     /// The `.cube`, `.vlt`, `.clf` or `.xml` file that the whole frame goes
     /// through after its subtitles, before the output's colors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4855,6 +4859,7 @@ pub fn flatten_video_in_colors(
             name: "timeline".into(),
             colors,
             output_colors: output_colors(p),
+            resize_filter: p.resize_filter(),
             output_lut: s.output_lut.clone(),
             timeline_grade,
             fields: false,
@@ -5019,6 +5024,7 @@ fn plan_lanes(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec
             name: "timeline".into(),
             colors: TimelineSpace::Sdr,
             output_colors: output_colors(p),
+            resize_filter: p.resize_filter(),
             output_lut: s.output_lut.clone(),
             timeline_grade,
             fields: false,
@@ -6272,6 +6278,7 @@ fn alone(
     plan.bus = 0;
     plan.colors = timeline_colors(p);
     plan.output_colors = output_colors(p);
+    plan.resize_filter = p.resize_filter();
     Ok(plan)
 }
 
@@ -6338,6 +6345,7 @@ pub fn flatten_clip_with(p: &Project, clip: &str, opts: ClipExport) -> Result<Re
     }
     plan.colors = timeline_colors(p);
     plan.output_colors = output_colors(p);
+    plan.resize_filter = p.resize_filter();
     plan.fields = fields;
     plan.name = c
         .name
@@ -6396,6 +6404,7 @@ pub fn generator_tape(p: &Project, generator: &Generator, a: i64, b: i64) -> Res
     let mut plan = flatten(&alone, a, b)?;
     plan.colors = timeline_colors(p);
     plan.output_colors = output_colors(p);
+    plan.resize_filter = p.resize_filter();
     plan.timeline_grade = None;
     plan.name = crate::generators::name(generator).to_string();
     Ok(plan)
@@ -6684,6 +6693,7 @@ fn tape_plan(
         name: "tape".into(),
         colors: TimelineSpace::Sdr,
         output_colors: None,
+        resize_filter: p.resize_filter(),
         output_lut: None,
         timeline_grade: None,
         fields: false,
@@ -6742,6 +6752,7 @@ pub fn places_sound(p: &Project, rows: &[crate::model::GroupRow]) -> Result<Rend
         name: "places".into(),
         colors: TimelineSpace::Sdr,
         output_colors: None,
+        resize_filter: p.resize_filter(),
         output_lut: None,
         timeline_grade: None,
         fields: false,

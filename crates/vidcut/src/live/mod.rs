@@ -6132,6 +6132,7 @@ impl Live {
             name: String::new(),
             colors,
             output_colors: None,
+            resize_filter: p.resize_filter(),
             output_lut: None,
             timeline_grade: None,
             fields: false,

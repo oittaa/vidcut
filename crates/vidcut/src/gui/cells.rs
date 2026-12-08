@@ -184,6 +184,7 @@ fn plan(
                 output_lut: None,
                 timeline_grade: None,
                 fields: false,
+                resize_filter: s.resize_filter,
                 fps: s.fps,
                 width: s.width,
                 height: s.height,
@@ -271,6 +272,7 @@ impl Screens {
         self.screens[i].set_output_lut(shown.output_lut.clone());
         self.screens[i].set_timeline_grade(shown.timeline_grade.as_ref());
         self.screens[i].set_frame_size(Some(shown.size));
+        self.screens[i].set_resize_filter(shown.resize_filter);
         let overlaid = overlay.map(|(clip, node)| {
             shown
                 .placed

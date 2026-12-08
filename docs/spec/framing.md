@@ -195,10 +195,11 @@
   - The Keyframes panel shows the tracks Master, Corrector 1 and Sizing. Sizing has Edge Blend, Input Sizing, Convergence, Float Window and Auto Align.
   - The Input Sizing track has no expand arrow.
 - **vidcut:**
-  - The Sizing palette shows Input Sizing only. It has no mode buttons and no Pitch or Yaw ([todo](../todo/color-page.md)).
+  - The Sizing palette shows Input Sizing only. It has no mode buttons ([todo](../todo/color-page.md)).
   - The palette shows Pan and Tilt in pixels of the timeline. A request gives them in widths and heights of the frame, as Edit Sizing does.
+  - Pitch and Yaw go from -1.5 to 1.5. Each tilts the picture about the middle of the frame with a projective homography.
   - Flip Horizontal and Flip Vertical are the two buttons of the Flip row.
-  - The order is the flips, then Width and Height, then Zoom, then Rotate, then Pan and Tilt.
+  - The order is the flips, then Pitch and Yaw, then Width, Height and Zoom, then Rotate, then Pan and Tilt.
   - The transform goes into the map from the frame to the source, after the Edit Sizing. The picture is sampled once.
   - A window of the grade moves with the Input Sizing, as it moves with the Edit Sizing.
   - The Keyframes panel has a Sizing track under the node tracks, on the grade of a clip. A group grade has no Sizing track.

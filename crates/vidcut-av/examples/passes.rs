@@ -66,6 +66,7 @@ fn main() {
         output_lut: None,
         timeline_grade: None,
         fields: false,
+        resize_filter: Default::default(),
         fps,
         width: v.width,
         height: v.height,

@@ -99,6 +99,7 @@ impl Frame {
         screen.set_output_lut(shown.output_lut.clone());
         screen.set_timeline_grade(shown.timeline_grade.as_ref());
         screen.set_frame_size(Some(shown.size));
+        screen.set_resize_filter(shown.resize_filter);
         screen.draw(
             &self.offscreen.gpu,
             Some(&shown.picture),

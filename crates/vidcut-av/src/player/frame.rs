@@ -598,6 +598,7 @@ pub struct Shown {
     pub output_lut: Option<crate::screen::Lut>,
     pub timeline_grade: Option<vidcut_core::model::Grade>,
     pub size: (u32, u32),
+    pub resize_filter: vidcut_core::model::ResizeFilter,
 }
 
 pub struct TitlePicture {

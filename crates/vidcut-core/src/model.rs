@@ -980,6 +980,10 @@ pub struct TimelineSettings {
     /// follow it; left out at `fit`.
     #[serde(default, skip_serializing_if = "Scaling::is_fit")]
     pub scaling: Scaling,
+    /// The resize filter for scaled pictures, for the clips that follow it;
+    /// left out at `sharper`.
+    #[serde(default, skip_serializing_if = "ResizeFilter::is_sharper")]
+    pub resize_filter: ResizeFilter,
 }
 
 impl TimelineSettings {
@@ -992,6 +996,7 @@ impl TimelineSettings {
             timeline_colors: s.timeline_colors,
             output_colors: s.output_colors,
             scaling: s.scaling,
+            resize_filter: s.resize_filter,
         }
     }
 
@@ -1200,6 +1205,10 @@ pub struct Settings {
     /// at `fit`.
     #[serde(default, skip_serializing_if = "Scaling::is_fit")]
     pub scaling: Scaling,
+    /// The resize filter for scaled pictures on timelines that use the
+    /// project's settings, for clips that follow it; left out at `sharper`.
+    #[serde(default, skip_serializing_if = "ResizeFilter::is_sharper")]
+    pub resize_filter: ResizeFilter,
     /// The Retime Process of the clips that follow the project; left out
     /// when `auto`.
     #[serde(default, skip_serializing_if = "ProjectRetime::is_auto")]
@@ -1333,6 +1342,7 @@ impl Default for Settings {
             timeline_colors: TimelineColors::Auto,
             output_colors: OutputColors::SameAsTimeline,
             scaling: Scaling::Fit,
+            resize_filter: ResizeFilter::Sharper,
             retime: ProjectRetime::Auto,
             upscaler: ProjectUpscaler::Auto,
             render_cache: RenderCache::Off,
@@ -5347,6 +5357,148 @@ impl ClipScaling {
     }
 }
 
+/// The resampling filter used when scaling, rotating or shifting a picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ResizeFilter {
+    /// Sixteen-tap Hann-windowed sinc interpolated at half pixels.
+    #[default]
+    Sharper,
+    /// Mitchell-Netravali cubic filter (B=1/3, C=1/3).
+    Smoother,
+    /// Catmull-Rom cubic filter (B=0, C=1/2).
+    Bicubic,
+    /// Linear triangle filter.
+    Bilinear,
+    /// Box averaging filter.
+    Box,
+    /// Three-lobe Lanczos filter.
+    Lanczos,
+    /// Mitchell-Netravali cubic filter (B=1/3, C=1/3).
+    Mitchell,
+    /// Nearest-neighbor box filter.
+    NearestNeighbor,
+    /// Quadratic B-spline filter.
+    Quadratic,
+    /// Four-lobe Hann-windowed sinc filter.
+    Sinc,
+}
+
+impl ResizeFilter {
+    pub const ALL: [Self; 10] = [
+        Self::Sharper,
+        Self::Smoother,
+        Self::Bicubic,
+        Self::Bilinear,
+        Self::Box,
+        Self::Lanczos,
+        Self::Mitchell,
+        Self::NearestNeighbor,
+        Self::Quadratic,
+        Self::Sinc,
+    ];
+
+    pub fn is_sharper(&self) -> bool {
+        *self == Self::Sharper
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Sharper => "Sharper",
+            Self::Smoother => "Smoother",
+            Self::Bicubic => "Bicubic",
+            Self::Bilinear => "Bilinear",
+            Self::Box => "Box",
+            Self::Lanczos => "Lanczos",
+            Self::Mitchell => "Mitchell",
+            Self::NearestNeighbor => "Nearest Neighbor",
+            Self::Quadratic => "Quadratic",
+            Self::Sinc => "Sinc",
+        }
+    }
+}
+
+/// A clip's resize filter: the timeline's, or one of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipResizeFilter {
+    /// The resize filter of the timeline settings.
+    #[default]
+    Project,
+    Sharper,
+    Smoother,
+    Bicubic,
+    Bilinear,
+    Box,
+    Lanczos,
+    Mitchell,
+    NearestNeighbor,
+    Quadratic,
+    Sinc,
+}
+
+impl ClipResizeFilter {
+    pub const ALL: [Self; 11] = [
+        Self::Project,
+        Self::Sharper,
+        Self::Smoother,
+        Self::Bicubic,
+        Self::Bilinear,
+        Self::Box,
+        Self::Lanczos,
+        Self::Mitchell,
+        Self::NearestNeighbor,
+        Self::Quadratic,
+        Self::Sinc,
+    ];
+
+    pub fn is_project(&self) -> bool {
+        *self == Self::Project
+    }
+
+    pub fn own(self) -> Option<ResizeFilter> {
+        match self {
+            Self::Project => None,
+            Self::Sharper => Some(ResizeFilter::Sharper),
+            Self::Smoother => Some(ResizeFilter::Smoother),
+            Self::Bicubic => Some(ResizeFilter::Bicubic),
+            Self::Bilinear => Some(ResizeFilter::Bilinear),
+            Self::Box => Some(ResizeFilter::Box),
+            Self::Lanczos => Some(ResizeFilter::Lanczos),
+            Self::Mitchell => Some(ResizeFilter::Mitchell),
+            Self::NearestNeighbor => Some(ResizeFilter::NearestNeighbor),
+            Self::Quadratic => Some(ResizeFilter::Quadratic),
+            Self::Sinc => Some(ResizeFilter::Sinc),
+        }
+    }
+
+    pub fn of(f: ResizeFilter) -> Self {
+        match f {
+            ResizeFilter::Sharper => Self::Sharper,
+            ResizeFilter::Smoother => Self::Smoother,
+            ResizeFilter::Bicubic => Self::Bicubic,
+            ResizeFilter::Bilinear => Self::Bilinear,
+            ResizeFilter::Box => Self::Box,
+            ResizeFilter::Lanczos => Self::Lanczos,
+            ResizeFilter::Mitchell => Self::Mitchell,
+            ResizeFilter::NearestNeighbor => Self::NearestNeighbor,
+            ResizeFilter::Quadratic => Self::Quadratic,
+            ResizeFilter::Sinc => Self::Sinc,
+        }
+    }
+
+    pub fn or(self, timeline: ResizeFilter) -> ResizeFilter {
+        self.own().unwrap_or(timeline)
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Project => "Project Settings",
+            _ => self.own().map_or("Project Settings", ResizeFilter::title),
+        }
+    }
+}
+
 /// A clip's speed (decision D48): sections that each play at one speed,
 /// on the clip's retimed source. A speed keyframe starts each section
 /// after the first.
@@ -6637,6 +6789,10 @@ pub struct Picture {
     /// Left out at `project`, the scaling of the timeline.
     #[serde(default, skip_serializing_if = "ClipScaling::is_project")]
     pub scaling: ClipScaling,
+    /// The resize filter for this clip's scaled picture. Left out at
+    /// `project`, the filter of the timeline.
+    #[serde(default, skip_serializing_if = "ClipResizeFilter::is_project")]
+    pub resize_filter: ClipResizeFilter,
     /// A slow push or pull and pan across the clip, from a start box to an
     /// end box. Usual: none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6922,6 +7078,14 @@ pub struct Sizing {
     /// How much taller the picture is drawn, from 0.25 to 4. Usual: 1.
     #[serde(default = "Sizing::unit", skip_serializing_if = "Sizing::is_unit")]
     pub height: f64,
+    /// Forward and backward lean about the horizontal middle, from -1.5 to
+    /// 1.5. Positive pitch puts the top farther away. Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pitch: f64,
+    /// Side-to-side lean about the vertical middle, from -1.5 to 1.5.
+    /// Positive yaw puts the left closer. Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub yaw: f64,
     /// The picture is mirrored left to right. Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flip_horizontal: bool,
@@ -6939,6 +7103,8 @@ impl Default for Sizing {
             rotate: 0.0,
             width: 1.0,
             height: 1.0,
+            pitch: 0.0,
+            yaw: 0.0,
             flip_horizontal: false,
             flip_vertical: false,
         }
@@ -16878,6 +17044,7 @@ impl Project {
             timeline_colors: f.timeline_colors,
             output_colors: f.output_colors,
             scaling: f.scaling,
+            resize_filter: f.resize_filter,
             ..self.settings.clone()
         }
     }
@@ -17004,6 +17171,10 @@ impl Project {
 
     pub fn scaling(&self) -> Scaling {
         self.format().scaling
+    }
+
+    pub fn resize_filter(&self) -> ResizeFilter {
+        self.format().resize_filter
     }
 
     pub fn start_tc(&self) -> i64 {

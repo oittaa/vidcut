@@ -1182,6 +1182,8 @@ impl Sizing {
             rotate: mix(self.rotate, to.rotate),
             width: mix(self.width, to.width),
             height: mix(self.height, to.height),
+            pitch: mix(self.pitch, to.pitch),
+            yaw: mix(self.yaw, to.yaw),
             ..*self
         }
     }

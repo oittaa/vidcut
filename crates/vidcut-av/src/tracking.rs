@@ -298,7 +298,7 @@ pub(crate) struct Reader<'a> {
 
 impl Reader<'_> {
     pub(crate) fn run(&self, from: i64, to: i64) -> Result<VideoFrames> {
-        let colors = (self.plan.colors, None, None);
+        let colors = (self.plan.colors, None, None, self.plan.resize_filter);
         let (fps, size, pixel) = (self.plan.fps, self.size, self.pixel);
         let frames = crate::export::renderer::stream(fps, size, pixel, colors, self.gpu)?;
         let mut frames = frames.in_frame((self.plan.width, self.plan.height));

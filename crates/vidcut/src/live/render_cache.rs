@@ -786,6 +786,7 @@ mod tests {
             name: "plan".into(),
             colors: vidcut_core::model::TimelineSpace::Sdr,
             output_colors: None,
+            resize_filter: Default::default(),
         }
     }
 

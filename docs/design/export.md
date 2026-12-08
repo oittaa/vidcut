@@ -500,7 +500,7 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - Why: the fit of a layer is at the size of the timeline ([spec §13](../spec/order-of-operations.md#the-fit-to-the-timeline)). A draw at the written size gives another factor and other bars.
   - `Level::centered` gives one factor for both axes and centers the picture. It takes the smaller factor, so that the whole picture fits.
   - 1281 x 720 into 1282 x 720 has the factor 1. Thus the picture moves by half a pixel and has half a pixel of black at each side.
-  - The draw is the shader of the layers (`fs`), with the export's kernel for a change of size (`RESIZE`, `WIDENS`). Colors outside 0 to 1 stay between the two `Wide` pictures.
+  - The draw is the shader of the layers (`fs`), with the timeline's resize filter kernel (`filter_kernel`, `WIDENS`). Colors outside 0 to 1 stay between the two `Wide` pictures.
 - `VideoSettings::rounded` gives the `Rounded` that the export plan, the Export page and the report show.
 - An encoder can round a side by itself. av1_nvenc does this.
   - `rounded_by_encoder` reads the finished file when a side is odd. A difference goes in the report.
@@ -916,10 +916,12 @@ The pictures:
 
 - `VideoFrames` decodes a placed layer as the player does. The shader places it at the size that it shows.
 - `place::Placing` maps each pixel of its frame back to the picture (`Placing::level`).
-  - `place::sized_back` maps a pixel back through the Input Sizing of the picture (`InputSizing`). `place::chain` puts it in front of the map of the Edit Sizing.
+  - `place::sized_back` maps a pixel back through Input Sizing (`InputSizing`) as one projective homography: flips, Pitch and Yaw, scale, Rotate, then Pan and Tilt. `place::chain` puts it in front of Edit Sizing.
+  - A non-zero Pitch or Yaw on Input Sizing sets `LEAN_OUTSET` on `Level::outset`.
   - Why one map: the two make one transform of the source ([spec §8.35](../spec/framing.md#835-input-sizing-pp-295-3455-3460-34983500)). A crop between them would lose the picture outside the frame.
   - `Picture::sampled` gives the Input Sizing of the frame (`InputSizing::at`). Its keyframes (`SizingKey`) blend as the keyframes of a corrector do, with `Dissolve::at`.
   - `Sizing` holds Pan and Tilt in widths and heights of the frame. Why: a placement does not know the size of the timeline, and the draw can be smaller.
+  - `Screen::set_resize_filter` sets the timeline's `ResizeFilter`. Each layer uses its clip's `ClipResizeFilter` or the timeline filter (`layer_kernel`, `filter_kernel`, `kernel_kind`).
 - The coverage of a pixel is the product of the smoothed edges, the soft crop edges and the opacity (`place::Placing::at`).
   - The shader finds the distance of each edge in pixels (`cut`). A coverage that is not more than the rounding error of these numbers is 0.
   - Why: with Use Alpha off, an effect divides the colors by the alpha (`effect_taken`). A rounding error then gives the full color to a pixel outside the picture.

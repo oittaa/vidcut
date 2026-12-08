@@ -16,20 +16,20 @@ use vidcut_core::generators::{Axis, CENTER};
 use vidcut_core::keyframes::PictureValue;
 use vidcut_core::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping,
-    BlurFilter, Border, BorderLevel, CellShape, CircleShape, Clip, ClipRetime, ClipScaling,
-    ColorSpaceTransform, ColorType, CompositeMode, Composition, Connect, DaySky, DynamicZoom, Ease,
-    EbuLevel, Effect, EffectKind, EffectMask, EffectMaskShape, EffectType, EffectValue, FastNoise,
-    FillMethod, FilmGrain, FilterMethod, FindModel, FindValues, FitCharacters, GaussianBlur,
-    Generator, Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient, GradientRepeat, GradientStop,
-    GradientType, GrainComposite, GrainPreset, ImageEdges, ImageSampling, InterpolationSpace,
-    JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, MappingLevel, MappingType, Mask,
-    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, NumberConnect,
-    NumberOutput, PaintMode, PathCenter, PathFollow, Pattern, PatternChannel, PatternKind, Picture,
-    PictureTool, PivotType, Plasma, PlasmaOperation, PointOutput, Project, ReferenceTime, Retime,
-    RotationOrder, ShadingElement, ShadingMapping, SortBy, Speed, SubPixel, Subject, TextLayout,
-    TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
-    TransformGamutMapping, TransformSpace, TransformToneMapping, Upscaler, Vignette, VignetteMode,
-    VignetteShape, WindowMethod, ZoomBox,
+    BlurFilter, Border, BorderLevel, CellShape, CircleShape, Clip, ClipResizeFilter, ClipRetime,
+    ClipScaling, ColorSpaceTransform, ColorType, CompositeMode, Composition, Connect, DaySky,
+    DynamicZoom, Ease, EbuLevel, Effect, EffectKind, EffectMask, EffectMaskShape, EffectType,
+    EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, FindModel, FindValues,
+    FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient,
+    GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, ImageEdges,
+    ImageSampling, InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient,
+    MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur,
+    Node, NoiseColoring, NumberConnect, NumberOutput, PaintMode, PathCenter, PathFollow, Pattern,
+    PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaOperation,
+    PointOutput, Project, ReferenceTime, Retime, RotationOrder, ShadingElement, ShadingMapping,
+    SortBy, Speed, SubPixel, Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker,
+    TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace,
+    TransformToneMapping, Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::motion::{PathOption, available_paths};
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
@@ -3949,6 +3949,8 @@ enum Act {
     Ease(Ease),
     Mode(CompositeMode),
     Scaling(ClipScaling),
+    ResizeFilter(ClipResizeFilter),
+    ResetScaling,
     Follow(Option<PathFollow>),
     Swap,
     Clear(PictureTool),
@@ -4825,15 +4827,19 @@ fn composite(
 
 fn scaling(ui: &mut egui::Ui, chosen: &[Chosen], acts: &mut Vec<Act>) {
     let now = chosen[0].shown.scaling;
-    let set = chosen.iter().any(|c| !c.shown.scaling.is_project());
+    let scaling_set = chosen.iter().any(|c| !c.shown.scaling.is_project());
+    let filter_now = chosen[0].shown.resize_filter;
+    let filter_set = chosen.iter().any(|c| !c.shown.resize_filter.is_project());
+    let any_set = scaling_set || filter_set;
     let header = |ui: &mut egui::Ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_enabled(set, egui::Button::new("Reset")).clicked()
+            ui.add_enabled(any_set, egui::Button::new("Reset"))
+                .clicked()
         })
         .inner
     };
     let cleared = group(ui, "Scaling", header, |ui| {
-        label(ui, "Scaling", set);
+        label(ui, "Scaling", scaling_set);
         egui::ComboBox::from_id_salt("inspector-scaling")
             .selected_text(now.title())
             .show_ui(ui, |ui| {
@@ -4843,13 +4849,28 @@ fn scaling(ui: &mut egui::Ui, chosen: &[Chosen], acts: &mut Vec<Act>) {
                     }
                 }
             });
-        if reset(ui, set) {
+        if reset(ui, scaling_set) {
             acts.push(Act::Scaling(ClipScaling::Project));
+        }
+        ui.end_row();
+        label(ui, "Resize Filter", filter_set);
+        egui::ComboBox::from_id_salt("inspector-resize-filter")
+            .selected_text(filter_now.title())
+            .show_ui(ui, |ui| {
+                for f in ClipResizeFilter::ALL {
+                    if ui.selectable_label(f == filter_now, f.title()).clicked() && f != filter_now
+                    {
+                        acts.push(Act::ResizeFilter(f));
+                    }
+                }
+            });
+        if reset(ui, filter_set) {
+            acts.push(Act::ResizeFilter(ClipResizeFilter::Project));
         }
         ui.end_row();
     });
     if cleared {
-        acts.push(Act::Scaling(ClipScaling::Project));
+        acts.push(Act::ResetScaling);
     }
 }
 
@@ -8079,6 +8100,19 @@ impl Workspace {
             Act::Scaling(scaling) => self.send_pictures(chosen, |c| {
                 Some(Picture {
                     scaling,
+                    ..c.shown.clone()
+                })
+            }),
+            Act::ResizeFilter(resize_filter) => self.send_pictures(chosen, |c| {
+                Some(Picture {
+                    resize_filter,
+                    ..c.shown.clone()
+                })
+            }),
+            Act::ResetScaling => self.send_pictures(chosen, |c| {
+                Some(Picture {
+                    scaling: ClipScaling::Project,
+                    resize_filter: ClipResizeFilter::Project,
                     ..c.shown.clone()
                 })
             }),
