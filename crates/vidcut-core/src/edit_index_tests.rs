@@ -523,3 +523,230 @@ fn preferences_check_rejects_unknown_active_index_layout() {
     };
     assert!(bad.check().is_err());
 }
+
+#[test]
+fn preferences_check_accepts_20_to_2000_column_widths() {
+    let mut ok = Preferences::default();
+    ok.index_layouts.insert(
+        "narrow".into(),
+        IndexColumnLayout {
+            columns: vec![IndexColumn::Number, IndexColumn::Name],
+            widths: vec![20.0, 2000.0],
+        },
+    );
+    assert!(ok.check().is_ok());
+    let mut low = Preferences::default();
+    low.index_layouts.insert(
+        "low".into(),
+        IndexColumnLayout {
+            columns: vec![IndexColumn::Number],
+            widths: vec![19.5],
+        },
+    );
+    assert!(low.check().is_err());
+    let mut high = Preferences::default();
+    high.index_layouts.insert(
+        "high".into(),
+        IndexColumnLayout {
+            columns: vec![IndexColumn::Number],
+            widths: vec![2001.0],
+        },
+    );
+    assert!(high.check().is_err());
+}
+
+#[test]
+fn insert_at_remaps_timeline_monitor_without_violations() {
+    let mut f = Fixture::new(&[(4.0, true)]);
+    f.ok(req("track.add", json!({ "kind": "audio", "count": 2 })));
+    f.ok(req("track.set", json!({ "track": "A2", "monitor": true })));
+    f.ok(req("timeline.set", json!({ "monitor": "A2" })));
+    let mut p = f.editor.project().clone();
+    let a2_idx = p.track_index("A2").unwrap();
+    let inserted = crate::ops::insert_track_at(&mut p, crate::model::TrackKind::Audio, a2_idx);
+    assert_eq!(inserted, "A2");
+    assert_eq!(
+        p.timeline().and_then(|tl| tl.monitor.as_deref()),
+        Some("A3")
+    );
+    assert!(crate::validate::violations(&p).is_empty());
+}
+
+#[test]
+fn sound_plan_clears_monitored_track_so_other_track_is_heard() {
+    let mut f = Fixture::new(&[(4.0, true)]);
+    f.ok(req("track.add", json!({ "kind": "audio" })));
+    f.ok(req(
+        "edit.overwrite",
+        json!({ "media": "m1", "range": "0f..40f", "at": "0f", "track": "A1", "audio_only": true }),
+    ));
+    f.ok(req(
+        "edit.overwrite",
+        json!({ "media": "m1", "range": "0f..40f", "at": "0f", "track": "A2", "audio_only": true }),
+    ));
+    f.ok(req("track.set", json!({ "track": "A1", "monitor": true })));
+    f.ok(req("timeline.set", json!({ "monitor": "A1" })));
+    let plan = crate::editor::sound_plan(f.editor.project(), 0, 40, &["A2".to_string()]).unwrap();
+    let has_source = plan.audio.iter().any(|lane| {
+        lane.iter()
+            .any(|p| matches!(p, crate::render::AudioPiece::Source { .. }))
+    });
+    assert!(has_source);
+}
+
+#[test]
+fn reverse_speed_clip_marker_maps_duration_and_splits_onto_matching_halves() {
+    let mut f = Fixture::new(&[(6.0, false)]);
+    let c = f.append("m1", 0, 100);
+    f.ok(req(
+        "edit.change_speed",
+        json!({ "clips": c, "speed": -1.0 }),
+    ));
+    f.ok(req(
+        "markers.add",
+        json!({ "clip": c, "at": "20f", "duration": "5f", "name": "Early" }),
+    ));
+    f.ok(req(
+        "markers.add",
+        json!({ "clip": c, "at": "70f", "duration": "5f", "name": "Late" }),
+    ));
+    let listed = f.ok(req("markers.list", json!({ "clip": c }))).result;
+    let rows = listed.as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["timeline_duration"], 5);
+    assert_eq!(rows[1]["timeline_duration"], 5);
+    f.ok(req("edit.split", json!({ "at": "50f" })));
+    let left_names: Vec<&str> = f.editor.project().tracks[0].clips[0]
+        .markers
+        .iter()
+        .map(|k| k.name.as_str())
+        .collect();
+    let right_names: Vec<&str> = f.editor.project().tracks[0].clips[1]
+        .markers
+        .iter()
+        .map(|k| k.name.as_str())
+        .collect();
+    assert_eq!(left_names, vec!["Early"]);
+    assert_eq!(right_names, vec!["Late"]);
+}
+
+#[test]
+fn clip_marker_move_rejects_out_of_bounds_and_allows_in_bounds() {
+    let mut f = Fixture::new(&[(6.0, false)]);
+    let c = f
+        .ok(req(
+            "edit.overwrite",
+            json!({ "media": "m1", "range": "0f..40f", "at": "20f", "track": "V1" }),
+        ))
+        .result["clip"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let id = f
+        .ok(req(
+            "markers.add",
+            json!({ "clip": c, "at": "30f", "name": "Inside" }),
+        ))
+        .result["marker"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        f.err(req("markers.move", json!({ "marker": id, "to": "10f" })))
+            .message
+            .contains("outside clip")
+    );
+    assert!(
+        f.err(req("markers.move", json!({ "marker": id, "to": "60f" })))
+            .message
+            .contains("outside clip")
+    );
+    f.ok(req("markers.move", json!({ "marker": id, "to": "45f" })));
+    let listed = f.ok(req("markers.list", json!({ "clip": c }))).result;
+    assert_eq!(listed[0]["timeline_at"], 45);
+}
+
+#[test]
+fn otio_round_trip_preserves_clip_markers_without_flattening() {
+    let mut f = Fixture::new(&[(4.0, true)]);
+    let c = f.append("m1", 10, 60);
+    f.ok(req(
+        "markers.add",
+        json!({ "at": "5f", "name": "Timeline" }),
+    ));
+    f.ok(req(
+        "markers.add",
+        json!({
+            "clip": c,
+            "at": "20f",
+            "duration": "4f",
+            "name": "ClipMark",
+            "color": "red",
+            "note": "Check sync",
+            "keywords": ["audio"]
+        }),
+    ));
+    let doc = crate::otio::export(
+        f.editor.project(),
+        "Reel",
+        None,
+        crate::otio::Locations::Absolute,
+    )
+    .unwrap();
+    f.ok(req(
+        "timeline.import",
+        json!({ "otio": doc, "mode": "replace" }),
+    ));
+    assert_eq!(f.editor.project().markers.len(), 1);
+    assert_eq!(f.editor.project().markers[0].name, "Timeline");
+    let vclip = &f.editor.project().tracks[0].clips[0];
+    assert_eq!(vclip.markers.len(), 1);
+    let cm = &vclip.markers[0];
+    assert_eq!(cm.at, 30);
+    assert_eq!(cm.duration, 4);
+    assert_eq!(cm.name, "ClipMark");
+    assert_eq!(cm.color, "red");
+    assert_eq!(cm.note, "Check sync");
+    assert_eq!(cm.keywords, vec!["audio"]);
+}
+
+#[test]
+fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
+    let mut f = Fixture::new(&[(4.0, true)]);
+    f.ok(req(
+        "edit.append",
+        json!({ "media": "m1", "range": "0f..40f" }),
+    ));
+    let mut p = f.editor.project().clone();
+    let mut layered = p.tracks[1].clips[0].clone();
+    layered.id = "c99".into();
+    p.tracks[1].layers.push(vec![layered].into());
+    let mut ed = crate::Editor::new(p, Default::default());
+    let run = |ed: &mut crate::Editor, r: Value| {
+        ed.apply(crate::Envelope::from_json(r).unwrap(), &f.env, None)
+            .unwrap()
+    };
+    let id = run(
+        &mut ed,
+        req(
+            "markers.add",
+            json!({ "clip": "c99", "at": "15f", "name": "LayerMark" }),
+        ),
+    )
+    .result["marker"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let listed = run(&mut ed, req("markers.list", json!({ "clip": "c99" }))).result;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["name"], "LayerMark");
+    assert!(crate::validate::violations(ed.project()).is_empty());
+    let mut bad = ed.project().clone();
+    let dup = bad.tracks[1].layers[0][0].markers[0].clone();
+    bad.markers.push(dup);
+    assert!(
+        crate::validate::violations(&bad)
+            .iter()
+            .any(|v| v.contains(&format!("duplicate id {id}")))
+    );
+}

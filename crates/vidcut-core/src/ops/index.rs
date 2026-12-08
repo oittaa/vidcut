@@ -242,10 +242,15 @@ pub fn clip_marker_instances<'a>(p: &'a Project, c: &'a Clip) -> Vec<(&'a Marker
         if src_a >= hi || src_b <= lo {
             return;
         }
-        let tl_at = clip_timeline_frame(c, src_a.clamp(lo, hi - 1));
-        let tl_end = clip_timeline_frame(c, (src_b - 1).clamp(lo, hi - 1)) + 1;
+        let a = src_a.clamp(lo, hi - 1);
+        let b = (src_b - 1).clamp(lo, hi - 1);
+        let t_a = clip_timeline_frame(c, a);
+        let t_b = clip_timeline_frame(c, b);
+        let tl_at = t_a.min(t_b);
+        let tl_end = t_a.max(t_b) + 1;
         let tl_dur = (tl_end - tl_at).max(1);
-        out.push((k, tl_at, tl_dur, src_a.clamp(lo, hi - 1)));
+        let src_frame = if t_a <= t_b { a } else { b };
+        out.push((k, tl_at, tl_dur, src_frame));
     };
     if let Some(m) = p.media(&c.media) {
         let fps = p.fps();

@@ -34,7 +34,43 @@ enum MarkerMode {
 const ROW_HEIGHT: f32 = 22.0;
 const BORDER_GRAB: f32 = 4.0;
 const NARROWEST: f32 = 20.0;
+const WIDEST: f32 = 2000.0;
 const CELL_PAD: f32 = 4.0;
+
+type MarkerKey = (Option<String>, String);
+
+fn marker_key(k: &MarkerRow) -> MarkerKey {
+    (k.clip.clone(), k.id.clone())
+}
+
+fn track_drop_target(src_slot: usize, target_slot: usize, above_center: bool) -> Option<usize> {
+    let gap = if above_center {
+        target_slot
+    } else {
+        target_slot + 1
+    };
+    if gap == src_slot || gap == src_slot + 1 {
+        None
+    } else if gap < src_slot {
+        Some(gap)
+    } else {
+        Some(gap - 1)
+    }
+}
+
+fn marker_thumb(
+    tiles: Option<&super::tiles::Tiles>,
+    ctx: &egui::Context,
+    p: &Project,
+    row: &MarkerRow,
+    px: f32,
+) -> Option<egui::TextureId> {
+    let tiles = tiles?;
+    let mid = row.media.as_deref()?;
+    let frame = row.source_frame?;
+    let m = p.media(mid)?;
+    super::pool::tile_picture(tiles, ctx, p, m, frame, px, 24)
+}
 
 #[derive(Debug, Clone)]
 pub struct Columns {
@@ -70,7 +106,7 @@ impl Columns {
             if let Some(idx) = IndexColumn::ALL.iter().position(|c| c == col) {
                 self.hidden[idx] = false;
                 if let Some(&w) = layout.widths.get(i) {
-                    self.widths[idx] = w.clamp(NARROWEST, 2000.0);
+                    self.widths[idx] = w.clamp(NARROWEST, WIDEST);
                 }
                 order.push(idx);
             }
@@ -248,7 +284,7 @@ fn header(
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
         if edge.dragged() {
-            cols.widths[c] = (cols.widths[c] + edge.drag_delta().x).max(NARROWEST);
+            cols.widths[c] = (cols.widths[c] + edge.drag_delta().x).clamp(NARROWEST, WIDEST);
         }
     }
     if cols.moving.is_some()
@@ -373,10 +409,10 @@ pub struct IndexView {
     renaming: Option<(String, String)>,
     marker_color: Option<String>,
     marker_mode: MarkerMode,
-    picked_marker: Option<String>,
+    picked_marker: Option<MarkerKey>,
     search: String,
     sort: Option<(usize, bool)>,
-    editing: Option<(String, usize, String)>,
+    editing: Option<(MarkerKey, usize, String)>,
     saving: Option<Picked>,
     saving_pdf: Option<Picked>,
     creating_layout: Option<(String, bool)>,
@@ -1130,37 +1166,41 @@ impl Workspace {
         if let Some((from_id, kind)) = dragging_track.clone() {
             let down = ui.input(|i| i.pointer.primary_down());
             let ptr = ui.input(|i| i.pointer.interact_pos());
-            let target = ptr.and_then(|pos| {
-                row_rects
+            let same_kind: Vec<(usize, Rect)> = row_rects
+                .iter()
+                .filter(|&&(r, _)| rows[r].kind == kind)
+                .copied()
+                .collect();
+            let src_slot = same_kind.iter().position(|&(r, _)| rows[r].id == from_id);
+            let target_slot = ptr.and_then(|pos| {
+                same_kind
                     .iter()
-                    .filter(|&&(r, _)| rows[r].kind == kind)
-                    .min_by(|(_, a), (_, b)| {
+                    .enumerate()
+                    .min_by(|(_, (_, a)), (_, (_, b))| {
                         (a.center().y - pos.y)
                             .abs()
                             .total_cmp(&(b.center().y - pos.y).abs())
                     })
-                    .copied()
+                    .map(|(i, _)| i)
+            });
+            let resolved = src_slot.zip(target_slot).and_then(|(s, t)| {
+                let trect = same_kind[t].1;
+                let above = ptr.is_some_and(|p| p.y < trect.center().y);
+                let dest = track_drop_target(s, t, above)?;
+                Some((dest, trect, above))
             });
             if down {
-                if let (Some((tr, trect)), Some(table_rect)) = (target, out.rows_rect) {
-                    let y = if ptr.is_some_and(|p| p.y < trect.center().y) {
-                        trect.top()
-                    } else {
-                        trect.bottom()
-                    };
-                    if rows[tr].id != from_id {
-                        ui.painter().line_segment(
-                            [pos2(table_rect.left(), y), pos2(table_rect.right(), y)],
-                            Stroke::new(2.0, theme::colors().accent),
-                        );
-                    }
+                if let (Some((_, trect, above)), Some(table_rect)) = (resolved, out.rows_rect) {
+                    let y = if above { trect.top() } else { trect.bottom() };
+                    ui.painter().line_segment(
+                        [pos2(table_rect.left(), y), pos2(table_rect.right(), y)],
+                        Stroke::new(2.0, theme::colors().accent),
+                    );
                 }
             } else {
                 *dragging_track = None;
-                if let Some((tr, _)) = target
-                    && rows[tr].id != from_id
-                {
-                    moved = Some((from_id, rows[tr].id.clone()));
+                if let Some((dest, _, _)) = resolved {
+                    moved = Some((from_id, rows[same_kind[dest].0].id.clone()));
                 }
             }
         }
@@ -1227,25 +1267,9 @@ impl Workspace {
         }
     }
 
-    fn marker_thumb(
-        &self,
-        ctx: &egui::Context,
-        p: &Project,
-        row: &MarkerRow,
-        px: f32,
-    ) -> Option<egui::TextureId> {
-        let mid = row.media.as_deref()?;
-        let frame = row.source_frame?;
-        let m = p.media(mid)?;
-        self.pool_picture(ctx, m, frame, px, 24)
-    }
-
     fn marker_list(&mut self, ui: &mut egui::Ui, p: &Arc<Project>, rows: &[MarkerRow]) {
         let ctx = ui.ctx().clone();
-        let thumbs: Vec<Option<egui::TextureId>> = rows
-            .iter()
-            .map(|r| self.marker_thumb(&ctx, p, r, 20.0))
-            .collect();
+        let tiles = self.tiles.as_ref();
         let mut sets: Vec<Value> = Vec::new();
         let IndexView {
             marker_cols,
@@ -1254,7 +1278,7 @@ impl Workspace {
             picked_marker,
             ..
         } = &mut self.index_view;
-        let picked = |r: usize| picked_marker.as_deref() == Some(rows[r].id.as_str());
+        let picked = |r: usize| picked_marker.as_ref() == Some(&marker_key(&rows[r]));
         let out = table(
             ui,
             Table {
@@ -1271,7 +1295,7 @@ impl Workspace {
                     0 => cell_text(ui, &k.number.to_string()),
                     1 => {
                         let (rect, _) = ui.allocate_exact_size(vec2(32.0, 18.0), Sense::hover());
-                        if let Some(tex) = thumbs[r] {
+                        if let Some(tex) = marker_thumb(tiles, &ctx, p, k, 20.0) {
                             ui.painter().image(
                                 tex,
                                 rect,
@@ -1297,6 +1321,7 @@ impl Workspace {
                         ui.label(theme::color_title(&k.color));
                     }
                     2 | 7 | 8 => {
+                        let key = marker_key(k);
                         let now = match c {
                             2 => k.name.clone(),
                             7 => k.note.clone(),
@@ -1304,7 +1329,7 @@ impl Workspace {
                         };
                         match editing
                             .as_mut()
-                            .filter(|(id, col, _)| *id == k.id && *col == c)
+                            .filter(|(ek, col, _)| *ek == key && *col == c)
                         {
                             Some((_, _, text)) => {
                                 let (done, gone) = text_cell(ui, text);
@@ -1327,7 +1352,7 @@ impl Workspace {
                             }
                             None => {
                                 if click_cell(ui, &now) {
-                                    *editing = Some((k.id.clone(), c, now));
+                                    *editing = Some((key, c, now));
                                 }
                             }
                         }
@@ -1344,7 +1369,7 @@ impl Workspace {
             };
         }
         if let Some(r) = out.clicked {
-            *picked_marker = Some(rows[r].id.clone());
+            *picked_marker = Some(marker_key(&rows[r]));
         }
         let seek = out.doubled.map(|r| rows[r].at);
         self.send_each("markers.set", sets);
@@ -1355,25 +1380,25 @@ impl Workspace {
 
     fn marker_grid(&mut self, ui: &mut egui::Ui, p: &Arc<Project>, rows: &[MarkerRow]) {
         let ctx = ui.ctx().clone();
-        let thumbs: Vec<Option<egui::TextureId>> = rows
-            .iter()
-            .map(|r| self.marker_thumb(&ctx, p, r, 90.0))
-            .collect();
+        let tiles = self.tiles.as_ref();
         let mut seek = None;
         let avail = ui.available_width().max(160.0);
         let card_w = 164.0f32;
         let cols = ((avail / (card_w + 8.0)).floor() as usize).max(1);
+        let row_count = rows.len().div_ceil(cols);
         let colors = theme::colors();
+        let picked_marker = &mut self.index_view.picked_marker;
         egui::ScrollArea::vertical()
             .id_salt("marker-grid")
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for (chunk_i, chunk) in rows.chunks(cols).enumerate() {
+            .show_rows(ui, 146.0, row_count, |ui, range| {
+                for chunk_i in range {
+                    let start = chunk_i * cols;
+                    let end = (start + cols).min(rows.len());
                     ui.horizontal(|ui| {
-                        for (j, k) in chunk.iter().enumerate() {
-                            let idx = chunk_i * cols + j;
-                            let selected =
-                                self.index_view.picked_marker.as_deref() == Some(k.id.as_str());
+                        for k in &rows[start..end] {
+                            let key = marker_key(k);
+                            let selected = picked_marker.as_ref() == Some(&key);
                             let (rect, resp) =
                                 ui.allocate_exact_size(vec2(card_w, 142.0), Sense::click());
                             let bg = if selected {
@@ -1392,7 +1417,11 @@ impl Workspace {
                                 pos2(rect.left() + 6.0, rect.top() + 6.0),
                                 vec2(card_w - 12.0, 86.0),
                             );
-                            if let Some(tex) = thumbs[idx] {
+                            let tex = ui
+                                .is_rect_visible(rect)
+                                .then(|| marker_thumb(tiles, &ctx, p, k, 90.0))
+                                .flatten();
+                            if let Some(tex) = tex {
                                 ui.painter().image(
                                     tex,
                                     pic,
@@ -1456,7 +1485,7 @@ impl Workspace {
                                 );
                             }
                             if resp.clicked() {
-                                self.index_view.picked_marker = Some(k.id.clone());
+                                *picked_marker = Some(key);
                             }
                             if resp.double_clicked() {
                                 seek = Some(k.at);
@@ -1469,5 +1498,24 @@ impl Workspace {
         if let Some(at) = seek {
             self.seek(PlayerId::Timeline, at, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::track_drop_target;
+
+    #[test]
+    fn track_drop_target_matches_visual_gap_for_ascending_and_descending() {
+        assert_eq!(track_drop_target(0, 0, true), None);
+        assert_eq!(track_drop_target(0, 0, false), None);
+        assert_eq!(track_drop_target(0, 1, true), None);
+        assert_eq!(track_drop_target(0, 1, false), Some(1));
+        assert_eq!(track_drop_target(0, 2, true), Some(1));
+        assert_eq!(track_drop_target(0, 2, false), Some(2));
+        assert_eq!(track_drop_target(2, 0, true), Some(0));
+        assert_eq!(track_drop_target(2, 0, false), Some(1));
+        assert_eq!(track_drop_target(2, 1, true), Some(1));
+        assert_eq!(track_drop_target(2, 1, false), None);
     }
 }

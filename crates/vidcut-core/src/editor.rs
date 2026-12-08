@@ -2584,12 +2584,13 @@ fn sounding(p: &Project, heard: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Result<RenderPlan> {
+pub(crate) fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Result<RenderPlan> {
     let mut q = p.clone();
     q.settings.sample_rate = transcript::RATE;
     q.settings.channels = 1;
     if let Some(t) = q.timeline_mut() {
         t.buses = None;
+        t.monitor = None;
         for v in &mut t.vcas {
             (v.muted, v.solo) = (false, false);
         }
@@ -6649,7 +6650,18 @@ fn edited(
                 .find(|c| c.markers.iter().any(|k| &k.id == marker));
             let to = match (on_source, on_clip) {
                 (Some(m), _) => media_context(p, m, None).resolve(to)?,
-                (None, Some(c)) => c.source_at(resolve(p, to, playhead)?),
+                (None, Some(c)) => {
+                    let tl = resolve(p, to, playhead)?;
+                    if tl < c.start || tl >= c.end() {
+                        return Err(Error::invalid(format!(
+                            "marker at frame {tl} is outside clip {} ({}..{})",
+                            c.id,
+                            c.start,
+                            c.end()
+                        )));
+                    }
+                    c.source_at(tl)
+                }
                 (None, None) => resolve(p, to, playhead)?,
             };
             ops::move_marker(p, marker, to)?;
@@ -10134,6 +10146,13 @@ fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
                 otio::generators::scale_keys(reference, conv, ratio);
             }
         }
+        for k in &mut c.markers {
+            let shifted = k.at - tc.round() as i64;
+            k.at = if scaled { conv(shifted) } else { shifted }.max(0);
+            if scaled {
+                k.duration = conv(k.duration).max(1);
+            }
+        }
         (c.start, c.duration) = (start, end - start);
     }
     for x in &mut t.transitions {
@@ -10370,6 +10389,21 @@ fn place_imported(
             let id = clip_id(p, &c.id);
             clips.push(id.clone());
             made.insert(c.key, (id.clone(), track_of(&c.track)));
+            let clip_markers = ops::build_markers(
+                p,
+                c.markers
+                    .iter()
+                    .map(|k| ops::NewMarker {
+                        kept: k.id.clone().filter(|_| keep_ids),
+                        at: k.at,
+                        duration: k.duration,
+                        name: k.name.clone(),
+                        color: Some(k.color.clone()),
+                        note: k.note.clone(),
+                        keywords: k.keywords.clone(),
+                    })
+                    .collect(),
+            )?;
             let mut clip = Clip {
                 id,
                 media: String::new(),
@@ -10409,7 +10443,7 @@ fn place_imported(
                 camera_raw: None,
                 rendered: false,
                 grade_modified: None,
-                markers: Vec::new(),
+                markers: clip_markers,
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -10553,6 +10587,21 @@ fn place_imported(
         let own = picture.as_ref().and_then(|x| x.grade.as_ref());
         let versions =
             (c.versions.clone()).map(|v| ops::grade_versions::imported(p, &m.id, v, own));
+        let clip_markers = ops::build_markers(
+            p,
+            c.markers
+                .iter()
+                .map(|k| ops::NewMarker {
+                    kept: k.id.clone().filter(|_| keep_ids),
+                    at: k.at,
+                    duration: k.duration,
+                    name: k.name.clone(),
+                    color: Some(k.color.clone()),
+                    note: k.note.clone(),
+                    keywords: k.keywords.clone(),
+                })
+                .collect(),
+        )?;
         let clip = Clip {
             id,
             media: m.id.clone(),
@@ -10583,7 +10632,7 @@ fn place_imported(
             camera_raw: None,
             rendered: false,
             grade_modified: None,
-            markers: Vec::new(),
+            markers: clip_markers,
         };
         put_imported(p, &track_of(&c.track), c.layer, clip);
         placed.insert(track_of(&c.track));
@@ -14929,10 +14978,12 @@ pub fn query(
             if let Some(c) = color {
                 ops::check_marker_color(c)?;
             }
-            let (ti, ci) = p
-                .find_clip(clip_id)
+            let c = p
+                .tracks
+                .iter()
+                .flat_map(|t| t.every_clip())
+                .find(|c| c.id == *clip_id)
                 .ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
-            let c = &p.tracks[ti].clips[ci];
             let rows: Vec<Value> = ops::index::clip_marker_instances(p, c)
                 .into_iter()
                 .filter(|(k, _, _, _)| color.as_deref().is_none_or(|want| k.color == want))

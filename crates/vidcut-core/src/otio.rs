@@ -755,16 +755,15 @@ fn export_with(
                 enabled: bool,
                 meta: Value,
                 effects: Vec<Value>| {
+        let tc_base = match m {
+            Some(m) if m.is_still() => 0.0,
+            Some(m) if m.sequence.is_some() => m.skipped_at(fps),
+            Some(m) => start_tc(m, fps) + m.skipped_at(fps),
+            None => 0.0,
+        };
         let (start, reference) = match m {
             Some(m) if m.is_still() => (0.0, media_reference(p, m, locations, rate)),
-            Some(m) if m.sequence.is_some() => (
-                m.skipped_at(fps) + source,
-                media_reference(p, m, locations, rate),
-            ),
-            Some(m) => (
-                start_tc(m, fps) + m.skipped_at(fps) + source,
-                media_reference(p, m, locations, rate),
-            ),
+            Some(m) => (tc_base + source, media_reference(p, m, locations, rate)),
             None => (
                 source,
                 match (&c.title, &c.generator) {
@@ -777,12 +776,17 @@ fn export_with(
                 },
             ),
         };
+        let item_markers: Vec<Value> = c
+            .markers
+            .iter()
+            .map(|k| otio_marker(k, tc_base + k.at as f64, k.duration.max(1), rate))
+            .collect();
         with(
             json!({
                 "OTIO_SCHEMA": "Clip.2",
                 "name": label,
                 "active_media_reference_key": "DEFAULT_MEDIA",
-                "markers": [],
+                "markers": item_markers,
                 "enabled": enabled,
             }),
             [
@@ -1254,21 +1258,7 @@ fn export_with(
                 Some(_) => k.duration.min(b - k.at),
                 None => k.duration,
             };
-            let mut vc = json!({ "marker": k.id, "color": k.color });
-            if !k.keywords.is_empty() {
-                vc["keywords"] = json!(k.keywords);
-            }
-            json!({
-                "OTIO_SCHEMA": "Marker.2",
-                "name": k.name,
-                "comment": k.note,
-                "color": otio_color(&k.color),
-                "marked_range": range((k.at - a) as f64, length as f64, rate),
-                "metadata": {
-                    VIDCUT: vc,
-                    EDITOR: { "Note": k.note },
-                },
-            })
+            otio_marker(k, (k.at - a) as f64, length, rate)
         })
         .collect();
     let marks = Marks {
@@ -1357,6 +1347,24 @@ fn export_with(
             ),
         ],
     ))
+}
+
+fn otio_marker(k: &crate::model::Marker, at: f64, length: i64, rate: f64) -> Value {
+    let mut vc = json!({ "marker": k.id, "color": k.color });
+    if !k.keywords.is_empty() {
+        vc["keywords"] = json!(k.keywords);
+    }
+    json!({
+        "OTIO_SCHEMA": "Marker.2",
+        "name": k.name,
+        "comment": k.note,
+        "color": otio_color(&k.color),
+        "marked_range": range(at, length as f64, rate),
+        "metadata": {
+            VIDCUT: vc,
+            EDITOR: { "Note": k.note },
+        },
+    })
 }
 
 const UNSUPPORTED: &str = "Unsupported";
@@ -1558,7 +1566,12 @@ fn compound_item(
     v["name"] = json!(label);
     v["source_range"] = range(source as f64, frames as f64, rate);
     v["effects"] = Value::Array(effects);
-    v["markers"] = json!([]);
+    v["markers"] = Value::Array(
+        c.markers
+            .iter()
+            .map(|k| otio_marker(k, k.at as f64, k.duration.max(1), rate))
+            .collect(),
+    );
     v["enabled"] = json!(c.enabled);
     v["metadata"][VIDCUT] = json!({
         "clip": c.id,
@@ -1800,6 +1813,7 @@ pub struct ImportedClip {
     pub color: Option<String>,
     pub own_color: Option<Option<String>>,
     pub layer: usize,
+    pub markers: Vec<ImportedMarker>,
 }
 
 impl ImportedClip {
@@ -1909,6 +1923,7 @@ impl ImportedClip {
             retime: crate::model::ClipRetime::Project,
             color: clip_color(item),
             own_color: kept_color(item),
+            markers: Vec::new(),
         }
     }
 }
@@ -2639,20 +2654,22 @@ fn marker(k: &Value, at: i64, fps: Rational) -> ImportedMarker {
     }
 }
 
-fn clip_markers(item: &Value, start: i64, len: i64, fps: Rational, out: &mut Vec<ImportedMarker>) {
+fn clip_markers(item: &Value, base_source: i64, fps: Rational) -> Vec<ImportedMarker> {
     let source = time(&item["source_range"]["start_time"]);
+    let mut out = Vec::new();
     for k in item["markers"].as_array().into_iter().flatten() {
         let Some(t) = time(&k["marked_range"]["start_time"]) else {
             continue;
         };
-        let offset = match source {
-            Some(s) => between(s, t, fps),
+        let at = match source {
+            Some(s) => base_source + between(s, t, fps),
             None => frames(t.0, t.1, fps),
         };
-        if (0..len).contains(&offset) {
-            out.push(marker(k, start + offset, fps));
+        if at >= 0 {
+            out.push(marker(k, at, fps));
         }
     }
+    out
 }
 
 pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
@@ -2703,9 +2720,9 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                 our_skip(&mut speed, item);
             }
             if block {
-                clip_markers(item, start, len, fps, &mut markers);
                 keys[i] = Some(clips.len());
                 let mut c = ImportedClip::block(clips.len(), &id, item, (start, len), fps);
+                c.markers = clip_markers(item, c.source_in, fps);
                 c.effects = effects;
                 c.speed = speed;
                 if stack {
@@ -2758,7 +2775,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                     let (source_in, source_rest, counted) =
                         source_start(meta, (at, counted), first, speed.as_ref());
                     let retime = picture::take_retime(&mut effects);
-                    clip_markers(item, start, len, fps, &mut markers);
+                    let cm = clip_markers(item, at.round() as i64, fps);
                     keys[i] = Some(clips.len());
                     let c = ImportedClip {
                         media_id: our_str(item, "media"),
@@ -2770,6 +2787,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                         picture: our_picture(item),
                         speed,
                         retime,
+                        markers: cm,
                         ..ImportedClip::block(clips.len(), &id, item, (start, len), fps)
                     };
                     clips.push(c);
@@ -2803,9 +2821,9 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                     our_skip(&mut speed, item);
                 }
                 if block {
-                    clip_markers(item, start, len, fps, &mut markers);
                     keys[i] = Some(clips.len());
                     let mut c = ImportedClip::block(clips.len(), &id, item, (start, len), fps);
+                    c.markers = clip_markers(item, c.source_in, fps);
                     c.video = false;
                     c.effects = effects;
                     c.speed = speed;
@@ -2820,25 +2838,26 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                     clips.push(c);
                     continue;
                 }
-                let (media, (source_in, source_rest, counted)) = match clip_source(item, fps, base)
-                {
-                    Ok((media, at, counted)) => {
-                        let meta = &item["metadata"][VIDCUT];
-                        let (first, skip) = first_shown(at.round() as i64, len, speed.as_ref());
-                        if let Some(s) = speed.as_mut() {
-                            s.skip = meta["skip"].as_i64().unwrap_or(skip);
+                let (media, marker_base, (source_in, source_rest, counted)) =
+                    match clip_source(item, fps, base) {
+                        Ok((media, at, counted)) => {
+                            let meta = &item["metadata"][VIDCUT];
+                            let (first, skip) = first_shown(at.round() as i64, len, speed.as_ref());
+                            if let Some(s) = speed.as_mut() {
+                                s.skip = meta["skip"].as_i64().unwrap_or(skip);
+                            }
+                            (
+                                media,
+                                at.round() as i64,
+                                source_start(meta, (at, counted), first, speed.as_ref()),
+                            )
                         }
-                        (
-                            media,
-                            source_start(meta, (at, counted), first, speed.as_ref()),
-                        )
-                    }
-                    Err(e) => {
-                        warnings.push(format!("{}; left as a gap", e.message));
-                        continue;
-                    }
-                };
-                clip_markers(item, start, len, fps, &mut markers);
+                        Err(e) => {
+                            warnings.push(format!("{}; left as a gap", e.message));
+                            continue;
+                        }
+                    };
+                let cm = clip_markers(item, marker_base, fps);
                 let meta = &item["metadata"][VIDCUT];
                 let gain_keys =
                     our_keys(meta, "gain_keys").unwrap_or_else(|| effects::gain_keys(item));
@@ -2863,6 +2882,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                         .filter_map(|v| v.as_u64().map(|v| v as u32))
                         .collect(),
                     sources: editor_sources(item),
+                    markers: cm,
                     gain_db: meta["gain_db"]
                         .as_f64()
                         .or_else(|| effects::gain(item))

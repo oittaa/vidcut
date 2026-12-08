@@ -64,11 +64,11 @@ fn renumber(p: &mut Project) {
     }
 }
 
-pub(super) fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
+pub(crate) fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
     let before: Vec<String> = p.tracks.iter().map(|t| t.id.clone()).collect();
     p.tracks.insert(at, Track::new(String::new(), kind));
     renumber(p);
-    let names = before
+    let names: std::collections::HashMap<String, String> = before
         .into_iter()
         .enumerate()
         .map(|(i, id)| {
@@ -76,6 +76,12 @@ pub(super) fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
             (id, p.tracks[now].id.clone())
         })
         .collect();
+    if let Some(tl) = p.timeline_mut()
+        && let Some(mon) = tl.monitor.as_deref()
+        && let Some(next) = names.get(mon)
+    {
+        tl.monitor = Some(next.clone());
+    }
     crate::duck::renamed(p, &names);
     crate::dynamics::renamed(p, &names);
     p.tracks[at].id.clone()

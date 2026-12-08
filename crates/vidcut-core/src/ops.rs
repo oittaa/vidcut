@@ -48,6 +48,8 @@ pub mod takes;
 pub mod timelines;
 pub mod titles;
 mod tracks;
+#[cfg(test)]
+pub(crate) use tracks::insert_at as insert_track_at;
 mod transition;
 pub mod vcas;
 
@@ -186,15 +188,24 @@ fn split_at(p: &mut Project, ti: usize, t: i64) -> Option<String> {
     let track = &mut p.tracks[ti];
     let left = &mut track.clips[ci];
     let offset = t - left.start;
-    let split_src = left.source_at(t);
     let mut right = left.clone();
     right.id = new_id.clone();
     right.link = link;
     right.linked_at = link.and(right.linked_at);
     right.move_head(offset);
     left.duration = offset;
-    left.markers.retain(|k| k.at < split_src);
-    right.markers.retain(|k| k.at >= split_src);
+    let (l_lo, l_hi) = left.shown();
+    let (r_lo, r_hi) = right.shown();
+    left.markers.retain(|k| k.at >= l_lo && k.at < l_hi);
+    right.markers.retain(|k| k.at >= r_lo && k.at < r_hi);
+    let left_marker_ids: HashSet<String> = left.markers.iter().map(|k| k.id.clone()).collect();
+    let dup_indices: Vec<usize> = right
+        .markers
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| left_marker_ids.contains(&k.id))
+        .map(|(i, _)| i)
+        .collect();
     if let (Some(la), Some(ra)) = (left.audio.as_mut(), right.audio.as_mut()) {
         la.cut(false, true);
         ra.cut(true, false);
@@ -206,6 +217,15 @@ fn split_at(p: &mut Project, ti: usize, t: i64) -> Option<String> {
     for x in &mut track.transitions {
         if x.from.as_deref() == Some(left_id.as_str()) {
             x.from = Some(new_id.clone());
+        }
+    }
+    if !dup_indices.is_empty() {
+        let fresh: Vec<String> = (0..dup_indices.len())
+            .map(|_| p.alloc_marker_id())
+            .collect();
+        let markers = &mut p.tracks[ti].clips[ci + 1].markers;
+        for (idx, id) in dup_indices.into_iter().zip(fresh) {
+            markers[idx].id = id;
         }
     }
     motion::retarget_split(p, &left_id, &new_id, t);
@@ -3886,7 +3906,7 @@ fn new_marker(p: &mut Project, k: NewMarker, taken: &HashSet<String>) -> Result<
     })
 }
 
-pub fn add_markers(p: &mut Project, markers: Vec<NewMarker>) -> Result<Vec<String>> {
+pub fn build_markers(p: &mut Project, markers: Vec<NewMarker>) -> Result<Vec<Marker>> {
     let mut taken: HashSet<String> = p
         .markers
         .iter()
@@ -3899,13 +3919,20 @@ pub fn add_markers(p: &mut Project, markers: Vec<NewMarker>) -> Result<Vec<Strin
         )
         .map(|m| m.id.clone())
         .collect();
-    let mut ids = Vec::with_capacity(markers.len());
+    let mut out = Vec::with_capacity(markers.len());
     for k in markers {
         let marker = new_marker(p, k, &taken)?;
         taken.insert(marker.id.clone());
-        ids.push(marker.id.clone());
-        p.markers.push(marker);
+        out.push(marker);
     }
+    out.sort_by_key(|k| k.at);
+    Ok(out)
+}
+
+pub fn add_markers(p: &mut Project, markers: Vec<NewMarker>) -> Result<Vec<String>> {
+    let built = build_markers(p, markers)?;
+    let ids: Vec<String> = built.iter().map(|m| m.id.clone()).collect();
+    p.markers.extend(built);
     p.markers.sort_by_key(|k| k.at);
     Ok(ids)
 }
@@ -3934,10 +3961,22 @@ pub fn add_source_marker(p: &mut Project, media: &str, k: NewMarker) -> Result<S
 }
 
 pub fn add_clip_marker(p: &mut Project, clip_id: &str, mut k: NewMarker) -> Result<String> {
-    let (ti, ci) = p
-        .find_clip(clip_id)
-        .ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
-    let c = &p.tracks[ti].clips[ci];
+    let place = p.tracks.iter().enumerate().find_map(|(ti, t)| {
+        if let Some(ci) = t.clips.iter().position(|c| c.id == clip_id) {
+            return Some((ti, None, ci));
+        }
+        t.layers.iter().enumerate().find_map(|(li, layer)| {
+            layer
+                .iter()
+                .position(|c| c.id == clip_id)
+                .map(|ci| (ti, Some(li), ci))
+        })
+    });
+    let (ti, li, ci) = place.ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
+    let c = match li {
+        None => &p.tracks[ti].clips[ci],
+        Some(li) => &p.tracks[ti].layers[li][ci],
+    };
     if k.at < c.start || k.at >= c.end() {
         return Err(Error::invalid(format!(
             "marker at frame {} is outside clip {clip_id} ({}..{})",
@@ -3949,7 +3988,10 @@ pub fn add_clip_marker(p: &mut Project, clip_id: &str, mut k: NewMarker) -> Resu
     k.at = c.source_at(k.at);
     let marker = new_marker(p, k, &HashSet::new())?;
     let id = marker.id.clone();
-    let c = &mut p.tracks[ti].clips[ci];
+    let c = match li {
+        None => &mut p.tracks[ti].clips[ci],
+        Some(li) => &mut p.tracks[ti].layers[li][ci],
+    };
     c.markers.push(marker);
     c.markers.sort_by_key(|k| k.at);
     Ok(id)

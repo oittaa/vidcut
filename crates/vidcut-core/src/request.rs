@@ -3574,7 +3574,7 @@ pub enum Request {
         #[serde(default)]
         media: Option<String>,
         /// A timeline clip: the marker goes on this clip, and `at` is its
-        /// frame on the timeline (or relative to clip start when `0f`).
+        /// frame on the timeline (within the clip's range).
         #[serde(default)]
         clip: Option<String>,
         at: TimeSpec,

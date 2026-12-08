@@ -261,6 +261,11 @@ pub fn violations(p: &Project) -> Vec<String> {
                 if !ids.insert(c.id.as_str()) {
                     v.push(format!("duplicate id {}", c.id));
                 }
+                for k in &c.markers {
+                    if !ids.insert(k.id.as_str()) {
+                        v.push(format!("duplicate id {}", k.id));
+                    }
+                }
                 if c.duration < 1 || c.start < 0 {
                     v.push(format!(
                         "{}: {}..{} on a layer of {}",

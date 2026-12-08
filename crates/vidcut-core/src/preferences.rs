@@ -87,9 +87,9 @@ impl IndexColumnLayout {
             )));
         }
         for &w in &self.widths {
-            if !w.is_finite() || !(24.0..=2000.0).contains(&w) {
+            if !w.is_finite() || !(20.0..=2000.0).contains(&w) {
                 return Err(Error::usage(format!(
-                    "column layout {name:?} width {w} must be from 24 to 2000"
+                    "column layout {name:?} width {w} must be from 20 to 2000"
                 )));
             }
         }

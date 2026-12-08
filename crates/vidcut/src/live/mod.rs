@@ -4492,6 +4492,7 @@ impl Live {
             | Request::FrameRender { .. }
             | Request::FrameScope { .. }
             | Request::StoryboardRender { .. }
+            | Request::MarkersExport { .. }
             | Request::AnalyzeSilence { .. }
             | Request::AnalyzeScenes { .. }
             | Request::AnalyzeBlack { .. }
@@ -4851,7 +4852,8 @@ impl Live {
             | Request::AnalyzeBlack { .. }
             | Request::AnalyzeLoudness { .. }
             | Request::AnalyzeDucking { .. }
-            | Request::StoryboardRender { .. } => Work::Job,
+            | Request::StoryboardRender { .. }
+            | Request::MarkersExport { .. } => Work::Job,
             _ => Work::Interactive,
         };
         Step::Task(

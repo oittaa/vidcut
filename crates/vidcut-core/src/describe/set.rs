@@ -1039,9 +1039,18 @@ impl Words<'_> {
         let id = self.text("marker");
         let found = self.project.and_then(|pr| pr.marker(&id).map(|m| (pr, m)));
         let media = self.marker_media(&id);
-        let at = |pr: &Project, n: i64| match media {
-            Some(media) => pr.clip_timecode(media, n),
-            None => pr.timecode(n),
+        let clip_at = self.project.and_then(|pr| {
+            pr.tracks.iter().flat_map(|t| t.every_clip()).find_map(|c| {
+                crate::ops::index::clip_marker_instances(pr, c)
+                    .into_iter()
+                    .find(|(k, _, _, _)| k.id == id)
+                    .map(|(_, tl_at, _, _)| tl_at)
+            })
+        });
+        let at = |pr: &Project, n: i64| match (media, clip_at) {
+            (Some(media), _) => pr.clip_timecode(media, n),
+            (None, Some(tl_at)) => pr.timecode(tl_at),
+            (None, None) => pr.timecode(n),
         };
         let thing = found.map_or_else(
             || format!("Marker {id}"),

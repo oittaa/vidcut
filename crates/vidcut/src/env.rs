@@ -1029,20 +1029,27 @@ impl Env for AvEnv {
         rows: &[vidcut_core::ops::index::MarkerRow],
     ) -> Vec<Option<vidcut_core::ops::markers_pdf::ThumbRgb>> {
         let fps = p.fps();
-        let mut reader = vidcut_av::export::renderer::FrameReader::default();
+        let decoding = crate::preferences::gpu_decoding();
+        let mut reader = match decoding.own_decoder() {
+            Some(gpu) => vidcut_av::export::renderer::FrameReader::decoding_on(gpu),
+            None => vidcut_av::export::renderer::FrameReader::default(),
+        };
         rows.iter()
             .map(|r| {
                 let pieces = vidcut_core::render::video_span(p, r.at, r.at + 1).ok()?;
-                let img = pieces.iter().find_map(|piece| {
-                    reader
-                        .rgba(
-                            piece,
-                            fps,
-                            (160, 90),
-                            (vidcut_core::model::TimelineSpace::Sdr, None, None),
-                        )
-                        .ok()
-                })?;
+                let img = pieces
+                    .iter()
+                    .filter(|piece| !matches!(piece, vidcut_core::render::VideoPiece::Black { .. }))
+                    .find_map(|piece| {
+                        reader
+                            .rgba(
+                                piece,
+                                fps,
+                                (160, 90),
+                                (vidcut_core::model::TimelineSpace::Sdr, None, None),
+                            )
+                            .ok()
+                    })?;
                 let mut rgb = Vec::with_capacity((img.width as usize) * (img.height as usize) * 3);
                 for px in img.rgba.as_chunks::<4>().0 {
                     rgb.extend_from_slice(&px[..3]);
