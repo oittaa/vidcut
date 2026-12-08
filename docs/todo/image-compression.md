@@ -1,3 +1,3 @@
 # Image compression
 
-- The compression levels of ZIP for OpenEXR and TIFF, and HTJ2K for OpenEXR.
+- HTJ2K (32-line and 256-line) for OpenEXR.

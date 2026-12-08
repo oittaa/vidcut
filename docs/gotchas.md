@@ -175,6 +175,12 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
 - **FFmpeg's `tiff` encoder tags each alpha as straight:**
   - FFmpeg 9.0.1 writes ExtraSamples 2 (unassociated alpha) in each TIFF with alpha, also for premultiplied colors.
   - `FrameFiles` changes the tag to 1 (associated alpha) for Premultiplied.
+- **FFmpeg's `tiff` encoder ignores `compression_level`:**
+  - FFmpeg 9.0 encodes deflate TIFF strips at default zlib level 6 regardless of `compression_level`.
+  - For deflate TIFF, vidcut asks FFmpeg for raw strips and compresses them in `tiff::Writer` with `flate2` at the user level.
+- **The `exr` crate does not encode or decode HTJ2K yet:**
+  - `exr` 1.74 defines `HTJ2K32` and `HTJ2K256` variants, but both return an unsupported error.
+  - Its ZIP1 and ZIP16 encoders also fix the zlib level to 4, so `openexr::Writer` writes ZIP chunks through `exr::block::write` with `flate2`.
 - **FFmpeg's `tiff` decoder bakes DNG white balance into 16-bit Bayer output:**
   - FFmpeg 9.0 applies `AsShotNeutral` and `ColorMatrix1` in 16-bit integers and clips highlights to 65535.
   - `VideoDecoder` strips DNG color matrix and white-balance tags in memory before decoding (`dng::strip_dng_wb_tags`).

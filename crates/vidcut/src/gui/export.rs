@@ -3240,6 +3240,7 @@ pub(super) fn video_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, size: (u
             });
         }
         let options = profiles(v.codec);
+        let levels_before = v.compression_levels();
         if !options.is_empty() {
             super::dialog::row(ui, "Profile", |ui| {
                 let usual = usual_profile(v.codec, &planned);
@@ -3253,15 +3254,20 @@ pub(super) fn video_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, size: (u
                     });
             });
         }
-        if v.dwa() {
+        if v.compression_levels() != levels_before {
+            v.compression_level = None;
+        }
+        if let Some((default, range)) = v.compression_levels() {
             super::dialog::row(ui, "Compression Level", |ui| {
-                use vidcut_core::export::{DWA_LEVEL, DWA_LEVELS};
-                let mut level = v.compression_level.unwrap_or(DWA_LEVEL);
+                let mut level = v.compression_level.unwrap_or(default);
                 if ui
-                    .add(egui::DragValue::new(&mut level).range(DWA_LEVELS))
+                    .add(egui::DragValue::new(&mut level).range(range))
                     .changed()
                 {
                     v.compression_level = Some(level);
+                }
+                if v.exr_zip() && level == 0 {
+                    super::dialog::why(ui, "0 uses level 4");
                 }
             });
         } else {
