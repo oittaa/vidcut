@@ -2122,14 +2122,15 @@ impl Workspace {
         let filter = self.key_editor.tray_filter;
         let picked = self.key_editor.picked_params.clone();
         let lanes = filter_lanes(&clip, filter, &picked);
-        self.select_fresh(&clip, &lanes);
+        let all_lanes = lanes_of(&clip, false);
+        self.select_fresh(&clip, &all_lanes);
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.key_editor.drag = None;
             self.key_editor.boxing = None;
             self.key_editor.shaping = None;
         }
         self.expire_pending(&clip, p.rev);
-        let shift = self.shown_shift(ui, &clip, &lanes);
+        let shift = self.shown_shift(ui, &clip, &all_lanes);
         let plot = Plot {
             snap: shift.as_ref().and_then(|s| s.snap),
             ..base
@@ -2179,9 +2180,9 @@ impl Workspace {
         let active_after =
             active_tray_clip(&clips, self.key_editor.clip.as_deref()).unwrap_or(&clip);
         let (active_lanes, active_shift) = if active_after.id == clip.id {
-            (lanes, shift)
+            (all_lanes, shift)
         } else {
-            (filter_lanes(active_after, filter, &picked), None)
+            (lanes_of(active_after, false), None)
         };
         self.box_select(ui, rect, active_after);
         let live = live_marks(&active_lanes, active_shift.as_ref());
@@ -2273,13 +2274,14 @@ impl Workspace {
             self.switch_clip(&clip.id);
         }
         let active = self.key_editor.clip.as_deref() == Some(clip.id.as_str());
+        let all_lanes = lanes_of(&clip, false);
         let lanes = filter_lanes(
             &clip,
             self.key_editor.tab_filter,
             &self.key_editor.picked_params,
         );
         if active {
-            self.select_fresh(&clip, &lanes);
+            self.select_fresh(&clip, &all_lanes);
         }
         let rev = p.rev;
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -2308,7 +2310,7 @@ impl Workspace {
             return;
         }
         let shift = active
-            .then(|| self.shown_shift(ui, &clip, &lanes))
+            .then(|| self.shown_shift(ui, &clip, &all_lanes))
             .flatten();
         let (lo, hi) = self.key_editor.view.unwrap_or_else(|| clip_span(&clip));
         let frame = shape(&p, &clip);
@@ -2363,14 +2365,14 @@ impl Workspace {
         let active_after = self.key_editor.clip.as_deref() == Some(clip.id.as_str());
         if active_after {
             self.box_select(ui, area, &clip);
-            let live = live_marks(&lanes, shift.as_ref());
+            let live = live_marks(&all_lanes, shift.as_ref());
             self.key_editor.selected.retain(|m| live.contains(m));
         }
         self.key_scroll(ui, &clip, &lanes, plot);
         self.key_bar(ui, &p, &clip, &lanes, &frame);
         self.zoom_view(ui, area, &clip, plot);
         if active_after {
-            self.finish_drag(ui, &clip, &lanes, rev);
+            self.finish_drag(ui, &clip, &all_lanes, rev);
         }
     }
 
@@ -6303,5 +6305,48 @@ mod tests {
             active_tray_clip(&[c1, c2], None).map(|c| c.id.as_str()),
             Some("c1")
         );
+    }
+
+    #[test]
+    fn unfiltered_lanes_preserve_selection_and_drag_delta_across_view_filters() {
+        let c: Clip = serde_json::from_value(json!({
+            "id": "c1", "media": "m1", "start": 0, "duration": 100,
+            "source_in": 0, "video": true, "enabled": true,
+            "audio": {
+                "stream": 0, "gain_db": 0.0, "muted": false,
+                "gain_keys": [
+                    { "frame": 10, "value": 0.0 },
+                    { "frame": 20, "value": -6.0 }
+                ]
+            },
+            "picture": { "opacity_keys": [{ "frame": 10, "value": 1.0 }] }
+        }))
+        .unwrap();
+        let mark = Mark {
+            param: KeyParam::Volume,
+            frame: 10,
+        };
+        let video_only = filter_lanes(&c, KeyframeFilter::Video, &[]);
+        assert!(!live_marks(&video_only, None).contains(&mark));
+        let all = lanes_of(&c, false);
+        assert!(live_marks(&all, None).contains(&mark));
+        let drag = Drag {
+            clip: c.id.clone(),
+            kind: Kind::Keys,
+            origin: pos2(0.0, 50.0),
+            ppf: 10.0,
+            v_span: 12.0,
+            v_height: 100.0,
+            marks: vec![mark],
+            axis: Axis::X,
+            fix: None,
+            shape: None,
+            frozen: None,
+            apart: false,
+            lock: None,
+            snap: None,
+        };
+        let shift = shift_of(&c, &all, &drag, pos2(50.0, 25.0));
+        assert_eq!((shift.dt, shift.dv), (5, 3.0));
     }
 }
