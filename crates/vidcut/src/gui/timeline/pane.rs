@@ -717,9 +717,13 @@ impl Workspace {
                 && let Some(row) = layout.lower.get(&e.track.id())
                 && let Some(x) = self.trim_transition(&p, e)
             {
+                let bottom = match e.track.audio {
+                    true => row.rect.rect.bottom(),
+                    false => row.rect.audio_top.max(row.rect.rect.top() + 4.0),
+                };
                 let r = Rect::from_x_y_ranges(
                     lower_scale.xf(e.at - x.before)..=lower_scale.xf(e.at + x.after),
-                    row.rect.rect.top()..=row.rect.audio_top.max(row.rect.rect.top() + 4.0),
+                    row.rect.rect.top()..=bottom,
                 );
                 painter.rect_stroke(
                     r,

@@ -497,6 +497,7 @@ impl Workspace {
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
             | GuiPanel::Offline
+            | GuiPanel::AudioTransitions
             | GuiPanel::EffectsLibrary
             | GuiPanel::EditIndex
             | GuiPanel::TrackIndex
@@ -556,13 +557,15 @@ impl Workspace {
                     return Err("The Keyframe Editor window is on the Edit page".into());
                 }
                 live::GuiChange::Show(
-                    GuiPanel::EffectsLibrary
+                    GuiPanel::AudioTransitions
+                    | GuiPanel::EffectsLibrary
                     | GuiPanel::EditIndex
                     | GuiPanel::TrackIndex
                     | GuiPanel::MarkerIndex,
                 )
                 | live::GuiChange::Close(
-                    GuiPanel::EffectsLibrary
+                    GuiPanel::AudioTransitions
+                    | GuiPanel::EffectsLibrary
                     | GuiPanel::EditIndex
                     | GuiPanel::TrackIndex
                     | GuiPanel::MarkerIndex,
@@ -807,6 +810,7 @@ impl Workspace {
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
             | GuiPanel::Offline
+            | GuiPanel::AudioTransitions
             | GuiPanel::EffectsLibrary
             | GuiPanel::EditIndex
             | GuiPanel::TrackIndex
@@ -853,6 +857,10 @@ impl Workspace {
             (
                 GuiPanel::Transitions,
                 edit_open(GuiPanel::Transitions, self.left == LeftTab::Transitions),
+            ),
+            (
+                GuiPanel::AudioTransitions,
+                edit_open(GuiPanel::AudioTransitions, false),
             ),
             (
                 GuiPanel::Titles,

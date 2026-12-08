@@ -1524,7 +1524,7 @@ Which kept transitions play (`otio::transitions`):
 
 - On picture: an `SMPTE_Dissolve` whose editor metadata names no effect but a cross dissolve.
 - On picture: an Edge Wipe with its angle, border, feather, color, ease and curve (`transitions::wipe_otio`). vidcut writes its wipes in this form.
-- On sound: a cross fade found by its effect type or name (+3, 0 or −3 dB), or a plain `SMPTE_Dissolve` at 0 dB.
+- On sound: a cross fade (`AudioTransition`, `transitions::cross_fade_otio`, `transitions::audio_kind_of`) with +3, 0 or −3 dB, or a plain `SMPTE_Dissolve` at 0 dB. `transitions::cross_fade_curves` reads optional independent `fade in` and `fade out` curves.
 - A transition plays only where its two clips cover its frames, and no other clip of the track reaches into them. Of two transitions that overlap, the first plays.
 
 ## Preferences

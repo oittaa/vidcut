@@ -722,10 +722,11 @@ The bar and the Jobs button:
 - `Workspace::title_wanted` gives the one title to preview: the dragged title, else the changed title of the Title section, else a title just sent (`tools::landing`).
 - `Workspace::sync_title_preview` hands the preview to the core (`Handle::preview_title`). The core puts it into a new plan of the timeline. Thus the viewer draws it as an export does.
 - The Titles tab (`title_browser::Browser`) draws its cards with `burn::title`. A dragged card (`Gesture::Title`) drops as `titles.add`.
-- The Inspector shows a selected transition with `Workspace::transition_form`. A change of length or alignment sends the type again (`fades::kind`), as `edit.dissolve` makes a new transition.
+- The Inspector shows a selected transition with `Workspace::transition_form` (`Workspace::audio_transition_form` for audio tracks). A change of length or alignment sends the type again (`fades::kind` or `fades::audio_kind`), as `edit.dissolve` makes a new transition.
   - The Transition Curve row edits the curve at the playhead with `transitions::put_progress`, `toggle_key` and `reset_curve`. The row sends the whole type with `edit.transition`.
   - `keyframes::split` adds a key between two keys. On a curved part, it cuts the Bezier curve at the key, and the shape stays.
 - The Transitions tab (`transition_browser::GROUPS`) draws its cards. A dragged card (`Gesture::Transition`) drops as `edit.dissolve` on an edit, and as `edit.transition` on a transition.
+- The Audio Transitions bin (`Bin::AudioTransitions`, `GuiPanel::AudioTransitions`, `transition_browser::AUDIO_GROUPS`) draws the cross fade cards. A dragged card (`Gesture::AudioTransition`) drops as `edit.dissolve` on an audio edit, and as `edit.transition` on an audio transition.
 - The Effects tab (`effect_browser::GROUPS`) draws its cards. A dragged card (`Gesture::Effect`) drops as `effects.add` on the clip under the pointer.
 - The Effects Search window (`GuiPanel::EffectsSearch`, `Workspace::effects_search_window`) finds a card of `effect_browser::GROUPS` by its name or its group. It sends `effects.add` for the clips of `Workspace::effects_search_clips`.
   - These are the selected clips with a picture, else the clip under the playhead. On the Color page, it is the current clip.

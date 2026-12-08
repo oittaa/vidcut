@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::export::ExportSettings;
 use crate::looks::{LookKind, SubtitleLook, TitleLook};
 use crate::model::{
-    Ease, EffectType, EffectValue, FindModel, GeneratorKind, Grade, GradeKeyKind, GradeWindow,
-    Handle, MarkPart, Node, PathBend, PathSample, PictureTool, PictureTransition, Place,
-    StabilizeMode, Subject, SubtitleStyle, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
+    AudioTransition, Ease, EffectType, EffectValue, FindModel, GeneratorKind, Grade, GradeKeyKind,
+    GradeWindow, Handle, MarkPart, Node, PathBend, PathSample, PictureTool, PictureTransition,
+    Place, StabilizeMode, Subject, SubtitleStyle, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
     ToolType, TrackClip, TrackWay, VersionKind, WindowFind, WindowKind, WindowTrack,
 };
 use crate::ops::{Edge, MoveMode};
@@ -1475,23 +1475,31 @@ pub enum Request {
         /// Left out, a cross dissolve.
         #[serde(default, skip_serializing_if = "PictureTransition::is_dissolve")]
         transition: PictureTransition,
+        /// Cross Fade +3 dB, -3 dB or 0 dB, with optional independent `fade_in`
+        /// and `fade_out` curves. Left out: Cross Fade +3 dB, or 0 dB with a
+        /// smooth cut.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio_transition: Option<AudioTransition>,
         /// Download the model of the Process of a smooth cut, if this
         /// computer doesn't have it yet, checked against its SHA-256.
         /// Without it, an export asks for it.
         #[serde(default)]
         download: bool,
     },
-    /// Sets the type of the picture transition on the edit of `track`
-    /// (default V1) nearest `at` (default: the playhead). The length stays.
-    /// Any type can become any other: a cross dissolve, a dip to color, an
-    /// edge wipe, a smooth cut, a push or a slide.
+    /// Sets the type of a transition on the edit of `track` nearest `at`
+    /// (default: the playhead). The length stays. Give `transition` for a
+    /// picture transition (`track` default V1) or `audio_transition` for a
+    /// sound cross fade (`track` default the first audio track).
     #[serde(rename = "edit.transition")]
     EditTransition {
         #[serde(default)]
         at: Option<TimeSpec>,
         #[serde(default)]
         track: Option<String>,
-        transition: PictureTransition,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transition: Option<PictureTransition>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio_transition: Option<AudioTransition>,
         /// Download the model of the Process of a smooth cut, if this
         /// computer doesn't have it yet, checked against its SHA-256.
         /// Without it, an export asks for it.

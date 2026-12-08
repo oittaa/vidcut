@@ -270,6 +270,9 @@ pub enum GuiPanel {
     /// The Transitions tab, in the Media tab's place: the transitions to
     /// drag onto an edit.
     Transitions,
+    /// The Audio Transitions bin of the Edit page's Effects Library: the
+    /// cross fades to drag onto an audio edit.
+    AudioTransitions,
     /// The Titles tab, in the Media tab's place: the kinds of title to
     /// drag onto the timeline.
     Titles,
@@ -369,8 +372,9 @@ pub enum GuiPanel {
     SourceViewer,
     /// The Effects Library of the Edit page, in the place of the Media
     /// Pool: a bin list, and the transitions, titles, generators and
-    /// effects of the chosen bin. On the Edit page, `transitions`, `titles`,
-    /// `generators` and `effects` open it at their bin.
+    /// effects of the chosen bin. On the Edit page, `transitions`,
+    /// `audio_transitions`, `titles`, `generators` and `effects` open it at
+    /// their bin.
     EffectsLibrary,
     /// The Edit Index of the Edit page, in the place of the Media Pool: a
     /// row for each clip and transition of the timeline, as

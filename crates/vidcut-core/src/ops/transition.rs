@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, Handle, Keyframe, MAX_ANGLE, MAX_BORDER, MotionEase, PictureTransition, Project,
-    TrackKind, Transition,
+    AudioTransition, Clip, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER, MotionEase,
+    PictureTransition, Project, TrackKind, Transition,
 };
 use crate::otio::transitions::{self, Cuts};
 
@@ -40,6 +40,10 @@ pub fn default_length(p: &Project, kind: &PictureTransition) -> i64 {
     (p.fps().as_f64() * seconds).round().max(1.0) as i64
 }
 
+pub fn default_audio_length(p: &Project) -> i64 {
+    (p.fps().as_f64() * 1.0).round().max(1.0) as i64
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
     Length(i64, Align),
@@ -65,12 +69,18 @@ fn wanted(shape: Shape, outgoing: bool, incoming: bool) -> Option<(i64, i64)> {
     }
 }
 
-fn otio(sound: bool, frames: i64, kind: &PictureTransition) -> Value {
-    if sound && matches!(kind, PictureTransition::SmoothCut { .. }) {
-        return zero_db();
-    }
+fn otio(
+    sound: bool,
+    frames: i64,
+    kind: &PictureTransition,
+    audio: Option<AudioTransition>,
+) -> Value {
     if sound {
-        return plus_3_db();
+        let audio = audio.unwrap_or_else(|| match kind {
+            PictureTransition::SmoothCut { .. } => AudioTransition::cross_fade(FadeGain::ZeroDb),
+            _ => AudioTransition::cross_fade(FadeGain::Plus3Db),
+        });
+        return transitions::cross_fade_otio(audio);
     }
     let mut keys = serde_json::Map::new();
     keys.insert("0".into(), json!({"Value": 0.0, "Variant Type": "Double"}));
@@ -278,7 +288,14 @@ pub fn planned(p: &Project, track: &str, e: i64, shape: Shape) -> Option<(i64, i
     plan(p, ti, e, shape).map(|(_, _, before, after)| (before, after))
 }
 
-fn put(p: &mut Project, ti: usize, e: i64, shape: Shape, kind: &PictureTransition) -> Option<Made> {
+fn put(
+    p: &mut Project,
+    ti: usize,
+    e: i64,
+    shape: Shape,
+    kind: &PictureTransition,
+    audio: Option<AudioTransition>,
+) -> Option<Made> {
     let sound = is_sound(p, ti);
     let (from, to, before, after) = plan(p, ti, e, shape)?;
     let cuts = Cuts::of(p, &p.tracks[ti]);
@@ -298,7 +315,7 @@ fn put(p: &mut Project, ti: usize, e: i64, shape: Shape, kind: &PictureTransitio
         to,
         before,
         after,
-        otio: otio(sound, before + after, &kind).into(),
+        otio: otio(sound, before + after, &kind, audio).into(),
     };
     if cuts.place(p, &t) != Some(e) {
         return None;
@@ -347,6 +364,7 @@ pub fn dissolve(
     sound: bool,
     all: bool,
     kind: &PictureTransition,
+    audio: Option<AudioTransition>,
 ) -> Result<Vec<Made>> {
     checked(kind)?;
     let ti = p
@@ -356,14 +374,14 @@ pub fn dissolve(
     if all {
         for e in edits(p, ti) {
             if let (Some(_), Some(_)) = sides(p, ti, e) {
-                made.extend(at_edit(p, ti, picture, sound, e, shape, kind));
+                made.extend(at_edit(p, ti, picture, sound, e, shape, kind, audio));
             }
         }
         return Ok(made);
     }
     let e = nearest(p, ti, at)
         .ok_or_else(|| Error::invalid(format!("{track} has no edit to dissolve")))?;
-    let made = at_edit(p, ti, picture, sound, e, shape, kind);
+    let made = at_edit(p, ti, picture, sound, e, shape, kind, audio);
     if made.is_empty() {
         let (from, to) = sides(p, ti, e);
         return Err(Error::invalid(
@@ -379,39 +397,18 @@ pub fn dissolve(
 
 pub fn cross_fade_joins(p: &mut Project, joins: &[(usize, i64)]) -> Vec<Made> {
     let mut made = Vec::new();
+    let kind = AudioTransition::cross_fade(FadeGain::ZeroDb);
     for &(ti, e) in joins {
         if !is_sound(p, ti) {
             continue;
         }
         let shape = Shape::Length(2, Align::Center);
-        let Some(m) = put(p, ti, e, shape, &PictureTransition::Dissolve) else {
+        let Some(m) = put(p, ti, e, shape, &PictureTransition::Dissolve, Some(kind)) else {
             continue;
         };
-        if let Some(t) = p.tracks[ti].transitions.iter_mut().find(|t| t.id == m.id) {
-            t.otio = zero_db().into();
-        }
         made.push(m);
     }
     made
-}
-
-fn plus_3_db() -> Value {
-    json!({
-        "OTIO_SCHEMA": "Transition.1",
-        "name": "Cross Fade +3 dB",
-        "transition_type": "Custom_Transition",
-        "metadata": {"Resolve_OTIO": {
-            "Effects": {
-                "Display Type": 1,
-                "Effect Name": "Cross Fade +3 dB",
-                "Enabled": true,
-                "Name": "Cross Fade",
-                "Parameters": [],
-                "Type": 41
-            },
-            "Transition Type": "Cross Fade +3DB"
-        }}
-    })
 }
 
 pub fn has_transition(p: &Project, ti: usize, e: i64) -> bool {
@@ -437,30 +434,12 @@ pub fn batch_cross_fade(
     if before + after != frames {
         return None;
     }
-    let m = put(p, ti, e, shape, &PictureTransition::Dissolve)?;
-    if let Some(t) = p.tracks[ti].transitions.iter_mut().find(|t| t.id == m.id) {
-        t.otio = if gain { zero_db() } else { plus_3_db() }.into();
-    }
-    Some(m)
-}
-
-fn zero_db() -> Value {
-    json!({
-        "OTIO_SCHEMA": "Transition.1",
-        "name": "Cross Fade 0 dB",
-        "transition_type": "SMPTE_Dissolve",
-        "metadata": {"Resolve_OTIO": {
-            "Effects": {
-                "Display Type": 1,
-                "Effect Name": "Cross Fade 0 dB",
-                "Enabled": true,
-                "Name": "Cross Fade",
-                "Parameters": [],
-                "Type": 40
-            },
-            "Transition Type": "Cross Fade 0DB"
-        }}
-    })
+    let kind = AudioTransition::cross_fade(if gain {
+        FadeGain::ZeroDb
+    } else {
+        FadeGain::Plus3Db
+    });
+    put(p, ti, e, shape, &PictureTransition::Dissolve, Some(kind))
 }
 
 pub fn dissolve_clips(
@@ -470,6 +449,7 @@ pub fn dissolve_clips(
     picture: bool,
     sound: bool,
     kind: &PictureTransition,
+    audio: Option<AudioTransition>,
 ) -> Result<Vec<Made>> {
     checked(kind)?;
     let beside_picture = |c: &Clip| !c.video && p.tied(&c.id).iter().any(|x| clips.contains(x));
@@ -488,7 +468,7 @@ pub fn dissolve_clips(
     points.dedup();
     let mut made = Vec::new();
     for &(ti, e) in &points {
-        made.extend(at_edit(p, ti, picture, sound, e, shape, kind));
+        made.extend(at_edit(p, ti, picture, sound, e, shape, kind, audio));
     }
     if made.is_empty() {
         return Err(Error::invalid(
@@ -498,6 +478,7 @@ pub fn dissolve_clips(
     Ok(made)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn at_edit(
     p: &mut Project,
     ti: usize,
@@ -506,21 +487,22 @@ fn at_edit(
     e: i64,
     shape: Shape,
     kind: &PictureTransition,
+    audio: Option<AudioTransition>,
 ) -> Vec<Made> {
     if is_sound(p, ti) {
         return match sound {
-            true => put(p, ti, e, shape, kind).into_iter().collect(),
+            true => put(p, ti, e, shape, kind, audio).into_iter().collect(),
             false => Vec::new(),
         };
     }
     let mut made = Vec::new();
     let (from, to) = sides(p, ti, e);
     if picture {
-        made.extend(put(p, ti, e, shape, kind));
+        made.extend(put(p, ti, e, shape, kind, None));
     }
     if sound {
         for (ai, e) in sound_edits(p, from.as_deref(), to.as_deref()) {
-            made.extend(put(p, ai, e, shape, kind));
+            made.extend(put(p, ai, e, shape, kind, audio));
         }
     }
     made
@@ -580,11 +562,44 @@ pub fn set_transition(
     };
     let t = &mut p.tracks[ti].transitions[slot];
     let frames = t.before + t.after;
-    *t.otio.make_mut() = otio(false, frames, kind);
+    *t.otio.make_mut() = otio(false, frames, kind, None);
     Ok(Made {
         id: t.id.clone(),
         track: track.to_string(),
         sound: false,
+        cut: e,
+        before: t.before,
+        after: t.after,
+    })
+}
+
+pub fn set_audio_transition(
+    p: &mut Project,
+    track: &str,
+    at: i64,
+    kind: AudioTransition,
+) -> Result<Made> {
+    let ti = p
+        .track_index(track)
+        .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
+    if !is_sound(p, ti) {
+        return Err(Error::invalid(format!("{track} has no audio transition")));
+    }
+    let e = nearest(p, ti, at).ok_or_else(|| Error::invalid(format!("{track} has no edit")))?;
+    let cuts = Cuts::of(p, &p.tracks[ti]);
+    let slot = p.tracks[ti]
+        .transitions
+        .iter()
+        .position(|t| cuts.place(p, t) == Some(e));
+    let Some(slot) = slot else {
+        return Err(Error::invalid("the edit has no audio transition"));
+    };
+    let t = &mut p.tracks[ti].transitions[slot];
+    *t.otio.make_mut() = transitions::cross_fade_otio(kind);
+    Ok(Made {
+        id: t.id.clone(),
+        track: track.to_string(),
+        sound: true,
         cut: e,
         before: t.before,
         after: t.after,
@@ -1016,6 +1031,7 @@ mod tests {
             false,
             false,
             &crate::model::PictureTransition::Dissolve,
+            None,
         )
         .unwrap();
         assert_eq!((made[0].before, made[0].after), (10, 12));
@@ -1150,5 +1166,92 @@ mod tests {
         f.ok(serde_json::json!({"method": "edit.dissolve", "params": at}));
         let t = &f.editor.project().track("A1").unwrap().transitions;
         assert_eq!((t.len(), t[0].before, t[0].after), (1, 10, 0));
+    }
+
+    #[test]
+    fn an_audio_dissolve_puts_the_chosen_cross_fade_on_an_audio_track() {
+        let mut f = fixture();
+        f.append("m1", 0, 50);
+        f.append("m2", 10, 60);
+        let r = req(
+            &mut f,
+            "edit.dissolve",
+            json!({
+                "at": 50,
+                "track": "A1",
+                "picture": false,
+                "sound": true,
+                "audio_transition": {"type": "cross_fade", "curve": "minus_3_db"}
+            }),
+        );
+        assert_eq!(made(&r), [(true, 50, 10, 12)]);
+        let p = f.editor.project();
+        assert!(p.track("V1").unwrap().transitions.is_empty());
+        let t = &p.track("A1").unwrap().transitions[0];
+        assert_eq!(
+            crate::otio::transitions::audio_kind_of(t),
+            Some(crate::model::AudioTransition::cross_fade(
+                crate::model::FadeGain::Minus3Db
+            ))
+        );
+    }
+
+    #[test]
+    fn edit_transition_changes_an_audio_cross_fade_and_keeps_its_length() {
+        let mut f = fixture();
+        f.append("m1", 0, 50);
+        f.append("m2", 10, 60);
+        req(
+            &mut f,
+            "edit.dissolve",
+            json!({"at": 50, "track": "A1", "picture": false, "sound": true}),
+        );
+        let (before, after) = {
+            let t = &f.editor.project().track("A1").unwrap().transitions[0];
+            (t.before, t.after)
+        };
+        req(
+            &mut f,
+            "edit.transition",
+            json!({
+                "at": 50,
+                "audio_transition": {
+                    "type": "cross_fade",
+                    "curve": "plus_3_db",
+                    "fade_in": "zero_db",
+                    "fade_out": "minus_3_db"
+                }
+            }),
+        );
+        let t = &f.editor.project().track("A1").unwrap().transitions[0];
+        assert_eq!((t.before, t.after), (before, after));
+        assert_eq!(
+            crate::otio::transitions::cross_fade_curves(t),
+            Some((crate::render::Curve::Minus3Db, crate::render::Curve::ZeroDb))
+        );
+    }
+
+    #[test]
+    fn edit_transition_refuses_audio_transition_on_video_and_refuses_both() {
+        let mut f = fixture();
+        f.append("m1", 0, 50);
+        f.append("m2", 10, 60);
+        req(&mut f, "edit.dissolve", json!({"at": 50}));
+        f.err(json!({
+            "method": "edit.transition",
+            "params": {
+                "at": 50,
+                "track": "V1",
+                "audio_transition": {"type": "cross_fade", "curve": "zero_db"}
+            }
+        }));
+        f.err(json!({
+            "method": "edit.transition",
+            "params": {
+                "at": 50,
+                "transition": {"type": "dissolve"},
+                "audio_transition": {"type": "cross_fade", "curve": "zero_db"}
+            }
+        }));
     }
 }
