@@ -233,6 +233,17 @@ pub struct Strip {
     /// points.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mute: Option<crate::automation::Curve>,
+    /// Automatic Delay Compensation for this strip's inserts. Usual: on.
+    #[serde(default = "strip_adc_on", skip_serializing_if = "is_strip_adc_on")]
+    pub adc: bool,
+}
+
+fn strip_adc_on() -> bool {
+    true
+}
+
+fn is_strip_adc_on(on: &bool) -> bool {
+    *on
 }
 
 /// A Bus Send of a strip: its sound to one more bus, at the level of the
@@ -372,6 +383,7 @@ impl SidechainMix {
                 fader: None,
                 pan_curve: None,
                 mute: None,
+                adc: true,
             }],
             ducking: Vec::new(),
         }
@@ -4935,6 +4947,27 @@ fn plan_lanes(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec
             (audio, lanes, strips) = planned_audio(p, within, (a - lead, b))?;
             buses = planned_buses(p, within, (a - lead, b))?;
         }
+        let bus = match p.monitor_track() {
+            Some(id) => {
+                let idx = buses.len();
+                let format = p.track(id).map_or(TrackFormat::Stereo, |t| t.format);
+                buses.push(BusMix {
+                    id: id.to_string(),
+                    format,
+                    gain_db: 0.0,
+                    silent: false,
+                    outputs: Vec::new(),
+                    pan: 0.0,
+                    inserts: Vec::new(),
+                    effects_order: Default::default(),
+                    dynamics: None,
+                    key: None,
+                    key_bus: None,
+                });
+                idx
+            }
+            None => p.monitor(),
+        };
         let ducking = crate::duck::planned(p, &lanes, a - lead, b);
         let timeline_grade = p.timeline_grade().cloned().map(|mut g| {
             resolve_grade_follows(p, &mut g, (a, b), a, None);
@@ -4952,7 +4985,7 @@ fn plan_lanes(p: &Project, a: i64, b: i64, led: bool) -> Result<(RenderPlan, Vec
             ducking,
             strips,
             buses,
-            bus: p.monitor(),
+            bus,
             range: (a, b),
             lead,
             name: "timeline".into(),
@@ -5714,7 +5747,9 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
         if !p.in_mix(track, any_solo) && !(cued && !below.iter().any(|&i| quiet(i))) {
             continue;
         }
-        if routed && root.outputs.is_empty() && !root.sends.iter().any(BusSend::heard) {
+        let monitored = routed && p.monitor_track() == Some(root.id.as_str());
+        if routed && !monitored && root.outputs.is_empty() && !root.sends.iter().any(BusSend::heard)
+        {
             continue;
         }
         let faders = if cued { below } else { &chain[..] };
@@ -5753,11 +5788,18 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
             let live = p.in_mix(t, any_solo);
             strips[b].muted = !live;
             automated(p, t, &mut strips[b], span.0);
+            let monitored = routed && p.monitor_track() == Some(t.id.as_str());
             strips[b].outputs = match routed {
-                true => (t.outputs.iter())
-                    .filter(|_| live)
-                    .filter_map(|o| crate::model::Bus::position(&buses, o))
-                    .collect(),
+                true => {
+                    let mut outs: Vec<usize> = (t.outputs.iter())
+                        .filter(|_| live)
+                        .filter_map(|o| crate::model::Bus::position(&buses, o))
+                        .collect();
+                    if monitored && live {
+                        outs.push(buses.len());
+                    }
+                    outs
+                }
                 false => vec![0],
             };
             strips[b].sends = (t.sends.iter())
@@ -5936,6 +5978,7 @@ fn strip_for(
         fader: None,
         pan_curve: None,
         mute: None,
+        adc: t.adc,
     });
     strip_of[ti] = Some(strips.len() - 1);
     strips.len() - 1
@@ -6338,6 +6381,18 @@ pub fn compound_tape(p: &Project, id: &str) -> Result<RenderPlan> {
     }
     let mut plan = flatten(&alone, 0, frames)?;
     plan.timeline_grade = None;
+    plan.name = name;
+    Ok(plan)
+}
+
+pub fn timeline_tape(p: &Project, id: &str) -> Result<RenderPlan> {
+    let mut alone = p.clone();
+    let tid = crate::ops::timelines::open(&mut alone, id)?;
+    let name = alone
+        .find_timeline(&tid)
+        .map_or_else(|| tid.clone(), |t| t.name.clone());
+    let frames = alone.end();
+    let mut plan = flatten(&alone, 0, frames)?;
     plan.name = name;
     Ok(plan)
 }
@@ -7832,6 +7887,22 @@ mod tests {
         let rep = video_span(f.editor.project(), 30, 85).unwrap();
         let patched = patch_video(&base.video, (30, 85), rep);
         assert_eq!(patched, full.video);
+    }
+
+    #[test]
+    fn timeline_tape_flattens_inactive_timeline_without_changing_open_timeline() {
+        let mut f = Fixture::new(&[(10.0, true)]);
+        f.append("m1", 0, 40);
+        let t1 = f.editor.project().open_id().unwrap().to_string();
+        req(&mut f, "timeline.new", json!({ "name": "Selects" }));
+        f.append("m1", 0, 25);
+        let t2 = f.editor.project().open_id().unwrap().to_string();
+        req(&mut f, "timeline.open", json!({ "timeline": t1 }));
+
+        let plan = timeline_tape(f.editor.project(), &t2).unwrap();
+        assert_eq!(plan.name, "Selects");
+        assert_eq!(plan.frames, 25);
+        assert_eq!(f.editor.project().open_id(), Some(t1.as_str()));
     }
 
     #[test]

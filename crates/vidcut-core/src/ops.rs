@@ -28,6 +28,7 @@ pub mod inserts;
 pub mod keyframes;
 pub mod layers;
 pub mod linked;
+pub mod markers_pdf;
 pub mod match_frame;
 pub mod motion;
 pub mod nested;
@@ -48,6 +49,8 @@ pub mod takes;
 pub mod timelines;
 pub mod titles;
 mod tracks;
+#[cfg(test)]
+pub(crate) use tracks::insert_at as insert_track_at;
 mod transition;
 pub mod vcas;
 
@@ -59,7 +62,10 @@ use serde_json::json;
 pub use source_overwrite::{
     Placed, SourceLining, Synced, file_start_at, source_overwrite, synced_at,
 };
-pub use tracks::{TrackProps, add_track, last_of_kind, remove_track, set_track};
+pub use tracks::{
+    TrackProps, add_track, denoise_latency_samples, last_of_kind, move_track, remove_track,
+    set_track, track_latency_samples,
+};
 pub use transition::{
     Align, Made, Shape, cross_fade_joins, default_length as default_transition_length, dissolve,
     dissolve_clips, planned as dissolve_sides, room_at as dissolve_room, set_transition,
@@ -189,6 +195,18 @@ fn split_at(p: &mut Project, ti: usize, t: i64) -> Option<String> {
     right.linked_at = link.and(right.linked_at);
     right.move_head(offset);
     left.duration = offset;
+    let (l_lo, l_hi) = left.shown();
+    let (r_lo, r_hi) = right.shown();
+    left.markers.retain(|k| k.at >= l_lo && k.at < l_hi);
+    right.markers.retain(|k| k.at >= r_lo && k.at < r_hi);
+    let left_marker_ids: HashSet<String> = left.markers.iter().map(|k| k.id.clone()).collect();
+    let dup_indices: Vec<usize> = right
+        .markers
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| left_marker_ids.contains(&k.id))
+        .map(|(i, _)| i)
+        .collect();
     if let (Some(la), Some(ra)) = (left.audio.as_mut(), right.audio.as_mut()) {
         la.cut(false, true);
         ra.cut(true, false);
@@ -200,6 +218,15 @@ fn split_at(p: &mut Project, ti: usize, t: i64) -> Option<String> {
     for x in &mut track.transitions {
         if x.from.as_deref() == Some(left_id.as_str()) {
             x.from = Some(new_id.clone());
+        }
+    }
+    if !dup_indices.is_empty() {
+        let fresh: Vec<String> = (0..dup_indices.len())
+            .map(|_| p.alloc_marker_id())
+            .collect();
+        let markers = &mut p.tracks[ti].clips[ci + 1].markers;
+        for (idx, id) in dup_indices.into_iter().zip(fresh) {
+            markers[idx].id = id;
         }
     }
     motion::retarget_split(p, &left_id, &new_id, t);
@@ -3783,6 +3810,10 @@ pub const MARKER_COLORS: &[&str] = &[
     "sky", "mint", "lemon", "sand", "cocoa", "cream",
 ];
 
+pub fn check_marker_color(color: &str) -> Result<()> {
+    check_color(color)
+}
+
 fn check_color(color: &str) -> Result<()> {
     if MARKER_COLORS.contains(&color) {
         Ok(())
@@ -3842,6 +3873,19 @@ fn check_duration(frames: i64) -> Result<()> {
     Ok(())
 }
 
+pub fn clean_keywords(raw: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in raw {
+        for part in item.split(',') {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() && !out.iter().any(|x| x == trimmed) {
+                out.push(trimmed.to_string());
+            }
+        }
+    }
+    out
+}
+
 pub fn add_marker(
     p: &mut Project,
     at: i64,
@@ -3849,6 +3893,7 @@ pub fn add_marker(
     name: String,
     color: Option<String>,
     note: String,
+    keywords: Vec<String>,
 ) -> Result<String> {
     let k = NewMarker {
         kept: None,
@@ -3857,6 +3902,7 @@ pub fn add_marker(
         name,
         color,
         note,
+        keywords,
     };
     Ok(add_markers(p, vec![k])?.remove(0))
 }
@@ -3868,6 +3914,7 @@ pub struct NewMarker {
     pub name: String,
     pub color: Option<String>,
     pub note: String,
+    pub keywords: Vec<String>,
 }
 
 fn new_marker(p: &mut Project, k: NewMarker, taken: &HashSet<String>) -> Result<Marker> {
@@ -3889,23 +3936,37 @@ fn new_marker(p: &mut Project, k: NewMarker, taken: &HashSet<String>) -> Result<
         name: k.name,
         color: k.color.unwrap_or_else(|| "blue".into()),
         note: k.note,
+        keywords: clean_keywords(k.keywords),
     })
 }
 
-pub fn add_markers(p: &mut Project, markers: Vec<NewMarker>) -> Result<Vec<String>> {
+pub fn build_markers(p: &mut Project, markers: Vec<NewMarker>) -> Result<Vec<Marker>> {
     let mut taken: HashSet<String> = p
         .markers
         .iter()
         .chain(p.media.iter().flat_map(|m| &m.markers))
+        .chain(
+            p.tracks
+                .iter()
+                .flat_map(|t| t.every_clip())
+                .flat_map(|c| &c.markers),
+        )
         .map(|m| m.id.clone())
         .collect();
-    let mut ids = Vec::with_capacity(markers.len());
+    let mut out = Vec::with_capacity(markers.len());
     for k in markers {
         let marker = new_marker(p, k, &taken)?;
         taken.insert(marker.id.clone());
-        ids.push(marker.id.clone());
-        p.markers.push(marker);
+        out.push(marker);
     }
+    out.sort_by_key(|k| k.at);
+    Ok(out)
+}
+
+pub fn add_markers(p: &mut Project, markers: Vec<NewMarker>) -> Result<Vec<String>> {
+    let built = build_markers(p, markers)?;
+    let ids: Vec<String> = built.iter().map(|m| m.id.clone()).collect();
+    p.markers.extend(built);
     p.markers.sort_by_key(|k| k.at);
     Ok(ids)
 }
@@ -3933,15 +3994,72 @@ pub fn add_source_marker(p: &mut Project, media: &str, k: NewMarker) -> Result<S
     Ok(id)
 }
 
+pub fn add_clip_marker(p: &mut Project, clip_id: &str, mut k: NewMarker) -> Result<String> {
+    let place = p.tracks.iter().enumerate().find_map(|(ti, t)| {
+        if let Some(ci) = t.clips.iter().position(|c| c.id == clip_id) {
+            return Some((ti, None, ci));
+        }
+        t.layers.iter().enumerate().find_map(|(li, layer)| {
+            layer
+                .iter()
+                .position(|c| c.id == clip_id)
+                .map(|ci| (ti, Some(li), ci))
+        })
+    });
+    let (ti, li, ci) = place.ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
+    let c = match li {
+        None => &p.tracks[ti].clips[ci],
+        Some(li) => &p.tracks[ti].layers[li][ci],
+    };
+    if k.at < c.start || k.at >= c.end() {
+        return Err(Error::invalid(format!(
+            "marker at frame {} is outside clip {clip_id} ({}..{})",
+            k.at,
+            c.start,
+            c.end()
+        )));
+    }
+    k.at = c.source_at(k.at);
+    let marker = new_marker(p, k, &HashSet::new())?;
+    let id = marker.id.clone();
+    let c = match li {
+        None => &mut p.tracks[ti].clips[ci],
+        Some(li) => &mut p.tracks[ti].layers[li][ci],
+    };
+    c.markers.push(marker);
+    c.markers.sort_by_key(|k| k.at);
+    Ok(id)
+}
+
 fn markers_with<'a>(p: &'a mut Project, id: &str) -> Result<&'a mut Vec<Marker>> {
     if p.markers.iter().any(|k| k.id == id) {
         return Ok(&mut p.markers);
     }
-    p.media
+    if let Some(m) = p
+        .media
         .iter_mut()
-        .map(|m| &mut m.markers)
-        .find(|list| list.iter().any(|k| k.id == id))
-        .ok_or_else(|| Error::not_found(format!("no marker {id}")))
+        .find(|m| m.markers.iter().any(|k| k.id == id))
+    {
+        return Ok(&mut m.markers);
+    }
+    for t in p.tracks.iter_mut() {
+        if let Some(c) = t
+            .clips
+            .iter_mut()
+            .find(|c| c.markers.iter().any(|k| k.id == id))
+        {
+            return Ok(&mut c.markers);
+        }
+        for layer in &mut t.layers {
+            if let Some(c) = layer
+                .iter_mut()
+                .find(|c| c.markers.iter().any(|k| k.id == id))
+            {
+                return Ok(&mut c.markers);
+            }
+        }
+    }
+    Err(Error::not_found(format!("no marker {id}")))
 }
 
 pub fn move_marker(p: &mut Project, id: &str, to: i64) -> Result<()> {
@@ -3962,6 +4080,7 @@ pub fn set_marker(
     name: Option<String>,
     color: Option<String>,
     note: Option<String>,
+    keywords: Option<Vec<String>>,
     duration: Option<i64>,
 ) -> Result<()> {
     if let Some(c) = &color {
@@ -3985,6 +4104,9 @@ pub fn set_marker(
     }
     if let Some(n) = note {
         k.note = n;
+    }
+    if let Some(kw) = keywords {
+        k.keywords = clean_keywords(kw);
     }
     Ok(())
 }
@@ -4634,6 +4756,9 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
         let start = at + (c.start - first);
         let mut clip = c;
         clip.id = p.alloc_clip_id();
+        for k in &mut clip.markers {
+            k.id = p.alloc_marker_id();
+        }
         clip.start = start;
         clip.rendered = false;
         links.clip(&mut clip);

@@ -396,6 +396,7 @@ fn place_sounds(
             unlocked(p, ai)?;
             s.id = p.alloc_clip_id();
             s.link = Some(link);
+            s.markers.clear();
             if around {
                 fit_around(&p.tracks[ai], &mut s)?;
             } else {

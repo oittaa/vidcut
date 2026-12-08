@@ -656,12 +656,13 @@ fn clip_name(p: &Project, name: Option<&str>) -> String {
     }
 }
 
-fn copied_markers(p: &Project, m: &Media) -> Vec<Marker> {
+fn copied_markers(p: &mut Project, m: &Media) -> Vec<Marker> {
     m.markers
         .iter()
         .map(|k| {
             let ((at, end), _) = p.on_rate(m, (k.at, k.at + k.duration.max(1)), p.settings.fps);
             Marker {
+                id: p.alloc_marker_id(),
                 at,
                 duration: (end - at).max(1),
                 ..k.clone()
@@ -718,13 +719,12 @@ fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [T
             *link
         });
         let span = (c.at, visible(p, c));
-        let marks = copied_markers(p, &m);
         if seen {
             let mut clip = ops::block_clip(p.alloc_clip_id(), span, None, None, false);
             clip.media = c.media.clone();
             clip.source_in = c.head;
             clip.link = shared;
-            clip.markers = marks.clone();
+            clip.markers = copied_markers(p, &m);
             picture.clips.push(clip);
         }
         if let Some(t) = heard {
@@ -750,7 +750,7 @@ fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [T
                     .collect();
             }
             clip.link = shared;
-            clip.markers = marks;
+            clip.markers = copied_markers(p, &m);
             sound.clips.push(clip);
         }
     }

@@ -644,6 +644,7 @@ impl Workspace {
                 }
                 live::GuiChange::ColorGroup(group) => self.set_color_group(group)?,
                 live::GuiChange::PageTime(t) => self.page_time(t)?,
+                live::GuiChange::StackedTimelines(c) => self.apply_stacked_action(c, ctx)?,
             }
         }
         Ok(())
@@ -940,6 +941,7 @@ impl Workspace {
                 .project()
                 .and_then(|p| self.elastic_clip(p))
                 .map(str::to_string),
+            stacked_timelines: self.stacked_state(),
         }
     }
 
@@ -1165,6 +1167,9 @@ impl Workspace {
         if let Some(k) = self.snap.open_compound() {
             return vec![json!({ "compound": k.id })];
         }
+        if let Some(t) = self.snap.open_source_timeline() {
+            return vec![json!({ "timeline": t.id })];
+        }
         let Some(p) = self.project() else {
             return Vec::new();
         };
@@ -1302,6 +1307,15 @@ impl Workspace {
                         usize::from(k.has_sound()),
                     )
                 })
+        } else if let Some(t) = text("timeline") {
+            p.compound(t)
+                .filter(|_| !self.snap.decompose_on_edit)
+                .map(|k| {
+                    (
+                        k.has_picture() || !k.has_sound(),
+                        usize::from(k.has_sound()),
+                    )
+                })
         } else if source.get("generator").is_some() || source.get("adjustment").is_some() {
             Some((true, 0))
         } else {
@@ -1338,6 +1352,9 @@ impl Workspace {
     }
 
     pub(super) fn edit_from(&mut self, method: &str, sources: Vec<Value>) {
+        if self.active_tab_empty() {
+            return;
+        }
         let playhead = self.snap.timeline.position;
         let multi = self.multi_on();
         let cut = self.effects_page.page == Page::Cut;
@@ -1704,7 +1721,7 @@ impl Workspace {
                 let edit = self.effects_page.page == Page::Edit;
                 if ui
                     .add_enabled(
-                        edit && self.snap.project.is_some(),
+                        edit && self.snap.project.is_some() && !self.active_tab_empty(),
                         egui::Button::new("Delete Gaps"),
                     )
                     .clicked()
@@ -1751,7 +1768,10 @@ impl Workspace {
                         o.save();
                     }
                     let flatten = egui::Button::new("Flatten Audio Track Layers");
-                    if ui.add_enabled(layers, flatten).clicked() {
+                    if ui
+                        .add_enabled(layers && !self.active_tab_empty(), flatten)
+                        .clicked()
+                    {
                         self.send("edit.flatten_layers", json!({}));
                         ui.close();
                     }
@@ -2417,6 +2437,9 @@ impl Workspace {
             };
             self.send("viewer.set", json!({ "mode": mode }));
         }
+        if fired.pressed(Action::SourceTimeline) && self.effects_page.page == Page::Edit {
+            self.toggle_source_timeline_view();
+        }
 
         for (is_in, mark, go) in [
             (true, Action::MarkIn, Action::GoToIn),
@@ -2475,10 +2498,10 @@ impl Workspace {
                 self.edit_function(method);
             }
         }
-        if fired.pressed(Action::CloseUp) {
+        if fired.pressed(Action::CloseUp) && !self.active_tab_empty() {
             self.close_up();
         }
-        if fired.pressed(Action::Dissolve) {
+        if fired.pressed(Action::Dissolve) && !self.active_tab_empty() {
             self.send("edit.dissolve", self.dissolve_target());
         }
         if self.effects_page.page == Page::Edit {
@@ -2522,7 +2545,7 @@ impl Workspace {
         if fired.pressed(Action::Automation) {
             self.toggle_automation();
         }
-        if fired.pressed(Action::Split) {
+        if fired.pressed(Action::Split) && !self.active_tab_empty() {
             self.split_at_playhead();
         }
         if fired.pressed(Action::CreateSubclip) {
@@ -2540,6 +2563,7 @@ impl Workspace {
             if self.pool_takes_keys() {
                 let selected = self.snap.selection.media.clone();
                 self.removing = (!selected.is_empty()).then_some(selected);
+            } else if self.source_timeline_focused() || self.active_tab_empty() {
             } else if !self.delete_automation_points(!gap && !lift)
                 && !self.delete_editor_keys()
                 && !self.delete_keys()
@@ -2560,6 +2584,7 @@ impl Workspace {
         let delete_marker = fired.pressed(Action::DeleteMarker);
         if (delete_marker || fired.pressed(Action::AddMarker))
             && let Some((markers, at, media)) = self.viewer_markers()
+            && (media.is_some() || !self.active_tab_empty())
         {
             let existing = markers.iter().find(|k| k.at == at).map(|k| k.id.clone());
             let mut add = json!({ "at": at });
@@ -2834,6 +2859,7 @@ impl Workspace {
                     json!({ "media": m, key: value.clamp(0, frames) }),
                 );
             }
+            None if self.active_tab_empty() => {}
             None if matches!(self.effects_page.page, Page::Cut | Page::Edit) => {
                 self.mark_in_out(key, value)
             }
@@ -2908,6 +2934,7 @@ impl Workspace {
                     json!({ "media": m, "part": part, key: value.clamp(0, frames) }),
                 );
             }
+            None if self.active_tab_empty() => {}
             None => self.marks_set(json!({ "part": part, key: value })),
         }
     }
@@ -2918,6 +2945,7 @@ impl Workspace {
         }
         match self.mark_target().0 {
             Some(media) => self.send("media.marks.clear", json!({ "media": media, "part": part })),
+            None if self.active_tab_empty() => {}
             None => self.send("marks.clear", json!({ "part": part })),
         }
     }
@@ -3008,6 +3036,7 @@ impl Workspace {
         }
         match self.snap.source_at() {
             Some((media, _)) => self.send("media.marks.clear", json!({ "media": media })),
+            None if self.active_tab_empty() => {}
             None if matches!(self.effects_page.page, Page::Cut | Page::Edit) => {
                 self.export_clear_marks()
             }

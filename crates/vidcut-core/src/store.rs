@@ -436,6 +436,8 @@ struct TrackRow<'a> {
     position_lock: bool,
     transitions: Cow<'a, [Transition]>,
     render_cache: bool,
+    monitor: bool,
+    adc: bool,
 }
 
 impl<'a> TrackRow<'a> {
@@ -476,6 +478,8 @@ impl<'a> TrackRow<'a> {
             position_lock,
             transitions,
             render_cache,
+            monitor,
+            adc,
         } = t;
         Self {
             id: Cow::Borrowed(id.as_str()),
@@ -511,6 +515,8 @@ impl<'a> TrackRow<'a> {
             position_lock: *position_lock,
             transitions: Cow::Borrowed(transitions.as_slice()),
             render_cache: *render_cache,
+            monitor: *monitor,
+            adc: *adc,
         }
     }
 }
@@ -1221,6 +1227,8 @@ fn load_project_from_conn(
                 position_lock: tr.position_lock,
                 transitions: tr.transitions.into_owned(),
                 render_cache: tr.render_cache,
+                monitor: tr.monitor,
+                adc: tr.adc,
             });
         }
     }

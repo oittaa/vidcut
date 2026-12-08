@@ -395,6 +395,24 @@ pub trait Env {
         crate::plugins::PluginCatalog::default()
     }
 
+    fn index_layout(&self, name: &str) -> Option<crate::preferences::IndexColumnLayout> {
+        let _ = name;
+        None
+    }
+
+    fn marker_thumbs(
+        &self,
+        project: &Project,
+        rows: &[ops::index::MarkerRow],
+    ) -> Vec<Option<ops::markers_pdf::ThumbRgb>> {
+        let _ = (project, rows);
+        Vec::new()
+    }
+
+    fn project_title(&self) -> Option<String> {
+        None
+    }
+
     fn remove_transcript(&self, media: &Media, stream: u32, key: &str) -> Result<()> {
         let _ = (media, stream, key);
         Err(Error::usage("transcripts are kept by the vidcut program"))
@@ -1043,6 +1061,7 @@ impl Editor {
                         request,
                         Request::SubtitlesExport { .. }
                             | Request::TimelineIndex { out: Some(_), .. }
+                            | Request::MarkersExport { .. }
                             | Request::DynamicsPresetsSave { .. }
                     ),
                 via: String::new(),
@@ -2589,12 +2608,13 @@ fn sounding(p: &Project, heard: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Result<RenderPlan> {
+pub(crate) fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Result<RenderPlan> {
     let mut q = p.clone();
     q.settings.sample_rate = transcript::RATE;
     q.settings.channels = 1;
     if let Some(t) = q.timeline_mut() {
         t.buses = None;
+        t.monitor = None;
         for v in &mut t.vcas {
             (v.muted, v.solo) = (false, false);
         }
@@ -3737,6 +3757,23 @@ pub fn compound_context(p: &Project, k: &Compound, playhead: Option<i64>) -> Tim
     }
 }
 
+pub fn timeline_context(p: &Project, id: &str, playhead: Option<i64>) -> Option<TimeContext> {
+    let (t, sheet) = p.sheets().find(|(t, _)| t.id == id)?;
+    let own = t
+        .own
+        .unwrap_or_else(|| crate::model::TimelineSettings::of(&p.settings));
+    let end = ops::compound::end_of(sheet.tracks);
+    Some(TimeContext {
+        fps: own.fps,
+        start_tc: t.start_tc,
+        drop_frame: own.counts_drop_frame(),
+        end,
+        mark_in: sheet.marks.mark_in,
+        mark_out: sheet.marks.mark_out,
+        playhead,
+    })
+}
+
 fn resolve_sources(p: &Project, params: &SourceParams, env: &dyn Env) -> Result<Vec<Source>> {
     let sources = if params.tape {
         if !params.media.is_empty()
@@ -4045,6 +4082,7 @@ fn subtitle_mutation(request: &Request) -> bool {
         | Request::SubtitlesTimeWords { .. }
         | Request::SubtitlesRetime { .. } => true,
         Request::TrackRemove { track, .. } => track.starts_with('S'),
+        Request::TrackMove { track, to } => track.starts_with('S') || to.starts_with('S'),
         _ => false,
     }
 }
@@ -4198,12 +4236,33 @@ fn marked_parts(
     }
 }
 
-fn marked_compound(p: &Project, media: &str, compound: Option<&str>) -> Result<Option<String>> {
-    match compound {
-        Some(_) if !media.is_empty() => Err(Error::usage("give media or compound, not both")),
-        Some(q) => ops::compound::pooled_id(p, q).map(Some),
-        None => Ok(None),
+enum MarkTarget {
+    Media,
+    Compound(String),
+    Timeline(String),
+}
+
+fn mark_target(
+    p: &Project,
+    media: &str,
+    compound: Option<&str>,
+    timeline: Option<&str>,
+) -> Result<MarkTarget> {
+    let count = usize::from(!media.is_empty())
+        + usize::from(compound.is_some())
+        + usize::from(timeline.is_some());
+    if count > 1 {
+        return Err(Error::usage(
+            "give media, compound or timeline, not more than one",
+        ));
     }
+    if let Some(q) = compound {
+        return ops::compound::pooled_id(p, q).map(MarkTarget::Compound);
+    }
+    if let Some(q) = timeline {
+        return ops::timelines::find(p, q).map(MarkTarget::Timeline);
+    }
+    Ok(MarkTarget::Media)
 }
 
 fn compound_source(p: &Project, params: &SourceParams, query: &str) -> Result<Source> {
@@ -4884,21 +4943,33 @@ fn edited(
         Request::MediaMarksSet {
             media,
             compound,
+            timeline,
             part,
             mark_in,
             out,
             duration,
         } => {
-            let compound = marked_compound(p, media, compound.as_deref())?;
-            let (c, held) = match &compound {
-                Some(id) => {
+            let target = mark_target(p, media, compound.as_deref(), timeline.as_deref())?;
+            let (c, held) = match &target {
+                MarkTarget::Compound(id) => {
                     let k = p.pooled_compound(id).expect("found above");
                     (
                         compound_context(p, k, None),
                         p.compound_sheet(k).marks.clone(),
                     )
                 }
-                None => {
+                MarkTarget::Timeline(id) => {
+                    let c = timeline_context(p, id, None).expect("found above");
+                    let held = p
+                        .sheets()
+                        .find(|(t, _)| t.id == *id)
+                        .expect("found above")
+                        .1
+                        .marks
+                        .clone();
+                    (c, held)
+                }
+                MarkTarget::Media => {
                     let m = p
                         .pooled(media)
                         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
@@ -4915,9 +4986,14 @@ fn edited(
                     "media.marks.set needs `in`, `out` or `duration`",
                 ));
             }
-            let marks = match &compound {
-                Some(id) => ops::compound::set_marks(p, id, *part, i.map(Some), o.map(Some))?,
-                None => {
+            let marks = match &target {
+                MarkTarget::Compound(id) => {
+                    ops::compound::set_marks(p, id, *part, i.map(Some), o.map(Some))?
+                }
+                MarkTarget::Timeline(id) => {
+                    ops::timelines::set_marks(p, id, *part, i.map(Some), o.map(Some))?
+                }
+                MarkTarget::Media => {
                     ops::set_media_marks(p, media, *part, i.map(Some), o.map(Some))?;
                     p.media(media).expect("exists").marks.clone()
                 }
@@ -4927,13 +5003,17 @@ fn edited(
         Request::MediaMarksClear {
             media,
             compound,
+            timeline,
             part,
         } => {
-            match marked_compound(p, media, compound.as_deref())? {
-                Some(id) => {
+            match mark_target(p, media, compound.as_deref(), timeline.as_deref())? {
+                MarkTarget::Compound(id) => {
                     ops::compound::set_marks(p, &id, *part, Some(None), Some(None))?;
                 }
-                None => ops::set_media_marks(p, media, *part, Some(None), Some(None))?,
+                MarkTarget::Timeline(id) => {
+                    ops::timelines::set_marks(p, &id, *part, Some(None), Some(None))?;
+                }
+                MarkTarget::Media => ops::set_media_marks(p, media, *part, Some(None), Some(None))?,
             }
             Value::Null
         }
@@ -6523,6 +6603,7 @@ fn edited(
             duration,
             clear_marks,
             fps,
+            exact_tracks,
         } => {
             let at = match at {
                 Some(t) => resolve(p, t, playhead)?,
@@ -6558,7 +6639,7 @@ fn edited(
                 Some(d) => ops::cut_to(&clips, length(p, d)?),
                 None => clips,
             };
-            if !*insert || *across {
+            if !*exact_tracks && (!*insert || *across) {
                 ops::auto_select_tracks(p, &mut clips);
             }
             let from_main = clips.iter().any(|c| c.track == ops::MAIN);
@@ -6607,11 +6688,18 @@ fn edited(
             Value::Null
         }
         Request::MarkersAdd {
+            media: Some(_),
+            clip: Some(_),
+            ..
+        } => return Err(Error::usage("give media or clip, not both")),
+        Request::MarkersAdd {
             media: Some(media),
+            clip: None,
             at,
             name,
             color,
             note,
+            keywords,
             duration,
         } => {
             let m = p
@@ -6627,15 +6715,41 @@ fn edited(
                 name: name.clone(),
                 color: color.clone(),
                 note: note.clone(),
+                keywords: keywords.clone(),
             };
             json!({ "marker": ops::add_source_marker(p, media, k)? })
         }
         Request::MarkersAdd {
             media: None,
+            clip: Some(clip),
             at,
             name,
             color,
             note,
+            keywords,
+            duration,
+        } => {
+            let at = resolve(p, at, playhead)?;
+            let duration = duration.as_ref().map(|d| length(p, d)).transpose()?;
+            let k = ops::NewMarker {
+                kept: None,
+                at,
+                duration: duration.unwrap_or(1),
+                name: name.clone(),
+                color: color.clone(),
+                note: note.clone(),
+                keywords: keywords.clone(),
+            };
+            json!({ "marker": ops::add_clip_marker(p, clip, k)? })
+        }
+        Request::MarkersAdd {
+            media: None,
+            clip: None,
+            at,
+            name,
+            color,
+            note,
+            keywords,
             duration,
         } => {
             let at = resolve(p, at, playhead)?;
@@ -6647,6 +6761,7 @@ fn edited(
                 name.clone(),
                 color.clone(),
                 note.clone(),
+                keywords.clone(),
             )?;
             json!({ "marker": id })
         }
@@ -6655,9 +6770,26 @@ fn edited(
                 .media
                 .iter()
                 .find(|m| m.markers.iter().any(|k| &k.id == marker));
-            let to = match on_source {
-                Some(m) => media_context(p, m, None).resolve(to)?,
-                None => resolve(p, to, playhead)?,
+            let on_clip = p
+                .tracks
+                .iter()
+                .flat_map(|t| t.every_clip())
+                .find(|c| c.markers.iter().any(|k| &k.id == marker));
+            let to = match (on_source, on_clip) {
+                (Some(m), _) => media_context(p, m, None).resolve(to)?,
+                (None, Some(c)) => {
+                    let tl = resolve(p, to, playhead)?;
+                    if tl < c.start || tl >= c.end() {
+                        return Err(Error::invalid(format!(
+                            "marker at frame {tl} is outside clip {} ({}..{})",
+                            c.id,
+                            c.start,
+                            c.end()
+                        )));
+                    }
+                    c.source_at(tl)
+                }
+                (None, None) => resolve(p, to, playhead)?,
             };
             ops::move_marker(p, marker, to)?;
             Value::Null
@@ -6667,6 +6799,7 @@ fn edited(
             name,
             color,
             note,
+            keywords,
             duration,
         } => {
             let on_source = p
@@ -6684,6 +6817,7 @@ fn edited(
                 name.clone(),
                 color.clone(),
                 note.clone(),
+                keywords.clone(),
                 duration,
             )?;
             Value::Null
@@ -6724,6 +6858,8 @@ fn edited(
             auto_select: None,
             color: None,
             position_lock: None,
+            monitor: None,
+            adc: None,
             ..
         } if track.starts_with('S') => {
             let style = match (style, look) {
@@ -6798,6 +6934,8 @@ fn edited(
             auto_select,
             color,
             position_lock,
+            monitor,
+            adc,
             ..
         } => {
             let voice_isolation = voice_isolation.map(ops::checked_isolation).transpose()?;
@@ -6844,6 +6982,8 @@ fn edited(
                 auto_select: *auto_select,
                 color: color.as_ref().map(|c| (!c.is_empty()).then(|| c.clone())),
                 position_lock: *position_lock,
+                monitor: *monitor,
+                adc: *adc,
             };
             if let Some(o) = outputs {
                 ops::buses::set_outputs(p, track, o)?;
@@ -7179,6 +7319,10 @@ fn edited(
         }
         Request::TrackRemove { track, force } => {
             ops::remove_track(p, track, *force)?;
+            Value::Null
+        }
+        Request::TrackMove { track, to } => {
+            ops::move_track(p, track, to)?;
             Value::Null
         }
         Request::MarkersRemove { marker } => {
@@ -10175,6 +10319,13 @@ fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
                 otio::generators::scale_keys(reference, conv, ratio);
             }
         }
+        for k in &mut c.markers {
+            let shifted = k.at - tc.round() as i64;
+            k.at = if scaled { conv(shifted) } else { shifted }.max(0);
+            if scaled {
+                k.duration = conv(k.duration).max(1);
+            }
+        }
         (c.start, c.duration) = (start, end - start);
     }
     for x in &mut t.transitions {
@@ -10393,25 +10544,6 @@ fn place_imported(
     let mut clips = Vec::new();
     let mut made: HashMap<usize, (String, String)> = HashMap::new();
     let mut links = ops::linked::Relink::new(p);
-    let mut used_markers: HashSet<String> = HashSet::new();
-    if keep_ids {
-        used_markers.extend(p.markers.iter().map(|k| k.id.clone()));
-    }
-    let mut clip_markers = |p: &mut Project, source_in: i64, list: &[otio::ImportedMarker]| {
-        list.iter()
-            .map(|k| crate::model::Marker {
-                id: match &k.id {
-                    Some(id) if keep_ids && used_markers.insert(id.clone()) => id.clone(),
-                    _ => p.alloc_marker_id(),
-                },
-                at: (source_in + k.at).max(0),
-                duration: k.duration,
-                name: k.name.clone(),
-                color: k.color.clone(),
-                note: k.note.clone(),
-            })
-            .collect::<Vec<_>>()
-    };
     for c in &t.clips {
         if c.is_block() {
             let (start, end) = (offset + c.start, offset + c.end());
@@ -10431,6 +10563,21 @@ fn place_imported(
             let id = clip_id(p, &c.id);
             clips.push(id.clone());
             made.insert(c.key, (id.clone(), track_of(&c.track)));
+            let clip_markers = ops::build_markers(
+                p,
+                c.markers
+                    .iter()
+                    .map(|k| ops::NewMarker {
+                        kept: k.id.clone().filter(|_| keep_ids),
+                        at: k.at,
+                        duration: k.duration,
+                        name: k.name.clone(),
+                        color: Some(k.color.clone()),
+                        note: k.note.clone(),
+                        keywords: k.keywords.clone(),
+                    })
+                    .collect(),
+            )?;
             let mut clip = Clip {
                 id,
                 media: String::new(),
@@ -10471,7 +10618,7 @@ fn place_imported(
                 rendered: false,
                 grade_modified: None,
                 sound_channels: c.sound_channels.clone(),
-                markers: clip_markers(p, source_in, &c.markers),
+                markers: clip_markers,
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -10615,6 +10762,21 @@ fn place_imported(
         let own = picture.as_ref().and_then(|x| x.grade.as_ref());
         let versions =
             (c.versions.clone()).map(|v| ops::grade_versions::imported(p, &m.id, v, own));
+        let clip_markers = ops::build_markers(
+            p,
+            c.markers
+                .iter()
+                .map(|k| ops::NewMarker {
+                    kept: k.id.clone().filter(|_| keep_ids),
+                    at: k.at,
+                    duration: k.duration,
+                    name: k.name.clone(),
+                    color: Some(k.color.clone()),
+                    note: k.note.clone(),
+                    keywords: k.keywords.clone(),
+                })
+                .collect(),
+        )?;
         let clip = Clip {
             id,
             media: m.id.clone(),
@@ -10646,7 +10808,7 @@ fn place_imported(
             rendered: false,
             grade_modified: None,
             sound_channels: Vec::new(),
-            markers: clip_markers(p, source_in, &c.markers),
+            markers: clip_markers,
         };
         put_imported(p, &track_of(&c.track), c.layer, clip);
         placed.insert(track_of(&c.track));
@@ -10728,6 +10890,7 @@ fn place_imported(
             name: k.name.clone(),
             color: Some(k.color.clone()),
             note: k.note.clone(),
+            keywords: k.keywords.clone(),
         })
         .collect();
     let markers = ops::add_markers(p, markers)?;
@@ -11530,6 +11693,8 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.pan_on = s.pan_on;
                 track.automation = s.automation.clone();
                 track.automation_armed = s.automation_armed;
+                track.monitor = s.monitor;
+                track.adc = s.adc;
             }
         }
         let buses = p.buses().into_owned();
@@ -14640,6 +14805,10 @@ pub fn query(
                         v["trim_db"] = json!(t.trim_db);
                         v["polarity"] = json!(t.polarity);
                         v["automation_armed"] = json!(t.automation_armed);
+                        v["monitor"] = json!(t.monitor);
+                        v["adc"] = json!(t.adc);
+                        v["adc_latency"] =
+                            json!(ops::track_latency_samples(t, p.flat_settings().sample_rate));
                         if p.compound_path.is_empty() {
                             v["outputs"] = json!(t.outputs);
                             v["sends"] = json!(t.sends);
@@ -15032,9 +15201,21 @@ pub fn query(
             tracks,
             out,
             columns,
+            layout,
             overwrite,
         } => {
             ops::index::check(p, filter, tracks)?;
+            if layout.is_some() && !columns.is_empty() {
+                return Err(Error::usage("give columns or layout, not both"));
+            }
+            let layout_cols = match layout {
+                Some(name) => Some(
+                    env.index_layout(name)
+                        .ok_or_else(|| Error::not_found(format!("no column layout {name:?}")))?
+                        .columns,
+                ),
+                None => None,
+            };
             let rows = ops::index::rows(p, filter, tracks, &|m| env.present(m));
             if let Some(out) = out {
                 let sep = ops::index::separator(out)?;
@@ -15044,9 +15225,10 @@ pub fn query(
                         out.display()
                     )));
                 }
-                let columns = match columns.is_empty() {
-                    true => ops::index::IndexColumn::ALL.to_vec(),
-                    false => columns.clone(),
+                let columns = match (layout_cols, columns.is_empty()) {
+                    (Some(cols), _) => cols,
+                    (None, true) => ops::index::IndexColumn::ALL.to_vec(),
+                    (None, false) => columns.clone(),
                 };
                 if !dry_run {
                     env.write_file(out, ops::index::text(&rows, &columns, sep).as_bytes())?;
@@ -15054,23 +15236,87 @@ pub fn query(
             }
             json!({ "rows": rows })
         }
-        Request::MarkersList { media: None } => json!(
-            p.markers
+        Request::MarkersList {
+            media: Some(_),
+            clip: Some(_),
+            ..
+        } => return Err(Error::usage("give media or clip, not both")),
+        Request::MarkersList {
+            media: None,
+            clip: None,
+            all: true,
+            color,
+        } => {
+            if let Some(c) = color {
+                ops::check_marker_color(c)?;
+            }
+            json!(ops::index::marker_rows(p, color.as_deref(), true))
+        }
+        Request::MarkersList {
+            media: None,
+            clip: Some(clip_id),
+            color,
+            ..
+        } => {
+            if let Some(c) = color {
+                ops::check_marker_color(c)?;
+            }
+            let c = p
+                .tracks
                 .iter()
-                .map(|k| {
+                .flat_map(|t| t.every_clip())
+                .find(|c| c.id == *clip_id)
+                .ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
+            let rows: Vec<Value> = ops::index::clip_marker_instances(p, c)
+                .into_iter()
+                .filter(|(k, _, _, _)| color.as_deref().is_none_or(|want| k.color == want))
+                .map(|(k, tl_at, tl_dur, _)| {
                     let mut v = serde_json::to_value(k).unwrap_or_default();
-                    v["at_tc"] = json!(tc(k.at));
+                    v["at_tc"] = json!(tc(tl_at));
+                    v["timeline_at"] = json!(tl_at);
+                    v["timeline_duration"] = json!(tl_dur);
                     v
                 })
-                .collect::<Vec<_>>()
-        ),
-        Request::MarkersList { media: Some(media) } => {
+                .collect();
+            json!(rows)
+        }
+        Request::MarkersList {
+            media: None,
+            clip: None,
+            all: false,
+            color,
+        } => {
+            if let Some(c) = color {
+                ops::check_marker_color(c)?;
+            }
+            json!(
+                p.markers
+                    .iter()
+                    .filter(|k| color.as_deref().is_none_or(|want| k.color == want))
+                    .map(|k| {
+                        let mut v = serde_json::to_value(k).unwrap_or_default();
+                        v["at_tc"] = json!(tc(k.at));
+                        v
+                    })
+                    .collect::<Vec<_>>()
+            )
+        }
+        Request::MarkersList {
+            media: Some(media),
+            clip: None,
+            color,
+            ..
+        } => {
+            if let Some(c) = color {
+                ops::check_marker_color(c)?;
+            }
             let m = p
                 .pooled(media)
                 .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
             json!(
                 m.markers
                     .iter()
+                    .filter(|k| color.as_deref().is_none_or(|want| k.color == want))
                     .map(|k| {
                         let mut v = serde_json::to_value(k).unwrap_or_default();
                         v["at_tc"] = json!(p.clip_timecode(m, k.at));
@@ -15078,6 +15324,40 @@ pub fn query(
                     })
                     .collect::<Vec<_>>()
             )
+        }
+        Request::MarkersExport {
+            out,
+            color,
+            clips,
+            overwrite,
+        } => {
+            let ext = out
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase);
+            if ext.as_deref() != Some("pdf") {
+                return Err(Error::usage(format!(
+                    "{}: the Markers Report goes to a .pdf file",
+                    out.display()
+                )));
+            }
+            if let Some(c) = color {
+                ops::check_marker_color(c)?;
+            }
+            if !overwrite && env.exists(out) {
+                return Err(Error::invalid(format!(
+                    "{} exists; pass overwrite to replace it",
+                    out.display()
+                )));
+            }
+            let rows = ops::index::marker_rows(p, color.as_deref(), *clips);
+            if !dry_run {
+                let thumbs = env.marker_thumbs(p, &rows);
+                let project_name = env.project_title().unwrap_or_else(|| "Untitled".into());
+                let pdf = ops::markers_pdf::render(p, &project_name, &rows, &thumbs, now_ms());
+                env.write_file(out, &pdf)?;
+            }
+            json!({ "out": out, "markers": rows.len() })
         }
         Request::MarksGet { media } => {
             let mark = |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": tc(f) }));
@@ -15119,25 +15399,43 @@ pub fn query(
             "undo": history.undo.iter().rev().collect::<Vec<_>>(),
             "redo": history.redo.iter().rev().collect::<Vec<_>>(),
         }),
-        Request::EditCopy { clips, range, cues } => match (clips, range, cues) {
-            (Some(clips), None, None) => {
-                let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-                let copied = ops::copy_clips(p, &ids)?;
-                let compounds = ops::compound::copied_compounds(p, &copied);
-                copied_json(p, copied, compounds)
+        Request::EditCopy {
+            clips,
+            range,
+            cues,
+            timeline,
+        } => {
+            let owned;
+            let src = match timeline {
+                Some(q) => {
+                    let mut view = p.clone();
+                    ops::timelines::open(&mut view, q)?;
+                    owned = view;
+                    &owned
+                }
+                None => p,
+            };
+            let at = if timeline.is_some() { None } else { playhead };
+            match (clips, range, cues) {
+                (Some(clips), None, None) => {
+                    let ids = resolve_clips(src, &clips.to_vec(), at)?;
+                    let copied = ops::copy_clips(src, &ids)?;
+                    let compounds = ops::compound::copied_compounds(src, &copied);
+                    copied_json(src, copied, compounds)
+                }
+                (None, Some(range), None) => {
+                    let (a, b) = ctx(src, at).range(range)?;
+                    let copied = ops::copy_range(src, a, b)?;
+                    let compounds = ops::compound::copied_compounds(src, &copied);
+                    copied_json(src, copied, compounds)
+                }
+                (None, None, Some(cues)) => {
+                    let ids = resolve_cues(src, &cues.to_vec(), at)?;
+                    json!({ "cues": ops::subtitles::copy_cues(src, &ids)?, "fps": src.fps() })
+                }
+                _ => return Err(Error::usage("give `clips`, `range` or `cues`")),
             }
-            (None, Some(range), None) => {
-                let (a, b) = ctx(p, playhead).range(range)?;
-                let copied = ops::copy_range(p, a, b)?;
-                let compounds = ops::compound::copied_compounds(p, &copied);
-                copied_json(p, copied, compounds)
-            }
-            (None, None, Some(cues)) => {
-                let ids = resolve_cues(p, &cues.to_vec(), playhead)?;
-                json!({ "cues": ops::subtitles::copy_cues(p, &ids)?, "fps": p.fps() })
-            }
-            _ => return Err(Error::usage("give `clips`, `range` or `cues`")),
-        },
+        }
         live if live.is_live() => {
             return Err(Error::no_instance(format!(
                 "{} controls a running vidcut GUI; open the project with `vidcut -p FILE` \
@@ -16861,6 +17159,7 @@ mod tests {
             name: "a".into(),
             color: "blue".into(),
             note: String::new(),
+            keywords: Vec::new(),
         };
         let change = moved_only(&mut marker(10), &mut marker(25), |k| &mut k.at, "at");
         assert_eq!(
@@ -16920,6 +17219,7 @@ mod tests {
             name: "m".into(),
             color: "blue".into(),
             note: String::new(),
+            keywords: Vec::new(),
         });
         edited.next_id.marker += 1;
         edited.stills[0].label = "warm".into();
@@ -17022,5 +17322,138 @@ mod tests {
             err.message,
             "the project frame rate can only change while the project has no timelines"
         );
+    }
+
+    #[test]
+    fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
+        use crate::request::Envelope;
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let t1 = f.editor.project().open_id().unwrap().to_string();
+        let make = Envelope::from_json(json!({
+            "method": "timeline.new",
+            "params": { "name": "Source" }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(make, &f.env, None).unwrap();
+        let t2 = f.editor.project().open_id().unwrap().to_string();
+        let c = f.append("m1", 0, 30);
+        let back = Envelope::from_json(json!({
+            "method": "timeline.open",
+            "params": { "timeline": t1 }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(back, &f.env, None).unwrap();
+
+        let copy = Envelope::from_json(json!({
+            "method": "edit.copy",
+            "params": { "clips": [c], "timeline": t2 }
+        }))
+        .unwrap();
+        let copied = f.editor.apply(copy, &f.env, None).unwrap();
+        assert_eq!(copied.result["clips"].as_array().unwrap().len(), 2);
+        assert_eq!(f.editor.project().open_id(), Some(t1.as_str()));
+    }
+
+    #[test]
+    fn media_marks_on_timeline_undo_and_sync_nested() {
+        use crate::request::Envelope;
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let t1 = f.editor.project().open_id().unwrap().to_string();
+        let make = Envelope::from_json(json!({
+            "method": "timeline.new",
+            "params": { "name": "Source" }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(make, &f.env, None).unwrap();
+        let t2 = f.editor.project().open_id().unwrap().to_string();
+        let _ = f.append("m1", 0, 60);
+        let back = Envelope::from_json(json!({
+            "method": "timeline.open",
+            "params": { "timeline": t1 }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(back, &f.env, None).unwrap();
+
+        let set = Envelope::from_json(json!({
+            "method": "media.marks.set",
+            "params": { "timeline": t2, "in": "10f", "out": "40f" }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(set, &f.env, None).unwrap();
+        let p = f.editor.project();
+        let k = p.compound(&t2).unwrap();
+        assert_eq!(crate::ops::nested::span(p, k), (10, 40));
+
+        let undo = Envelope::from_json(json!({ "method": "history.undo", "params": {} })).unwrap();
+        let _ = f.editor.apply(undo, &f.env, None).unwrap();
+        let p = f.editor.project();
+        let k = p.compound(&t2).unwrap();
+        assert_eq!(crate::ops::nested::span(p, k), (0, 60));
+
+        let redo = Envelope::from_json(json!({ "method": "history.redo", "params": {} })).unwrap();
+        let _ = f.editor.apply(redo, &f.env, None).unwrap();
+        let p = f.editor.project();
+        let k = p.compound(&t2).unwrap();
+        assert_eq!(crate::ops::nested::span(p, k), (10, 40));
+
+        let clear = Envelope::from_json(json!({
+            "method": "media.marks.clear",
+            "params": { "timeline": t2 }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(clear, &f.env, None).unwrap();
+        let p = f.editor.project();
+        let k = p.compound(&t2).unwrap();
+        assert_eq!(crate::ops::nested::span(p, k), (0, 60));
+    }
+
+    #[test]
+    fn edit_paste_exact_tracks_ignores_auto_select_off() {
+        use crate::request::Envelope;
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(10.0, true)]);
+        let c = f.append("m1", 0, 30);
+        let add = Envelope::from_json(json!({
+            "method": "track.add",
+            "params": { "kind": "video" }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(add, &f.env, None).unwrap();
+        let off = Envelope::from_json(json!({
+            "method": "track.set",
+            "params": { "track": "V2", "auto_select": false }
+        }))
+        .unwrap();
+        let _ = f.editor.apply(off, &f.env, None).unwrap();
+
+        let copy = Envelope::from_json(json!({
+            "method": "edit.copy",
+            "params": { "clips": [c] }
+        }))
+        .unwrap();
+        let mut clips = f.editor.apply(copy, &f.env, None).unwrap().result["clips"].clone();
+        clips[0]["track"] = json!("V2");
+        let paste = Envelope::from_json(json!({
+            "method": "edit.paste",
+            "params": {
+                "clips": [clips[0].clone()],
+                "at": "40f",
+                "insert": false,
+                "exact_tracks": true
+            }
+        }))
+        .unwrap();
+        let pasted = f.editor.apply(paste, &f.env, None).unwrap();
+        let id = pasted.result["clips"][0].as_str().unwrap();
+        let (ti, _) = f.editor.project().find_clip(id).unwrap();
+        assert_eq!(f.editor.project().tracks[ti].id, "V2");
     }
 }

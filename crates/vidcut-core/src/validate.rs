@@ -36,7 +36,9 @@ fn sound_on_video(t: &Track, v: &mut Vec<String>) {
         || !t.sends.is_empty()
         || t.vca.is_some()
         || !t.automation.is_empty()
-        || t.automation_armed;
+        || t.automation_armed
+        || t.monitor
+        || !t.adc;
     if set {
         v.push(format!("video track {} has a sound setting", t.id));
     }
@@ -281,6 +283,11 @@ pub fn violations(p: &Project) -> Vec<String> {
                 if !ids.insert(c.id.as_str()) {
                     v.push(format!("duplicate id {}", c.id));
                 }
+                for k in &c.markers {
+                    if !ids.insert(k.id.as_str()) {
+                        v.push(format!("duplicate id {}", k.id));
+                    }
+                }
                 if c.duration < 1 || c.start < 0 {
                     v.push(format!(
                         "{}: {}..{} on a layer of {}",
@@ -306,6 +313,11 @@ pub fn violations(p: &Project) -> Vec<String> {
         for c in &t.clips {
             if !ids.insert(c.id.as_str()) {
                 v.push(format!("duplicate id {}", c.id));
+            }
+            for k in &c.markers {
+                if !ids.insert(k.id.as_str()) {
+                    v.push(format!("duplicate id {}", k.id));
+                }
             }
             if c.duration < 1 {
                 v.push(format!("{}: duration {} < 1", c.id, c.duration));
@@ -875,7 +887,14 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
         if let Some(why) = crate::ops::vcas::problem(&t.vcas, &buses) {
             v.push(format!("timeline {}: {why}", t.id));
         }
-        if let Some(why) = crate::ops::buses::monitor_problem(&buses, t.monitor.as_deref()) {
+        let tl_tracks = if p.checked_out_timeline() == Some(t.id.as_str()) {
+            &p.tracks
+        } else {
+            &t.tracks
+        };
+        if let Some(why) =
+            crate::ops::buses::monitor_problem(&buses, tl_tracks, t.monitor.as_deref())
+        {
             v.push(format!("timeline {}: {why}", t.id));
         }
         if let Some(Err(e)) = t.grade.as_ref().map(crate::ops::grade::checked) {

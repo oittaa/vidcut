@@ -251,9 +251,9 @@ impl Browser {
 
 #[derive(Default)]
 pub struct Thumbs {
-    drawn_for: (u32, u32),
     project: Option<Arc<Project>>,
-    kept: Lru<Title, TextureHandle, KEPT>,
+    shown_key: String,
+    kept: Lru<(Title, u32, u32), TextureHandle, KEPT>,
     shown: Arc<HashMap<String, TextureId>>,
 }
 
@@ -263,25 +263,31 @@ impl Thumbs {
         ctx: &egui::Context,
         p: &Arc<Project>,
     ) -> Arc<HashMap<String, TextureId>> {
+        let key = p.sheet_key().unwrap_or_default();
+        self.prepare_view(ctx, &key, p, p)
+    }
+
+    pub fn prepare_view(
+        &mut self,
+        ctx: &egui::Context,
+        key: &str,
+        p: &Project,
+        base: &Arc<Project>,
+    ) -> Arc<HashMap<String, TextureId>> {
+        if self.shown_key == key && self.project.as_ref().is_some_and(|q| Arc::ptr_eq(q, base)) {
+            return self.shown.clone();
+        }
         let h = THUMB_HEIGHT;
         let w = ((f64::from(h) * f64::from(p.width()) / f64::from(p.height().max(1))).round()
             as u32)
             .max(1);
-        let drawn_for = (w, p.height());
-        if self.drawn_for == drawn_for && self.project.as_ref().is_some_and(|q| Arc::ptr_eq(q, p)) {
-            return self.shown.clone();
-        }
-        if self.drawn_for != drawn_for {
-            self.drawn_for = drawn_for;
-            self.kept.clear();
-        }
-        let shown = Arc::make_mut(&mut self.shown);
-        shown.clear();
+        let mut shown = HashMap::new();
         for c in p.tracks.iter().flat_map(|t| &t.clips) {
             let Some(t) = &c.title else {
                 continue;
             };
-            let id = match self.kept.get(t) {
+            let cache_key = (t.clone(), w, p.height());
+            let id = match self.kept.get(&cache_key) {
                 Some(texture) => texture.id(),
                 None => {
                     let sprite = vidcut_av::burn::title(t, w, h, p.height())
@@ -297,14 +303,17 @@ impl Thumbs {
                             TextureOptions::LINEAR
                         });
                     let id = texture.id();
-                    self.kept.insert(t.clone(), texture);
+                    self.kept.insert(cache_key, texture);
                     id
                 }
             };
             shown.insert(c.id.clone(), id);
         }
-        self.project = Some(p.clone());
-        self.shown.clone()
+        let shown = Arc::new(shown);
+        self.project = Some(base.clone());
+        self.shown_key = key.to_string();
+        self.shown = shown.clone();
+        shown
     }
 }
 

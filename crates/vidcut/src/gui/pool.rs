@@ -381,6 +381,21 @@ fn tile_key(
     Some((key, width))
 }
 
+pub(super) fn tile_picture(
+    t: &super::tiles::Tiles,
+    ctx: &egui::Context,
+    p: &Project,
+    m: &Media,
+    frame: i64,
+    px: f32,
+    within: i64,
+) -> Option<egui::TextureId> {
+    let (key, width) = tile_key(ctx, m, frame, px)?;
+    t.want(&key, || t.job(p, m, &key, width))
+        .or_else(|| t.nearest(&m.id, key.height, frame, within))
+        .or_else(|| t.nearest_any_height(&m.id, frame))
+}
+
 fn poster_frame(frames: i64) -> i64 {
     frames / POSTER_PART
 }
@@ -1687,11 +1702,15 @@ impl Workspace {
         px: f32,
         within: i64,
     ) -> Option<egui::TextureId> {
-        let (p, t) = (self.project()?, self.tiles.as_ref()?);
-        let (key, width) = tile_key(ctx, m, frame, px)?;
-        t.want(&key, || t.job(p, m, &key, width))
-            .or_else(|| t.nearest(&m.id, key.height, frame, within))
-            .or_else(|| t.nearest_any_height(&m.id, frame))
+        tile_picture(
+            self.tiles.as_ref()?,
+            ctx,
+            self.project()?,
+            m,
+            frame,
+            px,
+            within,
+        )
     }
 
     fn pool_ahead(&self, ctx: &egui::Context, m: &Media, frame: i64, px: f32) {
@@ -2655,6 +2674,24 @@ impl Workspace {
                         let (a, b) = compound::host_span(p, k, compound::marked(p, k));
                         (k.name.clone(), b - a)
                     });
+                    let (name, len) = shown.unwrap_or_default();
+                    format!("Source: {} ({} long)", elide(&name, 30), self.src_tc(len))
+                }
+                None if sources[0]["timeline"].is_string() => {
+                    let shown =
+                        self.project()
+                            .zip(self.snap.open_source_timeline())
+                            .map(|(p, t)| {
+                                let len = p
+                                    .compound(&t.id)
+                                    .map(|k| {
+                                        let (a, b) = vidcut_core::ops::nested::span(p, k);
+                                        let (a, b) = compound::host_span(p, k, (a, b));
+                                        (b - a).max(0)
+                                    })
+                                    .unwrap_or(0);
+                                (t.name.clone(), len)
+                            });
                     let (name, len) = shown.unwrap_or_default();
                     format!("Source: {} ({} long)", elide(&name, 30), self.src_tc(len))
                 }
