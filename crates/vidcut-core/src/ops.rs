@@ -1780,13 +1780,25 @@ pub fn cut_ranges(p: &mut Project, spans: &[(i64, i64)], lift: bool) -> Result<V
 }
 
 pub fn delete_range(p: &mut Project, a: i64, b: i64, ripple: bool) -> Result<()> {
+    delete_range_on(p, a, b, ripple, false)
+}
+
+pub fn delete_range_on(
+    p: &mut Project,
+    a: i64,
+    b: i64,
+    ripple: bool,
+    auto_select: bool,
+) -> Result<()> {
     if a >= b {
         return Err(Error::usage(format!("empty range {a}..{b}")));
     }
     if p.tracks.iter().all(|t| t.locked) {
         unlocked(p, main_index(p))?;
     }
-    take_out(p, a, b, ripple, |_| true)
+    take_out(p, a, b, ripple, |t| {
+        !auto_select || t.auto_select || (ripple && t.sync_lock)
+    })
 }
 
 fn take_out(
@@ -3605,6 +3617,12 @@ pub fn usual_track_color(kind: TrackKind) -> &'static str {
     }
 }
 
+pub const USUAL_BUS_COLOR: &str = "orange";
+
+pub fn bus_color(b: &crate::model::Bus) -> &str {
+    b.color.as_deref().unwrap_or(USUAL_BUS_COLOR)
+}
+
 fn check_track_color(color: &str) -> Result<()> {
     if track_colors().iter().any(|(c, _)| *c == color) {
         return Ok(());
@@ -4557,13 +4575,17 @@ pub fn copy_clips(p: &Project, ids: &[String]) -> Result<Vec<TrackClip>> {
 }
 
 pub fn copy_range(p: &Project, a: i64, b: i64) -> Result<Vec<TrackClip>> {
+    copy_range_on(p, a, b, false)
+}
+
+pub fn copy_range_on(p: &Project, a: i64, b: i64, auto_select: bool) -> Result<Vec<TrackClip>> {
     if a >= b {
         return Err(Error::usage(format!("empty range {a}..{b}")));
     }
     let mut q = p.clone();
     let mut out = Vec::new();
     for ti in 0..q.tracks.len() {
-        if q.tracks[ti].locked {
+        if q.tracks[ti].locked || (auto_select && !q.tracks[ti].auto_select) {
             continue;
         }
         split_at(&mut q, ti, a);

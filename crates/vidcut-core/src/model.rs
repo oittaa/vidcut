@@ -3252,6 +3252,10 @@ pub struct Bus {
     /// out when the bus has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamics: Option<TrackDynamics>,
+    /// The color of the bus: one of the track colors, such as `teal`. Left
+    /// out for the usual bus color (`orange`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 pub const OUTPUTS_MOST: usize = 10;
@@ -3277,6 +3281,7 @@ impl Bus {
             effects_in: true,
             effects_order: EffectsOrder::FxDyEq,
             dynamics: None,
+            color: None,
         }
     }
 
@@ -9413,9 +9418,10 @@ pub enum GradeTool {
     /// input. Its RGB output gives the colors of the file. Its key outputs
     /// give the alpha (`output` 0), red (1), green (2) and blue (3) of the
     /// file. The picture fits into the frame, in the middle, and each
-    /// output is 0 outside the picture. On a clip frame, the matte shows
-    /// the source frame of the clip, counted from the first frame of its
-    /// file, modulo the frames of the matte. Only a clip grade has it.
+    /// output is 0 outside the picture. On a clip frame, the matte frame
+    /// follows its timing (`Offset`, `Loop` and `Freeze`) from the source
+    /// frame of the clip, counted from the first frame of its file. Only
+    /// a clip grade has it.
     Matte(MatteNode),
     /// A compound node holding a self-contained node graph. Its input feeds
     /// the inner graph's source and its output gives the inner graph's output.
@@ -9425,8 +9431,155 @@ pub enum GradeTool {
     },
 }
 
-/// The file of a matte node and how its alpha goes out.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// Frame timing of a matte node. Each field is left out at its usual value.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+pub struct MatteTiming {
+    /// Whole frames added to the clip source frame, or the held frame when
+    /// `freeze` is on. Usual: 0.
+    #[serde(default, skip_serializing_if = "MatteTiming::is_zero")]
+    pub offset: i64,
+    /// Wrap frames outside the matte length modulo its frame count. Off,
+    /// frames outside the matte give 0 on every output. Usual: on.
+    #[serde(
+        rename = "loop",
+        default = "MatteTiming::loops",
+        skip_serializing_if = "Clone::clone"
+    )]
+    pub loop_matte: bool,
+    /// Hold the frame at `offset` on every frame of the clip. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub freeze: bool,
+}
+
+impl Default for MatteTiming {
+    fn default() -> Self {
+        Self {
+            offset: 0,
+            loop_matte: true,
+            freeze: false,
+        }
+    }
+}
+
+impl MatteTiming {
+    fn is_zero(v: &i64) -> bool {
+        *v == 0
+    }
+
+    fn loops() -> bool {
+        true
+    }
+
+    pub fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn frame_at(&self, source: i64, frames: i64) -> Option<i64> {
+        let frames = frames.max(1);
+        let raw = match self.freeze {
+            true => self.offset,
+            false => source.saturating_add(self.offset),
+        };
+        match self.loop_matte {
+            true => Some(raw.rem_euclid(frames)),
+            false => (0..frames).contains(&raw).then_some(raw),
+        }
+    }
+}
+
+/// Transform of an unlocked matte node. Each field is left out at its usual value.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MatteTransform {
+    /// Horizontal shift in 1/4096 of the frame width; positive moves right.
+    /// Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pan: f64,
+    /// Vertical shift in 1/4096 of the frame height; positive moves up.
+    /// Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tilt: f64,
+    /// Uniform scale about the middle of the frame, from 0.25 to 4. Usual: 1.
+    #[serde(
+        default = "MatteTransform::unit",
+        skip_serializing_if = "MatteTransform::is_unit"
+    )]
+    pub zoom: f64,
+    /// Degrees the matte turns clockwise about the middle of the frame.
+    /// Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotate: f64,
+    /// Horizontal scale about the middle of the frame, from 0.25 to 4.
+    /// Usual: 1.
+    #[serde(
+        default = "MatteTransform::unit",
+        skip_serializing_if = "MatteTransform::is_unit"
+    )]
+    pub width: f64,
+    /// Vertical scale about the middle of the frame, from 0.25 to 4.
+    /// Usual: 1.
+    #[serde(
+        default = "MatteTransform::unit",
+        skip_serializing_if = "MatteTransform::is_unit"
+    )]
+    pub height: f64,
+    /// Mirror the matte left to right. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip_horizontal: bool,
+    /// Turn the matte upside down. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip_vertical: bool,
+}
+
+impl Default for MatteTransform {
+    fn default() -> Self {
+        Self {
+            pan: 0.0,
+            tilt: 0.0,
+            zoom: 1.0,
+            rotate: 0.0,
+            width: 1.0,
+            height: 1.0,
+            flip_horizontal: false,
+            flip_vertical: false,
+        }
+    }
+}
+
+impl MatteTransform {
+    pub const PAN_UNIT: f64 = 4096.0;
+    pub const SCALE: (f64, f64) = Sizing::SCALE;
+    pub const REACH: f64 = Sizing::REACH * Self::PAN_UNIT;
+
+    fn unit() -> f64 {
+        1.0
+    }
+
+    fn is_unit(v: &f64) -> bool {
+        *v == 1.0
+    }
+
+    pub fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn as_sizing(&self) -> Sizing {
+        Sizing {
+            pan: self.pan / Self::PAN_UNIT,
+            tilt: self.tilt / Self::PAN_UNIT,
+            zoom: self.zoom,
+            rotate: self.rotate,
+            width: self.width,
+            height: self.height,
+            flip_horizontal: self.flip_horizontal,
+            flip_vertical: self.flip_vertical,
+        }
+    }
+}
+
+/// The file of a matte node, how its alpha goes out, and its Key palette settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MatteNode {
     /// The pool item of the file: the clip's own item, a clip matte of it,
     /// or a timeline matte. While the item is out of the pool, each output
@@ -9435,6 +9588,39 @@ pub struct MatteNode {
     /// The alpha output gives the Rec. 709 luma of the colors. Off, it
     /// gives the alpha of the file, or 1 for a file with no alpha.
     pub lum: bool,
+    /// On, the matte follows the clip's Edit transform and ignores
+    /// `transform`. Off, the matte ignores the Edit transform and applies
+    /// `transform`. Left out at its usual value (on).
+    #[serde(default = "MatteNode::locked", skip_serializing_if = "Clone::clone")]
+    pub lock: bool,
+    /// Frame timing of the matte (`offset`, `loop`, `freeze`). Left out at
+    /// its usual value.
+    #[serde(default, skip_serializing_if = "MatteTiming::is_usual")]
+    pub timing: MatteTiming,
+    /// Transform applied when `lock` is off. Kept while `lock` is on. Left
+    /// out at its usual value.
+    #[serde(default, skip_serializing_if = "MatteTransform::is_usual")]
+    pub transform: MatteTransform,
+}
+
+impl MatteNode {
+    fn locked() -> bool {
+        true
+    }
+
+    pub fn new(media: String, lum: bool) -> Self {
+        Self {
+            media,
+            lum,
+            lock: true,
+            timing: MatteTiming::default(),
+            transform: MatteTransform::default(),
+        }
+    }
+
+    pub fn active_transform(&self) -> Option<MatteTransform> {
+        (!self.lock).then_some(self.transform)
+    }
 }
 
 impl GradeTool {

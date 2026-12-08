@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use vidcut_core::model::{Bus, BusSend, FIRST_BUS, OUTPUTS_MOST, Project, SENDS_MOST, Track};
 
 use super::dialog;
+use super::theme;
 use super::workspace::{Workspace, dim};
 
 const WIDTH: f32 = 540.0;
@@ -279,7 +280,18 @@ impl Workspace {
                         .show(ui, |ui| {
                             for b in &buses {
                                 let id = b.id();
-                                ui.label(format!("{id} {}", b.name));
+                                ui.horizontal(|ui| {
+                                    let shown = vidcut_core::ops::bus_color(b);
+                                    let rgb =
+                                        theme::clip_color(shown).unwrap_or(theme::colors().accent);
+                                    let (dot, _) = ui.allocate_exact_size(
+                                        vec2(10.0, 10.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter()
+                                        .rect_filled(dot, egui::CornerRadius::same(2), rgb);
+                                    ui.label(format!("{id} {}", b.name));
+                                });
                                 let out_on = d.bus == id && d.mode == AssignMode::Out;
                                 if ui.selectable_label(out_on, "Out").clicked() {
                                     d.bus = id.clone();
@@ -494,8 +506,9 @@ mod tests {
             p.tracks.push(Track::new("A1", TrackKind::Audio));
         }
         p.tracks.push(Track::new("A2", TrackKind::Audio));
-        vidcut_core::ops::buses::add(&mut p, Some(TrackFormat::Stereo), Some("Music")).unwrap();
-        vidcut_core::ops::buses::add(&mut p, Some(TrackFormat::Mono), Some("FX")).unwrap();
+        vidcut_core::ops::buses::add(&mut p, Some(TrackFormat::Stereo), Some("Music"), None)
+            .unwrap();
+        vidcut_core::ops::buses::add(&mut p, Some(TrackFormat::Mono), Some("FX"), None).unwrap();
         p
     }
 

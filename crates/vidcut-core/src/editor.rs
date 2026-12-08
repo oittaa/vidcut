@@ -6559,6 +6559,7 @@ fn edited(
             cues,
             lift,
             across,
+            auto_select,
         } => match (clips, range, cues) {
             (Some(clips), None, None) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
@@ -6578,10 +6579,19 @@ fn edited(
             }
             (None, Some(range), None) => {
                 let (a, b) = ctx(p, playhead).range(range)?;
-                let copied = ops::copy_range(p, a, b)?;
+                let copied = ops::copy_range_on(p, a, b, *auto_select)?;
                 let compounds = ops::compound::copied_compounds(p, &copied);
-                ops::delete_range(p, a, b, false)?;
-                copied_json(p, copied, compounds)
+                let held = *across && !*lift && ops::position_held(p);
+                let ripple = *across && !*lift && !held;
+                ops::delete_range_on(p, a, b, ripple, *auto_select)?;
+                let mut out = copied_json(p, copied, compounds);
+                if *across
+                    && !*lift
+                    && let Some(to) = deleted_playhead(playhead, &[(a, b)], held).get("playhead")
+                {
+                    out["playhead"] = to.clone();
+                }
+                out
             }
             (None, None, Some(cues)) => {
                 let ids = resolve_cues(p, &cues.to_vec(), playhead)?;
@@ -6991,8 +7001,12 @@ fn edited(
             ops::set_track(p, track, &props)?;
             Value::Null
         }
-        Request::BusAdd { format, name } => {
-            json!({ "bus": ops::buses::add(p, *format, name.as_deref())? })
+        Request::BusAdd {
+            format,
+            name,
+            color,
+        } => {
+            json!({ "bus": ops::buses::add(p, *format, name.as_deref(), color.as_deref())? })
         }
         Request::BusSet {
             bus,
@@ -7006,6 +7020,7 @@ fn edited(
             effects_order,
             inserts,
             dynamics,
+            color,
         } => {
             let props = ops::buses::BusProps {
                 name: name.clone(),
@@ -7018,6 +7033,7 @@ fn edited(
                 effects_order: *effects_order,
                 inserts: inserts.clone(),
                 dynamics: dynamics.clone(),
+                color: color.as_ref().map(|c| (!c.is_empty()).then(|| c.clone())),
             };
             ops::buses::set(p, bus, &props)?;
             Value::Null
@@ -15410,6 +15426,7 @@ pub fn query(
             range,
             cues,
             timeline,
+            auto_select,
         } => {
             let owned;
             let src = match timeline {
@@ -15431,7 +15448,7 @@ pub fn query(
                 }
                 (None, Some(range), None) => {
                     let (a, b) = ctx(src, at).range(range)?;
-                    let copied = ops::copy_range(src, a, b)?;
+                    let copied = ops::copy_range_on(src, a, b, *auto_select)?;
                     let compounds = ops::compound::copied_compounds(src, &copied);
                     copied_json(src, copied, compounds)
                 }
@@ -17461,6 +17478,155 @@ mod tests {
         let id = pasted.result["clips"][0].as_str().unwrap();
         let (ti, _) = f.editor.project().find_clip(id).unwrap();
         assert_eq!(f.editor.project().tracks[ti].id, "V2");
+    }
+
+    #[test]
+    fn edit_copy_and_cut_range_respect_auto_select_and_across() {
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(10.0, false)]);
+        f.append("m1", 0, 60);
+        f.ok(json!({ "method": "track.add", "params": { "kind": "video" } }));
+        f.ok(json!({
+            "method": "edit.overwrite",
+            "params": { "media": "m1", "range": "0f..60f", "at": "0f", "track": "V2" }
+        }));
+        f.ok(json!({
+            "method": "track.set",
+            "params": { "track": "V2", "auto_select": false, "sync_lock": false }
+        }));
+        let copied = f.ok(json!({
+            "method": "edit.copy",
+            "params": { "range": "10f..30f", "auto_select": true }
+        }));
+        let clips = copied.result["clips"].as_array().unwrap();
+        assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0]["track"], "V1");
+        assert_eq!(clips[0]["duration"], 20);
+        let cut = f.ok(json!({
+            "method": "edit.cut",
+            "params": { "range": "10f..30f", "auto_select": true, "across": true }
+        }));
+        assert_eq!(cut.result["clips"].as_array().unwrap().len(), 1);
+        let p = f.editor.project();
+        let v1_end = p.track("V1").unwrap().clips.iter().map(|c| c.end()).max();
+        let v2_end = p.track("V2").unwrap().clips.iter().map(|c| c.end()).max();
+        assert_eq!((v1_end, v2_end), (Some(40), Some(60)));
+    }
+
+    #[test]
+    fn edit_cut_range_lifts_only_auto_select_tracks() {
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(10.0, false)]);
+        f.append("m1", 0, 60);
+        f.ok(json!({ "method": "track.add", "params": { "kind": "video" } }));
+        f.ok(json!({
+            "method": "edit.overwrite",
+            "params": { "media": "m1", "range": "0f..60f", "at": "0f", "track": "V2" }
+        }));
+        f.ok(json!({
+            "method": "track.set",
+            "params": { "track": "V2", "auto_select": false }
+        }));
+        f.ok(json!({
+            "method": "edit.cut",
+            "params": { "range": "10f..30f", "auto_select": true }
+        }));
+        let p = f.editor.project();
+        let v1: Vec<(i64, i64)> = p
+            .track("V1")
+            .unwrap()
+            .clips
+            .iter()
+            .map(|c| (c.start, c.end()))
+            .collect();
+        let v2: Vec<(i64, i64)> = p
+            .track("V2")
+            .unwrap()
+            .clips
+            .iter()
+            .map(|c| (c.start, c.end()))
+            .collect();
+        assert_eq!(v1, vec![(0, 10), (30, 60)]);
+        assert_eq!(v2, vec![(0, 60)]);
+    }
+
+    #[test]
+    fn edit_paste_with_at_and_duration_trims_to_range() {
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(10.0, false)]);
+        let c1 = f.append("m1", 0, 60);
+        let copied = f.ok(json!({ "method": "edit.copy", "params": { "clips": c1 } }));
+        let pasted = f.ok(json!({
+            "method": "edit.paste",
+            "params": {
+                "clips": copied.result["clips"],
+                "at": "10f",
+                "duration": "25f",
+                "insert": false
+            }
+        }));
+        let id = pasted.result["clips"][0].as_str().unwrap();
+        let clip = f.editor.project().clip(id).unwrap();
+        assert_eq!((clip.start, clip.duration), (10, 25));
+    }
+
+    #[test]
+    fn edit_cut_range_across_respects_position_lock_and_lift() {
+        use crate::Envelope;
+        use crate::test_support::Fixture;
+        use serde_json::json;
+
+        let mut f = Fixture::new(&[(10.0, false)]);
+        f.append("m1", 0, 60);
+        f.ok(json!({ "method": "project.set", "params": { "position_lock": true } }));
+        let req = Envelope::from_json(json!({
+            "method": "edit.cut",
+            "params": { "range": "10f..30f", "auto_select": true, "across": true }
+        }))
+        .unwrap();
+        let cut = f.editor.apply(req, &f.env, Some(50)).unwrap();
+        assert!(cut.result.get("playhead").is_none());
+        let v1: Vec<(i64, i64)> = f
+            .editor
+            .project()
+            .track("V1")
+            .unwrap()
+            .clips
+            .iter()
+            .map(|c| (c.start, c.end()))
+            .collect();
+        assert_eq!(v1, vec![(0, 10), (30, 60)]);
+
+        let mut f2 = Fixture::new(&[(10.0, false)]);
+        f2.append("m1", 0, 60);
+        let req = Envelope::from_json(json!({
+            "method": "edit.cut",
+            "params": {
+                "range": "10f..30f",
+                "auto_select": true,
+                "across": true,
+                "lift": true
+            }
+        }))
+        .unwrap();
+        let cut = f2.editor.apply(req, &f2.env, Some(50)).unwrap();
+        assert!(cut.result.get("playhead").is_none());
+        let v1: Vec<(i64, i64)> = f2
+            .editor
+            .project()
+            .track("V1")
+            .unwrap()
+            .clips
+            .iter()
+            .map(|c| (c.start, c.end()))
+            .collect();
+        assert_eq!(v1, vec![(0, 10), (30, 60)]);
     }
 
     #[test]

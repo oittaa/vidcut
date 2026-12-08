@@ -10,10 +10,11 @@ use crate::error::{Error, Result};
 use crate::generators::{Axis, Pattern};
 use crate::model::{
     AlphaMode, BusSend, Chart, Clip, ClipCache, ClipRetime, ClipScaling, ColorSpace, CompositeMode,
-    Compound, DuckDetect, Generator, Grade, GradeWindow, Gradient, Hdr, Keyframe, Media,
-    MediaUpscale, Node, PathFollow, Picture, PictureTransition, Project, PushPreset, ResizeFilter,
-    Retime, Section, Settings, SlidePreset, SmoothMode, TimelineColors, TimelineSpace, Title, Tool,
-    Track, TrackFormat, TrackKind, Transition, Upscale, VcaLevel, WindowTrack,
+    Compound, DuckDetect, Generator, Grade, GradeWindow, Gradient, Hdr, Keyframe, MatteTiming,
+    Media, MediaUpscale, Node, PathFollow, Picture, PictureTransition, Project, PushPreset,
+    ResizeFilter, Retime, Section, Settings, SlidePreset, SmoothMode, TimelineColors,
+    TimelineSpace, Title, Tool, Track, TrackFormat, TrackKind, Transition, Upscale, VcaLevel,
+    WindowTrack,
 };
 use crate::motion::{FollowPose, FollowedPath};
 use crate::otio::transitions;
@@ -970,11 +971,15 @@ pub struct Placed {
     pub effect_follows: Vec<(usize, FollowedPath)>,
 }
 
-/// The file of the matte nodes of a grade that name one pool item.
+/// The file of the matte nodes of a grade that share a pool item and timing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MatteFile {
     /// The pool item, as the matte nodes name it.
     pub media: String,
+    /// Frame timing (`offset`, `loop`, `freeze`) shared by the matte nodes
+    /// reading this entry. Left out at its usual value.
+    #[serde(default, skip_serializing_if = "MatteTiming::is_usual")]
+    pub timing: MatteTiming,
     /// The pictures of the file, with no alpha, each fitted into the frame.
     /// At the rate of the file, frame `k` shows frame `k` of the file.
     pub pieces: Arc<[VideoPiece]>,
@@ -990,7 +995,7 @@ pub struct MatteFile {
 }
 
 impl MatteFile {
-    pub fn of(p: &Project, m: &Media, alpha: bool) -> Option<Self> {
+    pub fn of(p: &Project, m: &Media, timing: MatteTiming, alpha: bool) -> Option<Self> {
         if m.removed || m.info.video.is_none() {
             return None;
         }
@@ -1026,6 +1031,7 @@ impl MatteFile {
         };
         Some(Self {
             media: m.id.clone(),
+            timing,
             pieces: piece(AlphaMode::None),
             alpha: alpha.then(|| piece(mode)),
             rate: m.rate(p.settings.fps),
@@ -1033,8 +1039,8 @@ impl MatteFile {
         })
     }
 
-    pub fn frame_at(&self, source: i64) -> i64 {
-        source.rem_euclid(self.frames.max(1))
+    pub fn frame_at(&self, source: i64) -> Option<i64> {
+        self.timing.frame_at(source, self.frames)
     }
 }
 
@@ -1042,20 +1048,20 @@ pub fn mattes_of(p: &Project, g: Option<&Grade>) -> Vec<MatteFile> {
     let Some(g) = g else {
         return Vec::new();
     };
-    let mut ids: Vec<(&str, bool)> = (g.every_node())
+    let mut ids: Vec<(&str, MatteTiming, bool)> = (g.every_node())
         .filter_map(|d| d.tool.matte())
-        .map(|m| (m.media.as_str(), !m.lum))
+        .map(|m| (m.media.as_str(), m.timing, !m.lum))
         .collect();
     ids.sort_unstable();
-    ids.dedup_by(|b, a| match a.0 == b.0 {
+    ids.dedup_by(|b, a| match a.0 == b.0 && a.1 == b.1 {
         true => {
-            a.1 |= b.1;
+            a.2 |= b.2;
             true
         }
         false => false,
     });
     (ids.into_iter())
-        .filter_map(|(id, alpha)| MatteFile::of(p, p.media(id)?, alpha))
+        .filter_map(|(id, timing, alpha)| MatteFile::of(p, p.media(id)?, timing, alpha))
         .collect()
 }
 

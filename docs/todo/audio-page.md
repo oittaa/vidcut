@@ -14,8 +14,6 @@
 - Paste on the Audio page: the clips go in at the playhead, plus their distance from the playhead at the copy.
 - Effect inserts: the other effects of the "+" menu.
 - The Inspector of an audio track, with the Dialogue Leveler of the track.
-- The Normalize switch of each Output Track on the Export page.
-- The level and the bus color in the button of a Bus Send.
 - One Bus Send shared across several buses (as one "Bus 3 + Bus 4" block in Bus Sends).
 - The Bus Sends of a bus, with -3 dB a channel from a Stereo bus to a Mono bus.
 - Measure the LFE of the sends of a 5.1 and a 7.1 track on two more timelines. Then send it as measured.
@@ -28,8 +26,6 @@
 - Measure a VCA solo with a bus on the VCA, and a click on the M of a member while its VCA is muted.
 - Measure a member that leaves a VCA with a sum above +10, and the field of a nested VCA.
 - Measure a move to another VCA from a VCA that is not at 0, and the VCA box of a strip on no VCA.
-- The color of a bus.
-- The Bus Format window: a selection of several rows, and the question before Remove of a bus in use.
 - Measure the bus limits of Resolve 21.2.1: 256 buses, 2048 channels and the messages at a limit.
 - The pan grid of a 5.1 and a 7.1 bus in the Mixer. vidcut shows the bar of a Stereo pan.
 - Measure the pan of a Mono track into an LCR, an LRC, an LRCS and an LCRS bus.

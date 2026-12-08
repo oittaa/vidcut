@@ -22,23 +22,38 @@ pub fn list(p: &Project) -> Value {
             };
             let tracks = audio(&|t| t.outputs.contains(&id));
             let sends = audio(&|t| t.sends.iter().any(|s| s.bus == id));
-            json!({
+            let mut v = json!({
                 "id": id, "name": b.name, "format": b.format,
                 "channels": b.format.channels(), "volume_db": b.volume_db,
                 "muted": b.muted, "outputs": b.outputs, "pan": b.pan, "tracks": tracks,
                 "sends": sends, "vca": b.vca, "inserts": b.inserts,
                 "effects_in": b.effects_in, "effects_order": b.effects_order,
                 "dynamics": b.dynamics,
-            })
+            });
+            if let Some(c) = &b.color {
+                v["color"] = json!(c);
+            }
+            v
         })
         .collect();
     json!(rows)
 }
 
-pub fn add(p: &mut Project, format: Option<TrackFormat>, name: Option<&str>) -> Result<String> {
+pub fn add(
+    p: &mut Project,
+    format: Option<TrackFormat>,
+    name: Option<&str>,
+    color: Option<&str>,
+) -> Result<String> {
     let name = name.map(checked_name).transpose()?;
+    let color = color.filter(|c| !c.is_empty());
+    if let Some(c) = color {
+        super::check_track_color(c)?;
+    }
     let mut buses = p.buses().into_owned();
-    buses.push(new_bus(&buses, format, name));
+    let mut bus = new_bus(&buses, format, name);
+    bus.color = color.map(str::to_string);
+    buses.push(bus);
     if let Some(why) = problem(&buses) {
         return Err(Error::invalid(why));
     }
@@ -72,6 +87,7 @@ pub struct BusProps {
     pub effects_order: Option<crate::model::EffectsOrder>,
     pub inserts: Option<Vec<crate::model::Insert>>,
     pub dynamics: Option<Option<Box<crate::request::TrackDynamicsSet>>>,
+    pub color: Option<Option<String>>,
 }
 
 pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
@@ -81,6 +97,9 @@ pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
         return Err(Error::invalid(format!("volume {v} dB outside -100..10 dB")));
     }
     let name = props.name.as_deref().map(checked_name).transpose()?;
+    if let Some(Some(c)) = &props.color {
+        super::check_track_color(c)?;
+    }
     let mut buses = p.buses().into_owned();
     let i = index_in(&buses, id)?;
     if let Some(Some(set)) = &props.dynamics {
@@ -128,6 +147,9 @@ pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
             .as_ref()
             .map(|set| crate::dynamics::patched_bus(b.dynamics.as_ref(), set))
             .transpose()?;
+    }
+    if let Some(c) = &props.color {
+        b.color = c.clone();
     }
     if let Some(why) = problem(&buses) {
         return Err(Error::invalid(why));
@@ -397,6 +419,11 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
         if let Some(why) = b.dynamics.as_ref().and_then(crate::dynamics::bus_problem) {
             return Some(format!("bus {id}: {why}"));
         }
+        if let Some(c) = b.color.as_deref()
+            && let Err(e) = super::check_track_color(c)
+        {
+            return Some(format!("bus {id}: {}", e.message));
+        }
         if let Some(src) = b
             .dynamics
             .as_ref()
@@ -489,7 +516,7 @@ mod tests {
     #[test]
     fn bus_sidechain_accepts_track_and_other_bus_but_refuses_self() {
         let mut p = project();
-        let b2 = add(&mut p, None, Some("Sub")).unwrap();
+        let b2 = add(&mut p, None, Some("Sub"), None).unwrap();
         assert!(set(&mut p, "B1", &sidechain_props("A1")).is_ok());
         assert!(set(&mut p, "B1", &sidechain_props(&b2)).is_ok());
         assert!(set(&mut p, "B1", &sidechain_props("B1")).is_err());
@@ -498,7 +525,7 @@ mod tests {
     #[test]
     fn bus_sidechain_cycle_with_outputs_is_refused() {
         let mut p = project();
-        let b2 = add(&mut p, None, Some("Sub")).unwrap();
+        let b2 = add(&mut p, None, Some("Sub"), None).unwrap();
         let route = BusProps {
             outputs: Some(vec!["B1".into()]),
             ..Default::default()
@@ -510,11 +537,59 @@ mod tests {
     #[test]
     fn removing_source_bus_clears_dependent_bus_sidechain() {
         let mut p = project();
-        let b2 = add(&mut p, None, Some("Sub")).unwrap();
+        let b2 = add(&mut p, None, Some("Sub"), None).unwrap();
         set(&mut p, "B1", &sidechain_props(&b2)).unwrap();
         remove(&mut p, &b2).unwrap();
         let sc = p.bus("B1").unwrap().dynamics.unwrap().sidechain;
         assert!(!sc.on);
         assert_eq!(sc.source, None);
+    }
+
+    #[test]
+    fn bus_color_sets_clears_and_refuses_unknown_color() {
+        let mut p = project();
+        let b2 = add(&mut p, None, Some("Music"), Some("teal")).unwrap();
+        let rows = super::list(&p);
+        assert!(rows[0].get("color").is_none());
+        assert_eq!(rows[1]["color"], "teal");
+        set(
+            &mut p,
+            &b2,
+            &BusProps {
+                color: Some(Some("purple".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(p.bus(&b2).unwrap().color.as_deref(), Some("purple"));
+        set(
+            &mut p,
+            &b2,
+            &BusProps {
+                color: Some(None),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(p.bus(&b2).unwrap().color, None);
+        assert!(super::list(&p)[1].get("color").is_none());
+        let err = set(
+            &mut p,
+            &b2,
+            &BusProps {
+                color: Some(Some("neon".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("orange"));
+    }
+
+    #[test]
+    fn bus_problem_refuses_invalid_color() {
+        let mut bus = super::Bus::first();
+        bus.color = Some("chartreuse".into());
+        let why = super::problem(&[bus]).unwrap();
+        assert!(why.contains("bus B1:"));
     }
 }

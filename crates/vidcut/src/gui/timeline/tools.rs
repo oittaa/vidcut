@@ -1430,12 +1430,14 @@ impl Workspace {
 
     fn play_around(&mut self) {
         let at = self.drawn_playhead();
-        let two = 2 * self.fps().as_f64().round() as i64;
-        self.seek(PlayerId::Timeline, (at - two).max(0), false);
+        let fps = self.fps().as_f64();
+        let pre = (self.snap.pre_roll_secs * fps).round() as i64;
+        let post = (self.snap.post_roll_secs * fps).round() as i64;
+        self.seek(PlayerId::Timeline, (at - pre).max(0), false);
         self.send("player.play", json!({ "speed": 1.0, "viewer": "timeline" }));
         if let Some(d) = &mut self.timeline.dynamic {
             d.around = Some(Around {
-                until: at + two,
+                until: at + post,
                 back: at,
                 playing: false,
             });

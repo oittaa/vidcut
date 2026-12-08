@@ -954,6 +954,9 @@ pub struct OutputTrack {
     /// Left out, the channels of the bus. Fewer channels give a downmix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channels: Option<u16>,
+    /// Apply `audio.loudness` to this output track. Usual: on.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub normalize: bool,
 }
 
 impl OutputTrack {
@@ -961,6 +964,7 @@ impl OutputTrack {
         Self {
             bus: crate::model::FIRST_BUS.to_string(),
             channels: None,
+            normalize: true,
         }
     }
 }
@@ -984,6 +988,10 @@ pub struct ExportSettings {
 
 fn yes() -> bool {
     true
+}
+
+fn is_yes(v: &bool) -> bool {
+    *v
 }
 
 pub const FILENAME_DIGITS: u8 = 8;
@@ -1824,6 +1832,7 @@ mod tests {
                     .map(|b| OutputTrack {
                         bus: b.to_string(),
                         channels: None,
+                        normalize: true,
                     })
                     .collect(),
                 ..audio(AudioCodec::PcmS16, None)
@@ -1849,7 +1858,8 @@ mod tests {
             tracks,
             [OutputTrack {
                 bus: "B1".into(),
-                channels: None
+                channels: None,
+                normalize: true,
             }]
         );
     }
@@ -2093,6 +2103,20 @@ mod tests {
         assert_eq!(
             s.numbered_file(Path::new("renders/clip_o0.exr"), &n, 12),
             PathBuf::from("renders/clip_o0.0012.exr")
+        );
+    }
+
+    #[test]
+    fn output_track_normalize_defaults_true_and_round_trips_false() {
+        let on: OutputTrack = serde_json::from_str(r#"{"bus":"B1"}"#).unwrap();
+        assert!(on.normalize);
+        assert_eq!(serde_json::to_string(&on).unwrap(), r#"{"bus":"B1"}"#);
+
+        let off: OutputTrack = serde_json::from_str(r#"{"bus":"B2","normalize":false}"#).unwrap();
+        assert!(!off.normalize);
+        assert_eq!(
+            serde_json::to_string(&off).unwrap(),
+            r#"{"bus":"B2","normalize":false}"#
         );
     }
 }

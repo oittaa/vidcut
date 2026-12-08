@@ -1,6 +1,6 @@
 use crate::model::{
     BlendMode, Corrector, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, HslCurve,
-    KeyOutput, MATTE_KEYS, NEUTRAL_CURVE, Qualifier, SPLIT_OUTPUTS,
+    KeyOutput, MATTE_KEYS, MatteTiming, MatteTransform, NEUTRAL_CURVE, Qualifier, SPLIT_OUTPUTS,
 };
 use crate::tone_tables::{HIGHLIGHTS, SHADOWS, TONE_AMOUNTS};
 use crate::window_key::Keying;
@@ -758,7 +758,7 @@ pub enum Pass {
     },
     Gray {
         key: Key,
-        alpha: usize,
+        alpha: Option<usize>,
         to: usize,
     },
     Alpha {
@@ -803,7 +803,9 @@ pub enum Pass {
     Matte {
         to: usize,
         media: String,
+        timing: MatteTiming,
         alpha: bool,
+        transform: Option<MatteTransform>,
     },
     Qualify {
         from: usize,
@@ -1044,6 +1046,7 @@ impl Uses {
                 let own = node_changes(c, node) && (self.twice(node, c, k) || self.over[k] == 0);
                 usize::from(own) + self.over[k] + usize::from(self.tapped)
             }
+            GradeTool::Matte(_) => usize::from(self.tapped),
             _ => 0,
         }
     }
@@ -1320,7 +1323,7 @@ fn converted(k: usize, uses: &mut Uses, r: &mut Registers, passes: &mut Vec<Pass
         let to = r.kept(uses.all[at]);
         passes.push(Pass::Gray {
             key: key.clone(),
-            alpha: r.holder[0],
+            alpha: Some(r.holder[0]),
             to,
         });
         r.used(&key);
@@ -1341,13 +1344,17 @@ fn matted(
         .collect();
     let total = uses.all[k] + derived.len();
     let media = || m.media.clone();
+    let timing = m.timing;
+    let transform = m.active_transform();
     if total > 0 {
         let to = r.kept(total);
         r.holder[k] = to;
         passes.push(Pass::Matte {
             to,
             media: media(),
+            timing,
             alpha: false,
+            transform,
         });
     }
     if uses.counts[k] > 0 && !m.lum {
@@ -1355,7 +1362,9 @@ fn matted(
         passes.push(Pass::Matte {
             to,
             media: media(),
+            timing,
             alpha: true,
+            transform,
         });
         uses.keys[k] = Key::Map(to);
     }
@@ -1617,7 +1626,26 @@ impl Graded {
                     }
                     r.hold(k, on, uses.all[k]);
                 }
-                GradeTool::Matte(m) => matted((m, k), &mut uses, &mut r, &mut passes),
+                GradeTool::Matte(m) => {
+                    matted((m, k), &mut uses, &mut r, &mut passes);
+                    if tapped {
+                        let key = uses.keys[k].clone();
+                        let to = r.kept(1);
+                        passes.push(Pass::Gray {
+                            key: key.clone(),
+                            alpha: None,
+                            to,
+                        });
+                        r.used(&key);
+                        taps.push(Tap {
+                            node: number,
+                            after: passes.len(),
+                            from: Some(to),
+                            key: Key::Flat(1.0),
+                        });
+                        r.used(&Key::Map(to));
+                    }
+                }
                 GradeTool::Compound { .. } => {
                     let on = r.take(ins[0], &mut passes);
                     r.hold(k, on, uses.all[k]);
@@ -1749,5 +1777,60 @@ mod tests {
         });
         g.layers.push(Grade::usual([1920.0, 1080.0]));
         assert!(Graded::of(&g).unwrap().has_alpha_output());
+    }
+
+    #[test]
+    fn tapped_emits_grayscale_tap_for_unlinked_lum_and_alpha_matte_nodes() {
+        use crate::model::{MatteNode, MatteTiming, MatteTransform};
+
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        let mut m1 = MatteNode::new("m1".into(), true);
+        m1.lock = false;
+        m1.transform.pan = 100.0;
+        let mut m2 = MatteNode::new("m2".into(), false);
+        m2.timing = MatteTiming {
+            offset: 3,
+            loop_matte: false,
+            freeze: true,
+        };
+        g.nodes.push(GradeNode::mixer(
+            GradeTool::Matte(m1),
+            Vec::new(),
+            [0.0, 1.0],
+        ));
+        g.nodes.push(GradeNode::mixer(
+            GradeTool::Matte(m2),
+            Vec::new(),
+            [1.0, 1.0],
+        ));
+        assert!(Graded::of(&g).is_none());
+        let tapped = Graded::tapped(&g).unwrap();
+        let tap_nodes: Vec<u32> = tapped.taps.iter().map(|t| t.node).collect();
+        assert_eq!(tap_nodes, vec![1, 2, 3]);
+        assert!(tapped.passes.iter().any(|p| matches!(
+            p,
+            Pass::Matte {
+                media,
+                alpha: false,
+                transform: Some(MatteTransform { pan, .. }),
+                ..
+            } if media == "m1" && *pan == 100.0
+        )));
+        assert!(tapped.passes.iter().any(|p| matches!(
+            p,
+            Pass::Matte {
+                media,
+                alpha: true,
+                transform: None,
+                timing: MatteTiming { offset: 3, loop_matte: false, freeze: true },
+                ..
+            } if media == "m2"
+        )));
+        let opaque_grays = tapped
+            .passes
+            .iter()
+            .filter(|p| matches!(p, Pass::Gray { alpha: None, .. }))
+            .count();
+        assert_eq!(opaque_grays, 2);
     }
 }

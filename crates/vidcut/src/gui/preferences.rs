@@ -33,6 +33,11 @@ pub(super) struct PreferencesUi {
     after_secs: String,
     glide: String,
     still: String,
+    fast_nudge: String,
+    pre_roll: String,
+    post_roll: String,
+    pre_shadow: String,
+    post_shadow: String,
     folders: [String; 2],
     player_memory: String,
     video_memory: String,
@@ -199,6 +204,60 @@ impl NumberField<'_> {
             }
         }
     }
+}
+
+struct SecsField<'a> {
+    label: egui::Id,
+    saved: f64,
+    range: std::ops::RangeInclusive<f64>,
+    enabled: bool,
+    refusal: &'a str,
+}
+
+impl SecsField<'_> {
+    fn show(self, ui: &mut egui::Ui, text: &mut String, error: &mut Option<String>) -> Option<f64> {
+        let r = ui
+            .add_enabled(
+                self.enabled,
+                egui::TextEdit::singleline(text).desired_width(56.0),
+            )
+            .labelled_by(self.label);
+        if r.changed() {
+            text.retain(|c| c.is_ascii_digit() || matches!(c, '.' | ','));
+        }
+        if !r.lost_focus() {
+            return None;
+        }
+        let frame = ui.ctx().cumulative_frame_nr();
+        let key = r.id.with("lost focus");
+        let before = ui.data_mut(|d| d.get_temp::<u64>(key));
+        ui.data_mut(|d| d.insert_temp(key, frame));
+        if before.is_some_and(|b| b + 1 == frame) {
+            return None;
+        }
+        let typed = text
+            .replace(',', ".")
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite());
+        match typed {
+            Some(v) if self.range.contains(&v) => {
+                *text = format_secs(v);
+                ((v - self.saved).abs() > 1e-9).then_some(v)
+            }
+            _ => {
+                *error = Some(self.refusal.to_string());
+                *text = format_secs(self.saved);
+                None
+            }
+        }
+    }
+}
+
+fn format_secs(v: f64) -> String {
+    let text = format!("{v:.3}");
+    let trimmed = text.trim_end_matches('0').trim_end_matches('.');
+    trimmed.to_string()
 }
 
 fn gb(mb: u64) -> String {
@@ -622,6 +681,13 @@ impl Workspace {
                     ui_state.after_secs = n(&p["render_cache"]["after_secs"]);
                     ui_state.glide = n(&p["editing"]["automation_glide_ms"]);
                     ui_state.still = still_number(p).to_string();
+                    ui_state.fast_nudge = n(&p["editing"]["fast_nudge_frames"]);
+                    ui_state.pre_roll =
+                        format_secs(p["editing"]["pre_roll_secs"].as_f64().unwrap_or(2.0));
+                    ui_state.post_roll =
+                        format_secs(p["editing"]["post_roll_secs"].as_f64().unwrap_or(2.0));
+                    ui_state.pre_shadow = n(&p["editing"]["pre_playhead_shadow_frames"]);
+                    ui_state.post_shadow = n(&p["editing"]["post_playhead_shadow_frames"]);
                     ui_state.folders = Folder::ALL.map(|f| f.saved(p).to_string());
                     ui_state.braw_sdk = p["camera_raw"]["braw_sdk"]
                         .as_str()
@@ -633,8 +699,16 @@ impl Workspace {
                 Err(e) => {
                     if let Some(state) = &ui_state.state {
                         let p = &state["preferences"];
+                        let n = |v: &Value| v.as_u64().unwrap_or(0).to_string();
                         ui_state.folders = Folder::ALL.map(|f| f.saved(p).to_string());
                         ui_state.still = still_number(p).to_string();
+                        ui_state.fast_nudge = n(&p["editing"]["fast_nudge_frames"]);
+                        ui_state.pre_roll =
+                            format_secs(p["editing"]["pre_roll_secs"].as_f64().unwrap_or(2.0));
+                        ui_state.post_roll =
+                            format_secs(p["editing"]["post_roll_secs"].as_f64().unwrap_or(2.0));
+                        ui_state.pre_shadow = n(&p["editing"]["pre_playhead_shadow_frames"]);
+                        ui_state.post_shadow = n(&p["editing"]["post_playhead_shadow_frames"]);
                     }
                     ui_state.error = Some(e.message);
                 }
@@ -1110,6 +1184,128 @@ fn editing(
                 }
                 ui.label("ms");
             });
+            ui.end_row();
+            let named = label(ui, "Pre-Roll Time");
+            ui.horizontal(|ui| {
+                let field = SecsField {
+                    label: named.id,
+                    saved: p["editing"]["pre_roll_secs"].as_f64().unwrap_or(2.0),
+                    range: 0.0..=vidcut_core::preferences::ROLL_MOST_SECS,
+                    enabled: !busy,
+                    refusal: "The time is 0 to 60 s",
+                };
+                if let Some(s) = field.show(ui, &mut ui_state.pre_roll, &mut ui_state.error) {
+                    *patch = Some(json!({ "editing": { "pre_roll_secs": s } }));
+                }
+                ui.label("s");
+            });
+            ui.end_row();
+            let named = label(ui, "Post-Roll Time");
+            ui.horizontal(|ui| {
+                let field = SecsField {
+                    label: named.id,
+                    saved: p["editing"]["post_roll_secs"].as_f64().unwrap_or(2.0),
+                    range: 0.0..=vidcut_core::preferences::ROLL_MOST_SECS,
+                    enabled: !busy,
+                    refusal: "The time is 0 to 60 s",
+                };
+                if let Some(s) = field.show(ui, &mut ui_state.post_roll, &mut ui_state.error) {
+                    *patch = Some(json!({ "editing": { "post_roll_secs": s } }));
+                }
+                ui.label("s");
+            });
+            ui.end_row();
+            let named = label(ui, "Fast Nudge Length");
+            ui.horizontal(|ui| {
+                let most = u64::from(vidcut_core::preferences::FAST_NUDGE_MOST);
+                let field = NumberField {
+                    label: named.id,
+                    saved: p["editing"]["fast_nudge_frames"].as_u64().unwrap_or(5),
+                    range: 1..=most,
+                    unit: Unit::Plain,
+                    enabled: !busy,
+                    refusal: "The length is 1 to 1000 frames",
+                };
+                if let Some(n) = field.show(ui, &mut ui_state.fast_nudge, &mut ui_state.error) {
+                    *patch = Some(json!({ "editing": { "fast_nudge_frames": n } }));
+                }
+                ui.label("frames");
+            });
+            ui.end_row();
+            let mut show_shadow = p["editing"]["show_playhead_shadow"] == true;
+            label(ui, "Playhead Shadow");
+            if ui
+                .add_enabled(
+                    !busy,
+                    egui::Checkbox::new(&mut show_shadow, "Show Playhead Shadow"),
+                )
+                .changed()
+            {
+                *patch = Some(json!({ "editing": { "show_playhead_shadow": show_shadow } }));
+            }
+            ui.end_row();
+            let shadow_most = u64::from(vidcut_core::preferences::PLAYHEAD_SHADOW_MOST);
+            let named = label(ui, "Pre-Playhead Shadow");
+            ui.horizontal(|ui| {
+                let field = NumberField {
+                    label: named.id,
+                    saved: p["editing"]["pre_playhead_shadow_frames"]
+                        .as_u64()
+                        .unwrap_or(5),
+                    range: 0..=shadow_most,
+                    unit: Unit::Plain,
+                    enabled: !busy && show_shadow,
+                    refusal: "The shadow is 0 to 1000 frames",
+                };
+                if let Some(n) = field.show(ui, &mut ui_state.pre_shadow, &mut ui_state.error) {
+                    *patch = Some(json!({ "editing": { "pre_playhead_shadow_frames": n } }));
+                }
+                ui.label("frames");
+            });
+            ui.end_row();
+            let named = label(ui, "Post-Playhead Shadow");
+            ui.horizontal(|ui| {
+                let field = NumberField {
+                    label: named.id,
+                    saved: p["editing"]["post_playhead_shadow_frames"]
+                        .as_u64()
+                        .unwrap_or(5),
+                    range: 0..=shadow_most,
+                    unit: Unit::Plain,
+                    enabled: !busy && show_shadow,
+                    refusal: "The shadow is 0 to 1000 frames",
+                };
+                if let Some(n) = field.show(ui, &mut ui_state.post_shadow, &mut ui_state.error) {
+                    *patch = Some(json!({ "editing": { "post_playhead_shadow_frames": n } }));
+                }
+                ui.label("frames");
+            });
+            ui.end_row();
+            let mut single = p["editing"]["trim_editor_single_viewer"]
+                .as_bool()
+                .unwrap_or(true);
+            label(ui, "Trim Editor");
+            if ui
+                .add_enabled(
+                    !busy,
+                    egui::Checkbox::new(&mut single, "Single Viewer Mode for Trim Editor"),
+                )
+                .changed()
+            {
+                *patch = Some(json!({ "editing": { "trim_editor_single_viewer": single } }));
+            }
+            ui.end_row();
+            let mut prioritize = p["editing"]["prioritize_in_out_paste"] == true;
+            label(ui, "In and Out Paste");
+            if ui
+                .add_enabled(
+                    !busy,
+                    egui::Checkbox::new(&mut prioritize, "Prioritize Pasting to In and Out Range"),
+                )
+                .changed()
+            {
+                *patch = Some(json!({ "editing": { "prioritize_in_out_paste": prioritize } }));
+            }
             ui.end_row();
         });
     });

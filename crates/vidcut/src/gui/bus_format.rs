@@ -1,20 +1,49 @@
-use eframe::egui::{self, vec2};
+use eframe::egui::{self, CornerRadius, RichText, Sense, vec2};
 use serde_json::{Value, json};
-use vidcut_core::model::{BUS_CHANNELS_MOST, BUSES_MOST, Bus, FIRST_BUS, TrackFormat};
+use vidcut_core::model::{BUS_CHANNELS_MOST, BUSES_MOST, Bus, FIRST_BUS, Project, TrackFormat};
 
 use super::dialog;
+use super::theme;
 use super::workspace::Workspace;
 
-const WIDTH: f32 = 460.0;
+const WIDTH: f32 = 540.0;
 
 const LIST_HEIGHT: f32 = 300.0;
 
-const NAME_WIDTH: f32 = 200.0;
+const NAME_WIDTH: f32 = 190.0;
 
 #[derive(Debug, Default)]
 pub struct BusFormat {
-    selected: Option<String>,
+    selected: Vec<String>,
+    anchor: Option<String>,
     typing: Option<(String, String)>,
+    confirm_remove: Option<Vec<String>>,
+}
+
+impl BusFormat {
+    pub(super) fn asking(&self) -> bool {
+        self.confirm_remove.is_some()
+    }
+
+    fn prune(&mut self, order: &[String]) {
+        self.selected.retain(|id| order.contains(id));
+        if self.anchor.as_ref().is_some_and(|id| !order.contains(id)) {
+            self.anchor = None;
+        }
+        if self
+            .typing
+            .as_ref()
+            .is_some_and(|(id, _)| !order.contains(id))
+        {
+            self.typing = None;
+        }
+        if let Some(pending) = &mut self.confirm_remove {
+            pending.retain(|id| order.contains(id) && id != FIRST_BUS);
+            if pending.is_empty() {
+                self.confirm_remove = None;
+            }
+        }
+    }
 }
 
 fn used(buses: &[Bus]) -> String {
@@ -30,8 +59,115 @@ fn renamed(bus: &str, old: &str, typed: &str) -> Option<Value> {
     (!name.is_empty() && name != old).then(|| json!({ "bus": bus, "name": name }))
 }
 
-fn removable(bus: Option<&str>) -> bool {
-    bus.is_some_and(|b| b != FIRST_BUS)
+fn removable(selected: &[String]) -> bool {
+    !selected.is_empty() && !selected.iter().any(|b| b == FIRST_BUS)
+}
+
+fn select_bus_row(
+    selected: &mut Vec<String>,
+    anchor: &mut Option<String>,
+    order: &[String],
+    clicked: &str,
+    ctrl: bool,
+    shift: bool,
+) {
+    if shift && let Some(to) = order.iter().position(|id| id == clicked) {
+        let from = anchor
+            .as_deref()
+            .and_then(|a| order.iter().position(|id| id == a))
+            .or_else(|| {
+                selected
+                    .first()
+                    .and_then(|s| order.iter().position(|id| id == s))
+            })
+            .unwrap_or(to);
+        let (lo, hi) = (from.min(to), from.max(to));
+        *selected = order[lo..=hi].to_vec();
+        if anchor.is_none() {
+            *anchor = Some(clicked.to_string());
+        }
+        return;
+    }
+    if ctrl {
+        if let Some(pos) = selected.iter().position(|id| id == clicked) {
+            selected.remove(pos);
+        } else {
+            selected.push(clicked.to_string());
+            selected.sort_by_key(|id| order.iter().position(|o| o == id).unwrap_or(usize::MAX));
+        }
+        *anchor = Some(clicked.to_string());
+        return;
+    }
+    *selected = vec![clicked.to_string()];
+    *anchor = Some(clicked.to_string());
+}
+
+fn bus_in_use(p: &Project, id: &str) -> bool {
+    if p.timeline().and_then(|t| t.monitor.as_deref()) == Some(id) {
+        return true;
+    }
+    if p.compound_path.is_empty()
+        && p.tracks
+            .iter()
+            .filter(|t| t.kind == vidcut_core::model::TrackKind::Audio)
+            .any(|t| {
+                t.outputs.iter().any(|o| o == id)
+                    || t.sends.iter().any(|s| s.bus == id)
+                    || t.dynamics
+                        .as_ref()
+                        .and_then(|d| d.sidechain.source.as_deref())
+                        == Some(id)
+            })
+    {
+        return true;
+    }
+    p.buses().iter().any(|b| {
+        b.id() != id
+            && (b.outputs.iter().any(|o| o == id)
+                || b.dynamics
+                    .as_ref()
+                    .and_then(|d| d.sidechain.source.as_deref())
+                    == Some(id))
+    })
+}
+
+fn remove_command(ids: &[String]) -> Option<(&'static str, Value)> {
+    match ids {
+        [] => None,
+        [one] => Some(("bus.remove", json!({ "bus": one }))),
+        many => {
+            let commands: Vec<Value> = many
+                .iter()
+                .map(|id| json!({ "method": "bus.remove", "params": { "bus": id } }))
+                .collect();
+            Some((
+                "apply",
+                json!({ "label": "Delete Buses", "commands": commands }),
+            ))
+        }
+    }
+}
+
+fn duplicate_command(buses: &[Bus], selected: &[String]) -> Option<(&'static str, Value)> {
+    let formats: Vec<TrackFormat> = buses
+        .iter()
+        .filter(|b| selected.iter().any(|id| *id == b.id()))
+        .map(|b| b.format)
+        .collect();
+    match formats.as_slice() {
+        [] => None,
+        [one] => Some(("bus.add", json!({ "format": one }))),
+        many => {
+            let commands: Vec<Value> = many
+                .iter()
+                .map(|f| json!({ "method": "bus.add", "params": { "format": f } }))
+                .collect();
+            Some((
+                "apply",
+                json!({ "label": "Duplicate Buses", "commands": commands }),
+            ))
+        }
+    }
 }
 
 fn format_menu(ui: &mut egui::Ui, id: &str, now: TrackFormat) -> (Option<TrackFormat>, bool) {
@@ -44,6 +180,27 @@ fn format_menu(ui: &mut egui::Ui, id: &str, now: TrackFormat) -> (Option<TrackFo
             }
         });
     ((format != now).then_some(format), menu.response.clicked())
+}
+
+fn color_cell(ui: &mut egui::Ui, b: &Bus) -> (Option<String>, bool) {
+    let shown = vidcut_core::ops::bus_color(b);
+    let title = theme::color_title(shown);
+    let rgb = theme::clip_color(shown).unwrap_or(theme::colors().accent);
+    let mut picked = None;
+    let r = ui
+        .horizontal(|ui| {
+            let (swatch, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+            ui.painter().rect_filled(swatch, CornerRadius::same(2), rgb);
+            ui.menu_button(title, |ui| {
+                if let Some(color) = theme::track_color_menu(ui, b.color.as_deref()) {
+                    picked = Some(color);
+                    ui.close();
+                }
+            })
+            .response
+        })
+        .inner;
+    (picked, r.clicked())
 }
 
 impl Workspace {
@@ -146,9 +303,13 @@ impl Workspace {
         let Some(mut d) = self.mixer.bus_format.take() else {
             return;
         };
-        let buses = (self.project())
+        let project = self.project_shared();
+        let buses = project
+            .as_deref()
             .map(|p| p.buses().into_owned())
             .unwrap_or_default();
+        let order: Vec<String> = buses.iter().map(Bus::id).collect();
+        d.prune(&order);
         let mut asked: Vec<(&str, Value)> = Vec::new();
         let mut open = true;
         let mut done = false;
@@ -157,12 +318,13 @@ impl Workspace {
                 .max_height(LIST_HEIGHT)
                 .show(ui, |ui| {
                     egui::Grid::new("bus-format-list")
-                        .num_columns(3)
+                        .num_columns(4)
                         .striped(true)
                         .show(ui, |ui| {
                             ui.strong("Name");
                             ui.strong("Format");
                             ui.strong("Channels");
+                            ui.strong("Color");
                             ui.end_row();
                             for b in buses.iter() {
                                 let id = b.id();
@@ -181,11 +343,19 @@ impl Workspace {
                                         }
                                     }
                                     _ => {
-                                        let on = d.selected.as_deref() == Some(id.as_str());
+                                        let on = d.selected.contains(&id);
                                         let name = egui::Button::selectable(on, &b.name).truncate();
                                         let r = ui.add_sized(size, name).on_hover_text(&b.name);
                                         if r.clicked() {
-                                            d.selected = Some(id.clone());
+                                            let mods = ui.input(|i| i.modifiers);
+                                            select_bus_row(
+                                                &mut d.selected,
+                                                &mut d.anchor,
+                                                &order,
+                                                &id,
+                                                mods.command,
+                                                mods.shift,
+                                            );
                                         }
                                         if r.double_clicked() {
                                             d.typing = Some((id.clone(), b.name.clone()));
@@ -194,12 +364,21 @@ impl Workspace {
                                 }
                                 let (format, clicked) = format_menu(ui, &id, b.format);
                                 if clicked {
-                                    d.selected = Some(id.clone());
+                                    d.selected = vec![id.clone()];
+                                    d.anchor = Some(id.clone());
                                 }
                                 if let Some(f) = format {
                                     asked.push(("bus.set", json!({ "bus": id, "format": f })));
                                 }
                                 ui.label(b.format.channels().to_string());
+                                let (color, color_clicked) = color_cell(ui, b);
+                                if color_clicked {
+                                    d.selected = vec![id.clone()];
+                                    d.anchor = Some(id.clone());
+                                }
+                                if let Some(c) = color {
+                                    asked.push(("bus.set", json!({ "bus": id, "color": c })));
+                                }
                                 ui.end_row();
                             }
                         });
@@ -207,25 +386,37 @@ impl Workspace {
             ui.horizontal(|ui| {
                 if ui.button("Add Bus").clicked() {
                     asked.push(("bus.add", json!({})));
-                    d.selected = None;
+                    d.selected.clear();
+                    d.anchor = None;
                 }
                 ui.label(used(&buses));
-                let chosen = (d.selected.as_deref())
-                    .and_then(|id| buses.iter().find(|b| b.id() == id))
-                    .map(|b| b.format);
+                let dup = duplicate_command(&buses, &d.selected);
                 if ui
-                    .add_enabled(chosen.is_some(), egui::Button::new("Duplicate"))
+                    .add_enabled(dup.is_some(), egui::Button::new("Duplicate"))
                     .clicked()
-                    && let Some(format) = chosen
+                    && let Some(cmd) = dup
                 {
-                    asked.push(("bus.add", json!({ "format": format })));
-                    d.selected = None;
+                    asked.push(cmd);
+                    d.selected.clear();
+                    d.anchor = None;
                 }
-                let can = removable(d.selected.as_deref());
-                if ui.add_enabled(can, egui::Button::new("Remove")).clicked()
-                    && let Some(bus) = d.selected.take()
-                {
-                    asked.push(("bus.remove", json!({ "bus": bus })));
+                let can = removable(&d.selected);
+                if ui.add_enabled(can, egui::Button::new("Remove")).clicked() {
+                    let targets: Vec<String> = order
+                        .iter()
+                        .filter(|id| d.selected.contains(id))
+                        .cloned()
+                        .collect();
+                    let in_use = project
+                        .as_deref()
+                        .is_some_and(|p| targets.iter().any(|id| bus_in_use(p, id)));
+                    if in_use {
+                        d.confirm_remove = Some(targets);
+                    } else if let Some(cmd) = remove_command(&targets) {
+                        asked.push(cmd);
+                        d.selected.clear();
+                        d.anchor = None;
+                    }
                 }
             });
             dialog::footer(ui, |ui| {
@@ -234,6 +425,46 @@ impl Workspace {
                 }
             });
         });
+        if let Some(pending) = d.confirm_remove.clone() {
+            let mut choice = None;
+            let modal =
+                egui::Modal::new(egui::Id::unique("bus-format-remove-confirm")).show(ctx, |ui| {
+                    ui.set_width(320.0);
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    ui.heading("Remove Selected Bus?");
+                    let line = match pending.len() {
+                        1 => "This bus is in use.",
+                        _ => "Selected buses are in use.",
+                    };
+                    ui.label(line);
+                    dialog::footer(ui, |ui| {
+                        if ui
+                            .button(RichText::new("Remove").color(theme::colors().error))
+                            .clicked()
+                        {
+                            choice = Some(true);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+            if choice.is_none() && super::workspace::escape_cancels(ctx, &modal) {
+                choice = Some(false);
+            }
+            match choice {
+                Some(true) => {
+                    if let Some(cmd) = remove_command(&pending) {
+                        asked.push(cmd);
+                    }
+                    d.confirm_remove = None;
+                    d.selected.clear();
+                    d.anchor = None;
+                }
+                Some(false) => d.confirm_remove = None,
+                None => {}
+            }
+        }
         for (method, params) in asked {
             self.send(method, params);
         }
@@ -272,6 +503,131 @@ mod tests {
 
     #[test]
     fn bus_1_cannot_be_removed() {
-        assert!(!removable(Some("B1")));
+        assert!(!removable(&["B1".into()]));
+        assert!(!removable(&["B1".into(), "B2".into()]));
+        assert!(removable(&["B2".into(), "B3".into()]));
+    }
+
+    #[test]
+    fn select_bus_row_supports_click_ctrl_and_shift_ranges() {
+        let order: Vec<String> = ["B1", "B2", "B3", "B4"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let mut selected = Vec::new();
+        let mut anchor = None;
+        select_bus_row(&mut selected, &mut anchor, &order, "B2", false, false);
+        assert_eq!(selected, vec!["B2"]);
+        select_bus_row(&mut selected, &mut anchor, &order, "B4", false, true);
+        assert_eq!(selected, vec!["B2", "B3", "B4"]);
+        select_bus_row(&mut selected, &mut anchor, &order, "B3", true, false);
+        assert_eq!(selected, vec!["B2", "B4"]);
+        select_bus_row(&mut selected, &mut anchor, &order, "B1", true, false);
+        assert_eq!(selected, vec!["B1", "B2", "B4"]);
+        select_bus_row(&mut selected, &mut anchor, &order, "B3", false, false);
+        assert_eq!(selected, vec!["B3"]);
+    }
+
+    #[test]
+    fn bus_in_use_checks_outputs_sends_sidechain_and_monitor() {
+        let mut p = Project::new(vidcut_core::model::Settings::default());
+        vidcut_core::ops::timelines::new(&mut p, &Default::default()).unwrap();
+        if p.track("A1").is_none() {
+            p.tracks.push(vidcut_core::model::Track::new(
+                "A1",
+                vidcut_core::model::TrackKind::Audio,
+            ));
+        }
+        let b2 = vidcut_core::ops::buses::add(&mut p, None, Some("Music"), None).unwrap();
+        let b3 = vidcut_core::ops::buses::add(&mut p, None, Some("FX"), None).unwrap();
+        let b4 = vidcut_core::ops::buses::add(&mut p, None, Some("Cue"), None).unwrap();
+        assert!(!bus_in_use(&p, &b2));
+        assert!(!bus_in_use(&p, &b3));
+        assert!(!bus_in_use(&p, &b4));
+
+        vidcut_core::ops::buses::add_send(
+            &mut p,
+            "A1",
+            &b2,
+            &vidcut_core::ops::buses::SendProps::default(),
+        )
+        .unwrap();
+        assert!(bus_in_use(&p, &b2));
+
+        vidcut_core::ops::buses::set(
+            &mut p,
+            &b2,
+            &vidcut_core::ops::buses::BusProps {
+                outputs: Some(vec![b3.clone()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(bus_in_use(&p, &b3));
+
+        p.timeline_mut().unwrap().monitor = Some(b4.clone());
+        assert!(bus_in_use(&p, &b4));
+    }
+
+    #[test]
+    fn remove_and_duplicate_commands_batch_multiple_rows_in_one_apply() {
+        let buses = [
+            Bus::first(),
+            Bus::new(2, TrackFormat::Mono),
+            Bus::new(3, TrackFormat::FiveOne),
+        ];
+        assert_eq!(
+            remove_command(&["B2".into()]),
+            Some(("bus.remove", json!({ "bus": "B2" })))
+        );
+        assert_eq!(
+            remove_command(&["B2".into(), "B3".into()]),
+            Some((
+                "apply",
+                json!({
+                    "label": "Delete Buses",
+                    "commands": [
+                        { "method": "bus.remove", "params": { "bus": "B2" } },
+                        { "method": "bus.remove", "params": { "bus": "B3" } },
+                    ]
+                })
+            ))
+        );
+        assert_eq!(
+            duplicate_command(&buses, &["B3".into(), "B2".into()]),
+            Some((
+                "apply",
+                json!({
+                    "label": "Duplicate Buses",
+                    "commands": [
+                        { "method": "bus.add", "params": { "format": "mono" } },
+                        { "method": "bus.add", "params": { "format": "5.1" } },
+                    ]
+                })
+            ))
+        );
+    }
+
+    #[test]
+    fn asking_tracks_remove_confirmation_and_prune_drops_missing_buses() {
+        let mut d = BusFormat::default();
+        assert!(!d.asking());
+        d.selected = vec!["B2".into(), "B3".into()];
+        d.anchor = Some("B3".into());
+        d.typing = Some(("B3".into(), "FX".into()));
+        d.confirm_remove = Some(vec!["B1".into(), "B2".into(), "B3".into()]);
+        assert!(d.asking());
+
+        d.prune(&["B1".into(), "B2".into()]);
+        assert!(d.asking());
+        assert_eq!(d.selected, vec!["B2"]);
+        assert_eq!(d.anchor, None);
+        assert_eq!(d.typing, None);
+        assert_eq!(d.confirm_remove, Some(vec!["B2".into()]));
+
+        d.prune(&["B1".into()]);
+        assert!(!d.asking());
+        assert!(d.selected.is_empty());
+        assert_eq!(d.confirm_remove, None);
     }
 }

@@ -337,6 +337,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("player.mute", &["mute"]),
     ("player.stats", &["show"]),
     ("player.audio_scrubbing", &["on"]),
+    ("player.post_roll", &["on"]),
     ("player.loop", &["on"]),
     ("player.bounds", &["from", "to"]),
     ("mixer.preview", &["strip", "volume_db"]),

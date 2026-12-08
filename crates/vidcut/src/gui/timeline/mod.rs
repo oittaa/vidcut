@@ -295,7 +295,6 @@ fn closest_cut(points: Vec<(i64, i64)>, near: i64) -> Option<i64> {
 
 pub const ZOOM: std::ops::RangeInclusive<f64> = 0.01..=40.0;
 const WHEEL_ZOOM_POINTS: f32 = 200.0;
-pub(crate) const FAST_NUDGE: i64 = 5;
 pub const BORING_SECS: std::ops::RangeInclusive<f64> = 1.0..=300.0;
 pub const JUMP_FRAMES: std::ops::RangeInclusive<i64> = 1..=120;
 
@@ -362,6 +361,7 @@ pub struct Options {
     pub layers: bool,
     pub layered: bool,
     pub preview_marks: bool,
+    pub selection_follows_playhead: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
 }
@@ -398,6 +398,7 @@ impl Default for Options {
             layers: false,
             layered: false,
             preview_marks: true,
+            selection_follows_playhead: false,
             flag_color: ops::MARKER_COLORS[0].to_string(),
             hidden_flags: Vec::new(),
         }
@@ -448,6 +449,14 @@ pub struct ActiveDrag {
     pub drag: Drag,
     pub upper: bool,
     pub preview: Preview,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowKey {
+    pub timeline: Option<String>,
+    pub compound_depth: usize,
+    pub at: i64,
+    pub clip: Option<String>,
 }
 
 #[derive(Debug)]
@@ -536,6 +545,7 @@ pub struct TimelineView {
     pub project: Option<std::path::PathBuf>,
     pub takes: Option<takes::TakePanel>,
     pub stacked: stacked::StackedTimelines,
+    pub follow_key: Option<FollowKey>,
 }
 
 impl Default for TimelineView {
@@ -625,6 +635,7 @@ impl Default for TimelineView {
             project: None,
             takes: None,
             stacked: stacked::StackedTimelines::default(),
+            follow_key: None,
         }
     }
 }
@@ -1052,6 +1063,10 @@ impl Options {
 }
 
 impl Workspace {
+    pub(crate) fn fast_nudge(&self) -> i64 {
+        i64::from(self.snap.fast_nudge_frames.max(1))
+    }
+
     fn snapping(&self) -> bool {
         self.timeline.options.snapping != self.timeline.snap_flipped
     }
@@ -1716,11 +1731,27 @@ impl Workspace {
             if let Some(m) = &marks {
                 paint::marks(&painter, &layout.lower, &lower_scale, drawn, m);
             }
+            let bottom = layout.lower.span().1.min(layout.lower.area.bottom());
+            if self.snap.show_playhead_shadow
+                && let Some((a, b)) = paint::playhead_shadow_span(
+                    glided,
+                    self.snap.pre_playhead_shadow_frames,
+                    self.snap.post_playhead_shadow_frames,
+                )
+            {
+                paint::playhead_shadow(
+                    &ruler_painter,
+                    lower_scale.x(a),
+                    lower_scale.x(b),
+                    lower_ruler,
+                    bottom,
+                );
+            }
             paint::playhead(
                 &ruler_painter,
                 lower_scale.x(glided),
                 lower_ruler,
-                layout.lower.span().1.min(layout.lower.area.bottom()),
+                bottom,
                 self.playhead_color(),
             );
         }
@@ -5957,11 +5988,12 @@ impl Workspace {
         if fired.pressed(Action::SelectNothing) {
             self.timeline.set_edit(None);
         }
+        let fast = self.fast_nudge();
         let nudge = [
             (Action::TrimLeft, -1),
             (Action::TrimRight, 1),
-            (Action::TrimMultiLeft, -FAST_NUDGE),
-            (Action::TrimMultiRight, FAST_NUDGE),
+            (Action::TrimMultiLeft, -fast),
+            (Action::TrimMultiRight, fast),
         ]
         .into_iter()
         .find_map(|(action, by)| fired.pressed(action).then_some(by))
@@ -6939,6 +6971,13 @@ impl Workspace {
         o.layers = set.layers.unwrap_or(o.layers);
         o.layered = set.layered.unwrap_or(o.layered);
         o.preview_marks = set.preview_marks.unwrap_or(o.preview_marks);
+        if let Some(follow) = set.selection_follows_playhead {
+            if follow != o.selection_follows_playhead {
+                self.timeline.follow_key = None;
+            }
+            self.timeline.options.selection_follows_playhead = follow;
+        }
+        let o = &mut self.timeline.options;
         if let Some(c) = &set.flag_color {
             o.flag_color.clone_from(c);
         }
@@ -6990,6 +7029,7 @@ impl Workspace {
             layers: o.layers,
             layered: o.layered,
             preview_marks: o.preview_marks,
+            selection_follows_playhead: o.selection_follows_playhead,
             flag_color: o.flag_color.clone(),
             hidden_flags: o.hidden_flags.clone(),
         }

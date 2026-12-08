@@ -1736,6 +1736,7 @@ fn live(method: &str, r: &Response) -> Option<()> {
         | "player.step"
         | "player.mute"
         | "player.audio_scrubbing"
+        | "player.post_roll"
         | "player.loop"
         | "player.bounds"
         | "viewer.set"

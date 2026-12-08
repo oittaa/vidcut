@@ -119,17 +119,18 @@ Dialogue Leveler of a track:
 Buses:
 
 - The Audio menu opens the Bus Format window (`Workspace::bus_format_window`). It shows the buses of the project as they are now.
-  - Each change sends one request at once: `bus.add`, `bus.remove`, or `bus.set` with a name or a format. Thus each change is one undo step.
-  - `BusFormat` keeps only the selected row and the name that is typed. OK closes the window.
-  - Duplicate sends `bus.add` with the format of the selected row.
+  - Each change sends one request at once: `bus.add`, `bus.remove`, or `bus.set` with a name, a format or a color. Thus each change is one undo step.
+  - `BusFormat` tracks multi-row selection (`select_bus_row`), the name that is typed, and the in-use removal prompt. OK closes the window.
+  - `remove_command` and `duplicate_command` batch multi-row actions with `apply`. Removing an in-use bus (`bus_in_use`) opens a modal guarded by `BusFormat::asking` in `Workspace::asking`.
 - `Workspace::bus_assign_window` draws the Bus Assign window (`BusAssign`) in List or Icon view.
   - It sends `track.set`, `bus.set`, `send.add` and `send.remove`, and batches Assign All and Unassign All with `apply`.
   - `Workspace::audio_header_outputs` and `Workspace::audio_header_bus_menu` put Bus Outputs and Bus Assign on Audio page track headers.
 - `Workspace::bus_sends_window` draws the Bus Sends window (`BusSendsUi`) for one audio track.
   - `Workspace::sends_row` opens it on click, lists the buses in `Workspace::send_menu`, and batches Ctrl+Click picks in the plus menu.
+  - Each send button shows the bus name, level (`send_button_text`) and bus tint (`bus_accent`).
 - `select_strip` tracks Mixer strip selection for `Copied::paste_selected_request`. `CopiedEffect` backs Options Copy and Paste across effect windows.
 - `Workspace::monitor_menu` puts the monitor label in the toolbar of the timeline on the Audio page. Its menu sends `timeline.set` with `monitor`.
-- `Workspace::bus_strip` puts a strip for each bus at the right of the Mixer. It has the fader, the mute and the Bus Outputs.
+- `Workspace::bus_strip` puts a strip for each bus at the right of the Mixer. It has the color header (`ops::bus_color`), the fader, the mute and the Bus Outputs.
   - A bus that outputs to another bus also has the pan bar of a track strip. `PanOf` holds the pan of a track or a bus for the bar and the Pan window.
 - Each fader and each meter of the Mixer gets the height that the rows under it leave (`mixer_panel`).
   - Each strip measures its rows under the fader. `Mixer` keeps the tallest of them, and all faders end on one line.
@@ -139,7 +140,7 @@ Buses:
 - A strip of a track and a strip of a bus share the fader (`Fader`). The fader sends `mixer.preview` while it moves, and `track.set` or `bus.set` when it stops.
 - The handle of the fader has a click and drag area of its own over the slider. A drag of it moves the level from where it was, and a double-click sets 0 dB.
 - `Workspace::outputs_row` shows the outputs of a strip. Its plus menu sends `track.set` or `bus.set` with `outputs`, one bus more or less.
-- The Export page has a row for each Output Track (`output_track`).
+- The Export page has a row for each Output Track (`output_track`). When `AudioSettings::loudness` is on, each row also shows a Normalize box.
 
 Solo:
 
@@ -586,7 +587,7 @@ The bar and the Jobs button:
 - `edits::Cut` is the trim of one edit: a roll, an audio roll, or a trim of one side. `edits::Plan` holds the cuts of the selected edits, and refuses a mix of rolls and trims.
 - A side that faces the side of the edit clicked last gets the opposite amount.
 - `Plan::each` gives each edit the same amount, for the comma and period keys and Dynamic Trim (`DynamicTarget::Edits`).
-  - Shift with the comma and period keys trims `FAST_NUDGE` frames. The Sync Clips window uses the same length.
+  - Shift with the comma and period keys trims `fast_nudge` frames (`fast_nudge_frames`). The Sync Clips window and Trim Editor use the same length.
 - `edits::request`, `edits::applied` and `dynamic_preview` take the `edits::Ripple` of `Workspace::trim_ripple` for the trims of one side.
   - On the Edit page, each trim of the selected edits follows the tool.
 - `Plan::shared` is for a drag (`Gesture::Edits`). The ripple trims on one track share the amount, and the other trims get all of it. With `Ripple::Across`, the frames of the ripple trims share it.

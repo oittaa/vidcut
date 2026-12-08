@@ -1473,6 +1473,24 @@ fn wave_columns_as(
     }
 }
 
+pub fn playhead_shadow_span(at: f64, pre: u32, post: u32) -> Option<(f64, f64)> {
+    let (pre, post) = (f64::from(pre), f64::from(post));
+    (pre + post > 0.0).then_some((at - pre, at + post))
+}
+
+pub fn playhead_shadow(painter: &Painter, left: f32, right: f32, ruler: Rect, bottom: f32) {
+    let a = left.clamp(ruler.left(), ruler.right());
+    let b = right.clamp(ruler.left(), ruler.right());
+    if b <= a {
+        return;
+    }
+    painter.rect_filled(
+        Rect::from_min_max(pos2(a, ruler.top()), pos2(b, bottom)),
+        0.0,
+        Color32::from_rgba_unmultiplied(235, 130, 50, 48),
+    );
+}
+
 pub fn playhead(painter: &Painter, x: f32, ruler: Rect, bottom: f32, color: Color32) {
     theme::playhead_glow(painter, [pos2(x, ruler.top()), pos2(x, bottom)], color);
     painter.line_segment(
@@ -1716,5 +1734,12 @@ mod tests {
     fn hatch_mesh_is_empty_for_zero_width_rect() {
         let r = Rect::from_min_max(pos2(10.0, 0.0), pos2(10.0, 3.0));
         assert!(hatch_mesh(r, 10.0).is_empty());
+    }
+
+    #[test]
+    fn playhead_shadow_span_computes_default_single_frame_and_empty() {
+        assert_eq!(playhead_shadow_span(10.0, 5, 5), Some((5.0, 15.0)));
+        assert_eq!(playhead_shadow_span(10.0, 0, 1), Some((10.0, 11.0)));
+        assert_eq!(playhead_shadow_span(10.0, 0, 0), None);
     }
 }

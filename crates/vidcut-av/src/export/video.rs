@@ -901,6 +901,7 @@ pub(crate) struct Layer {
 
 pub(crate) struct MatteFrame {
     pub(crate) media: String,
+    pub(crate) timing: vidcut_core::model::MatteTiming,
     pub(crate) alpha: bool,
     pub(crate) frame: frame::Video,
 }
@@ -4137,11 +4138,14 @@ impl VideoFrames {
         let source = own.clock.file(own.source);
         let mut out = Vec::new();
         for m in &own.mattes {
-            let f = m.frame_at(source);
+            let Some(f) = m.frame_at(source) else {
+                continue;
+            };
             let sides = std::iter::once((&m.pieces, false));
             for (pieces, alpha) in sides.chain(m.alpha.as_ref().map(|a| (a, true))) {
                 out.push(MatteFrame {
                     media: m.media.clone(),
+                    timing: m.timing,
                     alpha,
                     frame: self.matte_picture((pieces, alpha), m.rate, f)?,
                 });

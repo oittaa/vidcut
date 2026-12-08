@@ -642,7 +642,7 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - The sound of the plan is its bus, converted to the channels of the mix (`conversion`). That matrix comes from `swr_build_matrix2`.
   - Why: a track mixes in its own format. Thus the channels of a bus or an export do not change the Dynamics, the equalizer and the leveler of a track.
   - The first `OutputTrack` of an export (`AudioSettings::tracks`) is the bus of its plans. Left out, the channels of that track are the channels of its bus.
-  - Each `OutputTrack` is an audio stream of its own. `output_tracks` gives the bus and the channels of each track. The first is the sound of the plan.
+  - Each `OutputTrack` is an audio stream of its own. `output_tracks` gives the bus, the channels and `OutputTrack::normalize` for each track. The first is the sound of the plan.
   - `AudioMix::add_tracks` adds the other tracks to the mix. Each is a bus, converted to the channels of its track (`conversion`).
   - `AudioMix::read_tracks` gives the sound of each track from one mix. Thus the lanes and the strips run one time for all the tracks.
   - The `Writer` has an `AudioOut` for each track. The streams follow the video stream, in the order of the tracks.
@@ -693,7 +693,9 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - A run plays in one direction, forward or backward. Where the clip turns, a new run starts.
   - Over an ease, a piece has the speed of its frame on the curve (`Pace::rate`).
   - Thus a speed keyframe makes no de-click dip, and the pitch stays.
-- With `audio.loudness`, `analysis::tracks_loudness` first measures each Output Track with its ducking. `loudness_gain` gives each track one gain (`AudioMix::set_track_gain_db`). The gain reaches the target, with the true peak under a ceiling.
+- With `audio.loudness` and any track with `OutputTrack::normalize` on, `analysis::tracks_loudness` measures each Output Track with its ducking.
+  - `track_loudness` calls `loudness_gain` only where `normalize` is on (`AudioMix::set_track_gain_db`). The gain reaches the target, with the true peak under a ceiling.
+  - Tracks with `normalize` off keep their level and put `None` in `Report::loudness` and `AudioNote::loudness`.
 
 Ducking ([spec D76](../spec/audio.md#decisions)):
 
@@ -1261,18 +1263,23 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - A combiner takes the texture of its first input that has a link. A `Take` pass then puts the channel of each other linked input into it.
     - A `Clear` pass sets the channel of an input with no link to 0.
   - A matte node has no input. Its picture comes from the file of a pool item (`MatteNode`, `Pass::Matte`).
-    - `render::mattes_of` gives each pool item that the matte nodes of a grade name, once (`MatteFile`). `Placed::mattes` carries them.
-    - `VideoFrames::matte_frames` reads the frame of each file for the source frame of the clip (`MatteFile::frame_at`). The frame loops.
+    - `render::mattes_of` gives one `MatteFile` for each `(media, MatteTiming)` pair that the matte nodes of a grade name. `Placed::mattes` carries them.
+    - `VideoFrames::matte_frames` reads the frame of each entry for the source frame of the clip (`MatteFile::frame_at`, `MatteTiming::frame_at`).
+    - When `Loop` is off and the frame falls outside `0..frames`, `matte_frames` omits the frame so `Pass::Matte` outputs 0.
     - `VideoFrames::matte_picture` reads it with a `VideoFrames` of its own, at the timeline size. Thus the file takes the input stage of a clip.
     - The picture with no alpha stays on the GPU (`Handoff::Held`). The alpha side comes back as a float frame with its alpha.
       - Why: a held frame keeps only RGB.
-    - `MatteFile::alpha` is there only when a matte node of the item has `lum` off. Why: only that output reads the alpha of the file.
+    - `MatteFile::alpha` is there only when a matte node of the pair has `lum` off. Why: only that output reads the alpha of the file.
     - The frames go with the layer to the screen (`MatteFrame`, `Matted`). `Blurred::mattes` puts them into textures of that layer (`MatteTexture`).
       - The node thumbnails of the clip read the same textures (`Blurred::layer_mattes`).
-    - A `Matte` pass draws a texture into a register with `fs_matte`. It maps each pixel through `Spot::map`, as a window does.
-    - Outside the matte, each value is 0. A pool item with no texture also gives 0: the pass clears the register.
+    - A `Matte` pass draws a texture into a register with `fs_matte`.
+      - With `lock` on, `matte_map` maps through the clip Edit transform (`Spot::matte_locked`).
+      - With `lock` off, `matte_map` ignores the Edit transform and chains `Spot::matte_free` with `place::sized_back` of `MatteTransform::as_sizing`.
+      - Integer shifts take one texel directly, and fractional shifts or scaling resample with `resize_weight`.
+    - Outside the matte, each value is 0. A pool item or timing with no texture also gives 0: the pass clears the register.
     - The key outputs have key slots of their own (`KEY_SLOTS`, `key_of`). `matted` gives the Alpha a `Luma` pass with `lum` on.
     - A `Spread` pass gives each color that a node reads. Thus an output that no node reads costs no pass.
+    - In `Graded::tapped`, each matte node adds an opaque `Pass::Gray` of its Alpha output and emits a `Tap` for its grayscale preview.
   - A corrector whose picture no node reads gives only its key. It gets no `Correct` pass, except in `Graded::tapped`, where its thumbnail shows its picture.
   - `Keying::shaped` gives each window in pixels of the timeline frame, in the order of the join ([spec §8.23](../spec/color-windows.md#823-windows-pp-32653279)). `fs_window_key` makes the key, with the Key Output.
   - `track_on` gives the matrix of a tracked window in pixels of the timeline frame, with y down.

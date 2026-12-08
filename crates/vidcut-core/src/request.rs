@@ -2231,6 +2231,7 @@ pub enum Request {
     /// also keeps them on its clipboard.
     /// With `range` instead of `clips`: the parts of the clips on the
     /// unlocked tracks in that range (Copy in the Transcription window).
+    /// With `auto_select`, only unlocked tracks whose Auto Select is on.
     /// With `cues` instead (`q3`, or `S1@15s`): those cues with their
     /// subtitle tracks, as `cues`.
     /// With `timeline`, copies from that project timeline (id or name)
@@ -2245,14 +2246,19 @@ pub enum Request {
         cues: Option<OneOrMany<String>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeline: Option<String>,
+        /// With `range`: take only unlocked tracks whose Auto Select is on.
+        #[serde(default)]
+        auto_select: bool,
     },
     /// Cut clips (Ctrl+X): copy, then delete them as `edit.delete` does. When
     /// the ripple moves the playhead, returns the new `playhead`. With
     /// `range` instead of `clips`: copy the parts in that range, then take
     /// them out of every unlocked track and leave a gap (Cut in the
-    /// Transcription window). With `cues` instead (`q3`, or `S1@15s`): copy
-    /// those cues with their subtitle tracks, as `cues`, then delete them and
-    /// leave a gap.
+    /// Transcription window). With `auto_select`, copy only unlocked tracks
+    /// whose Auto Select is on, and delete them; with `across`, ripple the
+    /// tracks whose Auto Select or Sync Lock is on. With `cues` instead (`q3`,
+    /// or `S1@15s`): copy those cues with their subtitle tracks, as `cues`,
+    /// then delete them and leave a gap.
     #[serde(rename = "edit.cut")]
     EditCut {
         #[serde(default)]
@@ -2265,10 +2271,13 @@ pub enum Request {
         /// page).
         #[serde(default)]
         lift: bool,
-        /// With `clips`: ripple the tracks as `edit.delete` with `across`
-        /// does (Ripple Cut on the Edit page).
+        /// With `clips` or `range`: ripple the tracks as `edit.delete` with
+        /// `across` does (Ripple Cut on the Edit page).
         #[serde(default)]
         across: bool,
+        /// With `range`: copy only unlocked tracks whose Auto Select is on.
+        #[serde(default)]
+        auto_select: bool,
     },
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
     /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`
@@ -2591,10 +2600,14 @@ pub enum Request {
         format: Option<crate::model::TrackFormat>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        /// The color of the bus: one of the track colors, such as `teal`.
+        /// Left out for the usual bus color (`orange`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
     },
     /// Change a bus of the open timeline: its name, its format, its fader,
     /// its mute, the buses it outputs to, its pan into them, its inserts,
-    /// its Effects In switch, its Effects Order, and its Dynamics.
+    /// its Effects In switch, its Effects Order, its Dynamics, and its color.
     #[serde(rename = "bus.set")]
     BusSet {
         /// The id of the bus (`B1`).
@@ -2641,6 +2654,10 @@ pub enum Request {
             skip_serializing_if = "Option::is_none"
         )]
         dynamics: Option<Option<Box<TrackDynamicsSet>>>,
+        /// The color of the bus: one of the track colors, such as `teal`.
+        /// `""` puts back the usual bus color (`orange`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
     },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
     /// that output to it lose that output, and the tracks lose their sends
@@ -7157,6 +7174,14 @@ pub enum Request {
         #[serde(default)]
         on: Option<bool>,
     },
+    /// Playback post-roll: play past the end of the last clip in the timeline
+    /// for `editing.post_roll_secs` of black and silence. Off by default; not
+    /// saved with the project. Without `on`, toggles.
+    #[serde(rename = "player.post_roll")]
+    PlayerPostRoll {
+        #[serde(default)]
+        on: Option<bool>,
+    },
     /// Loop playback (decision D51): play that reaches the end goes on from
     /// the start, and with both In and Out set, play that reaches the Out
     /// goes on from the In; backward, the other way round. Off by default;
@@ -8529,12 +8554,46 @@ patch_struct! {
         /// The pool item of the file of a matte node (Select Matte): the clip's
         /// own item, a clip matte of it, or a timeline matte. The label becomes
         /// the name of the item. `lum` turns on for a file with no alpha, and
-        /// off for a file with alpha.
+        /// off for a file with alpha. The Key palette settings stay.
         matte: String,
         /// The alpha output of a matte node gives the Rec. 709 luma of the
         /// colors (Use Lum for Alpha Output). Off, it gives the alpha of the
         /// file.
         lum: bool,
+        /// Lock Matte of a matte node. On, the matte follows the clip's Edit
+        /// transform and keeps its own transform inactive. Off, the matte
+        /// ignores the Edit transform and applies its own transform.
+        matte_lock: bool,
+        /// Frame offset of a matte node, in whole frames.
+        matte_offset: i64,
+        /// Loop of a matte node. On, frames wrap modulo the matte length. Off,
+        /// frames outside the matte length give 0 on every output.
+        matte_loop: bool,
+        /// Freeze of a matte node. On, every clip frame reads the matte at
+        /// `matte_offset`.
+        matte_freeze: bool,
+        /// Horizontal pan of an unlocked matte node, in 1/4096 of the frame
+        /// width; positive moves right.
+        matte_pan: f64,
+        /// Vertical tilt of an unlocked matte node, in 1/4096 of the frame
+        /// height; positive moves up.
+        matte_tilt: f64,
+        /// Uniform zoom of an unlocked matte node about the frame center,
+        /// from 0.25 to 4.
+        matte_zoom: f64,
+        /// Clockwise rotation of an unlocked matte node about the frame
+        /// center, in degrees.
+        matte_rotate: f64,
+        /// Horizontal scale of an unlocked matte node about the frame center,
+        /// from 0.25 to 4.
+        matte_width: f64,
+        /// Vertical scale of an unlocked matte node about the frame center,
+        /// from 0.25 to 4.
+        matte_height: f64,
+        /// Mirror an unlocked matte node left to right.
+        matte_flip_horizontal: bool,
+        /// Turn an unlocked matte node upside down.
+        matte_flip_vertical: bool,
     }
 }
 
@@ -8551,8 +8610,8 @@ pub enum GradePalette {
     /// finds, the track buttons, and Clip and Frame. It has no values to
     /// clear.
     Tracker,
-    /// The Key Input, the Qualifier controls and the Key Output, or the
-    /// values of a key mixer.
+    /// The Key Input, the Qualifier controls and the Key Output, the values
+    /// of a key mixer, or the Key palette of a matte node.
     Key,
     /// The qualifier of the corrector: its mode and its ranges.
     Qualifier,
@@ -10030,6 +10089,9 @@ patch_struct! {
         /// fourth point that they imply, on the Timeline Ruler or in the jog
         /// bar of the Source Viewer.
         preview_marks: bool,
+        /// Selection Follows Playhead: on the Edit page, moving the playhead
+        /// selects the clip on the highest unlocked Auto Select track under it.
+        selection_follows_playhead: bool,
         /// The current flag color, which Mark > Add Flag > Current Selected adds.
         flag_color: String,
         /// The flag colors that the Edit page timeline hides (View > Show
@@ -13047,6 +13109,7 @@ impl Request {
                 | Self::PlayerMute { .. }
                 | Self::PlayerStats { .. }
                 | Self::PlayerAudioScrubbing { .. }
+                | Self::PlayerPostRoll { .. }
                 | Self::PlayerLoop { .. }
                 | Self::PlayerBounds { .. }
                 | Self::PlayerFastReview { .. }
