@@ -330,7 +330,9 @@ impl Live {
                 Err(_) => break,
             }
         }
-        vidcut_core::temp::remove_left();
+        if !self.job_cancels.is_empty() {
+            vidcut_core::temp::remove_left();
+        }
         for w in std::mem::take(&mut self.waits) {
             reply(
                 w.job.reply,
@@ -1249,5 +1251,45 @@ impl Live {
                 self.start_encode(job, encode, *then, title, kind);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::*;
+    use std::io::Write;
+
+    struct NoRenderer;
+
+    impl Renderer for NoRenderer {
+        fn present(&self, _: Presented) {}
+        fn capture_viewer(&self, _: Capture) {}
+        fn capture_window(&self, _: Capture) {}
+        fn window(&self, _: WindowChange) {}
+        fn quit(&self) {}
+    }
+
+    #[test]
+    fn clean_shutdown_keeps_unrelated_temp_files() {
+        let dir = std::env::temp_dir().join(format!("vidcut-shutdown-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (temp, mut file) = vidcut_core::temp::file(&dir.join("probe.vidcut")).unwrap();
+        let (handle, thread) = start(Config {
+            project: None,
+            create: false,
+            player: None,
+            preview_error: None,
+            renderer: Arc::new(NoRenderer),
+            notify: Arc::new(|| {}),
+            socket: None,
+        });
+        handle.shutdown();
+        thread.join().unwrap();
+        assert!(temp.path().exists());
+        file.write_all(b"ok").unwrap();
+        drop(file);
+        assert_eq!(std::fs::read(temp.path()).unwrap(), b"ok");
+        drop(temp);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
