@@ -23,7 +23,7 @@ use vidcut_core::editor::{
     Env, compound_context, media_context, moved_to, resolve_any_clip, resolve_clip, resolve_cue,
     source_context,
 };
-use vidcut_core::lru::Lru;
+use vidcut_core::lru::{Lru, Uncapped};
 use vidcut_core::model::{
     AngleChoice, AngleStep, ApplyKeys, Format, Generator, GeneratorKind, Marks, RenderStatus, Title,
 };
@@ -714,102 +714,12 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         project: None,
         version: crate::system::BUILD.into(),
     });
-    let (theme, theme_error) = chosen_theme();
+    let prefs = crate::preferences::load().unwrap_or_default();
+    let (theme, theme_error) = chosen_theme(&prefs.appearance.theme);
     let theme = Arc::new(theme);
-    let empty = Snapshot {
-        seq: 0,
-        pid,
-        socket: config.socket.clone(),
-        project: None,
-        viewer: ViewerMode::Timeline,
-        viewer_frame: ViewerFrame::Page,
-        last_source: ViewerMode::SourceClip,
-        source: PlayerSnap::default(),
-        timeline: PlayerSnap::default(),
-        source_media: None,
-        source_generator: None,
-        source_compound: None,
-        source_timeline: None,
-        source_grid: Default::default(),
-        multi_marks: Default::default(),
-        multi_alone: false,
-        multicam: false,
-        angle_tracks: Default::default(),
-        multicam_grid: Default::default(),
-        multicam_page: 1,
-        tape: Arc::new(Vec::new()),
-        selection: Selection::default(),
-        pool: PoolView::default(),
-        clipboard: 0,
-        copied_clip: None,
-        key_clipboard: 0,
-        automation_clipboard: None,
-        node_clipboard: false,
-        grade_clipboard: false,
-        window_clipboard: None,
-        notices: Arc::new(VecDeque::new()),
-        thumbs: Arc::new(HashSet::new()),
-        missing: Arc::new(HashSet::new()),
-        transcribed: Arc::new(HashSet::new()),
-        fillers: Arc::default(),
-        lost_proxies: Arc::new(HashMap::new()),
-        render_cache: Arc::default(),
-        proxy_dir: Arc::from(Path::new("")),
-        still_dir: Arc::from(Path::new("")),
-        powergrades: Arc::new(AvEnv::new().load_powergrades().unwrap_or_default()),
-        powergrades_dir: Arc::from(AvEnv::new().powergrades_dir()),
-        waveforms: Arc::new(HashMap::new()),
-        jobs: Arc::new(Vec::new()),
-        audio_scrubbing: true,
-        loudness: player.loudness().clone(),
-        loudness_absolute: false,
-        looping: false,
-        fast_review: false,
-        video_only: false,
-        audio_only: false,
-        edit_only_rev: 0,
-        source_controls: vidcut_core::request::SourceControls::default(),
-        source_controls_rev: 0,
-        stats: false,
-        timecode_display: TimecodeDisplay::Auto,
-        timer1_origin: Timer1Origin::default(),
-        guides: crate::preferences::load()
-            .map(|p| p.viewer.guides)
-            .unwrap_or_default(),
-        scopes: crate::preferences::load()
-            .map(|p| p.viewer.scopes)
-            .unwrap_or_default(),
-        lut_folders: Arc::new(lut_folders()),
-        luts: Arc::default(),
-        luts_read: 0,
-        show_upscale: crate::preferences::load().is_ok_and(|p| p.viewer.upscale),
-        decompose_on_edit: crate::preferences::load().is_ok_and(|p| p.editing.decompose_on_edit),
-        create_tracks_on_edit: crate::preferences::load()
-            .map(|p| p.editing)
-            .unwrap_or_default()
-            .create_tracks_on_edit,
-        automation_glide_ms: crate::preferences::load()
-            .map(|p| p.editing)
-            .unwrap_or_default()
-            .automation_glide_ms,
-        switching_clips: crate::preferences::load()
-            .map(|p| p.color.switching_clips)
-            .unwrap_or_default(),
-        show_thumbnails: crate::preferences::load()
-            .map(|p| p.color)
-            .unwrap_or_default()
-            .show_thumbnails,
-        disable_thumbnail_refresh: crate::preferences::load()
-            .map(|p| p.color)
-            .unwrap_or_default()
-            .disable_thumbnail_refresh,
-        bindings: Arc::new(crate::preferences::bindings()),
-        preview_error: config.preview_error.clone(),
-        theme: theme.clone(),
-        history_preview: None,
-        flash: None,
-    };
-    let shared = Arc::new(Mutex::new(Arc::new(empty)));
+    let env = AvEnv::new();
+    let powergrades = Arc::new(env.load_powergrades().unwrap_or_default());
+    let powergrades_dir: Arc<Path> = Arc::from(env.powergrades_dir());
     let preferences = crate::preferences::path();
     if let Some(dir) = preferences.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -829,7 +739,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         theme_error: theme_error.clone(),
         tx: tx.clone(),
         rx,
-        shared: shared.clone(),
+        published_ready: (false, false),
         notify: config.notify,
         renderer: config.renderer,
         instance,
@@ -884,26 +794,23 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         thumbs: Arc::new(HashSet::new()),
         missing: Arc::new(HashSet::new()),
         transcribed: Arc::new(HashSet::new()),
-        fillers: Arc::new(crate::preferences::filler_lists()),
+        fillers: Arc::new(prefs.transcripts.fillers.clone()),
         lost_proxies: Arc::new(HashMap::new()),
         proxy_dir: Arc::from(Path::new("")),
         still_dir: Arc::from(Path::new("")),
-        powergrades: Arc::new(AvEnv::new().load_powergrades().unwrap_or_default()),
-        powergrades_dir: Arc::from(AvEnv::new().powergrades_dir()),
+        powergrades,
+        powergrades_dir,
         powergrades_stamp: None,
         missing_watch: missing::MissingWatch::start(tx.clone()),
         thumbs_wanted: HashMap::new(),
-        thumbs_on: thumbs_on(),
+        thumbs_on: prefs.thumbnails.disk_cache,
         waveforms: Arc::new(HashMap::new()),
         waveforms_wanted: HashMap::new(),
         workers: Workers::new(2),
         jobs: Arc::new(Vec::new()),
         job_cancels: HashMap::new(),
         turns: jobs::Turns::default(),
-        render: render_cache::Background::new(
-            tx.clone(),
-            &crate::preferences::load().unwrap_or_default(),
-        ),
+        render: render_cache::Background::new(tx.clone(), &prefs),
         drops: drops::Drops::default(),
         gates: HashMap::new(),
         job_replies: HashMap::new(),
@@ -922,36 +829,18 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         stats: false,
         timecode_display: TimecodeDisplay::Auto,
         timer1_origin: Timer1Origin::default(),
-        guides: crate::preferences::load()
-            .map(|p| p.viewer.guides)
-            .unwrap_or_default(),
-        scopes: crate::preferences::load()
-            .map(|p| p.viewer.scopes)
-            .unwrap_or_default(),
-        lut_folders: Arc::new(lut_folders()),
+        guides: prefs.viewer.guides,
+        scopes: prefs.viewer.scopes,
+        lut_folders: Arc::new(prefs.luts.folders.clone()),
         luts: Arc::default(),
         luts_read: 0,
-        show_upscale: crate::preferences::load().is_ok_and(|p| p.viewer.upscale),
-        decompose_on_edit: crate::preferences::load().is_ok_and(|p| p.editing.decompose_on_edit),
-        create_tracks_on_edit: crate::preferences::load()
-            .map(|p| p.editing)
-            .unwrap_or_default()
-            .create_tracks_on_edit,
-        automation_glide_ms: crate::preferences::load()
-            .map(|p| p.editing)
-            .unwrap_or_default()
-            .automation_glide_ms,
-        switching_clips: crate::preferences::load()
-            .map(|p| p.color.switching_clips)
-            .unwrap_or_default(),
-        show_thumbnails: crate::preferences::load()
-            .map(|p| p.color)
-            .unwrap_or_default()
-            .show_thumbnails,
-        disable_thumbnail_refresh: crate::preferences::load()
-            .map(|p| p.color)
-            .unwrap_or_default()
-            .disable_thumbnail_refresh,
+        show_upscale: prefs.viewer.upscale,
+        decompose_on_edit: prefs.editing.decompose_on_edit,
+        create_tracks_on_edit: prefs.editing.create_tracks_on_edit,
+        automation_glide_ms: prefs.editing.automation_glide_ms,
+        switching_clips: prefs.color.switching_clips,
+        show_thumbnails: prefs.color.show_thumbnails,
+        disable_thumbnail_refresh: prefs.color.disable_thumbnail_refresh,
         bindings: Arc::new(crate::preferences::bindings()),
         masks_making: false,
         after_tracks: Vec::new(),
@@ -974,13 +863,15 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         flash_seq: 0,
         duck_measuring: HashSet::new(),
         duck_failed: HashSet::new(),
-        duck_kept: HashMap::new(),
+        duck_kept: Uncapped::new(),
         playheads: vidcut_core::lru::Lru::new(),
         open_timeline: None,
         timeline_base: None,
         source_cache: None,
     };
-    live.watch_omarchy();
+    live.watch_omarchy(&prefs.appearance.theme);
+    let shared = Arc::new(Mutex::new(Arc::new(live.snapshot())));
+    let thread_shared = shared.clone();
     let project = config.project;
     let create = config.create;
     let thread = crate::threads::spawn("vidcut-session", Work::Interactive, move || {
@@ -997,7 +888,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
             );
         }
         live.register();
-        live.run();
+        live.run(&thread_shared);
     })
     .expect("spawning the session thread");
     (Handle { tx, shared }, thread)
@@ -1102,6 +993,8 @@ const POSITIONS_KEPT: usize = 4096;
 
 const MASK_FAILS_KEPT: usize = 4096;
 
+const DUCK_KEPT: usize = 512;
+
 const LOG_CAP: usize = 500;
 const NOTICE_CAP: usize = 20;
 
@@ -1115,13 +1008,6 @@ fn media_version(m: &vidcut_core::model::Media) -> String {
         m.mtime_ns,
         m.sequence.as_ref().map_or(0, |s| s.count)
     )
-}
-
-fn thumbs_on() -> bool {
-    crate::preferences::load()
-        .unwrap_or_default()
-        .thumbnails
-        .disk_cache
 }
 
 fn make_thumbs(
@@ -1158,9 +1044,8 @@ fn chosen_name() -> String {
         .unwrap_or_else(|_| crate::themes::DEFAULT.into())
 }
 
-fn chosen_theme() -> (crate::themes::Theme, Option<String>) {
-    let name = chosen_name();
-    match crate::themes::load(&name) {
+fn chosen_theme(name: &str) -> (crate::themes::Theme, Option<String>) {
+    match crate::themes::load(name) {
         Ok(t) => (t, None),
         Err(e) => (
             crate::themes::load(crate::themes::DEFAULT)
@@ -1189,7 +1074,7 @@ struct Live {
     omarchy_due: Option<Instant>,
     theme: Arc<crate::themes::Theme>,
     theme_error: Option<String>,
-    shared: Arc<Mutex<Arc<Snapshot>>>,
+    published_ready: (bool, bool),
     notify: Arc<dyn Fn() + Send + Sync>,
     renderer: Arc<dyn Renderer>,
     instance: Option<Instance>,
@@ -1311,7 +1196,7 @@ struct Live {
     flash_seq: u64,
     duck_measuring: HashSet<Unmeasured>,
     duck_failed: HashSet<Unmeasured>,
-    duck_kept: HashMap<crate::env::MeasureKey, vidcut_core::duck::Measured>,
+    duck_kept: Uncapped<crate::env::MeasureKey, vidcut_core::duck::Measured>,
     playheads: vidcut_core::lru::Lru<String, i64, PLAYHEADS_KEPT>,
     open_timeline: Option<(PathBuf, String)>,
     timeline_base: Option<TimelineBase>,
@@ -1339,10 +1224,10 @@ const SOURCE: PlayerId = PlayerId::Source;
 const TIMELINE: PlayerId = PlayerId::Timeline;
 
 impl Live {
-    fn run(&mut self) {
+    fn run(&mut self, shared: &Mutex<Arc<Snapshot>>) {
         loop {
             let wake = self.tick(Instant::now());
-            self.publish();
+            self.publish(shared);
             for (r, result) in self.answers.drain(..) {
                 let _ = r.tx.send(ReplyEvent::Done(result));
             }
@@ -1595,79 +1480,57 @@ impl Live {
             }
             Msg::PreferencesChanged => {
                 disk_cache::set_policy(crate::preferences::cache_policy());
+                let prefs = crate::preferences::load().unwrap_or_default();
                 changed = self
                     .player
                     .follow_decoding(crate::preferences::gpu_decoding());
-                changed |= self.player.follow_audio(crate::preferences::audio_device());
-                let fillers = crate::preferences::filler_lists();
-                if *self.fillers != fillers {
-                    self.fillers = Arc::new(fillers);
+                let audio_device = (!prefs.player.audio_device.is_empty())
+                    .then(|| prefs.player.audio_device.clone());
+                changed |= self.player.follow_audio(audio_device);
+                if *self.fillers != prefs.transcripts.fillers {
+                    self.fillers = Arc::new(prefs.transcripts.fillers.clone());
                     changed = true;
                 }
-                let guides = crate::preferences::load()
-                    .map(|p| p.viewer.guides)
-                    .unwrap_or_default();
-                if self.guides != guides {
-                    self.guides = guides;
+                if self.guides != prefs.viewer.guides {
+                    self.guides = prefs.viewer.guides;
                     changed = true;
                 }
-                let scopes = crate::preferences::load()
-                    .map(|p| p.viewer.scopes)
-                    .unwrap_or_default();
-                if self.scopes != scopes {
-                    self.scopes = scopes;
+                if self.scopes != prefs.viewer.scopes {
+                    self.scopes = prefs.viewer.scopes;
                     changed = true;
                 }
-                let lut_folders = lut_folders();
-                if *self.lut_folders != lut_folders {
-                    self.lut_folders = Arc::new(lut_folders);
+                if *self.lut_folders != prefs.luts.folders {
+                    self.lut_folders = Arc::new(prefs.luts.folders.clone());
                     changed = true;
                 }
-                let show_upscale = crate::preferences::load().is_ok_and(|p| p.viewer.upscale);
-                if self.show_upscale != show_upscale {
-                    self.show_upscale = show_upscale;
+                if self.show_upscale != prefs.viewer.upscale {
+                    self.show_upscale = prefs.viewer.upscale;
                     self.schedule_timeline();
                     self.refresh_source();
                     changed = true;
                 }
-                let decompose_on_edit =
-                    crate::preferences::load().is_ok_and(|p| p.editing.decompose_on_edit);
-                if self.decompose_on_edit != decompose_on_edit {
-                    self.decompose_on_edit = decompose_on_edit;
+                if self.decompose_on_edit != prefs.editing.decompose_on_edit {
+                    self.decompose_on_edit = prefs.editing.decompose_on_edit;
                     changed = true;
                 }
-                let create_tracks_on_edit = crate::preferences::load()
-                    .map(|p| p.editing)
-                    .unwrap_or_default()
-                    .create_tracks_on_edit;
-                if self.create_tracks_on_edit != create_tracks_on_edit {
-                    self.create_tracks_on_edit = create_tracks_on_edit;
+                if self.create_tracks_on_edit != prefs.editing.create_tracks_on_edit {
+                    self.create_tracks_on_edit = prefs.editing.create_tracks_on_edit;
                     changed = true;
                 }
-                let automation_glide_ms = crate::preferences::load()
-                    .map(|p| p.editing)
-                    .unwrap_or_default()
-                    .automation_glide_ms;
-                if self.automation_glide_ms != automation_glide_ms {
-                    self.automation_glide_ms = automation_glide_ms;
+                if self.automation_glide_ms != prefs.editing.automation_glide_ms {
+                    self.automation_glide_ms = prefs.editing.automation_glide_ms;
                     changed = true;
                 }
-                let switching_clips = crate::preferences::load()
-                    .map(|p| p.color.switching_clips)
-                    .unwrap_or_default();
-                if self.switching_clips != switching_clips {
-                    self.switching_clips = switching_clips;
+                if self.switching_clips != prefs.color.switching_clips {
+                    self.switching_clips = prefs.color.switching_clips;
                     changed = true;
                 }
-                let color = crate::preferences::load()
-                    .map(|p| p.color)
-                    .unwrap_or_default();
-                if self.show_thumbnails != color.show_thumbnails {
-                    self.show_thumbnails = color.show_thumbnails;
+                if self.show_thumbnails != prefs.color.show_thumbnails {
+                    self.show_thumbnails = prefs.color.show_thumbnails;
                     changed = true;
                 }
-                if self.disable_thumbnail_refresh != color.disable_thumbnail_refresh {
-                    self.disable_thumbnail_refresh = color.disable_thumbnail_refresh;
+                if self.disable_thumbnail_refresh != prefs.color.disable_thumbnail_refresh {
+                    self.disable_thumbnail_refresh = prefs.color.disable_thumbnail_refresh;
                     changed = true;
                 }
                 if !self.masks_failed.is_empty() {
@@ -1679,19 +1542,16 @@ impl Live {
                     self.bindings = Arc::new(bindings);
                     changed = true;
                 }
-                if self.thumbs_on != thumbs_on() {
-                    self.thumbs_on = !self.thumbs_on;
+                if self.thumbs_on != prefs.thumbnails.disk_cache {
+                    self.thumbs_on = prefs.thumbnails.disk_cache;
                     self.thumbs = Arc::new(HashSet::new());
                     self.thumbs_wanted.clear();
                     self.check_media();
                     changed = true;
                 }
                 self.follow_budget();
-                self.follow_theme();
-                if self
-                    .render
-                    .follow(&crate::preferences::load().unwrap_or_default())
-                {
+                self.follow_theme(&prefs.appearance.theme);
+                if self.render.follow(&prefs) {
                     self.schedule_timeline();
                 }
                 if self.project.is_some() && self.proxy_folder() != *self.proxy_dir {
@@ -1860,7 +1720,8 @@ impl Live {
         if let Some(due) = self.omarchy_due {
             if now >= due {
                 self.omarchy_due = None;
-                self.follow_theme();
+                let name = chosen_name();
+                self.follow_theme(&name);
             } else {
                 soonest(due);
             }
@@ -1984,23 +1845,15 @@ impl Live {
     }
 
     fn ready_changed(&self) -> bool {
-        let snap = self
-            .shared
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        snap.source.ready != self.player.snap(SOURCE).ready
-            || snap.timeline.ready != self.player.snap(TIMELINE).ready
+        self.published_ready
+            != (
+                self.player.snap(SOURCE).ready,
+                self.player.snap(TIMELINE).ready,
+            )
     }
 
-    fn publish(&mut self) {
-        if !self.dirty {
-            return;
-        }
-        self.follow_page();
-        self.dirty = false;
-        self.seq += 1;
-        let snap = Snapshot {
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
             seq: self.seq,
             pid: std::process::id(),
             socket: self.instance.as_ref().map(|i| i.socket.clone()),
@@ -2075,13 +1928,24 @@ impl Live {
             theme: self.theme.clone(),
             history_preview: self.history_preview.clone(),
             flash: self.flash.clone(),
-        };
-        *self.shared.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(snap);
+        }
+    }
+
+    fn publish(&mut self, shared: &Mutex<Arc<Snapshot>>) {
+        if !self.dirty {
+            return;
+        }
+        self.follow_page();
+        self.dirty = false;
+        self.seq += 1;
+        let snap = self.snapshot();
+        self.published_ready = (snap.source.ready, snap.timeline.ready);
+        *shared.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(snap);
         (self.notify)();
     }
 
-    fn follow_theme(&mut self) {
-        let (theme, error) = chosen_theme();
+    fn follow_theme(&mut self, name: &str) {
+        let (theme, error) = chosen_theme(name);
         if *self.theme != theme {
             self.theme = Arc::new(theme);
             self.dirty = true;
@@ -2092,11 +1956,11 @@ impl Live {
                 self.notice(e, true);
             }
         }
-        self.watch_omarchy();
+        self.watch_omarchy(name);
     }
 
-    fn watch_omarchy(&mut self) {
-        let wanted = crate::themes::colors_from(&chosen_name());
+    fn watch_omarchy(&mut self, name: &str) {
+        let wanted = crate::themes::colors_from(name);
         if wanted != Some(crate::themes::ColorsFrom::Omarchy) {
             self.omarchy = None;
             return;
@@ -2359,7 +2223,7 @@ impl Live {
                 .filter(|(m, s)| {
                     !self
                         .duck_kept
-                        .contains_key(&crate::env::measure_key(m, *s, detect))
+                        .contains(&crate::env::measure_key(m, *s, detect))
                 })
                 .map(|(m, s)| (m.clone(), s))
                 .collect(),
@@ -5613,8 +5477,15 @@ impl Live {
         self.duck_failed.retain(|u| stays(&u.media));
         if !self.duck_kept.is_empty() {
             let origins: HashSet<_> = media.iter().map(paths::media_origin).collect();
-            self.duck_kept
-                .retain(|(_, origin), _| origins.contains(origin));
+            let stale: Vec<_> = self
+                .duck_kept
+                .iter()
+                .filter(|((_, origin), _)| !origins.contains(origin))
+                .map(|(k, _)| k.clone())
+                .collect();
+            for k in stale {
+                self.duck_kept.remove(&k);
+            }
         }
     }
 
@@ -5853,20 +5724,24 @@ impl Live {
 
     fn hear_ducking(&mut self, plan: &mut RenderPlan, p: &Project) {
         if plan.ducking.is_empty() {
+            trim_duck_kept(&mut self.duck_kept, &HashSet::new(), DUCK_KEPT);
             return;
         }
-        let held = &self.duck_kept;
+        let mut active = HashSet::new();
+        let held = &mut self.duck_kept;
         let mut kept = |m: &vidcut_core::model::Media,
                         stream: u32,
                         detect: vidcut_core::model::DuckDetect|
          -> Result<Option<vidcut_core::duck::Measured>> {
-            Ok(held
-                .get(&crate::env::measure_key(m, stream, detect))
-                .cloned())
+            let key = crate::env::measure_key(m, stream, detect);
+            let got = held.get(&key).cloned();
+            active.insert(key);
+            Ok(got)
         };
         let Ok(missing) = vidcut_core::duck::hear(plan, p, &mut kept) else {
             return;
         };
+        trim_duck_kept(&mut self.duck_kept, &active, DUCK_KEPT);
         let missing: Vec<Unmeasured> = missing
             .into_iter()
             .filter(|m| !self.duck_measuring.contains(m) && !self.duck_failed.contains(m))
@@ -8270,12 +8145,6 @@ fn folder_notice(result: &Value) -> String {
     text
 }
 
-fn lut_folders() -> Vec<PathBuf> {
-    crate::preferences::load()
-        .map(|p| p.luts.folders)
-        .unwrap_or_default()
-}
-
 fn edit_only(
     video: bool,
     audio: bool,
@@ -8304,16 +8173,28 @@ struct DuckHeardUpdate {
     refresh: bool,
 }
 
+fn trim_duck_kept(
+    kept: &mut Uncapped<crate::env::MeasureKey, vidcut_core::duck::Measured>,
+    active: &HashSet<crate::env::MeasureKey>,
+    limit: usize,
+) {
+    while kept.len() > limit && kept.iter().next().is_some_and(|(k, _)| !active.contains(k)) {
+        kept.pop_oldest();
+    }
+}
+
 fn apply_duck_heard(
     measuring: &mut HashSet<Unmeasured>,
     failed: &mut HashSet<Unmeasured>,
-    kept: &mut HashMap<crate::env::MeasureKey, vidcut_core::duck::Measured>,
+    kept: &mut Uncapped<crate::env::MeasureKey, vidcut_core::duck::Measured>,
     measured: Vec<Unmeasured>,
     got: Vec<(crate::env::MeasureKey, vidcut_core::duck::Measured)>,
     error: Option<String>,
     failed_ids: Vec<Unmeasured>,
 ) -> DuckHeardUpdate {
-    kept.extend(got);
+    for (k, v) in got {
+        kept.insert(k, v);
+    }
     if measured.is_empty() {
         return DuckHeardUpdate {
             notice: None,
@@ -8352,7 +8233,7 @@ pub(crate) fn fast_review_rate(frames: i64, fps: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
     use super::*;
 
@@ -8385,7 +8266,7 @@ mod tests {
         };
         let mut measuring = HashSet::from([good.clone(), bad.clone()]);
         let mut failed = HashSet::new();
-        let mut kept = HashMap::new();
+        let mut kept = Uncapped::new();
         let heard = apply_duck_heard(
             &mut measuring,
             &mut failed,
@@ -8399,6 +8280,67 @@ mod tests {
         assert!(heard.refresh);
         assert!(measuring.is_empty());
         assert_eq!(failed, HashSet::from([bad]));
+    }
+
+    fn duck_entry(tag: &str) -> (crate::env::MeasureKey, vidcut_core::duck::Measured) {
+        let path = PathBuf::from(tag);
+        let key = (path.clone(), vidcut_core::fingerprint::origin(&path, 1, 0));
+        let value =
+            vidcut_core::duck::Measured::Levels(Arc::new(vidcut_core::analysis::AudioLevels {
+                per_second: 100,
+                start: 0.0,
+                peaks: vec![0.1],
+            }));
+        (key, value)
+    }
+
+    #[test]
+    fn trim_duck_kept_evicts_oldest_inactive_entries_past_limit() {
+        let mut measuring = HashSet::new();
+        let mut failed = HashSet::new();
+        let mut kept = Uncapped::new();
+        let (k1, v1) = duck_entry("a");
+        let (k2, v2) = duck_entry("b");
+        let (k3, v3) = duck_entry("c");
+        apply_duck_heard(
+            &mut measuring,
+            &mut failed,
+            &mut kept,
+            Vec::new(),
+            vec![(k1.clone(), v1), (k2.clone(), v2), (k3.clone(), v3)],
+            None,
+            Vec::new(),
+        );
+        trim_duck_kept(&mut kept, &HashSet::from([k3.clone()]), 2);
+        assert_eq!(kept.len(), 2);
+        assert!(!kept.contains(&k1));
+        assert!(kept.contains(&k2));
+        assert!(kept.contains(&k3));
+    }
+
+    #[test]
+    fn trim_duck_kept_preserves_all_active_entries_above_limit() {
+        let mut measuring = HashSet::new();
+        let mut failed = HashSet::new();
+        let mut kept = Uncapped::new();
+        let (k1, v1) = duck_entry("a");
+        let (k2, v2) = duck_entry("b");
+        let (k3, v3) = duck_entry("c");
+        apply_duck_heard(
+            &mut measuring,
+            &mut failed,
+            &mut kept,
+            Vec::new(),
+            vec![(k1.clone(), v1), (k2.clone(), v2), (k3.clone(), v3)],
+            None,
+            Vec::new(),
+        );
+        let active = HashSet::from([k1.clone(), k2.clone(), k3.clone()]);
+        trim_duck_kept(&mut kept, &active, 2);
+        assert_eq!(kept.len(), 3);
+        assert!(kept.contains(&k1));
+        assert!(kept.contains(&k2));
+        assert!(kept.contains(&k3));
     }
 
     #[test]

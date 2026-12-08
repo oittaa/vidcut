@@ -6812,7 +6812,7 @@ pub struct Grade {
 /// node. A key that goes into an RGB input or the output is a gray
 /// picture: R, G and B are the key. A picture that goes into a key input
 /// gives its Rec. 709 luma, 0.2126 R + 0.7152 G + 0.0722 B, as the key.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct GradeLink {
     /// The number of the node, or 0 for the picture that comes into the
     /// grade.
@@ -6849,15 +6849,11 @@ pub struct AlphaOutput {
     pub link: Option<GradeLink>,
 }
 
-impl PartialEq for GradeLink {
-    fn eq(&self, other: &Self) -> bool {
+impl GradeLink {
+    pub fn same_output(self, other: Self) -> bool {
         (self.node, self.key, self.output) == (other.node, other.key, other.output)
     }
-}
 
-impl Eq for GradeLink {}
-
-impl GradeLink {
     pub fn new(node: u32, key: bool) -> Self {
         Self {
             node,
@@ -6931,7 +6927,21 @@ impl Grade {
     }
 
     pub fn is_usual(&self, frame: [f64; 2]) -> bool {
-        *self == Self::usual(frame)
+        if self.nodes.len() != 1
+            || !self.layers.is_empty()
+            || !self.kept_layers.is_empty()
+            || self.alpha.is_some()
+        {
+            return false;
+        }
+        let mut copy = self.clone();
+        if let Some(o) = &mut copy.output {
+            o.made = 0;
+        }
+        for l in copy.nodes[0].inputs.iter_mut().flatten() {
+            l.made = 0;
+        }
+        copy == Self::usual(frame)
     }
 
     pub fn layer(&self, n: usize, frame: [f64; 2]) -> Grade {

@@ -4,9 +4,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::{
-    DAMAGED_IN_A_ROW, DECODED, Decoder, Input, Reading, VideoDecoder, VideoReader, thread_name,
-};
+use super::{DAMAGED_IN_A_ROW, Decoder, Input, Reading, VideoDecoder, VideoReader, thread_name};
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, codec, ffi, format, frame};
 use crate::pool::tasks::Ordered;
@@ -423,7 +421,6 @@ pub(super) fn decode_one(r: &mut VideoReader) -> Result<Option<frame::Video>> {
                 let dts = (dts != ffi::AV_NOPTS_VALUE).then_some(dts);
                 let pts = s.times.guess(f.pts(), dts);
                 f.set_pts(pts);
-                DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return Ok(Some(f));
             }
             Some(Outcome::Damaged) if damaged < DAMAGED_IN_A_ROW => damaged += 1,

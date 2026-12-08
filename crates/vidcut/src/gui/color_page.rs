@@ -5,9 +5,10 @@ use egui_phosphor::regular as icon;
 use serde_json::{Map, Value, json};
 use vidcut_av::screen::{ShotsOf, ShotsWanted};
 use vidcut_core::model::{
-    BlendMode, Corrector, Grade, GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix,
-    KeyOutput, MATTE_KEYS, Picture, Project, Qualifier, Qualifier3dMode, Qualifier3dSpace,
-    QualifierMode, QualifierPickOp, Settings, SharedNode, Sizing, WindowKind, WindowMove,
+    BlendMode, Corrector, CustomCurves, FLAT_CURVE, FULL_INTENSITY, Grade, GradeLink, GradeNode,
+    GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput, MATTE_KEYS, NEUTRAL_CURVE, Picture,
+    Project, Qualifier, Qualifier3dMode, Qualifier3dSpace, QualifierMode, QualifierPickOp,
+    QualifierStroke, Settings, SharedNode, Sizing, WindowKind, WindowMove,
 };
 use vidcut_core::ops::color_groups;
 use vidcut_core::ops::grade::{GradeOf, checked, corrector_checked, printed, taken_out};
@@ -49,23 +50,6 @@ const RED_AXIS: [f64; 3] = [1.5748, -0.4681, 0.0];
 const LANDING: Duration = Duration::from_secs(2);
 
 const SHOT_STEP: u32 = 16;
-
-const LOG_BADGE: [&str; 4] = ["contrast", "log_shadow", "log_midtone", "log_highlight"];
-
-const NO_BADGE: [&str; 3] = ["pivot", "low_range", "high_range"];
-
-const AUTO_BADGE: &str = "auto_color";
-
-const CURVES_BADGE: [&str; 8] = [
-    "curves",
-    "curve_intensity",
-    "hue_vs_hue",
-    "hue_vs_sat",
-    "hue_vs_lum",
-    "lum_vs_sat",
-    "sat_vs_sat",
-    "sat_vs_lum",
-];
 
 pub(super) const SWITCHING: [(SwitchingClips, &str); 4] = [
     (SwitchingClips::LastAdjusted, "Last Adjusted Node"),
@@ -303,38 +287,115 @@ struct Wheel {
     own_master: bool,
 }
 
+enum ChangeValue {
+    Float(f64),
+    Bool(bool),
+    Wheel(Vec<f64>),
+    Curves(CustomCurves),
+    Intensity([f64; 4]),
+    Points(Vec<[f64; 2]>),
+    QualifierMode(QualifierMode),
+    Qualifier3dSpace(Qualifier3dSpace),
+    Qualifier3dMode(Qualifier3dMode),
+    Strokes(Vec<QualifierStroke>),
+}
+
 struct Change {
     field: &'static str,
-    value: Value,
+    value: ChangeValue,
 }
 
 fn curves_reset(mode: CurveMode) -> Vec<Change> {
-    let usual = Corrector::default();
     match mode.hsl() {
         Some(c) => vec![Change {
             field: c.field(),
-            value: json!(c.usual()),
+            value: ChangeValue::Points(c.usual()),
         }],
         None => vec![
             Change {
                 field: "curves",
-                value: json!(usual.curves),
+                value: ChangeValue::Curves(std::array::from_fn(|_| NEUTRAL_CURVE.to_vec())),
             },
             Change {
                 field: "curve_intensity",
-                value: json!(usual.curve_intensity),
+                value: ChangeValue::Intensity([FULL_INTENSITY; 4]),
             },
         ],
     }
 }
 
-fn changed_corrector(g: &Corrector, field: &str, value: Value) -> Corrector {
-    let mut v = serde_json::to_value(g).unwrap_or_default();
-    v[field] = value;
-    serde_json::from_value(v)
-        .ok()
-        .filter(|n| corrector_checked(n).is_ok())
-        .unwrap_or_else(|| g.clone())
+fn apply_field<T>(g: &mut Corrector, slot: impl Fn(&mut Corrector) -> &mut T, next: T) {
+    let was = std::mem::replace(slot(g), next);
+    if corrector_checked(g).is_err() {
+        *slot(g) = was;
+    }
+}
+
+fn changed_corrector(mut g: Corrector, field: &str, value: ChangeValue) -> Corrector {
+    match (field, value) {
+        ("lift", ChangeValue::Wheel(v)) => {
+            if let Ok(a) = <[f64; 4]>::try_from(v) {
+                apply_field(&mut g, |c| &mut c.lift, a);
+            }
+        }
+        ("gamma", ChangeValue::Wheel(v)) => {
+            if let Ok(a) = <[f64; 4]>::try_from(v) {
+                apply_field(&mut g, |c| &mut c.gamma, a);
+            }
+        }
+        ("gain", ChangeValue::Wheel(v)) => {
+            if let Ok(a) = <[f64; 4]>::try_from(v) {
+                apply_field(&mut g, |c| &mut c.gain, a);
+            }
+        }
+        ("offset", ChangeValue::Wheel(v)) => {
+            if let Ok(a) = <[f64; 3]>::try_from(v) {
+                apply_field(&mut g, |c| &mut c.offset, a);
+            }
+        }
+        ("contrast", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.contrast, v),
+        ("pivot", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.pivot, v),
+        ("saturation", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.saturation, v),
+        ("hue", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.hue, v),
+        ("lum_mix", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.lum_mix, v),
+        ("temp", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.temp, v),
+        ("tint", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.tint, v),
+        ("color_boost", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.color_boost, v),
+        ("shadows", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.shadows, v),
+        ("highlights", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.highlights, v),
+        ("midtone_detail", ChangeValue::Float(v)) => {
+            apply_field(&mut g, |c| &mut c.midtone_detail, v);
+        }
+        ("log_shadow", ChangeValue::Wheel(v)) => {
+            if let Ok(a) = <[f64; 3]>::try_from(v) {
+                apply_field(&mut g, |c| &mut c.log_shadow, a);
+            }
+        }
+        ("log_midtone", ChangeValue::Wheel(v)) => {
+            if let Ok(a) = <[f64; 3]>::try_from(v) {
+                apply_field(&mut g, |c| &mut c.log_midtone, a);
+            }
+        }
+        ("log_highlight", ChangeValue::Wheel(v)) => {
+            if let Ok(a) = <[f64; 3]>::try_from(v) {
+                apply_field(&mut g, |c| &mut c.log_highlight, a);
+            }
+        }
+        ("low_range", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.low_range, v),
+        ("high_range", ChangeValue::Float(v)) => apply_field(&mut g, |c| &mut c.high_range, v),
+        ("curves", ChangeValue::Curves(v)) => apply_field(&mut g, |c| &mut c.curves, v),
+        ("curve_intensity", ChangeValue::Intensity(v)) => {
+            apply_field(&mut g, |c| &mut c.curve_intensity, v);
+        }
+        ("hue_vs_hue", ChangeValue::Points(v)) => apply_field(&mut g, |c| &mut c.hue_vs_hue, v),
+        ("hue_vs_sat", ChangeValue::Points(v)) => apply_field(&mut g, |c| &mut c.hue_vs_sat, v),
+        ("hue_vs_lum", ChangeValue::Points(v)) => apply_field(&mut g, |c| &mut c.hue_vs_lum, v),
+        ("lum_vs_sat", ChangeValue::Points(v)) => apply_field(&mut g, |c| &mut c.lum_vs_sat, v),
+        ("sat_vs_sat", ChangeValue::Points(v)) => apply_field(&mut g, |c| &mut c.sat_vs_sat, v),
+        ("sat_vs_lum", ChangeValue::Points(v)) => apply_field(&mut g, |c| &mut c.sat_vs_lum, v),
+        _ => {}
+    }
+    g
 }
 
 fn with_corrector(g: &Grade, n: u32, frame: i64, c: Corrector) -> Grade {
@@ -393,28 +454,84 @@ fn switched_to(g: &Grade, how: SwitchingClips, kept: Option<u32>, was: Option<u3
     .unwrap_or(1)
 }
 
+fn corrector_badges(c: &Corrector) -> (bool, bool, bool, bool) {
+    let Corrector {
+        lift,
+        gamma,
+        gain,
+        offset,
+        contrast,
+        pivot: _,
+        saturation,
+        hue,
+        lum_mix,
+        temp,
+        tint,
+        color_boost,
+        shadows,
+        highlights,
+        midtone_detail,
+        log_shadow,
+        log_midtone,
+        log_highlight,
+        low_range: _,
+        high_range: _,
+        curves,
+        curve_intensity,
+        hue_vs_hue,
+        hue_vs_sat,
+        hue_vs_lum,
+        lum_vs_sat,
+        sat_vs_sat,
+        sat_vs_lum,
+        auto_color,
+    } = c;
+    let primary = *lift != [0.0; 4]
+        || *gamma != [0.0; 4]
+        || *gain != [1.0; 4]
+        || *offset != [25.0; 3]
+        || *saturation != 50.0
+        || *hue != 50.0
+        || *lum_mix != 100.0
+        || *temp != 0.0
+        || *tint != 0.0
+        || *color_boost != 0.0
+        || *shadows != 0.0
+        || *highlights != 0.0
+        || *midtone_detail != 0.0;
+    let log = *contrast != 1.0
+        || *log_shadow != [0.0; 3]
+        || *log_midtone != [0.0; 3]
+        || *log_highlight != [0.0; 3];
+    let auto = auto_color.is_some();
+    let curved = curves.iter().any(|k| k.as_slice() != NEUTRAL_CURVE)
+        || *curve_intensity != [FULL_INTENSITY; 4]
+        || !hue_vs_hue.is_empty()
+        || !hue_vs_sat.is_empty()
+        || !hue_vs_lum.is_empty()
+        || lum_vs_sat.as_slice() != FLAT_CURVE
+        || sat_vs_sat.as_slice() != FLAT_CURVE
+        || sat_vs_lum.as_slice() != FLAT_CURVE;
+    (primary, log, auto, curved)
+}
+
 fn badges(d: &GradeNode) -> Vec<Badge> {
     let GradeTool::Corrector(c) = &d.tool else {
         return Vec::new();
     };
-    let usual = Corrector::default();
-    let changed: Vec<String> = std::iter::once(c.as_ref())
-        .chain(d.keys.iter().map(|k| &k.values))
-        .flat_map(|v| differences(&usual, v).into_iter().map(|(k, _)| k))
-        .collect();
-    let log = |k: &String| LOG_BADGE.contains(&k.as_str());
-    let auto = |k: &String| k == AUTO_BADGE;
-    let curved = |k: &String| CURVES_BADGE.contains(&k.as_str());
-    let primary = |k: &String| !log(k) && !auto(k) && !curved(k) && !NO_BADGE.contains(&k.as_str());
+    let (mut primary, mut log, mut auto, mut curved) = (false, false, false, false);
+    for v in std::iter::once(c.as_ref()).chain(d.keys.iter().map(|k| &k.values)) {
+        let (p, l, a, u) = corrector_badges(v);
+        primary |= p;
+        log |= l;
+        auto |= a;
+        curved |= u;
+    }
     [
-        (
-            changed.iter().any(primary),
-            icon::SLIDERS_HORIZONTAL,
-            "Primaries",
-        ),
-        (changed.iter().any(log), icon::CIRCLE_HALF, "Log"),
-        (changed.iter().any(auto), icon::MAGIC_WAND, "Auto Color"),
-        (changed.iter().any(curved), icon::CHART_LINE, "Curves"),
+        (primary, icon::SLIDERS_HORIZONTAL, "Primaries"),
+        (log, icon::CIRCLE_HALF, "Log"),
+        (auto, icon::MAGIC_WAND, "Auto Color"),
+        (curved, icon::CHART_LINE, "Curves"),
         (
             std::iter::once(&d.qualifier)
                 .chain(d.keys.iter().map(|k| &k.qualifier))
@@ -447,13 +564,102 @@ fn last_corrector(g: &Grade, kept: impl Fn(u32) -> bool) -> Option<u32> {
         .or_else(|| (1..=g.last()).rev().find(|k| kept(*k)))
 }
 
+fn put_diff<T: PartialEq + serde::Serialize>(
+    out: &mut Map<String, Value>,
+    key: &str,
+    a: &T,
+    b: &T,
+) {
+    if a != b {
+        out.insert(key.into(), json!(b));
+    }
+}
+
 fn differences(from: &Corrector, to: &Corrector) -> Map<String, Value> {
-    let (Ok(Value::Object(a)), Ok(Value::Object(b))) =
-        (serde_json::to_value(from), serde_json::to_value(to))
-    else {
+    if from == to {
         return Map::new();
-    };
-    b.into_iter().filter(|(k, v)| a.get(k) != Some(v)).collect()
+    }
+    let Corrector {
+        lift,
+        gamma,
+        gain,
+        offset,
+        contrast,
+        pivot,
+        saturation,
+        hue,
+        lum_mix,
+        temp,
+        tint,
+        color_boost,
+        shadows,
+        highlights,
+        midtone_detail,
+        log_shadow,
+        log_midtone,
+        log_highlight,
+        low_range,
+        high_range,
+        curves,
+        curve_intensity,
+        hue_vs_hue,
+        hue_vs_sat,
+        hue_vs_lum,
+        lum_vs_sat,
+        sat_vs_sat,
+        sat_vs_lum,
+        auto_color,
+    } = to;
+    let mut out = Map::new();
+    put_diff(&mut out, "lift", &from.lift, lift);
+    put_diff(&mut out, "gamma", &from.gamma, gamma);
+    put_diff(&mut out, "gain", &from.gain, gain);
+    put_diff(&mut out, "offset", &from.offset, offset);
+    put_diff(&mut out, "contrast", &from.contrast, contrast);
+    put_diff(&mut out, "pivot", &from.pivot, pivot);
+    put_diff(&mut out, "saturation", &from.saturation, saturation);
+    put_diff(&mut out, "hue", &from.hue, hue);
+    put_diff(&mut out, "lum_mix", &from.lum_mix, lum_mix);
+    put_diff(&mut out, "temp", &from.temp, temp);
+    put_diff(&mut out, "tint", &from.tint, tint);
+    put_diff(&mut out, "color_boost", &from.color_boost, color_boost);
+    put_diff(&mut out, "shadows", &from.shadows, shadows);
+    put_diff(&mut out, "highlights", &from.highlights, highlights);
+    put_diff(
+        &mut out,
+        "midtone_detail",
+        &from.midtone_detail,
+        midtone_detail,
+    );
+    put_diff(&mut out, "log_shadow", &from.log_shadow, log_shadow);
+    put_diff(&mut out, "log_midtone", &from.log_midtone, log_midtone);
+    put_diff(
+        &mut out,
+        "log_highlight",
+        &from.log_highlight,
+        log_highlight,
+    );
+    put_diff(&mut out, "low_range", &from.low_range, low_range);
+    put_diff(&mut out, "high_range", &from.high_range, high_range);
+    put_diff(&mut out, "curves", &from.curves, curves);
+    put_diff(
+        &mut out,
+        "curve_intensity",
+        &from.curve_intensity,
+        curve_intensity,
+    );
+    put_diff(&mut out, "hue_vs_hue", &from.hue_vs_hue, hue_vs_hue);
+    put_diff(&mut out, "hue_vs_sat", &from.hue_vs_sat, hue_vs_sat);
+    put_diff(&mut out, "hue_vs_lum", &from.hue_vs_lum, hue_vs_lum);
+    put_diff(&mut out, "lum_vs_sat", &from.lum_vs_sat, lum_vs_sat);
+    put_diff(&mut out, "sat_vs_sat", &from.sat_vs_sat, sat_vs_sat);
+    put_diff(&mut out, "sat_vs_lum", &from.sat_vs_lum, sat_vs_lum);
+    if let Some(auto) = auto_color
+        && from.auto_color.as_ref() != Some(auto)
+    {
+        out.insert("auto_color".into(), json!(auto));
+    }
+    out
 }
 
 const KEY_SWATCH: Vec2 = Vec2::new(96.0, 54.0);
@@ -472,7 +678,7 @@ fn key_output(ui: &mut Ui, changes: &mut Vec<Change>, (title, key): (&str, KeyOu
                 if ui.toggle_value(&mut invert, "Invert").changed() {
                     changes.push(Change {
                         field: "key_invert",
-                        value: json!(invert),
+                        value: ChangeValue::Bool(invert),
                     });
                 }
             });
@@ -506,14 +712,14 @@ fn key_input(ui: &mut Ui, changes: &mut Vec<Change>, input: KeyInput) {
         if ui.toggle_value(&mut invert, "Invert").changed() {
             changes.push(Change {
                 field: "key_input_invert",
-                value: json!(invert),
+                value: ChangeValue::Bool(invert),
             });
         }
         let mut matte = !input.mask;
         if ui.toggle_value(&mut matte, "Matte").changed() {
             changes.push(Change {
                 field: "key_input_mask",
-                value: json!(!matte),
+                value: ChangeValue::Bool(!matte),
             });
         }
     });
@@ -549,14 +755,14 @@ fn qualifier_key(ui: &mut Ui, changes: &mut Vec<Change>, q: Qualifier) {
         if ui.toggle_value(&mut invert, "Invert").changed() {
             changes.push(Change {
                 field: "qualifier_key_invert",
-                value: json!(invert),
+                value: ChangeValue::Bool(invert),
             });
         }
         let mut matte = !q.mask;
         if ui.toggle_value(&mut matte, "Matte").changed() {
             changes.push(Change {
                 field: "qualifier_mask",
-                value: json!(!matte),
+                value: ChangeValue::Bool(!matte),
             });
         }
         let gain = ("Gain", "qualifier_gain");
@@ -576,7 +782,7 @@ fn qualifier_part(
     if ui.checkbox(&mut on, text).changed() {
         changes.push(Change {
             field,
-            value: json!(on),
+            value: ChangeValue::Bool(on),
         });
     }
 }
@@ -649,7 +855,7 @@ fn qualifier_body(
                 if ui.selectable_label(q.mode == m, text).clicked() && q.mode != m {
                     changes.push(Change {
                         field: "qualifier_mode",
-                        value: json!(m),
+                        value: ChangeValue::QualifierMode(m),
                     });
                 }
             }
@@ -658,7 +864,7 @@ fn qualifier_body(
         if ui.toggle_value(&mut invert, "Invert").changed() {
             changes.push(Change {
                 field: "qualifier_invert",
-                value: json!(invert),
+                value: ChangeValue::Bool(invert),
             });
         }
         if matches!(
@@ -757,7 +963,7 @@ fn qualifier_3d_body(ui: &mut Ui, changes: &mut Vec<Change>, q: &Qualifier) {
                     {
                         changes.push(Change {
                             field: "qualifier_space_3d",
-                            value: json!(s),
+                            value: ChangeValue::Qualifier3dSpace(s),
                         });
                     }
                 }
@@ -771,7 +977,7 @@ fn qualifier_3d_body(ui: &mut Ui, changes: &mut Vec<Change>, q: &Qualifier) {
                     if ui.selectable_label(q.mode_3d == m, m.label()).clicked() && q.mode_3d != m {
                         changes.push(Change {
                             field: "qualifier_mode_3d",
-                            value: json!(m),
+                            value: ChangeValue::Qualifier3dMode(m),
                         });
                     }
                 }
@@ -780,7 +986,7 @@ fn qualifier_3d_body(ui: &mut Ui, changes: &mut Vec<Change>, q: &Qualifier) {
         if ui.checkbox(&mut adaptive, "Adaptive").changed() {
             changes.push(Change {
                 field: "qualifier_adaptive_softness",
-                value: json!(adaptive),
+                value: ChangeValue::Bool(adaptive),
             });
         }
         slider(
@@ -913,7 +1119,7 @@ fn qualifier_3d_body(ui: &mut Ui, changes: &mut Vec<Change>, q: &Qualifier) {
         if changed {
             changes.push(Change {
                 field: "qualifier_strokes",
-                value: json!(next),
+                value: ChangeValue::Strokes(next),
             });
         }
     }
@@ -926,14 +1132,14 @@ fn key_mix_row(ui: &mut Ui, changes: &mut Vec<Change>, (i, m): (usize, KeyMix)) 
         if ui.toggle_value(&mut invert, "Invert").changed() {
             changes.push(Change {
                 field: "mix_invert",
-                value: json!(invert),
+                value: ChangeValue::Bool(invert),
             });
         }
         let mut matte = m.matte;
         if ui.toggle_value(&mut matte, "Matte").changed() {
             changes.push(Change {
                 field: "mix_matte",
-                value: json!(matte),
+                value: ChangeValue::Bool(matte),
             });
         }
         slider(ui, changes, ("Gain", "mix_gain"), m.gain, 0.005, (0.0, 2.0));
@@ -965,7 +1171,7 @@ fn primaries_body(
             if let Some(values) = made {
                 changes.push(Change {
                     field: w.field,
-                    value: json!(values),
+                    value: ChangeValue::Wheel(values),
                 });
             }
             ui.add_space(12.0);
@@ -1012,74 +1218,310 @@ fn primaries_body(
     point
 }
 
-fn keyed(key: KeyOutput, c: &Change) -> KeyOutput {
-    let mut key = key;
+fn keyed(mut key: KeyOutput, c: &Change) -> KeyOutput {
     match (c.field, &c.value) {
-        ("key_gain", Value::Number(v)) => key.gain = v.as_f64().unwrap_or(key.gain),
-        ("key_offset", Value::Number(v)) => key.offset = v.as_f64().unwrap_or(key.offset),
-        ("key_invert", Value::Bool(v)) => key.invert = *v,
+        ("key_gain", ChangeValue::Float(v)) => key.gain = *v,
+        ("key_offset", ChangeValue::Float(v)) => key.offset = *v,
+        ("key_invert", ChangeValue::Bool(v)) => key.invert = *v,
         _ => {}
     }
     key
 }
 
-fn key_inputted(input: KeyInput, c: &Change) -> KeyInput {
-    let mut input = input;
-    let number = |v: &Value, now: f64| v.as_f64().unwrap_or(now);
+fn key_inputted(mut input: KeyInput, c: &Change) -> KeyInput {
     match (c.field, &c.value) {
-        ("key_input_gain", v) => input.gain = number(v, input.gain),
-        ("key_input_offset", v) => input.offset = number(v, input.offset),
-        ("key_input_blur", v) => input.blur = number(v, input.blur),
-        ("key_input_blur_ratio", v) => input.blur_ratio = number(v, input.blur_ratio),
-        ("key_input_invert", Value::Bool(v)) => input.invert = *v,
-        ("key_input_mask", Value::Bool(v)) => input.mask = *v,
+        ("key_input_gain", ChangeValue::Float(v)) => input.gain = *v,
+        ("key_input_offset", ChangeValue::Float(v)) => input.offset = *v,
+        ("key_input_blur", ChangeValue::Float(v)) => input.blur = *v,
+        ("key_input_blur_ratio", ChangeValue::Float(v)) => input.blur_ratio = *v,
+        ("key_input_invert", ChangeValue::Bool(v)) => input.invert = *v,
+        ("key_input_mask", ChangeValue::Bool(v)) => input.mask = *v,
         _ => {}
     }
     input
 }
 
-fn qualified(q: Qualifier, c: &Change) -> Qualifier {
+fn qualified(mut q: Qualifier, c: &Change) -> Qualifier {
     let Some(field) = c.field.strip_prefix("qualifier_") else {
         return q;
     };
-    match (field, c.value.as_f64()) {
-        ("hue_width", Some(v)) => return q.with_hue_width(v),
-        ("hue_soft", Some(v)) => return q.with_hue_soft(v),
+    match (field, &c.value) {
+        ("hue_width", ChangeValue::Float(v)) => return q.with_hue_width(*v),
+        ("hue_soft", ChangeValue::Float(v)) => return q.with_hue_soft(*v),
+        ("mode", ChangeValue::QualifierMode(v)) => q.mode = *v,
+        ("hue_center", ChangeValue::Float(v)) => q.hue_center = *v,
+        ("hue_sym", ChangeValue::Float(v)) => q.hue_sym = *v,
+        ("sat_low", ChangeValue::Float(v)) => q.sat_low = *v,
+        ("sat_high", ChangeValue::Float(v)) => q.sat_high = *v,
+        ("sat_low_soft", ChangeValue::Float(v)) => q.sat_low_soft = *v,
+        ("sat_high_soft", ChangeValue::Float(v)) => q.sat_high_soft = *v,
+        ("lum_low", ChangeValue::Float(v)) => q.lum_low = *v,
+        ("lum_high", ChangeValue::Float(v)) => q.lum_high = *v,
+        ("lum_low_soft", ChangeValue::Float(v)) => q.lum_low_soft = *v,
+        ("lum_high_soft", ChangeValue::Float(v)) => q.lum_high_soft = *v,
+        ("red_low", ChangeValue::Float(v)) => q.red_low = *v,
+        ("red_high", ChangeValue::Float(v)) => q.red_high = *v,
+        ("red_low_soft", ChangeValue::Float(v)) => q.red_low_soft = *v,
+        ("red_high_soft", ChangeValue::Float(v)) => q.red_high_soft = *v,
+        ("green_low", ChangeValue::Float(v)) => q.green_low = *v,
+        ("green_high", ChangeValue::Float(v)) => q.green_high = *v,
+        ("green_low_soft", ChangeValue::Float(v)) => q.green_low_soft = *v,
+        ("green_high_soft", ChangeValue::Float(v)) => q.green_high_soft = *v,
+        ("blue_low", ChangeValue::Float(v)) => q.blue_low = *v,
+        ("blue_high", ChangeValue::Float(v)) => q.blue_high = *v,
+        ("blue_low_soft", ChangeValue::Float(v)) => q.blue_low_soft = *v,
+        ("blue_high_soft", ChangeValue::Float(v)) => q.blue_high_soft = *v,
+        ("hue", ChangeValue::Bool(v)) => q.hue = *v,
+        ("sat", ChangeValue::Bool(v)) => q.sat = *v,
+        ("lum", ChangeValue::Bool(v)) => q.lum = *v,
+        ("red", ChangeValue::Bool(v)) => q.red = *v,
+        ("green", ChangeValue::Bool(v)) => q.green = *v,
+        ("blue", ChangeValue::Bool(v)) => q.blue = *v,
+        ("invert", ChangeValue::Bool(v)) => q.invert = *v,
+        ("gain", ChangeValue::Float(v)) => q.gain = *v,
+        ("offset", ChangeValue::Float(v)) => q.offset = *v,
+        ("key_invert", ChangeValue::Bool(v)) => q.key_invert = *v,
+        ("mask", ChangeValue::Bool(v)) => q.mask = *v,
+        ("space_3d", ChangeValue::Qualifier3dSpace(v)) => q.space_3d = *v,
+        ("mode_3d", ChangeValue::Qualifier3dMode(v)) => q.mode_3d = *v,
+        ("despill", ChangeValue::Float(v)) => q.despill = *v,
+        ("chroma_tolerance", ChangeValue::Float(v)) => q.chroma_tolerance = *v,
+        ("chroma_softness", ChangeValue::Float(v)) => q.chroma_softness = *v,
+        ("adaptive_softness", ChangeValue::Bool(v)) => q.adaptive_softness = *v,
+        ("chroma_x", ChangeValue::Float(v)) => q.chroma_x = *v,
+        ("chroma_y", ChangeValue::Float(v)) => q.chroma_y = *v,
+        ("chroma_angle", ChangeValue::Float(v)) => q.chroma_angle = *v,
+        ("luma_low_3d", ChangeValue::Float(v)) => q.luma_low_3d = *v,
+        ("luma_high_3d", ChangeValue::Float(v)) => q.luma_high_3d = *v,
+        ("luma_low_soft_3d", ChangeValue::Float(v)) => q.luma_low_soft_3d = *v,
+        ("luma_high_soft_3d", ChangeValue::Float(v)) => q.luma_high_soft_3d = *v,
+        ("strokes", ChangeValue::Strokes(v)) => q.strokes.clone_from(v),
         _ => {}
     }
-    let Ok(Value::Object(mut values)) = serde_json::to_value(&q) else {
-        return q;
-    };
-    values.insert(field.to_string(), c.value.clone());
-    serde_json::from_value(Value::Object(values)).unwrap_or(q)
+    q
 }
 
-fn qualifier_changes(from: Qualifier, to: Qualifier) -> Map<String, Value> {
-    let strokes_changed = from.strokes != to.strokes;
-    let strokes = to.strokes.clone();
-    let (Ok(Value::Object(a)), Ok(Value::Object(b))) =
-        (serde_json::to_value(&from), serde_json::to_value(&to))
-    else {
+fn qualifier_changes(from: &Qualifier, to: &Qualifier) -> Map<String, Value> {
+    if from == to {
         return Map::new();
-    };
-    let mut out: Map<String, Value> = b
-        .into_iter()
-        .filter(|(k, v)| a.get(k) != Some(v))
-        .map(|(k, v)| (format!("qualifier_{k}"), v))
-        .collect();
-    if strokes_changed {
-        out.insert("qualifier_strokes".into(), json!(strokes));
     }
+    let Qualifier {
+        mode,
+        hue_center,
+        hue_width,
+        hue_soft,
+        hue_sym,
+        sat_low,
+        sat_high,
+        sat_low_soft,
+        sat_high_soft,
+        lum_low,
+        lum_high,
+        lum_low_soft,
+        lum_high_soft,
+        red_low,
+        red_high,
+        red_low_soft,
+        red_high_soft,
+        green_low,
+        green_high,
+        green_low_soft,
+        green_high_soft,
+        blue_low,
+        blue_high,
+        blue_low_soft,
+        blue_high_soft,
+        hue,
+        sat,
+        lum,
+        red,
+        green,
+        blue,
+        invert,
+        gain,
+        offset,
+        key_invert,
+        mask,
+        space_3d,
+        mode_3d,
+        despill,
+        chroma_tolerance,
+        chroma_softness,
+        adaptive_softness,
+        chroma_x,
+        chroma_y,
+        chroma_angle,
+        luma_low_3d,
+        luma_high_3d,
+        luma_low_soft_3d,
+        luma_high_soft_3d,
+        strokes,
+    } = to;
+    let mut out = Map::new();
+    put_diff(&mut out, "qualifier_mode", &from.mode, mode);
+    put_diff(
+        &mut out,
+        "qualifier_hue_center",
+        &from.hue_center,
+        hue_center,
+    );
+    put_diff(&mut out, "qualifier_hue_width", &from.hue_width, hue_width);
+    put_diff(&mut out, "qualifier_hue_soft", &from.hue_soft, hue_soft);
+    put_diff(&mut out, "qualifier_hue_sym", &from.hue_sym, hue_sym);
+    put_diff(&mut out, "qualifier_sat_low", &from.sat_low, sat_low);
+    put_diff(&mut out, "qualifier_sat_high", &from.sat_high, sat_high);
+    put_diff(
+        &mut out,
+        "qualifier_sat_low_soft",
+        &from.sat_low_soft,
+        sat_low_soft,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_sat_high_soft",
+        &from.sat_high_soft,
+        sat_high_soft,
+    );
+    put_diff(&mut out, "qualifier_lum_low", &from.lum_low, lum_low);
+    put_diff(&mut out, "qualifier_lum_high", &from.lum_high, lum_high);
+    put_diff(
+        &mut out,
+        "qualifier_lum_low_soft",
+        &from.lum_low_soft,
+        lum_low_soft,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_lum_high_soft",
+        &from.lum_high_soft,
+        lum_high_soft,
+    );
+    put_diff(&mut out, "qualifier_red_low", &from.red_low, red_low);
+    put_diff(&mut out, "qualifier_red_high", &from.red_high, red_high);
+    put_diff(
+        &mut out,
+        "qualifier_red_low_soft",
+        &from.red_low_soft,
+        red_low_soft,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_red_high_soft",
+        &from.red_high_soft,
+        red_high_soft,
+    );
+    put_diff(&mut out, "qualifier_green_low", &from.green_low, green_low);
+    put_diff(
+        &mut out,
+        "qualifier_green_high",
+        &from.green_high,
+        green_high,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_green_low_soft",
+        &from.green_low_soft,
+        green_low_soft,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_green_high_soft",
+        &from.green_high_soft,
+        green_high_soft,
+    );
+    put_diff(&mut out, "qualifier_blue_low", &from.blue_low, blue_low);
+    put_diff(&mut out, "qualifier_blue_high", &from.blue_high, blue_high);
+    put_diff(
+        &mut out,
+        "qualifier_blue_low_soft",
+        &from.blue_low_soft,
+        blue_low_soft,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_blue_high_soft",
+        &from.blue_high_soft,
+        blue_high_soft,
+    );
+    put_diff(&mut out, "qualifier_hue", &from.hue, hue);
+    put_diff(&mut out, "qualifier_sat", &from.sat, sat);
+    put_diff(&mut out, "qualifier_lum", &from.lum, lum);
+    put_diff(&mut out, "qualifier_red", &from.red, red);
+    put_diff(&mut out, "qualifier_green", &from.green, green);
+    put_diff(&mut out, "qualifier_blue", &from.blue, blue);
+    put_diff(&mut out, "qualifier_invert", &from.invert, invert);
+    put_diff(&mut out, "qualifier_gain", &from.gain, gain);
+    put_diff(&mut out, "qualifier_offset", &from.offset, offset);
+    put_diff(
+        &mut out,
+        "qualifier_key_invert",
+        &from.key_invert,
+        key_invert,
+    );
+    put_diff(&mut out, "qualifier_mask", &from.mask, mask);
+    put_diff(&mut out, "qualifier_space_3d", &from.space_3d, space_3d);
+    put_diff(&mut out, "qualifier_mode_3d", &from.mode_3d, mode_3d);
+    put_diff(&mut out, "qualifier_despill", &from.despill, despill);
+    put_diff(
+        &mut out,
+        "qualifier_chroma_tolerance",
+        &from.chroma_tolerance,
+        chroma_tolerance,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_chroma_softness",
+        &from.chroma_softness,
+        chroma_softness,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_adaptive_softness",
+        &from.adaptive_softness,
+        adaptive_softness,
+    );
+    put_diff(&mut out, "qualifier_chroma_x", &from.chroma_x, chroma_x);
+    put_diff(&mut out, "qualifier_chroma_y", &from.chroma_y, chroma_y);
+    put_diff(
+        &mut out,
+        "qualifier_chroma_angle",
+        &from.chroma_angle,
+        chroma_angle,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_luma_low_3d",
+        &from.luma_low_3d,
+        luma_low_3d,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_luma_high_3d",
+        &from.luma_high_3d,
+        luma_high_3d,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_luma_low_soft_3d",
+        &from.luma_low_soft_3d,
+        luma_low_soft_3d,
+    );
+    put_diff(
+        &mut out,
+        "qualifier_luma_high_soft_3d",
+        &from.luma_high_soft_3d,
+        luma_high_soft_3d,
+    );
+    put_diff(&mut out, "qualifier_strokes", &from.strokes, strokes);
     out
 }
 
-fn mixed(m: KeyMix, c: &Change) -> KeyMix {
-    let mut m = m;
+fn mixed(mut m: KeyMix, c: &Change) -> KeyMix {
     match (c.field, &c.value) {
-        ("mix_gain", Value::Number(v)) => m.gain = v.as_f64().unwrap_or(m.gain),
-        ("mix_offset", Value::Number(v)) => m.offset = v.as_f64().unwrap_or(m.offset),
-        ("mix_invert", Value::Bool(v)) => m.invert = *v,
-        ("mix_matte", Value::Bool(v)) => m.matte = *v,
+        ("mix_gain", ChangeValue::Float(v)) => m.gain = *v,
+        ("mix_offset", ChangeValue::Float(v)) => m.offset = *v,
+        ("mix_invert", ChangeValue::Bool(v)) => m.invert = *v,
+        ("mix_matte", ChangeValue::Bool(v)) => m.matte = *v,
         _ => {}
     }
     m
@@ -1605,7 +2047,7 @@ fn grade_links(g: &Grade, of: &GradeOf, l: &Link<Port>) -> Vec<Value> {
     }
     if let Some((d, s, src)) = new
         && let Some(from) = link_of(src)
-        && s.is_none_or(|s| linked_now(g, d, s) != Some(from))
+        && s.is_none_or(|s| !linked_now(g, d, s).is_some_and(|l| l.same_output(from)))
     {
         out.extend(connect(of, (d, s), Some(from)));
     }
@@ -2019,20 +2461,83 @@ fn grade_switch(ui: &mut Ui, choice: &GradeChoice) -> Option<(GradeLevel, usize)
 }
 
 fn usual(field: &str) -> f64 {
-    let parts = [
-        ("key_input_", serde_json::to_value(KeyInput::default())),
-        ("qualifier_", serde_json::to_value(Qualifier::default())),
-        ("mix_", serde_json::to_value(KeyMix::default())),
-        ("key_", serde_json::to_value(KeyOutput::default())),
-    ];
-    let (values, field) = parts
-        .into_iter()
-        .find_map(|(lead, v)| Some((v, field.strip_prefix(lead)?)))
-        .unwrap_or_else(|| (serde_json::to_value(Corrector::default()), field));
-    values
-        .ok()
-        .and_then(|v| v.get(field).and_then(Value::as_f64))
-        .unwrap_or_default()
+    if let Some(f) = field.strip_prefix("key_input_") {
+        let d = KeyInput::default();
+        return match f {
+            "gain" => d.gain,
+            "offset" => d.offset,
+            "blur" => d.blur,
+            "blur_ratio" => d.blur_ratio,
+            _ => 0.0,
+        };
+    }
+    if let Some(f) = field.strip_prefix("qualifier_") {
+        let d = Qualifier::default();
+        return match f {
+            "hue_center" => d.hue_center,
+            "hue_width" => d.hue_width,
+            "hue_soft" => d.hue_soft,
+            "hue_sym" => d.hue_sym,
+            "sat_low" => d.sat_low,
+            "sat_high" => d.sat_high,
+            "sat_low_soft" => d.sat_low_soft,
+            "sat_high_soft" => d.sat_high_soft,
+            "lum_low" => d.lum_low,
+            "lum_high" => d.lum_high,
+            "lum_low_soft" => d.lum_low_soft,
+            "lum_high_soft" => d.lum_high_soft,
+            "red_low" => d.red_low,
+            "red_high" => d.red_high,
+            "red_low_soft" => d.red_low_soft,
+            "red_high_soft" => d.red_high_soft,
+            "green_low" => d.green_low,
+            "green_high" => d.green_high,
+            "green_low_soft" => d.green_low_soft,
+            "green_high_soft" => d.green_high_soft,
+            "blue_low" => d.blue_low,
+            "blue_high" => d.blue_high,
+            "blue_low_soft" => d.blue_low_soft,
+            "blue_high_soft" => d.blue_high_soft,
+            "gain" => d.gain,
+            "offset" => d.offset,
+            "despill" => d.despill,
+            "chroma_tolerance" => d.chroma_tolerance,
+            "chroma_softness" => d.chroma_softness,
+            "chroma_x" => d.chroma_x,
+            "chroma_y" => d.chroma_y,
+            "chroma_angle" => d.chroma_angle,
+            "luma_low_3d" => d.luma_low_3d,
+            "luma_high_3d" => d.luma_high_3d,
+            "luma_low_soft_3d" => d.luma_low_soft_3d,
+            "luma_high_soft_3d" => d.luma_high_soft_3d,
+            _ => 0.0,
+        };
+    }
+    if let Some(f) = field.strip_prefix("mix_") {
+        let d = KeyMix::default();
+        return match f {
+            "gain" => d.gain,
+            "offset" => d.offset,
+            _ => 0.0,
+        };
+    }
+    if let Some(f) = field.strip_prefix("key_") {
+        let d = KeyOutput::default();
+        return match f {
+            "gain" => d.gain,
+            "offset" => d.offset,
+            _ => 0.0,
+        };
+    }
+    match field {
+        "contrast" => 1.0,
+        "pivot" => 0.435,
+        "saturation" | "hue" => 50.0,
+        "lum_mix" => 100.0,
+        "low_range" => 0.333,
+        "high_range" => 0.55,
+        _ => 0.0,
+    }
 }
 
 fn name(ui: &mut Ui, text: &str) -> Response {
@@ -2231,7 +2736,7 @@ fn slider(
         if changed || r.changed() {
             changes.push(Change {
                 field,
-                value: json!(v),
+                value: ChangeValue::Float(v),
             });
         }
     });
@@ -3000,7 +3505,7 @@ impl Workspace {
                         if let Some(points) = grade_curves::hsl(ui, c, g.hsl(c)) {
                             changes.push(Change {
                                 field: c.field(),
-                                value: json!(points),
+                                value: ChangeValue::Points(points),
                             });
                         }
                     }
@@ -3010,13 +3515,13 @@ impl Workspace {
                         if let Some(c) = out.curves {
                             changes.push(Change {
                                 field: "curves",
-                                value: json!(c),
+                                value: ChangeValue::Curves(c),
                             });
                         }
                         if let Some(v) = out.intensity {
                             changes.push(Change {
                                 field: "curve_intensity",
-                                value: json!(v),
+                                value: ChangeValue::Intensity(v),
                             });
                         }
                         curve_edit = out.edit;
@@ -3076,7 +3581,7 @@ impl Workspace {
                 .partition(|c| c.field.starts_with("key_"));
             let c = values
                 .into_iter()
-                .fold(g, |g, c| changed_corrector(&g, c.field, c.value));
+                .fold(g, |g, c| changed_corrector(g, c.field, c.value));
             let mut next = with_corrector(&grade, n, frame, c);
             if let Some(d) = next.node_mut(n) {
                 d.change_key_output_at(frame, |k| keys.iter().fold(k, keyed));
@@ -3120,7 +3625,7 @@ impl Workspace {
                     qualifier_held(&h.grade, n, frame),
                 );
                 if let (Some(a), Some(b)) = quals {
-                    params.extend(qualifier_changes(a, b));
+                    params.extend(qualifier_changes(&a, &b));
                 }
                 Some((params, window_sets((&stored, &h.grade), n, frame)))
             }
@@ -4576,5 +5081,127 @@ impl Workspace {
             _ => json!({ "nodes": nodes }),
         };
         self.send("gui.grade_nodes", p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use vidcut_core::model::AutoColor;
+
+    use super::*;
+
+    #[test]
+    fn usual_returns_expected_defaults_across_palettes() {
+        assert_eq!(usual("contrast"), 1.0);
+        assert_eq!(usual("pivot"), 0.435);
+        assert_eq!(usual("saturation"), 50.0);
+        assert_eq!(usual("lum_mix"), 100.0);
+        assert_eq!(usual("low_range"), 0.333);
+        assert_eq!(usual("high_range"), 0.55);
+        assert_eq!(usual("key_gain"), 1.0);
+        assert_eq!(usual("key_input_gain"), 1.0);
+        assert_eq!(usual("mix_gain"), 1.0);
+        assert_eq!(usual("qualifier_hue_width"), 100.0);
+        assert_eq!(usual("qualifier_chroma_softness"), 25.0);
+        assert_eq!(usual("qualifier_luma_high_soft_3d"), 20.0);
+        assert_eq!(usual("unknown_field"), 0.0);
+    }
+
+    #[test]
+    fn changed_corrector_updates_valid_fields_and_rejects_out_of_range() {
+        let g = Corrector::default();
+        let g = changed_corrector(g, "contrast", ChangeValue::Float(1.4));
+        let g = changed_corrector(g, "lift", ChangeValue::Wheel(vec![0.1, -0.1, 0.0, 0.2]));
+        let g = changed_corrector(g, "offset", ChangeValue::Wheel(vec![24.0, 25.0, 26.0]));
+        let g = changed_corrector(g, "contrast", ChangeValue::Float(99.0));
+        assert_eq!(g.contrast, 1.4);
+        assert_eq!(g.lift, [0.1, -0.1, 0.0, 0.2]);
+        assert_eq!(g.offset, [24.0, 25.0, 26.0]);
+    }
+
+    #[test]
+    fn differences_emits_only_changed_fields_and_skips_cleared_auto_color() {
+        let from = Corrector::default();
+        let mut to = from.clone();
+        to.temp = 250.0;
+        to.auto_color = Some(AutoColor {
+            on: true,
+            exposure: [0.0; 6],
+            white: [1.0; 3],
+        });
+        let added = differences(&from, &to);
+        assert_eq!(added.len(), 2);
+        assert_eq!(added["temp"], json!(250.0));
+        assert!(added.contains_key("auto_color"));
+        let cleared = differences(&to, &from);
+        assert_eq!(cleared.len(), 1);
+        assert_eq!(cleared["temp"], json!(0.0));
+    }
+
+    #[test]
+    fn qualified_updates_fields_and_clamps_hue_soft_with_hue_width() {
+        let q = Qualifier {
+            hue_soft: 80.0,
+            ..Qualifier::default()
+        };
+        let q = qualified(
+            q,
+            &Change {
+                field: "qualifier_hue_width",
+                value: ChangeValue::Float(20.0),
+            },
+        );
+        let q = qualified(
+            q,
+            &Change {
+                field: "qualifier_mode",
+                value: ChangeValue::QualifierMode(QualifierMode::ThreeD),
+            },
+        );
+        assert_eq!(q.hue_width, 20.0);
+        assert_eq!(q.hue_soft, 40.0);
+        assert_eq!(q.mode, QualifierMode::ThreeD);
+    }
+
+    #[test]
+    fn qualifier_changes_emits_prefixed_keys_and_cleared_strokes() {
+        let mut from = Qualifier::default();
+        from.strokes.push(QualifierStroke {
+            add: true,
+            enabled: true,
+            points: Vec::new(),
+            samples: vec![[0.5, 0.5, 0.5]],
+            average: [0.5, 0.5, 0.5],
+        });
+        let to = Qualifier {
+            hue_center: 30.0,
+            ..Qualifier::default()
+        };
+        let diff = qualifier_changes(&from, &to);
+        assert_eq!(diff.len(), 2);
+        assert_eq!(diff["qualifier_hue_center"], json!(30.0));
+        assert_eq!(diff["qualifier_strokes"], json!([]));
+    }
+
+    #[test]
+    fn badges_reflect_primaries_log_auto_and_curves_without_no_badge_fields() {
+        let mut c = Corrector {
+            pivot: 0.5,
+            low_range: 0.2,
+            high_range: 0.8,
+            ..Corrector::default()
+        };
+        assert_eq!(corrector_badges(&c), (false, false, false, false));
+        c.temp = 100.0;
+        assert_eq!(corrector_badges(&c), (true, false, false, false));
+        c.contrast = 1.2;
+        assert_eq!(corrector_badges(&c), (true, true, false, false));
+        c.auto_color = Some(AutoColor {
+            on: true,
+            exposure: [0.0; 6],
+            white: [1.0; 3],
+        });
+        c.hue_vs_hue = vec![[0.0, 10.0]];
+        assert_eq!(corrector_badges(&c), (true, true, true, true));
     }
 }

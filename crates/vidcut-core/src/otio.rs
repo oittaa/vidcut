@@ -3138,55 +3138,95 @@ fn metadata_note(what: &str, named: &[&str]) -> Option<String> {
     })
 }
 
-fn track_kept(
-    p: &Project,
-    span: Option<(i64, i64)>,
-    what: &str,
-    heard: impl Fn(&crate::model::Track) -> bool,
-) -> Option<String> {
+pub fn unheard(p: &Project, span: Option<(i64, i64)>) -> Vec<(&'static str, String)> {
+    use crate::model::{AudioPlugin, ClipAudio, FIRST_BUS, Insert, Track};
     let (a, b) = span.unwrap_or((0, p.end()));
-    let named: Vec<&str> = p
-        .tracks
-        .iter()
-        .filter(|t| heard(t))
-        .filter(|t| {
-            t.clips
+    let mut notes = Vec::new();
+    let mut isolated: Vec<&str> = Vec::new();
+    for t in &p.tracks {
+        let track_heard = t.voice_isolation.and_then(|v| v.heard()).is_some()
+            && t.clips
                 .iter()
-                .any(|c| c.audio.is_some() && exported(c, a, b))
-        })
-        .map(|t| t.id.as_str())
-        .collect();
-    metadata_note(what, &named)
-}
-
-pub fn unheard_bus_outputs(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    track_kept(p, span, "Bus Outputs", |t| {
-        t.outputs != [crate::model::FIRST_BUS]
-    })
-}
-
-pub fn unheard_bus_sends(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    track_kept(p, span, "Bus Sends", |t| !t.sends.is_empty())
-}
-
-pub fn unheard_vcas(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    track_kept(p, span, "The VCA", |t| t.vca.is_some())
-}
-
-pub fn unheard_ducking(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    track_kept(p, span, "Ducking", |t| {
-        t.duck.as_ref().is_some_and(|d| d.on)
-    })
-}
-
-pub fn unheard_track_dynamics(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    let (a, b) = span.unwrap_or((0, p.end()));
-    let has_audio = (p.tracks.iter()).any(|t| {
+                .any(|c| c.audio.is_some() && exported(c, a, b));
+        if track_heard {
+            isolated.push(t.id.as_str());
+        } else {
+            isolated.extend(
+                t.clips
+                    .iter()
+                    .filter(|c| {
+                        c.audio.as_ref().is_some_and(|au| {
+                            au.voice_isolation.is_some_and(|v| v.heard().is_some())
+                        }) && exported(c, a, b)
+                    })
+                    .map(|c| c.id.as_str()),
+            );
+        }
+    }
+    if let Some(message) = metadata_note("Voice Isolation", &isolated) {
+        notes.push(("voice_isolation_kept", message));
+    }
+    type ClipCheck = (&'static str, &'static str, fn(&ClipAudio) -> bool);
+    type TrackCheck = (&'static str, &'static str, fn(&Project, &Track) -> bool);
+    let clips: &[ClipCheck] = &[
+        ("dialogue_leveler_kept", "The Dialogue Leveler", |au| {
+            au.dialogue_leveler.is_some_and(|l| l.heard())
+        }),
+        ("compressor_kept", "The compressor", |au| {
+            au.compressor.is_some_and(|c| c.heard())
+        }),
+        ("noise_reduction_kept", "Noise Reduction", |au| {
+            au.noise_reduction.is_some_and(|n| n.heard())
+        }),
+        ("reverb_kept", "The Reverb", |au| {
+            au.reverb.is_some_and(|r| r.heard())
+        }),
+        ("audio_plugins_kept", "The audio plugins", |au| {
+            au.plugins.iter().any(AudioPlugin::heard)
+        }),
+    ];
+    for &(code, what, heard) in clips {
+        let named: Vec<&str> = p
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .filter(|c| c.audio.as_ref().is_some_and(heard) && exported(c, a, b))
+            .map(|c| c.id.as_str())
+            .collect();
+        if let Some(message) = metadata_note(what, &named) {
+            notes.push((code, message));
+        }
+    }
+    let push_tracks = |notes: &mut Vec<(&'static str, String)>, checks: &[TrackCheck]| {
+        for &(code, what, heard) in checks {
+            let named: Vec<&str> = p
+                .tracks
+                .iter()
+                .filter(|t| heard(p, t))
+                .filter(|t| {
+                    t.clips
+                        .iter()
+                        .any(|c| c.audio.is_some() && exported(c, a, b))
+                })
+                .map(|t| t.id.as_str())
+                .collect();
+            if let Some(message) = metadata_note(what, &named) {
+                notes.push((code, message));
+            }
+        }
+    };
+    let has_audio = p.tracks.iter().any(|t| {
         t.clips
             .iter()
             .any(|c| c.audio.is_some() && exported(c, a, b))
     });
-    let mut named: Vec<String> = p
+    push_tracks(
+        &mut notes,
+        &[("ducking_kept", "Ducking", |_, t| {
+            t.duck.as_ref().is_some_and(|d| d.on)
+        })],
+    );
+    let mut dyn_named: Vec<String> = p
         .tracks
         .iter()
         .filter(|t| t.dynamics.as_ref().is_some_and(|d| d.heard()))
@@ -3200,26 +3240,19 @@ pub fn unheard_track_dynamics(p: &Project, span: Option<(i64, i64)>) -> Option<S
     if has_audio {
         for bus in p.buses().iter() {
             if bus.dynamics.as_ref().is_some_and(|d| d.bus_heard()) {
-                named.push(bus.id());
+                dyn_named.push(bus.id());
             }
         }
     }
-    let refs: Vec<&str> = named.iter().map(String::as_str).collect();
-    metadata_note("The track Dynamics", &refs)
-}
-
-pub fn unheard_track_inserts(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    let (a, b) = span.unwrap_or((0, p.end()));
-    let has_audio = (p.tracks.iter()).any(|t| {
-        t.clips
-            .iter()
-            .any(|c| c.audio.is_some() && exported(c, a, b))
-    });
-    let mut named: Vec<String> = p
+    let dyn_refs: Vec<&str> = dyn_named.iter().map(String::as_str).collect();
+    if let Some(message) = metadata_note("The track Dynamics", &dyn_refs) {
+        notes.push(("track_dynamics_kept", message));
+    }
+    let mut fx_named: Vec<String> = p
         .tracks
         .iter()
         .filter(|t| {
-            (t.effects_in && t.inserts.iter().any(crate::model::Insert::heard))
+            (t.effects_in && t.inserts.iter().any(Insert::heard))
                 || !t.effects_order.is_default()
                 || t.trim_db != 0.0
                 || t.polarity
@@ -3233,134 +3266,116 @@ pub fn unheard_track_inserts(p: &Project, span: Option<(i64, i64)>) -> Option<St
         .collect();
     if has_audio {
         for bus in p.buses().iter() {
-            if (bus.effects_in && bus.inserts.iter().any(crate::model::Insert::heard))
+            if (bus.effects_in && bus.inserts.iter().any(Insert::heard))
                 || !bus.effects_order.is_default()
             {
-                named.push(bus.id());
+                fx_named.push(bus.id());
             }
         }
     }
-    let refs: Vec<&str> = named.iter().map(String::as_str).collect();
-    metadata_note("The track effects", &refs)
-}
-
-pub fn unheard_track_equalizer(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    track_kept(p, span, "The track equalizer", |t| {
-        t.equalizer.as_ref().is_some_and(|e| e.heard())
-    })
-}
-
-pub fn unheard_track_leveler(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    track_kept(p, span, "The Dialogue Leveler of a track", |t| {
-        t.dialogue_leveler.is_some_and(|l| l.heard()) && crate::leveler::fits(t.format)
-    })
-}
-
-pub fn unheard_track_fader(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    track_kept(p, span, "The track fader", |t| t.volume_db != 0.0)
-}
-
-pub fn unheard_track_pan(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    track_kept(p, span, "The track pan", |t| t.heard_pan() != 0.0)
-}
-
-pub fn unheard_track_automation(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    track_kept(p, span, "The track automation", |t| {
-        !p.followed(t).is_empty()
-    })
-}
-
-pub fn unheard_layers(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    let (a, b) = span.unwrap_or((0, p.end()));
-    let named: Vec<&str> = (p.tracks.iter())
+    let fx_refs: Vec<&str> = fx_named.iter().map(String::as_str).collect();
+    if let Some(message) = metadata_note("The track effects", &fx_refs) {
+        notes.push(("track_effects_kept", message));
+    }
+    push_tracks(
+        &mut notes,
+        &[
+            ("track_equalizer_kept", "The track equalizer", |_, t| {
+                t.equalizer.as_ref().is_some_and(|e| e.heard())
+            }),
+            (
+                "track_dialogue_leveler_kept",
+                "The Dialogue Leveler of a track",
+                |_, t| {
+                    t.dialogue_leveler.is_some_and(|l| l.heard()) && crate::leveler::fits(t.format)
+                },
+            ),
+            ("track_fader_kept", "The track fader", |_, t| {
+                t.volume_db != 0.0
+            }),
+            ("track_pan_kept", "The track pan", |_, t| {
+                t.heard_pan() != 0.0
+            }),
+            ("track_automation_kept", "The track automation", |p, t| {
+                !p.followed(t).is_empty()
+            }),
+        ],
+    );
+    let layered: Vec<&str> = p
+        .tracks
+        .iter()
         .filter(|t| t.layers.iter().flatten().any(|c| exported(c, a, b)))
         .map(|t| t.id.as_str())
         .collect();
-    (!named.is_empty()).then(|| {
-        format!(
-            "Other editors get only the clips that play on these tracks: {}",
-            named.join(", ")
-        )
-    })
-}
-
-pub fn unheard_solo_safe(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    if !p.any_solo() {
-        return None;
+    if !layered.is_empty() {
+        notes.push((
+            "audio_layers_kept",
+            format!(
+                "Other editors get only the clips that play on these tracks: {}",
+                layered.join(", ")
+            ),
+        ));
     }
-    track_kept(p, span, "Solo Safe", |t| t.solo_safe && !t.solo && !t.muted)
+    push_tracks(
+        &mut notes,
+        &[
+            ("solo_safe_kept", "Solo Safe", |p, t| {
+                t.solo_safe && !t.solo && !t.muted && p.any_solo()
+            }),
+            ("bus_outputs_kept", "Bus Outputs", |_, t| {
+                t.outputs != [FIRST_BUS]
+            }),
+            ("bus_sends_kept", "Bus Sends", |_, t| !t.sends.is_empty()),
+            ("vca_kept", "The VCA", |_, t| t.vca.is_some()),
+        ],
+    );
+    notes
 }
 
-fn kept_in_metadata(
-    p: &Project,
-    span: Option<(i64, i64)>,
-    what: &str,
-    heard: fn(&crate::model::ClipAudio) -> bool,
-) -> Option<String> {
-    let (a, b) = span.unwrap_or((0, p.end()));
-    let named: Vec<&str> = p
-        .tracks
-        .iter()
-        .flat_map(|t| &t.clips)
-        .filter(|c| c.audio.as_ref().is_some_and(heard))
-        .filter(|c| exported(c, a, b))
-        .map(|c| c.id.as_str())
-        .collect();
-    metadata_note(what, &named)
-}
+#[cfg(test)]
+mod unheard_tests {
+    use super::*;
+    use crate::test_support::Fixture;
 
-pub fn unheard_compressor(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    kept_in_metadata(p, span, "The compressor", |au| {
-        au.compressor.is_some_and(|c| c.heard())
-    })
-}
-
-pub fn unheard_noise_reduction(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    kept_in_metadata(p, span, "Noise Reduction", |au| {
-        au.noise_reduction.is_some_and(|n| n.heard())
-    })
-}
-
-pub fn unheard_reverb(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    kept_in_metadata(p, span, "The Reverb", |au| {
-        au.reverb.is_some_and(|r| r.heard())
-    })
-}
-
-pub fn unheard_audio_plugins(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    kept_in_metadata(p, span, "The audio plugins", |au| {
-        au.plugins.iter().any(crate::model::AudioPlugin::heard)
-    })
-}
-
-pub fn unheard_leveler(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    kept_in_metadata(p, span, "The Dialogue Leveler", |au| {
-        au.dialogue_leveler.is_some_and(|l| l.heard())
-    })
-}
-
-pub fn unheard_isolation(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    let (a, b) = span.unwrap_or((0, p.end()));
-    let mut named: Vec<&str> = Vec::new();
-    for t in &p.tracks {
-        let track_heard = t.voice_isolation.and_then(|v| v.heard()).is_some()
-            && t.clips
-                .iter()
-                .any(|c| c.audio.is_some() && exported(c, a, b));
-        if track_heard {
-            named.push(t.id.as_str());
-        } else {
-            named.extend(
-                t.clips
-                    .iter()
-                    .filter(|c| {
-                        c.audio.as_ref().is_some_and(|au| {
-                            au.voice_isolation.is_some_and(|v| v.heard().is_some())
-                        }) && exported(c, a, b)
-                    })
-                    .map(|c| c.id.as_str()),
-            );
-        }
+    #[test]
+    fn unheard_emits_clip_track_and_solo_safe_notes_in_order() {
+        let mut f = Fixture::new(&[(4.0, true)]);
+        f.append("m1", 0, 48);
+        let mut p = f.editor.project().clone();
+        let a1 = p.track_index("A1").unwrap();
+        p.tracks[a1].volume_db = -3.0;
+        p.tracks[a1].solo_safe = true;
+        p.tracks[a1].clips[0].audio.as_mut().unwrap().reverb = Some(crate::reverb::first());
+        let a2_id = crate::ops::add_track(&mut p, crate::model::TrackKind::Audio);
+        let a2 = p.track_index(&a2_id).unwrap();
+        p.tracks[a2].solo = true;
+        assert_eq!(
+            unheard(&p, None),
+            vec![
+                (
+                    "reverb_kept",
+                    "The Reverb stays in vidcut's own metadata, so other editors won't hear it: c2"
+                        .into(),
+                ),
+                (
+                    "track_fader_kept",
+                    "The track fader stays in vidcut's own metadata, so other editors won't hear it: A1".into(),
+                ),
+                (
+                    "solo_safe_kept",
+                    "Solo Safe stays in vidcut's own metadata, so other editors won't hear it: A1".into(),
+                ),
+            ]
+        );
     }
-    metadata_note("Voice Isolation", &named)
+
+    #[test]
+    fn unheard_skips_clips_outside_export_span() {
+        let mut f = Fixture::new(&[(4.0, true)]);
+        f.append("m1", 0, 48);
+        let mut p = f.editor.project().clone();
+        let a1 = p.track_index("A1").unwrap();
+        p.tracks[a1].volume_db = -6.0;
+        assert!(unheard(&p, Some((48, 96))).is_empty());
+    }
 }

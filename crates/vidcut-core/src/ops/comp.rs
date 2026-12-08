@@ -10,7 +10,7 @@ use crate::model::{
 };
 use crate::request::{NodeChange, NodeInput, PatternTrim};
 
-use super::effect::kind_applied;
+use super::effect::{given, kind_applied, take_fields, taken};
 use super::locate;
 use super::picture::{node_checked, takes};
 
@@ -434,24 +434,22 @@ pub fn remove(p: &mut Project, id: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn taken<T>(from: &mut Option<T>, to: &mut T) {
-    if let Some(v) = from.take() {
-        *to = v;
+fn pair_center(raw: Option<Vec<f64>>, what: &str, to: &mut Option<[f64; 2]>) -> Result<()> {
+    if let Some(c) = raw {
+        let [x, y] = c[..] else {
+            return Err(Error::invalid(format!(
+                "a {what}'s center is two numbers, [x, y]"
+            )));
+        };
+        *to = Some([x, y]);
     }
-}
-
-fn given<T>(from: &mut Option<T>, to: &mut Option<T>) {
-    if from.is_some() {
-        *to = from.take();
-    }
+    Ok(())
 }
 
 fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
     let mut next = n.clone();
     let mut left = change.clone();
-    taken(&mut left.pass_through, &mut next.pass_through);
-    taken(&mut left.locked, &mut next.locked);
-    taken(&mut left.place, &mut next.place);
+    take_fields!(&mut left => &mut next; taken: pass_through, locked, place);
     if let Some(connect) = left.connect.take() {
         next.connect = connect;
         if next.connect.is_some() {
@@ -472,9 +470,7 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
         taken(&mut left.multiply_by_mask, &mut next.multiply_by_mask);
     }
     if next.tool.takes_picture_mask() {
-        given(&mut left.mask_channel, &mut next.mask_channel);
-        given(&mut left.mask_range, &mut next.mask_range);
-        given(&mut left.mask_clip, &mut next.mask_clip);
+        take_fields!(&mut left => &mut next; given: mask_channel, mask_range, mask_clip);
     }
     if matches!(
         &next.tool,
@@ -486,47 +482,31 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
     let rectangle = matches!(next.tool, Tool::Rectangle(_));
     match &mut next.tool {
         Tool::Blur(b) => {
-            given(&mut left.filter, &mut b.filter);
+            take_fields!(&mut left => b;
+                given: filter, y_size, passes, clipping, channels;
+                taken: lock_xy
+            );
             given(&mut left.values.size, &mut b.size);
-            taken(&mut left.lock_xy, &mut b.lock_xy);
-            given(&mut left.y_size, &mut b.y_size);
-            given(&mut left.passes, &mut b.passes);
-            given(&mut left.clipping, &mut b.clipping);
-            given(&mut left.channels, &mut b.channels);
         }
         Tool::Effect(kind) => kind_applied(kind, &mut left.values)?,
         Tool::Ellipse(m) | Tool::Rectangle(m) | Tool::Polygon(m) => {
-            given(&mut left.level, &mut m.level);
-            given(&mut left.soft_edge, &mut m.soft_edge);
-            given(&mut left.filter, &mut m.filter);
-            given(&mut left.passes, &mut m.passes);
-            given(&mut left.border_width, &mut m.border_width);
-            given(&mut left.paint_mode, &mut m.paint_mode);
-            given(&mut left.clipping, &mut m.clipping);
+            take_fields!(&mut left => m;
+                given: level, soft_edge, filter, passes, border_width, paint_mode, clipping;
+                taken: solid, show_view_controls
+            );
             taken(&mut left.values.invert, &mut m.invert);
-            taken(&mut left.solid, &mut m.solid);
-            taken(&mut left.show_view_controls, &mut m.show_view_controls);
-            if let Some(c) = left.values.center.take() {
-                let [x, y] = c[..] else {
-                    return Err(Error::invalid("a mask's center is two numbers, [x, y]"));
-                };
-                m.center = Some([x, y]);
-            }
+            pair_center(left.values.center.take(), "mask", &mut m.center)?;
             if polygon {
-                taken(&mut left.points, &mut m.points);
-                given(&mut left.fill_method, &mut m.fill_method);
+                take_fields!(&mut left => m;
+                    given: fill_method, z_rotation, x_rotation, y_rotation;
+                    taken: points
+                );
                 given(&mut left.values.size, &mut m.size);
-                given(&mut left.z_rotation, &mut m.z_rotation);
-                given(&mut left.x_rotation, &mut m.x_rotation);
-                given(&mut left.y_rotation, &mut m.y_rotation);
             } else {
-                given(&mut left.width, &mut m.width);
-                given(&mut left.height, &mut m.height);
-                given(&mut left.angle, &mut m.angle);
+                take_fields!(&mut left => m; given: width, height, angle);
             }
             if rectangle {
-                given(&mut left.corner_radius, &mut m.corner_radius);
-                given(&mut left.join_style, &mut m.join_style);
+                take_fields!(&mut left => m; given: corner_radius, join_style);
             }
         }
         Tool::Tracker(t) => {
@@ -552,13 +532,11 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
                 let pattern = &mut t.patterns[i];
                 taken(&mut left.pattern_name, &mut pattern.name);
                 taken(&mut left.pattern_enabled, &mut pattern.enabled);
-                given(&mut left.pattern_center, &mut pattern.center);
-                given(&mut left.pattern_width, &mut pattern.width);
-                given(&mut left.pattern_height, &mut pattern.height);
-                given(&mut left.pattern_offset, &mut pattern.offset);
-                given(&mut left.search_width, &mut pattern.search_width);
-                given(&mut left.search_height, &mut pattern.search_height);
-                given(&mut left.pattern_channel, &mut pattern.channel);
+                take_fields!(&mut left => pattern; map:
+                    pattern_center => center, pattern_width => width, pattern_height => height,
+                    pattern_offset => offset, search_width => search_width,
+                    search_height => search_height, pattern_channel => channel
+                );
                 left.pattern_handle = false;
                 if left.remove_pattern {
                     t.remove_pattern(i);
@@ -586,131 +564,55 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
                     t.push_pattern(t.next_pattern(PatternKind::Model));
                 }
             }
-            given(&mut left.operation, &mut t.operation);
-            given(&mut left.mapping_type, &mut t.mapping_type);
-            given(&mut left.corners, &mut t.corners);
-            given(&mut left.merge, &mut t.merge);
-            given(&mut left.edges, &mut t.edges);
-            given(&mut left.filter_method, &mut t.filter_method);
-            given(&mut left.window_method, &mut t.window_method);
-            given(&mut left.apply_mode, &mut t.apply_mode);
-            given(&mut left.operator, &mut t.operator);
-            given(&mut left.subtractive_additive, &mut t.subtractive_additive);
-            taken(&mut left.flatten_transform, &mut t.flatten_transform);
-            taken(&mut left.match_position, &mut t.match_position);
-            taken(&mut left.match_rotation, &mut t.match_rotation);
-            taken(&mut left.match_scaling, &mut t.match_scaling);
-            given(&mut left.pivot_type, &mut t.pivot_type);
-            given(&mut left.pivot_tracker, &mut t.pivot_tracker);
-            given(&mut left.pivot, &mut t.pivot);
-            given(&mut left.reference_time, &mut t.reference_time);
-            given(&mut left.custom_time, &mut t.custom_time);
-            given(&mut left.intermediate_points, &mut t.intermediate_points);
-            given(&mut left.fade_frames, &mut t.fade_frames);
-            given(&mut left.adaptive_mode, &mut t.adaptive_mode);
-            given(&mut left.match_tolerance, &mut t.match_tolerance);
-            given(&mut left.path_center, &mut t.path_center);
-            given(&mut left.find, &mut t.find);
+            take_fields!(&mut left => t;
+                given: operation, mapping_type, corners, merge, edges, filter_method,
+                       window_method, apply_mode, operator, subtractive_additive, pivot_type,
+                       pivot_tracker, pivot, reference_time, custom_time, intermediate_points,
+                       fade_frames, adaptive_mode, match_tolerance, path_center, find;
+                taken: flatten_transform, match_position, match_rotation, match_scaling
+            );
         }
         Tool::Merge(m) => {
-            if let Some(c) = left.values.center.take() {
-                let [x, y] = c[..] else {
-                    return Err(Error::invalid("a merge's center is two numbers, [x, y]"));
-                };
-                m.center = Some([x, y]);
-            }
+            pair_center(left.values.center.take(), "merge", &mut m.center)?;
             given(&mut left.values.size, &mut m.size);
-            given(&mut left.angle, &mut m.angle);
-            taken(&mut left.flip_horizontal, &mut m.flip_horizontal);
-            taken(&mut left.flip_vertical, &mut m.flip_vertical);
-            taken(&mut left.invert_transform, &mut m.invert_transform);
-            taken(&mut left.flatten_transform, &mut m.flatten_transform);
-            given(&mut left.edges, &mut m.edges);
-            given(&mut left.filter_method, &mut m.filter_method);
-            given(&mut left.window_method, &mut m.window_method);
-            given(&mut left.apply_mode, &mut m.apply_mode);
-            given(&mut left.operator, &mut m.operator);
-            given(&mut left.subtractive_additive, &mut m.subtractive_additive);
-            given(&mut left.alpha_gain, &mut m.alpha_gain);
-            given(&mut left.burn_in, &mut m.burn_in);
-            given(&mut left.clamp_coverage, &mut m.clamp_coverage);
-            given(&mut left.reference_width, &mut m.reference_width);
-            given(&mut left.reference_height, &mut m.reference_height);
-            taken(&mut left.auto_resolution, &mut m.auto_resolution);
-            taken(&mut left.depth_merge, &mut m.depth_merge);
-            given(&mut left.foreground_z_offset, &mut m.foreground_z_offset);
-            given(
-                &mut left.background_subtractive_additive,
-                &mut m.background_subtractive_additive,
+            take_fields!(&mut left => m;
+                given: angle, edges, filter_method, window_method, apply_mode, operator,
+                       subtractive_additive, alpha_gain, burn_in, clamp_coverage, reference_width,
+                       reference_height, foreground_z_offset, background_subtractive_additive;
+                taken: flip_horizontal, flip_vertical, invert_transform, flatten_transform,
+                       auto_resolution, depth_merge
             );
         }
         Tool::TextPlus(t) => {
-            if let Some(c) = left.values.center.take() {
-                let [x, y] = c[..] else {
-                    return Err(Error::invalid("a text's center is two numbers, [x, y]"));
-                };
-                t.center = Some([x, y]);
-            }
-            taken(&mut left.text, &mut t.text);
-            given(&mut left.font, &mut t.font);
-            given(&mut left.style, &mut t.style);
+            pair_center(left.values.center.take(), "text", &mut t.center)?;
             given(&mut left.values.size, &mut t.size);
-            given(&mut left.tracking, &mut t.tracking);
-            given(&mut left.line_spacing, &mut t.line_spacing);
-            given(&mut left.vertical_anchor, &mut t.vertical_anchor);
-            given(&mut left.horizontal_anchor, &mut t.horizontal_anchor);
-            given(&mut left.vertical_justify, &mut t.vertical_justify);
-            given(&mut left.horizontal_justify, &mut t.horizontal_justify);
-            given(&mut left.layout_type, &mut t.layout_type);
-            given(&mut left.width, &mut t.width);
-            given(&mut left.height, &mut t.height);
-            given(&mut left.wrap_to_box, &mut t.wrap_to_box);
-            taken(&mut left.clip_to_box, &mut t.clip_to_box);
-            given(&mut left.fit_characters, &mut t.fit_characters);
-            given(&mut left.layout_size, &mut t.layout_size);
-            taken(&mut left.path, &mut t.path);
-            given(&mut left.position_on_path, &mut t.position_on_path);
-            given(&mut left.word_spacing, &mut t.word_spacing);
-            given(&mut left.character_pivot, &mut t.character.pivot);
-            given(&mut left.character_angle, &mut t.character.angle);
-            given(&mut left.character_shear_x, &mut t.character.shear_x);
-            given(&mut left.character_shear_y, &mut t.character.shear_y);
-            given(&mut left.character_size_x, &mut t.character.size_x);
-            given(&mut left.character_size_y, &mut t.character.size_y);
-            given(&mut left.word_pivot, &mut t.word.pivot);
-            given(&mut left.word_angle, &mut t.word.angle);
-            given(&mut left.word_shear_x, &mut t.word.shear_x);
-            given(&mut left.word_shear_y, &mut t.word.shear_y);
-            given(&mut left.word_size_x, &mut t.word.size_x);
-            given(&mut left.word_size_y, &mut t.word.size_y);
-            given(&mut left.line_pivot, &mut t.line.pivot);
-            given(&mut left.line_angle, &mut t.line.angle);
-            given(&mut left.line_shear_x, &mut t.line.shear_x);
-            given(&mut left.line_shear_y, &mut t.line.shear_y);
-            given(&mut left.line_size_x, &mut t.line.size_x);
-            given(&mut left.line_size_y, &mut t.line.size_y);
-            given(&mut left.x_rotation, &mut t.x_rotation);
-            given(&mut left.y_rotation, &mut t.y_rotation);
-            given(&mut left.rotation_order, &mut t.rotation_order);
-            given(&mut left.sort_by, &mut t.sort_by);
-            given(&mut left.center_z, &mut t.center_z);
-            given(&mut left.perspective, &mut t.perspective);
-            given(&mut left.character_pivot_z, &mut t.character.pivot_z);
-            given(&mut left.character_x_rotation, &mut t.character.x_rotation);
-            given(&mut left.character_y_rotation, &mut t.character.y_rotation);
-            given(
-                &mut left.character_rotation_order,
-                &mut t.character.rotation_order,
+            take_fields!(&mut left => t;
+                given: font, style, tracking, line_spacing, vertical_anchor, horizontal_anchor,
+                       vertical_justify, horizontal_justify, layout_type, width, height,
+                       wrap_to_box, fit_characters, layout_size, position_on_path, word_spacing,
+                       x_rotation, y_rotation, rotation_order, sort_by, center_z, perspective,
+                       angle;
+                taken: text, clip_to_box, path
             );
-            given(&mut left.word_pivot_z, &mut t.word.pivot_z);
-            given(&mut left.word_x_rotation, &mut t.word.x_rotation);
-            given(&mut left.word_y_rotation, &mut t.word.y_rotation);
-            given(&mut left.word_rotation_order, &mut t.word.rotation_order);
-            given(&mut left.line_pivot_z, &mut t.line.pivot_z);
-            given(&mut left.line_x_rotation, &mut t.line.x_rotation);
-            given(&mut left.line_y_rotation, &mut t.line.y_rotation);
-            given(&mut left.line_rotation_order, &mut t.line.rotation_order);
-            given(&mut left.angle, &mut t.angle);
+            take_fields!(&mut left => t; map:
+                character_pivot => character.pivot, character_angle => character.angle,
+                character_shear_x => character.shear_x, character_shear_y => character.shear_y,
+                character_size_x => character.size_x, character_size_y => character.size_y,
+                character_pivot_z => character.pivot_z,
+                character_x_rotation => character.x_rotation,
+                character_y_rotation => character.y_rotation,
+                character_rotation_order => character.rotation_order,
+                word_pivot => word.pivot, word_angle => word.angle,
+                word_shear_x => word.shear_x, word_shear_y => word.shear_y,
+                word_size_x => word.size_x, word_size_y => word.size_y,
+                word_pivot_z => word.pivot_z, word_x_rotation => word.x_rotation,
+                word_y_rotation => word.y_rotation, word_rotation_order => word.rotation_order,
+                line_pivot => line.pivot, line_angle => line.angle,
+                line_shear_x => line.shear_x, line_shear_y => line.shear_y,
+                line_size_x => line.size_x, line_size_y => line.size_y,
+                line_pivot_z => line.pivot_z, line_x_rotation => line.x_rotation,
+                line_y_rotation => line.y_rotation, line_rotation_order => line.rotation_order
+            );
             shading_applied(t.element_mut(element_of(&mut left)?), &mut left)?;
         }
         Tool::Background(b) => background_applied(b, &mut left),
@@ -731,7 +633,11 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
 }
 
 fn background_applied(b: &mut Background, left: &mut NodeChange) {
-    given(&mut left.fill, &mut b.fill);
+    take_fields!(left => b;
+        given: fill, gradient_type, start, end, interpolation_space, repeat, sub_pixel;
+        taken: stops
+    );
+    given(&mut left.values.offset, &mut b.offset);
     for c in Corner::ALL {
         let from = match c {
             Corner::TopLeft => &mut left.top_left,
@@ -741,57 +647,23 @@ fn background_applied(b: &mut Background, left: &mut NodeChange) {
         };
         given(from, b.corner_mut(c));
     }
-    given(&mut left.gradient_type, &mut b.gradient_type);
-    given(&mut left.start, &mut b.start);
-    given(&mut left.end, &mut b.end);
-    if let Some(stops) = left.stops.take() {
-        b.stops = stops;
-    }
-    given(&mut left.interpolation_space, &mut b.interpolation_space);
-    given(&mut left.values.offset, &mut b.offset);
-    given(&mut left.repeat, &mut b.repeat);
-    given(&mut left.sub_pixel, &mut b.sub_pixel);
     image_applied(&mut b.image, left);
 }
 
 fn image_applied(image: &mut ImageFormat, left: &mut NodeChange) {
     if let Some(mut i) = left.image.take() {
-        taken(&mut i.auto_resolution, &mut image.auto_resolution);
-        given(&mut i.width, &mut image.width);
-        given(&mut i.height, &mut image.height);
+        take_fields!(&mut i => image; given: width, height; taken: auto_resolution);
     }
 }
 
 fn noise_applied(f: &mut FastNoise, left: &mut NodeChange) -> Result<()> {
-    if let Some(c) = left.values.center.take() {
-        let [x, y] = c[..] else {
-            return Err(Error::invalid(
-                "a fast noise's center is two numbers, [x, y]",
-            ));
-        };
-        f.center = Some([x, y]);
-    }
-    taken(&mut left.discontinuous, &mut f.discontinuous);
-    taken(&mut left.inverted, &mut f.inverted);
-    given(&mut left.detail, &mut f.detail);
-    given(&mut left.brightness, &mut f.brightness);
-    given(&mut left.contrast, &mut f.contrast);
-    taken(&mut left.lock_xy, &mut f.lock_xy);
-    given(&mut left.scale, &mut f.scale);
-    given(&mut left.y_scale, &mut f.y_scale);
-    given(&mut left.angle, &mut f.angle);
-    given(&mut left.seethe, &mut f.seethe);
-    given(&mut left.seethe_rate, &mut f.seethe_rate);
-    given(&mut left.coloring, &mut f.coloring);
-    given(&mut left.color1, &mut f.color1);
-    given(&mut left.color2, &mut f.color2);
-    if let Some(stops) = left.stops.take() {
-        f.stops = stops;
-    }
-    given(&mut left.interpolation_space, &mut f.interpolation_space);
+    pair_center(left.values.center.take(), "fast noise", &mut f.center)?;
+    take_fields!(left => f;
+        given: detail, brightness, contrast, scale, y_scale, angle, seethe, seethe_rate, coloring,
+               color1, color2, interpolation_space, repeat, sub_pixel;
+        taken: discontinuous, inverted, lock_xy, stops
+    );
     given(&mut left.values.offset, &mut f.offset);
-    given(&mut left.repeat, &mut f.repeat);
-    given(&mut left.sub_pixel, &mut f.sub_pixel);
     image_applied(&mut f.image, left);
     Ok(())
 }
@@ -824,53 +696,29 @@ fn plasma_applied(p: &mut Plasma, left: &mut NodeChange) {
         given(center, &mut c.center);
         given(scale, &mut c.scale);
     }
-    given(&mut left.scale, &mut p.scale);
-    given(&mut left.circle_operation, &mut p.circle_operation);
-    given(&mut left.phase, &mut p.phase);
-    given(&mut left.red_phase, &mut p.red_phase);
-    given(&mut left.green_phase, &mut p.green_phase);
-    given(&mut left.blue_phase, &mut p.blue_phase);
-    given(&mut left.alpha_phase, &mut p.alpha_phase);
+    take_fields!(left => p;
+        given: scale, circle_operation, phase, red_phase, green_phase, blue_phase, alpha_phase
+    );
     image_applied(&mut p.image, left);
 }
 
 fn mandelbrot_applied(m: &mut Mandelbrot, left: &mut NodeChange) {
-    given(&mut left.x_position, &mut m.x_position);
-    given(&mut left.y_position, &mut m.y_position);
-    given(&mut left.zoom, &mut m.zoom);
-    given(&mut left.escape_limit, &mut m.escape_limit);
-    given(&mut left.iterations, &mut m.iterations);
+    take_fields!(left => m;
+        given: x_position, y_position, zoom, escape_limit, iterations, gradient_method,
+               gradient_curve, red_repetitions, green_repetitions, blue_repetitions,
+               alpha_repetitions, red_phase, green_phase, blue_phase, alpha_phase
+    );
     given(&mut left.values.rotation, &mut m.rotation);
-    given(&mut left.gradient_method, &mut m.gradient_method);
-    given(&mut left.gradient_curve, &mut m.gradient_curve);
-    given(&mut left.red_repetitions, &mut m.red_repetitions);
-    given(&mut left.green_repetitions, &mut m.green_repetitions);
-    given(&mut left.blue_repetitions, &mut m.blue_repetitions);
-    given(&mut left.alpha_repetitions, &mut m.alpha_repetitions);
-    given(&mut left.red_phase, &mut m.red_phase);
-    given(&mut left.green_phase, &mut m.green_phase);
-    given(&mut left.blue_phase, &mut m.blue_phase);
-    given(&mut left.alpha_phase, &mut m.alpha_phase);
     image_applied(&mut m.image, left);
 }
 
 fn sky_applied(s: &mut DaySky, left: &mut NodeChange) {
-    given(&mut left.latitude, &mut s.latitude);
-    given(&mut left.longitude, &mut s.longitude);
-    given(&mut left.time, &mut s.time);
-    given(&mut left.turbidity, &mut s.turbidity);
-    given(&mut left.exposure, &mut s.exposure);
-    given(&mut left.horizon_brightness, &mut s.horizon_brightness);
-    given(&mut left.horizon_luminance, &mut s.horizon_luminance);
-    given(
-        &mut left.circumsolar_intensity,
-        &mut s.circumsolar_intensity,
+    take_fields!(left => s;
+        given: latitude, longitude, time, turbidity, exposure, horizon_brightness,
+               horizon_luminance, circumsolar_intensity, circumsolar_width, backscattered_light,
+               day, month;
+        taken: tone_mapping
     );
-    given(&mut left.circumsolar_width, &mut s.circumsolar_width);
-    given(&mut left.backscattered_light, &mut s.backscattered_light);
-    given(&mut left.day, &mut s.day);
-    given(&mut left.month, &mut s.month);
-    taken(&mut left.tone_mapping, &mut s.tone_mapping);
     image_applied(&mut s.image, left);
 }
 
@@ -890,43 +738,21 @@ fn shading_applied(s: &mut ShadingElement, left: &mut NodeChange) -> Result<()> 
         s.color = Some([r, g, b]);
     }
     given(&mut left.values.opacity, &mut s.opacity);
-    given(&mut left.enabled, &mut s.enabled);
-    given(&mut left.element_name, &mut s.name);
-    given(&mut left.appearance, &mut s.appearance);
-    given(&mut left.thickness, &mut s.thickness);
-    taken(&mut left.outside_only, &mut s.outside_only);
-    given(&mut left.join_style, &mut s.join_style);
-    given(&mut left.border_level, &mut s.border_level);
-    given(&mut left.extend_horizontal, &mut s.extend_horizontal);
-    given(&mut left.extend_vertical, &mut s.extend_vertical);
-    given(&mut left.round, &mut s.round);
-    given(&mut left.softness_x, &mut s.softness_x);
-    given(&mut left.softness_y, &mut s.softness_y);
-    given(&mut left.softness_glow, &mut s.softness_glow);
-    given(&mut left.softness_blend, &mut s.softness_blend);
-    given(&mut left.shading_offset, &mut s.offset);
-    given(&mut left.shading_offset_z, &mut s.offset_z);
-    given(&mut left.shading_pivot, &mut s.transform.pivot);
-    given(&mut left.shading_pivot_z, &mut s.transform.pivot_z);
-    given(&mut left.shading_angle, &mut s.transform.angle);
-    given(&mut left.shading_x_rotation, &mut s.transform.x_rotation);
-    given(&mut left.shading_y_rotation, &mut s.transform.y_rotation);
-    given(&mut left.shading_shear_x, &mut s.transform.shear_x);
-    given(&mut left.shading_shear_y, &mut s.transform.shear_y);
-    given(&mut left.shading_size_x, &mut s.transform.size_x);
-    given(&mut left.shading_size_y, &mut s.transform.size_y);
-    given(&mut left.color_type, &mut s.color_type);
-    if let Some(stops) = left.stops.take() {
-        s.stops = stops;
-    }
-    given(&mut left.mapping_level, &mut s.mapping_level);
-    given(&mut left.mapping_angle, &mut s.mapping_angle);
-    given(&mut left.mapping_size, &mut s.mapping_size);
-    given(&mut left.mapping_aspect, &mut s.mapping_aspect);
-    given(&mut left.shading_mapping, &mut s.shading_mapping);
-    given(&mut left.image_sampling, &mut s.image_sampling);
-    given(&mut left.image_edges, &mut s.image_edges);
-    given(&mut left.priority, &mut s.priority);
+    take_fields!(left => s;
+        given: enabled, appearance, thickness, join_style, border_level, extend_horizontal,
+               extend_vertical, round, softness_x, softness_y, softness_glow, softness_blend,
+               color_type, mapping_level, mapping_angle, mapping_size, mapping_aspect,
+               shading_mapping, image_sampling, image_edges, priority;
+        taken: outside_only, stops
+    );
+    take_fields!(left => s; map:
+        element_name => name, shading_offset => offset, shading_offset_z => offset_z,
+        shading_pivot => transform.pivot, shading_pivot_z => transform.pivot_z,
+        shading_angle => transform.angle, shading_x_rotation => transform.x_rotation,
+        shading_y_rotation => transform.y_rotation, shading_shear_x => transform.shear_x,
+        shading_shear_y => transform.shear_y, shading_size_x => transform.size_x,
+        shading_size_y => transform.size_y
+    );
     Ok(())
 }
 

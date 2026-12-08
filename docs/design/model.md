@@ -1206,7 +1206,7 @@ Writing:
   - With the layers hidden, it also does so for a covered bottom clip.
 - `otio::export_with` writes the tracks of `ops::layers::heard`, which cuts each track as Flatten does.
   - `ops::layers::rows` gives each layer of a track as a track. The export writes them in the `layers` key of the `vidcut` metadata of the track.
-  - The import reads them back (`ImportedClip::layer`, `put_imported`). `otio::unheard_layers` gives the note of the export.
+  - The import reads them back (`ImportedClip::layer`, `put_imported`). `otio::unheard` gives the note of the export.
 
 ## Ducking
 
@@ -1262,7 +1262,7 @@ Writing:
 - `track.set` takes a `DialogueLevelerSet`. Its fields replace their own (`leveler::patched`).
 - `leveler::on_track` refuses it on a track or in a project of more than `TRACK_CHANNELS` channels. `leveler::fits` is the same test for the plan and the strip.
 - `leveler::problem` is the check that `validate::violations` and the import of an OTIO file share.
-- An OTIO file carries the `DialogueLeveler` in the `vidcut` metadata of its track. `otio::unheard_track_leveler` gives the note of the export.
+- An OTIO file carries the `DialogueLeveler` in the `vidcut` metadata of its track. `otio::unheard` gives the note of the export.
 - [export](export.md#sound) tells how it plays.
 
 ## Clip Reverb
@@ -1272,7 +1272,7 @@ Writing:
 - `reverb::check` refuses a value outside its range. `reverb::problem` is the check that `validate::violations` and the import of an OTIO file share.
 - On a track of more than `MOST_CHANNELS` channels, `clip.set` refuses a change that leaves the Reverb of a clip on. It takes the switch off. Paste Attributes does not give such a clip a Reverb.
 - `reverb::room_size` and `reverb::room_ratio` give the values that the window shows.
-- An OTIO file carries the `Reverb` in the `vidcut` metadata of its clip. Its export tells that other editors do not hear it (`otio::unheard_reverb`).
+- An OTIO file carries the `Reverb` in the `vidcut` metadata of its clip. Its export tells that other editors do not hear it (`otio::unheard`).
 - [export](export.md#sound) tells how it plays.
 
 ## Looks

@@ -566,12 +566,6 @@ fn open_sequence(pattern: &Path, first: u64, rate: Rational) -> Result<format::c
     }
 }
 
-static DECODED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-pub fn frames_decoded() -> u64 {
-    DECODED.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Reading {
     Stream,
@@ -1814,11 +1808,7 @@ impl VideoReader {
 
     fn decode_one(&mut self) -> Result<Option<frame::Video>> {
         if let Some(braw) = &mut self.braw {
-            let out = braw.next_frame()?.map(|(_, f)| f);
-            if out.is_some() {
-                DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-            return Ok(out);
+            return Ok(braw.next_frame()?.map(|(_, f)| f));
         }
         if self.standalone.is_some() {
             return standalone::decode_one(self);
@@ -1834,7 +1824,6 @@ impl VideoReader {
                     let pts = frame.timestamp();
                     frame.set_pts(pts);
                     crate::color::default_site(&mut frame, decoder.id());
-                    DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     return Ok(Some(frame));
                 }
                 Err(ffmpeg::Error::Eof) => return Ok(None),
