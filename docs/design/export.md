@@ -1246,7 +1246,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - When `Qualifier::despill_chroma` is active in `ThreeD`, a `Pass::Despill` pass (`fs_key_despill`) suppresses spill along the keyed chroma axis while preserving luma.
     - A node with only a qualifier and the Qualifier row at its usual values keeps its `Qualify` pass (`key_qualify_into`).
     - `Qualifier::uses_phi` enables the Q remap for `Lum` and for `Hsl` with a part off. `Rgb` and `ThreeD` do not remap.
-    - Matte Finesse runs inside `key_qualify_into`: Blur Radius (`Qualifier::blur_sigma`) runs before Q, then Clean White and Clean Black (`Qualifier::clean_params`, `Qualifier::clean_sigma`, `fs_key_clean`) run after Q.
+    - Matte Finesse runs inside `key_qualify_into`: Blur Radius (`Qualifier::blur_sigma`) runs before Q, then Clean Black and Clean White (`Qualifier::clean_params`, `Qualifier::clean_sigma`, `fs_key_clean`) run after Q.
     - Morph (`Qualifier::morph_radius_px`) runs last with `fs_key_morph_disk`, using separable `fs_key_morph_box` bounds for larger radii.
     - Why: this matches the measured order of Blur Radius, Q, Clean Black, Clean White and Morph ([spec §8.28](../spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)).
   - A `Mask` pass makes the key of a Magic Mask with `fs_mask_key`, from the maps of the frame (`Masking`). A `KeyFold` always follows it ([analysis](analysis.md#subject-masks)).

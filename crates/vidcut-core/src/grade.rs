@@ -1137,7 +1137,7 @@ impl Uses {
                         to,
                         qualifying,
                     });
-                    if qual_phi && steps.len() == 1 {
+                    if i == 0 && (!q.uses_phi() || qual_phi) {
                         fold.alone = true;
                     }
                     Key::Map(to)
@@ -1948,5 +1948,59 @@ mod tests {
             let (b, w) = Qualifier::clean_params(amount);
             assert!((b - want_b).abs() < 1e-6 && (w - want_w).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn qualifier_at_first_step_sets_fold_alone_for_post_phi_and_non_phi() {
+        let mut g = Grade::usual([1920.0, 1080.0]);
+        g.nodes[0].windows[0].on = true;
+        let mut n2 =
+            GradeNode::corrector(Some(GradeLink::picture(1)), [1.0, 0.0], [1920.0, 1080.0]);
+        if let GradeTool::Corrector(c) = &mut n2.tool {
+            c.gain = [1.5, 1.5, 1.5, 1.0];
+        }
+        n2.qualifier = Qualifier {
+            mode: QualifierMode::Lum,
+            lum_low: 40.0,
+            clean_black: 20.0,
+            ..Qualifier::default()
+        };
+        n2.key_from = Some(GradeLink::key(1));
+        g.nodes.push(n2);
+        g.output = Some(GradeLink::picture(2));
+        let graded = Graded::of(&g).unwrap();
+        let folds: Vec<&KeyFold> = graded
+            .passes
+            .iter()
+            .filter_map(|p| match p {
+                Pass::KeyFold { fold, .. } => Some(fold),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(folds.len(), 2);
+        assert!(folds[0].alone);
+        assert!(!folds[1].alone);
+
+        let mut g_rgb = Grade::usual([1920.0, 1080.0]);
+        if let GradeTool::Corrector(c) = &mut g_rgb.nodes[0].tool {
+            c.gain = [1.5, 1.5, 1.5, 1.0];
+        }
+        g_rgb.nodes[0].qualifier = Qualifier {
+            mode: QualifierMode::Rgb,
+            red_low: 40.0,
+            gain: 0.5,
+            ..Qualifier::default()
+        };
+        let graded_rgb = Graded::of(&g_rgb).unwrap();
+        let rgb_folds: Vec<&KeyFold> = graded_rgb
+            .passes
+            .iter()
+            .filter_map(|p| match p {
+                Pass::KeyFold { fold, .. } => Some(fold),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rgb_folds.len(), 1);
+        assert!(rgb_folds[0].alone);
     }
 }

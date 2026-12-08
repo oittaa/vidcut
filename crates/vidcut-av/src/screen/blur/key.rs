@@ -630,11 +630,11 @@ pub(super) fn key_qualify_into(
             }
         }
     }
-    if has_clean_white {
-        key_clean_into(gpu, to, (q.clean_white, true, spot), scratch, encoder);
-    }
     if has_clean_black {
         key_clean_into(gpu, to, (q.clean_black, false, spot), scratch, encoder);
+    }
+    if has_clean_white {
+        key_clean_into(gpu, to, (q.clean_white, true, spot), scratch, encoder);
     }
     if has_morph {
         key_morph_disk_into(gpu, to, (q.morph_mode, morph_px, spot), scratch, encoder);

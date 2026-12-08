@@ -960,54 +960,64 @@ fn gpu_qualifier_blur_radius_scales_with_height_and_runs_before_phi() {
 
 #[test]
 #[ignore]
-fn gpu_qualifier_clean_black_and_white_duals_post_phi_and_speckles() {
+fn gpu_qualifier_clean_black_and_white_post_phi_and_order() {
     use vidcut_core::model::{Qualifier, QualifierMode};
 
     let _guard = offscreen_test_lock();
     let on = super::super::offscreen().expect("offscreen GPU");
     let flat_half = || rgba32_frame(64, 36, |_, _| [0.5, 0.5, 0.5, 1.0]);
-    let q_cb_lum = Qualifier {
+    let sample = |q| {
+        read_rgba(
+            &render_qualifier_key(&on.gpu, (64, 36), flat_half(), q),
+            32,
+            18,
+        )[3]
+    };
+    let lum_cb = sample(Qualifier {
         mode: QualifierMode::Lum,
         lum_low: 62.5,
         lum_low_soft: 20.0,
         clean_black: 20.0,
         ..Qualifier::default()
-    };
-    let lum_cb = read_rgba(
-        &render_qualifier_key(&on.gpu, (64, 36), flat_half(), q_cb_lum),
-        32,
-        18,
-    )[3];
+    });
     assert!(
         (lum_cb - 0.219_011).abs() < 1e-3,
         "lum post-phi cb={lum_cb}"
     );
-    let q_cb_rgb = Qualifier {
+    let rgb_cb = sample(Qualifier {
         mode: QualifierMode::Rgb,
         red_low: 62.5,
         red_low_soft: 20.0,
         clean_black: 20.0,
         ..Qualifier::default()
-    };
-    let q_cw_rgb = Qualifier {
+    });
+    let rgb_cw = sample(Qualifier {
         mode: QualifierMode::Rgb,
         red_low: 62.5,
         red_low_soft: 20.0,
         clean_white: 20.0,
         ..Qualifier::default()
-    };
-    let rgb_cb = read_rgba(
-        &render_qualifier_key(&on.gpu, (64, 36), flat_half(), q_cb_rgb),
-        32,
-        18,
-    )[3];
-    let rgb_cw = read_rgba(
-        &render_qualifier_key(&on.gpu, (64, 36), flat_half(), q_cw_rgb),
-        32,
-        18,
-    )[3];
+    });
+    let rgb_both = sample(Qualifier {
+        mode: QualifierMode::Rgb,
+        red_low: 62.5,
+        red_low_soft: 20.0,
+        clean_black: 20.0,
+        clean_white: 20.0,
+        ..Qualifier::default()
+    });
     assert!((rgb_cb - 0.316_634).abs() < 1e-3, "rgb cb={rgb_cb}");
     assert!((rgb_cw - 0.683_366).abs() < 1e-3, "rgb cw={rgb_cw}");
+    assert!((rgb_both - 0.432_753).abs() < 1e-3, "cb then cw={rgb_both}");
+}
+
+#[test]
+#[ignore]
+fn gpu_qualifier_clean_black_and_white_speckles_and_duals() {
+    use vidcut_core::model::{Qualifier, QualifierMode};
+
+    let _guard = offscreen_test_lock();
+    let on = super::super::offscreen().expect("offscreen GPU");
     let (w, h) = (1920, 1080);
     let speckles = |invert: bool| {
         rgba32_frame(w, h, move |x, y| {

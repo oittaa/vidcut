@@ -478,7 +478,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A hard RGB edge matches the 32-bit float `<` and `>=` rule above.
   - Matte Finesse works in every mode. `grade.set` sets `qualifier_blur_radius`, `qualifier_clean_black`, `qualifier_clean_white`, `qualifier_morph_mode` and `qualifier_morph_radius`.
     - Blur Radius runs before Q with an isotropic Gaussian of sigma `9.9e-5 * BlurRadius * H` pixels.
-    - Clean White and Clean Black run after Q as exact duals with `b = 0.6 * sqrt(c)`, plus a spatial pass that removes speckles and fills holes.
+    - Clean Black and Clean White run after Q as exact duals with `b = 0.6 * sqrt(c)`, plus a spatial pass that removes speckles and fills holes.
     - Morph runs last with a circular disk of integer radius `floor((H / 20) * (MorphRadius / 100)^2)` pixels.
     - The Qualifier palette shows Matte Finesse below the mode controls. Reset in the Qualifier palette resets Matte Finesse.
   - The HSL picker comes later ([todo](../todo/color-page.md)).
