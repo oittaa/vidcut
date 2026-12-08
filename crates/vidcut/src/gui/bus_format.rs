@@ -20,6 +20,32 @@ pub struct BusFormat {
     confirm_remove: Option<Vec<String>>,
 }
 
+impl BusFormat {
+    pub(super) fn asking(&self) -> bool {
+        self.confirm_remove.is_some()
+    }
+
+    fn prune(&mut self, order: &[String]) {
+        self.selected.retain(|id| order.contains(id));
+        if self.anchor.as_ref().is_some_and(|id| !order.contains(id)) {
+            self.anchor = None;
+        }
+        if self
+            .typing
+            .as_ref()
+            .is_some_and(|(id, _)| !order.contains(id))
+        {
+            self.typing = None;
+        }
+        if let Some(pending) = &mut self.confirm_remove {
+            pending.retain(|id| order.contains(id) && id != FIRST_BUS);
+            if pending.is_empty() {
+                self.confirm_remove = None;
+            }
+        }
+    }
+}
+
 fn used(buses: &[Bus]) -> String {
     let channels: usize = buses.iter().map(|b| b.format.channels()).sum();
     format!(
@@ -283,10 +309,7 @@ impl Workspace {
             .map(|p| p.buses().into_owned())
             .unwrap_or_default();
         let order: Vec<String> = buses.iter().map(Bus::id).collect();
-        d.selected.retain(|id| order.contains(id));
-        if d.anchor.as_ref().is_some_and(|id| !order.contains(id)) {
-            d.anchor = None;
-        }
+        d.prune(&order);
         let mut asked: Vec<(&str, Value)> = Vec::new();
         let mut open = true;
         let mut done = false;
@@ -583,5 +606,28 @@ mod tests {
                 })
             ))
         );
+    }
+
+    #[test]
+    fn asking_tracks_remove_confirmation_and_prune_drops_missing_buses() {
+        let mut d = BusFormat::default();
+        assert!(!d.asking());
+        d.selected = vec!["B2".into(), "B3".into()];
+        d.anchor = Some("B3".into());
+        d.typing = Some(("B3".into(), "FX".into()));
+        d.confirm_remove = Some(vec!["B1".into(), "B2".into(), "B3".into()]);
+        assert!(d.asking());
+
+        d.prune(&["B1".into(), "B2".into()]);
+        assert!(d.asking());
+        assert_eq!(d.selected, vec!["B2"]);
+        assert_eq!(d.anchor, None);
+        assert_eq!(d.typing, None);
+        assert_eq!(d.confirm_remove, Some(vec!["B2".into()]));
+
+        d.prune(&["B1".into()]);
+        assert!(!d.asking());
+        assert!(d.selected.is_empty());
+        assert_eq!(d.confirm_remove, None);
     }
 }

@@ -207,7 +207,7 @@ pub struct Report {
     pub gpu_decoded: i64,
     pub seconds: f64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub loudness: Vec<Normalized>,
+    pub loudness: Vec<Option<Normalized>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<ColorChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1947,7 +1947,9 @@ fn encode(
                 if let Some(n) = loudness {
                     mix.set_track_gain_db(k, n.gain_db);
                 }
-                normalized.extend(loudness);
+                if !measured.is_empty() {
+                    normalized.push(loudness);
+                }
                 crate::progress::note(Note::Audio(AudioNote {
                     track: k + 1,
                     bus: plan

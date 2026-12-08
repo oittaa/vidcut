@@ -2138,6 +2138,11 @@ impl Workspace {
             || self.preferences.capturing()
             || self.select_tool_open()
             || self.effects_search_open()
+            || self
+                .mixer
+                .bus_format
+                .as_ref()
+                .is_some_and(super::bus_format::BusFormat::asking)
     }
 
     fn take_timecode_paste(&mut self, ctx: &egui::Context) {
