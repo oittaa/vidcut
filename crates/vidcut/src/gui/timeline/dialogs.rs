@@ -1,0 +1,1147 @@
+use super::geometry::Rows;
+use super::geometry::Scale;
+use crate::gui::shortcuts::Fired;
+use crate::gui::workspace::Workspace;
+use eframe::egui;
+use eframe::egui::Color32;
+use eframe::egui::Key;
+use eframe::egui::Rect;
+use serde_json::Value;
+use serde_json::json;
+use std::time::Duration;
+use vidcut_core::model::ClipRetime;
+use vidcut_core::model::Project;
+use vidcut_core::model::TrackKind;
+use vidcut_core::ops;
+use vidcut_core::request::EditTool;
+use vidcut_core::request::Page;
+use vidcut_core::request::ViewerMode;
+use vidcut_core::shortcuts::Action;
+
+use super::edit_points::{
+    BORING_SECS, EditSel, JUMP_FRAMES, Side, ZOOM, all_edit_points, audio_points, closest_cut,
+    edit_at, linked_edits, nearest_edit, repaint_in,
+};
+use super::edits;
+use super::geometry;
+use super::paint;
+use super::tools;
+use super::widgets::{marker_colors, marker_field};
+use super::{EDGE_GLOW, MarkerDialog, RING, SectionSpeed, SpeedDialog, TrackRef};
+
+impl Workspace {
+    pub(crate) fn timeline_keys(&mut self, fired: &Fired) {
+        let Some(p) = self.project_shared() else {
+            return;
+        };
+        if fired.pressed(Action::Snapping) && self.timeline.drag.is_none() {
+            self.timeline.options.snapping = !self.timeline.options.snapping;
+            self.timeline.options.save();
+        }
+        let cut = self.effects_page.page == Page::Cut;
+        if fired.pressed(Action::LinkedSelection) && self.timeline.drag.is_none() && !cut {
+            self.timeline.options.linked_selection = !self.timeline.options.linked_selection;
+            self.timeline.options.save();
+        }
+        if fired.pressed(Action::LinkClips)
+            && !cut
+            && let Some((_, method, ids)) = self.link_action(&p, &self.snap.selection.clips)
+        {
+            self.send(method, json!({ "clips": ids }));
+        }
+        if fired.pressed(Action::NearestCut) {
+            let now = self.snap.timeline.position;
+            let at = all_edit_points(&p)
+                .into_iter()
+                .min_by_key(|&e| ((e - now).abs(), e))
+                .unwrap_or(0);
+            self.timeline
+                .set_edit(Some(edit_at(&p, at).unwrap_or(EditSel {
+                    at,
+                    side: Side::Both,
+                    track: TrackRef::MAIN,
+                })));
+            self.timeline.transition = None;
+            self.send("player.seek", json!({ "at": at }));
+        }
+        if fired.pressed(Action::CutSide) {
+            for e in self
+                .timeline
+                .edits
+                .iter_mut()
+                .chain(&mut self.timeline.edit)
+            {
+                e.side = match e.side {
+                    Side::Both => Side::In,
+                    Side::In => Side::Out,
+                    Side::Out => Side::Both,
+                    Side::Audio => Side::Audio,
+                };
+            }
+        }
+        if fired.pressed(Action::SelectNothing) {
+            self.timeline.set_edit(None);
+        }
+        let fast = self.fast_nudge();
+        let nudge = [
+            (Action::TrimLeft, -1),
+            (Action::TrimRight, 1),
+            (Action::TrimMultiLeft, -fast),
+            (Action::TrimMultiRight, fast),
+        ]
+        .into_iter()
+        .find_map(|(action, by)| fired.pressed(action).then_some(by))
+        .unwrap_or(0);
+        if nudge != 0 && self.timeline.lead_edit().is_some() {
+            if self
+                .timeline
+                .dynamic
+                .as_ref()
+                .is_some_and(tools::Dynamic::running)
+            {
+                self.dynamic_stop();
+            }
+            let all = self.timeline.selected_edits();
+            self.trim_edits(&all, nudge);
+        } else if nudge != 0 && self.nudge_automation(nudge) {
+        } else if nudge != 0 && matches!(self.effects_page.page, Page::Cut | Page::Edit) {
+            self.nudge_clips(nudge);
+        }
+        if self.effects_page.page == Page::Edit {
+            if fired.pressed(Action::ExtendEdit) {
+                self.extend_edit();
+            }
+            for (action, edge, ripple) in [
+                (Action::TrimStart, "head", None),
+                (Action::TrimEnd, "tail", None),
+                (Action::RippleStart, "head", Some(true)),
+                (Action::RippleEnd, "tail", Some(true)),
+            ] {
+                if fired.pressed(action) {
+                    self.trim_start_end(edge, ripple);
+                }
+            }
+        }
+        if fired.pressed(Action::ChangeDuration) {
+            if !self.snap.selection.clips.is_empty() {
+                self.timeline.duration_dialog = Some(String::new());
+            } else if self.selected_transition().is_some() {
+                self.open_fade_dialog();
+            }
+        }
+        if fired.pressed(Action::ChangeSpeed) && !self.snap.selection.clips.is_empty() {
+            match self.effects_page.page {
+                Page::Cut => {
+                    self.timeline.picture_grab.row = true;
+                    self.show_speed_tool();
+                }
+                _ => self.open_speed_dialog(),
+            }
+        }
+        if fired.pressed(Action::DynamicTrim) {
+            self.toggle_dynamic();
+        }
+        if self.timeline.silence.is_none() {
+            if fired.pressed(Action::PreviousKeyframe) {
+                self.step_keys(-1);
+            }
+            if fired.pressed(Action::NextKeyframe) {
+                self.step_keys(1);
+            }
+        }
+        self.silence_keys(fired);
+    }
+
+    pub(super) fn trim_start_end(&self, edge: &str, ripple: Option<bool>) {
+        let ripple = ripple.unwrap_or(self.edit_tool() == Some(EditTool::Trim));
+        let at = self.snap.timeline.position;
+        let params = json!({ "edge": edge, "at": at, "ripple": ripple, "across": true });
+        self.send("edit.trim_to_playhead", params);
+    }
+
+    pub(super) fn marquee_edits(&mut self, found: Vec<EditSel>, additive: bool) {
+        if !additive {
+            self.timeline.set_edit(None);
+        }
+        self.send("selection.set", json!({ "clips": [], "cues": [] }));
+        let found = match self.shown_project() {
+            Some(p) if self.linked_selection() => linked_edits(&p, found),
+            _ => found,
+        };
+        for e in found {
+            if !self.timeline.selected_edits().iter().any(|x| x.same(&e)) {
+                self.timeline.toggle_edit(e);
+            }
+        }
+        self.timeline.transition = None;
+    }
+
+    pub(super) fn extend_edit(&mut self) {
+        let Some(p) = self.shown_project() else {
+            return;
+        };
+        let at = self.snap.timeline.position;
+        let all = self.timeline.selected_edits();
+        let Some(&lead) = all.last() else {
+            if let [id] = self.snap.selection.clips.as_slice()
+                && let Some(c) = p.clip(id)
+                && c.start < at
+                && at < c.end()
+            {
+                self.send("edit.slip", json!({ "clip": id, "by": at - c.start }));
+            }
+            return;
+        };
+        let ripple = self.trim_ripple();
+        let alone = !self.linked_selection();
+        let Ok(plan) = edits::Plan::new(&p, &all, lead, alone) else {
+            return;
+        };
+        let trims: Vec<edits::Trim> = (plan.each(1).into_iter())
+            .map(|(e, c, _)| (e, c, at - e.at))
+            .collect();
+        let Some(r) = self.extend_request(&p, &trims, ripple) else {
+            return;
+        };
+        let method = r["method"].as_str().unwrap_or_default().to_string();
+        let params = self.linked(&method, r["params"].clone());
+        let tried = vidcut_core::request::Request::from_parts(&method, Some(params.clone()))
+            .ok()
+            .and_then(|q| vidcut_core::editor::trimmed(&p, &q, &crate::env::AvEnv::new()).ok());
+        self.send(&method, params);
+        let Some(q) = tried else {
+            return;
+        };
+        let moved = edits::moved(&trims, &q);
+        self.trim_sent(q);
+        let place = |x: &EditSel| {
+            moved
+                .iter()
+                .find(|(old, _)| old.same(x))
+                .map_or(*x, |(_, new)| *new)
+        };
+        let tv = &mut self.timeline;
+        tv.edit = tv.edit.map(|x| place(&x));
+        tv.edits = tv.edits.iter().map(place).collect();
+    }
+
+    pub(super) fn extend_request(
+        &self,
+        p: &Project,
+        trims: &[edits::Trim],
+        ripple: edits::Ripple,
+    ) -> Option<Value> {
+        let mut frames: Vec<i64> = trims.iter().map(|(e, ..)| e.at).collect();
+        frames.sort_unstable();
+        frames.dedup();
+        if ripple != edits::Ripple::Across || frames.len() < 2 || trims.iter().any(|t| t.1.rolls())
+        {
+            return edits::request(trims, ripple);
+        }
+        let picks = |e: &EditSel| p.track(&e.track.id()).is_some_and(|t| t.auto_select);
+        let lead = trims
+            .iter()
+            .min_by_key(|(e, ..)| (e.track.audio, !picks(e), e.track.n))?
+            .0
+            .at;
+        let moving = trims.iter().filter(|(.., by)| *by != 0).cloned();
+        let (group, rest): (Vec<edits::Trim>, Vec<edits::Trim>) =
+            moving.partition(|(e, ..)| e.at == lead);
+        let to = self.snap.timeline.position;
+        let commands: Vec<Value> = edits::request(&group, ripple)
+            .into_iter()
+            .chain(rest.iter().map(|(_, c, _)| {
+                let edge = if matches!(c, edits::Cut::Head(_)) {
+                    "head"
+                } else {
+                    "tail"
+                };
+                let params = json!({ "clip": c.clip(), "edge": edge, "to": to, "ripple": false });
+                json!({ "method": "edit.trim", "params": params })
+            }))
+            .collect();
+        Some(json!({
+            "method": "apply",
+            "params": { "commands": commands, "label": "Extend Edit" },
+        }))
+    }
+
+    pub(super) fn nudge_clips(&self, by: i64) {
+        let clips = &self.snap.selection.clips;
+        if clips.is_empty() {
+            return;
+        }
+        let attached = self.effects_page.page == Page::Cut;
+        self.send(
+            "edit.nudge",
+            json!({ "clips": clips, "by": by, "attached": attached }),
+        );
+    }
+
+    pub(crate) fn nudge_edit(&mut self, side: Side, by: i64) {
+        if let Some(e) = self.timeline.edit {
+            self.trim_edits(&[EditSel { side, ..e }], by);
+        }
+    }
+
+    pub(crate) fn nudge_edits(&mut self, by: i64) {
+        let all = self.timeline.selected_edits();
+        self.trim_edits(&all, by);
+    }
+
+    pub(super) fn trim_edits(&mut self, all: &[EditSel], by: i64) {
+        let (Some(&lead), Some(p)) = (all.last(), self.shown_project()) else {
+            return;
+        };
+        let ripple = self.trim_ripple();
+        let alone = !self.linked_selection();
+        let Ok(plan) = edits::Plan::new(&p, all, lead, alone) else {
+            return;
+        };
+        let trims = plan.each(by);
+        let Some(r) = edits::request(&trims, ripple) else {
+            return;
+        };
+        let tried = edits::applied(&p, &trims, alone, ripple);
+        self.send(
+            r["method"].as_str().unwrap_or_default(),
+            r["params"].clone(),
+        );
+        let Ok(q) = tried else {
+            return;
+        };
+        let moved = edits::moved(&trims, &q);
+        self.trim_sent(q);
+        let place = |x: &EditSel| {
+            moved
+                .iter()
+                .find(|(old, _)| old.same(x))
+                .map_or(*x, |(_, new)| *new)
+        };
+        let tv = &mut self.timeline;
+        let carried = tv.edit.filter(|m| tv.transition == Some((m.track, m.at)));
+        tv.edit = tv.edit.map(|x| place(&x));
+        tv.edits = tv.edits.iter().map(place).collect();
+        if let (Some(_), Some(m)) = (carried, tv.edit) {
+            tv.transition = Some((m.track, m.at));
+        }
+    }
+
+    pub(crate) fn open_marker(&mut self, id: String, p: &Project) {
+        if let Some(k) = p.marker(&id) {
+            self.timeline.marker_dialog = Some(MarkerDialog {
+                id,
+                name: k.name.clone(),
+                note: k.note.clone(),
+                keywords: k.keywords.join(", "),
+                color: k.color.clone(),
+            });
+        }
+    }
+
+    pub(super) fn marker_window(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.timeline.marker_dialog.take() else {
+            return;
+        };
+        let mut open = true;
+        let mut done = false;
+        let field = marker_field();
+        let width = crate::gui::dialog::form_width(field + RING);
+        crate::gui::dialog::window_of(ctx, "Marker", &mut open, width, |ui| {
+            crate::gui::dialog::form(ui, "marker-form", |ui| {
+                crate::gui::dialog::row(ui, "Name", |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(field));
+                });
+                crate::gui::dialog::tall_row(ui, "Notes", |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut d.note)
+                            .desired_rows(3)
+                            .desired_width(field),
+                    );
+                });
+                crate::gui::dialog::row(ui, "Keywords", |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut d.keywords).desired_width(field));
+                });
+                crate::gui::dialog::tall_row(ui, "Color", |ui| marker_colors(ui, &mut d.color));
+            });
+            crate::gui::dialog::footer(ui, |ui| {
+                if crate::gui::dialog::main_button(ui, "Done", true) {
+                    let keywords: Vec<String> = d
+                        .keywords
+                        .split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    self.send(
+                        "markers.set",
+                        json!({
+                            "marker": d.id,
+                            "name": d.name,
+                            "note": d.note,
+                            "keywords": keywords,
+                            "color": d.color,
+                        }),
+                    );
+                    done = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    done = true;
+                }
+                if ui.button("Remove Marker").clicked() {
+                    self.send("markers.remove", json!({ "marker": d.id }));
+                    done = true;
+                }
+            });
+        });
+        if open && !done {
+            self.timeline.marker_dialog = Some(d);
+        }
+    }
+
+    pub(super) fn duration_window(&mut self, ctx: &egui::Context) {
+        let Some(mut text) = self.timeline.duration_dialog.take() else {
+            return;
+        };
+        let clips = self.snap.selection.clips.clone();
+        let mut open = !clips.is_empty();
+        let mut done = false;
+        let mut extend = self.timeline.options.extend_beyond;
+        let tool = self.edit_tool();
+        crate::gui::dialog::window(ctx, "Change Clip Duration", &mut open, |ui| {
+            let set = |d: Value, extend: bool| {
+                let mut params = json!({ "clips": clips, "duration": d, "extend": extend });
+                if let Some(tool) = tool {
+                    params["ripple"] = json!(tool == EditTool::Trim);
+                }
+                self.send("edit.change_duration", params);
+            };
+            let typed =
+                crate::gui::viewer::timecode_input(&text, "", self.dropped(), self.frame_digits());
+            let mut enter = false;
+            crate::gui::dialog::form(ui, "duration-form", |ui| {
+                crate::gui::dialog::row(ui, "Clips", |ui| ui.label(clips.len().to_string()));
+                crate::gui::dialog::row(ui, "Duration", |ui| {
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut text)
+                            .hint_text("90f, 3s or a timecode")
+                            .desired_width(200.0),
+                    );
+                    r.request_focus();
+                    enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                });
+                crate::gui::dialog::row(ui, "Or", |ui| {
+                    for s in [1, 5, 15] {
+                        if ui.button(format!("{s} s")).clicked() {
+                            set(json!(format!("{s}s")), extend);
+                            done = true;
+                        }
+                    }
+                    if ui.button("To the End").clicked() {
+                        set(json!("end"), extend);
+                        done = true;
+                    }
+                });
+                crate::gui::dialog::row(ui, "", |ui| {
+                    ui.checkbox(&mut extend, "Extend Beyond Clip Length");
+                });
+            });
+            crate::gui::dialog::footer(ui, |ui| {
+                let change = crate::gui::dialog::main_button(ui, "Change", typed.is_some());
+                if (change || enter)
+                    && let Some(spec) = &typed
+                {
+                    set(json!(spec), extend);
+                    done = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    done = true;
+                }
+                if typed.is_none() && !text.trim().is_empty() {
+                    crate::gui::dialog::why(ui, "not a duration");
+                }
+            });
+        });
+        if extend != self.timeline.options.extend_beyond {
+            self.timeline.options.extend_beyond = extend;
+            self.timeline.options.save();
+        }
+        if open && !done {
+            self.timeline.duration_dialog = Some(text);
+        }
+    }
+
+    pub(super) fn open_speed_dialog(&mut self) {
+        let Some(p) = self.project() else {
+            return;
+        };
+        let speed: f64 = self
+            .snap
+            .selection
+            .clips
+            .first()
+            .and_then(|id| p.clip(id))
+            .map_or(1.0, |c| c.speed_at(c.start));
+        let retime = self
+            .pictured(&self.snap.selection.clips)
+            .first()
+            .and_then(|id| p.clip(id))
+            .map_or(ClipRetime::Project, |c| c.retime);
+        let ripple = match self.effects_page.page {
+            Page::Edit => self.timeline.speed_ripple,
+            _ => p.settings.ripple_on,
+        };
+        self.timeline.speed_dialog = Some(SpeedDialog {
+            retime,
+            ..SpeedDialog::of(speed, ripple)
+        });
+    }
+
+    pub(super) fn section_list(&mut self, ui: &egui::Ui) {
+        let Some(s) = self.timeline.section_list.clone() else {
+            return;
+        };
+        let mut open = true;
+        let mut chosen = None;
+        egui::Popup::new(
+            egui::Id::unique("section-speeds"),
+            ui.ctx().clone(),
+            s.anchor,
+            ui.layer_id(),
+        )
+        .kind(egui::PopupKind::Menu)
+        .layout(egui::Layout::top_down_justified(egui::Align::Min))
+        .open_bool(&mut open)
+        .show(|ui| {
+            for percent in [20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 100.0] {
+                if ui.button(format!("{percent}%")).clicked() {
+                    chosen = Some(Some(percent));
+                }
+            }
+            ui.separator();
+            if ui.button("Set…").clicked() {
+                chosen = Some(None);
+            }
+        });
+        match chosen {
+            Some(Some(percent)) => self.set_section(&s, percent),
+            Some(None) => self.timeline.section_dialog = Some(s),
+            None => {}
+        }
+        if !open || chosen.is_some() {
+            self.timeline.section_list = None;
+        }
+    }
+
+    pub(super) fn set_section(&mut self, s: &SectionSpeed, percent: f64) {
+        let mut params = json!({ "clips": [s.clip], "at": s.at, "speed": percent / 100.0 });
+        self.retime_fit(&mut params);
+        self.send_asking("speed.set", params);
+    }
+
+    pub(crate) fn retime_fit(&self, params: &mut Value) {
+        match self.edit_tool() {
+            Some(EditTool::Trim) => params["ripple"] = json!(true),
+            Some(_) => params["overwrite"] = json!(true),
+            None => {}
+        }
+    }
+
+    pub(super) fn section_window(&mut self, ctx: &egui::Context) {
+        let Some(mut s) = self.timeline.section_dialog.take() else {
+            return;
+        };
+        let asking = self.asked;
+        let mut open = true;
+        let mut done = false;
+        crate::gui::dialog::window(ctx, "Set Speed Change", &mut open, |ui| {
+            crate::gui::dialog::form(ui, "section-speed-form", |ui| {
+                crate::gui::dialog::row(ui, "Speed", |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut s.percent)
+                            .range(SpeedDialog::PERCENT)
+                            .speed(1.0)
+                            .suffix(" %"),
+                    )
+                });
+            });
+            crate::gui::dialog::footer(ui, |ui| {
+                let set = crate::gui::dialog::main_button(ui, "Set", true)
+                    || (!asking && ui.input(|i| i.key_pressed(Key::Enter)));
+                if set {
+                    self.set_section(&s, s.percent);
+                    done = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    done = true;
+                }
+            });
+        });
+        if open && !done {
+            self.timeline.section_dialog = Some(s);
+        }
+    }
+
+    pub(super) fn pictured(&self, clips: &[String]) -> Vec<String> {
+        let Some(p) = self.project() else {
+            return Vec::new();
+        };
+        clips
+            .iter()
+            .filter(|id| p.clip(id).is_some_and(|c| c.video && !c.media.is_empty()))
+            .cloned()
+            .collect()
+    }
+
+    pub(super) fn speed_window(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.timeline.speed_dialog.take() else {
+            return;
+        };
+        let asking = self.asked;
+        let clips = self.snap.selection.clips.clone();
+        let pictured = self.pictured(&clips);
+        let mut open = !clips.is_empty();
+        let mut done = false;
+        crate::gui::dialog::window(ctx, "Change Clip Speed", &mut open, |ui| {
+            crate::gui::dialog::form(ui, "speed-form", |ui| {
+                crate::gui::dialog::row(ui, "Clips", |ui| ui.label(clips.len().to_string()));
+                crate::gui::dialog::row(ui, "Speed", |ui| {
+                    ui.add_enabled(
+                        !d.freeze,
+                        egui::DragValue::new(&mut d.percent)
+                            .range(SpeedDialog::PERCENT)
+                            .speed(1.0)
+                            .suffix(" %"),
+                    );
+                    ui.add_enabled(!d.freeze, egui::Checkbox::new(&mut d.reverse, "Reverse"));
+                    if d.freeze {
+                        crate::gui::dialog::why(ui, "a freeze frame holds one picture");
+                    }
+                });
+                crate::gui::dialog::row(ui, "Freeze Frame", |ui| ui.checkbox(&mut d.freeze, ""));
+                if !pictured.is_empty() {
+                    let project = self.project().and_then(|p| {
+                        let c = p.clip(&pictured[0])?;
+                        let m = p.media(&c.media)?;
+                        let chosen = ClipRetime::Project;
+                        Some(vidcut_core::render::retime_at(
+                            chosen,
+                            d.speed(),
+                            m,
+                            &p.settings,
+                        ))
+                    });
+                    let project = project.unwrap_or(vidcut_core::model::Retime::Nearest);
+                    let text = |r| crate::gui::retime_process::clip_text(r, project);
+                    crate::gui::dialog::row(ui, "Retime Process", |ui| {
+                        ui.add_enabled_ui(!d.freeze, |ui| {
+                            egui::ComboBox::from_id_salt("speed-retime")
+                                .selected_text(text(d.retime))
+                                .show_ui(ui, |ui| {
+                                    for r in crate::gui::retime_process::PROCESSES {
+                                        ui.selectable_value(&mut d.retime, r, text(r));
+                                    }
+                                });
+                        });
+                    });
+                }
+                crate::gui::dialog::row(ui, "Keyframes", |ui| {
+                    ui.add_enabled_ui(!d.freeze, |ui| {
+                        crate::gui::dialog::switch(ui, |ui| {
+                            ui.selectable_value(&mut d.stretch, false, "Maintain Timing");
+                            ui.selectable_value(&mut d.stretch, true, "Stretch to Fit");
+                        });
+                    });
+                });
+                crate::gui::dialog::row(ui, "Ripple Timeline", |ui| ui.checkbox(&mut d.ripple, ""));
+            });
+            crate::gui::dialog::footer(ui, |ui| {
+                let change = crate::gui::dialog::main_button(ui, "Change", true)
+                    || (!asking && ui.input(|i| i.key_pressed(Key::Enter)));
+                if change {
+                    if self.effects_page.page == Page::Edit {
+                        self.timeline.speed_ripple = d.ripple;
+                    }
+                    let retimed: Vec<String> = self.project().map_or(Vec::new(), |p| {
+                        pictured
+                            .iter()
+                            .filter(|id| p.clip(id).is_some_and(|c| c.retime != d.retime))
+                            .cloned()
+                            .collect()
+                    });
+                    if d.freeze || retimed.is_empty() {
+                        self.send_asking("edit.change_speed", d.params(&clips));
+                    } else {
+                        let set = json!({ "clips": retimed, "retime": d.retime });
+                        let commands = json!([
+                            { "method": "edit.change_speed", "params": d.params(&clips) },
+                            { "method": "clip.set", "params": set },
+                        ]);
+                        self.send_asking("apply", json!({ "commands": commands }));
+                    }
+                    done = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    done = true;
+                }
+            });
+        });
+        if open && !done {
+            self.timeline.speed_dialog = Some(d);
+        }
+    }
+
+    pub(crate) fn open_trim_editor(&mut self, at: i64, track: TrackRef) {
+        self.timeline.set_edit(Some(EditSel {
+            at,
+            side: Side::Both,
+            track,
+        }));
+        self.timeline.trim_open = true;
+        self.timeline.transition = None;
+        self.show_timeline();
+    }
+
+    pub(super) fn paint_edit_selection(
+        &self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        rows: &Rows,
+        scale: &Scale,
+        (p, drawn): (&Project, &Project),
+        reach: f32,
+    ) {
+        let edits = self.timeline.selected_edits();
+        if edits.is_empty() {
+            return;
+        }
+        let stopped = self.dynamic_stopped().is_some();
+        let glow = paint::pulse(ctx.input(|i| i.time));
+        for e in edits {
+            let at = edits::Cut::of(p, &e)
+                .and_then(|c| c.at(drawn))
+                .unwrap_or(e.at);
+            self.paint_edit(painter, rows, scale, drawn, (e, at), (stopped, glow, reach));
+        }
+        repaint_in(ctx, paint::PULSE_STEP);
+    }
+
+    pub(super) fn paint_edit(
+        &self,
+        painter: &egui::Painter,
+        rows: &Rows,
+        scale: &Scale,
+        p: &Project,
+        (e, at): (EditSel, i64),
+        (stopped, glow, reach): (bool, f32, f32),
+    ) {
+        let Some(row) = rows.get(&e.track.id()) else {
+            return;
+        };
+        let x = scale.xf(at);
+        let y = if e.side == Side::Audio {
+            egui::Rangef::new(row.rect.audio_top, row.rect.rect.bottom())
+        } else {
+            row.rect.rect.y_range()
+        };
+        let (out_ok, in_ok) = match (e.side, p.track(&e.track.id())) {
+            (Side::Audio, _) | (_, None) => (true, true),
+            (_, Some(t)) => ops::filmstrip::extends(p, t, at),
+        };
+        let tint = |ok: bool| match stopped || !ok {
+            true => Color32::from_rgb(240, 70, 70),
+            false => Color32::from_rgb(60, 230, 60),
+        };
+        let span = |a: f32, b: f32| a.min(b)..=a.max(b);
+        let shade = |side: f32, color: Color32| {
+            let steps = reach.round().max(1.0) as usize;
+            for i in 0..steps {
+                let fade = 1.0 - i as f32 / steps as f32;
+                let a = x + side * (2.0 + i as f32);
+                painter.rect_filled(
+                    Rect::from_x_y_ranges(span(a, a + side), y),
+                    0.0,
+                    color.gamma_multiply(EDGE_GLOW * glow * fade),
+                );
+            }
+        };
+        let k = (reach / 12.0).clamp(0.5, 1.0);
+        let (bar, serif, thick) = (3.0 * k, 9.5 * k, 3.0 * k);
+        let bracket = |side: f32| {
+            let near = x + side * 0.5;
+            let inner = |len: f32| span(near, near + side * len);
+            let outer = |len: f32| span(near - side, near + side * (len + 1.0));
+            let top = |grow: f32| y.min..=y.min + thick + grow;
+            let bottom = |grow: f32| y.max - thick - grow..=y.max;
+            [
+                (
+                    Rect::from_x_y_ranges(inner(bar), y),
+                    Rect::from_x_y_ranges(outer(bar), y),
+                ),
+                (
+                    Rect::from_x_y_ranges(inner(serif), top(0.0)),
+                    Rect::from_x_y_ranges(outer(serif), top(1.0)),
+                ),
+                (
+                    Rect::from_x_y_ranges(inner(serif), bottom(0.0)),
+                    Rect::from_x_y_ranges(outer(serif), bottom(1.0)),
+                ),
+            ]
+        };
+        let (out_side, in_side) = match e.side {
+            Side::Out => (true, false),
+            Side::In => (false, true),
+            Side::Both | Side::Audio => (true, true),
+        };
+        let sides: Vec<(f32, Color32)> = [(out_side, -1.0, out_ok), (in_side, 1.0, in_ok)]
+            .into_iter()
+            .filter(|(on, ..)| *on)
+            .map(|(_, side, ok)| (side, tint(ok)))
+            .collect();
+        for &(side, color) in &sides {
+            shade(side, color);
+        }
+        for &(side, _) in &sides {
+            for (_, outline) in bracket(side) {
+                painter.rect_filled(outline, 0.0, Color32::from_black_alpha(150));
+            }
+        }
+        for &(side, color) in &sides {
+            for (fill, _) in bracket(side) {
+                painter.rect_filled(fill, 0.0, color);
+            }
+        }
+    }
+
+    pub(crate) fn select_transition(&mut self, track: TrackRef, at: i64) {
+        self.open_trim_editor(at, track);
+        self.timeline.transition = Some((track, at));
+        if !self.snap.selection.clips.is_empty() {
+            self.send("selection.set", json!({ "clips": [] }));
+        }
+    }
+
+    pub(crate) fn trim_transition(
+        &self,
+        p: &Project,
+        e: EditSel,
+    ) -> Option<vidcut_core::model::Transition> {
+        geometry::picture_transition(p, p.track(&e.track.id())?, e.at).cloned()
+    }
+
+    pub(super) fn cut_media(&self, p: &Project, moved: Option<i64>) -> (bool, bool) {
+        let Some(e) = self.timeline.edit else {
+            return (true, true);
+        };
+        match (e.side, p.track(&e.track.id())) {
+            (Side::Audio, _) | (_, None) => (true, true),
+            (_, Some(t)) => ops::filmstrip::extends(p, t, moved.unwrap_or(e.at)),
+        }
+    }
+
+    pub fn drawn_cut_media(&mut self) -> Option<(bool, bool)> {
+        self.timeline.edit?;
+        let p = self.shown_project()?;
+        Some(match self.trim_drawn(&p) {
+            Some((q, at)) => self.cut_media(&q, Some(at)),
+            None => self.cut_media(&p, None),
+        })
+    }
+
+    pub(crate) fn drawn_playhead(&self) -> i64 {
+        let position = self.snap.timeline.position;
+        self.timeline
+            .landing
+            .and_then(|(at, since, from)| tools::landing(at, since.elapsed(), from, position))
+            .unwrap_or(position)
+    }
+
+    pub(crate) fn glided_playhead(&self, at: i64) -> f64 {
+        let s = &self.snap.timeline;
+        match s.glide {
+            Some(g) if s.playing && at == s.position => {
+                let ahead = g.fraction + g.at.elapsed().as_secs_f64() * g.rate;
+                at as f64 + ahead.clamp(0.0, 1.0)
+            }
+            _ => at as f64,
+        }
+    }
+
+    pub(super) fn glide_repaint(&self, ctx: &egui::Context, ppf: f64) {
+        let s = &self.snap.timeline;
+        let Some(g) = s.glide.filter(|_| s.playing) else {
+            return;
+        };
+        let shown = ctx.input(|i| {
+            let v = i.viewport();
+            v.minimized != Some(true) && v.occluded != Some(true)
+        });
+        let pixels_per_second = ppf * g.rate.abs() * f64::from(ctx.pixels_per_point());
+        if shown && pixels_per_second > 0.0 {
+            ctx.request_repaint_after(Duration::from_secs_f64(1.0 / pixels_per_second));
+        }
+    }
+
+    pub(super) fn landed_playhead(&mut self) -> i64 {
+        let drawn = self.drawn_playhead();
+        if drawn == self.snap.timeline.position {
+            self.timeline.landing = None;
+        }
+        drawn
+    }
+
+    pub(crate) fn trim_editor_edit(&self) -> Option<EditSel> {
+        let e = self
+            .timeline
+            .edit
+            .filter(|e| e.side != Side::Audio && !e.track.audio)?;
+        let running = self
+            .timeline
+            .dynamic
+            .as_ref()
+            .is_some_and(tools::Dynamic::running);
+        let stopped = !self.snap.timeline.playing && !running;
+        let shown = self.effects_page.page != Page::Edit || self.timeline.trim_open;
+        (stopped && shown && self.snap.viewer == ViewerMode::Timeline).then_some(e)
+    }
+
+    pub fn trim_editor_request(&mut self, r: crate::live::TrimEditor) {
+        let crate::live::TrimEditor::Open {
+            at,
+            track,
+            by,
+            side,
+            transition,
+        } = r
+        else {
+            self.timeline.set_edit(None);
+            return;
+        };
+        let (Some(t), Some(p)) = (TrackRef::of(&track), self.shown_project()) else {
+            return;
+        };
+        let nearest = |at: i64| {
+            p.track(&track).and_then(|tr| {
+                tr.clips
+                    .iter()
+                    .map(|c| c.end())
+                    .min_by_key(|&e| ((e - at).abs(), e))
+            })
+        };
+        let shown = self
+            .timeline
+            .edit
+            .filter(|e| e.side != Side::Audio && e.track == t);
+        let edit = match (at, shown) {
+            (Some(at), _) => nearest(at),
+            (None, Some(e)) => Some(e.at),
+            (None, None) => nearest(self.snap.timeline.position),
+        };
+        let Some(edit) = edit else { return };
+        if shown.map(|e| e.at) == Some(edit) {
+            self.timeline.trim_open = true;
+            self.show_timeline();
+        } else {
+            self.open_trim_editor(edit, t);
+        }
+        self.timeline.transition = transition.then_some((t, edit));
+        if let Some(by) = by {
+            self.timeline.set_edit(Some(EditSel {
+                at: edit,
+                side: Side::Both,
+                track: t,
+            }));
+            if self.set_edit_side(side.into()).is_ok() {
+                self.nudge_edit(side.into(), by);
+            }
+        }
+    }
+
+    pub fn select_edit(
+        &mut self,
+        near: i64,
+        track: &str,
+        side: Side,
+        add: bool,
+    ) -> Result<(), String> {
+        let t = TrackRef::of(track).ok_or_else(|| format!("There is no {track}"))?;
+        let p = self.shown_project().ok_or("No project is open")?;
+        let tr = p
+            .track(track)
+            .ok_or_else(|| format!("There is no {track}"))?;
+        let at = match side {
+            Side::Audio => closest_cut(audio_points(&p, tr), near),
+            _ => nearest_edit(tr, near, side),
+        };
+        let at = at.ok_or_else(|| match side {
+            Side::Audio => format!("{track} has no clip with sound"),
+            _ => format!("{track} has no clips"),
+        })?;
+        let e = EditSel { at, side, track: t };
+        if add {
+            self.timeline.toggle_edit(e);
+        } else {
+            self.timeline.set_edit(Some(e));
+        }
+        self.timeline.transition = None;
+        Ok(())
+    }
+
+    pub fn set_edit_side(&mut self, side: Side) -> Result<(), String> {
+        if self.timeline.lead_edit().is_none() {
+            return Err("No edit is selected".into());
+        }
+        let p = self.shown_project().ok_or("No project is open")?;
+        let sided = |e: &EditSel| -> Result<EditSel, String> {
+            let t = p
+                .track(&e.track.id())
+                .ok_or_else(|| format!("There is no {}", e.track.id()))?;
+            let at = match (e.side, side) {
+                (Side::Audio, Side::Audio) => e.at,
+                (Side::Audio, _) => audio_points(&p, t)
+                    .into_iter()
+                    .find(|&(_, at)| at == e.at)
+                    .map_or(e.at, |(cut, _)| cut),
+                (_, Side::Audio) => audio_points(&p, t)
+                    .into_iter()
+                    .find(|&(cut, _)| cut == e.at)
+                    .map(|(_, at)| at)
+                    .ok_or("No audio edit here: no clip has sound")?,
+                _ => e.at,
+            };
+            Ok(EditSel { at, side, ..*e })
+        };
+        let edit = self.timeline.edit.as_ref().map(sided).transpose()?;
+        let edits = self
+            .timeline
+            .edits
+            .iter()
+            .map(sided)
+            .collect::<Result<_, _>>()?;
+        self.timeline.edit = edit;
+        self.timeline.edits = edits;
+        Ok(())
+    }
+
+    pub fn set_timeline_options(
+        &mut self,
+        set: &vidcut_core::request::TimelineOptions,
+    ) -> Result<(), String> {
+        if set.zoom.is_some_and(|z| !ZOOM.contains(&z)) {
+            return Err("The zoom goes from 0.01 to 40 pixels a frame".into());
+        }
+        if set.boring_secs.is_some_and(|s| !BORING_SECS.contains(&s)) {
+            return Err("Boring Clips goes from 1 to 300 seconds".into());
+        }
+        if set.jump_frames.is_some_and(|f| !JUMP_FRAMES.contains(&f)) {
+            return Err("Jump Cuts goes from 1 to 120 frames".into());
+        }
+        self.check_view(set)?;
+        let mut colors = (set.flag_color.iter()).chain(set.hidden_flags.iter().flatten());
+        if let Some(c) = colors.find(|c| !ops::MARKER_COLORS.contains(&c.as_str())) {
+            return Err(format!(
+                "unknown flag color {c:?}; use one of {}",
+                ops::MARKER_COLORS.join(", ")
+            ));
+        }
+        let o = &mut self.timeline.options;
+        let before = o.clone();
+        o.ppf = set.zoom.unwrap_or(o.ppf);
+        o.fixed_playhead = set.fixed_playhead.unwrap_or(o.fixed_playhead);
+        o.snapping = set.snap.unwrap_or(o.snapping);
+        o.trim_to_audio = set.trim_to_audio.unwrap_or(o.trim_to_audio);
+        o.linked_selection = set.linked_selection.unwrap_or(o.linked_selection);
+        o.safe_edit = set.safe_edit.unwrap_or(o.safe_edit);
+        o.names = set.names.unwrap_or(o.names);
+        o.durations = set.durations.unwrap_or(o.durations);
+        o.status = set.status.unwrap_or(o.status);
+        o.clip_view = set.clip_view.unwrap_or(o.clip_view);
+        o.waveforms = set.waveforms.unwrap_or(o.waveforms);
+        o.boring = set.boring.unwrap_or(o.boring);
+        o.boring_secs = set.boring_secs.unwrap_or(o.boring_secs);
+        o.jump_frames = set.jump_frames.unwrap_or(o.jump_frames);
+        o.minimize_subtitles = set.minimize_subtitles.unwrap_or(o.minimize_subtitles);
+        o.exclusive_solo = set.exclusive_solo.unwrap_or(o.exclusive_solo);
+        o.multiview = set.multiview.unwrap_or(o.multiview);
+        o.layers = set.layers.unwrap_or(o.layers);
+        o.layered = set.layered.unwrap_or(o.layered);
+        o.preview_marks = set.preview_marks.unwrap_or(o.preview_marks);
+        if let Some(follow) = set.selection_follows_playhead {
+            if follow != o.selection_follows_playhead {
+                self.timeline.follow_key = None;
+            }
+            self.timeline.options.selection_follows_playhead = follow;
+        }
+        let o = &mut self.timeline.options;
+        if let Some(c) = &set.flag_color {
+            o.flag_color.clone_from(c);
+        }
+        if let Some(hidden) = &set.hidden_flags {
+            o.hidden_flags = (ops::MARKER_COLORS.iter())
+                .filter(|c| hidden.iter().any(|h| h == *c))
+                .map(|c| c.to_string())
+                .collect();
+        }
+        if *o != before {
+            o.save();
+        }
+        self.set_view_options(set);
+        Ok(())
+    }
+
+    pub(crate) fn timeline_state(&self) -> crate::live::TimelineState {
+        let o = &self.timeline.options;
+        crate::live::TimelineState {
+            zoom: o.ppf,
+            fixed_playhead: o.fixed_playhead,
+            snap: o.snapping,
+            trim_to_audio: o.trim_to_audio,
+            linked_selection: o.linked_selection,
+            safe_edit: o.safe_edit,
+            names: o.names,
+            durations: o.durations,
+            status: o.status,
+            clip_view: o.clip_view,
+            waveforms: o.waveforms,
+            subtitle_tracks: o.subtitle_tracks,
+            stacked_timelines: o.stacked_timelines,
+            video_height: self.kind_row(TrackKind::Video),
+            audio_height: self.kind_row(TrackKind::Audio),
+            track_heights: self.shown_heights().map_or_else(Default::default, |h| {
+                h.tracks().iter().map(|(k, v)| (k.clone(), *v)).collect()
+            }),
+            fixed_at: o.fixed_at,
+            non_rectified: o.non_rectified,
+            full_waveforms: o.full_waveforms,
+            waveform_borders: o.waveform_borders,
+            waveform_zoom: o.waveform_zoom,
+            boring: o.boring,
+            boring_secs: o.boring_secs,
+            jump_frames: o.jump_frames,
+            minimize_subtitles: o.minimize_subtitles,
+            exclusive_solo: o.exclusive_solo,
+            multiview: o.multiview,
+            layers: o.layers,
+            layered: o.layered,
+            preview_marks: o.preview_marks,
+            selection_follows_playhead: o.selection_follows_playhead,
+            flag_color: o.flag_color.clone(),
+            hidden_flags: o.hidden_flags.clone(),
+        }
+    }
+
+    pub(crate) fn selected_edit_points(
+        &self,
+    ) -> (Option<crate::live::EditPoint>, Vec<crate::live::EditPoint>) {
+        let point = |e: EditSel| crate::live::EditPoint {
+            at: e.at,
+            track: e.track.id(),
+            side: e.side.into(),
+        };
+        let mut all = self.timeline.selected_edits();
+        all.sort_by_key(|e| (e.at, e.track.audio, e.track.n));
+        (
+            self.timeline.edit.map(point),
+            all.into_iter().map(point).collect(),
+        )
+    }
+}

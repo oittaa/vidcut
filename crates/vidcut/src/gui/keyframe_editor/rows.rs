@@ -1,0 +1,1124 @@
+use crate::gui::inspector::Shape as Frame;
+use crate::gui::inspector::key_diamond;
+use crate::gui::theme;
+use crate::gui::workspace::Workspace;
+use crate::live::PlayerId;
+use eframe::egui;
+use eframe::egui::Align;
+use eframe::egui::Align2;
+use eframe::egui::Color32;
+use eframe::egui::Layout;
+use eframe::egui::Pos2;
+use eframe::egui::Rect;
+use eframe::egui::RichText;
+use eframe::egui::Sense;
+use eframe::egui::Stroke;
+use eframe::egui::TextStyle;
+use eframe::egui::pos2;
+use eframe::egui::vec2;
+use egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE;
+use egui_phosphor::regular::CARET_DOWN;
+use egui_phosphor::regular::CARET_LEFT;
+use egui_phosphor::regular::CARET_RIGHT;
+use egui_phosphor::regular::LINK_SIMPLE;
+use egui_phosphor::regular::LINK_SIMPLE_BREAK;
+use egui_phosphor::regular::WAVE_SINE;
+use serde_json::json;
+use std::time::Instant;
+use vidcut_core::keyframes::handle_point;
+use vidcut_core::keyframes::value_mapped;
+use vidcut_core::keyframes::value_paired;
+use vidcut_core::model::Clip;
+use vidcut_core::model::Keyframe;
+use vidcut_core::request::KeyParam;
+
+use super::curves::{
+    CurveArea, CurvePaint, CurveSpots, Press, dim_at, dim_curve, graphed, has_curve, lane_back,
+    row, row_head, sample_curve, send_parts, shape_rect, shape_sides, shared_values,
+    shown_group_time, side_cursor, tip_text,
+};
+use super::lanes::{
+    closest, curve_ends, diamond, dot, edge_arrows, lane_items, playhead, pressed_at, shown_lane,
+};
+use super::model::{
+    Axis, CURVE_H, DIMMED, DOT, Drag, GROUP_H, GraphScale, Kind, Lane, Mark, PAN_W, Pending, Plot,
+    RowAct, Scaled, ShapeBox, ShapeFix, Shift, Shown, TRACK_H, TimeMap, Tool, ValueMap, fixed,
+    group_at, group_name, group_of, is_cue, lane_name, least_span, shown_value, value_text,
+    zoom_link_body,
+};
+
+impl Workspace {
+    pub(super) fn group_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        clip: &Clip,
+        members: &[&Lane],
+        plot: Plot,
+        shift: Option<&Shift>,
+    ) {
+        let group = group_of(members[0].param);
+        let open = !self.key_editor.closed.contains(&group);
+        let mut flip = false;
+        let label = |ui: &mut egui::Ui| {
+            let icon = if open { CARET_DOWN } else { CARET_RIGHT };
+            let text = RichText::new(format!("{icon} {}", group_name(group, clip))).small();
+            if ui.add(egui::Button::new(text).frame(false)).clicked() {
+                flip = true;
+            }
+        };
+        let lane_area = if self.graphing(plot) {
+            row_head(ui, GROUP_H, plot.label, label);
+            None
+        } else {
+            Some(row(ui, GROUP_H, plot, label))
+        };
+        if flip {
+            if open {
+                self.key_editor.closed.push(group);
+            } else {
+                self.key_editor.closed.retain(|g| *g != group);
+            }
+        }
+        let Some((rect, resp)) = lane_area else {
+            return;
+        };
+        let items = lane_items(clip, members);
+        let mut times: Vec<i64> = items.iter().map(|(_, _, t)| *t).collect();
+        times.sort_unstable();
+        times.dedup();
+        let map = TimeMap::of(plot.lo, plot.hi, rect);
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 2.0, theme::colors().panel_dark);
+        playhead(&painter, map, rect, plot);
+        let mut spots = Vec::new();
+        let mut shown = Vec::new();
+        for t in times {
+            let marks = group_at(&items, t);
+            let at_time = shown_group_time(clip, &marks, shift);
+            let at = pos2(map.x(at_time), rect.center().y);
+            shown.push(at_time);
+            spots.push((at, marks));
+            diamond(&painter, at, 5.0, theme::colors().text);
+        }
+        edge_arrows(&painter, rect, &shown, map);
+        for (at, marks) in &spots {
+            self.key_editor
+                .seen
+                .extend(marks.iter().map(|m| (*at, clip.id.clone(), *m)));
+        }
+        self.poke_group(ui, &resp, clip, map, &spots);
+    }
+
+    pub(super) fn drag_snap(&self) -> Option<i64> {
+        (!self.key_editor.snap_off).then_some(self.snap.timeline.position)
+    }
+
+    pub(super) fn poke_group(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        clip: &Clip,
+        map: TimeMap,
+        spots: &[(Pos2, Vec<Mark>)],
+    ) {
+        let Some(pos) = resp.interact_pointer_pos() else {
+            return;
+        };
+        let from = pressed_at(ui, resp, pos);
+        let hit = closest(spots, from, |(at, _)| *at).map(|(_, marks)| marks.clone());
+        if !resp.drag_started() {
+            return;
+        }
+        let Some(marks) = hit else {
+            self.start_box(ui, clip, pos);
+            return;
+        };
+        if marks.iter().any(|m| fixed(m.param)) {
+            return;
+        }
+        self.switch_clip(&clip.id);
+        self.key_editor.drag = Some(Drag {
+            snap: self.drag_snap(),
+            ..Drag::new(clip, Kind::Group, pos, map, marks)
+        });
+    }
+
+    pub(super) fn track_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        clip: &Clip,
+        lane: &Lane,
+        rows: &[Shown],
+        plot: Plot,
+        color: Color32,
+    ) {
+        let play = plot.play;
+        let speed = lane.param == KeyParam::Speed;
+        let reached = |t: i64| !speed || (clip.start <= t && t < clip.end());
+        let times: Vec<i64> = lane
+            .keys
+            .iter()
+            .map(|k| clip.key_time(k.frame).round() as i64)
+            .collect();
+        let on_key = times.contains(&play);
+        let keyable = !speed || (clip.start < play && play < clip.end());
+        let prev = times.iter().any(|&t| reached(t) && t < play);
+        let next = times.iter().any(|&t| reached(t) && t > play);
+        let graph = self.graphing(plot);
+        let curve = if graph {
+            !self.key_editor.graph_off.contains(&lane.param)
+        } else {
+            self.key_editor.curves.contains(&lane.param)
+        };
+        let keyed = !lane.keys.is_empty();
+        let active = self.key_editor.clip.as_deref() == Some(clip.id.as_str());
+        let picked = active && self.key_editor.rows.contains(&lane.param);
+        let zoom_link = (lane.param == KeyParam::ZoomX && !is_cue(clip)).then(|| {
+            clip.picture
+                .as_ref()
+                .is_none_or(|p| p.zoom_link != Some(false))
+        });
+        let mut act = None;
+        let mut named = false;
+        let label = |ui: &mut egui::Ui| {
+            let head = ui.max_rect();
+            named = ui
+                .interact(
+                    head,
+                    ui.scope_id().with(lane_name(lane.param)),
+                    Sense::click(),
+                )
+                .clicked();
+            if picked {
+                ui.painter().rect_filled(head, 2.0, theme::colors().line);
+            }
+            if !plot.tray || graph {
+                let c = ui
+                    .add_enabled(
+                        has_curve(lane),
+                        egui::Button::selectable(curve && keyed, WAVE_SINE).frame(false),
+                    )
+                    .on_hover_text("Curve");
+                if c.clicked() {
+                    act = Some(RowAct::Curve);
+                }
+            }
+            let (dot, _) = ui.allocate_exact_size(vec2(DOT, DOT), Sense::hover());
+            ui.painter()
+                .circle_filled(dot.center(), DOT / 2.0 - 1.0, color);
+            ui.add(
+                egui::Label::new(RichText::new(lane_name(lane.param)).small()).selectable(false),
+            );
+            if let Some(lit) = zoom_link {
+                let icon = if lit { LINK_SIMPLE } else { LINK_SIMPLE_BREAK };
+                let b = ui
+                    .add(egui::Button::selectable(lit, icon).frame(false))
+                    .on_hover_text("Link Zoom");
+                b.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, lit, "Link Zoom")
+                });
+                if b.clicked() {
+                    act = Some(RowAct::Link(!lit));
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        keyed,
+                        egui::Button::new(ARROW_COUNTER_CLOCKWISE).frame(false),
+                    )
+                    .on_hover_text("Reset Keyframes")
+                    .clicked()
+                {
+                    act = Some(RowAct::Reset);
+                }
+                if ui
+                    .add_enabled(next, egui::Button::new(CARET_RIGHT).frame(false))
+                    .clicked()
+                {
+                    act = Some(RowAct::Step(1));
+                }
+                if ui
+                    .add_enabled(keyable || on_key, key_diamond(on_key))
+                    .clicked()
+                {
+                    act = Some(RowAct::Toggle);
+                }
+                if ui
+                    .add_enabled(prev, egui::Button::new(CARET_LEFT).frame(false))
+                    .clicked()
+                {
+                    act = Some(RowAct::Step(-1));
+                }
+            });
+        };
+        let lane_area = if graph {
+            row_head(ui, TRACK_H, plot.label, label);
+            None
+        } else {
+            Some(row(ui, TRACK_H, plot, label))
+        };
+        match act {
+            Some(RowAct::Curve) => {
+                let list = if graph {
+                    &mut self.key_editor.graph_off
+                } else {
+                    &mut self.key_editor.curves
+                };
+                if list.contains(&lane.param) {
+                    list.retain(|c| *c != lane.param);
+                } else {
+                    list.push(lane.param);
+                }
+            }
+            Some(RowAct::Link(on)) => {
+                self.send("picture.set", zoom_link_body(clip, play, on));
+            }
+            Some(RowAct::Step(dir)) => {
+                let to = if dir < 0 {
+                    times
+                        .iter()
+                        .copied()
+                        .filter(|&t| reached(t) && t < play)
+                        .max()
+                } else {
+                    times
+                        .iter()
+                        .copied()
+                        .filter(|&t| reached(t) && t > play)
+                        .min()
+                };
+                if let Some(t) = to {
+                    self.seek(PlayerId::Timeline, t, false);
+                }
+            }
+            Some(RowAct::Toggle) => {
+                self.switch_clip(&clip.id);
+                let method = if on_key {
+                    "keyframes.remove"
+                } else {
+                    "keyframes.add"
+                };
+                self.send(
+                    method,
+                    json!({ "clips": [clip.id], "param": lane.param, "at": play }),
+                );
+                if !on_key {
+                    self.key_editor.fresh = Some((lane.param, play, Instant::now()));
+                }
+            }
+            Some(RowAct::Reset) => {
+                self.switch_clip(&clip.id);
+                self.send(
+                    "keyframes.remove",
+                    json!({ "clips": [clip.id], "param": lane.param }),
+                );
+            }
+            None => {}
+        }
+        if named {
+            self.switch_clip(&clip.id);
+            self.activate(lane.param);
+        }
+        let Some((rect, resp)) = lane_area else {
+            return;
+        };
+        self.key_lane(ui, (rect, &resp), clip, (lane, rows), plot, picked);
+    }
+
+    pub(super) fn graph_keys(
+        &mut self,
+        ui: &mut egui::Ui,
+        clip: &Clip,
+        lane: Option<&Lane>,
+        plot: Plot,
+        shift: Option<&Shift>,
+    ) {
+        let size = vec2(plot.width, TRACK_H);
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        match lane {
+            Some(lane) => {
+                let rows = shown_lane(lane, shift);
+                self.key_lane(ui, (rect, &resp), clip, (lane, &rows), plot, false);
+            }
+            None => {
+                lane_back(&ui.painter_at(rect), clip, rect, plot, false);
+            }
+        }
+    }
+
+    pub(super) fn key_lane(
+        &mut self,
+        ui: &mut egui::Ui,
+        (rect, resp): (Rect, &egui::Response),
+        clip: &Clip,
+        (lane, rows): (&Lane, &[Shown]),
+        plot: Plot,
+        picked: bool,
+    ) {
+        let map = TimeMap::of(plot.lo, plot.hi, rect);
+        let painter = ui.painter_at(rect);
+        lane_back(&painter, clip, rect, plot, picked);
+        let active = self.key_editor.clip.as_deref() == Some(clip.id.as_str());
+        let mut spots = Vec::new();
+        let mut shown = Vec::new();
+        for row in rows {
+            let t = clip.key_time(row.key.frame);
+            let at = pos2(map.x(t), rect.center().y);
+            let on = active
+                && self
+                    .key_editor
+                    .selected
+                    .iter()
+                    .any(|m| m.param == lane.param && m.frame == row.from);
+            let color = if on {
+                theme::colors().accent
+            } else {
+                theme::colors().text
+            };
+            diamond(&painter, at, if on { 6.0 } else { 4.5 }, color);
+            spots.push((at, row.from));
+            shown.push(t);
+        }
+        edge_arrows(&painter, rect, &shown, map);
+        self.key_editor.seen.extend(spots.iter().map(|(at, frame)| {
+            (
+                *at,
+                clip.id.clone(),
+                Mark {
+                    param: lane.param,
+                    frame: *frame,
+                },
+            )
+        }));
+        self.open_menu(resp, clip, lane.param, &spots, false);
+        let range = self.graphing(plot);
+        self.poke_keys(
+            Press {
+                ui,
+                resp,
+                clip,
+                lane,
+                map,
+                range,
+            },
+            &spots,
+            None,
+            Axis::None,
+        );
+        self.empty_press(ui, resp, clip, lane.param, map, &spots);
+        self.show_menu(resp, clip, lane, false);
+    }
+
+    pub(super) fn empty_press(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        clip: &Clip,
+        param: KeyParam,
+        map: TimeMap,
+        spots: &[(Pos2, i64)],
+    ) {
+        let Some(pos) = resp.interact_pointer_pos() else {
+            return;
+        };
+        if closest(spots, pressed_at(ui, resp, pos), |(at, _)| *at).is_some() {
+            return;
+        }
+        if resp.drag_started() {
+            if self.key_editor.drag.is_none() {
+                self.start_box(ui, clip, pos);
+            }
+        } else if resp.double_clicked() {
+            let t = map.time(pos.x).round() as i64;
+            if self.add_key_at(clip, param, t, false) {
+                self.seek(PlayerId::Timeline, t, false);
+            }
+        } else if resp.clicked()
+            && !ui.input(|i| i.modifiers.shift || i.modifiers.command || i.modifiers.ctrl)
+        {
+            self.key_editor.selected.clear();
+        }
+    }
+
+    pub(super) fn add_key_at(
+        &mut self,
+        clip: &Clip,
+        param: KeyParam,
+        t: i64,
+        before: bool,
+    ) -> bool {
+        if t >= clip.end() || (t < clip.start && !before) {
+            return false;
+        }
+        self.switch_clip(&clip.id);
+        self.send(
+            "keyframes.add",
+            json!({ "clips": [clip.id], "param": param, "at": t }),
+        );
+        self.key_editor.fresh = Some((param, t, Instant::now()));
+        true
+    }
+
+    pub(super) fn add_on_line(
+        &mut self,
+        ui: &egui::Ui,
+        area: &CurveArea<'_>,
+        lane: &Lane,
+        at: &CurveSpots,
+    ) {
+        let CurveArea { resp, clip, .. } = *area;
+        let alt = ui.input(|i| i.modifiers.alt);
+        if let Some(pos) = resp
+            .interact_pointer_pos()
+            .filter(|_| alt && (resp.clicked() || resp.drag_started()))
+            .map(|pos| pressed_at(ui, resp, pos))
+            && at.part_at(clip, lane, pos).is_some()
+        {
+            self.add_key_at(clip, lane.param, at.map.time(pos.x).round() as i64, false);
+        }
+    }
+
+    pub(super) fn activate(&mut self, param: KeyParam) {
+        self.key_editor.graph_active = Some(param);
+        self.key_editor.rows = vec![param];
+    }
+
+    pub(super) fn curve_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        clip: &Clip,
+        lane: &Lane,
+        rows: &[Shown],
+        plot: Plot,
+        frame: &Frame,
+    ) {
+        let (rect, resp) = row(ui, CURVE_H, plot, |_| {});
+        let colors = theme::colors();
+        ui.painter_at(rect)
+            .rect_filled(rect, 2.0, colors.panel_dark);
+        let area = CurveArea {
+            rect,
+            resp: &resp,
+            clip,
+            plot,
+            frame,
+            shared: None,
+        };
+        let spots = self.paint_curve(ui, &area, lane, rows, [colors.text, colors.text_dim]);
+        if let Some(pos) = resp.hover_pos().filter(|p| spots.on_line(*p)) {
+            self.curve_tip(&area, lane.param, rows, pos);
+        }
+        self.use_curve(ui, &area, lane, &spots);
+    }
+
+    pub(super) fn curve_tip(
+        &self,
+        area: &CurveArea<'_>,
+        param: KeyParam,
+        rows: &[Shown],
+        pos: Pos2,
+    ) {
+        if self.key_editor.tips_off || area.resp.dragged() {
+            return;
+        }
+        let map = TimeMap::of(area.plot.lo, area.plot.hi, area.rect);
+        if let Some(text) = tip_text(area.clip, param, rows, map.time(pos.x), area.frame) {
+            area.resp.clone().on_hover_text_at_pointer(text);
+        }
+    }
+
+    pub(super) fn shape_tool(
+        &mut self,
+        ui: &egui::Ui,
+        area: &CurveArea<'_>,
+        lane: &Lane,
+        at: &CurveSpots,
+        shift: Option<&Shift>,
+    ) {
+        let CurveArea { resp, clip, .. } = *area;
+        self.keep_shape(clip, lane);
+        let painter = ui.painter_at(area.rect);
+        let accent = theme::colors().accent;
+        let dragged = shift
+            .and_then(|s| s.scaled.as_ref())
+            .filter(|s| s.param == lane.param)
+            .map(|s| (s.t, s.v));
+        let held = self.key_editor.shape_box.as_ref().map(|b| (b.t, b.v));
+        let sides = dragged.or(held).map_or_else(Vec::new, |(t, v)| {
+            let r = shape_rect(at, t, v);
+            painter.rect_stroke(r, 0.0, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
+            let sides = shape_sides(r);
+            for (_, p) in &sides {
+                painter.rect_filled(Rect::from_center_size(*p, vec2(7.0, 7.0)), 1.0, accent);
+            }
+            sides
+        });
+        let side_at = |p: Pos2| closest(&sides, p, |(_, at)| *at).map(|(side, _)| *side);
+        if let Some(side) = resp.hover_pos().and_then(side_at) {
+            ui.ctx().set_cursor_icon(side_cursor(side));
+        }
+        if resp.drag_started()
+            && let Some(pos) = resp.interact_pointer_pos()
+        {
+            self.switch_clip(&clip.id);
+            let from = pressed_at(ui, resp, pos);
+            match (side_at(from), self.key_editor.shape_box.clone()) {
+                (Some(side), Some(b)) => {
+                    let frames: Vec<i64> = b.keys.iter().map(|(f, _)| *f).collect();
+                    let marks = (frames.iter())
+                        .map(|f| Mark {
+                            param: lane.param,
+                            frame: *f,
+                        })
+                        .collect();
+                    self.key_editor.drag = Some(Drag {
+                        v_span: at.values.span(),
+                        v_height: at.values.height,
+                        frozen: Some((lane.param, at.values.lo, at.values.hi)),
+                        shape: Some(ShapeFix {
+                            param: lane.param,
+                            side: match at.values.span() < 0.0 {
+                                true => (side.0, -side.1),
+                                false => side,
+                            },
+                            t: b.t,
+                            v: b.v,
+                            frames,
+                        }),
+                        ..Drag::new(clip, Kind::Shape, from, at.map, marks)
+                    });
+                }
+                _ => self.key_editor.shaping = Some((from, area.plot.tray)),
+            }
+        } else if resp.clicked() {
+            self.key_editor.shape_box = None;
+            self.key_editor.selected.clear();
+        }
+        self.draw_shape(ui, (&painter, area.plot.tray), clip, lane, at);
+    }
+
+    pub(super) fn draw_shape(
+        &mut self,
+        ui: &egui::Ui,
+        (painter, tray): (&egui::Painter, bool),
+        clip: &Clip,
+        lane: &Lane,
+        at: &CurveSpots,
+    ) {
+        let Some((origin, from_tray)) = self.key_editor.shaping else {
+            return;
+        };
+        if from_tray != tray {
+            return;
+        }
+        let (latest, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.any_down()));
+        let Some(pos) = latest else {
+            return;
+        };
+        let r = Rect::from_two_pos(origin, pos);
+        if down {
+            let accent = theme::colors().accent;
+            painter.rect_filled(r, 0.0, accent.gamma_multiply(0.15));
+            painter.rect_stroke(r, 0.0, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
+            ui.ctx().request_repaint();
+            return;
+        }
+        self.key_editor.shaping = None;
+        let mut frames: Vec<i64> = (at.keys.iter())
+            .filter(|(p, ..)| r.contains(*p))
+            .map(|(_, f, _)| *f)
+            .collect();
+        frames.sort_unstable();
+        frames.dedup();
+        self.key_editor.selected = (frames.iter())
+            .map(|f| Mark {
+                param: lane.param,
+                frame: *f,
+            })
+            .collect();
+        let (bottom, top) = (at.values.value(r.bottom()), at.values.value(r.top()));
+        self.key_editor.shape_box = (!frames.is_empty()).then(|| ShapeBox {
+            clip: clip.id.clone(),
+            param: lane.param,
+            t: (at.map.time(r.left()), at.map.time(r.right())),
+            v: (bottom.min(top), bottom.max(top)),
+            keys: (lane.keys.iter())
+                .filter(|k| frames.contains(&k.frame))
+                .map(|k| (k.frame, k.value))
+                .collect(),
+        });
+    }
+
+    pub(super) fn keep_shape(&mut self, clip: &Clip, lane: &Lane) {
+        let editor = &self.key_editor;
+        let busy =
+            editor.drag.is_some() || editor.pending.as_ref().is_some_and(|p| p.clip == clip.id);
+        let Some(b) = editor.shape_box.as_ref() else {
+            return;
+        };
+        if b.clip != clip.id || b.param != lane.param {
+            self.key_editor.shape_box = None;
+            return;
+        }
+        let same = b.keys.iter().all(|(frame, v)| {
+            (lane.keys.iter()).any(|k| k.frame == *frame && (k.value - v).abs() < 1e-6)
+        });
+        if busy || same {
+            return;
+        }
+        let (t, v) = (b.t, b.v);
+        let inside: Vec<(i64, f64)> = (lane.keys.iter())
+            .filter(|k| {
+                (t.0..=t.1).contains(&clip.key_time(k.frame)) && (v.0..=v.1).contains(&k.value)
+            })
+            .map(|k| (k.frame, k.value))
+            .collect();
+        match self.key_editor.shape_box.as_mut() {
+            Some(b) if !inside.is_empty() => b.keys = inside,
+            _ => self.key_editor.shape_box = None,
+        }
+    }
+
+    pub(super) fn commit_shape(&mut self, clip: &Clip, rev: u64, shift: &Shift, s: &Scaled) {
+        if s.time.is_none() && s.value.is_none() {
+            return;
+        }
+        let mut body =
+            json!({ "clip": clip.id, "keys": [{ "param": s.param, "frames": s.frames }] });
+        if let Some((about, by)) = s.time {
+            body["time"] = json!({ "about": about, "by": by });
+        }
+        if let Some((about, by)) = s.value {
+            body["value"] = json!({ "about": about, "by": by });
+        }
+        send_parts(self, vec![("keyframes.scale", body)]);
+        self.key_editor.shape_box = Some(ShapeBox {
+            clip: clip.id.clone(),
+            param: s.param,
+            t: s.t,
+            v: s.v,
+            keys: s.placed.iter().map(|(_, k)| (k.frame, k.value)).collect(),
+        });
+        self.key_editor.pending = Some(Pending {
+            clip: clip.id.clone(),
+            rev,
+            since: Instant::now(),
+            shift: shift.clone(),
+        });
+    }
+
+    pub(super) fn hand_drag(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        plot: Plot,
+        rect: Rect,
+    ) {
+        let grabbing = resp.dragged();
+        if resp.hovered() || grabbing {
+            ui.ctx().set_cursor_icon(if grabbing {
+                egui::CursorIcon::Grabbing
+            } else {
+                egui::CursorIcon::Grab
+            });
+        }
+        if !grabbing {
+            return;
+        }
+        let d = resp.drag_delta();
+        let by = -f64::from(d.x / plot.width.max(1.0)) * (plot.hi - plot.lo);
+        let editor = &mut self.key_editor;
+        if !plot.tray {
+            editor.view = Some((plot.lo + by, plot.hi + by));
+        }
+        if editor.graph_scale == GraphScale::Off && editor.graph_zoom > 1.0 {
+            let up = f64::from(d.y / rect.height().max(1.0)) / (editor.graph_zoom - 1.0);
+            editor.graph_pan = Some((editor.graph_pan.unwrap_or(0.5) + up).clamp(0.0, 1.0));
+        }
+    }
+
+    pub(super) fn curve_graph(
+        &mut self,
+        ui: &mut egui::Ui,
+        clip: &Clip,
+        lanes: &[Lane],
+        plot: Plot,
+        frame: &Frame,
+        shift: Option<&Shift>,
+    ) -> Option<KeyParam> {
+        let shown = graphed(clip, lanes, &self.key_editor.graph_off);
+        let active = shown
+            .iter()
+            .find(|(lane, _)| Some(lane.param) == self.key_editor.graph_active)
+            .copied();
+        let keys = TRACK_H + ui.spacing().item_spacing.y;
+        let size = vec2(plot.width, (ui.available_height() - keys).max(TRACK_H));
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 2.0, theme::colors().panel_dark);
+        let area = CurveArea {
+            rect,
+            resp: &resp,
+            clip,
+            plot,
+            frame,
+            shared: self.shared_scale(clip, &shown, shift, frame),
+        };
+        let mut dims = Vec::new();
+        for (lane, color) in &shown {
+            if active.is_some_and(|(a, _)| a.param == lane.param) {
+                continue;
+            }
+            let rows = shown_lane(lane, shift);
+            let lines = dim_curve(&area, &painter, lane, &rows, color.gamma_multiply(DIMMED));
+            dims.extend(lines.into_iter().map(|line| (lane.param, line)));
+        }
+        let spots = active.map(|(lane, color)| {
+            let rows = shown_lane(lane, shift);
+            let lines = [color, color.gamma_multiply(DIMMED)];
+            (lane, self.paint_curve(ui, &area, lane, &rows, lines))
+        });
+        let map = TimeMap::of(plot.lo, plot.hi, rect);
+        if spots.is_none() {
+            playhead(&painter, map, rect, plot);
+        }
+        let tool = self.key_editor.tool;
+        let visible = |active: Option<KeyParam>| {
+            active.filter(|p| shown.iter().any(|(lane, _)| lane.param == *p))
+        };
+        if tool == Tool::Hand {
+            self.hand_drag(ui, &resp, plot, rect);
+            self.graph_pan(ui, rect);
+            return visible(self.key_editor.graph_active);
+        }
+        if tool == Tool::Shape {
+            match &spots {
+                Some((lane, s)) => self.shape_tool(ui, &area, lane, s, shift),
+                None => self.key_editor.shape_box = None,
+            }
+            self.graph_pan(ui, rect);
+            return visible(self.key_editor.graph_active);
+        }
+        let hit = |at: &Pos2| spots.as_ref().is_some_and(|(_, s)| s.hit(*at));
+        let on_active = |at: Pos2| {
+            spots
+                .as_ref()
+                .filter(|(_, s)| s.on_line(at))
+                .map(|(lane, _)| lane.param)
+        };
+        let hover = resp.hover_pos();
+        if let Some(at) = hover
+            && let Some(param) = on_active(at).or_else(|| dim_at(&dims, at))
+            && let Some((lane, _)) = shown.iter().find(|(lane, _)| lane.param == param)
+        {
+            self.curve_tip(&area, param, &shown_lane(lane, shift), at);
+        }
+        let on_dim = hover.filter(|at| !hit(at)).and_then(|at| dim_at(&dims, at));
+        if tool == Tool::Add && hover.is_some_and(|at| on_active(at).is_some()) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        } else if on_dim.is_some() {
+            ui.ctx().set_cursor_icon(if tool == Tool::Add {
+                egui::CursorIcon::Crosshair
+            } else {
+                egui::CursorIcon::PointingHand
+            });
+        }
+        let click = resp
+            .interact_pointer_pos()
+            .filter(|at| resp.clicked() && !hit(at));
+        let adding = click
+            .filter(|_| tool == Tool::Add)
+            .and_then(|at| Some((at, on_active(at).or_else(|| dim_at(&dims, at))?)));
+        if let Some((at, param)) = adding {
+            if self.add_key_at(clip, param, map.time(at.x).round() as i64, true) {
+                self.activate(param);
+            }
+        } else if let Some(param) = click.and_then(|at| dim_at(&dims, at)) {
+            self.switch_clip(&clip.id);
+            self.activate(param);
+            self.key_editor.selected.clear();
+        } else {
+            let on_line = |at: Pos2| {
+                spots
+                    .as_ref()
+                    .is_some_and(|(lane, s)| s.part_at(clip, lane, at).is_some())
+            };
+            let plain = !ui.input(|i| i.modifiers.shift || i.modifiers.command || i.modifiers.ctrl);
+            if click.is_some_and(|at| plain && !on_line(at)) {
+                self.key_editor.graph_active = None;
+                self.key_editor.selected.clear();
+                self.key_editor.rows.clear();
+            }
+            if let Some((lane, s)) = &spots {
+                self.use_curve(ui, &area, lane, s);
+            }
+        }
+        self.graph_pan(ui, rect);
+        visible(self.key_editor.graph_active)
+    }
+
+    pub(super) fn shared_scale(
+        &self,
+        clip: &Clip,
+        shown: &[(&Lane, Color32)],
+        shift: Option<&Shift>,
+        frame: &Frame,
+    ) -> Option<(f64, f64)> {
+        let editor = &self.key_editor;
+        if editor.graph_scale == GraphScale::Normalized {
+            return None;
+        }
+        if let Some((param, lo, hi)) = editor.drag.as_ref().and_then(|d| d.frozen) {
+            return Some((
+                shown_value(param, lo, false, frame),
+                shown_value(param, hi, false, frame),
+            ));
+        }
+        let mut lo = f64::MAX;
+        let mut hi = f64::MIN;
+        let mut least = 0.0f64;
+        for (lane, _) in shown {
+            let show = |v: f64| shown_value(lane.param, v, false, frame);
+            let (vlo, vhi) = curve_ends(&shown_lane(lane, shift), clip);
+            lo = lo.min(show(vlo));
+            hi = hi.max(show(vhi));
+            least = least.max(show(least_span(lane.param)) - show(0.0));
+        }
+        if !lo.is_finite() {
+            return None;
+        }
+        let whole = ValueMap::of(lo, hi, least, Rect::ZERO);
+        if editor.graph_scale == GraphScale::On {
+            return Some((whole.lo, whole.hi));
+        }
+        let span = whole.span() / editor.graph_zoom.max(1.0);
+        let bottom = whole.lo + editor.graph_pan.unwrap_or(0.5) * (whole.span() - span);
+        Some((bottom, bottom + span))
+    }
+
+    pub(super) fn graph_pan(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let editor = &mut self.key_editor;
+        if editor.graph_scale != GraphScale::Off || editor.graph_zoom <= 1.0 {
+            return;
+        }
+        let bar = Rect::from_min_max(pos2(rect.right() - PAN_W, rect.top()), rect.right_bottom());
+        let mut pan = editor.graph_pan.unwrap_or(0.5);
+        let keep = ui.spacing().slider_width;
+        ui.spacing_mut().slider_width = bar.height();
+        let r = ui.put(
+            bar,
+            egui::Slider::new(&mut pan, 0.0..=1.0)
+                .vertical()
+                .show_value(false),
+        );
+        ui.spacing_mut().slider_width = keep;
+        if r.changed() {
+            editor.graph_pan = Some(pan);
+        }
+    }
+
+    pub(super) fn paint_curve(
+        &self,
+        ui: &egui::Ui,
+        area: &CurveArea<'_>,
+        lane: &Lane,
+        rows: &[Shown],
+        lines: [Color32; 2],
+    ) -> CurveSpots {
+        let CurveArea {
+            rect,
+            clip,
+            plot,
+            frame,
+            ..
+        } = *area;
+        let map = TimeMap::of(plot.lo, plot.hi, rect);
+        let values = self.curve_values(lane, rows, area);
+        let painter = ui.painter_at(rect);
+        let colors = theme::colors();
+        if !matches!(
+            lane.param,
+            KeyParam::Position
+                | KeyParam::PositionX
+                | KeyParam::PositionY
+                | KeyParam::TextPosition
+                | KeyParam::UpperPosition
+                | KeyParam::LowerPosition
+                | KeyParam::Anchor
+        ) {
+            let font = TextStyle::Small.resolve(ui.style());
+            for (v, y, align) in [
+                (values.hi, rect.top() + 1.0, Align2::LEFT_TOP),
+                (values.lo, rect.bottom() - 1.0, Align2::LEFT_BOTTOM),
+            ] {
+                painter.text(
+                    pos2(rect.left() + 3.0, y),
+                    align,
+                    value_text(lane.param, v, frame),
+                    font.clone(),
+                    colors.text_dim,
+                );
+            }
+        }
+        let keys: Vec<Keyframe> = rows.iter().map(|r| r.key).collect();
+        let paint = CurvePaint {
+            painter: &painter,
+            clip,
+            map,
+            values,
+        };
+        let line = sample_curve(&paint, 1.5, lines[0], |source| {
+            value_mapped(&keys, source, |i| keys[i].value)
+        });
+        let mut y_line = Vec::new();
+        if rows.first().is_some_and(|r| r.paired) {
+            let ys: Vec<f64> = rows.iter().map(|r| r.y).collect();
+            y_line = sample_curve(&paint, 1.0, lines[1], |source| {
+                value_paired(&keys, source, |i| ys[i])
+            });
+        }
+        playhead(&painter, map, rect, plot);
+        let active = self.key_editor.clip.as_deref() == Some(clip.id.as_str());
+        let mut handles = Vec::new();
+        let mut spots = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            let x = map.x(clip.key_time(row.key.frame));
+            let at = pos2(x, values.y(row.key.value));
+            let on = active
+                && self
+                    .key_editor
+                    .selected
+                    .iter()
+                    .any(|m| m.param == lane.param && m.frame == row.from);
+            let handled = on || self.key_editor.handles_all;
+            for (out, handle) in [(false, row.key.in_handle), (true, row.key.out_handle)] {
+                let Some(handle) = handle.filter(|_| handled) else {
+                    continue;
+                };
+                let Some(other) = (if out {
+                    keys.get(i + 1)
+                } else {
+                    i.checked_sub(1).and_then(|j| keys.get(j))
+                }) else {
+                    continue;
+                };
+                let Some((source, curve)) = handle_point(
+                    if out { &row.key } else { other },
+                    if out { other } else { &row.key },
+                    out,
+                ) else {
+                    continue;
+                };
+                let hat = pos2(map.x(clip.time_of(source)), values.y(curve));
+                painter.line_segment([at, hat], Stroke::new(1.0, colors.text_dim));
+                painter.rect_filled(
+                    Rect::from_center_size(hat, vec2(7.0, 7.0)),
+                    1.0,
+                    colors.accent,
+                );
+                handles.push((hat, row.from, out, handle, other.frame));
+            }
+            dot(
+                &painter,
+                at,
+                if on { 5.0 } else { 3.5 },
+                if on { colors.accent } else { colors.text },
+            );
+            spots.push((at, row.from, Axis::X));
+            if row.paired {
+                let yat = pos2(x, values.y(row.y));
+                dot(
+                    &painter,
+                    yat,
+                    3.0,
+                    if on { colors.accent } else { colors.text_dim },
+                );
+                spots.push((yat, row.from, Axis::Y));
+            }
+        }
+        CurveSpots {
+            map,
+            values,
+            keys: spots,
+            handles,
+            line,
+            y_line,
+        }
+    }
+
+    pub(super) fn curve_values(
+        &self,
+        lane: &Lane,
+        rows: &[Shown],
+        area: &CurveArea<'_>,
+    ) -> ValueMap {
+        let rect = area.rect;
+        let frozen = self
+            .key_editor
+            .drag
+            .as_ref()
+            .and_then(|d| d.frozen)
+            .filter(|(param, ..)| *param == lane.param);
+        if let Some((_, lo, hi)) = frozen {
+            return ValueMap {
+                lo,
+                hi,
+                top: rect.top(),
+                height: rect.height().max(1.0),
+            };
+        }
+        if let Some(shared) = area.shared {
+            return shared_values(lane.param, shared, area.frame, rect);
+        }
+        let (vlo, vhi) = curve_ends(rows, area.clip);
+        ValueMap::of(vlo, vhi, least_span(lane.param), rect)
+    }
+
+    pub(super) fn use_curve(
+        &mut self,
+        ui: &egui::Ui,
+        area: &CurveArea<'_>,
+        lane: &Lane,
+        at: &CurveSpots,
+    ) {
+        let CurveArea { resp, clip, .. } = *area;
+        if resp
+            .hover_pos()
+            .is_some_and(|p| at.part_at(clip, lane, p).is_some())
+        {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
+        self.add_on_line(ui, area, lane, at);
+        self.poke_curve(
+            Press {
+                ui,
+                resp,
+                clip,
+                lane,
+                map: at.map,
+                range: true,
+            },
+            at,
+        );
+        let flat: Vec<(Pos2, i64)> = at.keys.iter().map(|(at, frame, _)| (*at, *frame)).collect();
+        self.key_editor.seen.extend(flat.iter().map(|(at, frame)| {
+            (
+                *at,
+                clip.id.clone(),
+                Mark {
+                    param: lane.param,
+                    frame: *frame,
+                },
+            )
+        }));
+        let all: Vec<(Pos2, i64)> = flat
+            .iter()
+            .copied()
+            .chain(at.handles.iter().map(|(at, frame, ..)| (*at, *frame)))
+            .collect();
+        self.empty_press(ui, resp, clip, lane.param, at.map, &all);
+        self.open_menu(resp, clip, lane.param, &flat, true);
+        self.show_menu(resp, clip, lane, true);
+    }
+}

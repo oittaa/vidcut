@@ -1,0 +1,1507 @@
+use crate::gui::grade_curves;
+use crate::gui::grade_windows;
+use crate::gui::grade_windows::WindowAct;
+use crate::gui::theme;
+use crate::gui::workspace::Workspace;
+use egui::Color32;
+use egui::DragValue;
+use egui::Rect;
+use egui::Sense;
+use egui::Ui;
+use egui::Vec2;
+use serde_json::Map;
+use serde_json::Value;
+use serde_json::json;
+use std::time::Instant;
+use vidcut_av::screen::ShotsOf;
+use vidcut_av::screen::ShotsWanted;
+use vidcut_core::model::Grade;
+use vidcut_core::model::GradeNode;
+use vidcut_core::model::GradeTool;
+use vidcut_core::model::GradeWindow;
+use vidcut_core::model::MatteTransform;
+use vidcut_core::model::Picture;
+use vidcut_core::model::Project;
+use vidcut_core::model::Settings;
+use vidcut_core::model::Sizing;
+use vidcut_core::model::WindowKind;
+use vidcut_core::ops::color_groups;
+use vidcut_core::ops::grade::GradeOf;
+use vidcut_core::ops::grade::checked;
+use vidcut_core::ops::grade::printed;
+use vidcut_core::request::GradeLevel;
+use vidcut_core::request::GradePalette;
+use vidcut_core::request::GroupGrade;
+use vidcut_core::request::Page;
+use vidcut_core::request::PrimariesView;
+use vidcut_core::request::PrinterColor;
+use vidcut_core::shortcuts::Action;
+
+use super::graph::{ShotPlace, place_at, shot_of};
+use super::model::{
+    Change, ChangeValue, Graded, LANDING, LOAD_MEMORY_KEYS, MATTE_SHOT, MEMORY_KEYS, NODES_MENU,
+    NodeAct, NodesItem, SHOT_STEP, WindowName, changed_corrector, correctors, curves_reset,
+    differences, held, key_at, key_input_held, key_output_held, qualifier_held, with_corrector,
+};
+use super::qualifiers::{
+    PRINTER_COLORS, command, frame_split, key_changes, key_input, key_input_changes, key_inputted,
+    key_mix_row, key_output, keyed, kind, matte_transform_changes, mixed, mixer_sets, named,
+    primaries_body, printer_label, qualified, qualifier_body, qualifier_changes, qualifier_key,
+    window_sets, window_target,
+};
+use super::wheels::{GradeChoice, grade_switch, layer_menu, palette_bar, slider};
+
+impl Workspace {
+    pub(in crate::gui) fn graded_wanted(&self) -> Option<(String, Picture)> {
+        if self.effects_page.page != Page::Color {
+            return None;
+        }
+        let h = self.effects_page.graded.as_ref()?;
+        let id = h.of.clip()?;
+        let p = self.project()?;
+        let c = p.clip(id)?;
+        let mut picture = c.picture.as_deref().cloned().unwrap_or_default();
+        checked(&h.grade).ok()?;
+        let frame = p.frame_size();
+        let group = c.color_group.as_deref().and_then(|g| p.color_group(g));
+        let mut pre = group.and_then(|g| g.pre.clone());
+        let mut post = group.and_then(|g| g.post.clone());
+        match &h.of {
+            GradeOf::Clip(_, layer) => {
+                let was = picture.grade.take().unwrap_or_else(|| Grade::usual(frame));
+                let grade = was.with_layer(*layer, h.grade.clone(), frame);
+                picture.grade = (!grade.is_usual(frame)).then_some(grade);
+            }
+            GradeOf::Group(_, GroupGrade::Pre) => pre = Some(h.grade.clone()),
+            GradeOf::Group(_, GroupGrade::Post) => post = Some(h.grade.clone()),
+            GradeOf::Timeline => return None,
+        }
+        let own = picture.grade.take();
+        picture.grade = color_groups::around(None, own.as_ref(), post.as_ref(), frame);
+        picture.pre_clip_grade = pre;
+        Some((id.to_string(), picture))
+    }
+
+    pub(in crate::gui) fn with_group(
+        &self,
+        (id, mut picture): (String, Picture),
+    ) -> (String, Picture) {
+        let p = self.project();
+        if let Some((p, g)) = p.and_then(|p| Some((p, color_groups::acting(p, p.clip(&id)?)?))) {
+            let own = picture.grade.take();
+            let post = g.post.as_ref();
+            picture.grade = color_groups::around(None, own.as_ref(), post, p.frame_size());
+            picture.pre_clip_grade = g.pre.clone();
+        }
+        (id, picture)
+    }
+
+    pub(in crate::gui) fn timeline_grade_wanted(&self) -> Option<Grade> {
+        let h = self.effects_page.graded.as_ref()?;
+        let on = self.effects_page.page == Page::Color && h.of == GradeOf::Timeline;
+        on.then(|| h.grade.clone())
+    }
+
+    pub(in crate::gui) fn set_grading(&mut self, level: GradeLevel) {
+        if level != self.effects_page.grading {
+            self.effects_page.graded = None;
+            self.effects_page.grading = level;
+            self.sync_grade_preview();
+        }
+    }
+
+    pub(in crate::gui) fn set_layer(&mut self, layer: usize) -> Result<(), String> {
+        let count = self.layer_names().len();
+        if !(1..=count).contains(&layer) {
+            return Err(format!("The project has {count} node stack layers"));
+        }
+        if layer != self.effects_page.layer {
+            self.effects_page.graded = None;
+            self.effects_page.layer = layer;
+        }
+        Ok(())
+    }
+
+    pub(in crate::gui) fn layer_names(&self) -> Vec<String> {
+        (self.project()).map_or_else(Settings::one_layer, |p| {
+            p.settings.node_stack_layers.clone()
+        })
+    }
+
+    pub(in crate::gui) fn shown_layer(&self) -> usize {
+        self.effects_page.layer.clamp(1, self.layer_names().len())
+    }
+
+    pub(super) fn shot_place(&self, of: &GradeOf) -> ShotPlace {
+        let first = ShotPlace {
+            start: 0,
+            stand_in: None,
+        };
+        let Some((p, c)) = self.project().and_then(|p| Some((p, p.clip(of.clip()?)?))) else {
+            return first;
+        };
+        let frame = p.frame_size();
+        let own = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
+        let group = color_groups::acting(p, c);
+        let pre = group.and_then(|g| g.pre.as_ref());
+        let post = group.and_then(|g| g.post.as_ref());
+        let made = |post| {
+            color_groups::around(pre, own, post, frame).unwrap_or_else(|| Grade::usual(frame))
+        };
+        let (before, whole) = (made(None), made(post));
+        let layer = match of {
+            GradeOf::Clip(_, layer) => *layer + usize::from(pre.is_some()),
+            GradeOf::Group(_, GroupGrade::Pre) | GradeOf::Timeline => 1,
+            GradeOf::Group(_, GroupGrade::Post) => return place_at(&whole, whole.layers.len() + 1),
+        };
+        match layer > 1 && before.layers.len() + 1 < layer {
+            true => ShotPlace {
+                start: 0,
+                stand_in: before.stacked().output.map(|l| l.node).filter(|n| *n > 0),
+            },
+            false => place_at(&whole, layer),
+        }
+    }
+
+    pub(in crate::gui) fn grade_choice(&self) -> GradeChoice {
+        GradeChoice {
+            level: self.shown_level(),
+            layer: self.shown_layer(),
+            names: self.layer_names(),
+            grouped: self.color_group().is_some(),
+        }
+    }
+
+    pub(in crate::gui) fn color_group(&self) -> Option<String> {
+        let p = self.project()?;
+        let id = p.clip(&self.color_clip()?)?.color_group.clone()?;
+        p.color_group(&id).map(|g| g.id.clone())
+    }
+
+    pub(in crate::gui) fn shown_level(&self) -> GradeLevel {
+        match self.effects_page.grading {
+            GradeLevel::PreClip | GradeLevel::PostClip if self.color_group().is_none() => {
+                GradeLevel::Clip
+            }
+            level => level,
+        }
+    }
+
+    pub(in crate::gui) fn switch_grade(&mut self, (level, layer): (GradeLevel, usize)) {
+        let to = json!({ "page": Page::Color, "grade": level, "layer": layer });
+        self.send("gui.page", to);
+    }
+
+    pub(in crate::gui) fn grade_shown(&self) -> Option<(GradeOf, String, Grade)> {
+        let p = self.project()?;
+        let level = self.shown_level();
+        match level {
+            GradeLevel::PreClip | GradeLevel::PostClip => {
+                let id = self.color_clip()?;
+                let side = level.group()?;
+                let g = color_groups::of_clip(p, &id).ok()?;
+                let usual = || Grade::usual(p.frame_size());
+                let stored = g.grade(side).cloned().unwrap_or_else(usual);
+                Some((GradeOf::Group(id, side), g.name.clone(), stored))
+            }
+            GradeLevel::Clip => {
+                let id = self.color_clip()?;
+                let c = p.clip(&id)?;
+                let layer = self.shown_layer();
+                let frame = p.frame_size();
+                let whole = c.picture.as_ref().and_then(|pic| pic.grade.as_ref());
+                let stored = whole.map_or_else(|| Grade::usual(frame), |g| g.layer(layer, frame));
+                let name = p.clip_name(c).unwrap_or_else(|| id.clone());
+                Some((GradeOf::Clip(id, layer), name, stored))
+            }
+            GradeLevel::Timeline => {
+                if !p.compound_path.is_empty() {
+                    return None;
+                }
+                let t = p.timeline()?;
+                let stored = (t.grade.clone()).unwrap_or_else(|| Grade::usual(p.frame_size()));
+                Some((GradeOf::Timeline, t.name.clone(), stored))
+            }
+        }
+    }
+
+    pub(in crate::gui) fn primaries_panel(&mut self, ui: &mut Ui, inner: f32) {
+        let id = ui.scope_id().with("palette-height");
+        let room = ui.available_rect_before_wrap();
+        let tall = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(room.height());
+        let full_id = ui.scope_id().with("primaries-height");
+        let full = ui.data(|d| d.get_temp::<f32>(full_id));
+        let mut side = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("color-keys-side")
+                .max_rect(Rect::from_min_size(room.min, Vec2::new(room.width(), tall))),
+        );
+        let keys = egui::Panel::right("color-keys")
+            .resizable(true)
+            .default_size(380.0)
+            .min_size(220.0)
+            .frame(egui::Frame::NONE)
+            .show(&mut side, |ui| self.grade_keys_panel(ui))
+            .response
+            .rect;
+        let mut left = ui.new_child(egui::UiBuilder::new().id_salt("color-palette").max_rect(
+            Rect::from_min_max(room.min, egui::pos2(keys.left(), room.bottom())),
+        ));
+        let cap = match (self.effects_page.palette, full) {
+            (GradePalette::Primaries, _) | (_, None) => inner,
+            (_, Some(h)) => h.min(inner),
+        };
+        egui::ScrollArea::vertical()
+            .id_salt("primaries-scroll")
+            .max_height(cap)
+            .min_scrolled_height(cap)
+            .auto_shrink([false, true])
+            .show(&mut left, |ui| {
+                let primaries = self.palette(ui);
+                let drawn = ui.min_rect();
+                match (primaries, full) {
+                    (true, _) => ui.data_mut(|d| {
+                        d.insert_temp(full_id, drawn.height());
+                    }),
+                    (false, Some(h)) => {
+                        ui.expand_to_include_rect(Rect::from_min_size(drawn.min, Vec2::new(0.0, h)))
+                    }
+                    (false, None) => {}
+                }
+            });
+        let palette = left.min_rect();
+        if (palette.height() - tall).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(id, palette.height()));
+            ui.ctx().request_repaint();
+        }
+        ui.advance_cursor_after_rect(palette);
+        self.sync_picture_preview();
+    }
+
+    pub(in crate::gui) fn held_grade(&self, of: &GradeOf, n: u32) -> Option<&Grade> {
+        (self.effects_page.graded.as_ref())
+            .filter(|h| h.of == *of && h.node == n)
+            .map(|h| &h.grade)
+    }
+
+    pub(in crate::gui) fn grade_unsent(&self) -> bool {
+        (self.effects_page.graded.as_ref()).is_some_and(|h| h.sent.is_none())
+    }
+
+    pub(in crate::gui) fn hold_grade(&mut self, of: &GradeOf, n: u32, grade: Grade) {
+        self.effects_page.graded = Some(Graded {
+            of: of.clone(),
+            node: n,
+            frame: self.grade_frame(of),
+            at: self.snap.timeline.position,
+            grade,
+            sent: None,
+        });
+    }
+
+    pub(in crate::gui) fn grade_frame(&self, of: &GradeOf) -> i64 {
+        let at = self.snap.timeline.position;
+        match of.clip() {
+            Some(id) => (self.project())
+                .and_then(|p| p.clip(id))
+                .map_or(at, |c| c.content_at(at)),
+            None => at,
+        }
+    }
+
+    pub(in crate::gui) fn color_clip(&self) -> Option<String> {
+        let p = self.project()?;
+        vidcut_core::ops::gallery::color_clip(p, self.snap.timeline.position)
+    }
+
+    pub(super) fn sizing_palette(&mut self, ui: &mut Ui) {
+        let id = self.color_clip();
+        let shown = (self.project()).zip(id.as_deref()).and_then(|(p, id)| {
+            let c = p.clip(id)?;
+            let s = c.picture.as_ref().and_then(|pic| pic.input_sizing.as_ref());
+            let at = c.content_at(self.snap.timeline.position) as f64;
+            let [w, h] = p.frame_size();
+            Some((s.map_or_else(Sizing::default, |s| s.at(at)), (w, h)))
+        });
+        let mut picked = None;
+        let mut reset = false;
+        ui.horizontal(|ui| {
+            ui.strong("Input Sizing");
+            ui.separator();
+            picked = palette_bar(ui, GradePalette::Sizing);
+            ui.separator();
+            if shown.is_some() {
+                reset = ui.button("Reset").clicked();
+            }
+        });
+        if let Some(p) = picked {
+            self.send("gui.page", json!({"page": Page::Color, "palette": p}));
+        }
+        let (Some(id), Some((values, size))) = (id, shown) else {
+            ui.label("No Clip at the Playhead");
+            return;
+        };
+        let at = self.snap.timeline.position;
+        if reset {
+            let params = json!({"clips": [id], "palette": GradePalette::Sizing, "at": at});
+            self.send("grade.clear", params);
+            return;
+        }
+        let mut change = crate::gui::input_sizing::body(ui, &values, size);
+        if !change.is_empty() {
+            change.insert("clip".into(), json!(id));
+            change.insert("at".into(), json!(at));
+            self.send("grade.sizing.set", Value::Object(change));
+        }
+    }
+
+    pub(super) fn camera_raw_palette(&mut self, ui: &mut Ui) {
+        let id = self.color_clip();
+        let shown = (self.project()).zip(id.as_deref()).and_then(|(p, id)| {
+            let c = p.clip(id)?;
+            let info = p
+                .media(&c.media)
+                .and_then(|m| m.info.video.as_ref())
+                .and_then(|v| v.raw.as_ref())?
+                .clone();
+            Some((p.settings.camera_raw.clone(), c.camera_raw.clone(), info))
+        });
+        let mut picked = None;
+        let mut reset = false;
+        let mut save_sidecar = false;
+        let mut reload_sidecar = false;
+        ui.horizontal(|ui| {
+            ui.strong("Camera Raw");
+            ui.separator();
+            picked = palette_bar(ui, GradePalette::CameraRaw);
+            ui.separator();
+            if let Some((_, clip_raw, info)) = &shown {
+                reset = ui
+                    .add_enabled(clip_raw.is_some(), egui::Button::new("Reset"))
+                    .clicked();
+                if info.format == vidcut_core::camera_raw::RawFormat::BlackmagicRaw {
+                    save_sidecar = ui.button("Update Sidecar").clicked();
+                    reload_sidecar = ui.button("Reload Sidecar").clicked();
+                }
+            }
+        });
+        if let Some(p) = picked {
+            self.send("gui.page", json!({"page": Page::Color, "palette": p}));
+        }
+        let Some(id) = id else {
+            ui.label("No Clip at the Playhead");
+            return;
+        };
+        let Some((project_raw, clip_raw, info)) = shown else {
+            ui.label("Not a Camera Raw Clip");
+            return;
+        };
+        if reset {
+            self.send("raw.reset", json!({ "clips": [id] }));
+            return;
+        }
+        if save_sidecar {
+            self.send("raw.sidecar", json!({ "clip": id, "action": "save" }));
+            return;
+        }
+        if reload_sidecar {
+            self.send("raw.sidecar", json!({ "clip": id, "action": "reload" }));
+            return;
+        }
+        let mut action = crate::gui::camera_raw::ClipRawAction::default();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            action = crate::gui::camera_raw::clip_controls(
+                ui,
+                "color-raw",
+                &project_raw,
+                clip_raw.as_ref(),
+                &info,
+                false,
+            );
+        });
+        if let Some(raw) = action.changed {
+            let mut params = serde_json::to_value(&raw).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = params.as_object_mut() {
+                obj.insert("clips".into(), json!([id]));
+            }
+            self.send("raw.set", params);
+        }
+    }
+
+    pub(super) fn palette(&mut self, ui: &mut Ui) -> bool {
+        if self.effects_page.palette == GradePalette::CameraRaw {
+            self.camera_raw_palette(ui);
+            return false;
+        }
+        if self.effects_page.palette == GradePalette::Sizing {
+            self.sizing_palette(ui);
+            return false;
+        }
+        let level = self.shown_level();
+        let choice = self.grade_choice();
+        let mut picked = None;
+        let Some((of, name, stored)) = self.grade_shown() else {
+            self.effects_page.graded = None;
+            ui.horizontal(|ui| {
+                ui.label(match level {
+                    GradeLevel::Timeline => "No Timeline",
+                    _ => "No Clip at the Playhead",
+                });
+                picked = grade_switch(ui, &choice);
+            });
+            if let Some(l) = picked {
+                self.switch_grade(l);
+            }
+            return false;
+        };
+        self.settle_grade(&of, &stored);
+        let node = self.current_grade_node(&stored);
+        let frame = self.grade_frame(&of);
+        if let Some(h) = &self.effects_page.graded
+            && (h.of != of
+                || Some(h.node) != node
+                || key_at(&stored, h.node, h.frame) != key_at(&stored, h.node, frame)
+                || h.sent
+                    .is_some_and(|t| h.grade == stored || t.elapsed() > LANDING))
+        {
+            self.effects_page.graded = None;
+        }
+        if self
+            .effects_page
+            .graded
+            .as_ref()
+            .is_some_and(|h| h.sent.is_some())
+        {
+            ui.ctx().request_repaint_after(LANDING);
+        }
+        let (grade, frame, at) = match &self.effects_page.graded {
+            Some(h) => (h.grade.clone(), h.frame, h.at),
+            None => (stored.clone(), frame, self.snap.timeline.position),
+        };
+        let Some((n, g)) = node.and_then(|n| Some((n, held(&grade, n, frame)?.clone()))) else {
+            let mixer = node.filter(|n| grade.node(*n).is_some_and(GradeNode::takes_keys));
+            if let Some(n) = mixer {
+                let stored_grade = (&stored, &grade);
+                self.key_mixer_palette(ui, (&of, &name, level), stored_grade, (n, frame, at));
+                return false;
+            }
+            let matte = node.filter(|n| grade.node(*n).is_some_and(|d| d.tool.matte().is_some()));
+            if let Some(n) = matte {
+                let stored_grade = (&stored, &grade);
+                self.matte_key_palette(ui, (&of, &name, level), stored_grade, (n, frame, at));
+                return false;
+            }
+            let what = node
+                .and_then(|n| stored.node(n))
+                .map_or("No Node Selected", |d| kind(&d.tool));
+            ui.horizontal(|ui| {
+                ui.strong(&name);
+                ui.separator();
+                ui.label(what);
+                picked = grade_switch(ui, &choice);
+            });
+            if let Some(l) = picked {
+                self.switch_grade(l);
+            }
+            return false;
+        };
+        let (palette, mode) = (self.effects_page.palette, self.effects_page.primaries);
+        let (mut palette_picked, mut mode_picked) = (None, None);
+        let mut changes: Vec<Change> = Vec::new();
+        let mut reset = false;
+        let mut auto = false;
+        let mut mask_menu = None;
+        let mut tracker_option = None;
+        let tracker_state = self.tracker_state(&grade, (&of, n, frame));
+        let marked =
+            (self.project()).is_some_and(|p| p.marks.mark_in.zip(p.marks.mark_out).is_some());
+        let strokes = !self.effects_page.mask.hide_strokes;
+        let chosen = self.mask_choice(&of, &grade, n).is_some();
+        ui.horizontal(|ui| {
+            ui.strong(name);
+            ui.label(format!("Node {n:02}"));
+            ui.separator();
+            palette_picked = palette_bar(ui, palette);
+            ui.separator();
+            if palette != GradePalette::Primaries {
+                if palette != GradePalette::Tracker {
+                    reset = ui.button("Reset").clicked();
+                }
+                if palette == GradePalette::MagicMask && of.clip().is_some() {
+                    let state = (marked, chosen, strokes);
+                    mask_menu = crate::gui::magic_mask::mask_menu(ui, (&grade, n), state);
+                }
+                if palette == GradePalette::Tracker && matches!(of, GradeOf::Clip(..)) {
+                    tracker_option = crate::gui::tracker_graph::tracker_options(ui, tracker_state);
+                }
+                picked = grade_switch(ui, &choice);
+                return;
+            }
+            for (m, text) in [
+                (PrimariesView::Wheels, "Wheels"),
+                (PrimariesView::Bars, "Bars"),
+                (PrimariesView::Log, "Log"),
+            ] {
+                if ui.selectable_label(mode == m, text).clicked() && mode != m {
+                    mode_picked = Some(m);
+                }
+            }
+            ui.separator();
+            if of.clip().is_some() {
+                auto = ui.button("A").on_hover_text("Auto Color").clicked();
+            }
+            reset = ui.button("Reset").clicked();
+            ui.separator();
+            let log = mode == PrimariesView::Log;
+            let c = &mut changes;
+            slider(ui, c, ("Temp", "temp"), g.temp, 10.0, (-4000.0, 4000.0));
+            slider(ui, c, ("Tint", "tint"), g.tint, 0.5, (-100.0, 100.0));
+            slider(
+                ui,
+                c,
+                ("Contrast", "contrast"),
+                g.contrast,
+                0.005,
+                (0.0, 2.0),
+            );
+            slider(ui, c, ("Pivot", "pivot"), g.pivot, 0.002, (0.0, 1.0));
+            slider(
+                ui,
+                c,
+                ("Midtone Detail", "midtone_detail"),
+                g.midtone_detail,
+                0.5,
+                (-100.0, 100.0),
+            );
+            if log {
+                let (low, high) = (g.low_range, g.high_range);
+                slider(
+                    ui,
+                    c,
+                    ("Low Range", "low_range"),
+                    low,
+                    0.002,
+                    (0.001, high - 0.001),
+                );
+                slider(
+                    ui,
+                    c,
+                    ("High Range", "high_range"),
+                    high,
+                    0.002,
+                    (low + 0.001, 0.999),
+                );
+            }
+            picked = grade_switch(ui, &choice);
+        });
+        if let Some(act) = mask_menu {
+            self.mask_menu_act((&of, &grade), n, act);
+        }
+        if let Some(act) = tracker_option {
+            self.tracker_option_act((&of, &grade), n, act);
+        }
+        let mut view = Map::new();
+        if let Some(p) = palette_picked {
+            view.insert("palette".into(), json!(p));
+        }
+        if let Some(m) = mode_picked {
+            view.insert("primaries".into(), json!(m));
+        }
+        if let Some((l, layer)) = picked {
+            view.insert("grade".into(), json!(l));
+            view.insert("layer".into(), json!(layer));
+        }
+        if !view.is_empty() {
+            view.insert("page".into(), json!(Page::Color));
+            self.send("gui.page", Value::Object(view));
+        }
+        let key_now = key_output_held(&grade, n, frame).unwrap_or_default();
+        let qualifier_now = qualifier_held(&grade, n, frame).unwrap_or_default();
+        let mut window_acts = Vec::new();
+        let mut curve_edit = None;
+        let mut curve_mode = None;
+        let point = match palette {
+            GradePalette::Key => {
+                let input = key_input_held(&grade, n, frame).unwrap_or_default();
+                key_input(ui, &mut changes, input);
+                ui.separator();
+                key_output(ui, &mut changes, ("Key Output", key_now));
+                ui.separator();
+                qualifier_key(ui, &mut changes, qualifier_now);
+                None
+            }
+            GradePalette::Qualifier => {
+                qualifier_body(
+                    ui,
+                    &mut changes,
+                    qualifier_now,
+                    (
+                        &mut self.effects_page.qualifier_op,
+                        &mut self.effects_page.show_3d_paths,
+                    ),
+                );
+                None
+            }
+            GradePalette::Window => {
+                window_acts = self.window_body(ui, &grade, (&of, n, frame));
+                None
+            }
+            GradePalette::MagicMask => {
+                self.magic_mask_body(ui, &grade, (&of, n, frame));
+                None
+            }
+            GradePalette::Tracker => {
+                self.tracker_body(ui, &grade, (&of, n, frame));
+                None
+            }
+            GradePalette::Curves => {
+                let shown = self.effects_page.curve_mode;
+                curve_mode = grade_curves::modes(ui, shown);
+                ui.add_space(4.0);
+                match shown.hsl() {
+                    Some(c) => {
+                        if let Some(points) = grade_curves::hsl(ui, c, g.hsl(c)) {
+                            changes.push(Change {
+                                field: c.field(),
+                                value: ChangeValue::Points(points),
+                            });
+                        }
+                    }
+                    None => {
+                        let edit = self.effects_page.curve;
+                        let out = grade_curves::custom(ui, (&g.curves, g.curve_intensity), edit);
+                        if let Some(c) = out.curves {
+                            changes.push(Change {
+                                field: "curves",
+                                value: ChangeValue::Curves(c),
+                            });
+                        }
+                        if let Some(v) = out.intensity {
+                            changes.push(Change {
+                                field: "curve_intensity",
+                                value: ChangeValue::Intensity(v),
+                            });
+                        }
+                        curve_edit = out.edit;
+                    }
+                }
+                if reset {
+                    reset = false;
+                    changes.extend(curves_reset(shown));
+                }
+                None
+            }
+            GradePalette::Primaries | GradePalette::Sizing | GradePalette::CameraRaw => {
+                primaries_body(ui, (&g, mode), &mut changes)
+            }
+        };
+        if let Some(e) = curve_edit {
+            self.send("gui.page", json!({"page": Page::Color, "curve": e}));
+        }
+        if let Some(m) = curve_mode {
+            self.send("gui.page", json!({"page": Page::Color, "curve_mode": m}));
+        }
+        let target = named(&of);
+        let locked = grade.node(n).is_some_and(|d| d.locked);
+        if locked {
+            changes.clear();
+            window_acts.retain(|a| matches!(a, WindowAct::Pick(_) | WindowAct::Copy));
+        }
+        for act in window_acts {
+            self.window_act(&of, &grade, (n, frame, at), act);
+        }
+        if reset && !locked {
+            self.effects_page.graded = None;
+            self.effects_page.window_name = None;
+            let node = ("node".to_string(), json!(n));
+            let at = ("at".to_string(), json!(self.snap.timeline.position));
+            let part = ("palette".to_string(), json!(palette));
+            let mut params = target;
+            params.extend([node, at, part]);
+            self.send("grade.clear", Value::Object(params));
+            return palette == GradePalette::Primaries;
+        }
+        if auto && !locked {
+            self.effects_page.graded = None;
+            self.auto_color(&of, n);
+            return true;
+        }
+        if !changes.is_empty() {
+            self.clear_preview_memory();
+            let (quals, changes): (Vec<Change>, Vec<Change>) = changes
+                .into_iter()
+                .partition(|c| c.field.starts_with("qualifier_"));
+            let (inputs, changes): (Vec<Change>, Vec<Change>) = changes
+                .into_iter()
+                .partition(|c| c.field.starts_with("key_input_"));
+            let (keys, values): (Vec<Change>, Vec<Change>) = changes
+                .into_iter()
+                .partition(|c| c.field.starts_with("key_"));
+            let c = values
+                .into_iter()
+                .fold(g, |g, c| changed_corrector(g, c.field, c.value));
+            let mut next = with_corrector(&grade, n, frame, c);
+            if let Some(d) = next.node_mut(n) {
+                d.change_key_output_at(frame, |k| keys.iter().fold(k, keyed));
+                d.change_key_input_at(frame, |i| inputs.iter().fold(i, key_inputted));
+                d.change_qualifier_at(frame, |q| quals.iter().fold(q, qualified));
+            }
+            self.effects_page.graded = Some(Graded {
+                of: of.clone(),
+                node: n,
+                frame,
+                at,
+                grade: next,
+                sent: None,
+            });
+        }
+        let down = ui.input(|i| i.pointer.any_down());
+        let ready = match &mut self.effects_page.graded {
+            Some(h) if h.sent.is_none() && !down => {
+                h.sent = Some(Instant::now());
+                ui.ctx().request_repaint_after(LANDING);
+                let mut params = match (held(&stored, n, frame), held(&h.grade, n, frame)) {
+                    (Some(a), Some(b)) => differences(a, b),
+                    _ => Map::new(),
+                };
+                let keys = (
+                    key_output_held(&stored, n, frame),
+                    key_output_held(&h.grade, n, frame),
+                );
+                if let (Some(a), Some(b)) = keys {
+                    params.extend(key_changes(a, b));
+                }
+                let inputs = (
+                    key_input_held(&stored, n, frame),
+                    key_input_held(&h.grade, n, frame),
+                );
+                if let (Some(a), Some(b)) = inputs {
+                    params.extend(key_input_changes(a, b));
+                }
+                let quals = (
+                    qualifier_held(&stored, n, frame),
+                    qualifier_held(&h.grade, n, frame),
+                );
+                if let (Some(a), Some(b)) = quals {
+                    params.extend(qualifier_changes(&a, &b));
+                }
+                Some((params, window_sets((&stored, &h.grade), n, frame)))
+            }
+            _ => None,
+        };
+        match ready {
+            Some((params, sets)) if params.is_empty() && sets.is_empty() => {
+                self.effects_page.graded = None;
+            }
+            Some((mut params, sets)) => {
+                let clip = window_target(&of);
+                let frame_mode =
+                    self.effects_page.tracker.frame_mode && !matches!(of, GradeOf::Group(..));
+                for (i, set, by) in sets {
+                    let split = match frame_mode {
+                        true => frame_split(set, (&stored, n, i, frame), &by),
+                        false => vec![(set, false)],
+                    };
+                    for (mut set, framed) in split {
+                        set.extend(clip.clone());
+                        set.insert("node".into(), json!(n));
+                        set.insert("window".into(), json!(i));
+                        set.insert("at".into(), json!(at));
+                        if framed {
+                            set.insert("frame_mode".into(), json!(true));
+                        }
+                        self.send("grade.window.set", Value::Object(set));
+                    }
+                }
+                if !params.is_empty() {
+                    params.extend(target);
+                    params.insert("node".into(), json!(n));
+                    params.insert("at".into(), json!(at));
+                    self.send("grade.set", Value::Object(params));
+                }
+            }
+            None => {}
+        }
+        if let Some(point) = point.filter(|_| !locked) {
+            self.printer_point(point);
+        }
+        palette == GradePalette::Primaries
+    }
+
+    pub(super) fn key_mixer_palette(
+        &mut self,
+        ui: &mut Ui,
+        (of, name, level): (&GradeOf, &str, GradeLevel),
+        (stored, grade): (&Grade, &Grade),
+        (n, frame, at): (u32, i64, i64),
+    ) {
+        let choice = GradeChoice {
+            level,
+            ..self.grade_choice()
+        };
+        let Some(d) = grade.node(n) else {
+            return;
+        };
+        let mix = d.mix_changed_at(frame);
+        let key = d.key_output_changed_at(frame).unwrap_or_default();
+        let (mut picked, mut reset) = (None, false);
+        ui.horizontal(|ui| {
+            ui.strong(name);
+            ui.separator();
+            ui.label(kind(&d.tool));
+            ui.separator();
+            reset = ui.button("Reset").clicked();
+            picked = grade_switch(ui, &choice);
+        });
+        if let Some(l) = picked {
+            self.switch_grade(l);
+        }
+        let mut mixes: Vec<(usize, Change)> = Vec::new();
+        let linked = (mix.iter().copied().enumerate()).filter(|(i, _)| d.inputs[*i].is_some());
+        for (i, m) in linked {
+            let mut changes = Vec::new();
+            key_mix_row(ui, &mut changes, (i, m));
+            mixes.extend(changes.into_iter().map(|c| (i, c)));
+        }
+        ui.separator();
+        let mut keys = Vec::new();
+        key_output(ui, &mut keys, ("Output", key));
+        if d.locked {
+            return;
+        }
+        if reset {
+            self.effects_page.graded = None;
+            let mut params = named(of);
+            let node = ("node".to_string(), json!(n));
+            let at = ("at".to_string(), json!(self.snap.timeline.position));
+            let part = ("palette".to_string(), json!(GradePalette::Key));
+            params.extend([node, at, part]);
+            self.send("grade.clear", Value::Object(params));
+            return;
+        }
+        if !mixes.is_empty() || !keys.is_empty() {
+            let mut next = grade.clone();
+            if let Some(d) = next.node_mut(n) {
+                d.change_key_output_at(frame, |k| keys.iter().fold(k, keyed));
+                for (i, c) in &mixes {
+                    d.change_mix_at(frame, *i, |m| mixed(m, c));
+                }
+            }
+            self.effects_page.graded = Some(Graded {
+                of: of.clone(),
+                node: n,
+                frame,
+                at,
+                grade: next,
+                sent: None,
+            });
+        }
+        let down = ui.input(|i| i.pointer.any_down());
+        let ready = match &mut self.effects_page.graded {
+            Some(h) if h.sent.is_none() && !down => {
+                h.sent = Some(Instant::now());
+                ui.ctx().request_repaint_after(LANDING);
+                Some(mixer_sets((stored, &h.grade), n, frame))
+            }
+            _ => None,
+        };
+        match ready {
+            Some(sets) if sets.is_empty() => self.effects_page.graded = None,
+            Some(sets) => {
+                let target = named(of);
+                let commands = (sets.into_iter())
+                    .map(|mut set| {
+                        set.extend(target.clone());
+                        set.insert("node".into(), json!(n));
+                        set.insert("at".into(), json!(at));
+                        command("grade.set", Value::Object(set))
+                    })
+                    .collect();
+                self.send_all(commands, "Key Mixer");
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn matte_key_palette(
+        &mut self,
+        ui: &mut Ui,
+        (of, name, level): (&GradeOf, &str, GradeLevel),
+        (stored, grade): (&Grade, &Grade),
+        (n, frame, at): (u32, i64, i64),
+    ) {
+        let choice = GradeChoice {
+            level,
+            ..self.grade_choice()
+        };
+        let Some(d) = grade.node(n) else {
+            return;
+        };
+        let Some(m) = d.tool.matte().cloned() else {
+            return;
+        };
+        let locked = d.locked;
+        if let Some(id) = of.clip() {
+            let target_of = ShotsOf::Clip(id.to_string());
+            let pixels = (MATTE_SHOT.y * ui.ctx().pixels_per_point()).ceil() as u32;
+            let height = pixels.next_multiple_of(SHOT_STEP);
+            let keep = self
+                .shots_want
+                .as_ref()
+                .filter(|w| w.of == target_of)
+                .map_or(height, |w| w.height.max(height));
+            let playing = self.snap.timeline.playing;
+            self.shots_want = Some(ShotsWanted {
+                of: target_of,
+                height: keep,
+                refresh: !(self.snap.disable_thumbnail_refresh && playing),
+            });
+        }
+        let (mut picked, mut reset) = (None, false);
+        ui.horizontal(|ui| {
+            ui.strong(name);
+            ui.separator();
+            ui.label(kind(&d.tool));
+            ui.separator();
+            reset = ui
+                .add_enabled(!locked, egui::Button::new("Reset"))
+                .clicked();
+            picked = grade_switch(ui, &choice);
+        });
+        if let Some(l) = picked {
+            self.switch_grade(l);
+        }
+        let shot = shot_of(&self.node_shots, grade, n, self.shot_place(of));
+        let mut instant = Map::new();
+        let mut tr = m.transform;
+        let mut tr_changed = false;
+        let (lo, hi) = MatteTransform::SCALE;
+        let (reach, turns) = (MatteTransform::REACH, Picture::TURNS);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(MATTE_SHOT, Sense::hover());
+            let painter = ui.painter();
+            painter.rect_filled(
+                rect,
+                egui::CornerRadius::same(2),
+                theme::colors().panel_dark,
+            );
+            if let Some((texture, uv, pixels)) = shot.picture {
+                let scale = (rect.width() / pixels.x).min(rect.height() / pixels.y);
+                let shown = Rect::from_center_size(rect.center(), pixels * scale);
+                painter.image(texture, shown, uv, Color32::WHITE);
+            }
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.add_enabled_ui(!locked, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut lock = m.lock;
+                        if ui.checkbox(&mut lock, "Lock Matte").clicked() {
+                            instant.insert("matte_lock".into(), json!(lock));
+                        }
+                        ui.separator();
+                        ui.label("Offset");
+                        let id = ui.scope_id().with(("matte_offset", of, n));
+                        let mut offset = ui
+                            .data(|d| d.get_temp::<i64>(id))
+                            .unwrap_or(m.timing.offset);
+                        let r = ui.add(DragValue::new(&mut offset).speed(0.25));
+                        if r.dragged() {
+                            ui.data_mut(|d| d.insert_temp(id, offset));
+                        }
+                        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                            ui.data_mut(|d| d.remove::<i64>(id));
+                            if offset != m.timing.offset {
+                                instant.insert("matte_offset".into(), json!(offset));
+                            }
+                        }
+                        let mut loop_matte = m.timing.loop_matte;
+                        if ui.checkbox(&mut loop_matte, "Loop").clicked() {
+                            instant.insert("matte_loop".into(), json!(loop_matte));
+                        }
+                        let mut freeze = m.timing.freeze;
+                        if ui.checkbox(&mut freeze, "Freeze").clicked() {
+                            instant.insert("matte_freeze".into(), json!(freeze));
+                        }
+                    });
+                });
+                ui.separator();
+                ui.add_enabled_ui(!m.lock && !locked, |ui| {
+                    egui::Grid::new(("matte_transform", of, n))
+                        .num_columns(4)
+                        .show(ui, |ui| {
+                            let mut field =
+                                |ui: &mut Ui,
+                                 label: &str,
+                                 v: &mut f64,
+                                 (a, b, speed): (f64, f64, f64),
+                                 decimals: usize| {
+                                    ui.label(label);
+                                    let before = *v;
+                                    let r = ui.add(
+                                        DragValue::new(v)
+                                            .range(a..=b)
+                                            .speed(speed)
+                                            .fixed_decimals(decimals),
+                                    );
+                                    if r.changed() && *v != before {
+                                        tr_changed = true;
+                                    }
+                                };
+                            field(ui, "Pan", &mut tr.pan, (-reach, reach, 4.0), 2);
+                            field(ui, "Tilt", &mut tr.tilt, (-reach, reach, 4.0), 2);
+                            ui.end_row();
+                            field(ui, "Zoom", &mut tr.zoom, (lo, hi, 0.005), 3);
+                            field(ui, "Rotate", &mut tr.rotate, (-turns, turns, 0.1), 2);
+                            ui.end_row();
+                            field(ui, "Width", &mut tr.width, (lo, hi, 0.005), 3);
+                            field(ui, "Height", &mut tr.height, (lo, hi, 0.005), 3);
+                            ui.end_row();
+                        });
+                    ui.horizontal(|ui| {
+                        ui.label("Flip");
+                        if ui
+                            .selectable_label(tr.flip_horizontal, "Horizontal")
+                            .clicked()
+                        {
+                            instant
+                                .insert("matte_flip_horizontal".into(), json!(!tr.flip_horizontal));
+                        }
+                        if ui.selectable_label(tr.flip_vertical, "Vertical").clicked() {
+                            instant.insert("matte_flip_vertical".into(), json!(!tr.flip_vertical));
+                        }
+                    });
+                });
+            });
+        });
+        if locked {
+            return;
+        }
+        if reset {
+            self.effects_page.graded = None;
+            let mut params = named(of);
+            params.insert("node".into(), json!(n));
+            params.insert("palette".into(), json!(GradePalette::Key));
+            self.send("grade.clear", Value::Object(params));
+            return;
+        }
+        if !instant.is_empty() {
+            self.effects_page.graded = None;
+            instant.extend(named(of));
+            instant.insert("node".into(), json!(n));
+            self.send("grade.set", Value::Object(instant));
+            return;
+        }
+        if tr_changed {
+            let mut next = grade.clone();
+            if let Some(GradeTool::Matte(matte)) = next.node_mut(n).map(|d| &mut d.tool) {
+                matte.transform = tr;
+            }
+            self.effects_page.graded = Some(Graded {
+                of: of.clone(),
+                node: n,
+                frame,
+                at,
+                grade: next,
+                sent: None,
+            });
+        }
+        let down = ui.input(|i| i.pointer.any_down());
+        let ready = match &mut self.effects_page.graded {
+            Some(h) if h.sent.is_none() && !down => {
+                h.sent = Some(Instant::now());
+                ui.ctx().request_repaint_after(LANDING);
+                let old = stored.node(n).and_then(|d| d.tool.matte());
+                let new = h.grade.node(n).and_then(|d| d.tool.matte());
+                old.zip(new).map(|(a, b)| matte_transform_changes(a, b))
+            }
+            _ => None,
+        };
+        match ready {
+            Some(params) if params.is_empty() => self.effects_page.graded = None,
+            Some(mut params) => {
+                params.extend(named(of));
+                params.insert("node".into(), json!(n));
+                self.send("grade.set", Value::Object(params));
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn window_body(
+        &mut self,
+        ui: &mut Ui,
+        grade: &Grade,
+        (of, n, frame): (&GradeOf, u32, i64),
+    ) -> Vec<WindowAct> {
+        let node = grade.node(n);
+        let windows = node.map_or_else(Vec::new, |d| d.windows_changed_at(frame));
+        let windows = windows.as_slice();
+        let locked = node.is_some_and(|d| d.locked);
+        let current = self
+            .effects_page
+            .window
+            .min(windows.len().saturating_sub(1));
+        let size = self.project().map_or([0.0; 2], Project::frame_size);
+        let usual = (windows.get(current)).map(|w| GradeWindow::new(w.shape.kind(), size));
+        let shown = (windows, current, usual.as_ref());
+        let mut editing = (self.effects_page.window_name.take())
+            .filter(|e| e.of == *of && e.node == n && e.index < windows.len() && !locked)
+            .map(|e| (e.index, e.text));
+        let copied = self.snap.window_clipboard;
+        let paths = self
+            .project()
+            .map(vidcut_core::ops::motion::available_paths)
+            .unwrap_or_default();
+        let acts = grade_windows::window_palette(ui, shown, (&mut editing, locked), copied, &paths);
+        self.effects_page.window_name = editing.map(|(index, text)| WindowName {
+            of: of.clone(),
+            node: n,
+            index,
+            text,
+        });
+        acts
+    }
+
+    pub(super) fn window_act(
+        &mut self,
+        of: &GradeOf,
+        grade: &Grade,
+        (n, frame, at): (u32, i64, i64),
+        act: WindowAct,
+    ) {
+        let windows = (grade.node(n)).map_or_else(Vec::new, |d| d.windows_changed_at(frame));
+        let current = self
+            .effects_page
+            .window
+            .min(windows.len().saturating_sub(1));
+        let target = window_target(of);
+        let send = |this: &mut Self, method: &str, mut params: Map<String, Value>| {
+            this.effects_page.graded = None;
+            params.extend(target.clone());
+            params.insert("node".into(), json!(n));
+            this.send(method, Value::Object(params));
+        };
+        let set = |i: usize, name: &str, v: Value| {
+            Map::from_iter([("window".to_string(), json!(i)), (name.to_string(), v)])
+        };
+        if !matches!(act, WindowAct::Pick(_) | WindowAct::Rename(..)) {
+            self.effects_page.window_name = None;
+        }
+        match act {
+            WindowAct::Add(kind) => {
+                self.effects_page.window = windows.len();
+                let params = Map::from_iter([("shape".to_string(), json!(kind))]);
+                send(self, "grade.window.add", params);
+            }
+            WindowAct::Delete => match windows.get(current) {
+                Some(_) if current < WindowKind::ALL.len() => {
+                    self.say("This window can't be deleted. Turn it off instead.");
+                }
+                Some(w) => {
+                    self.effects_page.window = grade_windows::first_of(w.shape.kind());
+                    let params = Map::from_iter([("window".to_string(), json!(current))]);
+                    send(self, "grade.window.remove", params);
+                }
+                None => {}
+            },
+            WindowAct::Pick(i) => self.effects_page.window = i,
+            WindowAct::Toggle(i) => {
+                self.effects_page.window = i;
+                if let Some(w) = windows.get(i) {
+                    send(self, "grade.window.set", set(i, "on", json!(!w.on)));
+                }
+            }
+            WindowAct::Invert(i, v) => send(self, "grade.window.set", set(i, "invert", json!(v))),
+            WindowAct::Mask(i, v) => send(self, "grade.window.set", set(i, "mask", json!(v))),
+            WindowAct::Rename(i, name) => {
+                send(self, "grade.window.set", set(i, "name", json!(name)));
+            }
+            WindowAct::ResetWindow => {
+                let size = self.project().map_or([0.0; 2], Project::frame_size);
+                if let Some(w) = windows.get(current) {
+                    let usual = grade_windows::reset(w, size);
+                    let mut params = grade_windows::window_changes(w, &usual);
+                    if !params.is_empty() {
+                        params.insert("window".into(), json!(current));
+                        send(self, "grade.window.set", params);
+                    }
+                }
+            }
+            WindowAct::Copy => {
+                let mut params = target.clone();
+                params.insert("node".into(), json!(n));
+                params.insert("window".into(), json!(current));
+                self.send("grade.window.copy", Value::Object(params));
+            }
+            WindowAct::Paste(append) => {
+                let copied = self.snap.window_clipboard;
+                let onto = windows.get(current).map(|w| w.shape.kind());
+                if append || onto != copied {
+                    self.effects_page.window = windows.len();
+                }
+                let params = match append {
+                    true => Map::from_iter([("append".to_string(), json!(true))]),
+                    false => Map::from_iter([("window".to_string(), json!(current))]),
+                };
+                send(self, "grade.window.paste", params);
+            }
+            WindowAct::Convert => {
+                self.effects_page.window = match current < WindowKind::ALL.len() {
+                    true => windows.len(),
+                    false => windows.len() - 1,
+                };
+                let params = Map::from_iter([("window".to_string(), json!(current))]);
+                send(self, "grade.window.convert", params);
+            }
+            WindowAct::Value(i, f, v) => {
+                let mut next = grade.clone();
+                if let Some(d) = next.node_mut(n) {
+                    d.change_window_at(frame, i, |w| grade_windows::with_value(w, f, v));
+                }
+                self.effects_page.graded = Some(Graded {
+                    of: of.clone(),
+                    node: n,
+                    frame,
+                    at,
+                    grade: next,
+                    sent: None,
+                });
+            }
+            WindowAct::Follow(i, f) => {
+                let val = f
+                    .as_ref()
+                    .map_or(Value::Null, crate::gui::placing::follow_json);
+                send(self, "grade.window.set", set(i, "follow", val));
+            }
+        }
+    }
+
+    pub(super) fn printer_point(&mut self, point: (PrinterColor, f64)) {
+        let Some((of, _, g)) = self.grade_shown() else {
+            return;
+        };
+        self.settle_grade(&of, &g);
+        let Some(n) = self
+            .current_grade_node(&g)
+            .filter(|n| g.corrector(*n).is_some())
+        else {
+            return;
+        };
+        let frame = self.grade_frame(&of);
+        if let Some(h) = &mut self.effects_page.graded
+            && h.of == of
+            && h.node == n
+            && key_at(&g, n, h.frame) == key_at(&g, n, frame)
+            && let Some(c) = held(&h.grade, n, h.frame)
+        {
+            let lights = crate::preferences::load()
+                .map(|p| p.color)
+                .unwrap_or_default();
+            let mut c = c.clone();
+            c.offset = printed(c.offset, point, &lights);
+            h.grade = with_corrector(&h.grade, n, h.frame, c);
+        }
+        let mut params = named(&of);
+        params.insert("node".into(), json!(n));
+        params.insert("at".into(), json!(self.snap.timeline.position));
+        params.insert("color".into(), json!(point.0));
+        params.insert("points".into(), json!(point.1));
+        self.send("grade.printer", Value::Object(params));
+    }
+
+    pub(super) fn memories_menu(&mut self, ui: &mut Ui) {
+        let held: Vec<char> = (self.project())
+            .map(|p| p.memories.iter().map(|m| m.slot).collect())
+            .unwrap_or_default();
+        for (action, slot) in LOAD_MEMORY_KEYS {
+            let key = self.snap.bindings.first(action).unwrap_or_default();
+            let button = egui::Button::new(format!("Load Memory {slot}")).shortcut_text(key);
+            if ui.add_enabled(held.contains(&slot), button).clicked() {
+                self.load_memory(slot);
+                ui.close();
+            }
+        }
+        ui.separator();
+        for (action, slot) in MEMORY_KEYS {
+            let key = self.snap.bindings.first(action).unwrap_or_default();
+            let button = egui::Button::new(format!("Save Memory {slot}")).shortcut_text(key);
+            if ui.add(button).clicked() {
+                self.save_memory(slot);
+                ui.close();
+            }
+        }
+        ui.separator();
+        let key = self
+            .snap
+            .bindings
+            .first(Action::PreviewMemory)
+            .unwrap_or_default();
+        let mut previewing = self.gallery.preview_memory.is_some();
+        let button = egui::Button::selectable(previewing, "Preview Memory").shortcut_text(key);
+        if ui.add(button).clicked() {
+            previewing = !previewing;
+            self.set_preview_memory(previewing);
+            ui.close();
+        }
+    }
+
+    pub(in crate::gui) fn color_menu(&mut self, ui: &mut Ui) {
+        let page = self.effects_page.page == Page::Color && self.project().is_some();
+        let key = self
+            .snap
+            .bindings
+            .first(Action::AutoColor)
+            .unwrap_or_default();
+        let auto = egui::Button::new("Auto Color").shortcut_text(key);
+        if ui.add_enabled(page, auto).clicked() {
+            self.grade_keys_struck(&[Action::AutoColor]);
+            ui.close();
+        }
+        let key = (self.snap.bindings.first(Action::GrabStill)).unwrap_or_default();
+        let grab = egui::Button::new("Grab Still").shortcut_text(key);
+        if ui.add_enabled(page, grab).clicked() {
+            self.grab_still();
+            ui.close();
+        }
+        ui.add_enabled_ui(page, |ui| {
+            ui.menu_button("Memories", |ui| self.memories_menu(ui));
+            ui.menu_button("Grade Version", |ui| self.grade_version_menu(ui));
+            ui.menu_button("Tracker", |ui| self.tracker_menu(ui));
+        });
+        ui.separator();
+        for (action, text) in [
+            (
+                Action::ApplyGradeOneClipPrior,
+                "Apply Grade From One Clip Prior",
+            ),
+            (
+                Action::ApplyGradeTwoClipsPrior,
+                "Apply Grade From Two Clips Prior",
+            ),
+        ] {
+            let key = self.snap.bindings.first(action).unwrap_or_default();
+            let button = egui::Button::new(text).shortcut_text(key);
+            if ui.add_enabled(page, button).clicked() {
+                self.grade_keys_struck(&[action]);
+                ui.close();
+            }
+        }
+        ui.separator();
+        for (menu, size) in [
+            ("Full Printer Light", 1.0),
+            ("Half Printer Light", 0.5),
+            ("Quarter Printer Light", 0.25),
+        ] {
+            ui.add_enabled_ui(page, |ui| {
+                ui.menu_button(menu, |ui| {
+                    for color in PRINTER_COLORS {
+                        for points in [size, -size] {
+                            if ui.button(printer_label(color, points)).clicked() {
+                                self.printer_point((color, points));
+                                ui.close();
+                            }
+                        }
+                    }
+                });
+            });
+        }
+        ui.separator();
+        ui.add_enabled_ui(page, |ui| {
+            ui.menu_button("Nodes", |ui| self.nodes_menu(ui));
+        });
+        ui.separator();
+        let ripple = self.ripple_params().filter(|_| page);
+        let button = egui::Button::new("Ripple Node Changes to Selected Clips");
+        if ui.add_enabled(ripple.is_some(), button).clicked() {
+            if let Some(params) = ripple {
+                self.send("grade.ripple", params);
+                self.effects_page.ripple_base = None;
+            }
+            ui.close();
+        }
+        let ripple_group = self.ripple_group_params().filter(|_| page);
+        let button = egui::Button::new("Ripple Node Changes to Current Group");
+        if ui.add_enabled(ripple_group.is_some(), button).clicked() {
+            if let Some(params) = ripple_group {
+                self.send("grade.ripple", params);
+                self.effects_page.ripple_base = None;
+            }
+            ui.close();
+        }
+        let append = self.append_node_params().filter(|_| page);
+        let button = egui::Button::new("Append Node to Selected Clips");
+        if ui.add_enabled(append.is_some(), button).clicked() {
+            if let Some(params) = append {
+                self.send("grade.append_node", params);
+            }
+            ui.close();
+        }
+        if !page {
+            crate::gui::dialog::why(ui, "open the Color page");
+        }
+    }
+
+    pub(super) fn nodes_menu(&mut self, ui: &mut Ui) {
+        let shown = self.grade_shown().map(|(of, _, g)| (of, g));
+        if let Some((of, g)) = &shown {
+            self.settle_grade(of, g);
+        }
+        let g = shown.as_ref().map(|(_, g)| g);
+        let n = g.and_then(|g| self.current_grade_node(g));
+        let current = g.zip(n).and_then(|(g, n)| g.node(n));
+        let corrector = current.filter(|d| !d.tool.is_mixer());
+        let serial = current.filter(|d| !d.tool.is_mixer() || d.tool.compound().is_some());
+        let can = |item: NodesItem| match item {
+            NodesItem::Key(Action::PreviousNode | Action::NextNode) => {
+                g.is_some_and(|g| correctors(g).next().is_some())
+            }
+            NodesItem::Key(Action::AppendNode) => g.is_some(),
+            NodesItem::Key(
+                Action::AddSerialNode
+                | Action::AddNodeBefore
+                | Action::AddCircleNode
+                | Action::AddLinearNode
+                | Action::AddPolygonNode
+                | Action::AddCurveNode,
+            ) => current.is_some_and(|d| !d.takes_keys()),
+            NodesItem::Key(Action::AddParallelNode | Action::AddLayerNode) => corrector.is_some(),
+            NodesItem::Act(NodeAct::Add(_)) => corrector.is_some(),
+            NodesItem::Key(Action::SwitchAllNodes) => g.is_some_and(|g| !g.nodes.is_empty()),
+            NodesItem::Key(Action::ExtractNode) => {
+                serial.is_some_and(|d| d.inputs.iter().any(Option::is_some))
+            }
+            NodesItem::Act(NodeAct::Label) => serial.is_some(),
+            NodesItem::Key(_) | NodesItem::Act(_) => current.is_some(),
+        };
+        let mut picked = None;
+        let mut layer_to = None;
+        for (i, group) in NODES_MENU.iter().enumerate() {
+            if i > 0 {
+                ui.separator();
+            } else {
+                layer_to = layer_menu(ui, &self.grade_choice());
+            }
+            for &(text, item) in *group {
+                let key = match item {
+                    NodesItem::Key(a) => self.snap.bindings.first(a).unwrap_or_default(),
+                    NodesItem::Act(_) => String::new(),
+                };
+                let button = egui::Button::new(text).shortcut_text(key);
+                if ui.add_enabled(can(item), button).clicked() {
+                    picked = Some(item);
+                    ui.close();
+                }
+            }
+        }
+        if let Some(to) = layer_to {
+            self.switch_grade(to);
+        }
+        match (picked, shown, n) {
+            (Some(NodesItem::Key(a)), _, _) => self.grade_keys_struck(&[a]),
+            (Some(NodesItem::Act(act)), Some((of, g)), Some(n)) => {
+                self.grade_node_act(&of, &g, (act, n));
+            }
+            _ => {}
+        }
+    }
+}
