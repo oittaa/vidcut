@@ -197,11 +197,14 @@ The plan:
 
 - `Container::image_sequence` is true for TIFF and OpenEXR.
 - A packet of FFmpeg's `tiff` encoder is one whole file.
+  - For deflate TIFF, FFmpeg writes raw strips (`compression_algo` `raw`) because FFmpeg ignores zlib levels ([gotchas](../gotchas.md#ffmpeg-encoding-and-muxing)).
+  - `tiff::Writer` compresses those strips with `flate2` at `compression_level` (or `TIFF_ZIP_LEVEL`) and writes a Deflate TIFF.
 - An OpenEXR does not use FFmpeg's encoder ([gotchas](../gotchas.md#ffmpeg-encoding-and-muxing)):
   - FFmpeg's `rawvideo` encoder gives the float planes of each frame. Thus the choice of encoder, the stream and the report stay as for other formats. The report names `rawvideo`.
   - `openexr::Writer` writes each file with the `exr` crate, in scan lines from the top down.
   - `openexr::chosen` gives the half or float samples and the compression from the profile.
-  - DWAA and DWAB take `compression_level`, or `DWA_LEVEL`. ZIP and ZIP1 have the fixed level 4 of the crate, which is Resolve's default.
+  - DWAA and DWAB take `compression_level`, or `DWA_LEVEL`.
+  - ZIP1 and ZIP16 use `openexr::zip_level` (`EXR_ZIP_LEVEL` for unset or 0) and write scanline chunks with `flate2` through `exr::block::write`.
   - A half sample is the nearest half float to the 32-bit value.
   - Each channel has `quantize_linearly` off, as OpenEXR's channels have by default.
 - `FrameFiles` writes the packets to a temporary folder beside the output, and `Writer::end` moves them to their names. Thus a cancelled export leaves no frames and keeps the old ones.
