@@ -1619,5 +1619,8 @@ pub(super) fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
     if !p.compound_path.is_empty() {
         v["compound_path"] = json!(ops::compound::breadcrumbs(p));
     }
+    if let Some(r) = p.offline_ref() {
+        v["offline_ref"] = json!(r);
+    }
     v
 }

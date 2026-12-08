@@ -171,6 +171,28 @@ pub enum GuiChange {
         reset: bool,
     },
     StackedTimelines(StackedTimelinesChange),
+    OfflineRef {
+        compare: Option<vidcut_core::request::OfflineCompare>,
+        position: Option<f64>,
+        invert: Option<bool>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct OfflineRefState {
+    pub compare: vidcut_core::request::OfflineCompare,
+    pub position: f64,
+    pub invert: bool,
+}
+
+impl Default for OfflineRefState {
+    fn default() -> Self {
+        Self {
+            compare: vidcut_core::request::OfflineCompare::Off,
+            position: 0.5,
+            invert: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -287,6 +309,8 @@ pub struct TimelineState {
     pub selection_follows_playhead: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
+    pub scrollbar_mode: vidcut_core::request::ScrollbarMode,
+    pub offline_compare: vidcut_core::request::OfflineCompare,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
@@ -364,6 +388,7 @@ pub struct GuiState {
     pub elastic_view: Option<String>,
     pub keyframes: KeyframesState,
     pub stacked_timelines: StackedTimelinesState,
+    pub offline_ref: OfflineRefState,
 }
 
 pub type GuiDone = Box<dyn FnOnce(std::result::Result<GuiState, String>) + Send>;

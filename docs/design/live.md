@@ -407,6 +407,10 @@ The bar and the Jobs button:
 - `audio_track_view` draws the Audio Track mode of the Source Viewer. `EditPage::audio_track` holds the mode, and `EditPage::audio_zoom` holds the zoom.
   - The mode is not a `ViewerMode`. The player keeps the source mode, and only the drawing changes. Why: the mode shows the sound of the same open clip.
   - The waveforms come from `Snapshot::waveforms`, as on the timeline.
+- `offline_view` draws the Offline mode of the Source Viewer. `EditPage::offline` holds the mode, and `OfflineRefUi` holds the comparison state (`OfflineCompare`).
+  - It decodes the timeline's linked offline reference frame (`Project::offline_ref_frame`) with `Cells` and `Screens`, synced to the timeline playhead during scrubbing and playback.
+  - `Workspace::viewer_wipe_targets` passes `WipeSource::Frame` (`Workspace::offline_wipe_target`) to `Viewer::show_wipe` on the Edit page. `WipeStills` composites Wipe, Mix and Difference on the active or idle Timeline Viewer on the GPU.
+  - `Workspace::offline_wipe_controls` handles horizontal drag on the Timeline Viewer for Wipe and Mix. `gui.offline_ref`, `gui.show` and `gui.close` script the mode.
 - `viewer_body` keeps the picture area of the Timeline Viewer in `Workspace::overlay_area`. `edit_viewers` clears it on each frame.
 - During a drag of a media item or a compound clip over that area, `edit_overlay` draws the edit items at its right side.
   - `overlay_item` gives the item under the pointer. On the rest of the picture, it gives Overwrite.
@@ -555,6 +559,9 @@ The bar and the Jobs button:
 - `Workspace::pointer_playhead` moves the playhead to the pointer while the Skim key is held.
 - `paint::Wave` carries the Audio View Options. `paint::Strip` gets the tiles for `ClipView::Filmstrip` and `ClipView::Thumbnail`.
 - `TimelineView::stacked` (`stacked::StackedTimelines`) holds the stacked timeline panes and tabs on the Edit page. `Options::stacked_timelines` and `gui.stacked_timelines` control it.
+- `Workspace::horizontal_scrollbar` draws the horizontal scroll bar below the Edit page tracks (`Workspace::scrollbar_height`, `ScrollbarGeo`).
+  - `Options::scrollbar_mode` picks `ScrollbarMode::Standard`, `ScrollbarMode::Thumbnail` or `ScrollbarMode::Filmstrip` and persists in `timeline.json`.
+  - Thumbnail and Filmstrip modes reuse `Tiles` for clip frame previews. Dragging the thumb scrolls, dragging its edges zooms, and an out-of-view playhead shows a clickable mark.
   - Each `StackedPane` keeps its own tabs, scroll, zoom and row lift. `Workspace::row_height_for` reads each timeline's own heights in `TimelineView::heights`.
   - A clip drag across panes (`CrossDrag`) shifts tracks with `shift_track_clips` and commits one `apply` with `timeline.open` and `edit.paste` (`exact_tracks`).
 

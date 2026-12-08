@@ -141,6 +141,7 @@ pub struct Workspace {
     pub(super) target: Option<String>,
     pub(super) drag: Option<Drag>,
     pub(super) timeline: TimelineView,
+    pub(super) offline_ref: super::offline_ref::OfflineRefUi,
     pub(super) viewer_background: vidcut_core::request::ViewerBackground,
     pub(super) checker_tex: Option<egui::TextureHandle>,
     pub(super) trim_anchor: Option<super::trim_strips::TrimAnchor>,
@@ -266,6 +267,8 @@ fn decoding(hwdec: &str) -> Option<String> {
 
 impl Workspace {
     pub fn new(live: live::Handle) -> Self {
+        let options = super::timeline::Options::load();
+        let offline_compare = options.offline_compare;
         Self {
             snap: live.snapshot(),
             live,
@@ -327,8 +330,12 @@ impl Workspace {
             target: None,
             drag: None,
             timeline: TimelineView {
-                options: super::timeline::Options::load(),
+                options,
                 ..TimelineView::default()
+            },
+            offline_ref: super::offline_ref::OfflineRefUi {
+                compare: offline_compare,
+                ..Default::default()
             },
             viewer_background: load_viewer_background(),
             checker_tex: None,
@@ -488,6 +495,7 @@ impl Workspace {
             | GuiPanel::Meters
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
+            | GuiPanel::Offline
             | GuiPanel::EffectsLibrary
             | GuiPanel::EditIndex
             | GuiPanel::TrackIndex
@@ -526,14 +534,19 @@ impl Workspace {
                 {
                     return Err("The meters are on the Audio page".into());
                 }
-                live::GuiChange::Show(GuiPanel::SourceViewer | GuiPanel::AudioTrack)
-                | live::GuiChange::Close(GuiPanel::SourceViewer | GuiPanel::AudioTrack)
-                    if self.effects_page.page != Page::Edit =>
-                {
+                live::GuiChange::Show(
+                    GuiPanel::SourceViewer | GuiPanel::AudioTrack | GuiPanel::Offline,
+                )
+                | live::GuiChange::Close(
+                    GuiPanel::SourceViewer | GuiPanel::AudioTrack | GuiPanel::Offline,
+                ) if self.effects_page.page != Page::Edit => {
                     return Err("The Source Viewer is on the Edit page".into());
                 }
                 live::GuiChange::Show(GuiPanel::AudioTrack) if !self.two_viewers() => {
                     return Err("The Audio Track mode needs the Source Viewer".into());
+                }
+                live::GuiChange::Show(GuiPanel::Offline) if !self.two_viewers() => {
+                    return Err("The Offline mode needs the Source Viewer".into());
                 }
                 live::GuiChange::Show(GuiPanel::KeyframeWindow)
                 | live::GuiChange::Close(GuiPanel::KeyframeWindow)
@@ -682,6 +695,11 @@ impl Workspace {
                     reset,
                 } => self.set_keyframes(tab_filter, tray_filter, params, ruler, reset),
                 live::GuiChange::StackedTimelines(c) => self.apply_stacked_action(c, ctx)?,
+                live::GuiChange::OfflineRef {
+                    compare,
+                    position,
+                    invert,
+                } => self.set_offline_ref(compare, position, invert),
             }
         }
         Ok(())
@@ -776,6 +794,7 @@ impl Workspace {
             GuiPanel::Meters
             | GuiPanel::SourceViewer
             | GuiPanel::AudioTrack
+            | GuiPanel::Offline
             | GuiPanel::EffectsLibrary
             | GuiPanel::EditIndex
             | GuiPanel::TrackIndex
@@ -889,6 +908,10 @@ impl Workspace {
                 self.two_viewers() && edit.is_some_and(|e| e.audio_track),
             ),
             (
+                GuiPanel::Offline,
+                self.two_viewers() && edit.is_some_and(|e| e.offline),
+            ),
+            (
                 GuiPanel::EffectsLibrary,
                 edit_open(GuiPanel::EffectsLibrary, false),
             ),
@@ -991,6 +1014,7 @@ impl Workspace {
                 .map(str::to_string),
             keyframes: self.keyframes_state(),
             stacked_timelines: self.stacked_state(),
+            offline_ref: self.offline_ref_state(),
         }
     }
 

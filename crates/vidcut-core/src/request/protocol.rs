@@ -262,6 +262,7 @@ impl Request {
                 | Self::GuiTimeline(_)
                 | Self::GuiStackedTimelines { .. }
                 | Self::GuiAudioZoom { .. }
+                | Self::GuiOfflineRef { .. }
                 | Self::GuiWorkspace { .. }
                 | Self::GuiTrimEditor { .. }
                 | Self::GuiDynamicTrim { .. }

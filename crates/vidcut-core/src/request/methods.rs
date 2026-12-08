@@ -7740,6 +7740,21 @@ pub enum Request {
     /// `gui.state` does.
     #[serde(rename = "gui.audio_zoom")]
     GuiAudioZoom { seconds: f64 },
+    /// The Offline Reference Clip comparison overlay of the Edit page
+    /// Timeline Viewer. Each value left out stays. Answers what `gui.state`
+    /// does.
+    #[serde(rename = "gui.offline_ref")]
+    GuiOfflineRef {
+        /// Comparison mode: `off`, `wipe`, `mix` or `difference`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compare: Option<OfflineCompare>,
+        /// Wipe split or mix blend position, from 0 to 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<f64>,
+        /// Swap the timeline and offline reference sides in `wipe` or `mix`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invert: Option<bool>,
+    },
     /// The layout of the `edit` page, as the Workspace menu sets it.
     /// `dual_screen` shows the page on two screens: the viewers, the
     /// Inspector and the timeline on the first, and the Media Pool, the
