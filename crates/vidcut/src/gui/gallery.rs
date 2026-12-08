@@ -11,7 +11,7 @@ use vidcut_av::thumbs::Image;
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
     Album, AlbumKind, AlbumSort, ApplyKeys, Grade, GradeLink, PowerGrades, Project, Settings,
-    SortOrder, SplitScreenMode, Still, WipeParams, WipeStyle, sorted_albums,
+    SortOrder, SplitScreenMode, Still, StillFormat, WipeParams, WipeStyle, sorted_albums,
 };
 use vidcut_core::ops::gallery::{is_powergrade_album, numbered_in};
 use vidcut_core::ops::grade::{GradeOf, PRESERVED_NODES};
@@ -52,6 +52,15 @@ struct Labeling {
     still: String,
     text: String,
     fresh: bool,
+}
+
+struct ExportStills {
+    stills: Vec<String>,
+    album: Option<String>,
+    folder: String,
+    prefix: String,
+    format: StillFormat,
+    with_display_lut: bool,
 }
 
 #[derive(Clone)]
@@ -110,6 +119,7 @@ pub(super) struct Gallery {
     renaming: Option<Renaming>,
     labeling: Option<Labeling>,
     removing: Option<String>,
+    exporting: Option<ExportStills>,
     pending_album: Option<crate::live::Answer>,
     pending_move: Option<crate::live::Answer>,
 }
@@ -139,6 +149,7 @@ impl Default for Gallery {
             renaming: None,
             labeling: None,
             removing: None,
+            exporting: None,
             pending_album: None,
             pending_move: None,
         }
@@ -217,6 +228,9 @@ enum Act {
     StartLabel(String, String),
     Label(String, String),
     StopLabel,
+    Import(bool),
+    Export(Vec<String>, Option<String>, bool),
+    UseLabels(bool),
 }
 
 #[derive(Default)]
@@ -576,15 +590,17 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
+        let shown = self.shown_album();
         let area = ui.available_rect_before_wrap();
         let back = ui.interact(area, ui.make_persistent_id("gallery-area"), Sense::click());
         let mut set = None;
-        back.context_menu(|ui| set = gallery_menu(ui, &p.settings));
+        back.context_menu(|ui| {
+            set = gallery_menu(ui, &p.settings, shown.as_deref(), &mut act);
+        });
         if let Some(params) = set {
             self.send("project.set", params);
         }
         self.gallery.take_loaded(ui.ctx());
-        let shown = self.shown_album();
         ui.horizontal_top(|ui| {
             if self.gallery.albums {
                 self.album_list(ui, &p, shown.as_deref(), &mut act);
@@ -599,6 +615,7 @@ impl Workspace {
             });
         });
         self.remove_album_window(ui.ctx(), &p);
+        self.export_stills_window(ui.ctx(), &p);
         self.gallery_act(act);
     }
 
@@ -913,11 +930,36 @@ impl Workspace {
                                 ui.close();
                             }
                             if ui.button("Delete Selected").clicked() {
-                                *act = Some(Act::Delete(mine));
+                                *act = Some(Act::Delete(mine.clone()));
                                 ui.close();
                             }
                             if ui.button("Change Label").clicked() {
                                 *act = Some(Act::StartLabel(s.id.clone(), s.label.clone()));
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button("Export...").clicked() {
+                                *act = Some(Act::Export(mine.clone(), None, false));
+                                ui.close();
+                            }
+                            if ui.button("Export With Display LUT...").clicked() {
+                                *act = Some(Act::Export(mine, None, true));
+                                ui.close();
+                            }
+                            if ui.button("Import...").clicked() {
+                                *act = Some(Act::Import(false));
+                                ui.close();
+                            }
+                            if ui.button("Import With Output LUT...").clicked() {
+                                *act = Some(Act::Import(true));
+                                ui.close();
+                            }
+                            let mut use_labels = p.settings.use_labels_on_still_export;
+                            if ui
+                                .checkbox(&mut use_labels, "Use Labels on Still Export")
+                                .clicked()
+                            {
+                                *act = Some(Act::UseLabels(use_labels));
                                 ui.close();
                             }
                         });
@@ -947,6 +989,82 @@ impl Workspace {
             self.send("gallery.album.remove", json!({ "album": id }));
         } else if open && !cancel {
             self.gallery.removing = Some(id);
+        }
+    }
+
+    fn export_stills_window(&mut self, ctx: &egui::Context, p: &Project) {
+        let Some(mut dlg) = self.gallery.exporting.take() else {
+            return;
+        };
+        let title = match dlg.with_display_lut {
+            true => "Export With Display LUT",
+            false => "Export Stills",
+        };
+        let (mut open, mut export, mut cancel) = (true, false, false);
+        let mut use_labels = p.settings.use_labels_on_still_export;
+        let mut labels_changed = false;
+        dialog::window(ctx, title, &mut open, |ui| {
+            dialog::form(ui, "export-stills-form", |ui| {
+                dialog::row(ui, "Folder", |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut dlg.folder).desired_width(210.0));
+                    if ui.button("Browse").clicked()
+                        && let Some(dir) = rfd::FileDialog::new()
+                            .set_title("Export Folder")
+                            .pick_folder()
+                    {
+                        dlg.folder = dir.to_string_lossy().into_owned();
+                    }
+                });
+                dialog::row(ui, "Format", |ui| {
+                    egui::ComboBox::from_id_salt("still-export-format")
+                        .selected_text(dlg.format.label())
+                        .show_ui(ui, |ui| {
+                            for fmt in StillFormat::ALL {
+                                ui.selectable_value(&mut dlg.format, fmt, fmt.label());
+                            }
+                        });
+                });
+                dialog::row(ui, "Prefix", |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut dlg.prefix).desired_width(210.0));
+                });
+                dialog::row(ui, "Labels", |ui| {
+                    labels_changed = ui
+                        .checkbox(&mut use_labels, "Use Labels on Still Export")
+                        .clicked();
+                });
+            });
+            if dlg.with_display_lut && p.settings.viewer_lut_file().is_none() {
+                dialog::note(ui, "No Display LUT Selected");
+            }
+            let ready = !dlg.folder.trim().is_empty();
+            dialog::footer(ui, |ui| {
+                export = dialog::main_button(ui, "Export", ready);
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if labels_changed {
+            self.send(
+                "project.set",
+                json!({ "use_labels_on_still_export": use_labels }),
+            );
+        }
+        if export {
+            let mut params = json!({
+                "path": dlg.folder.trim(),
+                "format": dlg.format,
+                "with_display_lut": dlg.with_display_lut,
+            });
+            if !dlg.stills.is_empty() {
+                params["stills"] = json!(dlg.stills);
+            } else if let Some(album) = &dlg.album {
+                params["album"] = json!(album);
+            }
+            if !dlg.prefix.trim().is_empty() {
+                params["prefix"] = json!(dlg.prefix.trim());
+            }
+            self.send("gallery.export", params);
+        } else if open && !cancel {
+            self.gallery.exporting = Some(dlg);
         }
     }
 
@@ -1076,6 +1194,49 @@ impl Workspace {
                 self.send("gallery.label", json!({ "still": still, "label": label }));
             }
             Some(Act::StopLabel) => self.gallery.labeling = None,
+            Some(Act::Import(with_output_lut)) => {
+                if let Some(files) = rfd::FileDialog::new()
+                    .set_title("Import Stills")
+                    .add_filter(
+                        "Gallery Stills",
+                        &[
+                            "drx", "dpx", "cin", "tif", "tiff", "jpg", "jpeg", "png", "ppm", "bmp",
+                            "xpm", "exr",
+                        ],
+                    )
+                    .pick_files()
+                    && !files.is_empty()
+                {
+                    let mut params = json!({
+                        "paths": files,
+                        "with_output_lut": with_output_lut,
+                    });
+                    if let Some(album) = self.shown_album() {
+                        params["album"] = json!(album);
+                    }
+                    self.send("gallery.import", params);
+                }
+            }
+            Some(Act::Export(stills, album, with_display_lut)) => {
+                let folder = self
+                    .snap
+                    .project
+                    .as_ref()
+                    .and_then(|p| p.path.parent())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.gallery.exporting = Some(ExportStills {
+                    stills,
+                    album,
+                    folder,
+                    prefix: String::new(),
+                    format: StillFormat::Dpx,
+                    with_display_lut,
+                });
+            }
+            Some(Act::UseLabels(on)) => {
+                self.send("project.set", json!({ "use_labels_on_still_export": on }));
+            }
             None => {}
         }
     }
@@ -1284,7 +1445,8 @@ impl Workspace {
         let Some(p) = self.shown_project() else {
             return;
         };
-        ui.allocate_rect(area, Sense::hover());
+        let back = ui.allocate_rect(area, Sense::click());
+        back.context_menu(|ui| self.split_screen_menu(ui));
         ui.painter_at(area)
             .rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
         self.gallery.take_loaded(ui.ctx());
@@ -1352,6 +1514,7 @@ impl Workspace {
         let mut plan_idx = 0usize;
         let mut clicked = None;
         let mut double_clicked = None;
+        let mut cell_resps = Vec::with_capacity(cells.len());
         for (i, (cell, picture)) in cells.iter().zip(pictures.iter().copied()).enumerate() {
             let painter = ui.painter_at(picture);
             painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
@@ -1412,6 +1575,10 @@ impl Workspace {
             } else if r.clicked() {
                 clicked = Some(cell.action.clone());
             }
+            cell_resps.push(r);
+        }
+        for r in cell_resps {
+            r.context_menu(|ui| self.split_screen_menu(ui));
         }
         if let Some(act) = double_clicked {
             self.run_split_action(act, true);
@@ -1555,66 +1722,22 @@ impl Workspace {
                 let Some(cur) = active_clip else {
                     return Vec::new();
                 };
-                let mut out = Vec::new();
-                if mode == SplitScreenMode::VersionsAndOriginal {
-                    let mut orig = p.clone();
-                    let _ = vidcut_core::ops::grade::put_whole(
-                        &mut orig,
-                        cur,
-                        Grade::usual(p.frame_size()),
-                    );
-                    if let Some(plan) = single_plan(&orig, frame) {
-                        out.push(SplitCell {
-                            label: "Original".into(),
-                            active: false,
+                version_split_projects(p, mode, cur)
+                    .into_iter()
+                    .filter_map(|(label, active, vnum, q)| {
+                        let plan = single_plan(&q, frame)?;
+                        let action = match vnum {
+                            Some(v) => SplitAction::LoadVersion(cur.to_string(), v),
+                            None => SplitAction::None,
+                        };
+                        Some(SplitCell {
+                            label,
+                            active,
                             source: SplitSource::Plan(Box::new(plan), None),
-                            action: SplitAction::None,
-                        });
-                    }
-                }
-                let clip_ref = p.clip(cur);
-                let (active_ver, names): (usize, Vec<String>) =
-                    match clip_ref.and_then(|c| c.versions.as_ref()) {
-                        Some(v) => {
-                            let list = match v.remote {
-                                true => clip_ref
-                                    .and_then(|c| p.media(&c.media))
-                                    .map(|m| m.remote_versions.as_slice())
-                                    .unwrap_or(&[]),
-                                false => v.local.as_slice(),
-                            };
-                            let names = match list.is_empty() {
-                                true => vec!["Version 1".into()],
-                                false => list.iter().map(|x| x.name.clone()).collect(),
-                            };
-                            (v.current, names)
-                        }
-                        None => (1, vec!["Version 1".into()]),
-                    };
-                let cap = if mode == SplitScreenMode::VersionsAndOriginal {
-                    15
-                } else {
-                    16
-                };
-                for (i, name) in names.into_iter().take(cap).enumerate() {
-                    let vnum = i + 1;
-                    let mut q = p.clone();
-                    let _ = vidcut_core::ops::grade_versions::load(
-                        &mut q,
-                        &[cur.to_string()],
-                        vnum,
-                        None,
-                    );
-                    if let Some(plan) = single_plan(&q, frame) {
-                        out.push(SplitCell {
-                            label: name,
-                            active: vnum == active_ver,
-                            source: SplitSource::Plan(Box::new(plan), None),
-                            action: SplitAction::LoadVersion(cur.to_string(), vnum),
-                        });
-                    }
-                }
-                out
+                            action,
+                        })
+                    })
+                    .collect()
             }
             SplitScreenMode::SelectedStillImages => {
                 let mut out = Vec::new();
@@ -1735,12 +1858,7 @@ impl Workspace {
                             action: SplitAction::None,
                         });
                     }
-                    let mut orig = p.clone();
-                    let _ = vidcut_core::ops::grade::put_whole(
-                        &mut orig,
-                        cur,
-                        Grade::usual(p.frame_size()),
-                    );
+                    let orig = ungraded_original(p, cur);
                     if let Some(plan) = single_plan(&orig, frame) {
                         out.push(SplitCell {
                             label: "Original".into(),
@@ -1774,6 +1892,100 @@ impl Workspace {
             SplitAction::LoadVersion(..) | SplitAction::ApplyStill(_) => {}
         }
     }
+
+    pub(super) fn split_screen_menu(&mut self, ui: &mut egui::Ui) {
+        let key = (self
+            .snap
+            .bindings
+            .first(vidcut_core::shortcuts::Action::SplitScreen))
+        .unwrap_or_default();
+        if ui
+            .add(
+                egui::Button::selectable(self.gallery.split_screen_on, "Split Screen")
+                    .shortcut_text(key),
+            )
+            .clicked()
+        {
+            self.toggle_split_screen();
+            ui.close();
+        }
+        let mut out = self.gallery.split_screen_outline;
+        if ui.checkbox(&mut out, "Show Outline").clicked() {
+            self.set_split_screen(None, None, Some(out));
+            ui.close();
+        }
+        ui.separator();
+        for m in SplitScreenMode::ALL {
+            if ui
+                .radio(self.gallery.split_screen_mode == m, m.label())
+                .clicked()
+            {
+                self.set_split_screen(Some(true), Some(m), None);
+                ui.close();
+            }
+        }
+    }
+}
+
+fn ungraded_original(p: &Project, cur: &str) -> Project {
+    let mut orig = p.clone();
+    let size = orig.frame_size();
+    let _ = vidcut_core::ops::grade::put_whole(&mut orig, cur, Grade::usual(size));
+    if let Some((ti, ci)) = orig.find_clip(cur) {
+        let c = &mut orig.tracks[ti].clips[ci];
+        c.color_group = None;
+        if let Some(pic) = c.picture.as_deref_mut() {
+            pic.pre_clip_grade = None;
+        }
+    }
+    let _ = vidcut_core::ops::grade::store(&mut orig, &GradeOf::Timeline, &Grade::usual(size));
+    orig
+}
+
+fn version_split_projects(
+    p: &Project,
+    mode: SplitScreenMode,
+    cur: &str,
+) -> Vec<(String, bool, Option<usize>, Project)> {
+    let mut out = Vec::new();
+    if mode == SplitScreenMode::VersionsAndOriginal {
+        out.push(("Original".into(), false, None, ungraded_original(p, cur)));
+    }
+    let clip_ref = p.clip(cur);
+    let (active_ver, names): (usize, Vec<String>) = match clip_ref.and_then(|c| c.versions.as_ref())
+    {
+        Some(v) => {
+            let list = match v.remote {
+                true => clip_ref
+                    .and_then(|c| p.media(&c.media))
+                    .map(|m| m.remote_versions.as_slice())
+                    .unwrap_or(&[]),
+                false => v.local.as_slice(),
+            };
+            let names = match list.is_empty() {
+                true => vec!["Version 1".into()],
+                false => list
+                    .iter()
+                    .enumerate()
+                    .map(|(i, x)| x.shown(i + 1))
+                    .collect(),
+            };
+            (v.current, names)
+        }
+        None => (1, vec!["Version 1".into()]),
+    };
+    let cap = if mode == SplitScreenMode::VersionsAndOriginal {
+        15
+    } else {
+        16
+    };
+    for (i, name) in names.into_iter().take(cap).enumerate() {
+        let vnum = i + 1;
+        let mut q = p.clone();
+        let _ = vidcut_core::ops::grade_versions::load(&mut q, &[cur.to_string()], vnum, None);
+        out.push((name, vnum == active_ver, Some(vnum), q));
+    }
+    out
 }
 
 enum SplitSource {
@@ -1856,8 +2068,38 @@ fn label_field(ui: &mut egui::Ui, l: &mut Labeling, act: &mut Option<Act>) {
     }
 }
 
-fn gallery_menu(ui: &mut egui::Ui, s: &Settings) -> Option<Value> {
+fn gallery_menu(
+    ui: &mut egui::Ui,
+    s: &Settings,
+    shown: Option<&str>,
+    act: &mut Option<Act>,
+) -> Option<Value> {
     let mut set = None;
+    if ui.button("Import...").clicked() {
+        *act = Some(Act::Import(false));
+        ui.close();
+    }
+    if ui.button("Import With Output LUT...").clicked() {
+        *act = Some(Act::Import(true));
+        ui.close();
+    }
+    if ui.button("Export...").clicked() {
+        *act = Some(Act::Export(Vec::new(), shown.map(str::to_string), false));
+        ui.close();
+    }
+    if ui.button("Export With Display LUT...").clicked() {
+        *act = Some(Act::Export(Vec::new(), shown.map(str::to_string), true));
+        ui.close();
+    }
+    let mut use_labels = s.use_labels_on_still_export;
+    if ui
+        .checkbox(&mut use_labels, "Use Labels on Still Export")
+        .clicked()
+    {
+        set = Some(json!({ "use_labels_on_still_export": use_labels }));
+        ui.close();
+    }
+    ui.separator();
     ui.menu_button("Apply Grades Using", |ui| {
         let modes = [
             (ApplyKeys::None, "No Keyframes"),
@@ -1890,5 +2132,143 @@ fn fit(size: egui::Vec2, into: egui::Vec2) -> egui::Vec2 {
     match aspect > into.x / into.y {
         true => vec2(into.x, into.x / aspect),
         false => vec2(into.y * aspect, into.y),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_core::model::{
+        Clip, GradeNode, GradeVersion, GradeVersions, Media, MediaInfo, VideoInfo,
+    };
+
+    fn test_project_with_clip() -> (Project, String) {
+        let mut p = Project::new(Settings::default());
+        let fps = p.fps();
+        let m: Media = serde_json::from_value(json!({
+            "id": "m1",
+            "path": "clip.mov",
+            "name": "clip.mov",
+            "size": 1,
+            "mtime_ns": 0,
+            "info": MediaInfo {
+                format: "mov".into(),
+                duration: 6.0,
+                start_time: 0.0,
+                video: Some(VideoInfo {
+                    codec: "h264".into(),
+                    profile: None,
+                    level: None,
+                    width: 1920,
+                    height: 1080,
+                    sar: [1, 1],
+                    pix_fmt: "yuv420p".into(),
+                    fps,
+                    vfr: false,
+                    first_pts: 0.0,
+                    duration: 6.0,
+                    rotation: 0,
+                    fields: None,
+                    hdr: None,
+                    still: false,
+                    mastering: None,
+                    light: None,
+                    hdr10plus: false,
+                    alpha: false,
+                    dolby_vision: None,
+                    raw: None,
+                }),
+                audio: Vec::new(),
+                timecode: None,
+            },
+        }))
+        .unwrap();
+        p.media.push(m);
+        let clip_id = p.alloc_clip_id();
+        let mut c: Clip = serde_json::from_value(json!({
+            "id": clip_id,
+            "media": "m1",
+            "start": 0,
+            "duration": 48,
+            "source_in": 0,
+            "video": true,
+            "enabled": true,
+        }))
+        .unwrap();
+        let mut g = Grade::usual(p.frame_size());
+        g.nodes
+            .push(GradeNode::corrector(None, [0.5, 0.5], p.frame_size()));
+        let pic = c.picture.get_or_insert_with(Default::default);
+        pic.grade = Some(g.clone());
+        c.color_group = Some("cg1".into());
+        c.versions = Some(GradeVersions {
+            current: 2,
+            remote: false,
+            local: vec![
+                GradeVersion {
+                    name: String::new(),
+                    grade: Some(g.clone()),
+                    render_disabled: false,
+                    flat_pass: false,
+                },
+                GradeVersion {
+                    name: "Warm".into(),
+                    grade: Some(g.clone()),
+                    render_disabled: false,
+                    flat_pass: false,
+                },
+            ],
+        });
+        p.tracks[0].clips.push(c);
+        let _ = vidcut_core::ops::grade::store(&mut p, &GradeOf::Timeline, &g);
+        (p, clip_id)
+    }
+
+    #[test]
+    fn versions_and_original_bypasses_all_grade_stages_and_labels_unnamed_versions() {
+        let (p, c) = test_project_with_clip();
+        let cells = version_split_projects(&p, SplitScreenMode::VersionsAndOriginal, &c);
+        assert_eq!(cells.len(), 3);
+        assert_eq!(cells[0].0, "Original");
+        assert!(!cells[0].1);
+        assert_eq!(cells[0].2, None);
+        let orig_clip = cells[0].3.clip(&c).unwrap();
+        assert!(orig_clip.color_group.is_none());
+        assert!(
+            vidcut_core::ops::grade::whole(&cells[0].3, &c)
+                .unwrap()
+                .is_none()
+        );
+        assert!(cells[0].3.timeline_grade().is_none());
+        assert_eq!(cells[1].0, "Version 1");
+        assert!(!cells[1].1);
+        assert_eq!(cells[1].2, Some(1));
+        assert_eq!(cells[2].0, "Warm");
+        assert!(cells[2].1);
+        assert_eq!(cells[2].2, Some(2));
+    }
+
+    #[test]
+    fn versions_split_caps_at_sixteen_or_fifteen_plus_original() {
+        let (mut p, c) = test_project_with_clip();
+        let list = &mut p.tracks[0].clips[0].versions.as_mut().unwrap().local;
+        list.clear();
+        for i in 1..=18 {
+            list.push(GradeVersion {
+                name: format!("V{i}"),
+                grade: None,
+                render_disabled: false,
+                flat_pass: false,
+            });
+        }
+        p.tracks[0].clips[0].versions.as_mut().unwrap().current = 1;
+        let plain = version_split_projects(&p, SplitScreenMode::Versions, &c);
+        assert_eq!(plain.len(), 16);
+        assert_eq!(plain[0].0, "V1");
+        assert_eq!(plain[15].0, "V16");
+        let with_orig = version_split_projects(&p, SplitScreenMode::VersionsAndOriginal, &c);
+        assert_eq!(with_orig.len(), 16);
+        assert_eq!(with_orig[0].0, "Original");
+        assert_eq!(with_orig[15].0, "V15");
     }
 }

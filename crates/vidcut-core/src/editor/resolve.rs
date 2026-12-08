@@ -1364,6 +1364,8 @@ pub(super) fn uses_powergrades(request: &Request) -> bool {
         | Request::GalleryMemoryToStill { .. }
         | Request::GalleryRemove { .. }
         | Request::GalleryMove { .. }
+        | Request::GalleryImport { .. }
+        | Request::GalleryExport { .. }
         | Request::GalleryAlbumAdd { .. }
         | Request::GalleryAlbumRename { .. }
         | Request::GalleryAlbumRemove { .. }

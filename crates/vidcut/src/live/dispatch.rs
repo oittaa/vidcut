@@ -1535,6 +1535,27 @@ impl Live {
                     }),
                 )
             }
+            Request::GalleryExport { .. } => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let mut envelope = envelope;
+                if let Request::GalleryExport { stills, album, .. } = &mut envelope.request
+                    && stills.as_ref().is_none_or(|s| s.to_vec().is_empty())
+                    && album.is_none()
+                {
+                    *album = self.renderer.gui_state().and_then(|s| s.album);
+                }
+                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
+                Step::Task(
+                    Work::Job,
+                    Box::new(move |_| {
+                        let env = AvEnv::for_project(&path);
+                        vidcut_core::Editor::new(project, Default::default())
+                            .apply(envelope, &env, None)
+                    }),
+                )
+            }
             Request::SubtitlesRetime { .. } | Request::SubtitlesTimeWords { .. } => {
                 let Some(open) = &self.project else {
                     return Step::Now(Err(no_project()));
@@ -1846,6 +1867,7 @@ impl Live {
                 ..
             }
             | Request::GalleryMemoryToStill { album, .. }
+            | Request::GalleryImport { album, .. }
                 if album.is_none() =>
             {
                 *album = self.renderer.gui_state().and_then(|s| s.album);

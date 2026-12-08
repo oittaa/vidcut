@@ -53,6 +53,7 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
         label: "look".into(),
         picture: "s1.exr".into(),
         timeline_mode: false,
+        imported: false,
     });
     base.shared_nodes.push(SharedNode {
         number: 1,

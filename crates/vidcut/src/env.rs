@@ -760,6 +760,43 @@ impl Env for AvEnv {
         paths::config_dir().join("powergrades")
     }
 
+    fn export_still_image(
+        &self,
+        src_exr: &Path,
+        format: vidcut_core::model::StillFormat,
+        display_lut: Option<&Path>,
+        out: &Path,
+    ) -> Result<()> {
+        let lut = match display_lut {
+            Some(path) => {
+                let bytes = std::fs::read(path)
+                    .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
+                Some(vidcut_core::cube::read(path, &bytes).map_err(Error::invalid)?)
+            }
+            None => None,
+        };
+        vidcut_av::export::still::export_still_image(src_exr, format, lut.as_ref(), out)
+            .map_err(av_error)
+    }
+
+    fn import_still_image(
+        &self,
+        src_image: Option<&Path>,
+        output_lut: Option<&Path>,
+        dest_dir: &Path,
+    ) -> Result<String> {
+        let lut = match output_lut {
+            Some(path) => {
+                let bytes = std::fs::read(path)
+                    .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
+                Some(vidcut_core::cube::read(path, &bytes).map_err(Error::invalid)?)
+            }
+            None => None,
+        };
+        vidcut_av::export::still::import_still_image(src_image, lut.as_ref(), dest_dir)
+            .map_err(av_error)
+    }
+
     fn voice_isolation(&self, download: bool) -> Result<()> {
         vidcut_av::isolate::get_ready(&paths::models_dir(), download).map_err(av_error)
     }

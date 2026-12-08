@@ -149,7 +149,7 @@ pub(super) fn media_seen(m: &crate::model::Media) -> crate::model::Media {
     let mut m = m.clone();
     (m.name, m.bin, m.proxy) = (String::new(), String::new(), None);
     (m.marks, m.words, m.markers) = (Default::default(), Vec::new(), Vec::new());
-    (m.color, m.camera, m.created) = (None, None, None);
+    (m.color, m.camera, m.reel, m.created) = (None, None, None, None);
     (m.scene, m.shot, m.take, m.comment) = (None, None, None, None);
     m.remote_versions = Vec::new();
     m

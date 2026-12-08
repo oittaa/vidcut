@@ -775,6 +775,10 @@ pub struct Settings {
     /// nodes 1 to this number of each clip. Left out at 0.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub preserve_nodes: u8,
+    /// Use labels on still export: include each still's label in exported
+    /// filenames when non-empty. Left out while it is off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub use_labels_on_still_export: bool,
     /// The names that the Version Name dialog offers, ten at most. Left out
     /// while there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -855,6 +859,7 @@ impl Default for Settings {
             loudness_scale: LoudnessScale::Ebu9,
             apply_keys: ApplyKeys::None,
             preserve_nodes: 0,
+            use_labels_on_still_export: false,
             version_names: Vec::new(),
             remote_versions: false,
             camera_raw: crate::camera_raw::ProjectCameraRaw::default(),

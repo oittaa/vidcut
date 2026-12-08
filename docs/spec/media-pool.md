@@ -144,6 +144,10 @@
   - vidcut reads `scene`, `take` and `comment` from `moov/meta` and WAV `iXML` (`SCENE`, `TAKE`, `NOTE`). `com.apple.proapps.shot` sets `take`, and `com.apple.proapps.take` is ignored.
   - Clip details also show `Camera ID`, `Angle`, `Reel Number`, `Clip Number`, `Sound Roll #`, `Production Name` and camera tags.
   - vidcut does not read Date Created from a file.
+- **Reel Name** (pp. 154–155, 486–488, 4127):
+  - A media item has an optional reel name (`reel`).
+  - vidcut reads `reel` from `moov/meta` (`com.apple.proapps.reel`, `com.apple.quicktime.reel`), FFmpeg stream or container `reel_name` tags, and WAV `iXML` `TAPE`.
+  - The Reel Name row of Clip Info edits it. `media.set` sets `reel` on one or more items, and an empty value clears it. `media.get` shows it.
 - **Input LUT** (p. 3480, and [§13](order-of-operations.md#the-lut-tables)):
   - A media item with pictures has an Input LUT (`input_lut`). Each of its clips on the timeline gets it in place of the Input LUT of the project.
   - The `LUT` submenu of the pool's right-click menu and the LUT section of the Inspector set it. They list the LUTs of the LUT folders ([§13](order-of-operations.md#the-lut-tables)).

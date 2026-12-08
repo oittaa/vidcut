@@ -239,6 +239,31 @@ pub trait Env {
             .map_err(|e| Error::usage(format!("{}: {e}", dst.display())))
     }
 
+    fn export_still_image(
+        &self,
+        src_exr: &Path,
+        format: crate::model::StillFormat,
+        display_lut: Option<&Path>,
+        out: &Path,
+    ) -> Result<()> {
+        let _ = (src_exr, format, display_lut, out);
+        Err(Error::usage(
+            "exporting still images runs in the vidcut program",
+        ))
+    }
+
+    fn import_still_image(
+        &self,
+        src_image: Option<&Path>,
+        output_lut: Option<&Path>,
+        dest_dir: &Path,
+    ) -> Result<String> {
+        let _ = (src_image, output_lut, dest_dir);
+        Err(Error::usage(
+            "importing still images runs in the vidcut program",
+        ))
+    }
+
     fn subject_masks(
         &self,
         plan: &RenderPlan,

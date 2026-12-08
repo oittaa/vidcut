@@ -1,6 +1,7 @@
 mod diff;
 mod edit;
 mod edit_effects;
+mod edit_gallery;
 mod edit_grade;
 mod edit_media;
 mod edit_subtitles;

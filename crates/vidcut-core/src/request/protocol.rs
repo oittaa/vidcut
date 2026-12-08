@@ -369,6 +369,7 @@ impl Request {
                     | Self::GradeCopy { .. }
                     | Self::GradeWindowCopy { .. }
                     | Self::GalleryGet {}
+                    | Self::GalleryExport { .. }
                     | Self::GalleryAlbumList {}
                     | Self::ColorGroupGet {}
                     | Self::GalleryMemoryList {}

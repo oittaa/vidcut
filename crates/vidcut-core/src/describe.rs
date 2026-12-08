@@ -717,6 +717,11 @@ pub fn describe_at(
             [one] => format!("Move still {one} to album {}", d.text("album")),
             many => format!("Move {} stills to album {}", many.len(), d.text("album")),
         },
+        "gallery.import" => match d.list("paths").as_slice() {
+            [_] => "Import still".into(),
+            many => format!("Import {} stills", many.len()),
+        },
+        "gallery.export" => "Export stills".into(),
         "gallery.album.add" if d.text("kind") == "powergrade" => "Add PowerGrade Album".into(),
         "gallery.album.add" => "Add Still Album".into(),
         "color_group.add" => format!("Add {} into a new color group", d.clips("clips")),
